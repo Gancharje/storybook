@@ -1,0 +1,56 @@
+# --- Secrets and local configuration: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+build/
+dist/
+node_modules/
+
+# --- Font files are fetched at build time (ADR-0004), never committed ---
+*.ttf
+*.otf
+*.woff
+*.woff2
+
+# --- Private user data: never commit ---
+/private-media/
+/private_media/
+/media/
+/var/
+*.sqlite3
+*.dump
+*.backup
+backups/
+
+# --- Logs, tool outputs, local artifacts ---
+*.log
+/test-output/
+/.playwright-mcp/
+/playwright-report/
+/test-results/
+/artifacts/local/
+/.mimosa/
+.DS_Store
+Thumbs.db
+
+# --- External handoff package and third-party references: never commit whole ---
+TravelBook_MVP_Handoff*/
+/reference/

@@ -1,0 +1,108 @@
+# TravelBook handoff baseline (v1.4 ZCode) in sha256sum format.
+#
+# The handoff package itself and third-party reference material are NOT part of
+# this repository: the package lives outside it (see AGENTS.md and docs/inventory.md).
+# This file holds hashes only. Paths are relative to the root of the extracted
+# handoff package, except in the section "agent_kit", where they are relative to
+# the root of this repository.
+#
+# archive_sha256: 5d33f6fe69365bef1ee23a67e764ddf03b80db5f9bda3bd41d50aaee7052c943
+# sha256sums_sha256: 3dc0bb930aa1cf18067fbdb0b70f90a9f1b1415255d49fb053e5a27843d7e079
+# verified_files: 129
+#
+# agent_kit: the 17 files copied into this repository in PR-00; they must stay
+# byte-identical. Check from the repository root.
+#
+# runtime_prompts_v1_3_baseline: the immutable A/B baseline of the eight runtime
+# prompts. Never edit in place; revisions are new versions in code with their
+# own hashes. Check from the handoff root.
+#
+# normative_files, synthetic_examples: what later PRs may copy, each with a hash
+# check and provenance. The examples are synthetic fixtures, explicitly not a
+# user's experience. Check from the handoff root.
+#
+# specification: listed for reference only; never copied into the repository.
+# --- agent_kit: 17 files, check from the repository root
+9e1b096d76e33942b9373596350cfc48fc639283c69bb116059f78650b7ae657  AGENTS.md
+f4427c2bf80378a5c7aad974d913ee422f8a68022cd9f184fb8dd94314949547  .zcode/agents/backend-engineer.md
+ae2721d04cadcfab59a1cf607b0ed6b379f6f69fb1475f2b672aef2093fb7649  .zcode/agents/code-reviewer.md
+604f9bcbf7952982266d862a4f0f25897e528a1b5553e6fd3687d193512f117a  .zcode/agents/frontend-designer.md
+2a62bca7b6de9b625c6213bbc9c6de8b639aeb4497419dfc49d82236faa9516b  .zcode/agents/prompt-engineer.md
+0169d5d15bdac4f816e47bd7a7bec93d6d9be38bbd561ba645b01eec8f809880  .zcode/agents/qa-engineer.md
+3c3536ae9259e1d0233e96d524a3138ea0fcb895f02efc804ab581e82bac383a  .zcode/skills/django-engineering/SKILL.md
+edb2e44fb85de7341d9be88df2b574a3f4c23dd45b193af88be97048e44b4333  .zcode/skills/llm-evaluation/SKILL.md
+5b2e6958875d5b9efddffbae82f31de91cdae62598cd6c51d6aabd9d571bebe6  .zcode/skills/premium-ui-ux/SKILL.md
+112948bb129cbf4458dc91f9d7c994dd587508cdaf53b1e9ca49f115a3f0dff5  .zcode/skills/print-pdf-qa/SKILL.md
+90fce335d1d0a084a93abe822050bb8a40b0cc16ef8cb9c294e7dfa15dcfa146  .zcode/skills/production-deployment/SKILL.md
+6170fdabeb9d3d9b0d6c708deb581293562bef259e832bb2127fa57c230e07fd  .zcode/skills/runware-integration/SKILL.md
+32db4aab0246a275632020960c6ad19bc9e8177704f11dfad2d522106b45b54a  .zcode/skills/security-and-privacy/SKILL.md
+82d2567e91d478c7da319f5ad376df9ab1115a5587a7b44b457cac6a3f5fd0a4  .zcode/skills/travelbook-architecture/SKILL.md
+64f42bb6df986100ec5e59c9f52473b3ccc9c7b61989c55929e8a788e39a37f6  .zcode/skills/travelbook-pr-workflow/SKILL.md
+2b74f936382b3d05d219965be1e6cdf5af8c513891145e84ecd133b6a943fb35  .zcode/skills/travelbook-prompt-engineering/SKILL.md
+1de93e818803a773d841ee6037bccc53318b71826f0ff2da6e5977a007beee5c  .zcode/skills/visual-lego/SKILL.md
+
+# --- runtime_prompts_v1_3_baseline: immutable, check from the handoff root
+a69d27a27f5da7b4fa61dc163d709383e579d7a0c1a3eaca98b6fa62a93bba8a  prompts/runtime/common.md
+f70152c412cad3bab9bc5245a997ba0b1dd969314cdf677dadb4b4b6ba6c8723  prompts/runtime/l1.md
+eaceecd4634ec0189db8d40865722382a69e0d5e82d0f9df6c4c169f55400a21  prompts/runtime/l2.md
+3031bfa9723c756c47629cc9ec44e07de658af115b34b5335c62ef7ab5971a48  prompts/runtime/l3.md
+71b510c05c1b230fbc9c9325a15f3231a2ca342137c5217a44a15c170367886d  prompts/runtime/l4.md
+726466e6b7862d9bdd4f4d430f21eada4081b7dad645b507bc3ef20b8858bfc7  prompts/runtime/l5_plan.md
+b07eab182c1c766fc251f04ab84bf61c0603bfc6e52de7c05472c0a38b3f65e8  prompts/runtime/l5_review.md
+7e089d7a9829c07755619faa25f322867670c574c77adb2ecbff9befdbdc9b1c  prompts/runtime/l5_write.md
+
+# --- normative_files: may be copied with a hash check
+b3dd2dd47e63ccb35a4234645efca22acdbe8f51ded395037ca6dabffa500e2d  contracts/l1.schema.json
+1802b91d04d2a191d7bd29b65292651cc15ce17012020386ad5291de8cd4e288  contracts/l2.schema.json
+f3abf900dc42168b72e21039b5e956b02f2122dee05f60d44103db9434707801  contracts/l3.schema.json
+070b92a19b55aa0c2326b751e737f030d730346d6b7e3433cfda8e7fe87d5ea5  contracts/l4.schema.json
+0460a5b7555bb98aea378cbb514870bb3c5a977a23e1a0190a657e93c032ee4a  contracts/l5_plan.schema.json
+017c51ddb354019b6ca2972d464af68df334a22986132b1988f5f84c9ee84432  contracts/l5_review.schema.json
+db0f9003cb2c5a4d773496c73ea91f7d895db5ad9be3fd34404e00ea31f378d3  contracts/l5_write.schema.json
+50a8f90d489e533f26c11a921446e94d0171cd2f03ee218223d7518b7f501462  contracts/component_payloads.schema.json
+9ee6521d595f5a6378b1562843d8fbd8b2e183d6d52ab44993c712103d901525  contracts/components.json
+e66c706b11d77a34c20a17aabe5dd0d401f2f87a41b0b1fa6033a14ada8486f9  contracts/templates.json
+82d62b892fa19b08b7466ffc6d8441c8e9e6e8729eb1b32cddc3cbd160c098d5  contracts/01_components.md
+d47442d8326a75e2b38900e58e09018a620dfb7b6dfa85d32ee105a50ff54285  contracts/component_matrix.csv
+ef5b5f7f76ac13b0f438f137adf964d8f0650f784a54f3d8b1e7e63669bb1680  contracts/02_template_coverage.csv
+80705e4f1fd3060ce12185803755d88e96d5eeedeb1ea399e50ede7e6bba9dc8  contracts/MIGRATION_NOTES.md
+2d1c27911b43c3a6737f20de8f2b708ace7798f9c7317620ca294a935bb17c67  config/runware_models.json
+807463aa2ebbb0c9d250bf3da77e6ac26ffe581b90a9353184e2c41852d14510  config/env.runware.example
+f42c6f89ab0a451dfd230845d541101fee18425f84ab0b2d268bf5a0e7b7cdcb  evals/prompt_cases.json
+3396e8cf4299c0057c5d9446671f5976637e25c7f0113e99ade6517462849858  evals/baseline_sha256.json
+988403d35e20ea6086c6ea1bcc422a2c7a435c51f5eed03b78357c76b029bf0b  evals/README.md
+56337cc7583837547db3921cd56c8e8f24e3bf688edea2469bf3bd1f8bc3f96e  evals/report_template.md
+fd7ca59fb7a120b694562732828919e28b4ac2652d09ff3d2f68670ab23186f5  decisions/PHOTO_SCOPE_v1.3.md
+77fbae22483e9b575b18954ce8e36389a0c8518d1de8d5cfcc12a85db36a5588  pr/pr_index.json
+20f2a10d3fef0378693dbedd6af3110bb61cbdf4a7e3c99fe284e576c1ee9bd3  reference/TravelBook_Spec_v0.3.zip
+
+# --- synthetic_examples: may be copied with a hash check
+17b810fd0e1271ee722a72136170adefef2dbcc6d6b6a460038fef1eb74412ef  examples/context_fixture.json
+c28ff42e6866b188d049dde2f7ca4b570a8123c07a2378b37dbf2aaac8e9375c  examples/l1.json
+5476d9fa539749f242358c41242ccc7e315c22f12b75aa9453c4f694d317fc3a  examples/l1_second.json
+d9b81781278344fae1338f340cb8bf9b27c3d5e03fb773e88ef670aba6cd7aa9  examples/l2.json
+c5d4b51920e8b904e14aeb5c104c5572f490017a9ea356cacd88cf3c51d47546  examples/l3.json
+9779059b69260074cd1d51df4c446e49b651a59bdcb3c671cd5570315c852b48  examples/l4.json
+00bcfd850c338557f9c24ec74514b4ec55856d1d3c415a5977d04694ee17bc0e  examples/l5_plan.json
+2ba848a06732b0d54ee6f7501a908378437929098206c0635ea490c43b009765  examples/l5_review.json
+d0e77f8ac2df6a4d0cb3874f1171b0ce9e03c8eb955b7df5eb9a772d44f62478  examples/l5_write.json
+b7493d8b5bf65104381aef14eccd5b61307bd99f5b45cd5e5b0fd0ed9b39688c  examples/l5_write_first.json
+03a6e08779fc8c646aa9433db5be3ef308bfdfc3d13d3afbdace94e23583b401  examples/negative_cases.json
+95301613a7244c35890287b67e345c8e88b52825a60c96a71065edfe1483c6fa  examples/runware/chat_text.json
+2ef9d1c340827f2d8884e3b130af3d63feeed7d6ae1ee460f40ed249304cc9cd  examples/runware/chat_vision.json
+faeedfe518413bf3ca17b171b674797ec59a17582a8083bfd79e0de7315cd695  examples/runware/flux_edit.json
+6a518286325ea3b15d28e1864592557a128aa994eed272dc1d451560b03aa73b  examples/runware/poll.json
+67d53a1522b145a423a9573c190e5ed4d05e88f20cf37940628d603193a44303  examples/runware/qwen_scene.json
+
+# --- specification: reference only, never copied
+1b4e82646e1611e1a6c7e98fe8fa029a563dbb2a784ddbbd0457071268be2682  START_PROMPT.md
+277815e1245f8eaad256722652e959a353a4e17bc754f0a1cdb92450fb92a17e  spec/00_scope.md
+1c35d1c719504ec7d5e49ca91a9fc9535cf769c49f665932a6375110018eb021  spec/01_architecture.md
+191e880bd8ca165a9b9d13a5732de4df8225f33b4b573753d15a09d0530e636b  spec/02_data_api.md
+dbe473d2ebfeead675d047e2832ff56c4042888cc3513a464acbe4aa4af0c545  spec/03_llm.md
+b983cf0c49042dbe8ba73c73b2beeec6f13443d720cf139f5fa228c0450f291d  spec/04_art_layout.md
+f74a99ca16ae25575b85aad75a7fb66266cea2c86356ceb918807a5967bb9003  spec/05_acceptance.md
+ce9ea1c6159ff7c4c6ce0fd8ab5c3227eb226d443135f3b60e304cece0bae6c9  spec/06_operations.md
+758693e369f74346d61bfb0246d72230f579a4da62815caa0acce480b1345997  spec/07_runware.md
+85737d57f41dce8ab78ece152b162b6052ebf0869b874e26c3f9be51f5a3fc93  spec/08_github_deployment.md
+124f494415bee607487a3f0a80f08991229d2940937b860c16a1372f3e324eff  spec/09_zcode_engineering.md
