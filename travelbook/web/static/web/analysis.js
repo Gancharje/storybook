@@ -72,9 +72,11 @@
       }
       const failed = analysis.photos.filter(photo => photo.analysis_status === "failed").length;
       const paused = analysis.photos.filter(photo => photo.analysis_status === "paused").length;
-      note.textContent = failed || paused
-        ? failed + " failed, " + paused + " paused. Retry only eligible photographs."
-        : "All photographs must be analyzed before grouping.";
+      note.textContent = analysis.barrier && analysis.barrier.status === "failed"
+        ? "Coverage verification failed. Analysis cannot proceed."
+        : failed || paused
+          ? failed + " failed, " + paused + " paused. Retry only eligible photographs."
+          : "All photographs must be analyzed before grouping.";
       const busy = analysis.photos.some(photo =>
         ["queued", "running", "paused"].includes(photo.analysis_status)
       );

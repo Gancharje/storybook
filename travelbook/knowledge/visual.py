@@ -182,7 +182,10 @@ def prepare(job, *, completer=complete):
     if len(image) > MAX_BYTES or hashlib.sha256(image).hexdigest() != asset.proxy_sha256:
         raise JobFailure("invalid_contract")
     request = request_for(trip, asset, image=image)
-    if request.prompt_version != job.prompt_version:
+    if (
+        request.prompt_version != job.prompt_version
+        or _job_input_hash(request, asset.proxy_sha256) != job.input_hash
+    ):
         raise JobFailure("invalid_contract")
     answer = completer(
         request,
@@ -224,6 +227,12 @@ def coverage(trip, *, revision):
     }
 
 
+def _job_input_hash(request, proxy_hash):
+    return hashlib.sha256(
+        json.dumps([request.user, request.selector, proxy_hash], ensure_ascii=True).encode()
+    ).hexdigest()
+
+
 @transaction.atomic
 def enqueue_all(trip, *, revision, config_version):
     """One deterministic job per active ID. Never filter low-quality photos."""
@@ -234,17 +243,15 @@ def enqueue_all(trip, *, revision, config_version):
     for asset in snapshot:
         ref = str(Ref("asset", str(asset.pk)))
         # The system prompt hash is independent of the bytes of this proxy.
-        version = request_for(trip, asset, image=b"").prompt_version
-        key = hashlib.sha256(
-            json.dumps([ref, asset.proxy_sha256, trip.language]).encode()
-        ).hexdigest()
+        request = request_for(trip, asset, image=b"")
+        key = _job_input_hash(request, asset.proxy_sha256)
         queued.append(
             jobs.enqueue(
                 trip,
                 revision=revision,
                 operation="l1",
                 input_hash=key,
-                prompt_version=version,
+                prompt_version=request.prompt_version,
                 config_version=config_version,
                 payload={"asset_ref": ref},
             )
@@ -270,7 +277,7 @@ def start(user, trip_id, *, revision, key):
         if prior.revision_id != stamp.pk:
             raise conflict("Idempotency key was already used for a different revision.")
         return prior.response
-    original = AnalysisStart.objects.filter(trip=trip, revision=stamp).order_by("created_at").first()
+    original = _sealed(trip, revision)
     if original is not None:
         response = original.response
     else:
@@ -293,7 +300,7 @@ def start(user, trip_id, *, revision, key):
 def _sealed(trip, revision):
     return AnalysisStart.objects.filter(
         trip=trip, revision__number=revision
-    ).order_by("created_at").first()
+    ).order_by("created_at", "pk").first()
 
 
 @transaction.atomic
@@ -379,7 +386,7 @@ def status(trip):
                 ),
             }
         )
-    return {**result, "photos": photos}
+    return {**result, "photos": photos, "barrier": jobs.barrier_progress(trip)}
 
 
 def attach_status(page, analysis):

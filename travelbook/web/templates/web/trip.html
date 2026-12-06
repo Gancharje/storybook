@@ -54,7 +54,7 @@
     <p id="analysis-count" role="status" aria-live="polite">{{ analysis.accepted }} / {{ analysis.total }} photographs analyzed</p>
     <progress id="analysis-meter" value="{{ analysis.accepted }}" max="{{ analysis.total }}"
         aria-labelledby="analysis-count"></progress>
-    <p id="analysis-note" class="help">{% if trip.phase == "grouping" %}Coverage verified; grouping is next.{% else %}All photographs must be analyzed before grouping. Paused jobs require a verified configuration and budget.{% endif %}</p>
+    <p id="analysis-note" class="help">{% if trip.phase == "grouping" %}Coverage verified; grouping is next.{% elif analysis.barrier.status == "failed" %}Coverage verification failed. Analysis cannot proceed.{% else %}All photographs must be analyzed before grouping. Paused jobs require a verified configuration and budget.{% endif %}</p>
     <p id="analysis-connection" class="help" role="status"></p>
     <p><a href="">Refresh analysis status</a></p>
   </section>

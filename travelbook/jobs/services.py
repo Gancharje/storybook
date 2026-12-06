@@ -534,3 +534,10 @@ def all_photo_jobs_succeeded(trip, job_ids):
         trip=trip, revision=trip.current_revision, operation="l1", pk__in=job_ids
     )
     return len(set(job_ids)) == len(job_ids) == rows.filter(status=State.SUCCEEDED).count()
+
+
+def barrier_progress(trip):
+    job = Job.objects.filter(
+        trip=trip, revision=trip.current_revision, operation="barrier_l1"
+    ).order_by("created_at", "pk").first()
+    return public_job(job) if job else None

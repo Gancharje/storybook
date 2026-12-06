@@ -199,6 +199,8 @@ def test_progress_api_is_current_revision_and_owner_scoped(trip, client, django_
     assert progress["errors"] == [{"operation": "l1", "code": "not_dispatched", "count": 1}]
     assert [job["job_id"] for job in progress["retryable_jobs"]] == [str(first.pk)]
     assert b"never sent" not in response.content
+    previous = trip.revisions.get(number=1)
+    trip.revisions.create(number=2, reason="asset_removed", limits=previous.limits)
     trip.current_revision = 2
     trip.save(update_fields=["current_revision"])
     assert not any(client.get(url).json()["progress"]["counts"].values())
