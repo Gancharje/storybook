@@ -107,7 +107,9 @@ def upload_batch(user, trip_id, files, *, key, revision):
             if type(project_bytes) is not int or project_bytes <= 0:
                 raise RuntimeError("Invalid project storage limit")
             count = Asset.objects.filter(trip=trip, active=True).count()
-            used = Asset.objects.filter(trip=trip).aggregate(total=Sum("stored_bytes"))["total"] or 0
+            used = (
+                Asset.objects.filter(trip=trip).aggregate(total=Sum("stored_bytes"))["total"] or 0
+            )
             items = []
             for index, upload in enumerate(files):
                 try:

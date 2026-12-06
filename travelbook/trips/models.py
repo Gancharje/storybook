@@ -161,6 +161,10 @@ class Asset(models.Model):
         ]
 
 
+    def __str__(self) -> str:
+        return f"Asset {self.id}"
+
+
 class UploadBatch(models.Model):
     """Replay record for an exact multipart request, including rejected files."""
 
@@ -174,3 +178,6 @@ class UploadBatch(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["trip", "key"], name="trips_upload_batch_unique"),
         ]
+
+    def __str__(self) -> str:
+        return f"Upload batch {self.pk}"
