@@ -56,7 +56,7 @@ class Job:
         self.id = uuid.uuid4()
         self.operation = operation
         self.revision = revision
-        self.payload = payload if payload is None else dict(payload)
+        self.payload = {} if payload is None else dict(payload)
         self.key = key
         self.trip = trip
         self.attempts = 0
@@ -108,7 +108,9 @@ class Queue:
             trip.id,
             operation,
             revision,
-            json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str),
+            json.dumps(
+                {} if payload is None else payload, sort_keys=True, ensure_ascii=False, default=str
+            ),
             prompt_version,
             config_version,
         )
@@ -154,8 +156,6 @@ class Queue:
         found = self._find(job)
         if found.status != FAILED:
             raise errors.conflict("Only a step that failed can be tried again.")
-        if (found.error or {}).get("retryable") is False:
-            raise errors.conflict("This step cannot be tried again.")
         found.status, found.error = QUEUED, None
         self.retried.append(found.id)
         return found
@@ -294,6 +294,7 @@ class Scripted:
             key: list(outputs) for key, outputs in (answers or {}).items()
         }
         self.asked: list[tuple[str, str]] = []  # (operation, selector) of each model call
+        self.prompts: list = []  # the prompt of each model call
         self.calls: dict[tuple, object] = {}
         self.on_call = None  # a test may set it: called with (prompt, job) before the answer
         self.refused: list = []
@@ -309,6 +310,9 @@ class Scripted:
         outputs = self.answers.get((prompt.operation, prompt.selector))
         assert outputs, f"nothing stands in for {prompt.operation} {prompt.selector}"
         output = outputs.pop(0)
+        if isinstance(output, BaseException):  # a call that fails, as a call can
+            self.asked.append((prompt.operation, prompt.selector))
+            raise output
         problems = list(validate(output))
         if problems:
             self.refused.append((prompt.operation, prompt.selector, problems))
@@ -317,6 +321,7 @@ class Scripted:
             self.on_call(prompt, job)
         answer = SimpleNamespace(data=output, model_call_id=uuid.uuid4())
         self.asked.append((prompt.operation, prompt.selector))
+        self.prompts.append(prompt)
         self.calls[key] = answer
         return answer
 

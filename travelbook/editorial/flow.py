@@ -80,6 +80,7 @@ from travelbook.editorial.reviewing import (
     latest_review,
     review_manuscript,
     review_result,
+    text_hash,
 )
 from travelbook.editorial.services import current_plan, make_plan, ordered_units, plan_result
 from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input, citable_of
@@ -114,7 +115,9 @@ QUEUED, RUNNING, DONE, FAILED, STALE, CANCELLED = (
     "cancelled",
 )
 ACTIVE = (QUEUED, RUNNING)
-STOPPED = (STALE, CANCELLED)
+# A stale job is a step that was superseded (the revision or the plan moved
+# on), which every flow has; only a cancelled one says the flow was stopped.
+STOPPED = (CANCELLED,)
 
 
 def jobs():
@@ -143,14 +146,20 @@ def replan_limit() -> int:
     return _limit(REPLANS_SETTING, SPEC_REPLANS)
 
 
-def repairs_used(units) -> dict[UUID, int]:
+def repairs_used(units, *, before: Review | None = None) -> dict[UUID, int]:
     """``{id of the unit: the repairs it had}``: its writes that name a
-    review, counted from the rows."""
-    counted = (
-        Manuscript.objects.filter(unit__in=units, answers__isnull=False)
-        .values_list("unit_id")
-        .annotate(repairs=Count("id"))
-    )
+    review, counted from the rows.
+
+    ``before`` counts the repairs made before that review -- the ones the
+    reviews earlier than it asked for. A review decides with those, so its
+    decision read again after its own repairs were made is the decision it
+    made: which unit carries a protected source does not move from one unit
+    to the next while the round is being written.
+    """
+    rows = Manuscript.objects.filter(unit__in=units, answers__isnull=False)
+    if before is not None:
+        rows = rows.filter(unit__plan_id=before.plan_id, answers__number__lt=before.number)
+    counted = rows.values_list("unit_id").annotate(repairs=Count("id"))
     return dict(counted)
 
 
@@ -219,7 +228,7 @@ def decide(
     mine: dict[str, list[dict]] = {}
     for issue in issues:
         if issue.get("unit_ref"):
-            mine.setdefault(str(issue["unit_ref"])).append(issue)
+            mine.setdefault(str(issue["unit_ref"]), []).append(issue)
     ordered = list(units)
     can_cite = {unit.pk: citable_of(brief_of(plan, unit, units=ordered)) for unit in ordered}
     chosen: dict[UUID, dict] = {}
@@ -296,13 +305,14 @@ def _is_complete(units, in_force: Mapping) -> bool:
     return all(unit.pk in in_force for unit in units if unit.texts.all())
 
 
-def _enqueue_review(trip, plan: EditorialPlan, written: Manuscript):
-    """The review of the text in force. Keyed by the write that completed the
-    manuscript: a later round, after a repair, is another job."""
+def _enqueue_review(trip, plan: EditorialPlan, in_force: Mapping):
+    """The review of the text in force. Keyed by that text itself: the review
+    two units ask for as they finish, or a write job asks for again when it is
+    delivered again, is one job -- and a text written again is another."""
     return _enqueue(
         trip,
         REVIEW,
-        {"plan_id": str(plan.id), "after": str(written.id)},
+        {"plan_id": str(plan.id), "text": text_hash(plan, in_force)},
         plan.revision.number,
     )
 
@@ -408,7 +418,7 @@ def unit_flow_handler(
             "complete": _is_complete(units, in_force),
         }
         if result["complete"]:
-            result["review_job_id"] = str(_enqueue_review(job.trip, plan, stored).id)
+            result["review_job_id"] = str(_enqueue_review(job.trip, plan, in_force).id)
         return result
 
     return handle
@@ -457,7 +467,9 @@ def review_flow_handler(
             "replan_limit": replan_limit(),
         }
         if last is not None:
-            earlier = decide(plan, last, repairs=repairs_used(units), **bounds)
+            # What the last review decided, read again from the rows: the same
+            # decision it made, whatever its own repairs did since.
+            earlier = decide(plan, last, repairs=repairs_used(units, before=last), **bounds)
             pending = _pending(earlier, last, in_force)
             if pending:
                 return waiting | {"state": "waiting", "reason": "repairs", "units": pending}
@@ -469,7 +481,7 @@ def review_flow_handler(
             review = review_manuscript(
                 job.trip, source, complete, job=job, expected_revision=job.revision
             )
-        decision = decide(plan, review, repairs=repairs_used(units), **bounds)
+        decision = decide(plan, review, repairs=repairs_used(units, before=review), **bounds)
         return _follow(job.trip, plan, review, decision)
 
     return handle
