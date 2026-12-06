@@ -5,9 +5,9 @@ name: CI
 # network; nothing is executed against a paid service.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'chatgpt/mvp']
   push:
-    branches: [main]
+    branches: [main, 'chatgpt/mvp']
   # A manual run on any branch, for a check that must not wait for a pull request.
   workflow_dispatch:
 
