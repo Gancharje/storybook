@@ -15,7 +15,6 @@ person or story of anybody.
 """
 
 import hashlib
-import random
 import sys
 from pathlib import Path
 
@@ -24,8 +23,9 @@ COUNT = 3
 
 
 def _content(index: int) -> bytes:
-    """Bytes of a "photo": no decoder has to accept them, the storage keeps them."""
-    return b"smoke-photo-%d\x00" % index + random.Random(index).randbytes(4096)
+    """Bytes of a "photo": no decoder has to accept them, the storage keeps them.
+    They differ from one file to the next; nothing is generated at random."""
+    return b"smoke-photo-%d\x00" % index + bytes([index % 251 + 1]) * 4096
 
 
 def _person(index: int) -> None:
