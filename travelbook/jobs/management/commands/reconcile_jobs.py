@@ -19,7 +19,9 @@ class Command(BaseCommand):
             counts = reconcile.reconcile()
         except DatabaseError as error:
             # The kind of failure alone: a message of the driver may hold an address.
-            raise CommandError(f"The reconciler could not read the jobs ({type(error).__name__}).")
+            raise CommandError(
+                f"The reconciler could not read the jobs ({type(error).__name__})."
+            ) from None
         self.stdout.write(
             "reconciled: " + ", ".join(f"{number} {name}" for name, number in counts.items())
         )

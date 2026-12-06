@@ -36,7 +36,7 @@ from django.db.models import Count
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
 from travelbook.jobs import clock, locks, registry, tasks
-from travelbook.jobs.models import Job, Status, VERSION_MAX_LENGTH
+from travelbook.jobs.models import VERSION_MAX_LENGTH, Job, Status
 
 logger = logging.getLogger(__name__)
 
