@@ -80,3 +80,12 @@ class Completer(Protocol):
         schema: str,
         validate: Validator | None = None,
     ) -> Answer: ...
+
+
+class Guard(Protocol):
+    """Where the budget of PR-07 stands in: one reserve before the provider is
+    asked (in its own transaction; an ApiError ends the call), one settle after it."""
+
+    def reserve(self, call: Any) -> None: ...
+
+    def settle(self, call: Any, outcome: Mapping[str, Any]) -> None: ...

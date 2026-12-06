@@ -493,6 +493,22 @@ def test_live_mode_refuses_to_start_without_a_budget():
     )
     assert result.returncode != 0
     assert "PROJECT_BUDGET_USD" in result.stderr
+
+
+def test_live_mode_refuses_to_start_without_the_model_snapshot(tmp_path):
+    """The dated snapshot of the models is a file of the repository, read at
+    start-up. A process pointed away from it does not start in live mode."""
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "LLM_MODE": "live",
+            "RUNWARE_API_KEY": STAND_IN_CREDENTIAL,
+            "PROJECT_BUDGET_USD": "5.00",
+            "MODEL_CONFIG_PATH": str(tmp_path / "none.json"),
+        },
+    )
+    assert result.returncode != 0
     assert "MODEL_CONFIG_PATH" in result.stderr
 
 

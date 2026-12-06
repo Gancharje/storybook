@@ -64,6 +64,9 @@ COPIES = {
         f"prompts/runtime/{name}.md": f"travelbook/contracts/prompts/{name}.md"
         for name in PROMPT_NAMES
     },
+    # The dated candidate snapshot of the models and prices the gateway reads
+    # (PR-06): data of the handoff, not a measured limit.
+    "config/runware_models.json": "config/runware_models.json",
 }
 
 
