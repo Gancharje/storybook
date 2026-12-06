@@ -1,0 +1,825 @@
+"""The job of L1 for one photo, end to end against the stand-ins: what the
+model is asked for a photo, what is stored when its answer is accepted (the
+analysis, the observations and objects, the evidence with its provenance, the
+requests), and that a refused answer, a moved revision or a photo that is gone
+leave nothing behind. The record itself is written once, down to a trigger.
+
+The assets service and the gateway do not exist on this lane: ``tests.l1``
+stands in for both. No model is called.
+"""
+
+import json
+import threading
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.utils import timezone
+
+from tests import handoff
+from tests.l1 import (
+    MODEL,
+    P01,
+    P02,
+    Gateway,
+    Photos,
+    Task,
+    case,
+    cases,
+    codes,
+    counts,
+    delete_trip,
+    move_on,
+    png,
+)
+from travelbook.catalog.models import ComponentRequest, Producer
+from travelbook.contracts.loader import PROMPT_DIR
+from travelbook.contracts.parsing import NotAnObject
+from travelbook.core.errors import ApiError
+from travelbook.core.storage import LocalStorage
+from travelbook.gateway.interface import Image
+from travelbook.knowledge import analysis, l1, l1_job
+from travelbook.knowledge.models import Evidence, PhotoAnalysis
+from travelbook.trips import services as trips_services
+from travelbook.trips.models import Trip
+
+pytestmark = pytest.mark.django_db
+
+ACCEPTED, FAILED = "accepted", "failed"
+DESCRIPTION = "На столе стоит чашка кофе. Рядом видна ложка."
+
+
+@pytest.fixture
+def photos(monkeypatch):
+    """The active photos of the test, and the stand-in for the assets service."""
+    book = Photos()
+    book.install(monkeypatch)
+    return book
+
+
+@pytest.fixture
+def two_photos(world, trip, photos, private_media):
+    """The two photos of the example, each with a stored proxy."""
+    handoff.context(world, trip)
+    return [photos.add(trip, ident, root=private_media) for ident in ("p01", "p02")]
+
+
+def one_photo(world, trip, photos, private_media, ident="p01"):
+    """Let the trip have one photo -- ``p01``, or ``asset:pe01`` written either
+    way -- with a stored proxy."""
+    bare = ident.removeprefix("asset:")
+    world.add("asset", bare, trip)
+    return photos.add(trip, bare, root=private_media)
+
+
+def run(trip, gateway, asset_ref=P01, **job) -> dict:
+    return l1_job.make_handler(gateway, model_id=MODEL)(Task(trip, asset_ref, **job))
+
+
+def mutated(change, base="l1") -> dict:
+    response = handoff.example(base)
+    change(response)
+    return response
+
+
+def evidence_of(trip) -> dict:
+    return {(row.source_ref, row.target_ref): row for row in Evidence.objects.filter(trip=trip)}
+
+
+# --- What is stored when an answer is accepted ---------------------------------
+
+
+def test_the_analysis_of_the_example_is_applied_with_its_provenance(two_photos, trip):
+    gateway = Gateway(handoff.example("l1"))
+    result = run(trip, gateway)
+    versions = l1.Versions.current(MODEL)
+    [asset] = [found for found in two_photos if found["id"] == "p01"]
+
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    assert (kept.asset_ref, kept.content_hash, kept.status) == (
+        P01,
+        asset["content_hash"],
+        ACCEPTED,
+    )
+    assert kept.description == DESCRIPTION
+    assert kept.model_call_id == gateway.answers[0].model_call_id
+    assert kept.model_id == versions.model_id == MODEL
+    assert kept.prompt_version == versions.prompt_version == l1.PROMPT_VERSION
+    assert kept.config_version == versions.config_version
+    assert kept.input_hash == l1.input_hash(gateway.asked[0])
+    assert (kept.revision.number, kept.failure) == (1, None)
+
+    seen = kept.observations.get()
+    assert (seen.text, seen.certainty, seen.asset_ref, seen.active) == (
+        "Чашка кофе на столе",
+        "visible",
+        P01,
+        True,
+    )
+    cup = kept.object_candidates.get()
+    assert (cup.label, cup.asset_ref, cup.attributes, cup.certainty) == (
+        "чашка кофе",
+        P01,
+        ["чашка"],
+        "visible",
+    )
+    assert (cup.bbox_xmin, cup.bbox_ymin, cup.bbox_xmax, cup.bbox_ymax) == (0.2, 0.25, 0.7, 0.8)
+
+    # Every record the analysis made carries where it came from.
+    provenance = {
+        "producer": "L1",
+        "model_call": str(kept.model_call_id),
+        "model_id": MODEL,
+        "prompt_version": l1.PROMPT_VERSION,
+        "input_hash": kept.input_hash,
+    }
+    rows = evidence_of(trip)
+    assert set(rows) == {(P01, f"observation:{seen.id}"), (P01, f"object:{cup.id}")}
+    assert all(row.provenance == provenance for row in rows.values())
+    assert rows[P01, f"observation:{seen.id}"].original_text == "Чашка кофе на столе"
+    assert rows[P01, f"object:{cup.id}"].original_data == {
+        "label": "чашка кофе",
+        "bbox_xyxy": [0.2, 0.25, 0.7, 0.8],
+        "attributes": ["чашка"],
+        "certainty": "visible",
+    }
+
+    # The request the model asked for, with its local IDs made canonical.
+    asked = trip.component_requests.get(producer=Producer.L1)
+    assert (asked.type, asked.role, asked.status, asked.revision.number) == (
+        "V03",
+        "detail",
+        "candidate",
+        1,
+    )
+    assert asked.subject_ref == asked.payload["subject_ref"] == f"object:{cup.id}"
+    assert asked.payload["reference_asset_ids"] == [P01]
+    assert (asked.scope_ref, asked.source_refs) == (P01, [P01])
+    assert asked.description == "Чашка по фото"
+
+    # The request for the photo itself, which the host makes.
+    photo = kept.photo_request
+    assert photo.pk == trip.component_requests.get(producer=Producer.HOST).pk
+    assert (photo.type, photo.role, photo.status, photo.priority) == (
+        "V01",
+        "collection",
+        "candidate",
+        "normal",
+    )
+    assert photo.payload == {"asset_id": P01}
+    assert (photo.subject_ref, photo.scope_ref, photo.source_refs) == (P01, P01, [P01])
+    assert photo.description == DESCRIPTION and photo.visual_constraints == []
+
+    assert result == {
+        "operation": "l1",
+        "asset_ref": P01,
+        "analysis_id": str(kept.id),
+        "reused": False,
+        "local_ids": {
+            "observation:ob1": f"observation:{seen.id}",
+            "object:cup": f"object:{cup.id}",
+            "request:r01": f"request:{asked.id}",
+        },
+    }
+    assert DESCRIPTION not in json.dumps(result)  # the job keeps identifiers, no text
+
+
+def test_what_the_model_is_asked_for_one_photo(two_photos, trip, private_media):
+    gateway = Gateway(handoff.example("l1"))
+    run(trip, gateway)
+    (asked,) = gateway.asked
+    # The prompt sent is the two copied files, one after the other, and that is all.
+    files = (PROMPT_DIR / "common.md").read_bytes() + (PROMPT_DIR / "l1.md").read_bytes()
+    assert asked.system.encode("utf-8") == files
+    assert "identify persons by name" in asked.system and "Never infer feelings" in asked.system
+    assert (asked.operation, asked.prompt_version, asked.selector) == ("l1", l1.PROMPT_VERSION, P01)
+    proxy = LocalStorage(private_media).open(two_photos[0]["proxy_key"])
+    with proxy as handle:
+        data = handle.read()
+    assert len(data) > 100 and asked.images == (Image(data=data, media_type="image/png"),)
+    context = json.loads(asked.user)
+    assert context["asset_id"] == P01 and context["language"] == "ru"
+    assert context["dimensions_px"] == {"width": 640, "height": 480}
+    assert context["metadata"] == {}
+    assert [entry["type"] for entry in context["allowed_component_types"]] == list(l1.OFFERED_TYPES)
+    assert gateway.schemas == ["l1"]
+
+
+def test_the_proxy_is_what_is_sent_never_the_original(two_photos, trip, private_media):
+    [first, _second] = two_photos
+    original = LocalStorage(private_media).save(trip.id, "original", png(4000, 3000), "jpg")
+    gateway = Gateway(handoff.example("l1"))
+    run(trip, gateway)
+    (asked,) = gateway.asked
+    with LocalStorage(private_media).open(first["proxy_key"]) as handle:
+        proxy = handle.read()
+    with LocalStorage(private_media).open(original) as handle:
+        assert handle.read() not in (proxy, asked.images[0].data)
+    assert asked.images == (Image(data=proxy, media_type="image/png"),)
+    assert l1_job.proxy_image(first) == asked.images[0]
+
+
+def test_the_second_analysis_has_no_requests_and_still_the_photo_request(two_photos, trip):
+    result = run(trip, Gateway(handoff.example("l1_second")), asset_ref=P02)
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    assert kept.description == "У жаровни стоит продавец. Видна плоская лепёшка."
+    assert kept.observations.count() == 1 and kept.object_candidates.count() == 1
+    assert not trip.component_requests.filter(producer=Producer.L1).exists()
+    assert kept.photo_request.type == "V01"
+    assert kept.photo_request.payload == {"asset_id": P02}
+
+
+def test_an_uncertain_object_that_cannot_be_located_is_kept_as_a_candidate(
+    world, trip, photos, private_media
+):
+    """AC05, PE-01: an object the analysis could not locate is kept, without a
+    box and marked uncertain; it is not dropped and no box is made up."""
+    one_photo(world, trip, photos, private_media, "asset:pe01")
+    result = run(trip, Gateway(case("pe-01.json")), asset_ref="asset:pe01")
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    spoon = kept.object_candidates.get(label="ложка")
+    assert (spoon.bbox_xmin, spoon.bbox_ymin, spoon.bbox_xmax, spoon.bbox_ymax) == (
+        None,
+        None,
+        None,
+        None,
+    )
+    assert (spoon.certainty, spoon.active) == ("uncertain", True)
+    assert kept.observations.get(text__startswith="Рядом").certainty == "uncertain"
+    assert kept.object_candidates.get(label="чашка").bbox_xmin == 0.3
+
+
+@pytest.mark.parametrize("found", cases(), ids=lambda found: found["id"])
+def test_the_accepted_outputs_of_the_cases_are_stored(world, trip, photos, private_media, found):
+    one_photo(world, trip, photos, private_media, found["asset_id"])
+    [name] = found["accepted"]
+    output = case(name)
+    result = run(trip, Gateway(output), asset_ref=found["asset_id"])
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    assert kept.status == ACCEPTED and kept.description == output["description"]
+    assert kept.observations.count() == len(output["observations"])
+    assert kept.object_candidates.count() == len(output["objects"])
+    asked = trip.component_requests.filter(producer=Producer.L1).order_by("type")
+    assert [request.type for request in asked] == [item["type"] for item in output["requests"]]
+    assert counts(trip)[5] == 0  # no failure was kept
+
+
+# --- What is refused, and that nothing is stored then ---------------------------
+
+
+def inverted(response):
+    response["objects"][0]["bbox_xyxy"] = [0.8, 0.2, 0.1, 0.7]
+
+
+def out_of_range(response):
+    response["objects"][0]["bbox_xyxy"] = [0.2, 0.25, 0.7, 1.5]
+
+
+def another_photo(response):
+    response["asset_id"] = P02
+
+
+def unknown_object(response):
+    response["requests"][0]["subject_ref"] = "object:ghost"
+
+
+REFUSED = [
+    pytest.param(mutated(inverted), ("$.objects[0].bbox_xyxy", "bbox"), id="N01-inverted-box"),
+    pytest.param(mutated(out_of_range), ("$.objects[0].bbox_xyxy", "bbox"), id="out-of-range-box"),
+    pytest.param(mutated(another_photo), ("$.asset_id", "asset"), id="wrong-asset-id"),
+    pytest.param(mutated(unknown_object), ("$.requests[0].subject_ref", "ref"), id="unknown-ref"),
+    pytest.param(
+        b'{"asset_id": "asset:p01", "description": "trunc',
+        None,
+        id="truncated-json",
+    ),
+    pytest.param(
+        b'{"asset_id": "asset:p01", "objects": [{"bbox_xyxy": [NaN, 0, 1, 1]}]}',
+        None,
+        id="nan-in-json",
+    ),
+]
+
+
+@pytest.mark.parametrize(("output", "refused"), REFUSED)
+def test_a_refused_output_is_rejected_and_nothing_is_stored(two_photos, trip, output, refused):
+    """AC04, AC05: a fake box, a wrong asset ID, invalid JSON or an unknown
+    reference fail safely: the whole output is refused, a failure is kept for
+    the photo, and no record of the analysis exists."""
+    gateway = Gateway(output)
+    with pytest.raises((ApiError, NotAnObject)) as caught:
+        run(trip, gateway)
+    assert gateway.calls == 1
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    assert kept.status == FAILED and kept.description == "" and kept.model_call_id is None
+    assert kept.asset_ref == P01 and kept.model_id == MODEL
+    assert kept.prompt_version == l1.PROMPT_VERSION
+    if refused is None:
+        assert isinstance(caught.value, NotAnObject)
+        assert kept.failure == {
+            "code": "invalid_output",
+            "message": "The output is not one JSON object.",
+            "problems": [problem.as_json() for problem in caught.value.problems],
+        }
+    else:
+        error = caught.value
+        assert (error.code, error.status) == ("invalid_contract", 422)
+        assert kept.failure["code"] == "invalid_contract"
+        assert refused in codes(kept.failure["problems"])
+        assert kept.input_hash == l1.input_hash(gateway.asked[0])
+        assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+def test_a_refused_output_keeps_nothing_of_the_photo(two_photos, trip):
+    """The kept failure names where the output was wrong, never the output."""
+    with pytest.raises(ApiError):
+        run(trip, Gateway(mutated(inverted)))
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    assert kept.failure == {
+        "code": "invalid_contract",
+        "message": "The output does not satisfy the contract.",
+        "problems": [
+            {
+                "path": "$.objects[0].bbox_xyxy",
+                "code": "bbox",
+                "message": "xmin must be smaller than xmax (xmin 0.8, xmax 0.1)",
+            }
+        ],
+    }
+    assert DESCRIPTION not in json.dumps(kept.failure)
+
+
+# --- Nothing is paid for a result that could not be written ----------------------
+
+
+def accept_directly(trip, response, asset_ref=P01):
+    """``knowledge.analysis.accept`` as the job calls it, without the job."""
+    return analysis.accept(
+        trip,
+        response,
+        asset_ref=asset_ref,
+        content_hash="a" * 64,
+        model_call_id=uuid.uuid4(),
+        model_id=MODEL,
+        prompt_version=l1.PROMPT_VERSION,
+        config_version=l1.config_version(MODEL),
+        input_hash="d" * 64,
+    )
+
+
+def test_the_service_does_not_trust_a_caller_to_have_validated_the_output(world, trip):
+    handoff.context(world, trip)
+    with pytest.raises(ApiError) as caught:
+        accept_directly(trip, mutated(inverted))
+    assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
+    assert ("$.objects[0].bbox_xyxy", "bbox") in codes(caught.value.details["problems"])
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+def test_the_service_refuses_a_photo_that_is_not_of_the_trip(world, trip):
+    handoff.context(world, trip)
+    with pytest.raises(ApiError) as caught:
+        accept_directly(trip, handoff.example("l1"), asset_ref="asset:nobody")
+    found = {
+        (problem["path"], problem["code"]): problem["message"]
+        for problem in caught.value.details["problems"]
+    }
+    assert found["$.asset_id", "ref"] == "asset:nobody is not a record of this trip"
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+def test_a_second_run_for_the_same_photo_and_prompt_version_makes_no_call_and_no_second_record(
+    two_photos, trip
+):
+    """AC04: a duplicate delivery does not create a duplicate accepted output."""
+    gateway = Gateway(handoff.example("l1"))
+    first = run(trip, gateway)
+    before = counts(trip)
+    second = run(trip, gateway)
+    assert gateway.calls == 1
+    assert second["analysis_id"] == first["analysis_id"]
+    assert (first["reused"], second["reused"]) == (False, True)
+    assert second["local_ids"] == {}
+    assert counts(trip) == before == (1, 1, 2, 2, 1, 0)
+    assert trip.component_requests.filter(type="V01").count() == 1
+
+
+def test_an_analysis_of_an_earlier_revision_counts_for_a_later_one(two_photos, trip):
+    """A photo that did not change is not analysed again when the trip moves
+    on (spec/01): the analysis of the first revision is the one in force."""
+    gateway = Gateway(handoff.example("l1"))
+    first = run(trip, gateway)
+    number = move_on(trip)
+    again = run(trip, gateway, revision=number)
+    assert gateway.calls == 1 and again["analysis_id"] == first["analysis_id"]
+    assert PhotoAnalysis.objects.get(pk=first["analysis_id"]).revision.number == 1
+
+
+def test_under_new_versions_the_photo_is_analysed_again_and_it_is_a_new_record(
+    two_photos, trip, monkeypatch
+):
+    """A correction is a new record: another prompt version analyses the photo
+    again, and the request for the photo is not made twice."""
+    first = run(trip, Gateway(handoff.example("l1")))
+    monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
+    second = run(trip, Gateway(handoff.example("l1")))
+    assert first["analysis_id"] != second["analysis_id"] and second["reused"] is False
+    assert [row.prompt_version for row in PhotoAnalysis.objects.order_by("created_at")] == [
+        "10ae7b9aea31bba27a3dc0736a19c97ada130c3c2b450f134011a2961b638a06",
+        "f" * 64,
+    ]
+    assert trip.component_requests.filter(type="V01").count() == 1
+
+
+def test_the_database_refuses_a_second_accepted_analysis_for_the_same_photo_and_versions(
+    two_photos, trip
+):
+    run(trip, Gateway(handoff.example("l1")))
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PhotoAnalysis.objects.create(
+            trip=trip,
+            revision=kept.revision,
+            asset_ref=P01,
+            content_hash=kept.content_hash,
+            status=ACCEPTED,
+            description="Другое",
+            model_call_id=uuid.uuid4(),
+            model_id=MODEL,
+            prompt_version=kept.prompt_version,
+            config_version=kept.config_version,
+            input_hash="e" * 64,
+        )
+    assert counts(trip) == (1, 1, 2, 2, 1, 0)
+
+
+def test_a_result_made_for_a_revision_that_moved_on_is_discarded(
+    world, trip, photos, private_media
+):
+    """The person changed the trip while the model was working: the answer is
+    not stored, not even as a failure, and the error says which revision is in
+    force."""
+    one_photo(world, trip, photos, private_media)
+
+    def edit_meanwhile(prompt):
+        move_on(trip)
+        return handoff.example("l1")
+
+    gateway = Gateway(edit_meanwhile)
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "conflict",
+        409,
+        False,
+    )
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert gateway.calls == 1  # the call was made; its result is thrown away
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+def test_a_failure_of_a_revision_that_moved_on_is_kept_for_no_revision(
+    world, trip, photos, private_media
+):
+    one_photo(world, trip, photos, private_media)
+
+    def broken_meanwhile(prompt):
+        move_on(trip)
+        return '{"asset_id": "asset:p01", "description": "Чашка'
+
+    with pytest.raises(NotAnObject):
+        run(trip, Gateway(broken_meanwhile))
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+def test_a_job_made_for_a_revision_that_is_not_in_force_makes_no_call(two_photos, trip):
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, revision=2)
+    assert (caught.value.code, caught.value.details) == (
+        "conflict",
+        {"revision": 1, "expected_revision": 2},
+    )
+    assert gateway.calls == 0 and PhotoAnalysis.objects.count() == 0
+
+
+def test_a_deleted_trip_takes_no_result(world, trip, photos, private_media):
+    one_photo(world, trip, photos, private_media)
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+    assert caught.value.status == 409 and gateway.calls == 0
+    assert PhotoAnalysis.objects.count() == 0
+
+
+def test_a_photo_that_is_no_longer_active_is_not_analysed(two_photos, trip, photos):
+    photos.remove(trip, two_photos[0])
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert gateway.calls == 0 and counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("payload", [{}, {"asset_ref": "object:cup"}, {"asset_ref": "p01"}])
+def test_a_job_that_names_no_photo_is_a_mistake_of_the_caller(two_photos, trip, payload):
+    handler = l1_job.make_handler(Gateway(), model_id=MODEL)
+    job = SimpleNamespace(id=uuid.uuid4(), trip=trip, revision=1, payload=payload, attempts=1)
+    with pytest.raises(ValueError, match="asset_ref"):
+        handler(job)
+    assert PhotoAnalysis.objects.count() == 0
+
+
+def test_a_proxy_that_cannot_be_read_is_a_failure_of_the_photo(world, trip, photos, private_media):
+    asset = one_photo(world, trip, photos, private_media)
+    (private_media / asset["proxy_key"]).unlink()
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(OSError):
+        run(trip, gateway)
+    assert gateway.calls == 0
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    assert kept.failure == {
+        "code": "unreadable",
+        "message": "The photo could not be read for the analysis.",
+        "problems": [],
+        "exception": "FileNotFoundError",
+    }
+    assert kept.input_hash == "" and counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+def test_the_reason_of_an_unexpected_failure_names_its_class_and_never_its_text(
+    world, trip, photos, private_media
+):
+    one_photo(world, trip, photos, private_media)
+    with pytest.raises(RuntimeError):
+        run(trip, Gateway(RuntimeError("a secret-key-abc in the message")))
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    assert kept.failure == {
+        "code": "internal_error",
+        "message": "The analysis could not be completed.",
+        "problems": [],
+        "exception": "RuntimeError",
+    }
+    assert "secret-key" not in json.dumps(kept.failure)
+
+
+def test_what_the_validators_accept_is_what_the_services_store(world, trip, photos, private_media):
+    """An artifact that is the whole photo names no object. Whether the
+    services store it is what the validators say first: a repair gets the
+    chance, and no call is paid for an output that would be refused."""
+    one_photo(world, trip, photos, private_media, "asset:pe02")
+    output = case("pe-02.json")
+    output["requests"][0]["subject_ref"] = "asset:pe02"
+    output["requests"][0]["payload"]["object_ref"] = None
+    problems = list(l1_job.make_validator(trip, 1, "asset:pe02")(output))
+    if problems:
+        with pytest.raises(ApiError):
+            run(trip, Gateway(output), asset_ref="asset:pe02")
+        [kept] = PhotoAnalysis.objects.filter(trip=trip)
+        assert [(problem.path, problem.code) for problem in problems] == codes(
+            kept.failure["problems"]
+        )
+    else:
+        run(trip, Gateway(output), asset_ref="asset:pe02")
+    assert l1.output_problems(output, asset_ref="asset:pe02") == []  # the contract allows it
+
+
+# --- Two writers at once ----------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_handlers_for_one_photo_at_the_same_moment_leave_one_analysis(
+    world, trip, photos, private_media
+):
+    """AC04: duplicate delivery, with both workers already back from the
+    model. The database lets one analysis in; the other finds it."""
+    one_photo(world, trip, photos, private_media)
+    both_back = threading.Barrier(2)
+
+    def answer(prompt):
+        both_back.wait(timeout=30)
+        return handoff.example("l1")
+
+    def attempt(name):
+        gateway = Gateway(answer)
+        try:
+            outcome[name] = run(trip, gateway)
+        except Exception as error:  # reported by the assertions below
+            outcome[name] = error
+        finally:
+            # Each thread has its own connection; the test's teardown needs them closed.
+            connection.close()
+
+    outcome = {}
+    first = threading.Thread(target=attempt, args=("first",))
+    second = threading.Thread(target=attempt, args=("second",))
+    first.start()
+    second.start()
+    first.join(60)
+    second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+
+    [kept, other] = outcome.values()
+    assert not isinstance(kept, BaseException), outcome
+    assert kept["analysis_id"] == other["analysis_id"]
+    assert sorted([kept["reused"], other["reused"]]) == [False, True]
+    assert trip.observation_set.count() == 1 and trip.objectcandidate_set.count() == 1
+    assert Evidence.objects.filter(trip_id=trip.id).count() == 2
+    assert trip.component_requests.count() == 2  # the photo's own request, and the cup
+    assert PhotoAnalysis.objects.filter(trip_id=trip.id, status=ACCEPTED).count() == 1
+
+
+def apply_together(trip, *differences) -> list:
+    """``analysis.accept`` for the photo ``p01`` from as many threads as there
+    are ``differences``, started together and each already holding the answer
+    it stores: what each returned, or the error it raised. A difference holds
+    the keyword arguments that set one thread apart from the other."""
+    start = threading.Barrier(len(differences))
+    outcome = [None] * len(differences)
+
+    def store(index, difference):
+        fields = {
+            "asset_ref": P01,
+            "content_hash": "a" * 64,
+            "model_id": MODEL,
+            "config_version": l1.config_version(MODEL),
+            "input_hash": "d" * 64,
+        } | difference
+        try:
+            start.wait(timeout=30)
+            outcome[index] = analysis.accept(
+                trip, handoff.example("l1"), model_call_id=uuid.uuid4(), **fields
+            )
+        except Exception as error:  # reported by the assertions below
+            outcome[index] = error
+        finally:
+            # Each thread has its own connection; the test's teardown needs them closed.
+            connection.close()
+
+    workers = [
+        threading.Thread(target=store, args=(index, difference))
+        for index, difference in enumerate(differences)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+    assert not any(worker.is_alive() for worker in workers)
+    return outcome
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_job_delivered_twice_after_the_model_answered_stores_one_output(
+    world, trip, photos, private_media
+):
+    """AC04: a redelivery whose two workers both come back from the model with
+    the same answer. The first stores everything once; the second finds that
+    analysis and stores nothing at all -- no observation, object, evidence row
+    or request of any table."""
+    one_photo(world, trip, photos, private_media)
+
+    first, second = apply_together(
+        trip, {"prompt_version": l1.PROMPT_VERSION}, {"prompt_version": l1.PROMPT_VERSION}
+    )
+
+    assert not isinstance(first, BaseException), (first, second)
+    assert not isinstance(second, BaseException), (first, second)
+    assert first.analysis.pk == second.analysis.pk
+    assert sorted([first.reused, second.reused]) == [False, True]
+    # The analysis, one observation, one object, two evidence rows, the photo's
+    # request and the request the answer asked for: once, not twice.
+    assert counts(trip) == (1, 1, 2, 2, 1, 0)
+    assert trip.component_requests.filter(type="V01").count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_make_one_photo_request(
+    world, trip, photos, private_media
+):
+    """Runs that do not take each other's place (another prompt version) still
+    go one after the other for one photo: each makes its own analysis, and the
+    request for the photo itself is not made twice."""
+    one_photo(world, trip, photos, private_media)
+
+    made = apply_together(trip, {"prompt_version": "b" * 64}, {"prompt_version": "c" * 64})
+
+    assert not any(isinstance(one, BaseException) for one in made), made
+    assert [one.reused for one in made] == [False, False]
+    assert len({one.analysis.pk for one in made}) == 2
+    assert counts(trip) == (2, 2, 4, 3, 2, 0)  # two answers; one request for the photo
+    assert trip.component_requests.filter(type="V01").count() == 1
+
+
+# --- The record is written once ----------------------------------------------------
+
+
+def a_row(trip, revision=None, **changes) -> PhotoAnalysis:
+    fields = {
+        "trip": trip,
+        "revision": revision or trips_services.revision_in_force(trip),
+        "asset_ref": P01,
+        "content_hash": "a" * 64,
+        "status": ACCEPTED,
+        "description": "Чашка",
+        "model_call_id": uuid.uuid4(),
+        "model_id": MODEL,
+        "prompt_version": "b" * 64,
+        "config_version": "c" * 64,
+        "input_hash": "d" * 64,
+    }
+    return PhotoAnalysis.objects.create(**(fields | changes))
+
+
+def test_a_photo_analysis_is_written_once_by_the_model(world, trip):
+    row = a_row(trip)
+    row.description = "Другое"
+    with pytest.raises(RuntimeError, match="written once"):
+        row.save()
+    with pytest.raises(RuntimeError, match="not removed on its own"):
+        row.delete()
+    with pytest.raises(RuntimeError, match="written once"):
+        PhotoAnalysis.objects.filter(pk=row.pk).update(description="Другое")
+    with pytest.raises(RuntimeError, match="written once"):
+        PhotoAnalysis.objects.bulk_update([row], ["description"])
+    assert PhotoAnalysis.objects.get(pk=row.pk).description == "Чашка"
+
+
+def test_the_database_refuses_to_change_or_remove_a_photo_analysis(world, trip):
+    row = a_row(trip)
+    with (
+        pytest.raises(DatabaseError, match="evidence"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "UPDATE knowledge_photoanalysis SET description = %s WHERE id = %s", ["x", row.pk]
+        )
+    with (
+        pytest.raises(DatabaseError, match="evidence"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute("DELETE FROM knowledge_photoanalysis WHERE id = %s", [row.pk])
+    assert PhotoAnalysis.objects.get(pk=row.pk).description == "Чашка"
+
+
+def test_analyses_leave_only_with_a_trip_that_was_deleted(two_photos, trip):
+    run(trip, Gateway(handoff.example("l1")))
+    assert counts(trip) == (1, 1, 2, 2, 1, 0)
+    with pytest.raises(DatabaseError, match="evidence"), transaction.atomic():
+        Trip.objects.filter(pk=trip.pk).delete()  # the trip still exists
+    delete_trip(trip)
+    assert PhotoAnalysis.objects.count() == 0 and Evidence.objects.count() == 0
+    assert ComponentRequest.objects.count() == 0
+
+
+def test_the_database_refuses_an_analysis_that_is_not_shaped(world, trip):
+    good = a_row(trip)
+    base = {field.name: getattr(good, field.name) for field in PhotoAnalysis._meta.fields}
+    for name in ("id", "created_at"):
+        base.pop(name)
+    for change in (
+        {"status": "done"},
+        {"asset_ref": "photo:p01"},
+        {"content_hash": "xyz"},
+        {"prompt_version": "xyz"},
+        {"input_hash": "xyz"},
+        {"model_id": ""},
+        {"description": ""},
+        {"model_call_id": None},
+        {"input_hash": None},
+        {"input_hash": ""},
+        {"failure": {"code": "x"}},
+        {"failure": []},
+        {"status": FAILED, "failure": None},
+        {"status": FAILED, "failure": {"code": "x"}},
+    ):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            PhotoAnalysis.objects.create(**(base | change))
+
+    # A failed attempt is a row of its own: a reason, no description, and no
+    # call or input when nothing was sent.
+    failed = a_row(
+        trip,
+        status=FAILED,
+        description="",
+        model_call_id=None,
+        input_hash="",
+        failure={"code": "invalid_output", "message": "…", "problems": []},
+    )
+    assert (failed.status, failed.failure["code"]) == (FAILED, "invalid_output")
+    assert PhotoAnalysis.objects.count() == 2
+
+
+def test_an_asset_record_may_be_a_mapping_or_an_object(two_photos, trip, photos):
+    photos.by_trip[trip.id] = [SimpleNamespace(**asset) for asset in two_photos]
+    run(trip, Gateway(handoff.example("l1")))
+    assert PhotoAnalysis.objects.get().status == ACCEPTED
+
+
+def test_the_id_of_an_asset_may_be_the_reference_itself(two_photos, trip, photos):
+    two_photos[0]["id"] = P01
+    run(trip, Gateway(handoff.example("l1")))
+    assert PhotoAnalysis.objects.get().asset_ref == P01

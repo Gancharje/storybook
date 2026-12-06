@@ -1,0 +1,38 @@
+{
+  "asset_id": "asset:pe01",
+  "description": "На столе стоит белая чашка. Рядом лежит ложка.",
+  "observations": [
+    {
+      "local_id": "ob-cup",
+      "text": "Белая чашка на столе",
+      "certainty": "visible"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "cup",
+      "label": "чашка",
+      "bbox_xyxy": [
+        0.3,
+        0.25,
+        0.6,
+        0.7
+      ],
+      "certainty": "visible",
+      "attributes": []
+    },
+    {
+      "local_id": "spoon",
+      "label": "ложка",
+      "bbox_xyxy": [
+        300,
+        250,
+        600,
+        700
+      ],
+      "certainty": "visible",
+      "attributes": []
+    }
+  ],
+  "requests": []
+}
