@@ -248,7 +248,5 @@ def status(trip):
     return {
         "counts": stage["stages"].get("l2", {}),
         "errors": [item for item in stage["errors"] if item["operation"] == "l2"],
-        "retryable_jobs": [
-            item for item in stage["retryable_jobs"] if item["operation"] == "l2"
-        ],
+        "retryable_jobs": [item for item in stage["retryable_jobs"] if item["operation"] == "l2"],
     }
