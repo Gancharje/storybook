@@ -5,15 +5,15 @@ import io
 import json
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 
-import httpx
 import pytest
 from PIL import Image as PILImage
 
 from travelbook.contracts.problems import Problem
 from travelbook.gateway.interface import Image, Prompt
 from travelbook.gateway.transport import (
-    BASE_URL,
+    HTTPSClient,
     Route,
     TransportError,
     decode,
@@ -114,23 +114,35 @@ def test_rejected_reservation_does_not_send():
         dispatch(request(), route(verified=True), authorize=deny, send=never)
 
 
+def mock_client(status=200, *, data=None):
+    connection = Mock()
+    response = connection.getresponse.return_value
+    response.status = status
+    response.read1.side_effect = [json.dumps(data or {}).encode(), b""]
+    factory = Mock(return_value=connection)
+    return HTTPSClient(connection_factory=factory), factory, connection
+
+
 def test_real_http_serialization_with_mock_transport():
+    client, factory, connection = mock_client(data=answer(cost="0.000123"))
     seen = []
 
-    def handler(req):
+    def sent(*args, **kwargs):
         seen.append("sent")
-        assert str(req.url) == f"{BASE_URL}/chat/completions"
-        assert req.headers["Authorization"] == "Bearer synthetic-fixture"
-        assert json.loads(req.content)["model"] == "deepseek:v4@flash"
-        return httpx.Response(200, json=answer(cost="0.000123"))
+        assert args == ("POST", "/v1/chat/completions")
+        assert kwargs["headers"]["Authorization"] == "Bearer synthetic-fixture"
+        assert json.loads(kwargs["body"])["model"] == "deepseek:v4@flash"
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        result = dispatch(
-            request(),
-            route(verified=True, cost_path=("cost",)),
-            authorize=lambda *_: seen.append("reserved"),
-            send=http_sender(client, "synthetic-fixture"),
-        )
+    connection.request.side_effect = sent
+    result = dispatch(
+        request(),
+        route(verified=True, cost_path=("cost",)),
+        authorize=lambda *_: seen.append("reserved"),
+        send=http_sender(client, "synthetic-fixture"),
+    )
+    factory.assert_called_once_with("api.runware.ai", timeout=10.0)
+    connection.sock.settimeout.assert_called_once_with(90.0)
+    connection.close.assert_called_once()
     assert seen == ["reserved", "sent"]
     assert result.cost_usd == Decimal("0.000123")
     assert result.usage["reasoning_tokens"] == 2
@@ -140,62 +152,65 @@ def test_real_http_serialization_with_mock_transport():
 
 @pytest.mark.parametrize(
     ("status", "code"),
-    [(429, "rate_limited"), (503, "provider_unavailable"), (401, "provider_rejected")]
+    [(429, "rate_limited"), (503, "provider_unavailable"), (401, "provider_rejected")],
 )
 def test_http_failures_do_not_retry(status, code):
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(status, json={"error": "private"})
-
-    with (
-        httpx.Client(transport=httpx.MockTransport(handler)) as client,
-        pytest.raises(TransportError, match=code) as error,
-    ):
+    client, factory, connection = mock_client(status, data={"error": "private"})
+    with pytest.raises(TransportError, match=code) as error:
         dispatch(
             request(),
             route(verified=True),
             authorize=lambda *_: None,
             send=http_sender(client, "synthetic-fixture"),
         )
-    assert len(seen) == 1
+    factory.assert_called_once()
+    connection.request.assert_called_once()
+    connection.close.assert_called_once()
     assert error.value.uncertain
     assert "private" not in str(error.value)
 
 
 def test_timeout_is_uncertain_and_not_retried():
-    seen = []
-
-    def fail(_):
-        seen.append(1)
-        raise httpx.ReadTimeout("sensitive message")
-
+    client, factory, connection = mock_client()
+    connection.getresponse.side_effect = TimeoutError("sensitive message")
     with pytest.raises(TransportError, match="unknown_outcome") as error:
-        dispatch(request(), route(verified=True), authorize=lambda *_: None, send=fail)
-    assert seen == [1]
-    assert error.value.uncertain
-    assert "sensitive" not in str(error.value)
-
-
-def test_no_redirect_followed():
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(302, headers={"Location": "https://example.invalid/"})
-
-    with (
-        httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client,
-        pytest.raises(TransportError, match="unknown_outcome"),
-    ):
         dispatch(
             request(),
             route(verified=True),
             authorize=lambda *_: None,
             send=http_sender(client, "synthetic-fixture"),
         )
-    assert len(seen) == 1
+    factory.assert_called_once()
+    connection.request.assert_called_once()
+    assert error.value.uncertain
+    assert "sensitive" not in str(error.value)
+
+
+def test_no_redirect_followed():
+    client, factory, connection = mock_client(302)
+    connection.getresponse.return_value.getheader.return_value = "https://example.invalid/"
+    with pytest.raises(TransportError, match="unknown_outcome"):
+        dispatch(
+            request(),
+            route(verified=True),
+            authorize=lambda *_: None,
+            send=http_sender(client, "synthetic-fixture"),
+        )
+    factory.assert_called_once()
+    connection.request.assert_called_once()
+
+
+def test_bounded_response():
+    client, _, connection = mock_client()
+    client.response_limit = 10
+    connection.getresponse.return_value.read1.side_effect = [b"a" * 11]
+    with pytest.raises(TransportError, match="unknown_outcome"):
+        dispatch(
+            request(),
+            route(verified=True),
+            authorize=lambda *_: None,
+            send=http_sender(client, "synthetic-fixture"),
+        )
 
 
 @pytest.mark.parametrize("value", [None, "NaN", "Infinity", -1, True, {}])
@@ -233,7 +248,6 @@ def test_valid_fixture_passes_and_semantic_failure_rejected():
 
 
 def test_production_client_has_finite_timeout_and_no_network_at_construction():
-    with make_client() as client:
-        assert client.timeout.connect == 10.0
-        assert client.timeout.read == 90.0
-        assert not client.follow_redirects
+    client = make_client()
+    assert client.connect_timeout == 10.0
+    assert client.read_timeout == 90.0

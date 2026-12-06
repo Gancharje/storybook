@@ -9,9 +9,13 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from http.client import HTTPSConnection
+from time import monotonic
 from typing import Any
 
 from PIL import Image as PILImage
@@ -179,7 +183,7 @@ def decode(result: Receipt, schema: str, validate: Validator | None = None) -> d
     return data
 
 
-# The SDK is injected for tests. The production factory is deliberately not
+# The HTTP sender is injected for tests. The production factory is deliberately not
 # imported from application services until PR-07 can reserve a real attempt.
 Send = Callable[[dict[str, Any]], Mapping[str, Any]]
 Authorize = Callable[[Prompt, Route], None]
@@ -215,42 +219,61 @@ class WireError(Exception):
         self.status_code = status_code
 
 
-def http_sender(client: Any, api_key: str) -> Send:
-    """Use an HTTP client with redirects/retries disabled and a bounded timeout.
+class HTTPSClient:
+    """Fixed-origin TLS client. No redirect, proxy, SDK retry or connection reuse."""
 
-    This callable is private to the gateway. Never put its key into logs.
-    The production client must be built by make_client, after PR-07 integration.
-    """
+    connect_timeout = 10.0
+    read_timeout = 90.0
+    response_limit = 32 * 1024 * 1024
+
+    def __init__(self, connection_factory=HTTPSConnection):
+        self.connection_factory = connection_factory
+
+    def post(self, request, api_key):
+        body = json.dumps(request, ensure_ascii=True, allow_nan=False).encode("utf-8")
+        with closing(
+            self.connection_factory("api.runware.ai", timeout=self.connect_timeout)
+        ) as connection:
+            connection.connect()
+            connection.sock.settimeout(self.read_timeout)
+            deadline = monotonic() + self.read_timeout
+            connection.request(
+                "POST",
+                "/v1/chat/completions",
+                body=body,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
+            with closing(connection.getresponse()) as response:
+                if response.status != 200:
+                    raise WireError(response.status)
+                result = bytearray()
+                while True:
+                    if monotonic() >= deadline:
+                        raise TimeoutError("Response deadline exceeded.")
+                    chunk = response.read1(min(65536, self.response_limit + 1 - len(result)))
+                    if not chunk:
+                        break
+                    result.extend(chunk)
+                    if len(result) > self.response_limit:
+                        raise WireError()
+            return parse_output(bytes(result))
+
+
+def http_sender(client: HTTPSClient, api_key: str) -> Send:
+    """The private gateway transport, only wired after budget enforcement."""
     if not api_key:
         raise TransportError("missing_key")
 
     def send(request: dict[str, Any]) -> Mapping[str, Any]:
-        with client.stream(
-            "POST",
-            f"{BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
-            json=request,
-            follow_redirects=False,
-        ) as response:
-            if response.status_code != 200:
-                raise WireError(response.status_code)
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body.extend(chunk)
-                if len(body) > 32 * 1024 * 1024:
-                    raise WireError()
-        return parse_output(bytes(body))
+        return client.post(request, api_key)
 
     return send
 
 
-def make_client() -> Any:
-    """HTTPX is the pinned OpenAI SDK's HTTP transport in the existing lock."""
-    import httpx
-
-    return httpx.Client(
-        timeout=httpx.Timeout(90.0, connect=10.0, pool=10.0),
-        transport=httpx.HTTPTransport(retries=0),
-        follow_redirects=False,
-        trust_env=False,
-    )
+def make_client() -> HTTPSClient:
+    """Construct a client without network access until dispatch."""
+    return HTTPSClient()
