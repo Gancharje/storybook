@@ -15,6 +15,7 @@ this file.
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -574,6 +575,42 @@ def test_a_nonfinite_number_is_refused(tmp_path):
     bad = tmp_path / "nan.json"
     bad.write_text(json.dumps(document), encoding="utf-8")  # writes a NaN literal
     assert codes_of(bad) == ["unreadable_json"]
+
+
+# -- development only: the golden comparison against the handoff ------------
+
+
+def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
+    """Run with TRAVELBOOK_HANDOFF_DIR set (development); CI has no handoff
+    and skips this. Every slot rectangle and every decoration rule of the
+    package must equal the reference of contracts/templates.json."""
+    handoff = os.environ.get("TRAVELBOOK_HANDOFF_DIR")
+    if not handoff:
+        pytest.skip("TRAVELBOOK_HANDOFF_DIR is not set: no handoff to compare against")
+    reference = json.loads((Path(handoff) / "contracts" / "templates.json").read_bytes())
+    assert len(reference["templates"]) == len(library.templates())
+    assert reference["safe_mm"] == [14, 14, 166, 222]
+    for tref in reference["templates"]:
+        template = library.template(tref["id"])
+        assert template is not None, tref["id"]
+        assert (template.family, template.density, template.page_count) == (
+            tref["family"],
+            tref["density"],
+            tref["page_count"],
+        )
+        assert {slot.id for slot in template.page().slots} == {slot["id"] for slot in tref["slots"]}
+        for slot_id, ref in {s["id"]: s for s in tref["slots"]}.items():
+            assert rect_of(tref["id"], slot_id) == tuple(ref["rect_mm"]), (
+                tref["id"],
+                slot_id,
+            )
+        rules = {d.id: d for d in template.page().decorations}
+        assert len(rules) == len(tref.get("decor", []))
+        for index, corners in enumerate(tref.get("decor", []), start=1):
+            rule = rules[f"rule_{index}"]
+            assert (rule.rect.x, rule.rect.y, rule.rect.right, rule.rect.bottom) == tuple(
+                corners
+            ), (tref["id"], index)
 
 
 # -- the small surface around the library ----------------------------------
