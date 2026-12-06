@@ -3,9 +3,9 @@
 ## Handoff version and repository
 
 - Handoff version: v1.4 ZCode (`TravelBook_MVP_Handoff_v1.4_ZCode.zip`; 129 of 129 checksums verified against `docs/handoff-baseline.sha256`; the package lives outside the repository).
-- Repo, branch: `Gancharje/storybook` (public), default branch `main` at `e9f2f91` (PR-00 … PR-04 are merged). The Lead integrates on `main`; the lanes work on the branches listed under "Running lanes".
+- Repo, branch: `Gancharje/storybook` (public), default branch `main` at `10e539a` (PR-00 … PR-04 are merged). The Lead integrates on `main`; the lanes work on the branches listed under "Running lanes".
 - GitHub repo URL: https://github.com/Gancharje/storybook. Merge policy squash only; `main` is protected by a ruleset; six required checks (`engineering-kit`, `secret-scan`, `lint`, `security`, `test`, `docker`).
-- Working mode since 2026-12-06, on the owner's instruction: five parallel contract-first lanes, one working copy, branch and test database each; the Lead integrates, reviews, runs CI and merges. The 37 pull requests, their scope and their order of merging are unchanged.
+- Working mode since 2026-12-06, on the owner's instruction: five parallel contract-first lanes, one working copy, branch and test database each; the Lead integrates, reviews, runs CI and merges. The 37 pull requests, their scope and their order of merging are unchanged. On 2026-12-06 at about 21:04 the usage limit of the account stopped four agents at work; what they had written was committed as it stood (under "Being written"), and since then at most three agents run at one time, the critical path first.
 
 ## Environment and run commands (no secrets)
 
@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-05 — Durable jobs, revision and retry primitives, lane A, on `tb/pr-05-durable-jobs` (from `main` at `e9f2f91`): running. Next in the order of the index: PR-06, PR-07; the modules PR-08, PR-16, PR-17, PR-19 and PR-35 are written ahead of their turn (below) and are merged when the pull requests before them are merged.
+PR-05 — Durable jobs, revision and retry primitives, lane A, on `tb/pr-05-durable-jobs` (from `main` at `e9f2f91`): running; its model, registry, services, runner and reconciler are committed as work in progress (`0fbb8aa`), without their tests yet. Started ahead of their turn to shorten the critical path: PR-06 (lane E, stacked on the job model of PR-05) and PR-10 (lane B, stacked on PR-09). Next in the order of the index: PR-06, PR-07; the modules PR-08, PR-09, PR-12, PR-16, PR-17, PR-19 and PR-35 are written ahead of their turn (below) and are merged when the pull requests before them are merged.
 
 ## Completed PRs with evidence
 
@@ -33,15 +33,19 @@ PR-03 in full, on its final state: one independent review (4 medium and 7 low fi
 
 ## Pending/blocked PRs — implemented, waiting for integration
 
-Each module is written against the agreed contracts, committed on its branch and green in the full suite of CI (draft pull request). None of them is integrated: what each one waits for is named.
+Each module is written against the agreed contracts and committed on its branch, with a draft pull request; the state of its tests and of CI stands in its line. None of them is integrated: what each one waits for is named.
 
 | Module | Branch, draft pull request | State | Waits for |
 |---|---|---|---|
-| PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `68d1594`, https://github.com/Gancharje/storybook/pull/7 | implemented; 178 targeted tests; full suite in CI green (run 47657330035) | the jobs runner (PR-05), the gateway with its budget (PR-07), `trips.services.assets_ready` of PR-04, then review and merge after PR-07 |
+| PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `58f7fe0` (rebased onto `main` at `10e539a`, after PR-04; the seam with the real upload is tested), https://github.com/Gancharje/storybook/pull/7 | implemented; 879 targeted tests after the rebase; full suite in CI green (run 47670066663) | the jobs runner (PR-05), the gateway with its budget (PR-07), then review and merge after PR-07 |
+| PR-09 L2 thematic grouping | `tb/pr-09-l2-grouping` at `94967a0` (stacked on PR-08), https://github.com/Gancharje/storybook/pull/22 | implemented; 1064 passed, 1 skipped in the targeted files, among them the test of the seam that uploads real photos | PR-08; review and merge after PR-08 |
+| PR-12 Interview web interface | `tb/pr-12-interview-interface` at `6f54eea` (on `main` at `10e539a`), https://github.com/Gancharje/storybook/pull/21 | implemented against the service contract; 220 passed, 1 skipped; six checks green in CI; the pages are in English and Russian | the session of PR-11 behind the contract (`tests/interview_standin.py` stands in for it until then); review and merge after PR-11 |
 | PR-16 L5 global literary plan | `tb/pr-16-literary-plan` at `85da162` (rebased onto `main`; a replaced plan no longer keeps its trip from being deleted), https://github.com/Gancharje/storybook/pull/8 | implemented; 388 targeted tests after the rebase | real records of L1–L4 and of the interview; review and merge after PR-15 |
-| PR-17 L5 literary writing and text components | `tb/pr-17-literary-writing` at `94bbe19` (stacked on PR-16), https://github.com/Gancharje/storybook/pull/15 | implemented; 806 targeted tests; the full suite runs in CI on the draft | the snapshot (PR-15), the gateway (PR-06), the job runner (PR-05); review and merge after PR-15 |
+| PR-17 L5 literary writing and text components | `tb/pr-17-literary-writing` at `94bbe19` (stacked on PR-16), https://github.com/Gancharje/storybook/pull/15 | implemented; 806 targeted tests; the full suite runs in CI on the draft (run 47687147012) | the snapshot (PR-15), the gateway (PR-06), the job runner (PR-05); review and merge after PR-15 |
 | PR-19 Component registry and lifecycle | `tb/pr-19-component-lifecycle` at `a963ba6`, https://github.com/Gancharje/storybook/pull/9 | implemented; 415 targeted tests; full suite in CI green (run 47657362933) | review and merge after PR-15; the `svg` storage suffix and the text components (PR-21, PR-24) for I04 and I09 |
 | PR-35 Production deployment configuration (independent part) | `tb/pr-35-deployment-config` at `d69d07b`, https://github.com/Gancharje/storybook/pull/6 | implemented; 48 targeted tests; all seven checks green, the production smoke job included (run 47666020664: first release, probes over TLS, backup, a changed backup refused, the restore that undoes a change, a restart without loss, a second release, the rollback, the watchdog) | the decisions of the owner below; merge after PR-34 |
+
+Being written — work in progress on a branch, none of it a module yet and none of it claimable: PR-05 `tb/pr-05-durable-jobs` at `0fbb8aa` (the job model and its migration, the registry, the services, the runner, the Celery task, the reconciler and the smoke command are written; the API, the tests and the Compose step of CI are not); PR-18 `tb/pr-18-manuscript-review` at `4ddea6a` (the review reader, the flow, the models and the migration are written; no test yet, lint outstanding); PR-20 `tb/pr-20-artifact-production` at `f588c9c` (production, photos, segmentation, the catalogue rules and three test files are written; lint outstanding, the tests not yet green); PR-06 `tb/pr-06-runware-gateway` and PR-10 `tb/pr-10-l3-planner` (started, no commit yet).
 
 Known and not done in these modules: the host-made photo request (V01) and the readiness of the assets in PR-08; the record of omissions with reasons in a plan is not enforced (the contract has `exclusions`, the handoff example leaves it empty) in PR-16; `reachability_report` returns `evaluated: false` until PR-21 in PR-19; the deployment has no global cap setting yet, `config/` is not in the image and the deployment check of the `docker` job is informational — all in the integration pull requests of the modules concerned. Known and not done in PR-04: the pages are in English only so far (the spec asks for RU/EN; the interview page is written in both languages in PR-12, the other pages follow before PR-31); the decisions of PR-04 are ADR-0033.
 
@@ -49,17 +53,17 @@ A module of a lane is listed here as soon as it is committed on its branch, and 
 
 ## Running lanes (subagents)
 
-Five lanes work at the same time; each has its own working copy, branch, test database and list of files it owns.
+Each lane has its own working copy, branch, test database and list of files it owns. Three agents run at one time (the usage limit of the account); two lanes are paused on work that is committed.
 
 | Lane | Assignment now | Working copy, branch | Delivered before |
 |---|---|---|---|
-| A Core & Infrastructure | PR-05 Durable jobs, revision and retry primitives | `lanes/A2`, `tb/pr-05-durable-jobs` | PR-04 (merged) |
-| B Knowledge & Interview | PR-09 L2 grouping | `lanes/B`, `tb/pr-09-l2-grouping` | PR-08 (module) |
-| C Editorial Intelligence | PR-18 L5 review, bounded revision, the generate flow | `lanes/C2`, `tb/pr-18-manuscript-review` | PR-16, PR-17 (modules) |
-| D Visual LEGO & Publishing | PR-20 Photo production (real Runware path) | `lanes/D`, `tb/pr-20-artifact-production` | PR-19 (module) |
-| E UX, QA & Deployment | PR-12 Interview web interface (against the service contract that PR-11 implements) | `lanes/E`, `tb/pr-12-interview-interface` | PR-35 (configuration) |
+| A Core & Infrastructure | PR-05 Durable jobs, revision and retry primitives (finishing: API, tests, Compose step of CI) | `lanes/A2`, `tb/pr-05-durable-jobs` | PR-04 (merged) |
+| B Knowledge & Interview | PR-10 L3 funnel contracts and planner | `lanes/B2`, `tb/pr-10-l3-planner` | PR-08, PR-09 (modules) |
+| C Editorial Intelligence | paused — PR-18 L5 review and the generate flow, to be resumed | `lanes/C2`, `tb/pr-18-manuscript-review` | PR-16, PR-17 (modules) |
+| D Visual LEGO & Publishing | paused — PR-20 photo production, to be resumed | `lanes/D`, `tb/pr-20-artifact-production` | PR-19 (module) |
+| E UX, QA & Deployment | PR-06 Runware gateway and offline adapter (stacked on the job model of PR-05) | `lanes/E2`, `tb/pr-06-runware-gateway` | PR-12 (module), PR-35 (configuration) |
 
-Queue of each lane after its current assignment (rebalanced on 2026-12-06, because the chain of lane D was the longest; the scope and the order of merging of the 37 pull requests are unchanged): A — PR-06, 07; B — PR-10, 11, 13, 14, 15; C — PR-23, 24, 25; D — PR-21, 22, 26, 27, 28; E — PR-29 … PR-36.
+Queue of each lane after its current assignment (rebalanced on 2026-12-06, because the chain of lane D was the longest; PR-06 was moved from lane A to lane E to shorten the critical path; the scope and the order of merging of the 37 pull requests are unchanged): A — PR-07; B — PR-11, 13, 14, 15; C — PR-18, 23, 24, 25; D — PR-20, 21, 22, 26, 27, 28; E — PR-29 … PR-36.
 
 ## External blockers (owner side)
 
@@ -76,7 +80,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 - `main` at `19fddaf`: `python -m pytest tests/test_core_refs.py tests/test_contracts.py tests/test_knowledge.py tests/test_architecture.py` → 275 passed (35 + 123 + 70 + 48); full suite in CI, run 47658068857 on the same tree — six checks green; ruff clean; gitleaks on every staged change: no leaks.
 - PR-04 on `main` (`9b54f37`) plus its change: after the review and two test fixes, the eighteen files of trips, upload, pages, API, architecture, migrations, storage, references, contracts, core, settings, health and knowledge → 955 passed, 6 skipped in 65.9 s; before it, `python -m pytest tests/test_assets_images.py tests/test_assets_services.py tests/test_upload_api.py tests/test_upload_page.py tests/test_knowledge.py tests/test_accounts.py tests/test_accounts_gate.py tests/test_celery.py -q` → 464 passed in 74.4 s and the twelve other files → 539 passed, 6 skipped in 39.0 s; `ruff check` and `ruff format --check` clean; `makemigrations --check --dry-run` → no changes. The two tests of `tests/test_knowledge.py` that failed on the old base pass on `main` (PR #5). In a real browser against the test server: five files sent one per request gave three added and two refused with their reasons, the count read "3 of 200", a rotated photo stood upright at 213 × 320, three lost connections were sent again under one `Idempotency-Key` and the photo was added once, a removal left "4 of 200" after reload.
-- Lanes, as each reported (targeted tests on the development machine; the full suite of each module ran in CI on its draft pull request): PR-08 — 178 tests green; PR-16 — 147; PR-19 — 415 after its rebase; PR-35 — 44. Each lane runs them against its own test database. The reports of the modules now being written are recorded here when they arrive.
+- Lanes, as each reported (targeted tests on the development machine; the full suite of each module ran in CI on its draft pull request): PR-08 — 879 passed on the rebased head; PR-09 — 1064 passed, 1 skipped; PR-12 — 220 passed, 1 skipped; PR-16 — 147 before its rebase, 388 after it; PR-17 — 806 passed, 2 skipped; PR-19 — 415 after its rebase; PR-35 — 48. Each lane runs them against its own test database. The reports of the modules now being written are recorded here when they arrive.
 - Gates: offline G0 not run (the offline end-to-end run is PR-31) / live Runware G1 blocked (no live call yet) / real trip G2 blocked (photo set not provided) / art provider G3 not run / artistic review G4 not run / POD G5 out of scope / deployed G6 blocked (PR-35/36).
 - No claim of security is made from the scan hook of the development environment: it reported an incomplete scan before every commit; its full audit has not been run.
 
@@ -86,8 +90,8 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Next precise action
 
-1. PR-05 (lane A): on its report — one independent review, CI on the final head including the Compose step, squash merge; PR-06 starts from the job model of PR-05.
-2. Lanes B, D, E report PR-09, PR-20, PR-12 and lane C PR-18: rebase, targeted tests, draft pull request, next assignment each; every module is merged only in the order of the index, with an independent review before its merge.
+1. PR-05 (lane A): on its report — one independent review, CI on the final head including the Compose step, squash merge. PR-06 (lane E) is then rebased onto `main` with the final job model.
+2. Lanes B and E report PR-10 and PR-06; lanes C and D resume PR-18 and PR-20 when an agent's place is free (at most three agents at one time). Every module is rebased, reviewed once and merged only in the order of the index: PR-05 → PR-06 → PR-07 → PR-08 → PR-09 → PR-10 → …
 3. The deployment module (draft PR #6) is green, smoke job included; it waits for its turn and the decisions of the owner.
 
 ## Runware budget ledger
