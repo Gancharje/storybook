@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import unicodedata
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
@@ -38,6 +38,9 @@ from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
 from travelbook.core.refs import KINDS, LocalIds, Ref, valid_id
 from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from travelbook.contracts.checks import Expected
 
 # The reference members of a payload, and the kind each one must have. The id
 # of a node and the two ends of an edge of a map (V11) name nodes of the map,
@@ -129,6 +132,8 @@ def _read(
             # contract is the one that refuses a null where none is allowed.
             if key in PAYLOAD_REFS and value is not None:
                 reading.any(value, PAYLOAD_REFS[key], where)
+    # What the host alone sets is not sent: not a status, not a path.
+    problems.extend(_host_field_problems(item, path))
     return problems.items, read
 
 
@@ -297,7 +302,14 @@ def hash_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) -> Component:
+def add_text(
+    request: ComponentRequest,
+    text: str,
+    *,
+    provenance_value: dict,
+    original_text: Expected | None = None,
+    expected_revision: int | None = None,
+) -> Component:
     """The text component made for a text request (T01–T10)."""
     if not request.type.startswith("T"):
         raise ValueError("only a text request takes a text")
@@ -308,7 +320,19 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
     with transaction.atomic():
-        return Component.objects.create(
+        # The lifecycle reads the tables of this module; the request is ready
+        # only once its component exists (``catalog.lifecycle``).
+        from travelbook.catalog import lifecycle
+
+        current, existing = lifecycle.text_target(
+            request,
+            text,
+            original_text=original_text,
+            expected_revision=expected_revision,
+        )
+        if existing is not None:
+            return existing
+        component = Component.objects.create(
             request=request,
             type=request.type,
             role=request.role,
@@ -318,7 +342,46 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
             content_hash=hash_text(text),
             provenance=dict(provenance_value),
             review_status=ReviewStatus.PENDING,
+            source_refs=lifecycle.source_links(current),
+            cache_key=current.cache_key,
+            production_version=lifecycle.TEXT_PRODUCTION,
         )
+        lifecycle.made(current)
+        request.status = current.status
+        return component
+
+
+# --- PR-19: what the host alone sets ---------------------------------------------
+
+# The members of a request item that the host alone sets. An item that
+# carries one is refused with a problem of its own, beside whatever the
+# contract of the item says of an unknown member: a status is never sent.
+_HOST_ONLY = (
+    "status",
+    "file_key",
+    "content_hash",
+    "cache_key",
+    "active",
+    "review_status",
+    "generator",
+    "geometry",
+    "production_version",
+)
+
+
+def _host_field_problems(item: object, path: str) -> list[Problem]:
+    """The host-owned members a request item carries."""
+    if not isinstance(item, dict):
+        return []
+    return [
+        Problem(
+            f"{path}.{name}",
+            "host_field",
+            f"{name} is not for a request to carry: the host alone sets it",
+        )
+        for name in _HOST_ONLY
+        if name in item
+    ]
 
 
 __all__ = [
