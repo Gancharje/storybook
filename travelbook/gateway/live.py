@@ -207,6 +207,10 @@ def complete_live(request, *, trip, job, schema, validate=None):
         raise _pause()
     try:
         plan = load_live_plan(request.operation)
+        if job.config_version.startswith("live-") and job.config_version != (
+            "live-" + plan.quote.snapshot_hash
+        ):
+            raise budget.BudgetDenied("configuration_changed")
         _settings_scope(trip.pk)
     except budget.BudgetDenied:
         raise _pause() from None

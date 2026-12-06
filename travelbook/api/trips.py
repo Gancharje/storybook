@@ -7,7 +7,9 @@ service's (``travelbook.trips.services``): nothing here looks at a model.
 from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
+from travelbook.core.errors import invalid
 from travelbook.jobs import services as jobs
+from travelbook.knowledge import visual
 from travelbook.trips import services
 
 
@@ -39,7 +41,18 @@ class TripView(ApiView):
 
     def get(self, request, trip_id, *args, **kwargs):
         trip = services.get_trip(request.user, trip_id)
-        return JsonResponse({**services.trip_payload(trip), "progress": jobs.progress(trip)})
+        analysis = visual.status(trip)
+        return JsonResponse(
+            {
+                **services.trip_payload(trip),
+                "progress": jobs.progress(trip),
+                "analysis": analysis,
+                "allowed_actions": {
+                    "analyze": analysis["total"] > 0 and trip.phase in {"draft", "ingesting"},
+                    "retry": any(photo.get("retryable") for photo in analysis["photos"]),
+                },
+            }
+        )
 
 
 class RetryView(ApiView):
@@ -53,6 +66,24 @@ class RetryView(ApiView):
                 trip,
                 data.get("job_id"),
                 revision=data.get("expected_revision"),
+                key=request.headers.get("Idempotency-Key"),
+            ),
+            status=202,
+        )
+
+
+class AnalyzeView(ApiView):
+    """Seal the active snapshot; all operations are queued after commit."""
+
+    def post(self, request, trip_id, *args, **kwargs):
+        data = json_object(request)
+        if set(data) != {"expected_revision"}:
+            raise invalid("Provide only expected_revision.")
+        return JsonResponse(
+            visual.start(
+                request.user,
+                trip_id,
+                revision=data["expected_revision"],
                 key=request.headers.get("Idempotency-Key"),
             ),
             status=202,

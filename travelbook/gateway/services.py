@@ -7,8 +7,11 @@ from time import monotonic
 
 from django.conf import settings
 
+from travelbook.core.errors import conflict
+from travelbook.gateway.budget import BudgetDenied
 from travelbook.gateway.interface import Answer
 from travelbook.gateway.live import complete_live
+from travelbook.gateway.live_policy import load_live_plan
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.prompts import input_digest
 from travelbook.gateway.transport import OPERATIONS, Receipt, TransportError, decode
@@ -79,3 +82,37 @@ class FixtureCompleter:
         finally:
             row.latency_ms = int((monotonic() - started) * 1000)
             row.save(update_fields=["status", "error_code", "latency_ms"])
+
+
+def accepted_provenance(trip, call_id, *, revision, operation, job_id):
+    """Only accepted calls in this exact scope can support domain evidence."""
+    row = ModelCall.objects.filter(
+        pk=call_id,
+        trip=trip,
+        revision=revision,
+        operation=operation,
+        job_id=job_id,
+        status="accepted",
+    ).first()
+    if row is None:
+        raise JobFailure("invalid_contract")
+    return {
+        "producer": operation.upper(),
+        "model_call": str(row.pk),
+        "input_hash": row.input_hash,
+        "prompt_version": row.prompt_version,
+        "model_id": row.model,
+    }
+
+
+def visual_config_version():
+    """Seal the configured route, never accept model selection from the browser."""
+    if settings.LLM_MODE == "offline":
+        return "offline-fixture-v1"
+    if settings.LLM_MODE != "live":
+        raise conflict("Analysis configuration is unavailable.")
+    try:
+        plan = load_live_plan("l1")
+    except BudgetDenied:
+        raise conflict("The live analysis configuration is not verified.") from None
+    return "live-" + plan.quote.snapshot_hash

@@ -9,6 +9,9 @@ class KnowledgeConfig(AppConfig):
 
     def ready(self):
         # Say who answers for the references this module owns.
-        from travelbook.knowledge import refs
+        from travelbook.jobs import services as jobs
+        from travelbook.knowledge import refs, visual
 
         refs.register_resolvers()
+        jobs.register_handler("l1", visual.worker_prepare)
+        jobs.register_handler("barrier_l1", visual.prepare_barrier)

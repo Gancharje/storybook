@@ -218,3 +218,10 @@ button:disabled {
   overflow-wrap: anywhere;
   margin: 0.4rem 0;
 }
+
+#analysis-progress progress {
+  display: block;
+  width: 100%;
+  height: 1.25rem;
+  accent-color: var(--accent);
+}

@@ -1,10 +1,11 @@
 {% extends "web/base.html" %}
+{% load static %}
 {% block title %}{{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
 {% block content %}
 <h1>{{ trip.name|default:"Untitled trip" }}</h1>
 <dl class="facts">
   <dt>Language</dt><dd>{{ trip.get_language_display }}</dd>
-  <dt>Phase</dt><dd>{{ trip.get_phase_display }}{% if trip.stage_status != "ok" %} ({{ trip.get_stage_status_display }}){% endif %}</dd>
+  <dt>Phase</dt><dd id="trip-phase">{{ trip.get_phase_display }}{% if trip.stage_status != "ok" %} ({{ trip.get_stage_status_display }}){% endif %}</dd>
   <dt>Revision</dt><dd>{{ trip.current_revision }}</dd>
   <dt>Created</dt><dd><time datetime="{{ trip.created_at|date:'Y-m-d\TH:i:sO' }}">{{ trip.created_at|date:"Y-m-d H:i" }}</time></dd>
 </dl>
@@ -25,6 +26,16 @@
     <button type="submit">Upload</button>
   </form>
   {% endif %}
+  {% if analysis.total and trip.phase == "draft" or analysis.total and trip.phase == "ingesting" %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="analyze">
+    <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+    <input type="hidden" name="batch_key" value="{{ batch_key }}_analyze">
+    <p class="help">Start analysis of all {{ analysis.total }} photos. The snapshot will be sealed.</p>
+    <button type="submit">Analyze all photographs</button>
+  </form>
+  {% endif %}
   {% if upload_error %}<p role="alert" class="errors">{{ upload_error }}</p>{% endif %}
   {% if upload_result %}
   <div role="status" class="note">
@@ -35,11 +46,37 @@
     {% endfor %}</ul>
   </div>
   {% endif %}
+  {% if trip.phase == "analyzing" or trip.phase == "grouping" %}
+  <section id="analysis-progress" aria-labelledby="analysis-title"
+      data-url="/api/v1/trips/{{ trip.id }}" data-revision="{{ trip.current_revision }}"
+      data-phase="{{ trip.phase }}">
+    <h3 id="analysis-title">Visual analysis</h3>
+    <p id="analysis-count" role="status" aria-live="polite">{{ analysis.accepted }} / {{ analysis.total }} photographs analyzed</p>
+    <progress id="analysis-meter" value="{{ analysis.accepted }}" max="{{ analysis.total }}"
+        aria-labelledby="analysis-count"></progress>
+    <p id="analysis-note" class="help">{% if trip.phase == "grouping" %}Coverage verified; grouping is next.{% elif analysis.barrier.status == "failed" %}Coverage verification failed. Analysis cannot proceed.{% else %}All photographs must be analyzed before grouping. Paused jobs require a verified configuration and budget.{% endif %}</p>
+    <p id="analysis-connection" class="help" role="status"></p>
+    <p><a href="">Refresh analysis status</a></p>
+  </section>
+  <script defer src="{% static 'web/analysis.js' %}"></script>
+  {% endif %}
   <ul class="photo-grid">
     {% for photo in photos %}
-    <li><img src="{{ photo.thumbnail_url }}" alt="{{ photo.name }}" loading="lazy"
+    <li data-asset-ref="asset:{{ photo.asset_id }}"><img src="{{ photo.thumbnail_url }}" alt="{{ photo.name }}" loading="lazy"
         width="160" height="120">
       <span class="photo-name">{{ photo.name }}</span>
+      {% if trip.phase == "analyzing" or trip.phase == "grouping" %}
+      <p class="meta" data-analysis-state>{{ photo.analysis.analysis_status }}{% if photo.analysis.error %} — {{ photo.analysis.error }}{% endif %}</p>
+      <form method="post" data-retry-form {% if not photo.analysis.retryable %}hidden{% endif %}>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="retry">
+        <input type="hidden" name="job_id" value="{{ photo.analysis.job_id|default:'' }}">
+        <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+        <input type="hidden" name="batch_key" value="{{ batch_key }}_retry_{{ forloop.counter }}">
+        <button type="submit">Retry this photo</button>
+        <p class="help" data-retry-after>{% if photo.analysis.retry_after %}Available after {{ photo.analysis.retry_after }}{% endif %}</p>
+      </form>
+      {% endif %}
       {% if trip.phase == "draft" or trip.phase == "ingesting" %}
       <form method="post">
         {% csrf_token %}

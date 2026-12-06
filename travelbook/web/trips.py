@@ -15,6 +15,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import ApiError
+from travelbook.jobs import services as jobs
+from travelbook.knowledge import visual
 from travelbook.trips import assets, services
 from travelbook.web.forms import TripForm
 
@@ -75,6 +77,14 @@ def trip(request, trip_id):
                         revision=revision,
                     )
                     return redirect("trip", trip_id=trip_id)
+                elif action == "analyze":
+                    visual.start(request.user, trip_id, key=key, revision=revision)
+                    return redirect("trip", trip_id=trip_id)
+                elif action == "retry":
+                    jobs.retry_request(
+                        owned, request.POST.get("job_id"), key=key, revision=revision
+                    )
+                    return redirect("trip", trip_id=trip_id)
                 else:
                     message = "Unknown action."
             except ValueError:
@@ -85,6 +95,8 @@ def trip(request, trip_id):
                 message = error.message
         owned = services.get_trip(request.user, trip_id)
         page = assets.list_assets(request.user, trip_id, after=request.GET.get("after"), limit=50)
+        analysis = visual.status(owned)
+        visual.attach_status(page["assets"], analysis)
     except ApiError as error:
         raise _missing(error) from None
     return render(
@@ -93,6 +105,7 @@ def trip(request, trip_id):
         {
             "trip": owned,
             "photos": page["assets"],
+            "analysis": analysis,
             "next": page["next"],
             "batch_key": uuid.uuid4().hex,
             "upload_result": result,

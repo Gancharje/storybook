@@ -512,3 +512,34 @@ def check_external_dispatch(job, trip, operation):
         or current.operation != operation
     ):
         raise JobFailure("not_dispatched")
+
+
+def photo_jobs(trip, asset_refs):
+    """Public fields only, no queue payload or model result."""
+    wanted = set(asset_refs)
+    result = {}
+    rows = Job.objects.filter(trip=trip, revision=trip.current_revision, operation="l1").order_by(
+        "created_at", "pk"
+    )
+    for job in rows:
+        ref = job.payload.get("asset_ref")
+        if isinstance(ref, str) and ref in wanted:
+            result[ref] = public_job(job)
+    return result
+
+
+def all_photo_jobs_succeeded(trip, job_ids):
+    """Check the exact sealed job manifest, not just a count."""
+    rows = Job.objects.filter(
+        trip=trip, revision=trip.current_revision, operation="l1", pk__in=job_ids
+    )
+    return len(set(job_ids)) == len(job_ids) == rows.filter(status=State.SUCCEEDED).count()
+
+
+def barrier_progress(trip):
+    job = (
+        Job.objects.filter(trip=trip, revision=trip.current_revision, operation="barrier_l1")
+        .order_by("created_at", "pk")
+        .first()
+    )
+    return public_job(job) if job else None

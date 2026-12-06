@@ -24,7 +24,7 @@ def build_prompt(operation, context, *, selector="", images=()):
     contract = json.dumps(_plain(schema(operation)), ensure_ascii=False, separators=(",", ":"))
     system = f"{common}\n\n{role}\n\nOutput JSON schema:\n{contract}"
     version = hashlib.sha256(system.encode("utf-8")).hexdigest()
-    user = json.dumps(dict(context), ensure_ascii=False, allow_nan=False, sort_keys=True)
+    user = json.dumps(_plain(context), ensure_ascii=False, allow_nan=False, sort_keys=True)
     return Prompt(operation, version, system, user, tuple(images), selector)
 
 
