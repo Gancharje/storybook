@@ -1,4 +1,4 @@
-"""The plan of a trip: the only code that writes it.
+"""The plan of a trip and its generation: the only code that writes them.
 
 ``apply_plan`` stores a plan the validators accepted, in the revision in
 force: a result that was made for another revision gets 409 and nothing is
@@ -11,6 +11,11 @@ completer the gateway provides, and stores what came back. The caller is
 responsible for the right to the trip: a job reaches it through its trip. One
 job makes one plan: a job delivered twice is answered from the database,
 without a second call and without a second stored plan.
+
+The generation of a trip (PR-18) is asked for by its owner alone:
+``generate`` is the explicit Generate, ``manuscript_state`` what a person or
+a client reads of the manuscript and of its flow, and ``approve`` the human
+gate. A review of the model is never that approval.
 """
 
 from __future__ import annotations
@@ -23,10 +28,12 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from travelbook.contracts.problems import Problem, refusal
-from travelbook.core.errors import unprocessable
+from travelbook.core.clock import iso
+from travelbook.core.errors import CONFLICT, ApiError, invalid, unprocessable
 from travelbook.core.refs import Ref
+from travelbook.editorial import idempotency
 from travelbook.editorial.assembly import PlanInput
-from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.models import Approval, EditorialPlan, NarrativeText, NarrativeUnit
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
@@ -314,10 +321,253 @@ def plan_result(plan: EditorialPlan) -> dict[str, Any]:
     }
 
 
+# --- The generation of a trip (PR-18) ------------------------------------------------------
+
+GENERATE = "generate"
+APPROVE = "approve"
+PLAN_OPERATION = "l5_plan"
+ACCEPTED = 202
+# The phases of a trip (spec/01) from which its text is written: those after
+# the interview is closed. The interview is closed by the service of the trips
+# that owns the move (PR-11), when there is one.
+INTERVIEWING = "interviewing"
+AFTER_THE_INTERVIEW = ("interview_closed", "editing", "producing", "rendered", "approved")
+
+CLOSE_INTERVIEW_MESSAGE = "close_interview is true or false."
+INTERVIEW_OPEN_MESSAGE = "The interview of this trip is not closed. Close it to write the text."
+NOT_READY_MESSAGE = "The text of this trip is not ready to be approved."
+APPROVED_MESSAGE = "The text of this revision was approved already."
+
+
+def _flow():
+    """The flow, the manuscript and the review. Imported when they are used
+    and not when this module is imported: all three read the plan, and write
+    it, through this module."""
+    from travelbook.editorial import flow, manuscript, reviewing
+
+    return flow, manuscript, reviewing
+
+
+def _close_interview(trip) -> None:
+    """Close the interview of a trip that is still in it. The move belongs to
+    the trips (``interviewing -> interview_closed``, PR-11): the service that
+    makes it is called where it exists, and until then nothing here changes
+    the phase of a trip."""
+    close = getattr(trips, "close_interview", None)
+    if close is not None:
+        close(trip)
+
+
+def generate(
+    trip, *, close_interview, idempotency_key, expected_revision: int | None = None
+) -> dict[str, Any]:
+    """The explicit Generate of the owner of a trip (spec/02): the flow of L5
+    starts for the revision in force.
+
+    The revision must be the one in force (409). A trip is written from a
+    closed interview: with ``close_interview`` the interview is closed first
+    while the trip is still in it, as far as the trips let that be done; a
+    trip that is not past its interview is refused (409 ``interview_open``)
+    and changed by nothing. What starts is one job, the plan of the revision;
+    the units and the review follow it (``flow``). Sent again for the same
+    revision it is the same job (202): nothing starts twice. A request sent
+    again under its key gets the answer that was kept.
+    """
+    flow, _manuscript, _reviewing = _flow()
+    if close_interview is not None and not isinstance(close_interview, bool):
+        raise invalid(CLOSE_INTERVIEW_MESSAGE, {"close_interview": [CLOSE_INTERVIEW_MESSAGE]})
+    user = trip.owner
+    key = idempotency.key_of(idempotency_key)
+    expected = idempotency.revision_of(expected_revision)
+    fingerprint = idempotency.fingerprint_of(GENERATE, bool(close_interview), expected)
+    earlier = idempotency.answered(user, trip, key)
+    if earlier is not None:
+        return idempotency.replayed(earlier, fingerprint)[1]
+    with transaction.atomic():
+        earlier = idempotency.answered(user, trip, key)
+        if earlier is not None:
+            return idempotency.replayed(earlier, fingerprint)[1]
+        # The row of the trip is locked from here to the end of the
+        # transaction: the check and what follows are one.
+        revision = trips.revision_in_force(trip, expected_revision=expected)
+        trip.refresh_from_db(fields=["phase"])
+        if close_interview and trip.phase == INTERVIEWING:
+            _close_interview(trip)
+            trip.refresh_from_db(fields=["phase"])
+        if trip.phase not in AFTER_THE_INTERVIEW:
+            raise ApiError(
+                "interview_open",
+                INTERVIEW_OPEN_MESSAGE,
+                CONFLICT,
+                {"revision": revision.number, "phase": trip.phase},
+            )
+        job, _created = flow.jobs().enqueue(
+            trip, operation=PLAN_OPERATION, payload=None, revision=revision.number
+        )
+        answer = {"job_id": str(job.id), "revision": revision.number, "phase": trip.phase}
+        idempotency.remember(user, trip, key, fingerprint, ACCEPTED, answer)
+    return answer
+
+
+def manuscript_state(trip) -> dict[str, Any]:
+    """The manuscript of a trip in the revision in force, as a person and a
+    client read it: the text in the order of the plan (``manuscript_view``),
+    and what stands around it.
+
+    * ``review``: the last review of the plan in force and its issues -- each
+      the finding of the model or of the code, marked ``proven`` where the
+      code checked it against the originals.
+    * ``rounds``: the repairs each unit had against the limit, and the
+      replans of the revision against theirs.
+    * ``flow``: what the jobs of the revision say -- what runs, what is
+      still to come, the step that failed and what it said.
+    * ``ready``: the text is complete, every protected source is cited, no
+      critical issue is open, and nothing is still to be done about it.
+    * ``approval``: the approval of the owner, when they gave it. It is read
+      from its own row and from nowhere else: a review is never an approval.
+
+    Read only.
+    """
+    flow, manuscript, reviewing = _flow()
+    plan = current_plan(trip)
+    loaded: dict = {}
+    state = manuscript.manuscript_view_of(trip, plan, loaded=loaded) | {
+        "trip_id": str(trip.id),
+        "phase": trip.phase,
+        "status": "empty",
+        "review": None,
+        "ready": False,
+        "rounds": {
+            "repairs": {"limit": flow.repair_limit(), "units": {}},
+            "replans": {"used": 0, "limit": flow.replan_limit()},
+        },
+        "flow": None,
+        "approval": None,
+    }
+    state["flow"] = reported = flow.flow_status(trip)
+    approval = Approval.objects.filter(trip_id=trip.pk, revision__number=state["revision"]).first()
+    if approval is not None:
+        state["approval"] = {
+            "revision": approval.revision.number,
+            "approved_at": iso(approval.approved_at),
+            "user_id": str(approval.user_id),
+        }
+    if plan is not None:
+        units = loaded["units"]
+        repairs = flow.repairs_used(units)
+        state["rounds"]["repairs"]["units"] = {
+            str(unit_ref(unit)): repairs.get(unit.pk, 0) for unit in units
+        }
+        state["rounds"]["replans"]["used"] = flow.replans_used(trip, state["revision"])
+        review = reviewing.latest_review(plan)
+        settled = False
+        if review is not None:
+            decision = flow.decide(
+                plan,
+                review,
+                units=units,
+                repairs=repairs,
+                replans=state["rounds"]["replans"]["used"],
+                repair_limit=flow.repair_limit(),
+                replan_limit=flow.replan_limit(),
+            )
+            settled = not decision.repairs and not decision.replan and decision.blocked is None
+            state["review"] = {
+                "id": str(review.id),
+                "number": review.number,
+                "created_at": iso(review.created_at),
+                "summary": review.summary,
+                "issues": review.issues,
+                "missing_protected": review.missing,
+            }
+        state["ready"] = bool(state["complete"] and settled)
+    if approval is not None:
+        state["status"] = "approved"
+    elif reported["status"] in ("failed", "running", "stopped"):
+        state["status"] = reported["status"]
+    elif state["ready"]:
+        state["status"] = "ready"
+    elif plan is None:
+        state["status"] = "empty"
+    else:
+        state["status"] = "waiting"
+    return state
+
+
+def approve(trip, *, idempotency_key, expected_revision: int | None = None) -> dict[str, Any]:
+    """The human gate: the owner approves the text of the revision in force.
+
+    Only a text that is ready is approved (409 ``not_ready``): complete, with
+    every protected source cited and no critical issue open. What is kept is
+    who approved which text of which revision and when (``Approval``): the
+    hash of the text, read from the review it follows and never from a review
+    alone. One revision is approved once (409 ``already_approved``). A
+    request sent again under its key gets the answer that was kept.
+    """
+    _flow, manuscript, reviewing = _flow()
+    user = trip.owner
+    key = idempotency.key_of(idempotency_key)
+    expected = idempotency.revision_of(expected_revision)
+    fingerprint = idempotency.fingerprint_of(APPROVE, expected)
+    earlier = idempotency.answered(user, trip, key)
+    if earlier is not None:
+        return idempotency.replayed(earlier, fingerprint)[1]
+    try:
+        with transaction.atomic():
+            earlier = idempotency.answered(user, trip, key)
+            if earlier is not None:
+                return idempotency.replayed(earlier, fingerprint)[1]
+            revision = trips.revision_in_force(trip, expected_revision=expected)
+            state = manuscript_state(trip)
+            if not state["ready"]:
+                raise ApiError(
+                    "not_ready",
+                    NOT_READY_MESSAGE,
+                    CONFLICT,
+                    {
+                        "revision": revision.number,
+                        "complete": state["complete"],
+                        "reviewed": state["review"] is not None,
+                        "missing_protected": (state["review"] or {}).get("missing_protected", []),
+                        "status": state["status"],
+                    },
+                )
+            approved = Approval.objects.filter(trip_id=trip.pk).first()
+            if approved is not None:
+                raise ApiError(
+                    "already_approved",
+                    APPROVED_MESSAGE,
+                    CONFLICT,
+                    {"revision": approved.revision.number},
+                )
+            review = reviewing.latest_review(current_plan(trip))
+            approval = Approval.objects.create(
+                trip=trip,
+                revision=revision,
+                user=user,
+                review=review,
+                input_hash=review.manuscript_hash,
+            )
+            answer = {
+                "trip_id": str(trip.id),
+                "revision": revision.number,
+                "review_id": str(review.id),
+                "approved_at": iso(approval.approved_at),
+            }
+            idempotency.remember(user, trip, key, fingerprint, 200, answer)
+    except IntegrityError:
+        # Two approvals of one revision raced: one of them was kept.
+        raise ApiError("already_approved", APPROVED_MESSAGE, CONFLICT) from None
+    return answer
+
+
 __all__ = [
     "apply_plan",
+    "approve",
     "current_plan",
+    "generate",
     "make_plan",
+    "manuscript_state",
     "ordered_units",
     "plan_for_job",
     "plan_in_force",

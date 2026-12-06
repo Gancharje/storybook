@@ -230,19 +230,25 @@ def manuscript_view(trip) -> dict[str, Any]:
     """The manuscript in force of a trip in the revision in force: its plan,
     and every unit in the order of the plan with the write in force and its
     blocks. A trip without a plan has none. Read only."""
+    return manuscript_view_of(trip, current_plan(trip))
+
+
+def manuscript_view_of(trip, plan: EditorialPlan | None, *, loaded: dict | None = None):
+    """The same, for a plan the caller read already (``services.manuscript_state``).
+    ``loaded`` receives the units and the writes in force that were read, for
+    a caller who needs them and should not read them twice."""
     view: dict[str, Any] = {
         "revision": trip.current_revision,
         "plan": None,
         "complete": False,
         "units": [],
     }
-    # The revision the view is of, and that revision's plan, read together:
-    # the view is of one revision, never of two.
-    plan = current_plan(trip, revision=trip.current_revision)
     if plan is None:
         return view
     units = ordered_units(plan)
     in_force = manuscripts_in_force(plan)
+    if loaded is not None:
+        loaded.update(units=units, in_force=in_force)
     view["plan"] = {
         "id": str(plan.id),
         "number": plan.number,
@@ -427,6 +433,7 @@ def apply_write(
     source: WriteInput,
     model_call_id,
     expected_revision: int | None = None,
+    answers=None,
 ) -> Manuscript:
     """Store the writing ``response`` for one unit, in the revision in force.
 
@@ -439,7 +446,8 @@ def apply_write(
     another trip or revision is refused (422 ``invalid_input``) as well: it
     is not the input this write was made from. A model call makes one
     manuscript: called again with the same call, this returns that
-    manuscript.
+    manuscript. ``answers`` is the review a repair was written for (PR-18):
+    the write names it, which is what counts the repairs a unit had.
 
     The pure work runs first, under no lock: the writing is read against its
     input, as the plan is read against its snapshot. The transaction holds
@@ -505,6 +513,7 @@ def apply_write(
                 prompt_version=source.prompt_version,
                 schema_digest=source.schema_digest,
                 supersedes=latest,
+                answers=answers,
             )
             ManuscriptBlock.objects.bulk_create(
                 _blocks(trip, specs, source, read, revision.number, model_call_id, manuscript)
@@ -527,11 +536,12 @@ def write_unit(
     *,
     job=None,
     expected_revision: int | None = None,
+    answers=None,
 ) -> Manuscript:
     """Ask the model for the writing of one unit and store it. The completer
     is the gateway's: it returns only an answer that satisfied the schema and
     the validator of the writing, after at most one repair, and raises
-    otherwise."""
+    otherwise. ``answers`` names the review when the write is a repair."""
     answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
     return apply_write(
         trip,
@@ -539,6 +549,7 @@ def write_unit(
         source=source,
         model_call_id=answer.model_call_id,
         expected_revision=expected_revision,
+        answers=answers,
     )
 
 
@@ -555,6 +566,7 @@ __all__ = [
     "manuscript_payload",
     "manuscript_result",
     "manuscript_view",
+    "manuscript_view_of",
     "manuscripts_in_force",
     "tied_specs",
     "uncited_protected",

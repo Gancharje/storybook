@@ -19,6 +19,7 @@ nothing that passes the contract is refused by a column.
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from travelbook.core import db
@@ -350,6 +351,12 @@ class Manuscript(_PlanRecord):
     supersedes = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.RESTRICT, related_name="superseded_by"
     )
+    # The review this write answers: set when it was written to repair what a
+    # review found, empty for a first write. The repairs a unit had are the
+    # writes of it that name a review (PR-18).
+    answers = models.ForeignKey(
+        "review", null=True, blank=True, on_delete=models.RESTRICT, related_name="repairs"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -441,3 +448,106 @@ class ManuscriptBlock(_PlanRecord):
 
     def __str__(self) -> str:
         return f"Block {self.order} ({self.spec.type} {self.spec.role}): {self.spec.local_id}"
+
+
+# --- The review (PR-18) ------------------------------------------------------------
+
+
+class Review(_PlanRecord):
+    """One review of the whole manuscript of a plan: what the reviewer of L5
+    found, each issue marked as proven by code or as the finding of the model
+    alone, and the protected sources no text cites.
+
+    Nothing here says the text is good. A review names issues; whether they
+    are cured is what the next review says, and whether the text may be
+    printed is what the owner says (``Approval``). ``issues`` is a list as the
+    review stored it: an issue keeps the words of the model under
+    ``explanation`` and ``suggestion``, and ``proven`` says whether the code
+    checked it against the originals. ``input_hash`` is the SHA-256 of what
+    was sent to the model as data; ``manuscript_hash`` that of the text in
+    force that was reviewed. One call makes at most one review, and one
+    manuscript of a plan is reviewed once.
+    """
+
+    plan = models.ForeignKey(EditorialPlan, on_delete=models.CASCADE, related_name="reviews")
+    number = models.PositiveSmallIntegerField()
+    model_call_id = models.UUIDField()
+    input_hash = models.CharField(max_length=HASH_LENGTH)
+    prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
+    schema_digest = models.CharField(max_length=HASH_LENGTH)
+    manuscript_hash = models.CharField(max_length=HASH_LENGTH)
+    summary = models.TextField()
+    issues = models.JSONField()
+    # ``["answer:…"]``: what the user protected and no text cites.
+    missing = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1), name="editorial_review_number_gte_1"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_review_input_hash",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(prompt_version__regex=r"^[0-9a-f]{64}\+[0-9a-f]{64}$"),
+                name="editorial_review_prompt_version",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(schema_digest__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_review_schema_digest",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(manuscript_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_review_manuscript_hash",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(summary=""), name="editorial_review_summary"
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("issues", "array") & db.json_is("missing", "array"),
+                name="editorial_review_json",
+            ),
+            # The reviews of a plan are numbered without a gap, one call
+            # makes one review, and one text is reviewed once.
+            models.UniqueConstraint(fields=["plan", "number"], name="editorial_review_number"),
+            models.UniqueConstraint(fields=["model_call_id"], name="editorial_review_call"),
+            models.UniqueConstraint(
+                fields=["plan", "manuscript_hash"], name="editorial_review_manuscript"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Review {self.number} of {self.plan}"
+
+
+class Approval(_PlanRecord):
+    """The human gate: the owner of a trip approved the text of one revision.
+
+    This row is the only approval there is. A review of the model names
+    issues and never certifies a text, and nothing downstream may read a
+    review as this decision. ``input_hash`` is the hash of the text that was
+    approved (the ``manuscript_hash`` of the review it follows). One revision
+    is approved once: the text does not change under an approval.
+    """
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="approvals")
+    revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE, related_name="+")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    review = models.ForeignKey(Review, on_delete=models.RESTRICT, related_name="approvals")
+    input_hash = models.CharField(max_length=HASH_LENGTH)
+    approved_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_approval_input_hash",
+            ),
+            models.UniqueConstraint(fields=["trip", "revision"], name="editorial_approval_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Approval of revision {self.revision.number} by {self.user_id}"
