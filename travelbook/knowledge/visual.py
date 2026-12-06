@@ -18,7 +18,8 @@ from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
 from travelbook.knowledge import refs, services
 from travelbook.knowledge.models import PhotoAnalysis
-from travelbook.trips import assets, services as trips
+from travelbook.trips import assets
+from travelbook.trips import services as trips
 
 ALLOWED_TYPES = ("V02", "V03", "V04", "V05", "V07", "V10", "V12")
 MAX_BYTES = 8 * 1024 * 1024
@@ -27,7 +28,7 @@ MAX_BYTES = 8 * 1024 * 1024
 def _asset(trip, asset_ref, revision):
     try:
         ref = Ref.parse(asset_ref)
-    except ValueError:
+    except (TypeError, ValueError):
         raise JobFailure("invalid_contract") from None
     if ref.kind != "asset":
         raise JobFailure("invalid_contract")
@@ -109,7 +110,7 @@ def _photo_request(asset_ref):
 
 
 @transaction.atomic
-def accept(trip, *, revision, asset_ref, answer):
+def accept(trip, *, revision, asset_ref, answer, job_id):
     """Write all canonical records together, only under the current revision CAS."""
     stamp = trips.revision_in_force(trip, expected_revision=revision)
     _asset(trip, asset_ref, revision)
@@ -123,7 +124,7 @@ def accept(trip, *, revision, asset_ref, answer):
             raise JobFailure("invalid_contract")
         return previous
     provenance = accepted_provenance(
-        trip, answer.model_call_id, revision=revision, operation="l1"
+        trip, answer.model_call_id, revision=revision, operation="l1", job_id=job_id
     )
     local = LocalIds()
     for item in answer.data["observations"]:
@@ -181,6 +182,8 @@ def prepare(job, *, completer=complete):
     if len(image) > MAX_BYTES or hashlib.sha256(image).hexdigest() != asset.proxy_sha256:
         raise JobFailure("invalid_contract")
     request = request_for(trip, asset, image=image)
+    if request.prompt_version != job.prompt_version:
+        raise JobFailure("invalid_contract")
     answer = completer(
         request,
         trip=trip,
@@ -190,7 +193,9 @@ def prepare(job, *, completer=complete):
     )
 
     def apply():
-        result = accept(trip, revision=job.revision, asset_ref=asset_ref, answer=answer)
+        result = accept(
+            trip, revision=job.revision, asset_ref=asset_ref, answer=answer, job_id=job.id
+        )
         return {"analysis_id": str(result.pk), "asset_ref": asset_ref}
 
     return PreparedResult(apply)

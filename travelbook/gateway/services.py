@@ -81,13 +81,14 @@ class FixtureCompleter:
             row.save(update_fields=["status", "error_code", "latency_ms"])
 
 
-def accepted_provenance(trip, call_id, *, revision, operation):
+def accepted_provenance(trip, call_id, *, revision, operation, job_id):
     """Only accepted calls in this exact scope can support domain evidence."""
     row = ModelCall.objects.filter(
         pk=call_id,
         trip=trip,
         revision=revision,
         operation=operation,
+        job_id=job_id,
         status="accepted",
     ).first()
     if row is None:
