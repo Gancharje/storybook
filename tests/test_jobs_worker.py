@@ -166,6 +166,49 @@ def test_the_lease_lasts_as_long_as_the_setting_says_and_the_token_is_never_reus
     assert all(0 < len(record.lease_owner) <= 128 for record in (second, third))
 
 
+def test_a_claim_that_waited_for_another_one_finds_the_job_taken(trip, broker, frozen, handlers):
+    """The claim is a compare-and-set. Two workers that receive the same job at
+    once make one claim: the statement of the one that comes second waits for
+    the row, and once the first has committed it sees that the job is no
+    longer queued. A claim whose conditions were read through a join — a
+    subquery, read before the wait — let the second worker claim too."""
+    job = support.queued(trip, handlers(support.ok))
+
+    def a_claim_is_waiting() -> bool:
+        # Another backend has the table of the jobs open for writing and waits
+        # for a transaction to end: the claim of the second worker, on the row
+        # the first holds. Read from ``pg_locks``, as it is now: the view of
+        # the backends is a snapshot kept for the whole transaction.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM pg_locks AS waiting "
+                "WHERE waiting.locktype = 'transactionid' AND NOT waiting.granted "
+                "AND EXISTS (SELECT 1 FROM pg_locks AS held WHERE held.pid = waiting.pid "
+                "AND held.relation = 'jobs_job'::regclass)"
+            )
+            return cursor.fetchone()[0] > 0
+
+    with transaction.atomic():
+        # The first worker has written its claim and not committed it yet.
+        Job.objects.filter(pk=job.pk).update(
+            status=RUNNING,
+            attempts=1,
+            lease_owner="the-first-worker",
+            lease_expires_at=frozen.at + timedelta(seconds=60),
+            started_at=frozen.at,
+        )
+        second = support.in_background(lambda: runner.claim(job.pk, "the-second-worker"))
+        # Only once the second claim is seen waiting is the first one committed.
+        deadline = time.monotonic() + 15
+        while not a_claim_is_waiting():
+            assert time.monotonic() < deadline, f"the second claim never waited: {second.outcome!r}"
+            threading.Event().wait(0.01)
+    second.join(30)
+    assert second.outcome is None, second.outcome
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.lease_owner) == (RUNNING, 1, "the-first-worker")
+
+
 def test_the_message_carries_the_id_of_the_job_and_nothing_else(trip, broker, handlers):
     job = support.queued(trip, handlers(support.ok), {"photo": "asset:1"}, prompt_version="p1")
     assert broker == [str(job.pk)]
@@ -530,11 +573,15 @@ def test_a_job_of_a_revision_the_trip_left_or_of_an_inactive_trip_is_never_claim
         assert (support.fresh(job).status, support.fresh(job).attempts) == (QUEUED, 0)
     with CaptureQueriesContext(connection) as queries:
         claimed = runner.claim(current.pk, "a-late-message")
-    # One statement; the trip is read in it, not locked by it.
+    # The trip is read first, without a lock; the claim is one statement on
+    # the row of the job alone — no join, no subquery: the compare-and-set.
     assert claimed is not None and claimed.attempts == 1
-    updates = [query["sql"] for query in queries if "UPDATE" in query["sql"]]
-    assert len(updates) == 1 and "trips_trip" in updates[0]
-    assert "FOR UPDATE" not in updates[0]
+    statements = [query["sql"] for query in queries]
+    assert not any("FOR UPDATE" in sql for sql in statements)
+    assert any("trips_trip" in sql and sql.startswith("SELECT") for sql in statements)
+    updates = [sql for sql in statements if sql.startswith("UPDATE")]
+    assert len(updates) == 1
+    assert "trips_trip" not in updates[0] and " IN (" not in updates[0]
     assert (support.fresh(old).status, support.fresh(old).attempts) == (QUEUED, 0)
     assert (support.fresh(current).status, support.fresh(current).attempts) == (RUNNING, 1)
 

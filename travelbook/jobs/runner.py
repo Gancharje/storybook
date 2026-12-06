@@ -84,12 +84,29 @@ def _due(now: datetime) -> Q:
     return Q(run_after__isnull=True) | Q(run_after__lte=now)
 
 
-def _in_force() -> Q:
-    """A job whose revision is the one in force on an active trip. One of a
-    revision the trip left is never claimed, whatever queued it: it ends
-    ``stale`` by the reconciler, and running it would cost an attempt — paid
-    call included — for a result the runner drops."""
-    return Q(trip__active=True, revision=F("trip__current_revision"))
+def in_force(job_id) -> bool:
+    """Whether the job ``job_id`` is of the revision in force on an active
+    trip, as it is now — read without a lock, before the claim.
+
+    One of a revision the trip left is never claimed, whatever queued it: it
+    ends ``stale`` by the reconciler, and running it would cost an attempt —
+    paid call included — for a result the runner drops.
+
+    This is a read of its own, not a condition of the statement that claims:
+    that condition would be a join, and Django writes an UPDATE with a join
+    as a subquery — whose conditions are read before the statement waits for
+    a lock. A second worker then claimed a job the first had just claimed.
+    The claim stays one statement on the row of the job alone, where the
+    database looks at the row again after the wait. What moves between this
+    read and that statement is caught where it always was: the job that runs
+    for a revision the trip left meanwhile ends stale when it finishes.
+    """
+    row = (
+        Job.objects.filter(pk=job_id)
+        .values_list("revision", "trip__current_revision", "trip__active")
+        .first()
+    )
+    return row is not None and row[2] and row[0] == row[1]
 
 
 def claim(job_id, token: str | None = None, *, now: datetime | None = None, lease=None):
@@ -97,14 +114,17 @@ def claim(job_id, token: str | None = None, *, now: datetime | None = None, leas
     now, or None when there was nothing to claim.
 
     Only a queued job whose ``run_after`` has passed and whose revision is
-    still the one in force is claimed. The statement is the compare-and-set:
-    two workers that receive the same job at once — one row, one claim.
-    ``attempts`` is the number of this attempt, and 1 for the first.
+    still the one in force (``in_force``, read first) is claimed. The
+    statement is the compare-and-set: two workers that receive the same job
+    at once — one row, one claim. ``attempts`` is the number of this attempt,
+    and 1 for the first.
     """
     now = clock.now() if now is None else now
     lease = lease_length() if lease is None else lease
     token = worker_token() if token is None else token
-    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now), _in_force()).update(
+    if not in_force(job_id):
+        return None
+    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now)).update(
         status=Status.RUNNING,
         attempts=F("attempts") + 1,
         lease_owner=token,
