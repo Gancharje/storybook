@@ -434,15 +434,21 @@ def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
     if not isinstance(count, int) or isinstance(count, bool) or not 3 <= count <= 8:
         raise Refusal("payload", "count is a whole number from 3 to 8")
     named: dict[str, bytes] = {}
+    missing: list[str] = []
     if isinstance(sources, Mapping):
         for asset_id in asset_ids:
             data = sources.get(asset_id)
             if isinstance(data, bytes) and data:
                 named[asset_id] = data
-    if not named:
+                continue
+            missing.append(asset_id)
+    else:
+        missing = list(asset_ids)
+    if missing:
         raise Refusal(
             "missing_sources",
-            "the palette is measured from its assets: no bytes of the named assets were given",
+            "the palette is measured from its assets: no bytes were given for "
+            + ", ".join(missing),
         )
     try:
         colors = palette.measured(list(named.values()), count)
@@ -617,16 +623,23 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
 
 
 def _rendered(value: object) -> str:
-    """A comparison cell, written as it was given."""
+    """A comparison cell, written as it was given. A boolean is refused: the
+    contract allows one and no wording of this build draws it, so the drawing
+    would have to choose a language the request never named (a contract gap,
+    recorded in ``docs/decisions.md``)."""
     if isinstance(value, bool):
-        return "yes" if value else "no"
+        raise Refusal(
+            "payload",
+            "a comparison cell of true or false has no wording in this build; "
+            "the request carries the wording itself",
+        )
     if quantity.is_number(value):
         return quantity.text(value)
     if isinstance(value, str):
         return value
     if isinstance(value, list) and all(isinstance(item, str) and item for item in value):
         return ", ".join(value)
-    raise Refusal("payload", "a comparison cell is a number, a text, yes or no, or a list of texts")
+    raise Refusal("payload", "a comparison cell is a number, a text, or a list of texts")
 
 
 def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:

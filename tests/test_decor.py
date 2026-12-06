@@ -70,6 +70,18 @@ def test_a_clip_outside_the_slot_is_refused():
     assert raised.value.code == "clip"
 
 
+@pytest.mark.parametrize(
+    "clip",
+    [(10.0, 10.0, 0.0, 10.0), (10.0, 10.0, 20.0, 0.0), (10.0, 10.0, -4.0, 10.0)],
+)
+def test_a_clip_without_area_is_refused(clip):
+    # A clip of no area would make the decoration vanish silently.
+    item = decor("D01")
+    with pytest.raises(Refusal) as raised:
+        placement(item, SLOT, item.z_order, clip)
+    assert raised.value.code == "clip"
+
+
 def test_a_clip_inside_the_slot_is_applied():
     item = decor("D01")
     made = placement(item, SLOT, item.z_order, (10.0, 10.0, 20.0, 10.0))

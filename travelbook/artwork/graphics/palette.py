@@ -42,7 +42,12 @@ def measured(sources: Sequence[bytes], count: int) -> tuple[Color, ...]:
         for data in sources:
             with Image.open(BytesIO(data)) as image:
                 tiles.append(image.convert("RGB").resize((_SIDE, _SIDE), Image.Resampling.BILINEAR))
-    except (OSError, UnidentifiedImageError, ValueError) as error:
+    except (
+        OSError,
+        UnidentifiedImageError,
+        ValueError,
+        Image.DecompressionBombError,
+    ) as error:
         raise ValueError("the bytes of a source are no image this build can decode") from error
     strip = Image.new("RGB", (_SIDE, _SIDE * len(tiles)))
     for index, tile in enumerate(tiles):
