@@ -65,7 +65,7 @@ def test_api_four_questions_real_hero_and_exact_replay(trip, monkeypatch):
     thumbnail = client.get(photo["thumbnail_url"])
     assert thumbnail.status_code == 200
     assert thumbnail["Content-Type"] == "image/jpeg"
-    thumbnail.close()
+    assert b"".join(thumbnail.streaming_content).startswith(b"\xff\xd8")
     assert reply(client, url, third, "hero", asset_id=photo["ref"]).status_code == 200
     hero = ComponentRequest.objects.get(type="V01", role="hero")
     assert hero.payload["asset_id"] == photo["ref"]
@@ -91,7 +91,8 @@ def test_api_csrf_ownership_and_stale_request(trip, monkeypatch, django_user_mod
     ).status_code == 403
     stranger = api(django_user_model.objects.create_user("other"))
     assert stranger.get(url).status_code == 404
-    assert post(stranger, url + "/story", "foreign", expected_revision=1, text="x").status_code == 404
+    refused = post(stranger, url + "/story", "foreign", expected_revision=1, text="x")
+    assert refused.status_code == 404
     assert post(client, url + "/stop", "stale", expected_revision=2).status_code == 409
     assert post(
         client, url + "/stop", "unexpected", expected_revision=1, owner="other"

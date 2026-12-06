@@ -32,6 +32,8 @@ LABELS = {
         "story": "Something else you remember?",
         "story_help": "Optional. Tell it in your own words, even without a photograph.",
         "story_label": "Your story",
+        "story_link": "Link this story to the current theme",
+        "story_copy": "Your unsaved text (copy it before leaving)",
         "story_save": "Save story",
         "story_pending": "Stories saved, awaiting interpretation",
         "story_limit": "Story submissions remaining",
@@ -61,6 +63,8 @@ LABELS = {
         "story": "Вспомнилось что-то ещё?",
         "story_help": "Необязательно. Расскажи своими словами, даже если нет фотографии.",
         "story_label": "Твой рассказ",
+        "story_link": "Связать рассказ с текущей темой",
+        "story_copy": "Несохранённый текст (скопируй перед уходом)",
         "story_save": "Сохранить рассказ",
         "story_pending": "Рассказов сохранено, ожидают обработки",
         "story_limit": "Осталось рассказов",
@@ -149,11 +153,16 @@ def interview(request, trip_id):
             raise Http404() from error
         return render(
             request, "web/interview.html",
-            {"trip": trip, "labels": labels, "error_message": labels["error"]},
+            {
+                "trip": trip,
+                "labels": labels,
+                "error_message": labels["error"],
+                "story_text": retained_story,
+            },
             status=error.status,
         )
     question = state["interaction"]
-    scope = retained_scope or (question["scope_ref"] if question else "")
+    scope = question["scope_ref"] if question else ""
     if not scope.startswith(("topic:", "memory:")):
         scope = ""
     return render(
@@ -167,6 +176,7 @@ def interview(request, trip_id):
             "error_message": error_message,
             "story_text": retained_story,
             "story_scope": scope,
+            "story_link_checked": bool(scope and retained_scope == scope),
             "story_key": story_key,
             "action_key": uuid.uuid4().hex,
         },

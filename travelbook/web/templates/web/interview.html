@@ -69,15 +69,16 @@
       <input type="hidden" name="action" value="story">
       <input type="hidden" name="key" value="{{ story_key }}">
       <input type="hidden" name="expected_revision" value="{{ state.revision }}">
-      <input type="hidden" name="scope_ref" value="{{ story_scope }}">
+
       <label for="story-text">{{ labels.story_label }}</label>
       <textarea id="story-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required>{{ story_text }}</textarea>
+      {% if story_scope %}<label class="story-link"><input type="checkbox" name="scope_ref" value="{{ story_scope }}" {% if story_link_checked %}checked{% endif %}> {{ labels.story_link }}</label>{% endif %}
       <div class="interview-actions">
         <button type="submit" class="quiet-button">{{ labels.story_save }}</button>
         <span class="help">{{ labels.story_limit }}: {{ state.stories.remaining }}</span>
       </div>
     </form>
-    {% else %}<p>{{ labels.no_story }}</p>{% endif %}
+    {% else %}<p>{{ labels.no_story }}</p>{% if story_text %}<label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" readonly>{{ story_text }}</textarea>{% endif %}{% endif %}
     {% if state.stories.pending %}<p role="status" class="help">{{ labels.story_pending }}: {{ state.stories.pending }}</p>{% endif %}
   </section>
   <div class="interview-footer">
@@ -97,6 +98,8 @@
     </form>
     {% endif %}
   </div>
+  {% elif story_text %}
+  <div class="story-form"><label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" rows="5" readonly>{{ story_text }}</textarea></div>
   {% endif %}
 </div>
 <script defer src="{% static 'web/interview.js' %}"></script>
