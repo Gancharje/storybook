@@ -101,6 +101,7 @@ class Revision(models.Model):
 
     class Reason(models.TextChoices):
         CREATED = "created", "Trip created"
+        ASSET_REMOVED = "asset_removed", "Photo removed"
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="revisions")
     number = models.PositiveSmallIntegerField()
@@ -124,3 +125,52 @@ class Revision(models.Model):
         if not self._state.adding:
             raise RuntimeError("A revision is not changed once it is written.")
         super().save(*args, **kwargs)
+
+
+
+class Asset(models.Model):
+    """Original and derivatives of one accepted upload, scoped to a trip."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="assets")
+    revision = models.PositiveSmallIntegerField()
+    name = models.CharField(max_length=255)
+    mime = models.CharField(max_length=32)
+    sha256 = models.CharField(max_length=64)
+    proxy_sha256 = models.CharField(max_length=64)
+    width = models.PositiveIntegerField()
+    height = models.PositiveIntegerField()
+    byte_count = models.PositiveBigIntegerField()
+    stored_bytes = models.PositiveBigIntegerField()
+    original_key = models.CharField(max_length=160, unique=True)
+    proxy_key = models.CharField(max_length=160, unique=True)
+    thumbnail_key = models.CharField(max_length=160, unique=True)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["trip", "active", "id"], name="trips_asset_active_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(width__gt=0, height__gt=0, byte_count__gt=0,
+                                   revision__gte=1, stored_bytes__gte=models.F("byte_count")),
+                name="trips_asset_positive",
+            ),
+        ]
+
+
+class UploadBatch(models.Model):
+    """Replay record for an exact multipart request, including rejected files."""
+
+    trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="upload_batches")
+    key = models.CharField(max_length=100)
+    fingerprint = models.CharField(max_length=64)
+    result = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="trips_upload_batch_unique"),
+        ]

@@ -1,9 +1,5 @@
-# Independent PR-04 — photo normalization
+# Independent PR-04 — photo intake
 
-Scope: independent implementation on chatgpt/*; no changes to main or GLM's branches. Base: 19fddaf1b6b03de67644bf22ffee481da13d6988.
+Normalization is locally tested: 25 tests with actual Pillow; combined with PR-06 transport 53 tests passed. This follow-up adds the Asset/UploadBatch models, migration, transaction-scoped storage, immutable upload receipt, exact replay, per-file errors, project byte quota, cursor pagination and pre-analysis tombstone/removal API. New PostgreSQL tests are authored but not yet executed here: Django/PostgreSQL are absent locally. The independent CI branch has been enabled; no acceptance claim until CI is verified.
 
-Implemented bounded stream ingestion, filename validation, real JPEG/PNG/WebP decoding, format detection, decoded pixel limits, animation rejection, orientation, original and proxy checksums, clean 1600px JPEG proxy and 320px thumbnail. No GPS/time extraction in this slice. No duplicate suppression. White matte for transparency; aspect ratio preserved; no upscaling. This module returns original bytes and derivatives, but does not yet write storage or DB records.
-
-Validation: python -m pytest -q tests/test_photo_normalization.py -> 25 passed (0.31s) in isolated local environment with real Pillow. Tests cover original byte equality, metadata removal, orientation dimensions, sizes, hashes, corrupt/empty/unsupported/animated files, path-like names and guard boundaries. Full repository CI, formatting, database migration/service, transaction quota, idempotency, removal, API/UI and persistent storage tests are pending. This is not a completed PR-04.
-
-User supplied credentials out of band. None read into code or transmitted to GitHub. No live calls, no VPS changes, zero AI spend. Live budget remains shared with GLM; do not use separate $5 allowances. No deployment until owner coordinates isolation.
+MVP decisions in this draft: batches of 1–8 files (client can repeat to 200), 2 GiB default project quota configurable via settings, count retained bytes against quota; no metadata extraction. Physical cleanup and sealed snapshot correction remain pending. Web upload UI, asset resolver registration, integration and full tests are still required. No AI calls or VPS changes. No credentials committed.
