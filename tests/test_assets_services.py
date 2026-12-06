@@ -17,6 +17,7 @@ import time
 import uuid
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 import psycopg
 import pytest
@@ -1481,10 +1482,18 @@ def test_photos_and_their_answers_are_still_there_for_another_process(trip, priv
     maria = trip.owner
     same = key()
     first = add(maria, trip, upload("landscape.jpg"), upload("rotated.jpg"), idempotency_key=same)
-    database = connection.settings_dict["NAME"]
+    # The database of this test run, as this process reached it: the private
+    # cluster of a development machine listens on another port than the
+    # service of CI.
+    settings_of = connection.settings_dict
+    user = settings_of.get("USER") or "travelbook"
+    if settings_of.get("PASSWORD"):
+        user += ":" + quote(settings_of["PASSWORD"], safe="")
+    host = settings_of.get("HOST") or "127.0.0.1"
+    port = settings_of.get("PORT") or "5432"
     result = process.run_process(
         "travelbook.settings.test",
-        {"DATABASE_URL": f"postgresql://travelbook@127.0.0.1:5433/{database}"},
+        {"DATABASE_URL": f"postgresql://{user}@{host}:{port}/{settings_of['NAME']}"},
         "-c",
         NEXT_PROCESS,
         str(private_media),

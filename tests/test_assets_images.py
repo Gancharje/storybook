@@ -11,7 +11,7 @@ import zlib
 
 import PIL
 import pytest
-from PIL import Image, ImageFile, ImageOps
+from PIL import Image, ImageChops, ImageFile, ImageOps, ImageSequence, ImageStat
 
 from tests.tools import make_photos as m
 from travelbook.trips import images
@@ -61,13 +61,57 @@ def carried(data: bytes) -> list[str]:
 
 # --- The committed pictures --------------------------------------------------------
 
+# What a lossy file may differ, per channel on average, from the drawing it
+# was made of on another platform.
+LOSSY = {"JPEG": 3.0, "WEBP": 3.0}
+
+
+def shown(data: bytes) -> list[tuple[str, tuple[int, int], str, Image.Image]]:
+    """Format, size, mode and the pixels of every frame of a picture file."""
+    with Image.open(io.BytesIO(data)) as picture:
+        frames = []
+        for frame in ImageSequence.Iterator(picture):
+            frame.load()
+            frames.append((picture.format, frame.size, frame.mode, frame.copy()))
+        return frames
+
+
+def shows_the_same(committed: bytes, drawn: bytes) -> bool:
+    """Whether two files show one picture: the same format, frames and mode;
+    the same pixels for a lossless file, nearly the same for a lossy one.
+
+    A PNG is not the same bytes on every platform (its compression differs),
+    so what the committed file shows is what is compared with the drawing.
+    """
+    left, right = shown(committed), shown(drawn)
+    if len(left) != len(right):
+        return False
+    for (form, size, mode, first), (other, other_size, other_mode, second) in zip(
+        left, right, strict=True
+    ):
+        if (form, size, mode) != (other, other_size, other_mode):
+            return False
+        if form not in LOSSY:
+            if first.tobytes() != second.tobytes():
+                return False
+        elif (
+            max(
+                ImageStat.Stat(
+                    ImageChops.difference(first.convert("RGB"), second.convert("RGB"))
+                ).mean
+            )
+            > LOSSY[form]
+        ):
+            return False
+    return True
+
 
 def test_the_committed_pictures_are_what_the_script_draws():
     """Nothing under the directory is a photograph: every file is the picture
-    the script draws, and the manifest says so with its SHA-256."""
+    the script draws, and the manifest names the bytes that are committed."""
     manifest = json.loads((m.FIXTURES / m.MANIFEST).read_text(encoding="utf-8"))
     pictures = m.fixtures()
-    assert manifest == m.manifest(pictures)
+    assert manifest["generator"] == "tests/tools/make_photos.py"
     assert manifest["pillow"] == PIL.__version__
     kept = sorted(
         path.name
@@ -75,8 +119,10 @@ def test_the_committed_pictures_are_what_the_script_draws():
         if path.is_file() and path.name not in (m.MANIFEST, "README.md")
     )
     assert kept == sorted(pictures)
+    assert manifest["files"] == {name: m.sha256(m.fixture(name)) for name in pictures}
     for name, data in pictures.items():
-        assert m.fixture(name) == data, name
+        committed = m.fixture(name)
+        assert committed == data or shows_the_same(committed, data), name
 
 
 def test_two_numbers_make_two_different_files():
