@@ -15,10 +15,11 @@ request are written by the renderers with the exact formatter of
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
-from travelbook.artwork.graphics.base import FONT, INK, Graphic
+from travelbook.artwork.graphics.base import FONT, INK, Graphic, Refusal
 
 _ELEMENTS = frozenset(
     {
@@ -78,11 +79,24 @@ _ATTRIBUTES = frozenset(
     }
 )
 # The one external reference the document may hold: a PNG of this package,
-# embedded, never fetched.
-_DATA_IMAGE = "data:image/"
+# embedded, never fetched. ``image/svg+xml`` and every other kind are not
+# accepted: markup arrives as markup, never as an image the writer would
+# trust.
+_DATA_IMAGE = "data:image/png;base64,"
+
+# The characters no XML 1.0 text node may carry: the C0 controls except tab,
+# newline and carriage return, the lone surrogates, and the two non-characters
+# at the end of the basic multilingual plane. A request that carries one is
+# refused, not cleaned into a document that does not parse.
+_FORBIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _clean(text: str) -> str:
+    if _FORBIDDEN.search(text):
+        raise Refusal(
+            "payload",
+            "a text of the request holds a character no XML text node may carry",
+        )
     return escape(text, {'"': "&quot;", "'": "&#39;"})
 
 

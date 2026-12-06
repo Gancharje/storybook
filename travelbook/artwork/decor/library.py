@@ -18,7 +18,10 @@ from travelbook.artwork.decor.texture import grain_data_uri
 from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, INK, INK_SOFT, PAPER, Refusal
 from travelbook.artwork.graphics.svg import Document
 
-# Drawn for this project; no third-party art is imported or bundled.
+# Drawn for this project; no third-party art is imported or bundled. The line
+# is provenance for the release record. It does not reach a page record here:
+# a page record that names the licence of every placed decoration is work of
+# the publishing pull request (PR-28), not of this package.
 LICENSE = "Drawn for TravelBook MVP; original geometry of this package, no third-party art."
 
 # The texture is rendered once, on first use, from fixed arithmetic: the

@@ -110,7 +110,9 @@ def _period_grounded(claims: list[dict]) -> bool:
     the ruling is that it is grounded from the cited claims, and that a
     request whose period cannot be grounded is unavailable and falls back to
     text (ADR-0015; the gap is flagged to the owner). A claim record carries
-    no period in this build, so nothing is grounded yet. PR-21 grounds it.
+    no period in this build and the renderers of PR-21 add none: nothing
+    grounds the period here, so an I04 or I09 stays unavailable until the
+    contract names where a period comes from.
     """
     return False
 
@@ -247,6 +249,19 @@ def _compare(
         if claim is not None:
             certain(claim, "$.payload.claim_ref", "an attribute shown as a pictogram")
     elif component_type == "I03":
+        # One rule in both places (the renderer demands the same): a favorite
+        # is drawn for a request of L3 alone. The contract activates I03 for
+        # L3 alone, and a request of L3 exists only after the person chose;
+        # the claim's ``user_confirmed`` status is the proof of explicitness
+        # this module can see, so both are demanded here.
+        if request.producer != "L3":
+            problems.add(
+                "$.producer",
+                "preference",
+                "a favorite is drawn for a request of L3 alone: an explicit "
+                "preference exists only after the person chose; this request "
+                f"was made by {request.producer}",
+            )
         claim = facts(payload, "claim_ref", "$.payload.claim_ref")
         if claim is not None and claim["status"] != STATED:
             problems.add(

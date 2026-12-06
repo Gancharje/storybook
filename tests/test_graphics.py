@@ -14,7 +14,9 @@ and slot draw the same bytes twice.
 
 import io
 import re
+import struct
 import xml.etree.ElementTree as ET
+import zlib
 from types import SimpleNamespace
 
 import pytest
@@ -24,6 +26,7 @@ from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
 from travelbook.artwork.graphics.base import Graphic
 from travelbook.artwork.graphics.icons import ICONS
+from travelbook.artwork.graphics.quantity import text as quantity_text
 
 
 def req(component_type: str, payload: dict, *, producer: str = "L3", subject: str = "claim:c1"):
@@ -226,6 +229,61 @@ def test_a_qualitative_comparison_is_allowed_and_labeled():
     assert not any(char.isdigit() for text in made.texts for char in text)
 
 
+def test_a_boolean_comparison_cell_is_refused():
+    # The contract allows a boolean in a cell of I09 and no wording of this
+    # build draws one (a contract gap, recorded in docs/decisions.md): the
+    # renderer refuses rather than write English words onto the page.
+    payload = {
+        "basis": "Нужна ли виза",
+        "unit": None,
+        "items": [
+            {"label": "Грузия", "value": True, "claim_ref": "claim:c6a"},
+            {"label": "Япония", "value": False, "claim_ref": "claim:c6b"},
+        ],
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I09", payload), SLOT)
+    assert raised.value.code == "payload"
+
+
+# -- what is written, exactly and cleanly -------------------------------------
+
+
+def test_a_number_is_written_without_an_exponent():
+    assert quantity_text(1e-05) == "0.00001"
+    assert quantity_text(1e16) == "10000000000000000"
+    assert quantity_text(1.5e-07) == "0.00000015"
+    assert quantity_text(-0.5) == "-0.5"
+    assert quantity_text(412.5) == "412.5"
+    for value in (1e-05, 1e16, 412.5, 0.1, 7):
+        assert float(quantity_text(value)) == value
+
+
+def test_a_character_no_xml_text_node_carries_is_refused():
+    # A C0 control other than tab, newline and carriage return, a lone
+    # surrogate, U+FFFE: refused, so the document always parses.
+    for broken in ("a\x0bb", "a\x00b", "a\x01b", "a\ud800b", "a\ufffeb"):
+        payload = {"claim_ref": "claim:c1", "icon_key": "sun", "label": f"До{broken}рога"}
+        with pytest.raises(Refusal) as raised:
+            render(req("I02", payload), SLOT)
+        assert raised.value.code == "payload"
+
+
+def test_the_line_breaks_of_a_label_stay_allowed():
+    payload = {"claim_ref": "claim:c1", "icon_key": "sun", "label": "Доро\nга"}
+    made = render(req("I02", payload), SLOT)
+    assert_safe(made)
+    assert "Доро" in made.texts and "га" in made.texts
+
+
+def test_an_image_is_embedded_as_a_png_of_this_package_only():
+    from travelbook.artwork.graphics.svg import Document
+
+    doc = Document(10.0, 10.0)
+    with pytest.raises(ValueError):
+        doc.image_png(0, 0, 10.0, 10.0, "data:image/svg+xml;base64,PHN2Zy8+")
+
+
 def test_the_map_draws_the_confirmed_nodes_and_their_relations():
     made = render(req("V11", CASES["V11"][0]), SLOT)
     assert made.texts == CASES["V11"][1]
@@ -266,6 +324,29 @@ def test_the_palette_of_the_same_image_is_the_same_twice():
     assert first.svg == second.svg
     swatches = [line for line in first.svg.splitlines() if 'fill="#' in line]
     assert len(swatches) >= 3
+
+
+def test_a_palette_with_bytes_for_only_some_of_its_assets_is_refused():
+    # All of the named assets, or nothing: a palette of the subset would
+    # quietly show colors the request never asked for.
+    payload = {"asset_ids": ["asset:a1", "asset:a2"], "count": 4}
+    sources = {"asset:a1": _png_bytes()}  # asset:a2 is named and not given
+    with pytest.raises(Refusal) as raised:
+        render(req("I06", payload, producer="L1"), Slot(60.0, 20.0), sources=sources)
+    assert raised.value.code == "missing_sources"
+    assert "asset:a2" in raised.value.message
+
+
+def test_a_source_that_declares_more_pixels_than_this_build_decodes_is_refused():
+    # A well-formed PNG whose header alone declares more pixels than the
+    # decompression limit of Pillow; the bytes stay tiny.
+    with pytest.raises(Refusal) as raised:
+        render(
+            req("I06", {"asset_ids": ["asset:a1"], "count": 3}, producer="L1"),
+            Slot(60.0, 20.0),
+            sources={"asset:a1": _oversized_header()},
+        )
+    assert raised.value.code == "unreadable_source"
 
 
 # -- refusals, one per invariant ---------------------------------------------
@@ -353,6 +434,17 @@ def test_a_favorite_that_is_not_an_explicit_preference_is_refused():
     with pytest.raises(Refusal) as raised:
         render(req("I03", payload, producer="L1"), SLOT)  # inferred from a photo choice
     assert raised.value.code == "not_explicit_preference"
+
+
+def test_a_favorite_is_refused_for_every_producer_but_l3():
+    # One rule in both places: the renderer demands a request of L3 (an
+    # explicit preference exists only after the person chose), the same rule
+    # the availability of ``artwork`` applies before the drawing.
+    payload = {"claim_ref": "claim:c1", "label": "Любимое место!"}
+    for producer in ("L1", "L2", "L4", "L5", "host"):
+        with pytest.raises(Refusal) as raised:
+            render(req("I03", payload, producer=producer), SLOT)
+        assert raised.value.code == "not_explicit_preference"
 
 
 def test_a_callout_anchored_to_another_subject_is_refused():
@@ -468,6 +560,23 @@ def _png_bytes(color=(200, 60, 30)) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def _oversized_header() -> bytes:
+    """A well-formed PNG whose header declares more pixels than this build
+    decodes (Pillow's decompression limit); the bytes stay tiny."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", 22000, 20000, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"\x00" + b"\x00" * (22000 * 3))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
 def _text_nodes(graphic: Graphic) -> list[str]:

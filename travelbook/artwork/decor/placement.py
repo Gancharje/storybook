@@ -49,6 +49,12 @@ def placement(
     document = Document(slot.width_mm, slot.height_mm)
     if clip is not None:
         x, y, width, height = clip
+        if not width > 0 or not height > 0:
+            raise Refusal(
+                "clip",
+                f"the clip {clip!r} of {found.id} is empty: "
+                "its width and its height are above zero",
+            )
         inside = (
             x >= -_TOLERANCE
             and y >= -_TOLERANCE

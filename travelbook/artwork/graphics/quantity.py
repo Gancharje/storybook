@@ -17,6 +17,7 @@ no number from any text.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
 
 def is_number(value: object) -> bool:
@@ -27,8 +28,10 @@ def is_number(value: object) -> bool:
 def text(value: int | float) -> str:
     """The exact written form of a number: ``412``, ``3.5``, ``0.75``.
 
-    A float is written the way Python reads it back to the same value; no
-    digit is added, dropped or rounded.
+    A float is written the shortest way Python reads it back to the same
+    value; no digit is added, dropped or rounded, and the book never sees an
+    exponent: ``0.00001`` and ``10000000000000000``, never ``1e-05`` or
+    ``1e+16``.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"not a number of a request: {value!r}")
@@ -37,9 +40,8 @@ def text(value: int | float) -> str:
     if isinstance(value, int):
         return str(value)
     if value.is_integer():
-        whole = int(value)
-        return str(whole) if abs(whole) <= 10**15 else repr(value)
-    return repr(value)
+        return str(int(value))
+    return format(Decimal(repr(value)), "f")
 
 
 def is_unit(value: object) -> bool:
