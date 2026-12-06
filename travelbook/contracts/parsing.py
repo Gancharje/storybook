@@ -19,10 +19,13 @@ import math
 
 from travelbook.contracts.problems import Problem
 
-# Bytes of one output the host reads at most. The longest output a schema
-# allows is far smaller: a write of L5 holds at most a few hundred blocks of
-# 12 000 characters.
-DEFAULT_LIMIT = 262_144
+# Bytes of one output the host reads at most. The schemas allow more than a
+# few hundred kilobytes: an output of L4 at every limit of its schema holds a
+# hundred excerpts and hundreds of texts of 12 000 characters, an output of L2
+# names up to 200 photos in each of its topics -- together a little over ten
+# mebibytes in the widest characters. Thirty-two hold all of it and still put
+# a bound on what a provider can send.
+DEFAULT_LIMIT = 32 * 1024 * 1024
 MAX_DEPTH = 32
 
 

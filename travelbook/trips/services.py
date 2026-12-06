@@ -158,26 +158,34 @@ def revision_in_force(trip: Trip, *, expected_revision: int | None = None) -> Re
     force, and so does a write on a trip that was deleted or removed: nothing
     is stamped with a revision that is not the trip's. The instance given is
     brought up to date.
+
+    The row of the trip is locked, until the transaction of the caller ends: a
+    change of revision either came before this read -- and is refused -- or
+    waits until the caller has committed. The check and the write are one. A
+    caller that works outside a transaction gets the check without the lock.
     """
-    try:
-        current = Trip.objects.only("active", "current_revision").get(pk=trip.pk)
-    except (ValidationError, ValueError, TypeError):
-        raise conflict("The trip could not be found.") from None
-    except Trip.DoesNotExist:
-        raise conflict("The trip was deleted.") from None
-    if not current.active:
-        raise conflict("The trip was deleted.")
-    if expected_revision is not None and current.current_revision != expected_revision:
-        raise conflict(
-            "The trip changed since this result was made.",
-            {"revision": current.current_revision, "expected_revision": expected_revision},
-        )
-    trip.active = current.active
-    trip.current_revision = current.current_revision
-    try:
-        return Revision.objects.get(trip_id=trip.pk, number=current.current_revision)
-    except Revision.DoesNotExist:
-        raise conflict("The trip has no revision to write into.") from None
+    with transaction.atomic():
+        try:
+            current = (
+                Trip.objects.select_for_update().only("active", "current_revision").get(pk=trip.pk)
+            )
+        except (ValidationError, ValueError, TypeError):
+            raise conflict("The trip could not be found.") from None
+        except Trip.DoesNotExist:
+            raise conflict("The trip was deleted.") from None
+        if not current.active:
+            raise conflict("The trip was deleted.")
+        if expected_revision is not None and current.current_revision != expected_revision:
+            raise conflict(
+                "The trip changed since this result was made.",
+                {"revision": current.current_revision, "expected_revision": expected_revision},
+            )
+        trip.active = current.active
+        trip.current_revision = current.current_revision
+        try:
+            return Revision.objects.get(trip_id=trip.pk, number=current.current_revision)
+        except Revision.DoesNotExist:
+            raise conflict("The trip has no revision to write into.") from None
 
 
 def open_private_file(user, trip_id, key: str) -> PrivateFile:

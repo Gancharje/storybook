@@ -13,9 +13,11 @@ example exist through resolvers a test registers; a record with a model is
 made for real.
 """
 
+import contextlib
 import hashlib
 import uuid
 
+import psycopg
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError, connection, transaction
@@ -749,7 +751,12 @@ def test_a_claim_from_an_analysis_is_observed_and_needs_no_answer(world, trip):
     claim = extract(world, trip, certainty="observed", source_refs=["asset:p02"], excerpt=None)
     assert claim.status == "observed" and claim.excerpt == ""
     assert Evidence.objects.filter(target_ref=str(knowledge_refs.claim_ref(claim))).count() == 0
-    seen = extract(world, trip, certainty="uncertain", source_refs=["asset:p02"])
+    # An excerpt with no cited answer to compare it with is refused, whatever
+    # the certainty: a quote nobody can check is not kept as exact.
+    for certainty in ("observed", "uncertain"):
+        problem = refused(extract, world, trip, certainty=certainty, source_refs=["asset:p02"])[0]
+        assert (problem["path"], problem["code"]) == ("$.excerpt", "excerpt")
+    seen = extract(world, trip, certainty="uncertain", source_refs=["asset:p02"], excerpt=None)
     assert seen.status == "uncertain"
     problem = refused(extract, world, trip, certainty="retracted")[0]
     assert problem["path"] == "$.certainty"
@@ -1253,6 +1260,23 @@ def test_the_database_refuses_to_change_or_remove_evidence(world, trip):
         )
     assert Evidence.objects.get(pk=row.pk).status == "recorded"
 
+    # An insert that turns into an update changes a row all the same.
+    with (
+        pytest.raises(DatabaseError, match="evidence is written once"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "INSERT INTO knowledge_evidence (id, trip_id, revision_id, source_ref, target_ref, "
+            "original_text, original_data, status, provenance, supersedes_id, created_at) "
+            "SELECT id, trip_id, revision_id, source_ref, target_ref, original_text, "
+            "original_data, %s, provenance, supersedes_id, created_at "
+            "FROM knowledge_evidence WHERE id = %s "
+            "ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status",
+            ["verified", row.pk],
+        )
+    assert Evidence.objects.get(pk=row.pk).status == "recorded"
+
     with (
         pytest.raises(DatabaseError, match="evidence"),
         transaction.atomic(),
@@ -1404,3 +1428,119 @@ def test_a_producer_that_does_not_exist_is_a_mistake_of_the_caller(world, trip):
         catalog.create_request(trip, item_of(), producer="L9")
     with pytest.raises(ValueError, match="no such producer"):
         services.create_request(trip, item_of(), producer="L9")
+
+
+# --- Found by the independent review ---------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_writer_holds_the_row_of_its_trip_until_it_commits(trip):
+    """The check of the revision and the write are one: from the check to the
+    end of its transaction nobody else takes the row of the trip."""
+    take = "SELECT active FROM trips_trip WHERE id = %s FOR UPDATE"
+    watcher = psycopg.connect(**connection.get_connection_params(), autocommit=True)
+    with contextlib.closing(watcher):
+        watcher.execute("SET lock_timeout = '300ms'")
+        with transaction.atomic():
+            held = trips_services.revision_in_force(trip)
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                watcher.execute(take, [trip.pk])
+            assert trips_services.revision_in_force(trip) == held
+        assert watcher.execute(take, [trip.pk]).fetchone() is not None
+
+
+def test_a_trip_that_was_corrected_and_produced_can_be_removed(world, trip):
+    """A correction and a component do not keep a deleted trip alive."""
+    handoff.context(world, trip)
+    evidence_row(world, trip, supersedes=evidence_row(world, trip))
+    claim = extract(world, trip)
+    extract(world, trip, supersedes=claim)
+    request = services.create_request(
+        trip,
+        item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "Вкусы"}),
+        producer="L5",
+    )
+    catalog.add_text(request, "Вкусы", provenance_value={"producer": "L5"})
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    Trip.objects.filter(pk=trip.pk).delete()
+    assert not Trip.objects.filter(pk=trip.pk).exists()
+    for model in (Evidence, knowledge.Claim, ComponentRequest):
+        assert not model.objects.filter(trip_id=trip.id).exists(), model
+    assert not Component.objects.exists()
+
+
+@pytest.mark.parametrize(
+    "column", ["topic_refs", "event_asset_ids", "context_asset_ids", "visual_constraints"]
+)
+def test_the_database_wants_a_list_in_every_list_of_a_memory(world, trip, column):
+    handoff.context(world, trip)
+    broken = memorise(world, trip)
+    broken.pk = uuid.uuid4()
+    setattr(broken, column, "not a list")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        broken.save()
+
+
+def test_a_whole_number_too_long_for_a_float_is_stored_as_it_is(world, trip):
+    """Found by the independent review: the check of the value used to raise
+    on it instead of letting a finite whole number through."""
+    handoff.context(world, trip)
+    claim = extract(
+        world,
+        trip,
+        predicate="count",
+        value=10**400,
+        certainty="observed",
+        source_refs=["asset:p02"],
+        excerpt=None,
+    )
+    assert claim.value == 10**400
+    infinite = refused(extract, world, trip, value=float("inf"), **{"excerpt": None})[0]
+    assert (infinite["path"], infinite["code"]) == ("$.value", "value")
+
+
+def test_the_text_of_an_answer_is_verified_by_comparison_only(world, trip):
+    handoff.context(world, trip)
+    fields = {"source_ref": "answer:a05", "target_ref": "asset:p02", "provenance_value": L4}
+    problem = refused(evidence_row, world, trip, status=Evidence.Status.VERIFIED, **fields)[0]
+    assert problem["path"] == "$.status"
+    kept = evidence_row(world, trip, status=Evidence.Status.VERIFIED, original_text=A05, **fields)
+    assert kept.status == "verified"
+
+
+def test_an_evidence_row_replaces_one_for_the_same_record_of_the_trip(world, trip):
+    handoff.context(world, trip)
+    first = evidence_row(world, trip)
+    for changes in ({"target_ref": "asset:p01"}, {"supersedes": Evidence(pk=uuid.uuid4())}):
+        problem = refused(evidence_row, world, trip, **({"supersedes": first} | changes))[0]
+        assert (problem["path"], problem["code"]) == ("$.supersedes", "ref"), changes
+
+
+def test_a_request_made_by_the_host_meets_the_contract_of_its_item(world, trip):
+    handoff.context(world, trip)
+    for changes, at in (
+        ({"priority": "urgent"}, "$.priority"),
+        ({"description": ""}, "$.description"),
+        ({"visual_constraints": [1]}, "$.visual_constraints[0]"),
+        ({"unmentioned": True}, "$.unmentioned"),
+    ):
+        problem = refused(catalog.create_request, trip, item_of(**changes), producer="host")[0]
+        assert problem["path"] == at, changes
+    picture = item_of("V01", "hero", {"asset_id": "asset:p01"})
+    refused_activation = refused(
+        catalog.create_request, trip, picture, producer="host", activation="later"
+    )
+    # ``activation`` is not on the wire: the problem names the request itself.
+    assert (refused_activation[0]["path"], refused_activation[0]["code"]) == ("$", "activation")
+    assert catalog.create_request(trip, picture, producer="host").status == RequestStatus.CANDIDATE
+
+
+def test_a_text_asked_for_by_l1_to_l4_is_stored_only_through_knowledge(world, trip):
+    handoff.context(world, trip)
+    quote = item_of("T06", "quote", {"source_refs": ["answer:a05"], "text": A05})
+    problem = refused(catalog.create_request, trip, quote, producer="L4")[0]
+    assert (problem["path"], problem["code"]) == ("$.type", "text")
+    checked = services.create_request(trip, quote, producer="L4")
+    own = refused(catalog.add_text, checked, "Свой текст", provenance_value=L4)[0]
+    assert own["path"] == "$"
+    assert catalog.add_text(checked, A05, provenance_value=L4).text == A05

@@ -164,8 +164,9 @@ class Component(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # A component leaves with its request, and so with its trip.
     request = models.OneToOneField(
-        ComponentRequest, on_delete=models.PROTECT, related_name="component"
+        ComponentRequest, on_delete=models.CASCADE, related_name="component"
     )
     type = models.CharField(max_length=TYPE_MAX_LENGTH)
     role = models.CharField(max_length=ROLE_MAX_LENGTH)

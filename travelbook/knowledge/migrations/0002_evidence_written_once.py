@@ -7,6 +7,7 @@ from django.db import migrations
 
 FUNCTION = """
 CREATE OR REPLACE FUNCTION travelbook_evidence_written_once() RETURNS trigger
+SET search_path = pg_catalog, public
 LANGUAGE plpgsql
 AS $$
 DECLARE
@@ -16,7 +17,7 @@ BEGIN
         RAISE EXCEPTION 'evidence is written once: an UPDATE is refused'
             USING ERRCODE = 'restrict_violation';
     END IF;
-    SELECT NOT t.active INTO deleted FROM trips_trip t WHERE t.id = OLD.trip_id;
+    SELECT NOT t.active INTO deleted FROM public.trips_trip t WHERE t.id = OLD.trip_id;
     IF deleted IS NOT DISTINCT FROM FALSE THEN
         RAISE EXCEPTION 'evidence leaves only with a deleted trip'
             USING ERRCODE = 'restrict_violation';

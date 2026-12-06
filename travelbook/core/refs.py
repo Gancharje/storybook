@@ -48,6 +48,10 @@ REF_MAX_LENGTH = max(map(len, KINDS)) + 1 + ID_MAX_LENGTH
 REF_SYNTAX = rf"({'|'.join(KINDS)}):[A-Za-z0-9_-]{{1,{ID_MAX_LENGTH}}}"
 
 _PLACEHOLDER = re.compile(r"option([0-9]{1,6})")
+# An id written as a UUID, in either of its two spellings. One record has one
+# reference: the database reads the upper-case and the unhyphenated spelling
+# as the same id, so a reference is brought to the lower-case hyphenated one.
+_UUID = re.compile(r"[0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 
 
 def valid_id(text: object) -> bool:
@@ -75,6 +79,8 @@ class Ref:
             raise ValueError("unknown kind; a reference starts with one of: " + ", ".join(KINDS))
         if not _ID.fullmatch(ident):
             raise ValueError("the id of a reference is 1 to 100 letters, digits, '_' or '-'")
+        if _UUID.fullmatch(ident):
+            ident = str(uuid.UUID(ident))
         return cls(kind, ident)
 
     def __str__(self) -> str:

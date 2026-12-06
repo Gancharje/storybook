@@ -984,6 +984,18 @@ runner and the gateway.
    `Completer`) and `jobs.interface` (`Job`, `Handler`). A layer takes the
    completer as an argument and is tested with a stand-in; the production
    wiring is an integration step of the Lead.
+8. `trips.services.revision_in_force` locks the row of the trip until the
+   transaction of its caller ends: the check and the write are one. The
+   change of a revision (PR-05) locks the same row.
+9. A record leaves only with its trip. A correcting row and a component go
+   with the row they belong to — `CASCADE` on the two `supersedes` and on
+   `Component.request` — so that a trip that was corrected or produced can
+   still be removed; no service deletes a claim or evidence on its own.
+10. A text asked for by L1–L4 is stored only through `knowledge.services`,
+    which applies the rule of the text; a request the host makes is checked
+    against the contract of a request item; an id written as a UUID has one
+    spelling; one output is read up to 32 MiB, more than the schemas allow
+    for a trip of 200 photos.
 
 **Consequences.** A dangling, inactive, stale or unconfirmed reference is
 told apart at every layer and reported with its reason. A kind without a
@@ -991,4 +1003,7 @@ model has no resolver until its pull request; tests supply a table-backed one
 (`tests/handoff.Known`). The trigger is specific to PostgreSQL, the database
 of the project. A module written against the interfaces is implemented, not
 integrated: until the real runner and gateway have run through it, it is
-reported as waiting for integration.
+reported as waiting for integration. The independent review of PR-03 found
+no high and four medium findings; the medium ones and seven low ones are
+fixed in the same pull request, each with a regression test
+(`docs/evidence/pr-03/README.md`).

@@ -262,6 +262,36 @@ def payload_problems(
     ]
 
 
+# What the catalog reads itself in a request item: the typed payload, the
+# references and the type with its role. Every other member is checked here
+# against the contract of the output, so that a request made by the host --
+# which no layer schema has seen -- meets the same limits.
+_READ_BY_CATALOG = ("payload", "subject_ref", "scope_ref", "source_refs", "type", "role")
+
+
+@cache
+def _request_item_validator() -> Draft202012Validator:
+    item = schema("l1")["properties"]["requests"]["items"]
+    return Draft202012Validator(
+        {
+            **item,
+            "required": [name for name in item["required"] if name not in _READ_BY_CATALOG],
+            # A member the catalog reads itself stays allowed and is not
+            # looked at here; ``additionalProperties`` keeps refusing the rest.
+            "properties": {**item["properties"], **dict.fromkeys(_READ_BY_CATALOG, True)},
+        }
+    )
+
+
+def request_item_problems(item: object, *, path: str = "$") -> list[Problem]:
+    """Problems of a request item outside its payload, its references and its
+    type: the description, the visual constraints, the priority, an unknown
+    member. Something that is not an object is left to the caller."""
+    if not isinstance(item, dict):
+        return []
+    return [_problem(error, path) for error in _request_item_validator().iter_errors(item)]
+
+
 @cache
 def roles() -> tuple[str, ...]:
     """The semantic roles a request can name, in the order of the contract."""
@@ -288,6 +318,7 @@ __all__ = [
     "load",
     "payload_problems",
     "prompt",
+    "request_item_problems",
     "request_types",
     "roles",
     "schema",

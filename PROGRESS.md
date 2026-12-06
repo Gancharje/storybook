@@ -31,7 +31,7 @@ PR-02 in full, on its final state: `python -m coverage run -m pytest` exit 0 (63
 |---|---|---|---|
 | PR-03 Typed contracts and evidence store | `tb/pr-03-contracts-evidence` | implemented; 262 targeted tests green; evidence `docs/evidence/pr-03/README.md` | review, CI, squash merge |
 
-A module of a lane is listed here as soon as it is committed on its branch, and moves to "Completed PRs with evidence" only when its pull request is merged. Order of merging follows the handoff's PR index: PR-03 → PR-04 → PR-05 → PR-06 → PR-07 → PR-08 → … PR-36.
+A module of a lane is listed here as soon as it is committed on its branch, and moves to "Completed PRs with evidence" only when its pull request is merged. Order of merging follows the handoff's PR index: PR-03 → PR-04 → PR-05 → PR-06 → PR-07 → PR-08 → … PR-36. The dependencies of every pull request, sorted into what is needed to write it, to integrate it, to merge it and what is external: `docs/dependencies.md`.
 
 ## Running lanes (subagents)
 
@@ -58,7 +58,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Test results
 
-- PR-03 on its branch: `python -m pytest tests/test_core_refs.py tests/test_contracts.py tests/test_knowledge.py tests/test_architecture.py` → 262 passed in 11.9 s, exit 0; `python -m ruff check .` and `python -m ruff format --check .` clean; gitleaks on every staged change: no leaks. The full suite and the image run in CI on the pull request; the result is recorded here when the run ends.
+- PR-03, pull request https://github.com/Gancharje/storybook/pull/4: targeted tests on the development machine — `python -m pytest tests/test_core_refs.py tests/test_contracts.py tests/test_knowledge.py tests/test_architecture.py` → 262 passed in 11.9 s, exit 0; full suite in CI, run 47647409267 on `b464e95` — 851 passed, 3 skipped in 31.7 s, all six checks green; `python -m ruff check .` and `python -m ruff format --check .` clean; gitleaks on every staged change: no leaks.
 - Lanes: recorded here from each report, with the command and the real output.
 - Gates: offline G0 not run (the offline end-to-end run is PR-31) / live Runware G1 blocked (no live call yet) / real trip G2 blocked (photo set not provided) / art provider G3 not run / artistic review G4 not run / POD G5 out of scope / deployed G6 blocked (PR-35/36).
 - No claim of security is made from the scan hook of the development environment: it reported an incomplete scan before every commit; its full audit has not been run.

@@ -116,8 +116,11 @@ class Evidence(Stamped):
         max_length=EVIDENCE_STATUS_MAX_LENGTH, choices=Status.choices, default=Status.RECORDED
     )
     provenance = models.JSONField()
+    # A row leaves only with its trip (the trigger of migration 0002 sees to
+    # it); a correcting row goes with the row it corrects, so that a trip with
+    # a correction can still be removed.
     supersedes = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="superseded_by"
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
     )
 
     objects = _AppendOnly.as_manager()
@@ -321,8 +324,10 @@ class Claim(Stamped):
     source_refs = models.JSONField()
     # The exact excerpt of a cited answer; empty when there is none.
     excerpt = models.TextField(blank=True)
+    # A correcting claim goes with the claim it corrects when the trip is
+    # removed; no service deletes a claim on its own.
     supersedes = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="superseded_by"
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
     )
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -386,13 +391,10 @@ class Memory(Stamped):
                 name="knowledge_memory_answers",
             ),
             models.CheckConstraint(
-                condition=db.json_is(
-                    "topic_refs",
-                    "event_asset_ids",
-                    "context_asset_ids",
-                    "visual_constraints",
-                    "array",
-                ),
+                condition=db.json_is("topic_refs", "array")
+                & db.json_is("event_asset_ids", "array")
+                & db.json_is("context_asset_ids", "array")
+                & db.json_is("visual_constraints", "array"),
                 name="knowledge_memory_lists",
             ),
         ]

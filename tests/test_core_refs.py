@@ -247,3 +247,16 @@ def test_a_provenance_holds_identifiers_and_hashes_only():
     ]
     assert provenance.problems(None) == ["provenance is an object"]
     assert provenance.problems([good]) == ["provenance is an object"]
+
+
+def test_a_uuid_written_in_another_spelling_is_the_same_reference():
+    """One record, one reference: the database would read the other
+    spellings as the same id."""
+    ident = uuid.uuid4()
+    canonical = Ref("asset", str(ident))
+    assert Ref.parse(f"asset:{str(ident).upper()}") == canonical
+    assert Ref.parse(f"asset:{ident.hex}") == canonical
+    assert Ref.parse("asset:p01") == Ref("asset", "p01")
+    assert Ref.parse("asset:0123456789abcdef0123456789abcdef") == Ref(
+        "asset", "01234567-89ab-cdef-0123-456789abcdef"
+    )

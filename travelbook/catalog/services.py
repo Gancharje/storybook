@@ -32,7 +32,7 @@ from travelbook.catalog.models import (
     ReviewStatus,
 )
 from travelbook.contracts.checks import EVIDENCE_KINDS, SCOPE_KINDS, members
-from travelbook.contracts.loader import VERSION, payload_problems
+from travelbook.contracts.loader import VERSION, payload_problems, request_item_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
@@ -63,6 +63,8 @@ LAYER_PRODUCERS = (Producer.L1, Producer.L2, Producer.L3, Producer.L4)
 
 # The longest text a component holds, as the payload contract says of T01–T10.
 TEXT_MAX_LENGTH = 12_000
+# The longest "allowed representation" the request table holds.
+ALLOWED_REPRESENTATION_MAX_LENGTH = 40
 
 
 def _canonical_payload(payload: dict, local: LocalIds | None) -> dict:
@@ -110,6 +112,9 @@ def _read(
             f"{role!r} is not a role of {component_type}; it is one of: {roles}",
         )
     problems.extend(payload_problems(component_type, item.get("payload"), path=f"{path}.payload"))
+    # A layer schema has said this of a model response; a request the host
+    # makes has no such check before this one.
+    problems.extend(request_item_problems(item, path=path))
 
     read = {
         "subject": reading.ref(item.get("subject_ref"), KINDS, f"{path}.subject_ref"),
@@ -165,7 +170,53 @@ def create_request(
 
     Raises 422 ``invalid_contract`` with every problem found, and 409 when the
     trip is not at ``expected_revision`` (or was deleted).
+
+    A text asked for by L1–L4 is not stored here: whether it is a quote is
+    what ``knowledge.services`` checks (ADR-0015), so it goes through there.
     """
+    component_type = item.get("type") if isinstance(item, dict) else None
+    asks_for_text = isinstance(component_type, str) and component_type.startswith("T")
+    if producer in LAYER_PRODUCERS and asks_for_text:
+        raise refusal(
+            [
+                Problem(
+                    f"{path}.type",
+                    "text",
+                    "a text asked for by L1–L4 is stored through knowledge.services, "
+                    "which checks that it is a quote",
+                )
+            ],
+            message="The request does not satisfy the contract.",
+        )
+    return create_checked_request(
+        trip,
+        item,
+        producer=producer,
+        local=local,
+        draft=draft,
+        dependencies=dependencies,
+        activation=activation,
+        allowed_representation=allowed_representation,
+        expected_revision=expected_revision,
+        path=path,
+    )
+
+
+def create_checked_request(
+    trip,
+    item: dict,
+    *,
+    producer: str,
+    local: LocalIds | None = None,
+    draft: bool = False,
+    dependencies: tuple[str, ...] = (),
+    activation: dict | None = None,
+    allowed_representation: str | None = None,
+    expected_revision: int | None = None,
+    path: str = "$",
+) -> ComponentRequest:
+    """What ``create_request`` does, for the one caller that has applied the
+    rule of the text itself: ``knowledge.services``."""
     if producer not in Producer.values:
         raise ValueError(f"no such producer of a request: {producer}")
     with transaction.atomic():
@@ -179,6 +230,21 @@ def create_request(
             dependencies=dependencies,
             path=path,
         )
+        if activation is not None and not isinstance(activation, dict):
+            problems.append(Problem("$", "activation", "activation is an object, or nothing"))
+        representation = allowed_representation
+        if representation is not None and (
+            not isinstance(representation, str)
+            or len(representation) > ALLOWED_REPRESENTATION_MAX_LENGTH
+        ):
+            problems.append(
+                Problem(
+                    "$",
+                    "allowed_representation",
+                    "the allowed representation is a text of at most "
+                    f"{ALLOWED_REPRESENTATION_MAX_LENGTH} characters, or nothing",
+                )
+            )
         if problems:
             raise refusal(problems, message="The request does not satisfy the contract.")
         return ComponentRequest.objects.create(
@@ -224,6 +290,8 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
     if not request.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     found = [f"text: {problem}" for problem in text_problems(text)]
+    if request.producer in LAYER_PRODUCERS and text != request.payload.get("text"):
+        found.append("text: a text asked for by L1–L4 is the quote the request was checked for")
     found.extend(f"provenance.{problem}" for problem in provenance.problems(provenance_value))
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
@@ -242,11 +310,13 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
 
 
 __all__ = [
+    "ALLOWED_REPRESENTATION_MAX_LENGTH",
     "LAYER_PRODUCERS",
     "PAYLOAD_REFS",
     "REQUEST_SCOPE_KINDS",
     "TEXT_MAX_LENGTH",
     "add_text",
+    "create_checked_request",
     "create_request",
     "hash_text",
     "request_problems",

@@ -123,6 +123,12 @@ def _rows(value: object) -> enumerate:
     return enumerate(value) if isinstance(value, list) else enumerate(())
 
 
+def _strings(value: object) -> set[str]:
+    """The texts of a list. Something else in the place of a text or of the
+    list is left to the contract, which reports it."""
+    return {item for item in value if isinstance(item, str)} if isinstance(value, list) else set()
+
+
 def local_ids(response: dict) -> list[LocalId]:
     """Every well-formed local ID of the output, in the order of the output."""
     found = []
@@ -204,7 +210,10 @@ def layer_problems(name: str, response: dict) -> list[Problem]:
                 ref = Ref.parse(funnel.get("scope_ref"))
             except (AttributeError, ValueError):
                 continue  # the contract says it; here it only has to be readable
-            expected = _SCOPE_OF_KIND.get(funnel.get("scope_kind"))
+            # The contract says what kind the scope has; here it only has to
+            # be readable, and something that is not text names no kind.
+            kind = funnel.get("scope_kind")
+            expected = _SCOPE_OF_KIND.get(kind) if isinstance(kind, str) else None
             if (
                 expected is None
                 or ref.kind != expected
@@ -232,8 +241,8 @@ def layer_problems(name: str, response: dict) -> list[Problem]:
         for index, memory in _rows(response.get("memories")):
             if not isinstance(memory, dict):
                 continue
-            event = set(memory.get("event_asset_ids") or [])
-            context = set(memory.get("context_asset_ids") or [])
+            event = _strings(memory.get("event_asset_ids"))
+            context = _strings(memory.get("context_asset_ids"))
             if event & context:
                 problems.add(
                     f"$.memories[{index}].event_asset_ids",

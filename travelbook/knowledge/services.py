@@ -35,7 +35,7 @@ from travelbook.contracts.checks import (
 )
 from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
-from travelbook.contracts.quotes import holding, is_exact
+from travelbook.contracts.quotes import excerpt_problem, holding, is_exact
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import claim_status
 from travelbook.core import provenance
@@ -114,7 +114,9 @@ def _value_problems(value: object, at: str, problems: Problems) -> None:
     if isinstance(value, bool):
         return
     if isinstance(value, int | float):
-        if not math.isfinite(value):
+        # An integer is always finite; only a float can be infinite or not a
+        # number, and a whole number too long for a float is not converted.
+        if isinstance(value, float) and not math.isfinite(value):
             problems.add(at, "value", "is not a finite number")
         return
     if isinstance(value, str):
@@ -182,8 +184,32 @@ def _evidence(
     if status not in Evidence.Status.values:
         problems.add("$.status", "value", f"status is one of: {', '.join(Evidence.Status.values)}")
     _provenance(provenance_value, problems)
-    if supersedes is not None and supersedes.trip_id != trip.id:
-        problems.add("$.supersedes", "ref", "the evidence replaced belongs to another trip")
+    if status == Evidence.Status.VERIFIED and source is not None and source.kind == "answer":
+        # A text from an answer is verified here, by comparison with its
+        # original -- not on the word of the caller. What the host measured
+        # itself (the data of a photo) keeps the status the host gives.
+        read = _original_text(trip.id, revision.number, None)
+        original = read(source)
+        exact = (
+            isinstance(original, str)
+            and isinstance(original_text, str)
+            and holding(original_text, [original]) is not None
+        )
+        if not exact:
+            problems.add(
+                "$.status",
+                "status",
+                "verified is given to the text of an answer only when it is word for word "
+                "in its original",
+            )
+    replaced = None
+    if supersedes is not None:
+        if not _same_trip(Evidence, supersedes, trip):
+            problems.add("$.supersedes", "ref", "the evidence replaced belongs to another trip")
+        elif target is not None and supersedes.target_ref != str(target):
+            problems.add("$.supersedes", "ref", "the evidence replaced is for another record")
+        else:
+            replaced = supersedes
     if problems:
         raise refusal(problems, message="The evidence does not satisfy the contract.")
     return Evidence.objects.create(
@@ -195,8 +221,14 @@ def _evidence(
         original_data=original_data,
         status=status,
         provenance=dict(provenance_value),
-        supersedes=supersedes,
+        supersedes=replaced,
     )
+
+
+def _same_trip(model, instance, trip) -> bool:
+    """Whether ``instance`` is, in the database, a record of this trip. What a
+    caller holds may be old or built by hand; the row is read again."""
+    return model.objects.filter(pk=instance.pk, trip_id=trip.id).exists()
 
 
 def append_evidence(
@@ -433,12 +465,13 @@ def record_claim(
         if excerpt is not None:
             _text(excerpt, "$.excerpt", "the excerpt", CLAIM_EXCERPT_MAX_LENGTH, problems)
             originals = [text for text in answers.values() if isinstance(text, str) and text]
-            comparable = [ref for ref in answers if ref not in unreadable]
-            if comparable and isinstance(excerpt, str) and holding(excerpt, originals) is None:
+            if not originals:
                 problems.add(
-                    "$.excerpt", "excerpt", "the excerpt is not word for word in a cited answer"
+                    "$.excerpt", "excerpt", "an excerpt is word for word in a cited answer"
                 )
-        if supersedes is not None and supersedes.trip_id != trip.id:
+            elif (found := excerpt_problem(excerpt, "$.excerpt", originals)) is not None:
+                problems.add(found.path, found.code, found.message)
+        if supersedes is not None and not _same_trip(Claim, supersedes, trip):
             problems.add("$.supersedes", "ref", "the claim replaced belongs to another trip")
         if problems:
             raise refusal(problems)
@@ -725,8 +758,13 @@ def request_problems(
         for ref in cited:
             if ref.kind == "claim" and ref.placeholder_index is None:
                 record = resolve(trip.id, ref, revision=revision).record
-                if isinstance(record, Claim):
-                    values.add(str(record.value))
+                if (
+                    isinstance(record, Claim)
+                    and isinstance(record.value, str | int | float)
+                    and not isinstance(record.value, bool)
+                ):
+                    value = record.value
+                    values.add(value if isinstance(value, str) else json.dumps(value))
         if text not in values and not any(is_exact(text, original) for original in originals):
             problems.add(
                 f"{path}.payload.text",
@@ -774,7 +812,7 @@ def create_request(
         )
         if problems:
             raise refusal(problems, message="The request does not satisfy the contract.")
-        return catalog.create_request(
+        return catalog.create_checked_request(
             trip,
             item,
             producer=producer,

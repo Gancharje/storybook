@@ -704,8 +704,13 @@ def test_a_reason_names_no_content_of_the_output():
 
 
 def test_the_size_of_an_output_is_bounded():
+    # An output far above a quarter of a mebibyte is read: the schemas allow
+    # more than that for a trip of 200 photos.
+    wide = b'{"a": "' + b"x" * 300_000 + b'"}'
+    assert parsing.parse_output(wide) == {"a": "x" * 300_000}
+    assert parsing.DEFAULT_LIMIT >= 16 * 1024 * 1024
     with pytest.raises(parsing.NotAnObject) as caught:
-        parsing.parse_output(b'{"a": "' + b"x" * 300_000 + b'"}')
+        parsing.parse_output(wide, limit=200_000)
     assert caught.value.problems[0].code == "too_large"
     small = b'{"a": 1}'
     assert parsing.parse_output(small, limit=len(small)) == {"a": 1}
@@ -936,3 +941,16 @@ def test_cited_texts_reads_the_answers_a_list_cites():
 
 def test_a_kind_without_an_owner_is_left_unconfirmed():
     assert refs.resolve(uuid.uuid4(), Ref("photo", "p01"), revision=1).verdict is Verdict.UNOWNED
+
+
+def test_values_of_a_wrong_type_are_reported_and_never_raise():
+    """Found by the independent review: the checks of meaning run after a
+    failed contract and must report, not fail the job."""
+    from travelbook.contracts import geometry
+
+    too_long = geometry.bbox_problems([10**400, 0, 1, 1], "$.bbox_xyxy")
+    assert [problem.code for problem in too_long] == ["bbox"]
+    l3 = {"funnels": [{"scope_kind": [], "scope_ref": "topic:food"}]}
+    assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
+    l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
+    assert checks.layer_problems("l4", l4) == []

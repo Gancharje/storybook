@@ -19,8 +19,12 @@ def bbox_problems(value: object, path: str) -> list[Problem]:
         return []
     if not isinstance(value, list) or len(value) != 4:
         return [Problem(path, "bbox", "must be a list of four numbers [xmin, ymin, xmax, ymax]")]
+    # An integer is always finite; only a float can be infinite or not a
+    # number, and a whole number too long for a float is refused by its type.
     if any(
-        isinstance(number, bool) or not isinstance(number, int | float) or not math.isfinite(number)
+        isinstance(number, bool)
+        or not isinstance(number, int | float)
+        or (isinstance(number, float) and not math.isfinite(number))
         for number in value
     ):
         return [Problem(path, "bbox", "must hold four finite numbers")]
