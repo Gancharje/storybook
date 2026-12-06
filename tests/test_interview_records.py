@@ -319,8 +319,12 @@ def test_a_way_of_not_answering_carries_nothing_else(trip):
     held = session_of(trip)
     for status in ("skipped", "unknown", "declined", "not_applicable", "not_tried"):
         assert reply(answered(held), status=status).status == status
-        # ...and it carries nothing else: no option, no words, no photo.
-        for given in ({"option_ids": ["s1_taste"]}, {"text": "words"}, {"hero_ref": "asset:p01"}):
+        # The option that states nothing keeps its id; no words and no photo
+        # come with a status that is not ``answered``.
+        assert reply(answered(held), status=status, option_ids=["s1_not_tried"]).option_ids == [
+            "s1_not_tried"
+        ]
+        for given in ({"text": "words"}, {"hero_ref": "asset:p01"}):
             row = answered(held)
             refused_by_database(reply, row, status=status, **given)
 

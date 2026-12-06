@@ -214,10 +214,12 @@ class Answer(_OfTrip):
 
     A question names the interaction it answers (``interaction``); a story
     names none and holds its words in ``text``, as they were typed. ``status``
-    is ``answered``, or one of the ways of not answering; a status that is not
-    ``answered`` carries nothing else: no option, no photo, no text. A photo
-    chosen is ``hero_ref``, a reference to a real photo of the trip. It is the
-    hero of what the funnel is about, never a favorite and never a claim.
+    is ``answered``, or one of the ways of not answering: a way sent on its own
+    (``skip`` and the others), or an option that states nothing, which keeps
+    its id in ``option_ids``. A status that is not ``answered`` carries no
+    photo and no words, and makes no claim and no request. A photo chosen is
+    ``hero_ref``, a reference to a real photo of the trip. It is the hero of
+    what the funnel is about, never a favorite and never a claim.
 
     ``idempotency_key`` and ``request_hash`` make the row the receipt of its
     command: sent again under the key with the same body, the first result is
@@ -301,10 +303,10 @@ class Answer(_OfTrip):
                 ),
                 name="interview_answer_shape",
             ),
-            # A status that is not ``answered`` carries nothing else.
+            # A status that is not ``answered`` carries no photo and no words
+            # (the option that states nothing keeps its id).
             models.CheckConstraint(
-                condition=Q(status="answered")
-                | (Q(hero_ref="") & Q(text="") & ~db.json_has_at_least("option_ids", 1)),
+                condition=Q(status="answered") | (Q(hero_ref="") & Q(text="")),
                 name="interview_answer_nothing_else",
             ),
         ]
