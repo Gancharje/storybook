@@ -285,15 +285,24 @@ def test_await_says_a_job_whose_worker_died_was_finished_by_another(
     # in no real time, and the pass of the reconciler the command makes queues
     # the job again.
     def a_second(seconds: float) -> None:
-        # While the dead worker's lease holds the job, the clock moves; once
-        # the job is queued again, the new worker works in real time.
-        if Job.objects.get(pk=job.pk).status == Status.RUNNING:
+        # The clock moves only while the dead worker holds the job. The attempt
+        # that comes after holds a lease of its own and works in real time: a
+        # clock that went on moving would run its lease out under it.
+        row = Job.objects.get(pk=job.pk)
+        if row.status == Status.RUNNING and row.lease_owner == "the-worker-that-dies":
             frozen.advance(seconds)
         else:
             threading.Event().wait(0.02)
 
     monkeypatch.setattr(time, "sleep", a_second)
-    workers(1)
+    # The worker takes the message that was lost before the clock moves: it
+    # finds nothing to claim. Its first statement opens a connection, which
+    # takes a moment: a claim that began while the dead worker held the job
+    # and landed after the job was queued again would read the clock of
+    # before and hold a lease that ran out the moment it was written.
+    worker = workers(1)[0]
+    until(lambda: len(worker.answered) == len(broker))
+    assert worker.answered == [None]
     gate.open.set()
     last = command("--trip", str(trip.id), "await", "--job", str(job.pk), "--expect", "recovered")
     assert last == f"await: job {job.pk} ended succeeded after 2 attempt(s)"
