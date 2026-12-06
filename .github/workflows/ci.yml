@@ -307,10 +307,19 @@ jobs:
           set -eu
           web() { docker compose exec --no-TTY web "$@"; }
           smoke() { web python manage.py smoke_jobs "$@"; }
-          # The worker answers, as the health check of its service asks.
+          # The worker answers, as the health check of its service asks. One
+          # that has just been started again does not answer at once (its
+          # health check gives it thirty seconds before it is called sick):
+          # the ping is asked again, eight times at most, and every answer
+          # that is not a pong is printed.
           pings() {
-            OUTPUT="$(docker compose exec --no-TTY worker celery --app travelbook inspect ping --timeout 10)"
-            grep --quiet pong <<< "$OUTPUT"
+            for _ in $(seq 1 8); do
+              OUTPUT="$(docker compose exec --no-TTY worker celery --app travelbook inspect ping --timeout 10 2>&1)" &&
+                grep --quiet pong <<< "$OUTPUT" && return 0
+              printf 'the worker does not answer yet: %s\n' "$OUTPUT"
+              sleep 2
+            done
+            return 1
           }
           # A person and a trip made for this job only. The last line: the trip and its revision.
           MADE="$(web python manage.py shell --command '
