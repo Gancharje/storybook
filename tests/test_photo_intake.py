@@ -145,7 +145,7 @@ def test_api_and_web_upload_thumbnail_are_private(trip, client, django_user_mode
     assert response.status_code == 200
     assert response["Content-Type"] == "image/jpeg"
     assert response["Cache-Control"] == "private, no-store"
-    response.close()
+    assert b"".join(response.streaming_content).startswith(b"\xff\xd8")
     page = f"/trips/{trip.id}/"
     assert client.get(page).status_code == 200
     assert (
