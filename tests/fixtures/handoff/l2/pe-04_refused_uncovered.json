@@ -1,0 +1,17 @@
+{
+  "topics": [
+    {
+      "local_id": "food",
+      "title": "Еда и напитки",
+      "summary": "Кофе на столе",
+      "asset_ids": [
+        "asset:p01"
+      ],
+      "object_ids": [
+        "object:cup"
+      ]
+    }
+  ],
+  "relations": [],
+  "requests": []
+}

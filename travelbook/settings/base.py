@@ -308,3 +308,13 @@ if (
     raise ImproperlyConfigured(
         f"MAX_PROJECT_BYTES must be a positive integer, got {MAX_PROJECT_BYTES!r}"
     )
+
+# Lane B — PR-09
+# L2 groups all the photos of a trip in one call when they fit, and in chunks
+# with a reconciliation when they do not (spec/01). This is how many estimated
+# tokens one call may hold -- the instructions, what L1 saw of the photos and
+# the contract together. An estimate and not a provider limit: the context of
+# the candidate model is unverified (spec/07), so lower it when the verified
+# context is smaller. Nothing is ever cut to fit; a corpus that fits no chunk
+# fails with that reason (travelbook/knowledge/l2.py).
+L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)

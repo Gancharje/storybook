@@ -12,6 +12,11 @@ with its own module, which registers who answers for that kind.
 ``PhotoAnalysis`` is what L1 left for one photo; ``knowledge.analysis`` writes
 and counts them.
 
+``Grouping`` is what L2 made of all the photos of a trip together -- the
+snapshot of what it was shown, under which versions -- and ``Topic`` and
+``TopicMembership`` are its result; ``knowledge.grouping`` writes them. A
+relation between two topics is the ``Relation`` of PR-03, made by a grouping.
+
 The limits of the text fields are those of the wire contracts of L1, L2 and
 L4, so that nothing that passes a contract is refused by a column.
 """
@@ -303,6 +308,15 @@ class Relation(Stamped):
     source_refs = models.JSONField()
     description = models.TextField()
     active = models.BooleanField(default=True)
+    # The grouping of L2 that made the relation, since PR-09; None for a
+    # relation written in any other way.
+    grouping = models.ForeignKey(
+        "knowledge.Grouping",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="relations",
+    )
 
     class Meta:
         constraints = [
@@ -540,3 +554,187 @@ class PhotoAnalysis(Stamped):
         raise RuntimeError(
             "A photo analysis is not removed on its own: it goes with a deleted trip."
         )
+
+
+TOPIC_TITLE_MAX_LENGTH = 200
+TOPIC_SUMMARY_MAX_LENGTH = 1000
+
+
+class Grouping(Stamped):
+    """One attempt of L2 on all the photos of a trip: accepted, or failed with
+    the reason.
+
+    A grouping is the snapshot of the input of L2, versioned as an analysis of
+    L1 is (PR-08): it is known by the hash of everything L1 saw of the active
+    photos and by the versions it was made under -- the prompt, and the
+    configuration of the contract, the catalog and the model. The database
+    allows one accepted grouping for each of these together: a second run for
+    the same input and the versions finds that one, calls nothing and stores
+    nothing, whatever revision it was made in. A changed photo, a new analysis
+    of L1, another prompt or another model is another input or another
+    version, and therefore another grouping; its topics then take the place
+    of the earlier ones (``knowledge.grouping``).
+
+    ``snapshot`` is the coverage manifest of an accepted grouping -- which
+    accepted analysis each photo was taken from, and how the photos were
+    split when the corpus did not fit one call -- identifiers only, never
+    what was sent or what came back. ``model_call_ids`` names every call the
+    grouping took: one, or one per chunk and the reconciliation. A failed
+    attempt is a row of its own with ``failure`` saying why in words that are
+    safe to show; its ``input_hash`` and its calls are empty when nothing was
+    sent.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0004``).
+    """
+
+    class Status(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted"
+        FAILED = "failed", "Failed"
+
+    input_hash = models.CharField(max_length=HASH_MAX_LENGTH, blank=True)
+    status = models.CharField(max_length=ANALYSIS_STATUS_MAX_LENGTH, choices=Status.choices)
+    model_call_ids = models.JSONField(default=list)
+    model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
+    prompt_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    config_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    # None for a failed attempt.
+    snapshot = models.JSONField(null=True, blank=True)
+    # None for an accepted grouping.
+    failure = models.JSONField(null=True, blank=True)
+
+    objects = _AppendOnly.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "input_hash", "prompt_version", "config_version"],
+                # The value, not ``Status``: a nested class is not in scope in ``Meta``.
+                condition=Q(status="accepted"),
+                name="knowledge_grouping_accepted",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("accepted", "failed")), name="knowledge_grouping_status"
+            ),
+            models.CheckConstraint(condition=~Q(model_id=""), name="knowledge_grouping_model"),
+            models.CheckConstraint(
+                condition=Q(prompt_version__regex=_HEX)
+                & Q(config_version__regex=_HEX)
+                & (Q(input_hash="") | Q(input_hash__regex=_HEX)),
+                name="knowledge_grouping_hashes",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("model_call_ids", "array")
+                & db.json_is("snapshot", "object", "null")
+                & db.json_is("failure", "object", "null"),
+                name="knowledge_grouping_json",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status="accepted",
+                    snapshot__isnull=False,
+                    failure__isnull=True,
+                )
+                & ~Q(input_hash="")
+                & db.json_has_at_least("model_call_ids", 1)
+                | Q(status="failed", snapshot__isnull=True, failure__isnull=False),
+                name="knowledge_grouping_shape",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["trip", "status", "-created_at"], name="knowledge_grouping_latest"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Grouping of {self.trip} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A grouping is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("A grouping is not removed on its own: it goes with a deleted trip.")
+
+
+class Topic(Stamped):
+    """One theme of a trip as the grouping of L2 made it: a provisional title
+    (L5 may rewrite it), a summary of what unites the members, and the members
+    themselves (``TopicMembership``).
+
+    The topics come from the output of the model alone: the host adds none,
+    names none and imposes no taxonomy, order of time or number of them. A
+    topic may hold one photo, and a photo may be in several topics.
+
+    ``retracted`` is the host's: a topic is in force while it is not
+    retracted. What retracts one is the grouping that takes the place of the
+    one that made it; the records stay, as history of what was grouped from
+    which photos.
+    """
+
+    grouping = models.ForeignKey(
+        "knowledge.Grouping", on_delete=models.RESTRICT, related_name="topics"
+    )
+    # Where the topic stood in the output: the order it is shown in.
+    position = models.PositiveSmallIntegerField()
+    title = models.CharField(max_length=TOPIC_TITLE_MAX_LENGTH)
+    summary = models.TextField()
+    retracted = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(title="") & ~Q(summary=""), name="knowledge_topic_text"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["trip", "retracted"], name="knowledge_topic_in_force"),
+            models.Index(fields=["grouping", "position"], name="knowledge_topic_order"),
+        ]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class TopicMembership(Stamped):
+    """A member of a topic: a photo, or an object that lies in a photo of the
+    topic.
+
+    ``asset_ref`` names the photo. ``object_ref`` names the object when the
+    member is one, and is empty -- ``""``, never NULL -- when the member is
+    the photo itself: the photo is a member exactly when a row without an
+    object exists for it. A photo may be a member of several topics, and a
+    topic lists each of its members once, which the database enforces. That an
+    object lies in the photo the row names is what the service checks before
+    the row is written (``knowledge.grouping``).
+    """
+
+    topic = models.ForeignKey(
+        "knowledge.Topic", on_delete=models.RESTRICT, related_name="memberships"
+    )
+    asset_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    object_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=db.ref_syntax("asset_ref", kinds=("asset",)),
+                name="knowledge_membership_photo",
+            ),
+            # Empty means "the photo itself"; anything else is an object.
+            models.CheckConstraint(
+                condition=Q(object_ref="") | db.ref_syntax("object_ref", kinds=("object",)),
+                name="knowledge_membership_object",
+            ),
+            models.UniqueConstraint(
+                fields=["topic", "asset_ref", "object_ref"], name="knowledge_membership_once"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["trip", "asset_ref"], name="knowledge_membership_photo"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.object_ref or 'the photo'} in {self.topic}"

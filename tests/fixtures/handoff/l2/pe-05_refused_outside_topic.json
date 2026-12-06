@@ -1,0 +1,47 @@
+{
+  "topics": [
+    {
+      "local_id": "coffee",
+      "title": "Кофе",
+      "summary": "Чашка кофе на столе",
+      "asset_ids": [
+        "asset:p01"
+      ],
+      "object_ids": [
+        "object:cup"
+      ]
+    },
+    {
+      "local_id": "vendor",
+      "title": "Продавец",
+      "summary": "Один кадр с продавцом у жаровни",
+      "asset_ids": [
+        "asset:p02"
+      ],
+      "object_ids": []
+    }
+  ],
+  "relations": [],
+  "requests": [
+    {
+      "local_id": "header",
+      "type": "V06",
+      "role": "header_art",
+      "subject_ref": "topic:coffee",
+      "scope_ref": "topic:coffee",
+      "source_refs": [
+        "asset:p01"
+      ],
+      "description": "Коллаж темы",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "topic_ref": "topic:coffee",
+        "asset_ids": [
+          "asset:p02"
+        ],
+        "description": "Коллаж темы"
+      }
+    }
+  ]
+}

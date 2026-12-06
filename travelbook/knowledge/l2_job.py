@@ -1,0 +1,272 @@
+"""The job of L2: all the photos of a trip in one grouping.
+
+A layer never enqueues, claims or retries (``jobs.interface``): the runner
+does. ``make_handler`` is what the runner registers for the job that groups a
+trip. It waits for the barrier of L1 -- every active photo analysed, or the
+job refuses and says which are not --, reads what L1 saw of every photo, asks
+the model through the completer it was given (``gateway.complete`` in
+production, a stand-in in a test) and commits the answer through
+``knowledge.grouping`` with the revision in force.
+
+The corpus is sent whole when it fits one call. When it does not, the photos
+go in chunks, oldest first, and one more call of the same role reconciles the
+topics the chunks proposed; what is committed is the reconciled answer. The
+paid calls are made outside any transaction. Nothing is paid for a result
+that could not be written: a job for a revision that is not in force, or for
+a trip that already has its grouping for this input and these versions, makes
+none.
+
+Nothing here imports a service of the gateway or of the runner, or Celery:
+registration, enqueueing, leases, pauses and retries are wired when the runner
+and the gateway exist. What a failure means for a job is theirs; what the
+layer keeps is the reason, for the person to see.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import Any
+
+from travelbook.contracts.checks import local_ids
+from travelbook.contracts.parsing import NotAnObject
+from travelbook.contracts.problems import Problems
+from travelbook.core import errors
+from travelbook.core.errors import ApiError
+from travelbook.core.refs import LocalIds, Ref
+from travelbook.gateway.interface import Answer, Completer, Validator
+from travelbook.jobs.interface import Handler, Job
+from travelbook.knowledge import analysis, grouping, l2, services
+from travelbook.knowledge.models import Grouping
+from travelbook.trips import services as trips
+
+# The operation as the runner knows it: "L2".
+OPERATION = "l2"
+# How many problems of a refused answer a kept failure names.
+MAX_KEPT_PROBLEMS = 20
+
+
+# --- What the gateway is given ----------------------------------------------
+
+
+def make_validator(trip, revision: int, shown: l2.Shown) -> Validator:
+    """The service validators of L2 for one call.
+
+    First the rules that need the answer alone, against what this call was
+    shown. Then, for a request that passes them, every check the services make
+    when they store it -- read-only, with the local IDs of the answer standing
+    for the records they will become. A repair gets the chance to fix what
+    would have been refused only after the call was paid for.
+    """
+
+    def validate(response: Mapping[str, Any]) -> list:
+        problems = Problems()
+        problems.extend(l2.output_problems(response, shown=shown))
+        if problems or not isinstance(response, dict):
+            return problems.items
+        local = LocalIds()
+        for found in local_ids(response):
+            local.declare(found.kind, found.token, Ref(found.kind, found.token))
+        for index, item in enumerate(response["requests"]):
+            problems.extend(
+                services.request_problems(
+                    trip,
+                    revision,
+                    item,
+                    producer=grouping.PRODUCER,
+                    local=local,
+                    path=f"$.requests[{index}]",
+                )
+            )
+        return problems.items
+
+    return validate
+
+
+def _ask(
+    completer: Completer, call: l2.Call, *, trip, job: Job, revision: int, calls: list
+) -> Answer:
+    """One call of L2 through the completer; its id is kept with the others."""
+    answer = completer(
+        l2.build_prompt(call),
+        trip=trip,
+        job=job,
+        schema=l2.SCHEMA,
+        validate=make_validator(trip, revision, call.shown),
+    )
+    calls.append(answer.model_call_id)
+    return answer
+
+
+# --- Why an attempt failed ---------------------------------------------------
+
+
+def _kept(item: object) -> dict[str, str] | None:
+    """A problem as it was reported: where, a code, a message."""
+    if isinstance(item, dict) and all(
+        isinstance(item.get(name), str) for name in ("path", "code", "message")
+    ):
+        return {name: item[name] for name in ("path", "code", "message")}
+    return None
+
+
+def failure_of(error: BaseException) -> dict[str, Any]:
+    """Why an attempt failed, in a shape that is safe to show: a stable code, a
+    sentence, and the problems of a refused answer. Never the text of an
+    unexpected error: it may hold a path, an address or a key -- only the name
+    of its class, for whoever looks after the deployment."""
+    problems: list[dict[str, str]] = []
+    if isinstance(error, ApiError):
+        code, message = error.code, error.message
+        listed = (error.details or {}).get("problems")
+        if isinstance(listed, list):
+            problems = [found for item in listed if (found := _kept(item)) is not None]
+    elif isinstance(error, NotAnObject):
+        code, message = "invalid_output", "The output is not one JSON object."
+        problems = [problem.as_json() for problem in error.problems]
+    else:
+        code, message = "internal_error", "The photos could not be grouped."
+    failure: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "problems": problems[:MAX_KEPT_PROBLEMS],
+    }
+    if not isinstance(error, ApiError | NotAnObject):
+        failure["exception"] = type(error).__name__
+    return failure
+
+
+def _keep_failure(
+    trip,
+    versions: l2.Versions,
+    error: BaseException,
+    *,
+    input_hash: str | None,
+    model_call_ids: list,
+    expected_revision: int | None,
+) -> None:
+    """Keep why an attempt failed, for the trip and under the versions.
+
+    A conflict is not a failure of the grouping: the photos are not all
+    analysed yet, the revision moved on or the trip went, and nothing is kept
+    for it. When the reason itself cannot be kept -- the database is gone, the
+    revision moved on during the call -- the error still goes to the runner,
+    which keeps its own.
+    """
+    if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    with contextlib.suppress(Exception):
+        grouping.record_failure(
+            trip,
+            model_id=versions.model_id,
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+            failure=failure_of(error),
+            input_hash=input_hash,
+            model_call_ids=model_call_ids,
+            expected_revision=expected_revision,
+        )
+
+
+# --- The job ------------------------------------------------------------------
+
+
+def _result(found: Grouping, reused: bool) -> dict[str, Any]:
+    """What the job keeps: identifiers, the mode of the grouping, and whether
+    an earlier grouping answered instead. No text of the topics."""
+    return {
+        "operation": OPERATION,
+        "grouping_id": str(found.id),
+        "reused": reused,
+        "mode": found.snapshot.get("mode"),
+    }
+
+
+def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
+    """The handler of the job that groups the photos of a trip.
+
+    The job names the revision it was made for in ``job.revision``; its
+    payload is not read. Nothing is asked of the model when the trip already
+    has an accepted grouping for its photos and analyses under the versions in
+    force. The paid calls are made outside any transaction; the answer is
+    committed with the revision in force, or discarded with 409 when the
+    revision moved on. When the attempt fails, the reason is kept for the trip
+    and the error goes on to the runner.
+    """
+
+    def group(job: Job) -> Mapping[str, Any]:
+        trip = job.trip
+        # Nothing is paid for a result that could not be written any more.
+        revision = trips.revision_in_force(trip, expected_revision=job.revision)
+        versions = grouping.versions_in_force(model_id)
+        # The barrier of L1: every active photo analysed, or 409 and no call.
+        found = grouping.snapshot(trip, analysis.versions_in_force())
+        again = grouping.find_accepted(
+            trip,
+            input_hash=found.input_hash(trip.language),
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+        )
+        if again is not None:
+            grouping.in_force(trip, again, expected_revision=job.revision)
+            return _result(again, True) | {"local_ids": {}}
+        sent, calls = None, []
+        try:
+            plan = l2.plan(found.photos, language=trip.language)
+            sent = found.input_hash(trip.language)
+            answers = []
+            for number, chunk in enumerate(plan.chunks, start=1):
+                selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
+                call = l2.call_of(trip.language, chunk, selector=selector)
+                answers.append(
+                    _ask(completer, call, trip=trip, job=job, revision=revision.number, calls=calls)
+                )
+            if plan.chunked:
+                index = l2.index_of(plan.chunks, [answer.data for answer in answers])
+                answers.append(
+                    _ask(
+                        completer,
+                        l2.reconciliation_of(trip.language, found.photos, index),
+                        trip=trip,
+                        job=job,
+                        revision=revision.number,
+                        calls=calls,
+                    )
+                )
+            applied = grouping.apply(
+                trip,
+                answers[-1].data,
+                model_call_ids=calls,
+                model_id=versions.model_id,
+                prompt_version=versions.prompt_version,
+                config_version=versions.config_version,
+                chunks=[answer.data for answer in answers[:-1]] if plan.chunked else (),
+                attempt=job.attempts,
+                expected_revision=job.revision,
+            )
+            return _result(applied.grouping, applied.reused) | {
+                "local_ids": applied.local.mapping()
+            }
+        except Exception as error:
+            # Kept for the trip, then handed on: what it means for the job --
+            # paused, failed, terminal -- is the runner's decision.
+            _keep_failure(
+                trip,
+                versions,
+                error,
+                input_hash=sent,
+                model_call_ids=calls,
+                expected_revision=job.revision,
+            )
+            raise
+
+    return group
+
+
+__all__ = [
+    "MAX_KEPT_PROBLEMS",
+    "OPERATION",
+    "failure_of",
+    "make_handler",
+    "make_validator",
+]
