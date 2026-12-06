@@ -125,7 +125,8 @@ that only Linux and the image could show.
    `packaging` on import, kombu declares that module only in its `redis`
    extra, and the project required Celery without it. The image has no
    development package, and with it the module was absent. The same worker
-   started in development because pytest, Bandit and pip-audit bring it.
+   started in development because pytest, pip-audit and
+   pip-requirements-parser bring it.
 
 Reproduced on the development machine with two environments installed from the
 lock without the `dev` group, each starting a worker against an address
@@ -143,12 +144,37 @@ $ celery -A travelbook worker --pool solo
 ```
 
 Fixed with: `celery[redis]` in `pyproject.toml` (`packaging` 26.3 in the lock,
-its scope now runtime; the licence check reported the stale record itself); a
-step in the `test` job that starts a worker from an environment without the
-`dev` group and requires an answer to `inspect ping` from the Redis service;
-in the `docker` job, the two secrets of the stack handed to every step, the
-state of the containers and the service logs printed when the stack fails; and
-the worker health check given the time its probe needs (ADR-0022).
+the version kombu 5.7.0 requires for this transport; its scope is now runtime,
+and the licence check reported the stale record itself); a step in the `test`
+job that starts a worker from an environment without the `dev` group and
+requires an answer to `inspect ping` from the Redis service; in the `docker`
+job, the two secrets of the stack handed to the three steps that need them,
+the state of the containers and the service logs printed when the stack fails;
+and the worker health check given the time its probe needs (ADR-0022).
+
+**The second run (47603078175, commit `0330f1f`)** passed all six jobs.
+`test`: 388 passed, 3 skipped in 31.21 s, coverage of `travelbook/` 91 % (422
+statements, 37 not executed); the worker smoke installed 52 packages without
+the `dev` group, connected a prefork worker to the Redis service and received
+its answer. `docker`: the image installs 52 packages including `packaging`
+26.3; the web and the worker containers became healthy.
+
+A further look for the same kind of defect, with a throw-away scan that is
+not part of the repository and whose counts are therefore not evidence. The
+packages of the runtime closure import names that only development packages
+provide (the 37 of `docs/dependency-licenses.json`) in guarded imports
+(`try`/`except ImportError`), in imports inside functions that run only on
+request, and in modules the application never loads (the command line of
+`httpx`, the mypy plugin of `pydantic`, the gevent worker of gunicorn, the
+GCS result backend and the etcd transport, serializers and test plugins); no
+unguarded one was found on a path the application takes. Run on the lock of
+`2bf263b`, the same scan names `kombu/transport/redis.py`, so it sees the
+defect. Loading the top-level module of every runtime package in the
+environment without the `dev` group succeeds with the old declaration as
+well: an import check would not have found this defect, the worker smoke of
+the `test` job does. One finding is kept for later: Pillow reads XMP metadata
+only with `defusedxml` (a warning and an empty result without it), which is
+not in the runtime closure; EXIF needs no extra package.
 
 ## 6. Independent review
 

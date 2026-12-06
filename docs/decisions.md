@@ -358,7 +358,9 @@ into a wheel (`package = false`): Django finds it from the working directory.
 Development tools (pytest, Ruff, Bandit, pip-audit, coverage, pypdf, fonttools)
 form the `dev` group and never enter the image. Celery is required with its
 `redis` extra: the broker runs on the Redis transport, and kombu declares what
-that transport needs (the `packaging` module) only in the extra.
+that transport needs (the `packaging` module) only in the extra. The extra
+also ties two versions to kombu 5.7.0, which requires `packaging==26.3` and
+`redis>=6.4,<9` for it: neither moves without kombu.
 
 **Consequences.** An upgrade is a deliberate change of both files. A version
 that resolves on one platform but not the other fails the lock, not a later
@@ -511,9 +513,11 @@ production settings, must answer `inspect ping` against the Redis service) and
 allowlist names, refusal without a signing key, full Compose stack with the
 default TLS settings and the probes asserted on their body). The two secrets of
 the stack are generated once per `docker` job, masked in the log and handed to
-every step: when the stack fails to start, the state of every container and the
-logs of the migration, web and worker services are printed before the job
-fails, and the stack is stopped in any case. The PostgreSQL service
+the three steps that follow; when the stack fails to start, the state of every
+container and the logs of the migration, web and worker services are printed
+before the job fails, and a step that runs after success and failure alike
+stops the stack (a job that failed before the secrets step has none to stop).
+The PostgreSQL service
 container uses trust authentication and is published on the runner's loopback
 interface only: it lives for one job and has no credential to leak. uv uses the
 interpreter that `setup-python` provides. All six are required by the ruleset on

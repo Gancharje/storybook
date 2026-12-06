@@ -89,7 +89,7 @@ build:
 	docker build -t travelbook:local .
 
 up:
-	docker compose up -d --build --wait
+	docker compose up -d --build --wait --wait-timeout 240
 
 down:
 	docker compose down
