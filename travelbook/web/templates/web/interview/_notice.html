@@ -1,0 +1,31 @@
+{% comment %}
+What the screen says of a refusal: one notice, in the words of the page — the
+message of the service is written for a caller of the API. Drawn above
+everything, and it is where focus lands when the screen opens. The notices of
+the story form are drawn inside the story, by ``_story.html``.
+
+``unsent`` is text a refused answer carried whose question is gone: it is not
+lost with it.
+{% endcomment %}{% if notice and notice != "saved" and notice != "empty_story" and notice != "story_not_saved" %}
+<div class="iv-notice iv-focus" role="status" tabindex="-1" data-iv-focus>
+  {% if notice == "stale" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот вопрос уже отвечен или изменился, поэтому этот запрос ничего не добавил. Вот где интервью сейчас." en="This question was already answered or has changed, so this request added nothing. Here is where the interview is now." %}</p>
+  {% elif notice == "stopped" %}
+    <p>{% include "web/interview/_t.html" with ru="Интервью остановлено, поэтому этот запрос ничего не добавил." en="The interview is stopped, so this request added nothing." %}</p>
+  {% elif notice == "conflict" %}
+    <p>{% include "web/interview/_t.html" with ru="Поездка или интервью изменились после того, как открылся этот экран, поэтому этот запрос ничего не добавил. Вот всё как есть сейчас." en="The trip or the interview changed after this screen was opened, so this request added nothing. Here is where it is now." %}</p>
+  {% elif notice == "invalid" %}
+    <p>{% include "web/interview/_t.html" with ru="Такого варианта этот вопрос не предлагает. Выберите один из показанных ответов." en="That is not one of the answers this question offers. Choose one of the answers shown." %}</p>
+  {% elif notice == "not_stopped" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не остановил интервью. Вот оно как есть сейчас." en="This request did not stop the interview. Here is where it is now." %}</p>
+  {% elif notice == "not_resumed" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью. Вот оно как есть сейчас." en="This request did not resume the interview. Here is where it is now." %}</p>
+  {% else %}
+    <p>{% include "web/interview/_t.html" with ru="Не удалось сохранить. Вот экран в его нынешнем виде." en="That could not be saved. Here is the screen as it is now." %}</p>
+  {% endif %}
+  {% if unsent %}
+    <p>{% include "web/interview/_t.html" with ru="Текст не сохранился. Его можно скопировать отсюда:" en="Your text was not saved. You can copy it from here:" %}</p>
+    <div class="iv-unsent">{{ unsent }}</div>
+  {% endif %}
+</div>
+{% endif %}

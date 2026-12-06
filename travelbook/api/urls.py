@@ -6,13 +6,24 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import trips
+from travelbook.api import interview, trips
 
 urlpatterns = [
     path("trips", trips.TripsView.as_view()),
     path("trips/", trips.TripsView.as_view()),
     path("trips/<uuid:trip_id>", trips.TripView.as_view()),
     path("trips/<uuid:trip_id>/", trips.TripView.as_view()),
+    # Lane E — PR-12: the interview — what is shown now, and its four commands.
+    path("trips/<uuid:trip_id>/interview", interview.InterviewView.as_view()),
+    path("trips/<uuid:trip_id>/interview/", interview.InterviewView.as_view()),
+    path("trips/<uuid:trip_id>/interview/answer", interview.AnswerView.as_view()),
+    path("trips/<uuid:trip_id>/interview/answer/", interview.AnswerView.as_view()),
+    path("trips/<uuid:trip_id>/interview/story", interview.StoryView.as_view()),
+    path("trips/<uuid:trip_id>/interview/story/", interview.StoryView.as_view()),
+    path("trips/<uuid:trip_id>/interview/stop", interview.StopView.as_view()),
+    path("trips/<uuid:trip_id>/interview/stop/", interview.StopView.as_view()),
+    path("trips/<uuid:trip_id>/interview/resume", interview.ResumeView.as_view()),
+    path("trips/<uuid:trip_id>/interview/resume/", interview.ResumeView.as_view()),
 ]
 
 # Lane A — PR-04

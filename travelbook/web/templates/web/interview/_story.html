@@ -1,0 +1,35 @@
+{% comment %}
+The universal voluntary story. It is reachable on every screen and never
+required: the field has no ``required``, and nothing else on the page asks for
+it. The plan says when it stands open (``story_open``); it stands open as well
+when there is no question, when a story was just saved, and when a refused one
+comes back with its text. What is written is sent as written — the form strips
+nothing.
+{% endcomment %}<details class="iv-story"{% if story_open %} open{% endif %}>
+  <summary class="iv-story-summary">
+    <span class="iv-story-title">{% include "web/interview/_t.html" with ru="История своими словами" en="A story in your own words" %}</span>
+    <span class="iv-story-hint">{% include "web/interview/_t.html" with ru="Необязательно" en="Optional" %}</span>
+  </summary>
+  <div class="iv-story-body">
+    {% if story_notice %}
+    <div class="iv-notice iv-focus" role="status" tabindex="-1" data-iv-focus>
+      {% if story_notice == "saved" %}
+      <p>{% include "web/interview/_t.html" with ru="История сохранена." en="Your story is saved." %}</p>
+      {% elif story_notice == "empty_story" %}
+      <p>{% include "web/interview/_t.html" with ru="История пуста — сохранять нечего." en="The story is empty, so nothing was saved." %}</p>
+      {% else %}
+      <p>{% include "web/interview/_t.html" with ru="История не сохранилась. Текст остался в поле: проверьте его и попробуйте ещё раз." en="The story was not saved. Your text is still in the form: check it and try again." %}</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    <form method="post" action="{% url 'interview_story' trip_id=trip.id %}" class="iv-form" data-iv-once>
+      <div class="iv-hidden">{% csrf_token %}{{ story.revision }}{{ story.nonce }}</div>
+      <div class="iv-field">
+        <label class="iv-label" for="{{ story.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Ваша история" en="Your story" %}</label>
+        <p class="help">{% include "web/interview/_t.html" with ru="Напишите о чём угодно из этой поездки — о том, что хочется сохранить. Текст сохранится в точности как написан; его прочитает настроенный для этого путешествия ИИ-провайдер, как вы и соглашались при его создании." en="Write about anything from this trip that you want to keep. It is saved exactly as you write it, and the AI provider configured for this trip reads it, as you agreed when the trip was created." %}</p>
+        {{ story.text }}
+      </div>
+      <button type="submit" class="iv-btn iv-btn-quiet">{% include "web/interview/_t.html" with ru="Сохранить историю" en="Save story" %}</button>
+    </form>
+  </div>
+</details>
