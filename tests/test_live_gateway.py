@@ -19,7 +19,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture
 def prepared(trip, settings, tmp_path, monkeypatch):
     settings.LLM_MODE = "live"
-    settings.RUNWARE_API_KEY = "synthetic-test-value"
+    settings.RUNWARE_API_KEY = "x"
     settings.RUNWARE_BASE_URL = "https://api.runware.ai/v1"
     settings.RUNWARE_MODEL_L2 = "deepseek:v4@flash"
     settings.PROJECT_BUDGET_USD = Decimal("1.00")

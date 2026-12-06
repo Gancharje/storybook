@@ -1008,3 +1008,11 @@ reported as waiting for integration. The independent review of PR-03 found
 no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
+
+
+## Independent PR-07 — ledger and live policy
+
+- One PostgreSQL lock serializes all modalities in the development account. Settlement is distinct from authorization; a timeout or unknown cost retains its reserve. Budget transactions are outermost durable commits. The private call row and dispatch transition commit together. Job and trip are rechecked under lock immediately before dispatch; final CAS still guards result persistence.
+- The packaged handoff candidate config cannot authorize live. An operator-provided measured policy must identify the approved stage, exact returned model IDs, dated prices, privacy and verified input/output bounds. The PR-07 synthetic capability probe is separately blocked pending reconciliation; PR-32/33 app usage requires the verified policy, explicit configured caps and enabled reconciled DB scope. This is a conservative development limit, not a production quota or a provider-guaranteed maximum.
+- The actual main ledger file has zero entries at review time; it does not prove external account spend. Do not initialize a second live budget or enable either track without one authoritative shared spend book. No live requests during this iteration. No external reviewer; review and CI evidence in PR-07.
+- HTTP transport is standard-library TLS rather than the specified SDK because the existing lock did not install its HTTP dependency; PR-06 CI proves the no-network transport tests, with no additional runtime dependency.

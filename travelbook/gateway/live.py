@@ -61,7 +61,9 @@ def _usage(result):
     input_tokens = counts.get("prompt_tokens")
     output_tokens = counts.get("completion_tokens")
     total = counts.get("total_tokens")
-    if any(type(n) is not int or not 0 <= n <= 10**12 for n in (input_tokens, output_tokens, total)):
+    if any(
+        type(n) is not int or not 0 <= n <= 10**12 for n in (input_tokens, output_tokens, total)
+    ):
         return None
     if total != input_tokens + output_tokens:
         return None
@@ -157,12 +159,7 @@ def _attempt(request, *, trip, job, schema, validate, plan, send, allow_repair):
 
     usage = _usage(result)
     actual = result.cost_usd
-    repair = (
-        allow_repair
-        and code in REPAIR_CODES
-        and actual is not None
-        and usage is not None
-    )
+    repair = allow_repair and code in REPAIR_CODES and actual is not None and usage is not None
     # If money/usage cannot be trusted, preserve the full reservation.
     try:
         if actual is not None:
