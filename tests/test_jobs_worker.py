@@ -802,6 +802,41 @@ def test_another_refusal_of_a_handler_keeps_its_message_and_code_and_is_asked_ag
     assert row.retry_after is not None
 
 
+@pytest.mark.parametrize(
+    ("code", "message", "status", "retryable", "kept_error", "kept_code"),
+    [
+        ("", "", 500, True, runner.FAILED_MESSAGE, runner.FAILED_CODE),
+        ("   ", " ", 422, False, runner.FAILED_MESSAGE, runner.FAILED_CODE),
+        (None, None, 504, False, runner.FAILED_MESSAGE, runner.FAILED_CODE),
+        (17, ["busy"], 500, True, runner.FAILED_MESSAGE, runner.FAILED_CODE),
+        ("", "The provider is busy.", 500, True, "The provider is busy.", runner.FAILED_CODE),
+        ("throttled", "", 500, True, runner.FAILED_MESSAGE, "throttled"),
+    ],
+)
+def test_a_blank_code_or_message_of_a_handler_never_reaches_the_row(
+    trip, broker, frozen, handlers, code, message, status, retryable, kept_error, kept_code
+):
+    """The row of a failed job must carry a code and a message. A handler that
+    gave none — or something that is no text — used to make the end of its
+    attempt impossible to write: the row stayed running until its lease ran
+    out, and the handler ran again. The runner writes its own instead."""
+
+    def handler(job):
+        raise ApiError(code, message, status, retryable=retryable)
+
+    job = support.queued(trip, handlers(handler))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.error, row.error_code) == (FAILED, kept_error, kept_code)
+    assert (row.retryable, row.attempts, row.lease_owner, row.lease_expires_at) == (
+        retryable,
+        1,
+        "",
+        None,
+    )
+    assert broker.count(str(job.pk)) == 1 and tasks.run(str(job.pk)) is None
+
+
 def test_a_job_the_budget_refuses_is_paused_until_a_person_resumes_it(
     trip, broker, frozen, handlers, caplog
 ):

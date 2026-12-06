@@ -216,11 +216,21 @@ def execute(job_id, *, token: str | None = None) -> str | None:
     return finish(record, outcome)
 
 
-def _failed(message: str, code: str, now: datetime) -> dict:
+def _failed(message: object, code: object, now: datetime) -> dict:
+    """The fields of a failed attempt.
+
+    What the person reads is never blank: the row of a failed job must carry
+    a code and a message (``jobs_job_error``), and a handler that gave an
+    empty one, or one that is no text, gets the runner's own. Without this
+    the end of the attempt could not be written: the row stayed running
+    until its lease ran out, and the handler ran again.
+    """
+    text = message if isinstance(message, str) and message.strip() else FAILED_MESSAGE
+    name = code.strip() if isinstance(code, str) else ""
     return {
         "status": Status.FAILED,
-        "error": message,
-        "error_code": code[:ERROR_CODE_MAX_LENGTH],
+        "error": text,
+        "error_code": (name or FAILED_CODE)[:ERROR_CODE_MAX_LENGTH],
         "retryable": True,
     }
 
