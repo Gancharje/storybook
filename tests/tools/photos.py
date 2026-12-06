@@ -165,7 +165,7 @@ def linear_profile() -> bytes:
     its pixels. SYNTHETIC TEST ONLY: written from the ICC specification."""
 
     def fixed(value: float) -> bytes:
-        return struct.pack(">i", int(round(value * 65536)))
+        return struct.pack(">i", round(value * 65536))
 
     def xyz(x: float, y: float, z: float) -> bytes:
         return b"XYZ " + b"\0" * 4 + fixed(x) + fixed(y) + fixed(z)
@@ -330,13 +330,13 @@ __all__ = [
     "BSD_3",
     "GREEN",
     "LABEL",
-    "MIT",
     "MARKS",
-    "RESEARCH_ONLY",
+    "MIT",
     "RED",
+    "RESEARCH_ONLY",
     "SPDX",
-    "StandIn",
     "WEIGHTS",
+    "StandIn",
     "close",
     "fill_cache",
     "linear_profile",

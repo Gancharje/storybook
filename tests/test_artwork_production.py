@@ -30,13 +30,23 @@ from django.conf import settings
 from PIL import Image
 
 from tests import handoff
+from tests.test_catalog import (
+    another_trip,
+    codes,
+    conflict,
+    item,
+    next_revision,
+    refused,
+    stands,
+)
 from tests.tools import photos as P
-from tests.test_catalog import another_trip, codes, conflict, item, next_revision, stands
 from travelbook.artwork import capabilities, images, production, segmentation
 from travelbook.artwork import services as artwork
-from travelbook.catalog import lifecycle, rules, services as catalog
+from travelbook.catalog import lifecycle, rules
+from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest, Origin
-from travelbook.core.errors import ApiError, conflict as refuse_state
+from travelbook.core.errors import ApiError
+from travelbook.core.errors import conflict as refuse_state
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import refs as knowledge_refs
@@ -615,16 +625,19 @@ def test_an_artifact_is_a_crop_of_the_photo_and_says_that_no_right_is_on_record(
 
 
 def test_an_artifact_that_names_no_object_is_not_made(world, trip, r):
-    # Stored through the catalog alone: the materialization is what finds it.
+    # Stored through the catalog alone: a stored request is checked once more
+    # before anything is made for it -- an artifact is an object of a photo.
     request = catalog.create_request(
         trip,
         item("V12", "artifact", {"asset_id": r["p01"], "object_ref": None}),
         producer="host",
     )
-    lifecycle.approve(trip, request)
     before = stored()
-    error = conflict(artwork.schedule, trip, request)
-    assert error.details["status"] == "approved"
+    assert codes(refused(lifecycle.approve, trip, request)) == [
+        ("$.payload.object_ref", "placeholder")
+    ]
+    assert status_of(request) == "candidate"
+    assert conflict(production.produce, trip, request).details == {"status": "candidate"}
     assert Component.objects.count() == 0 and stored() == before
 
 
@@ -644,21 +657,29 @@ def test_a_montage_is_made_of_the_photos_it_names_in_order(world, trip, r):
         {"ref": r["p01"], "content_hash": hashes[0]},
         {"ref": r["p02"], "content_hash": hashes[1]},
     ]
-    # The place was brought down to the largest the type takes: two rows.
+    # The place was brought down to the largest the type takes: one row of
+    # two cells, the proportion of the place being that of two photos.
     assert component.geometry["target"] == [1795, 598]
     assert component.geometry["rows"] == [2] and component.geometry["gap"] == 22
     shown = P.opened(read(component.file_key))
     assert (shown.width, shown.height) == (1795, 598)
-    for tile, source in zip(component.geometry["tiles"], (r["one"], r["two"]), strict=True):
+    for tile, source, cell in zip(
+        component.geometry["tiles"],
+        (r["one"], r["two"]),
+        ([0, 0, 887, 598], [909, 0, 886, 598]),
+        strict=True,
+    ):
         x, y, width, height = tile["box"]
+        assert tile["cell"] == cell
         # Each photo whole, in its own cell, where the geometry says it is.
-        assert (tile["cell"][2], tile["cell"][3]) == (887, 288)
-        assert 0 < width <= 887 and 0 < height <= 288
+        assert 0 < width <= 887 and 0 < height <= 598
         assert abs(width * 427 - height * 640) <= 640
         assert P.alike((shown, (x, y, x + width, y + height)), source)
-    # The gap between the cells is background, top to bottom.
+    # The gap between the cells is background, top to bottom; nothing else is.
     assert all(P.mean(shown, (x, 0, x + 1, 598)) == (255, 255, 255) for x in (895, 900, 905))
-    assert P.mean(shown, (0, 294, 1795, 296)) == (255, 255, 255)
+    assert all(
+        P.mean(shown, (column, 0, column + 1, 598)) != (255, 255, 255) for column in (400, 1300)
+    )
     # One of the photos is no longer a photo that can be made: nothing is made.
     changed(world, trip, "asset:p02", {"original_key": ""})
     another = queued(trip, ask(trip, r, "V06"))
@@ -675,7 +696,7 @@ def test_nothing_is_made_for_a_candidate_or_for_what_is_out_of_force(world, trip
     before = stored()
     candidate = ask(trip, r, "V01")
     error = conflict(production.produce, trip, candidate)
-    assert error.details == {"status": "candidate", "problems": []}
+    assert error.details == {"status": "candidate"}
     assert Component.objects.count() == 0 and stored() == before
 
     # The object a detail asks for is switched off: the request rests on
@@ -714,9 +735,10 @@ def test_an_excluded_request_is_left_alone_by_a_job(world, trip, r):
 def test_a_stale_job_leaves_no_component_and_no_file(world, trip, r):
     first = queued(trip, ask(trip, r, "V01"))
     before = stored()
-    # The trip moved on to another revision before the job ran.
-    next_revision(trip)
-    error = conflict(production.handle, job_of(trip, first, target=(900, 600)))
+    # The job was made for the first revision; the trip moved on before it ran.
+    job = job_of(trip, first, target=(900, 600))
+    assert next_revision(trip) == 2 and job.revision == 1
+    error = conflict(production.handle, job)
     assert error.message == "The trip changed since this result was made."
     assert error.details == {"revision": 2, "expected_revision": 1}
     assert status_of(first) == "queued"
@@ -787,17 +809,20 @@ def key_of(trip_id, category="original") -> str:
 )
 def test_a_record_that_is_no_photo_of_this_trip_is_refused_by_name(world, trip, changes, message):
     handoff.context(world, trip)
+    # One wrong fact at a time, on a record that is right otherwise.
     world.add(
         kind="asset",
         ident="p09",
         trip=trip,
-        original_key=key_of(trip.id),
-        width=640,
-        height=427,
-        content_hash="0" * 64,
-        format="jpg",
-        active=True,
-        **changes(trip.id),
+        **{
+            "original_key": key_of(trip.id),
+            "width": 640,
+            "height": 427,
+            "content_hash": "0" * 64,
+            "format": "jpg",
+            "active": True,
+        }
+        | changes(trip.id),
     )
     assert refusal(production.photo_of, trip.id, "asset:p09", 1) == f"asset:p09 {message}"
     assert refusal(production.photo_of, trip.id, "asset:none", 1) == (

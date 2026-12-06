@@ -21,10 +21,12 @@ What the tests come back to:
 
 import dataclasses
 import io
+import itertools
 import math
 
 import pytest
-from PIL import Image, __version__ as PIL_VERSION
+from PIL import Image
+from PIL import __version__ as PIL_VERSION
 
 from tests.tools import photos as P
 from travelbook.artwork import images, photos
@@ -318,9 +320,9 @@ def test_a_place_outside_what_a_type_takes_is_refused():
         images.Refused, match=r"V07 is made from 2 to 4 times as wide as high; this place is 1"
     ):
         photos.wide(picture, (800, 800))
-    with pytest.raises(images.Refused, match="V10 is made from 1 to 1.5 times"):
+    with pytest.raises(images.Refused, match=r"V10 is made from 1 to 1[.]5 times"):
         photos.inset(picture, CUP, (800, 100))
-    with pytest.raises(images.Refused, match="V06 is made from 1.5 to 4 times"):
+    with pytest.raises(images.Refused, match=r"V06 is made from 1[.]5 to 4 times"):
         photos.montage([(picture, "asset:p01")], (800, 800))
     # A place one pixel off what the type takes is taken: widths are whole numbers.
     assert photos.place_of("V06", (1795, 1197))[1] == images.Size(1795, 1197)
@@ -459,7 +461,7 @@ def test_a_montage_shows_every_photo_whole_in_its_own_cell_with_a_gap_between():
     # The cells tile the place and leave exactly the gap between them, and the
     # gap is background from top to bottom: the photos read as separate photos.
     assert facts[0]["cell"][0] == 0 and facts[-1]["cell"][0] + facts[-1]["cell"][2] == made.width
-    for first, second in zip(facts, facts[1:]):
+    for first, second in itertools.pairwise(facts):
         between = first["cell"][0] + first["cell"][2]
         assert second["cell"][0] - between == gap
         for y in range(0, made.height, 37):
@@ -483,7 +485,7 @@ def test_a_montage_needs_its_place_its_range_and_its_count():
     sources = tiles()
     with pytest.raises(images.Refused, match="a montage is made for its place"):
         photos.montage(sources)
-    with pytest.raises(images.Refused, match="V06 is made from 1.5 to 4 times"):
+    with pytest.raises(images.Refused, match=r"V06 is made from 1[.]5 to 4 times"):
         photos.montage(sources, (800, 800))
     with pytest.raises(images.Refused, match="from 1 to 12 photos"):
         photos.montage([], (1800, 600))

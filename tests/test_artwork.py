@@ -688,11 +688,13 @@ def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, tri
     }
     assert found.producible is True and found.ready is False and found.problems == ()
 
-    # This build makes no file.
+    # This build makes the photo types itself (PR-20); a profile without that
+    # producer -- a build that has none -- is what has no file to make.
     photo = ask(trip, r, "V01")
     found = artwork.availability(trip, photo)
-    assert (found.capability, found.producible, found.evidence) == (False, False, True)
+    assert (found.capability, found.producible, found.evidence) == (True, True, True)
     assert artwork.availability(trip, photo, profile=capabilities.Profile({"photo"})).producible
+    assert artwork.availability(trip, photo, profile=NO_FILES).producible is False
     scene = ask(trip, r, "V03")
     local = capabilities.Profile({"photo", "cutout", "montage", "vector", "template"})
     assert artwork.availability(trip, scene, profile=local).producible is False
@@ -804,7 +806,9 @@ def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     photo = ask(trip, r, "V01")
     conflict(artwork.schedule, trip, photo)  # a candidate is not scheduled
     lifecycle.approve(trip, photo)
-    error = conflict(artwork.schedule, trip, photo)
+    # Where no producer of photos is -- a build that has none -- it is not
+    # scheduled; this build has one (PR-20), see the end of this test.
+    error = conflict(artwork.schedule, trip, photo, profile=NO_FILES)
     assert error.details == {
         "status": "approved",
         "problems": [
@@ -823,12 +827,19 @@ def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     assert artwork.availability(trip, photo, profile=photos).producible is False
     assert artwork.fail(trip, photo).status == "failed"
     assert artwork.fail(trip, photo).status == "failed"  # again: nothing
-    conflict(artwork.retry, trip, photo)
+    conflict(artwork.retry, trip, photo, profile=NO_FILES)  # not where none is made
     assert ComponentRequest.objects.get(pk=photo.pk).status == "failed"
     assert artwork.retry(trip, photo, profile=photos).status == "queued"
     with pytest.raises(ValueError, match="not a request of this trip"):
         artwork.fail(another_trip(), photo)
     assert ComponentRequest.objects.count() == 1
+    # This build makes photos: with the profile of this build one is scheduled,
+    # and failed and retried the same way.
+    own = lifecycle.approve(trip, ask(trip, r, "V01", description="One more photo."))
+    assert artwork.schedule(trip, own).status == "queued"
+    assert artwork.fail(trip, own).status == "failed"
+    assert artwork.retry(trip, own).status == "queued"
+    assert ComponentRequest.objects.count() == 2
 
 
 def test_nothing_is_scheduled_for_what_is_out_of_force(world, trip, r):
@@ -861,8 +872,11 @@ def test_a_status_is_never_an_argument_of_the_lifecycle_in_artwork():
 
 
 def test_no_generated_path_exists_in_this_build(world, trip, r):
-    assert capabilities.current() == NO_FILES
+    # The ways of this build (PR-20): text and the photo types made on the
+    # host. Nothing generated, and no cutout while no segmenter runs here.
+    assert capabilities.current() == capabilities.Profile(capabilities.LOCAL)
     assert capabilities.current().can("generated") is False
+    assert capabilities.current().can("cutout") is False
     with pytest.raises(ValueError, match="no such way of making"):
         capabilities.Profile({"generated", "magic"})
 

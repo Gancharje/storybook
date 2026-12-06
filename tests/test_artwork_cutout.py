@@ -10,6 +10,7 @@ with no segmenter there is no cutout, and nothing stands in for one.
 """
 
 import json
+
 import pytest
 from PIL import Image, ImageDraw
 
@@ -277,7 +278,8 @@ NOT_USED = "is not a license this build may use a model under"
         ({"manifest": [1, 2]}, "the manifest is not an object"),
         (
             {"manifest": lambda said: said | {"kind": None}},
-            "the manifest does not name the model, its kind, its version, its license, its file and the hash of that file",
+            "the manifest does not name the model, its kind, its version, its license, "
+            "its file and the hash of that file",
         ),
         (
             {"manifest": lambda said: said | {"model_id": "other"}},
