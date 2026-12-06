@@ -22,9 +22,7 @@ class Migration(migrations.Migration):
                 ("response", models.JSONField()),
                 (
                     "trip",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE, to="trips.trip"
-                    ),
+                    models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="trips.trip"),
                 ),
             ],
             options={
