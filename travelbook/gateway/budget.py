@@ -45,6 +45,7 @@ the name of a trip: numbers, moments, the ids of calls and fixed words.
 
 from __future__ import annotations
 
+import getpass
 import json
 import logging
 import re
@@ -719,6 +720,29 @@ def reason_text(words: str, *, required: bool) -> str:
     return words
 
 
+def money(words: str) -> Decimal:
+    """A Decimal of eight places from what a person typed; ``ApiError`` for
+    what is not a non-negative amount."""
+    try:
+        value = Decimal(str(words).strip())
+    except InvalidOperation:
+        raise ApiError("invalid", "The amount is not a decimal number.", INVALID) from None
+    if not value.is_finite() or value < 0 or value.as_tuple().exponent < -8:
+        raise ApiError(
+            "invalid", "The amount is a non-negative decimal of at most eight places.", INVALID
+        )
+    return value.quantize(CENTS)
+
+
+def who() -> str:
+    """The account of the operating system a command runs under: what the
+    ledger keeps as the one who decided."""
+    try:
+        return getpass.getuser()[:64] or "unknown"
+    except OSError:
+        return "unknown"
+
+
 def unended() -> list[ModelCall]:
     """The calls a person may end (``budget_resolve``): reserved, and either
     never settled (in flight, or abandoned by a worker) or settled at no known
@@ -989,6 +1013,7 @@ __all__ = [
     "accepted",
     "current",
     "held",
+    "money",
     "read_caps",
     "reason_text",
     "report",
@@ -997,4 +1022,5 @@ __all__ = [
     "text",
     "unended",
     "unfreeze",
+    "who",
 ]
