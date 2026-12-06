@@ -3,8 +3,15 @@ its records.
 
 A resolver answers for one trip: the record, the revision it was made in and
 whether it is still in force. An observation or an object is in force while it
-is active; a claim unless it was retracted; a memory while it is active. A
-relation links records; it is not a kind a reference can name.
+is active; a claim unless it was retracted; a memory while it is active; a
+topic while it is not retracted. A relation links records; it is not a kind a
+reference can name.
+
+A revision of the trip that moved on does not by itself take a topic out of
+force: a grouping counts for a later revision as long as the photos and their
+analyses are the same (as an analysis of L1 does), and what takes the place
+of the topics of a grouping is the grouping that is applied after it
+(``knowledge.grouping``).
 """
 
 from django.core.exceptions import ValidationError
@@ -12,7 +19,7 @@ from django.db.models import F
 
 from travelbook.core import refs
 from travelbook.core.refs import Ref, Target
-from travelbook.knowledge.models import Claim, Memory, ObjectCandidate, Observation
+from travelbook.knowledge.models import Claim, Memory, ObjectCandidate, Observation, Topic
 
 
 def _found(model, ref_id: str, trip_id, in_force) -> Target | None:
@@ -32,6 +39,10 @@ def observation(trip_id, ref_id: str) -> Target | None:
 
 def object(trip_id, ref_id: str) -> Target | None:
     return _found(ObjectCandidate, ref_id, trip_id, lambda row: row.active)
+
+
+def topic(trip_id, ref_id: str) -> Target | None:
+    return _found(Topic, ref_id, trip_id, lambda row: not row.retracted)
 
 
 def claim(trip_id, ref_id: str) -> Target | None:
@@ -58,10 +69,15 @@ def memory_ref(memory: Memory) -> Ref:
     return Ref("memory", str(memory.id))
 
 
+def topic_ref(topic: Topic) -> Ref:
+    return Ref("topic", str(topic.id))
+
+
 def register_resolvers() -> None:
     """Tell the shared registry who answers for these kinds. Called once, when
     the application starts."""
     refs.register("observation", observation)
     refs.register("object", object)
+    refs.register("topic", topic)
     refs.register("claim", claim)
     refs.register("memory", memory)

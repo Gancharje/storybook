@@ -1,0 +1,53 @@
+{
+  "topics": [
+    {
+      "local_id": "coffee",
+      "title": "Кофе",
+      "summary": "Чашка кофе на столе",
+      "asset_ids": [
+        "asset:p01"
+      ],
+      "object_ids": [
+        "object:cup"
+      ]
+    },
+    {
+      "local_id": "vendor",
+      "title": "Продавец",
+      "summary": "Один кадр с продавцом у жаровни",
+      "asset_ids": [
+        "asset:p02"
+      ],
+      "object_ids": []
+    }
+  ],
+  "relations": [],
+  "requests": [
+    {
+      "local_id": "map",
+      "type": "V11",
+      "role": "map",
+      "subject_ref": "asset:p02",
+      "scope_ref": "topic:vendor",
+      "source_refs": [
+        "asset:p02"
+      ],
+      "description": "Карта: Шанхай, набережная Вайтань",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "nodes": [
+          {
+            "id": "n1",
+            "label": "Шанхай, набережная Вайтань",
+            "source_refs": [
+              "asset:p02"
+            ]
+          }
+        ],
+        "edges": [],
+        "schematic": true
+      }
+    }
+  ]
+}

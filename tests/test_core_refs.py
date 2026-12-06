@@ -266,3 +266,16 @@ def test_a_uuid_written_in_another_spelling_is_the_same_reference():
     assert Ref.parse("asset:0123456789abcdef0123456789abcdef") == Ref(
         "asset", "01234567-89ab-cdef-0123-456789abcdef"
     )
+
+
+# Lane B — PR-09
+# The grouping of L2 gives ``topic`` its model: its resolver is registered
+# when the application starts, after ``object`` as the convention lists the
+# kinds.
+
+
+_kinds_before_the_grouping = kinds_resolved_by_this_pull_request
+
+
+def kinds_resolved_by_this_pull_request():
+    return tuple(kind for kind in KINDS if kind in {"topic", *_kinds_before_the_grouping()})

@@ -1,0 +1,59 @@
+{% extends "web/base.html" %}
+{% block title %}Topics · {{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block content %}
+<h1>Topics</h1>
+<p>How <a href="{% url 'trip' trip_id=trip.id %}">{{ trip.name|default:"Untitled trip" }}</a> is grouped. A photo may be in more than one topic, and a topic may hold one photo. The titles are provisional. This page shows the grouping; it changes nothing.</p>
+<dl class="facts">
+  <dt>Photos</dt><dd>{{ grouping.photos.total }}</dd>
+  <dt>Analysed</dt><dd>{{ grouping.photos.analysed }}</dd>
+  <dt>In a topic</dt><dd>{{ grouping.photos.covered }}</dd>
+  <dt>Status</dt>
+  <dd>
+    {% if grouping.state == "current" %}
+      Every photo is in at least one topic.
+    {% elif grouping.state == "stale" %}
+      The photos are not grouped as they are now: this grouping is out of date.
+    {% else %}
+      The photos are not grouped yet.
+    {% endif %}
+  </dd>
+</dl>
+{% if grouping.failure %}<p class="note">The last attempt to group the photos failed: {{ grouping.failure.message }}</p>{% endif %}
+{% for topic in grouping.topics %}
+  <section class="panel">
+    <h2>{{ topic.title }}</h2>
+    <p>{{ topic.summary }}</p>
+    <ul>
+      {% for asset in topic.assets %}
+        <li>{{ asset.asset_id }}{% if asset.uncertain %} <span class="note">(what the analysis saw here is uncertain)</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if topic.objects %}<p class="meta">Objects named by the topic: {% for object in topic.objects %}{{ object }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  </section>
+{% empty %}
+  <section class="panel">
+    <p>{% if grouping.state == "none" %}No topic yet.{% else %}No topic is in force.{% endif %}</p>
+  </section>
+{% endfor %}
+{% if grouping.relations %}
+  <section class="panel">
+    <h2>Relations</h2>
+    <table>
+      <caption>How the topics relate, as the grouping stated it.</caption>
+      <thead>
+        <tr><th scope="col">Topics</th><th scope="col">Kind</th><th scope="col">What</th></tr>
+      </thead>
+      <tbody>
+        {% for relation in grouping.relations %}
+          <tr>
+            <td>{{ relation.left_ref }} · {{ relation.right_ref }}</td>
+            <td>{{ relation.kind }}</td>
+            <td>{{ relation.description }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% endif %}
+<p><a href="{% url 'trip' trip_id=trip.id %}">Back to the trip</a></p>
+{% endblock %}

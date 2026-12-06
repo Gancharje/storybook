@@ -50,3 +50,11 @@ urlpatterns += [
     path("trips/<uuid:trip_id>/analysis/l1", l1.L1ProgressView.as_view()),
     path("trips/<uuid:trip_id>/analysis/l1/", l1.L1ProgressView.as_view()),
 ]
+
+# Lane B — PR-09
+from travelbook.api import l2  # noqa: E402
+
+urlpatterns += [
+    path("trips/<uuid:trip_id>/topics", l2.TopicsView.as_view()),
+    path("trips/<uuid:trip_id>/topics/", l2.TopicsView.as_view()),
+]

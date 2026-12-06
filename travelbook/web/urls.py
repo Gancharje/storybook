@@ -43,3 +43,10 @@ from travelbook.web import l1  # noqa: E402
 urlpatterns += [
     path("trips/<uuid:trip_id>/analysis/l1/", l1.progress, name="l1_progress"),
 ]
+
+# Lane B — PR-09
+from travelbook.web import l2  # noqa: E402
+
+urlpatterns += [
+    path("trips/<uuid:trip_id>/topics/", l2.topics, name="l2_topics"),
+]
