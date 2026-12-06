@@ -150,7 +150,9 @@ def _load(job):
         if topic["topic_ref"] in scopes:
             selected.update(topic["asset_ids"])
     photos = [
-        photo if photo["asset_id"] in selected else {
+        photo
+        if photo["asset_id"] in selected
+        else {
             "asset_id": photo["asset_id"],
             "description": photo["description"],
             "observations": [],
@@ -178,8 +180,12 @@ def _load(job):
     if event[0].get("corrects_claim_ref"):
         selected = event[0]["corrects_claim_ref"]
         correction = next(
-            (row for row in knowledge.correction_targets(trip, revision=job.revision)
-             if row["claim_ref"] == selected), None
+            (
+                row
+                for row in knowledge.correction_targets(trip, revision=job.revision)
+                if row["claim_ref"] == selected
+            ),
+            None,
         )
         if correction is None:
             raise JobFailure("invalid_contract")
@@ -221,6 +227,24 @@ def _load(job):
             "budget": {
                 "remaining_system_steps": ledger.max_steps - ledger.spent_steps,
                 "reserved_steps": ledger.reserved_steps,
+                "remaining_branches": max(
+                    0,
+                    source["limits"]["max_extra_branches"]
+                    - ledger.started_branches
+                    - ledger.reserved_branches
+                ),
+                "remaining_extra_steps": max(
+                    0,
+                    source["limits"]["max_extra_steps"]
+                    - ledger.spent_extra_steps
+                    - ledger.reserved_extra_steps
+                ),
+                "remaining_clarifications": max(
+                    0,
+                    source["limits"]["max_clarifications"]
+                    - ledger.spent_clarifications
+                    - ledger.reserved_clarifications
+                ),
                 "limits": source["limits"],
             },
             "allowed_refs": sorted(allowed),
@@ -308,9 +332,11 @@ def backfill_originals(trip, *, revision):
         if row["payload"].get("trigger") == "story"
     }
     created = []
-    for row in Answer.objects.filter(
-        story_session__plan__trip=trip, story_session__plan__revision=stamp
-    ).select_related("story_session__plan__revision").order_by("created_at", "pk"):
+    for row in (
+        Answer.objects.filter(story_session__plan__trip=trip, story_session__plan__revision=stamp)
+        .select_related("story_session__plan__revision")
+        .order_by("created_at", "pk")
+    ):
         if f"answer:{row.pk}" not in known:
             job = schedule_story(trip, row.story_session, row)
             created.append(str(job.pk))

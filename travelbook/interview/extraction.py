@@ -101,7 +101,8 @@ def _correction_candidates(context, response):
         if row["existing_ref"] is not None
     }
     return [
-        item for item in response["claims"]
+        item
+        for item in response["claims"]
         if aliases.get(item["subject_ref"], item["subject_ref"]) == target["subject_ref"]
         and aliases.get(item["scope_ref"], item["scope_ref"]) == target["scope_ref"]
         and item["predicate"] == target["predicate"]

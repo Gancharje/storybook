@@ -169,8 +169,13 @@ def test_pe11_explicit_correction_after_stop_preserves_history(trip, monkeypatch
     ledger.save(update_fields=["started_branches"])
     original = "Нет, блюда совсем не были острыми."
     receipt = session.story(
-        trip.owner, trip.pk, revision=1, key="correct", text=original,
-        scope_ref=topic, corrects_claim_ref=prior_ref,
+        trip.owner,
+        trip.pk,
+        revision=1,
+        key="correct",
+        text=original,
+        scope_ref=topic,
+        corrects_claim_ref=prior_ref,
     )
     job = Job.objects.get(operation="l4", payload__ref=f"answer:{receipt['answer_id']}")
     response = example("l4")
@@ -187,6 +192,7 @@ def test_pe11_explicit_correction_after_stop_preserves_history(trip, monkeypatch
 
     def inspect(body):
         assert body["explicit_correction_target"]["claim_ref"] == prior_ref
+        assert body["budget"]["remaining_branches"] == 0
         assert body["original_answers"][0]["text"] == original
 
     run_fixture(trip, job, response, monkeypatch, inspect)

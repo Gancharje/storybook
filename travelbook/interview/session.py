@@ -418,7 +418,7 @@ def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_re
         story_scope_ref=scope_ref,
         corrects_claim_ref=corrects_claim_ref,
         status="answered",
-        text=text
+        text=text,
     )
     interpretation.schedule_story(trip, session, record)
     return _receipt(

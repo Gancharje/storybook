@@ -964,9 +964,7 @@ def correct_claim(trip, *, target_ref, expected_revision, **new):
         problems.add("$.claims", "correction", "replacement does not match the selected fact")
     if problems:
         raise refusal(problems)
-    claim = record_claim(
-        trip, expected_revision=expected_revision, supersedes=prior, **new
-    )
+    claim = record_claim(trip, expected_revision=expected_revision, supersedes=prior, **new)
     prior.status = Claim.Status.RETRACTED
     prior.save(update_fields=["status", "updated_at"])
     catalog.exclude_claim_requests(trip, revision=expected_revision, claim_ref=target_ref)
