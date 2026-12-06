@@ -42,7 +42,7 @@ class TripView(ApiView):
     """``GET``: one trip of the caller."""
 
     def get(self, request, trip_id, *args, **kwargs):
-        return JsonResponse(services.trip_payload(services.get_trip(request.user, trip_id)))
+        return JsonResponse(services.trip_detail(services.get_trip(request.user, trip_id)))
 
 
 # --- Photos (PR-04) ---
