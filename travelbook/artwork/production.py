@@ -1,0 +1,505 @@
+"""Making the file of a request: the records read, the file written, the
+component registered.
+
+The pure work is in ``images``, ``photos`` and ``segmentation``; none of them
+knows a record. This is where the two meet, in this order:
+
+1. the request is read again as the database holds it, against its records, in
+   the revision in force (``services.availability``): what is no longer true,
+   or has no producer here, is not made;
+2. the photos it names are looked up by their typed references -- the owner of
+   the kind answers (``trips``, PR-04) -- and each is opened by its key
+   (``core.storage``). The bytes are hashed here and must be the hash the
+   record names, and the picture must be the size the record names: a photo is
+   never replaced by another that looks like it;
+3. the file is made in memory and written once under a key the storage made;
+4. the component is registered through ``catalog.lifecycle.register_file``,
+   which opens, hashes and measures the file itself and moves the request to
+   ready -- or refuses, and the file just written is removed again.
+
+The image work holds no lock and no transaction: the file is written before
+anything is locked, and the last look at the request is taken under the lock
+by ``register_file``. A result made for another revision gets 409, and nothing
+stays in the storage. A job that cannot make its request fails it
+(``handle``); a job that finds the request stale or excluded leaves it as it
+is.
+
+The photos of a trip are ``trips.Asset``, which this branch does not have
+(PR-04). ``photo_of`` is written against the shape agreed for it and answers
+from whatever answers for the kind ``asset``; nothing else waits for it.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from django.conf import settings
+
+from travelbook.artwork import capabilities, evidence, images, photos, segmentation, services
+from travelbook.artwork.images import Refused
+from travelbook.catalog import lifecycle
+from travelbook.contracts.problems import MAX_REPORTED
+from travelbook.core import refs
+from travelbook.core.errors import CONFLICT, ApiError, conflict
+from travelbook.core.refs import Ref
+from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
+from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from travelbook.catalog.models import Component, ComponentRequest
+    from travelbook.jobs.interface import Job
+    from travelbook.trips.models import Trip
+
+logger = logging.getLogger(__name__)
+
+# The origins a file of a photo type may have, as ``catalog.models.Origin``
+# names them (reached by their value: the models of another module are not
+# imported here).
+DOCUMENT, CROP = "document", "photo_crop"
+
+# What made a file, and in which version of its rules.
+MADE_BY = {
+    "V01": "photo@1",
+    "V02": "cutout@1",
+    "V06": "montage@1",
+    "V07": "photo@1",
+    "V10": "photo@1",
+    "V12": "photo@1",
+}
+# Where a file is written. A file made of one photo is a derivative of it; a
+# montage is composed, and is art.
+DERIVATIVE, ART = "derivative", "art"
+
+# What the job payload holds: the request and the place its file is made for.
+REQUEST = "request"
+TARGET = "target"
+_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True, slots=True)
+class Photo:
+    """A photo of a trip as a request names it: the shape agreed for
+    ``trips.Asset`` (PR-04), and nothing more than what is made here."""
+
+    ref: str
+    # The key of the original in the private storage.
+    key: str
+    # After orientation: the boxes of the objects of the photo are relative to it.
+    width: int
+    height: int
+    content_hash: str
+    # The suffix of the stored original.
+    format: str
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """A photo as it was read: the record, the bytes, and the picture."""
+
+    photo: Photo
+    data: bytes
+    picture: images.Decoded
+
+
+# --- The photos a request names ---------------------------------------------------
+
+
+def photo_of(trip_id, asset_ref: str, revision: int) -> Photo:
+    """The photo ``asset_ref`` names, as its record says.
+
+    The record is asked for through the reference convention: whoever answers
+    for the kind ``asset`` (PR-04). Only the original of a photo is made into
+    a file of a book, never its proxy -- the proxy is what a model is shown.
+    A photo that is not a record of this trip in force, or whose record is not
+    one a file can be made from, is refused.
+    """
+    try:
+        ref = Ref.parse(asset_ref)
+    except ValueError:
+        ref = None
+    if ref is None or ref.kind != "asset":
+        raise Refused("a photo is named by an asset reference")
+    outcome = refs.resolve(trip_id, ref, revision=revision)
+    record = outcome.record if outcome.ok else None
+    if record is None:
+        raise Refused(f"{ref} is not a photo of this trip that is in force")
+
+    key = getattr(record, "original_key", None)
+    width, height = getattr(record, "width", None), getattr(record, "height", None)
+    content_hash = getattr(record, "content_hash", None)
+    if not isinstance(key, str) or not key:
+        raise Refused(f"{ref} has no original to make a file from")
+    try:
+        _trip, category, _stem, suffix = parse_key(key)
+    except InvalidKey:
+        raise Refused(f"{ref} names no file of the private storage") from None
+    if category != "original" or not key_belongs_to(key, trip_id):
+        raise Refused(f"{ref} does not name the original of a photo of this trip")
+    if type(width) is not int or type(height) is not int or min(width, height) < 1:
+        raise Refused(f"{ref} has no size after orientation")
+    if not isinstance(content_hash, str) or not _HASH.fullmatch(content_hash):
+        raise Refused(f"{ref} has no content hash")
+    return Photo(str(ref), key, width, height, content_hash, suffix)
+
+
+def read(trip_id, photo: Photo, *, limit: images.Size | None = None) -> Source:
+    """Open a photo by its key, check that it is the file its record names,
+    and decode it.
+
+    The bytes must have the hash the record names -- a file that was changed
+    or swapped is not the photo -- and the picture must be the size the record
+    names after orientation: the boxes of its objects were found relative to
+    that picture. ``Refused`` names what is wrong.
+    """
+    try:
+        with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(photo.key) as handle:
+            data = handle.read()
+    except (InvalidKey, OSError):
+        raise Refused(f"{photo.ref} is not in the private storage") from None
+    if images.digest(data) != photo.content_hash:
+        raise Refused(f"{photo.ref} is not the file its record names: the bytes differ")
+    try:
+        picture = images.decode(data, limit=limit, max_pixels=settings.MAX_IMAGE_PIXELS)
+    except images.Refused as error:
+        raise Refused(f"{photo.ref} cannot be read: {error}") from None
+    if (picture.size.width, picture.size.height) != (photo.width, photo.height):
+        raise Refused(
+            f"{photo.ref} is a picture of {picture.size.width} × {picture.size.height} pixels "
+            f"after orientation, not of {photo.width} × {photo.height} as its record says"
+        )
+    return Source(photo, data, picture)
+
+
+def subjects_of(trip_id, revision: int, request: ComponentRequest) -> tuple[images.Region, ...]:
+    """The subjects a file of the photo must keep: the objects the request
+    names -- what it is about and what it asks for -- each as it was located
+    in the photo. They are protected.
+
+    An object the request names that was not located has no region here; the
+    materialization says of a detail or a cutout that it cannot be made for it.
+    Every other object located in the photo is not read here: knowledge has no
+    read for them in this build, so a caller that knows them hands them to
+    ``produce`` as ``subjects``.
+    """
+    found: list[images.Region] = []
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    for value in (request.subject_ref, payload.get("object_ref")):
+        if not isinstance(value, str) or any(region.name == value for region in found):
+            continue
+        try:
+            ref = Ref.parse(value)
+        except ValueError:
+            continue
+        if ref.kind != "object":
+            continue
+        record = evidence.read(trip_id, [ref], revision).get(str(ref))
+        box = record.get("bbox_xyxy") if record is not None else None
+        if box is not None:
+            found.append(images.Region(*box, name=str(ref), protected=True))
+    return tuple(found)
+
+
+def _asset_refs(request: ComponentRequest) -> tuple[str, ...]:
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    if request.type == "V06":
+        found = payload.get("asset_ids")
+        if isinstance(found, list) and all(isinstance(item, str) for item in found):
+            return tuple(found)
+        return ()
+    one = payload.get("asset_id")
+    return (one,) if isinstance(one, str) else ()
+
+
+# --- The request as it is, and what was made for it --------------------------------
+
+
+def _request_of(trip_id, ident: str, revision: int) -> ComponentRequest | None:
+    """The request ``ident`` as the database holds it now, asked for by its
+    reference: the owner of the kind ``request`` says whether it is in force.
+
+    A request that was excluded gets the answer the lifecycle gives (409), and
+    so does one that was made in a later revision than ``revision``: it is not
+    this job's to make. None when it is no request of this trip.
+    """
+    outcome = refs.resolve(trip_id, Ref("request", ident), revision=revision)
+    if outcome.ok:
+        return outcome.record
+    if outcome.verdict is refs.Verdict.INACTIVE:
+        raise conflict(
+            f"The request is {lifecycle.EXCLUDED}; it cannot be made now.",
+            {"status": lifecycle.EXCLUDED},
+        )
+    if outcome.verdict is refs.Verdict.STALE:
+        raise conflict(
+            "The request was made in a later revision than the one this result is made for.",
+            {"revision": revision},
+        )
+    return None
+
+
+def _held(trip: Trip, request: ComponentRequest, revision: int) -> ComponentRequest:
+    """The request as the database holds it now, or the mistake of a caller
+    that hands in a request of another trip or none."""
+    current = _request_of(trip.id, str(request.pk), revision)
+    if current is None:
+        raise ValueError("the request is not a request of this trip")
+    return current
+
+
+def _made(request: ComponentRequest) -> Component | None:
+    """The component of a request that is ready and in force; None otherwise."""
+    if request.status != lifecycle.READY:
+        return None
+    component = lifecycle.component_of(request)
+    if component is None or not lifecycle.component_in_force(request):
+        return None
+    return component
+
+
+def _same_place(component: Component, place: images.Size) -> bool:
+    geometry = component.geometry if isinstance(component.geometry, dict) else {}
+    return geometry.get("target") == [place.width, place.height]
+
+
+# --- Making the file --------------------------------------------------------------
+
+
+def produce(
+    trip: Trip,
+    request: ComponentRequest,
+    *,
+    target: images.Size | tuple[int, int] | None = None,
+    subjects: Sequence[images.Region] = (),
+    profile: capabilities.Profile | None = None,
+    expected_revision: int | None = None,
+) -> Component:
+    """Make the file of a request and register it: the request is then ready.
+
+    ``target`` is the place the file is made for, in pixels -- the slot of the
+    page at the print resolution -- or None for the largest place the type
+    takes. ``subjects`` are the located objects of the photo that the request
+    does not name itself, with the protected ones marked. ``profile`` is the
+    ways of making a component that have a producer; the one of this build is
+    used when none is given.
+
+    A request that is ready already is not made twice: its component is
+    returned when it was made for the same place. A request that is stale, was
+    excluded, rests on something out of force, or is of a type that has no
+    producer here, gets 409 and nothing is made. A photo that is missing,
+    changed or not what its record says refuses the file (``Refused``): it is
+    never replaced by another.
+
+    Nothing is made for a candidate: the request must have been selected
+    (``services.schedule``).
+    """
+    if request.trip_id != trip.id:
+        raise ValueError("the request is not a request of this trip")
+    if request.type not in MADE_BY:
+        raise ValueError(f"{request.type} is not made by this module")
+    way = profile if profile is not None else capabilities.current()
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    current = _held(trip, request, revision.number)
+    place = photos.place_of(request.type, target)[1]
+
+    existing = _made(current)
+    if existing is not None:
+        if not _same_place(existing, place):
+            raise conflict(
+                "The request was already made for another place.",
+                {"place": existing.geometry.get("target") if existing.geometry else None},
+            )
+        return existing
+
+    found = services.availability(trip, current, profile=way, expected_revision=revision.number)
+    if current.status not in lifecycle.FILE_FROM:
+        # The same answer the lifecycle gives: selected is what a file is made for.
+        raise conflict(
+            f"The request is {current.status}; it cannot be made now.", {"status": current.status}
+        )
+    if not found.inputs_ok or not found.capability:
+        problems = services.reasons(found, current)
+        raise conflict(
+            "The request cannot be made here and now.",
+            {
+                "status": current.status,
+                "problems": [problem.as_json() for problem in problems[:MAX_REPORTED]],
+            },
+        )
+
+    asset_refs = _asset_refs(current)
+    if not asset_refs:
+        raise Refused("the request names no photo")
+    sources = [
+        read(
+            trip.id,
+            photo_of(trip.id, asset_ref, revision.number),
+            limit=place if current.type == "V06" else None,
+        )
+        for asset_ref in asset_refs
+    ]
+    held = (*subjects_of(trip.id, revision.number, current), *subjects)
+    picture = sources[0].picture
+    seed = next(
+        (region for region in held if region.name == current.payload.get("object_ref")), None
+    )
+
+    if current.type == "V01":
+        rendered = photos.photo(picture, place)
+    elif current.type == "V07":
+        rendered = photos.wide(picture, place, hold=held)
+    elif current.type == "V10":
+        if seed is None:
+            raise Refused("the detail names an object that was not located in the photo")
+        rendered = photos.inset(picture, seed, place, hold=tuple(r for r in held if r is not seed))
+    elif current.type == "V12":
+        rendered = photos.artifact(
+            picture, seed, place, hold=tuple(r for r in held if r is not seed)
+        )
+    elif current.type == "V06":
+        rendered = photos.montage([(source.picture, source.photo.ref) for source in sources], place)
+    else:
+        segmenter = segmentation.available()
+        if seed is None:
+            raise Refused("the cutout names an object that was not located in the photo")
+        if segmenter is None:
+            raise Refused("no segmenter is available here, so the cutout is not made")
+        rendered = segmentation.cutout(picture, segmenter, seed, place)
+
+    geometry = dict(rendered.geometry)
+    geometry["assets"] = [
+        {"ref": source.photo.ref, "content_hash": source.photo.content_hash} for source in sources
+    ]
+    origin = (
+        DOCUMENT
+        if current.type == "V01" or (current.type in ("V07", "V12") and geometry["crop"] is None)
+        else CROP
+    )
+    provenance = {"producer": "host", "input_hash": _input_hash(sources)}
+    if current.type == "V02":
+        provenance["model_id"] = f"local/{segmenter.model}@{segmenter.version}"
+
+    storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+    key = storage.save(
+        trip.id, ART if current.type == "V06" else DERIVATIVE, rendered.data, rendered.suffix
+    )
+    try:
+        component = lifecycle.register_file(
+            current,
+            key,
+            origin=origin,
+            made_by=MADE_BY[current.type],
+            provenance_value=provenance,
+            geometry=geometry,
+            expected_revision=revision.number,
+        )
+    except BaseException as error:
+        # Nothing of a file that is no component stays in the storage.
+        try:
+            storage.delete(key)
+        except OSError as failure:
+            logger.warning("A file could not be removed (%s).", type(failure).__name__)
+        if (
+            isinstance(error, ApiError)
+            and error.status == CONFLICT
+            and error.details == {"status": lifecycle.READY}
+        ):
+            # Made meanwhile by another run of the same job: that one counts.
+            try:
+                again = _held(trip, request, revision.number)
+            except ApiError:
+                again = None  # excluded or stale meanwhile: the error stands
+            existing = _made(again) if again is not None else None
+            if existing is not None and _same_place(existing, place):
+                request.status = again.status
+                return existing
+        raise
+    request.status = current.status
+    return component
+
+
+def _input_hash(sources: Sequence[Source]) -> str:
+    """``input_hash`` of the provenance: SHA-256 of the source file, or, of a
+    montage, of the hashes of its sources in their order."""
+    hashes = [source.photo.content_hash for source in sources]
+    return hashes[0] if len(hashes) == 1 else images.digest("".join(hashes).encode("ascii"))
+
+
+# --- The job ----------------------------------------------------------------------
+
+
+def _target(payload) -> images.Size | tuple[int, int] | None:
+    asked = payload.get(TARGET) if hasattr(payload, "get") else None
+    if asked is None:
+        return None
+    if isinstance(asked, str | bytes) or not isinstance(asked, tuple | list) or len(asked) != 2:
+        raise Refused("the place of the file is a width and a height in pixels")
+    return (asked[0], asked[1])
+
+
+def _fail(trip: Trip, request: ComponentRequest, revision: int) -> None:
+    """queued → failed, for a job that could not make its request. A request
+    that was excluded meanwhile is left as it is."""
+    try:
+        current = _held(trip, request, revision)
+    except ApiError:
+        return  # excluded meanwhile, or not of this revision: nothing to fail
+    if lifecycle.may_move(current.status, lifecycle.FAILED):
+        services.fail(trip, current)
+        request.status = current.status
+
+
+def handle(job: Job) -> dict:
+    """The handler of the job runner for the production of one request
+    (``jobs.interface``): ``job.payload`` names the request and the place its
+    file is made for, ``{"request": <id>, "target": [width, height]}``.
+
+    The job is made for a revision (``job.revision``). A request that is no
+    record of the trip refuses the job (``Refused``). A request that was
+    excluded, or that was made in a later revision, a trip that changed, or a
+    request that is in no state to be made get 409 and are left as they are:
+    that is not a failed production. A request whose file cannot be made is
+    failed here and the error is raised again, so that the runner keeps its
+    cause.
+    """
+    asked = job.payload.get(REQUEST) if hasattr(job.payload, "get") else None
+    try:
+        ident = str(uuid.UUID(str(asked)))
+    except (ValueError, TypeError, AttributeError):
+        raise Refused("the job names no request") from None
+    request = _request_of(job.trip.id, ident, job.revision)
+    if request is None:
+        raise Refused("the job names no request of this trip")
+    target = _target(job.payload)
+    try:
+        component = produce(job.trip, request, target=target, expected_revision=job.revision)
+    except ApiError as error:
+        if error.status != CONFLICT:
+            _fail(job.trip, request, job.revision)
+        raise
+    except Refused:
+        _fail(job.trip, request, job.revision)
+        raise
+    return {"component": str(component.id), "content_hash": component.content_hash}
+
+
+__all__ = [
+    "ART",
+    "CROP",
+    "DERIVATIVE",
+    "DOCUMENT",
+    "MADE_BY",
+    "Photo",
+    "Refused",
+    "Source",
+    "handle",
+    "photo_of",
+    "produce",
+    "read",
+    "subjects_of",
+]

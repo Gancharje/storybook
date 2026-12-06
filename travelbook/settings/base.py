@@ -354,3 +354,11 @@ JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
 # container has to run in another. Nowhere else — it is no work of the
 # product, and no deployment sets it.
 JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
+
+# Lane D — PR-20
+# Where the local segmentation models are (spec/04: "configure offline cache").
+# Unset: no model is used and no cutout (V02) is made here. Nothing is ever
+# fetched into it; a model in it is used only with a manifest, exactly the
+# weights the manifest names, and a license file naming a license the build
+# may use (travelbook/artwork/segmentation.py).
+ART_MODEL_CACHE = _path("ART_MODEL_CACHE", None)

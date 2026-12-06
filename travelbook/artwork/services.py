@@ -212,9 +212,10 @@ def availability(
     )
 
 
-def _reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
+def reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
     """What keeps a request from being made, for the refusal that says so:
-    its problems, and a missing way of making its type."""
+    its problems, and a missing way of making its type. ``production.produce``
+    refuses with the same."""
     reasons = list(found.problems)
     if not found.capability:
         reasons.append(
@@ -242,7 +243,7 @@ def schedule(
         trip,
         request,
         producible=found.producible,
-        problems=_reasons(found, request),
+        problems=reasons(found, request),
         expected_revision=expected_revision,
     )
 
@@ -265,7 +266,7 @@ def retry(
         trip,
         request,
         producible=found.inputs_ok and found.capability,
-        problems=_reasons(found, request),
+        problems=reasons(found, request),
         expected_revision=expected_revision,
     )
 
@@ -283,6 +284,7 @@ __all__ = [
     "fail",
     "materialize",
     "reachability_report",
+    "reasons",
     "retry",
     "schedule",
 ]
