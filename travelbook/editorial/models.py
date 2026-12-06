@@ -163,8 +163,10 @@ class EditorialPlan(_PlanRecord):
     prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
     # The version of the contract the plan was validated against.
     schema_digest = models.CharField(max_length=HASH_LENGTH)
+    # RESTRICT, not PROTECT: a replaced plan stays as long as its successor,
+    # and both still leave with a deleted trip (spec/02: DELETE /trips/{id}).
     supersedes = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="superseded_by"
+        "self", null=True, blank=True, on_delete=models.RESTRICT, related_name="superseded_by"
     )
     created_at = models.DateTimeField(auto_now_add=True)
 

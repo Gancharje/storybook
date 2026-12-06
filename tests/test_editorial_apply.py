@@ -515,6 +515,20 @@ def test_the_rows_of_a_plan_leave_with_a_deleted_trip(trip):
     assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
 
 
+def test_the_rows_of_a_replaced_plan_leave_with_a_deleted_trip_too(trip):
+    """Found while the next module was written: the replaced plan was protected
+    from deletion, and that refused to delete its trip."""
+    apply(trip, handoff.example("l5_plan"))
+    replan = copy.deepcopy(handoff.example("l5_plan"))
+    replan["title"] = "Другое название"
+    second = apply(trip, replan, call=uuid.uuid4())
+    assert second.supersedes_id is not None
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    Trip.objects.filter(pk=trip.pk).delete()
+    assert EditorialPlan.objects.count() == 0
+    assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
 # --- The resolver ---------------------------------------------------------------------
 
 
