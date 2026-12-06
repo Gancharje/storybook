@@ -170,7 +170,8 @@ swap_database() {
         displaced_database=""
         return 1
     fi
-    if ! compose exec -T postgres pg_restore --dbname "$DATABASE" --exit-on-error <"$1"; then
+    if ! compose exec -T postgres pg_restore --username "$DATABASE_USER" --dbname "$DATABASE" \
+        --exit-on-error <"$1"; then
         say "the restore into the new database failed: the database from before goes back"
         sql postgres --command "DROP DATABASE $DATABASE;"
         sql postgres --command "ALTER DATABASE $displaced_database RENAME TO $DATABASE;"

@@ -850,6 +850,17 @@ def test_a_container_that_brings_files_in_may_write_to_the_volume_only():
     assert "--read-only" not in arguments
 
 
+def test_every_client_of_the_database_is_the_role_of_the_application():
+    """Found by the smoke job: a client of the container runs as its default
+    user, root, which is no role of this database. Each one names the role on
+    the line that starts it (``pg_restore --list`` reads the file only and
+    needs no role, so it proved nothing)."""
+    for script in deployment_scripts():
+        for number, line in enumerate(text_of(f"deploy/{script.name}").splitlines(), 1):
+            if re.search(r"postgres (pg_restore|pg_dump|psql)\b", line):
+                assert "--username" in line, f"deploy/{script.name}:{number}"
+
+
 # ---- Nothing secret-shaped in the repository ----------------------------------
 
 

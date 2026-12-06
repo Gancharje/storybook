@@ -432,13 +432,15 @@ backup_verify() {
     local work="$1"
     (cd "$work" && sha256sum --check --quiet SHA256SUMS) ||
         die "a file of the set does not match its sum"
-    compose exec -T postgres pg_restore --list <"$work/database.dump" >/dev/null ||
+    # Every client runs as the role of the application: the default user of
+    # the container (root) is no role of this database.
+    compose exec -T postgres pg_restore --username "$DATABASE_USER" --list <"$work/database.dump" >/dev/null ||
         die "the database dump cannot be read"
     drop_scratch_database
     sql postgres --command "CREATE DATABASE $SCRATCH_DATABASE OWNER $DATABASE_USER;" ||
         die "the scratch database $SCRATCH_DATABASE cannot be created"
-    if ! compose exec -T postgres pg_restore --dbname "$SCRATCH_DATABASE" --exit-on-error \
-        <"$work/database.dump"; then
+    if ! compose exec -T postgres pg_restore --username "$DATABASE_USER" \
+        --dbname "$SCRATCH_DATABASE" --exit-on-error <"$work/database.dump"; then
         drop_scratch_database
         die "the database dump could not be restored into $SCRATCH_DATABASE"
     fi
