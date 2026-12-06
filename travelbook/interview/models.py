@@ -83,3 +83,140 @@ class Variant(models.Model):
 
     def __str__(self):
         return self.local_id
+
+
+class InterviewSession(models.Model):
+    """Execution cursor for one immutable plan, under the trip/session lock."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.OneToOneField(FunnelPlan, on_delete=models.CASCADE, related_name="session")
+    root_index = models.PositiveSmallIntegerField(default=0)
+    stage_number = models.PositiveSmallIntegerField(default=1)
+    stopped = models.BooleanField(default=False)
+    finished = models.BooleanField(default=False)
+    held_steps = models.PositiveSmallIntegerField(default=0)
+    completed_funnels = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(stage_number__gte=1, stage_number__lte=4),
+                name="interview_cursor_stage",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Interview {self.pk}"
+
+
+class BudgetLedger(models.Model):
+    """Question budget, independent of provider spend; never refunds a display."""
+
+    session = models.OneToOneField(
+        InterviewSession, on_delete=models.CASCADE, related_name="ledger"
+    )
+    max_steps = models.PositiveSmallIntegerField()
+    reserved_steps = models.PositiveSmallIntegerField()
+    spent_steps = models.PositiveSmallIntegerField(default=0)
+    reserved_branches = models.PositiveSmallIntegerField(default=0)
+    started_branches = models.PositiveSmallIntegerField(default=0)
+    reserved_extra_steps = models.PositiveSmallIntegerField(default=0)
+    spent_extra_steps = models.PositiveSmallIntegerField(default=0)
+    reserved_clarifications = models.PositiveSmallIntegerField(default=0)
+    spent_clarifications = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    max_steps__gte=models.F("reserved_steps") + models.F("spent_steps")
+                ),
+                name="interview_step_cap",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Question budget {self.session_id}"
+
+
+class Interaction(models.Model):
+    """Exact immutable question as displayed (or a recorded not-applicable stage)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="interactions"
+    )
+    funnel = models.ForeignKey(Funnel, on_delete=models.CASCADE)
+    variant = models.ForeignKey(Variant, on_delete=models.CASCADE)
+    stage_number = models.PositiveSmallIntegerField()
+    question_version = models.CharField(max_length=64)
+    draft = models.JSONField()
+    displayed_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "funnel", "stage_number"], name="interview_display_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(stage_number__gte=1, stage_number__lte=4),
+                name="interview_interaction_stage",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Interaction {self.pk}"
+
+
+class Answer(models.Model):
+    """Accepted answer, including a distinct status and its original selection."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    interaction = models.OneToOneField(Interaction, on_delete=models.CASCADE, related_name="answer")
+    status = models.CharField(max_length=14)
+    option_ids = models.JSONField(default=list)
+    asset_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    photo_context_only = models.BooleanField(default=False)
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=[
+                        "answered",
+                        "skipped",
+                        "unknown",
+                        "declined",
+                        "not_tried",
+                        "none",
+                        "not_applicable",
+                    ]
+                ),
+                name="interview_answer_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Answer {self.pk}"
+
+
+class InterviewReceipt(models.Model):
+    """Exact mutation replay; different request bodies cannot reuse a key."""
+
+    session = models.ForeignKey(InterviewSession, on_delete=models.CASCADE)
+    key = models.CharField(max_length=100)
+    body_hash = models.CharField(max_length=64)
+    response = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["session", "key"], name="interview_receipt_key"),
+        ]
+
+    def __str__(self):
+        return f"Interview receipt {self.pk}"

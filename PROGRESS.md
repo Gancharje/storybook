@@ -144,3 +144,14 @@ Ruff E501 in resolver expectation fixed; subsequent CI pending. Do not merge unt
 PR-10 CI 47686521345: 1018 passed, 3 skipped, 92% coverage, all 14 new cases passed; 5/6 jobs green, exact remaining Ruff formatter diff applied. Final CI pending. Test command: coverage run -m pytest; Ruff check and format. No live calls. Targeted source contract review follows before acceptance.
 
 PR-10 target memory input and bounded context contract added after rereading original PR-10/spec/03. Event and contextual photos separated; current revision and ownership, depth/remaining step ceilings validated. No branch execution. Added targeted actual DB synthetic memory and oversized initial context rejection tests; CI pending. Optional per-topic L3 fallback not implemented; refuses oversized initial prompt. Previous verified result 1018 passed, 3 skipped, 92%. No live calls.
+
+
+### Independent PR-10 accepted / PR-11 draft
+
+PR-10 [#20](https://github.com/Gancharje/storybook/pull/20) squash `83f09d168e6504811007cdeebd186b1c5267e8d1`; [CI 47687639251](https://github.com/Gancharje/storybook/actions/runs/47687639251): 1020 passed, 3 skipped, 92%, six green. Offline accepted; live gate remains BLOCKED. PR-11 first slice: session, ledger, immutable interaction, answer, idempotency receipt, canonical resolver, deterministic execution, selected effect activation, hero and stop/resume hold. No L4, no UI. Tests, full CI, concurrency and review pending. No live calls, main/GLM/VPS modifications. See docs/chatgpt-pr11.md.
+
+PR-11 [#24](https://github.com/Gancharje/storybook/pull/24), initial head f67001a. Authored 10 session/ledger tests including PostgreSQL concurrent display, selected claims/I02, hero separate from favorite, stop/resume replay, forward skips, unknown/not-tried/declined and owner/version. Tests not yet verified; initial CI queued. Next fix functional/format errors and add concurrency/negative tests for answer/stop, review not-applicable behavior, final acceptance. AC11 partial; L4 semantic extraction and adaptive branches deferred. No live calls.
+
+Initial PR-11 implementation CI 47688478149 (before new tests): 1020 passed, 3 skipped, 88% coverage; one E501 in ledger constraint fixed. New tests are pending in CI 47688625725; formatter still to be checked. No live calls.
+
+PR-11 CI 47688691377: 1030 passed, 3 skipped, 92%, all 10 new tests passed. Exact Ruff diff for five files applied. Added not_applicable, effect rollback and concurrent stop/answer tests, plus fail-closed version change guard; final CI pending. No new runtime role, no provider calls, no main/GLM/VPS changes.

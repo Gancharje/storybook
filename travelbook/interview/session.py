@@ -1,0 +1,366 @@
+"""Deterministic interview execution, serialized by the trip and session rows."""
+
+import hashlib
+import json
+from copy import deepcopy
+
+from django.db import transaction
+from django.utils import timezone
+
+from travelbook.core.errors import conflict, invalid
+from travelbook.core.refs import Ref, resolve, valid_id
+from travelbook.interview import effects, validation
+from travelbook.interview.models import (
+    Answer,
+    BudgetLedger,
+    Funnel,
+    FunnelPlan,
+    Interaction,
+    InterviewReceipt,
+    InterviewSession,
+)
+from travelbook.trips import limits
+from travelbook.trips import services as trips
+
+
+def _digest(value):
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=True, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+
+
+def _locked(user, trip_id, revision):
+    if type(revision) is not int or revision < 1:
+        raise invalid("Provide expected_revision.")
+    trip = trips.get_trip(user, trip_id)
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    plan = FunnelPlan.objects.filter(trip=trip, revision=stamp).order_by("-version").first()
+    if plan is None or trip.phase not in {"interviewing", "interview_closed"}:
+        raise conflict("The interview is unavailable.")
+    session = InterviewSession.objects.select_for_update().filter(plan=plan).first()
+    budget = limits.load(stamp.limits)
+    if session is None:
+        # A future adaptive plan must transfer the same ledger explicitly;
+        # changing the plan version cannot silently create a fresh allowance.
+        if InterviewSession.objects.filter(plan__trip=trip, plan__revision=stamp).exists():
+            raise conflict("The changed plan requires an explicit session transition.")
+        if trip.phase != "interviewing":
+            raise conflict("The interview is closed.")
+        if (
+            plan.reserved_steps != 4 * len(plan.active_order)
+            or len(plan.active_order) > budget.max_initial_funnels
+            or len(set(plan.active_order)) != len(plan.active_order)
+            or plan.reserved_steps > budget.max_system_steps
+        ):
+            raise conflict("The interview plan exceeds its limits.")
+        session = InterviewSession.objects.create(plan=plan, finished=not plan.active_order)
+        BudgetLedger.objects.create(
+            session=session, max_steps=budget.max_system_steps, reserved_steps=plan.reserved_steps
+        )
+    ledger = BudgetLedger.objects.select_for_update().get(session=session)
+    return trip, session, ledger
+
+
+def _state(session, ledger):
+    return {
+        "session_id": str(session.pk),
+        "plan_version": session.plan.version,
+        "revision": session.plan.revision.number,
+        "stopped": session.stopped,
+        "finished": session.finished,
+        "completed_funnels": len(session.completed_funnels),
+        "total_funnels": len(session.plan.active_order),
+        "budget": {
+            "max_steps": ledger.max_steps,
+            "reserved_steps": ledger.reserved_steps,
+            "spent_steps": ledger.spent_steps,
+        },
+    }
+
+
+def _funnel(session):
+    try:
+        ref = Ref.parse(session.plan.active_order[session.root_index])
+        if ref.kind != "funnel":
+            raise ValueError
+        return Funnel.objects.get(pk=ref.id, plan=session.plan)
+    except (IndexError, ValueError, Funnel.DoesNotExist):
+        raise conflict("The interview cursor is invalid.") from None
+
+
+def _variant(session, funnel):
+    chosen = set()
+    for ids in Answer.objects.filter(
+        interaction__session=session,
+        interaction__funnel=funnel,
+        interaction__stage_number__lt=session.stage_number,
+    ).values_list("option_ids", flat=True):
+        chosen.update(ids)
+    variants = list(funnel.stages.get(number=session.stage_number).variants.all())
+    matches = [
+        row
+        for row in variants
+        if row.draft["guard_option_ids"] and set(row.draft["guard_option_ids"]) <= chosen
+    ]
+    defaults = [row for row in variants if not row.draft["guard_option_ids"]]
+    if len(matches) > 1 or len(defaults) != 1:
+        raise conflict("The planned question is ambiguous.")
+    return matches[0] if matches else defaults[0]
+
+
+def _release(ledger, amount):
+    if not 0 <= amount <= ledger.reserved_steps:
+        raise conflict("The question reservation is unavailable.")
+    ledger.reserved_steps -= amount
+
+
+def _advance(session, ledger, interaction):
+    current = session.stage_number
+    target = interaction.draft["next_stage"]
+    if target is None:
+        _release(ledger, 4 - current)
+        session.completed_funnels.append(f"funnel:{interaction.funnel_id}")
+        session.root_index += 1
+        session.stage_number = 1
+        session.finished = session.root_index == len(session.plan.active_order)
+    elif current < target <= 4:
+        _release(ledger, target - current - 1)
+        session.stage_number = target
+    else:
+        raise conflict("The planned transition is invalid.")
+    session.save(update_fields=["root_index", "stage_number", "finished", "completed_funnels"])
+    ledger.save(update_fields=["reserved_steps", "spent_steps"])
+
+
+def _public(interaction):
+    draft = interaction.draft
+    return {
+        "interaction_id": str(interaction.pk),
+        "question_version": interaction.question_version,
+        "funnel_ref": f"funnel:{interaction.funnel_id}",
+        "stage": interaction.stage_number,
+        "kind": draft["kind"],
+        "question": draft["question"],
+        "options": [
+            {"id": row["id"], "label": row["label"], "status": row["status"]}
+            for row in draft["options"]
+        ],
+        "photo_ids": draft["photo_ids"],
+        "photo_context_only": draft["photo_context_only"],
+    }
+
+
+@transaction.atomic
+def current(user, trip_id, *, revision):
+    """Charge only the first display of a real question, never a reload."""
+    trip, session, ledger = _locked(user, trip_id, revision)
+    while not session.stopped and not session.finished and trip.phase == "interviewing":
+        funnel = _funnel(session)
+        existing = Interaction.objects.filter(
+            session=session, funnel=funnel, stage_number=session.stage_number
+        ).first()
+        if existing is not None:
+            if Answer.objects.filter(interaction=existing).exists() or not existing.displayed_at:
+                raise conflict("The current interaction is inconsistent.")
+            return {**_state(session, ledger), "interaction": _public(existing)}
+        variant = _variant(session, funnel)
+        draft = deepcopy(variant.draft)
+        if draft["kind"] == "photo" and any(
+            not resolve(trip.pk, Ref.parse(ref), revision=revision).ok for ref in draft["photo_ids"]
+        ):
+            raise conflict("A planned photograph is no longer available.")
+        _release(ledger, 1)
+        row = Interaction(
+            session=session,
+            funnel=funnel,
+            variant=variant,
+            stage_number=session.stage_number,
+            draft=draft,
+        )
+        row.question_version = _digest([str(row.pk), session.plan.version, draft])
+        if draft["kind"] == "not_applicable":
+            row.save()
+            Answer.objects.create(interaction=row, status="not_applicable")
+            _advance(session, ledger, row)
+            continue
+        row.displayed_at = timezone.now()
+        row.save()
+        ledger.spent_steps += 1
+        ledger.save(update_fields=["reserved_steps", "spent_steps"])
+        return {**_state(session, ledger), "interaction": _public(row)}
+    return {**_state(session, ledger), "interaction": None}
+
+
+def _replay(session, key, body):
+    if not valid_id(key):
+        raise invalid("Provide a valid Idempotency-Key.")
+    digest = _digest(body)
+    prior = InterviewReceipt.objects.filter(session=session, key=key).first()
+    if prior and prior.body_hash != digest:
+        raise conflict("This idempotency key was already used for a different action.")
+    return digest, prior
+
+
+def _receipt(session, key, digest, response):
+    InterviewReceipt.objects.create(session=session, key=key, body_hash=digest, response=response)
+    return response
+
+
+def _selection(trip, revision, row, status, option_ids, asset_id):
+    draft = row.draft
+    if (
+        status not in {"answered", "skipped", "unknown", "declined"}
+        or not isinstance(option_ids, list)
+        or any(not valid_id(key) for key in option_ids)
+        or len(set(option_ids)) != len(option_ids)
+        or not isinstance(asset_id, str)
+    ):
+        raise invalid("Invalid answer selection.")
+    if status != "answered":
+        if option_ids or asset_id:
+            raise invalid("A skipped or exceptional answer has no selection.")
+        return status, [], "", ""
+    kind = draft["kind"]
+    if kind in {"single", "multiple"}:
+        by_id = {option["id"]: option for option in draft["options"]}
+        if (
+            asset_id
+            or not option_ids
+            or not set(option_ids) <= set(by_id)
+            or (kind == "single" and len(option_ids) != 1)
+        ):
+            raise invalid("Select only the offered options.")
+        selected = [option for option in draft["options"] if option["id"] in option_ids]
+        special = [option for option in selected if option["status"] in validation.SPECIAL]
+        if special and len(selected) != 1:
+            raise invalid("An exceptional option is exclusive.")
+        return (
+            selected[0]["status"] if special else "answered",
+            selected,
+            "",
+            "\n".join(option["label"] for option in selected),
+        )
+    if kind == "photo":
+        if option_ids or asset_id not in draft["photo_ids"]:
+            raise invalid("Choose one of the offered photographs.")
+        if not resolve(trip.pk, Ref.parse(asset_id), revision=revision).ok:
+            raise conflict("The photograph is no longer available.")
+        return "answered", [], asset_id, ""
+    if kind != "cue" or option_ids or asset_id:
+        raise invalid("This stage does not accept a selection.")
+    return "answered", [], "", ""
+
+
+@transaction.atomic
+def answer(
+    user,
+    trip_id,
+    *,
+    revision,
+    key,
+    interaction_id,
+    question_version,
+    status="answered",
+    option_ids=None,
+    asset_id="",
+):
+    """Persist the original selection, its selected effects and the cursor atomically."""
+    option_ids = [] if option_ids is None else option_ids
+    if not isinstance(status, str) or not isinstance(option_ids, list):
+        raise invalid("Invalid answer.")
+    if not isinstance(interaction_id, str) or not isinstance(question_version, str):
+        raise invalid("Provide the interaction and its version.")
+    if any(not isinstance(item, str) for item in option_ids) or not isinstance(asset_id, str):
+        raise invalid("Invalid answer selection.")
+    trip, session, ledger = _locked(user, trip_id, revision)
+    digest, prior = _replay(
+        session,
+        key,
+        [
+            "answer",
+            interaction_id,
+            question_version,
+            status,
+            option_ids,
+            asset_id,
+        ],
+    )
+    if prior:
+        return prior.response
+    if session.stopped or session.finished or trip.phase != "interviewing":
+        raise conflict("The interview is not accepting answers.")
+    funnel = _funnel(session)
+    row = Interaction.objects.filter(
+        session=session, funnel=funnel, stage_number=session.stage_number
+    ).first()
+    if (
+        row is None
+        or str(row.pk) != interaction_id
+        or row.question_version != question_version
+        or row.displayed_at is None
+        or Answer.objects.filter(interaction=row).exists()
+    ):
+        raise conflict("The displayed question changed.")
+    status, selected, photo, text = _selection(trip, revision, row, status, option_ids, asset_id)
+    record = Answer.objects.create(
+        interaction=row,
+        status=status,
+        option_ids=[option["id"] for option in selected],
+        asset_ref=photo,
+        photo_context_only=bool(photo and row.draft["photo_context_only"]),
+        text=text,
+    )
+    if record.status == "answered":
+        effects.activate(trip, revision, record, selected)
+    _advance(session, ledger, row)
+    return _receipt(
+        session,
+        key,
+        digest,
+        {
+            **_state(session, ledger),
+            "answer_id": str(record.pk),
+            "answer_status": record.status,
+        },
+    )
+
+
+@transaction.atomic
+def stop(user, trip_id, *, revision, key):
+    trip, session, ledger = _locked(user, trip_id, revision)
+    digest, prior = _replay(session, key, ["stop"])
+    if prior:
+        return prior.response
+    if not session.stopped:
+        if trip.phase != "interviewing":
+            raise conflict("The interview is closed.")
+        session.held_steps = ledger.reserved_steps
+        ledger.reserved_steps = 0
+        ledger.save(update_fields=["reserved_steps"])
+        session.stopped = True
+        session.save(update_fields=["stopped", "held_steps"])
+        trips.hold_interview(trip, revision=revision)
+    return _receipt(session, key, digest, _state(session, ledger))
+
+
+@transaction.atomic
+def resume(user, trip_id, *, revision, key):
+    trip, session, ledger = _locked(user, trip_id, revision)
+    digest, prior = _replay(session, key, ["resume"])
+    if prior:
+        return prior.response
+    if (
+        not session.stopped
+        or session.finished
+        or trip.phase != "interview_closed"
+        or ledger.spent_steps + session.held_steps > ledger.max_steps
+    ):
+        raise conflict("The interview cannot resume.")
+    ledger.reserved_steps = session.held_steps
+    ledger.save(update_fields=["reserved_steps"])
+    session.held_steps = 0
+    session.stopped = False
+    session.save(update_fields=["stopped", "held_steps"])
+    trips.resume_interview(trip, revision=revision)
+    return _receipt(session, key, digest, _state(session, ledger))
