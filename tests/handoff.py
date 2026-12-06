@@ -5,9 +5,10 @@ copied byte for byte in PR-03. They are synthetic: hand-authored for the
 handoff, not the output of a live model and not anybody's memories.
 
 ``example`` reads one of them. ``Known`` is what a test lets exist for the
-kinds whose models come with later pull requests (photos, answers, topics,
-funnels, units): a resolver that answers from a table. The kinds that have a
-model answer through their real resolvers.
+kinds whose models come with later pull requests (answers, topics, funnels,
+units), a resolver that answers from a table; since PR-04 it also lets a photo
+exist by a readable id where the application answers for photos by theirs. The
+kinds that have a model answer through their real resolvers.
 
 A readable id of the examples -- ``asset:p01``, ``object:cup`` -- stands for
 a canonical id (``examples/README.md`` of the handoff). For a photo, an
@@ -103,7 +104,14 @@ def request_items(response: dict) -> list[tuple[str, dict]]:
 
 
 class Known:
-    """Records of the kinds a test supplies: ``(kind, trip, id) -> Target``."""
+    """Records of the kinds a test supplies: ``(kind, trip, id) -> Target``.
+
+    Lane A — PR-04: the photos have a model now, and the application answers
+    for ``asset`` at start-up. A test still lets a readable id of a photo
+    exist (``asset:p01``), so ``Known`` answers for every kind: first from
+    what the test supplied, then — for a reference the test supplied nothing
+    for — as the application answers for a kind that has a model.
+    """
 
     def __init__(self):
         self.targets: dict[tuple[str, object, str], Target] = {}
@@ -119,15 +127,21 @@ class Known:
         return record
 
     def install(self) -> None:
-        """Answer for every kind that has no model yet."""
+        """Answer for every kind, for as long as the test runs."""
+        # What the application registered is kept to be asked second; the
+        # registry is put back by the ``registry`` fixture when the test ends.
+        application = dict(refs._resolvers)
         for kind in KINDS:
-            if kind not in refs.registered():
-                refs.register(
-                    kind, lambda trip_id, ref_id, kind=kind: self._answer(kind, trip_id, ref_id)
-                )
+            refs._resolvers[kind] = self._answering(kind, application.get(kind))
 
-    def _answer(self, kind, trip_id, ref_id):
-        return self.targets.get((kind, trip_id, ref_id))
+    def _answering(self, kind, resolver):
+        def answer(trip_id, ref_id):
+            found = self.targets.get((kind, trip_id, ref_id))
+            if found is None and resolver is not None:
+                return resolver(trip_id, ref_id)
+            return found
+
+        return answer
 
     def original_text(self, ref):
         """The original of an answer the test knows; None for any other."""

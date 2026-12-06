@@ -90,6 +90,25 @@ def key_belongs_to(key: str, trip_id) -> bool:
         return False
 
 
+# Lane A — PR-04
+# The longest key as text: a trip id, the longest category, a file id, a dot
+# and the longest suffix. A column that holds a key is this long.
+KEY_MAX_LENGTH = 100
+
+
+def key_syntax(category: str, *suffixes: str) -> str:
+    """The grammar of the keys of one ``category``, as a regular expression
+    matched over the whole key but for its anchors — the form a check
+    constraint of a database writes (``core.db``). ``suffixes`` names the forms
+    the column may hold; without any, every form the storage holds."""
+    if category not in CATEGORIES:
+        raise InvalidKey(f"unknown category: {category!r}")
+    forms = suffixes or tuple(SUFFIX_TYPES)
+    if not forms or any(suffix not in SUFFIX_TYPES for suffix in forms):
+        raise InvalidKey("a suffix is one the storage holds")
+    return rf"{_UUID}/{category}/{_UUID}\.({'|'.join(sorted(forms))})"
+
+
 def content_type(suffix: str) -> str:
     """The content type a stored file is served as; nothing is guessed from bytes."""
     return SUFFIX_TYPES[suffix]

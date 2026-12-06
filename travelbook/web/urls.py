@@ -25,3 +25,14 @@ urlpatterns = [
     path("trips/<uuid:trip_id>/", trips.trip, name="trip"),
     path("trips/<uuid:trip_id>/files/<path:key>", trips.trip_file, name="trip_file"),
 ]
+
+# Lane A — PR-04
+# The photos of a trip are added from the trip page itself (``POST`` to it);
+# each one is removed by its own form.
+urlpatterns += [
+    path(
+        "trips/<uuid:trip_id>/assets/<uuid:asset_id>/remove/",
+        trips.remove_photo,
+        name="trip_asset_remove",
+    ),
+]

@@ -14,3 +14,17 @@ urlpatterns = [
     path("trips/<uuid:trip_id>", trips.TripView.as_view()),
     path("trips/<uuid:trip_id>/", trips.TripView.as_view()),
 ]
+
+# Lane A — PR-04
+# The photos of a trip: listed and added, each one removed. The same two forms
+# as above; the names are for the pages, which send to these from a script.
+urlpatterns += [
+    path("trips/<uuid:trip_id>/assets", trips.AssetsView.as_view(), name="api_assets"),
+    path("trips/<uuid:trip_id>/assets/", trips.AssetsView.as_view()),
+    path(
+        "trips/<uuid:trip_id>/assets/<uuid:asset_id>",
+        trips.AssetView.as_view(),
+        name="api_asset",
+    ),
+    path("trips/<uuid:trip_id>/assets/<uuid:asset_id>/", trips.AssetView.as_view()),
+]

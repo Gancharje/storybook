@@ -1008,3 +1008,59 @@ reported as waiting for integration. The independent review of PR-03 found
 no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
+
+## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
+
+*Status: accepted (PR-04)*
+
+**Context.** Up to 200 photographs per trip (decision of the owner, v1.3)
+reach the application as uploads of a browser: any bytes under any name.
+The analysis needs upright pictures of a known size without the metadata of
+a camera, the page needs small previews, the originals must never be
+overwritten, and a request that is sent again after a lost connection must
+not add a photo twice.
+
+**Decision.**
+
+1. `trips.Asset` is one accepted photograph: the original as uploaded, a
+   proxy (longest edge 2048) and a thumbnail (320), both JPEG of quality 88
+   without metadata, each under a key the server makes. `content_hash`
+   identifies the bytes: one active photo per hash in a trip. `ordinal`
+   orders the photos. A removed photo stays as a row with `active` false.
+2. A database trigger (`asset_original_kept`) refuses every change to
+   `original_key`, `content_hash`, `byte_size` and `format`, and every
+   delete that is not the deletion of the trip (ADR-0032, item 9).
+3. What a file is, is read from its bytes, never from its name or its
+   declared type: JPEG, PNG and WebP only, by their magic numbers, and the
+   decoder must agree. The number of pixels is read from the header before
+   anything is decoded; a picture above `MAX_IMAGE_PIXELS` (50 million) or
+   a file above `MAX_IMAGE_BYTES` (20 MiB) is refused without being
+   decoded. `verify()` then `load()` decides whether it is whole. The EXIF
+   orientation is applied once, to the derived copies only.
+4. One answer per file, each with its reason. A request ends as 201 when
+   at least one photo was taken and as 200 when every file was refused. At
+   most `UPLOAD_BATCH_MAX_FILES` (10) files go in one request: a
+   synchronous worker of gunicorn has thirty seconds, and a trip of 200
+   photos takes twenty requests.
+5. The limit of photos and the byte quota (`MAX_PROJECT_BYTES`, 200 × 20
+   MiB by default) are checked in the transaction that inserts, under the
+   row lock of the trip (ADR-0032, item 8). Two requests at once cannot
+   pass the limit together.
+6. A request that adds or removes a photo advances the revision once. The
+   trip goes through `ingesting` and back to `draft` inside the same
+   transaction; nothing downstream can run in between.
+7. The idempotency record is `trips.ApiRequest`: unique on owner, trip and
+   key, with a fingerprint of the body. A replay returns the answer that
+   was kept; the same key with another body is 409.
+8. Over HTTP, a file name that carries a path is kept under its base name:
+   Django strips the path before the service sees the file, and the
+   service itself refuses a path or an unsafe character.
+
+**Consequences.** The original keeps its metadata, as every camera wrote
+it; it is served to its owner alone and never leaves for a provider — only
+the derived copies do. A photo is decoded inside the request until PR-05
+gives it a durable job and a status before `ready`. A file that cannot be
+deleted after a removal is logged and left, and a crash between the commit
+and the deletion leaves a file without a row: both wait for the cleanup
+job of PR-30. The own-trip prefix of a storage key is enforced by the
+service and the storage, not by a constraint of the table.

@@ -35,6 +35,12 @@ THE_TABLE = [
     "/api/v1/trips/",
     "/api/v1/trips/<uuid:trip_id>",
     "/api/v1/trips/<uuid:trip_id>/",
+    # Lane A — PR-04
+    "/trips/<uuid:trip_id>/assets/<uuid:asset_id>/remove/",
+    "/api/v1/trips/<uuid:trip_id>/assets",
+    "/api/v1/trips/<uuid:trip_id>/assets/",
+    "/api/v1/trips/<uuid:trip_id>/assets/<uuid:asset_id>",
+    "/api/v1/trips/<uuid:trip_id>/assets/<uuid:asset_id>/",
 ]
 
 # Readable without a session: making and entering an account, and the probes.
