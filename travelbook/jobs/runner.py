@@ -345,7 +345,10 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
                 fields["reason"],
             )
         if isinstance(outcome, Exception) and fields["status"] == Status.FAILED:
-            # The traceback is for the log, never for the row.
+            # The traceback is for the log, never for the row. The runner
+            # passes it itself: this runs after the ``except`` of ``execute``,
+            # where ``sys.exc_info()`` — what ``exc_info=True`` would read — is
+            # empty, and nothing of the failure but its line reached the log.
             logger.error(
                 "Job %s (%s, attempt %d of %d) failed: %s.",
                 job.pk,
@@ -353,6 +356,10 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
                 job.attempts,
                 job.max_attempts,
                 type(outcome).__name__,
-                exc_info=not isinstance(outcome, ApiError),
+                exc_info=(
+                    (type(outcome), outcome, outcome.__traceback__)
+                    if not isinstance(outcome, ApiError)
+                    else False
+                ),
             )
         return fields["status"]

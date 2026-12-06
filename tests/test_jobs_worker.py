@@ -735,9 +735,18 @@ def test_under_two_attempts_the_job_ends_failed_retryable_with_a_text_safe_for_t
     assert broker.count(str(job.pk)) == 2
     assert tasks.run(str(job.pk)) is None
     assert services.progress(trip)["failed"][0]["error"] == text
-    # The traceback is in the log, for whoever looks after the deployment.
-    lines = [line for line in caplog.text.splitlines() if "travelbook.jobs.runner" in line]
-    assert lines and any("RuntimeError" in line for line in caplog.text.splitlines())
+    # The traceback is in the log, for whoever looks after the deployment —
+    # and it is a traceback: the record carries the exception itself, which
+    # ``exc_info=True`` cannot find where the runner writes the end of a job.
+    failures = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(failures) == 2  # one for each attempt
+    for record in failures:
+        assert record.name == "travelbook.jobs.runner"
+        assert record.exc_info[0] is RuntimeError
+        assert isinstance(record.exc_info[1], RuntimeError)
+        assert record.exc_info[2] is record.exc_info[1].__traceback__
+    assert caplog.text.count("Traceback (most recent call last):") == 2
+    assert "raise RuntimeError(" in caplog.text  # the line of the handler
     assert str(job.pk) in caplog.text
 
 
