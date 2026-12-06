@@ -16,7 +16,7 @@ import pytest
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
-from tests.test_editorial_review import CLEAN, issue, review
+from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, issue, review
 from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
@@ -724,3 +724,104 @@ def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(r
     with pytest.raises(ApiError) as caught:
         services.approve(run.trip, idempotency_key="ok-1")
     assert (caught.value.code, caught.value.details["status"]) == ("not_ready", "failed")
+
+
+# --- The three review cases of the handoff, offline --------------------------------------------
+#
+# PE-19, PE-20 and PE-21 of evals/prompt_cases.json are case specifications for
+# the model and were never run. No model is called here: each test gives the
+# answer the specification asks for through the scripted reviewer and asserts
+# what the module does with it.
+
+
+def test_pe19_an_invented_quote_and_a_missing_protected_story_are_both_found_and_both_repaired(
+    world, trip, stands
+):
+    """A source the review names that does not exist is refused before anything
+    is stored (the refusals of test_editorial_review)."""
+    run = protected_by_both(world, trip, stands)
+    story = written.the_second()
+    story["blocks"][1]["text"] = QUOTE_NOT_SAID
+    to_a_written_book(run, second=story)
+    first, second = run.ref("u01"), run.ref("u02")
+    assert manuscript.uncited_protected(services.current_plan(run.trip), run.material.snapshot)
+    run.review(review(issue("invented_quote", sources=["answer:a05"])), CLEAN)
+    run.write("u01", citing_the_protected(written.the_first()))
+    run.write("u02", another_title())
+    run.drain()
+    found, again = Review.objects.order_by("number")
+    # The quotation is proven against the words of the answer it names; the
+    # protected story is found by the code, without a word of the model.
+    assert {row["code"]: (row["origin"], row["proven"]) for row in found.issues} == {
+        "invented_quote": ("model", True),
+        "missing_protected": ("code", True),
+    }
+    assert [row["source_refs"] for row in found.issues if row["code"] == "invented_quote"] == [
+        ["answer:a05"]
+    ]
+    assert found.missing == ["answer:a04"]
+    repairs = {job.payload["unit_ref"]: job.payload for job in run.repairs()}
+    assert [repairs[ref]["must_cite"] for ref in (first, second)] == [["answer:a04"], []]
+    assert [row["code"] for row in repairs[first]["issues"]] == ["missing_protected"]
+    assert [row["code"] for row in repairs[second]["issues"]] == ["invented_quote"]
+    assert (again.issues, again.missing) == ([], [])
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+
+
+def test_pe20_filler_and_a_caption_that_repeats_its_photo_are_made_precise_and_nothing_else_moves(
+    runner,
+):
+    run = runner
+    run.to_the_review()
+    first, second = run.ref("u01"), run.ref("u02")
+    plan_before = services.current_plan(run.trip).pk
+    phase_before = Trip.objects.get(pk=run.trip.pk).phase
+    run.review(
+        review(issue("generic_filler"), issue("visual_duplication", unit="u01", spec="note")),
+        CLEAN,
+    )
+    run.write("u01", written.the_first())
+    run.write("u02", another_title())
+    run.drain()
+    # Precise: each issue goes to the one part and the one text spec it is about.
+    carried = {job.payload["unit_ref"]: job.payload["issues"] for job in run.repairs()}
+    assert [(row["code"], row["text_spec_local_id"]) for row in carried[first]] == [
+        ("visual_duplication", "note")
+    ]
+    assert [(row["code"], row["text_spec_local_id"]) for row in carried[second]] == [
+        ("generic_filler", "story")
+    ]
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["issues"]) == ("ready", True, [])
+    # No question is put to the traveller and the layout is not made again: one
+    # plan, the same phase, and nothing asked but the three steps of the text.
+    assert (services.current_plan(run.trip).pk, EditorialPlan.objects.count()) == (plan_before, 1)
+    assert Trip.objects.get(pk=run.trip.pk).phase == phase_before
+    assert {asked for asked, _selector in run.model.asked} == {"l5_plan", "l5_write", "l5_review"}
+    assert {job.operation for job in run.jobs()} == {"l5_plan", "l5_write", "l5_review"}
+
+
+def test_pe21_a_sequence_the_sources_do_not_support_is_the_reviewers_word_the_code_cannot_prove(
+    runner,
+):
+    run = runner
+    run.to_the_review()
+    twice = review(issue("contradiction", sources=["answer:a05"]))
+    run.review(twice, twice)
+    run.write("u02", another_title())
+    run.drain()
+    found, again = Review.objects.order_by("number")
+    # The sources are valid and accepted; about an order of events they prove
+    # nothing. The issue is stored as the word of the reviewer alone.
+    for stored in (found, again):
+        [row] = stored.issues
+        assert (row["origin"], row["proven"], row["proof"]) == ("model", False, None)
+        assert row["source_refs"] == ["answer:a05"]
+    (repair,) = run.repairs()
+    assert [row["code"] for row in repair.payload["issues"]] == ["contradiction"]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("failed", False)
+    assert [(row["code"], row["proven"]) for row in state["review"]["issues"]] == [
+        ("contradiction", False)
+    ]
