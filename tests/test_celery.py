@@ -65,6 +65,8 @@ def test_a_task_round_trip_through_delay():
         travelbook.celery_app.tasks.pop("travelbook.test.ping", None)
 
 
-def test_no_domain_task_is_registered_yet():
-    names = [name for name in travelbook.celery_app.tasks if name.startswith("travelbook.")]
-    assert names == []
+def test_only_durable_queue_tasks_are_registered():
+    import travelbook.jobs.tasks  # noqa: F401
+
+    names = {name for name in travelbook.celery_app.tasks if name.startswith("travelbook.")}
+    assert names == {"travelbook.jobs.run_job", "travelbook.jobs.reconcile"}

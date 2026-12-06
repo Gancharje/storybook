@@ -1,0 +1,341 @@
+"""Database-authoritative queue; all provider operations run outside row locks."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import uuid
+from collections.abc import Mapping
+from datetime import timedelta
+
+from django.db import transaction
+from django.db.models import Count
+from django.utils import timezone
+
+from travelbook.core.errors import conflict, invalid, not_found
+from travelbook.jobs.interface import Handler, JobFailure, PreparedResult
+from travelbook.jobs.models import Job, State
+
+logger = logging.getLogger(__name__)
+
+OPERATIONS = frozenset({
+    "normalize_asset", "l1", "barrier_l1", "l2", "l3", "l4",
+    "l5_plan", "l5_write", "l5_review", "prepare_layout", "produce_component",
+    "finalize_plan", "render", "export", "cleanup",
+})
+SAFE_CODES = frozenset({
+    "budget_paused", "rate_limited", "not_dispatched", "invalid_contract",
+    "missing_handler", "lease_expired", "unknown_outcome", "internal_error",
+})
+LEASE = timedelta(seconds=180)
+DISPATCH_WINDOW = timedelta(seconds=60)
+MAX_JSON_BYTES = 64 * 1024
+_HANDLERS: dict[str, Handler] = {}
+HEX = re.compile(r"[0-9a-f]{64}")
+VERSION = re.compile(r"[A-Za-z0-9_.:@-]{1,100}")
+
+
+def register_handler(operation: str, handler: Handler) -> None:
+    if operation not in OPERATIONS or not callable(handler):
+        raise ValueError("Invalid job handler.")
+    previous = _HANDLERS.get(operation)
+    if previous is not None and previous is not handler:
+        raise ValueError("Operation already has a handler.")
+    _HANDLERS[operation] = handler
+
+
+def _json(value):
+    if not isinstance(value, Mapping):
+        raise invalid("Job data must be an object.")
+    try:
+        # A JSON round trip avoids mutating caller data and rejects nonfinite numbers.
+        wire = json.dumps(dict(value), ensure_ascii=True, allow_nan=False, sort_keys=True)
+        if len(wire.encode()) > MAX_JSON_BYTES:
+            raise ValueError("too large")
+        return json.loads(wire)
+    except (ValueError, TypeError, RecursionError):
+        raise invalid("Job data is not bounded JSON.") from None
+
+
+def _eligible(trip, revision, operation):
+    return trip.current_revision == revision and (
+        (operation == "cleanup" and not trip.active)
+        or (operation != "cleanup" and trip.active)
+    )
+
+
+def _dispatch(job_id):
+    # Broker failure leaves a durable queued row; reconcile will notify again.
+    from travelbook.jobs.tasks import run_job
+
+    try:
+        run_job.delay(str(job_id))
+    except Exception as error:
+        logger.warning("Job dispatch deferred (%s).", type(error).__name__)
+
+
+def _schedule(job):
+    job_id = job.pk
+    transaction.on_commit(lambda: _dispatch(job_id))
+
+
+def enqueue(
+    trip, *, revision, operation, input_hash, prompt_version,
+    config_version, payload, max_attempts=2,
+):
+    """Internal service. Caller has authenticated and authorized the trip.
+
+    The caller may have already locked the trip to seal a revision. A stale
+    queued row can never be claimed: claim and finish recheck locked trip state.
+    """
+    if (
+        operation not in OPERATIONS
+        or type(revision) is not int or revision < 1
+        or type(max_attempts) is not int or not 1 <= max_attempts <= 3
+        or not isinstance(input_hash, str) or not HEX.fullmatch(input_hash)
+        or not isinstance(prompt_version, str) or not VERSION.fullmatch(prompt_version)
+        or not isinstance(config_version, str) or not VERSION.fullmatch(config_version)
+    ):
+        raise invalid("Invalid logical job key.")
+    payload = _json(payload)
+    with transaction.atomic():
+        trip.refresh_from_db(fields=["current_revision", "active"])
+        if not _eligible(trip, revision, operation):
+            raise conflict("The trip changed.")
+        job, created = Job.objects.get_or_create(
+            trip=trip, revision=revision, operation=operation,
+            input_hash=input_hash, prompt_version=prompt_version,
+            config_version=config_version,
+            defaults={
+                "payload": payload, "max_attempts": max_attempts,
+                "dispatch_after": timezone.now() + DISPATCH_WINDOW,
+            },
+        )
+        if job.payload != payload or job.max_attempts != max_attempts:
+            raise conflict("Logical job key has different inputs.")
+        if created:
+            _schedule(job)
+        return job
+
+
+def _locked(job_id):
+    """Always lock the trip before the job, matching domain service order."""
+    related = Job.objects.select_related("trip").select_for_update(of=("trip",))
+    if related.filter(pk=job_id).first() is None:
+        return None
+    return Job.objects.select_related("trip").select_for_update(of=("self",)).filter(
+        pk=job_id
+    ).first()
+
+
+def _end(job, state, *, code="", retryable=False, retry_after=None):
+    job.status = state
+    job.lease_token = None
+    job.lease_until = None
+    job.retryable = retryable
+    job.error_code = code
+    job.retry_after = retry_after
+    job.save()
+
+
+def _current(job):
+    if job.cancel_requested:
+        _end(job, State.CANCELED)
+        return False
+    if not _eligible(job.trip, job.revision, job.operation):
+        _end(job, State.STALE)
+        return False
+    return True
+
+
+def claim(job_id):
+    """One broker message can win. Running/terminal redeliveries do nothing."""
+    with transaction.atomic():
+        job = _locked(job_id)
+        now = timezone.now()
+        if job is None or job.status != State.QUEUED:
+            return None
+        if not _current(job):
+            return None
+        if job.retry_after and job.retry_after > now:
+            return None
+        if job.attempts >= job.max_attempts:
+            _end(job, State.FAILED, code="internal_error")
+            return None
+        job.status = State.RUNNING
+        job.attempts += 1
+        job.lease_token = uuid.uuid4()
+        job.lease_until = now + LEASE
+        job.heartbeat_at = now
+        job.retry_after = None
+        job.error_code = ""
+        job.retryable = False
+        job.save()
+        return job
+
+
+def _lease(job, token):
+    if job is None or job.status != State.RUNNING or job.lease_token != token:
+        return False
+    if not _current(job):
+        return False
+    if job.lease_until <= timezone.now():
+        _end(job, State.FAILED, code="lease_expired")
+        return False
+    return True
+
+
+def heartbeat(job_id, token) -> bool:
+    with transaction.atomic():
+        job = _locked(job_id)
+        if not _lease(job, token):
+            return False
+        job.heartbeat_at = timezone.now()
+        job.lease_until = job.heartbeat_at + LEASE
+        job.save(update_fields=["heartbeat_at", "lease_until", "updated_at"])
+        return True
+
+
+def complete(job_id, token, prepared) -> bool:
+    """The CAS covers both the domain commit and the durable result."""
+    if not isinstance(prepared, PreparedResult):
+        prepared = _json(prepared)
+    with transaction.atomic():
+        job = _locked(job_id)
+        if not _lease(job, token):
+            return False
+        result = _json(prepared.apply()) if isinstance(prepared, PreparedResult) else prepared
+        job.result = result
+        _end(job, State.SUCCEEDED)
+        return True
+
+
+def fail(job_id, token, failure: JobFailure) -> bool:
+    with transaction.atomic():
+        job = _locked(job_id)
+        if not _lease(job, token):
+            return False
+        code = failure.code if failure.code in SAFE_CODES else "internal_error"
+        retryable = (
+            failure.safe_to_retry and code in {"budget_paused", "rate_limited", "not_dispatched"}
+            and job.attempts < job.max_attempts
+        )
+        delay = failure.retry_after_seconds
+        delay = max(0, min(delay, 3600)) if type(delay) is int else 0
+        _end(
+            job, State.PAUSED if failure.paused and retryable else State.FAILED,
+            code=code, retryable=retryable,
+            retry_after=timezone.now() + timedelta(seconds=delay) if retryable else None,
+        )
+        return True
+
+
+def retry(trip, job_id, *, revision):
+    """Explicit retry, scoped to the already-authorized trip and safe outcome."""
+    with transaction.atomic():
+        job = _locked(job_id)
+        if job is None or job.trip_id != trip.pk:
+            raise not_found()
+        if job.revision != revision or not _eligible(job.trip, revision, job.operation):
+            raise conflict("The trip changed.")
+        if job.status in {State.QUEUED, State.RUNNING, State.SUCCEEDED}:
+            return job
+        if (
+            job.status not in {State.FAILED, State.PAUSED}
+            or not job.retryable or job.attempts >= job.max_attempts
+        ):
+            raise conflict("This job cannot be retried safely.")
+        if job.retry_after and job.retry_after > timezone.now():
+            raise conflict("Retry is not due yet.")
+        job.dispatch_after = timezone.now() + DISPATCH_WINDOW
+        _end(job, State.QUEUED)
+        _schedule(job)
+        return job
+
+
+def cancel(trip, job_id):
+    with transaction.atomic():
+        job = _locked(job_id)
+        if job is None or job.trip_id != trip.pk:
+            raise not_found()
+        if job.status not in {State.SUCCEEDED, State.STALE, State.CANCELED}:
+            job.cancel_requested = True
+            _end(job, State.CANCELED)
+        return job
+
+
+def reconcile(*, limit=100):
+    """Re-notify missing queued messages; expired running work stays uncertain.
+
+    Never blindly repeat a paid operation after worker death. Future gateway
+    reconciliation can prove a result or a safe retry. Bounded scans only.
+    """
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("Invalid reconciliation batch.")
+    now = timezone.now()
+    expired = list(Job.objects.filter(
+        status=State.RUNNING, lease_until__lte=now,
+    ).order_by("lease_until").values_list("pk", flat=True)[:limit])
+    failed = 0
+    for job_id in expired:
+        with transaction.atomic():
+            job = _locked(job_id)
+            if job and job.status == State.RUNNING and job.lease_until <= timezone.now():
+                if _current(job):
+                    _end(job, State.FAILED, code="lease_expired")
+                failed += 1
+
+    with transaction.atomic():
+        queued = list(Job.objects.select_for_update(skip_locked=True).filter(
+            status=State.QUEUED, dispatch_after__lte=now,
+        ).order_by("dispatch_after")[:limit])
+        for job in queued:
+            job.dispatch_after = now + DISPATCH_WINDOW
+            job.save(update_fields=["dispatch_after", "updated_at"])
+            _schedule(job)
+    return {"expired": failed, "renotified": len(queued)}
+
+
+def run(job_id):
+    """No network or semantic work in the runner itself."""
+    try:
+        job_id = uuid.UUID(str(job_id))
+    except (ValueError, TypeError):
+        return
+    job = claim(job_id)
+    if job is None:
+        return
+    token = job.lease_token
+    handler = _HANDLERS.get(job.operation)
+    if handler is None:
+        fail(job.id, token, JobFailure("missing_handler"))
+        return
+    try:
+        prepared = handler(job)
+        complete(job.id, token, prepared)
+    except JobFailure as failure:
+        fail(job.id, token, failure)
+    except Exception:
+        # Exception messages may contain private provider responses.
+        fail(job.id, token, JobFailure("unknown_outcome"))
+
+
+def public_job(job):
+    return {
+        "job_id": str(job.pk),
+        "operation": job.operation,
+        "revision": job.revision,
+        "status": job.status,
+        "attempts": job.attempts,
+        "retryable": job.retryable,
+        "error": job.error_code or None,
+    }
+
+
+def progress(trip):
+    rows = Job.objects.filter(trip=trip, revision=trip.current_revision)
+    counts = dict(rows.values("status").annotate(n=Count("pk")).values_list("status", "n"))
+    return {"revision": trip.current_revision, "counts": {
+        state: counts.get(state, 0) for state in State.values
+    }}

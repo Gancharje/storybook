@@ -243,6 +243,9 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BEAT_SCHEDULE = {
+    "reconcile-durable-jobs": {"task": "travelbook.jobs.reconcile", "schedule": 60.0},
+}
 
 # Provider and models: offline by default. A live call needs a key, a budget and
 # a verified model configuration (checked at start-up, enforced by the gateway).

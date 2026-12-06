@@ -1,0 +1,5 @@
+# Independent PR-05 — durable jobs (draft)
+
+Adds durable Job rows with the agreed six-field logical key, enqueue after transaction commit, lease token and heartbeat, bounded attempts, explicit safe retry, fail-closed orphan recovery, current-revision compare-and-set and cancellation. Broker receives only UUID. PreparedResult.apply runs inside the final CAS transaction, so future domain handlers must prepare outside the lock and persist accepted data only inside apply. Never perform paid I/O inside apply.
+
+Reconciliation task configured for Celery beat; production scheduler/Compose integration and true broker restart tests remain pending. A missing handler is a visible failure, not a mock success. No provider handlers wired, no paid calls. This PR starts from chatgpt/mvp independently of PR-04; final integration remains dependent on PR-04. New PostgreSQL tests submitted to CI, no pass claim until the run is inspected. Progress endpoint and explicit owner-authorized retry API still to wire. No change to main, GLM branches or VPS.
