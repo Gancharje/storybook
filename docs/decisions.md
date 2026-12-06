@@ -511,7 +511,11 @@ from a second environment installed without the `dev` group, with the
 production settings, must answer `inspect ping` against the Redis service) and
 `docker` (build, unprivileged user, the content of `/app` equal to what the
 allowlist names, refusal without a signing key, full Compose stack with the
-default TLS settings and the probes asserted on their body). The two secrets of
+default TLS settings and the probes asserted on their body). Since PR-02 the
+`docker` job also requires that `/app` holds what a page needs besides Python
+(templates, stylesheet, migrations), and that the stack, with the production
+settings, makes no account without an invitation but one with the code of
+`createinvite`, which is not printed (ADR-0027). The two secrets of
 the stack are generated once per `docker` job, masked in the log and handed to
 the three steps that follow; when the stack fails to start, the state of every
 container and the logs of the migration, web and worker services are printed
@@ -647,3 +651,220 @@ Weak copyleft applies to three runtime libraries used unmodified: `psycopg` and
 describes the declared licence of each package, not libraries bundled inside
 wheels (for example `lxml` bundles `libiconv` under LGPL 2.1, and `pypdfium2`
 bundles PDFium); those are listed in the release attribution.
+
+## ADR-0027 — Session authentication and the invitation gate
+
+*Status: accepted (PR-02)*
+
+**Context.** A person signs in locally (spec/00); the API uses the Django
+session with CSRF for every state change (spec/02); on the public deployment
+registration is by invitation and processing is paid (spec/08, AC34). An
+account must not come with default credentials, and nothing anonymous may
+reach a paid function.
+
+**Decision.** The Django session is the only way to be authenticated: a name
+and a passphrase of the person's own choice, checked against Django's four
+standard rules (length, similarity to the account, common passphrases, only
+digits). There is no default account and no generated passphrase shown to
+anybody. The session cookie is `HttpOnly`; both cookies are `SameSite=Lax`
+and, in production, `Secure`. Signing in gives the session a new key; signing
+out is a POST that flushes the session; a `next` address of another site is
+never followed.
+
+`SIGNUP_MODE` is a property of the settings profile and is checked at
+start-up: `open` in local development and in tests, `invite` in production,
+where the profile fixes the value and reads nothing from the environment. A
+production profile with any other mode refuses to start. Every way of making
+an account — the sign-up page now, a command or an endpoint later — calls
+`accounts.services.sign_up`; the gate is in that function and nowhere else.
+
+An invitation is a 256-bit random code. `python manage.py createinvite` prints
+it once; the database keeps its SHA-256, the moment it expires
+(`INVITE_VALID_DAYS`, 14 by default) and, after use, the moment and the
+account. The code is redeemed inside the sign-up transaction under a row lock
+(`select_for_update`), so two sign-ups presenting one code at the same moment
+give one account; a test with two threads shows it. An unknown, a used and an
+expired code give one sentence.
+
+**Consequences.** Nothing limits how often the sign-in and sign-up forms can
+be posted yet: the abuse protection and the invitation throttle of the
+handoff (PR-30) add it, and the deployment does not pass without it (AC34).
+There is no passphrase recovery: the specification names none and there is no
+mail transport. An email address is optional and nothing in this pull request
+uses it. The owner issues invitations on the server, through the command, one
+per person.
+
+## ADR-0028 — The trip and its revisions; ownership is applied in the services
+
+*Status: accepted (PR-02)*
+
+**Context.** Everything of a trip belongs to one person; a person must never
+see, reach or change a trip of somebody else, and the answer to such an
+attempt must not tell whether the trip exists (spec/02, AC02). The limits of
+processing are approved by the owner and snapshotted per revision (spec/02,
+architecture review, sections 3 and 5).
+
+**Decision.** `Trip` has a UUID primary key, the owner (protected: an account
+with trips is not deleted by a cascade), an optional name of at most 120
+characters without control characters, the language (`en` or `ru`), the
+phase, the stage status, `current_revision`, `consent_at`, and `active`
+together with `deleted_at` under a check constraint that makes "active" mean
+exactly "not deleted". `Revision` is written once: its number is unique per
+trip and at least 1, it names its reason, and it holds a snapshot of every
+limit in force when it was made (`trips.limits`, schema 1). The asset count
+and the prompt, model and configuration versions are added to it by the pull
+requests that introduce them.
+
+A trip comes into being only with consent given as the JSON value `true`;
+`consent_at` records the moment. Without consent there is no row to attach
+paid work to.
+
+Ownership is applied in the services (`trips.services`) and nowhere else:
+every function takes the user and filters by owner and `active` itself; no
+entry point filters or passes a queryset along. A trip that is foreign,
+deleted or unknown is one answer, 404. A caller without a session is 401
+where the API answers, and 404 where a link must tell nothing (the file
+route). The list of a person's trips costs one query, on an index over the
+owner, `active` and the moment of the last change, newest first.
+
+**Consequences.** Nothing moves a trip between phases yet: the transition
+table of the architecture review (section 4) is implemented by the services
+that first move a trip (PR-04, PR-05). Deletion comes with PR-30; the model
+and the queries already keep a deleted trip out of every answer. Results are
+stamped with a revision, and a revision is guarded against a stale writer,
+from PR-05 on. A constant that an entry point needs (the name limit) lives in
+`trips.rules`, apart from the models, because the import rules forbid an
+entry point to read another module's `models` (ADR-0024).
+
+## ADR-0029 — Private storage and the owner-checked file route
+
+*Status: accepted (PR-02)*
+
+**Context.** Originals, proxies, derivatives, generated art and PDFs are
+private (spec/06): unauthenticated visitors and other accounts cannot reach
+them (AC02, AC34), there is no public media path, and keys are made by the
+server, never by a client or a model.
+
+**Decision.** `core.storage` makes and parses keys:
+`<trip id>/<category>/<uuid>.<suffix>`, with the categories `original`,
+`proxy`, `derivative`, `thumbnail`, `art` and `pdf`, and the suffixes `jpg`,
+`jpeg`, `png`, `webp` and `pdf`, each with one fixed content type. One
+regular expression admits no dot, no doubled slash and no other shape; a
+category or a suffix outside the lists is refused. No function of the module
+returns a URL.
+
+`PrivateStorage` is the interface (`save`, `open`, `delete`, `exists`);
+`LocalStorage` is the first backend: below one root (the private directory of
+PR-01), each directory and each file readable by the owner only where the
+system has file modes. A file is written under a temporary name in its final
+directory, flushed to disk and moved into place with `os.replace`, so a
+reader never sees a half-written file and a failed write leaves nothing under
+the final name. A path that is a symbolic link, or that resolves outside the
+root, is refused before anything is opened.
+
+A file is reached only through `trips.services.open_private_file`: it finds
+the caller's active trip (404 otherwise), requires the key to lie in the
+namespace of that trip, and only then opens it. The page route
+`/trips/<uuid>/files/<path:key>` answers as an attachment, with
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src
+'none'` and `Cache-Control: private, no-store`. A visitor without a session
+gets 404, not a redirect to the sign-in page, so that a link to a private
+file tells nothing to anybody. The route goes by key on purpose: the routes
+of later pull requests (the PDF of a publication, a page thumbnail) name
+their file and end in the same function.
+
+**Consequences.** The check and the open are two steps; on a disk used by the
+application alone nothing changes between them. An object-storage backend
+would have to make the check and the read one operation — a pre-signed URL
+is never handed out — and the deployment stays on one host until then.
+Nothing in this pull request stores a file on a person's request: upload
+validation (magic bytes, decoder, size and pixel limits) comes with PR-04. A
+file that cannot be read is logged by the kind of failure alone.
+
+## ADR-0030 — One error shape for the API, HTML for pages, the log for causes
+
+*Status: accepted (PR-02)*
+
+**Context.** The specification fixes the errors of the API as
+`{code, message, details, retryable, job_id?}` with their status codes
+(spec/02), forbids raw exceptions in an answer, and makes an inaccessible
+object 404. A 500 that says nothing to the person has to say everything to
+the operator. Outside debug mode Django's default log configuration writes
+the exception of a request nowhere: to the console in debug only, otherwise
+to the administrators by mail, of which there are none.
+
+**Decision.** `core.errors.ApiError` carries a code, a message, a status,
+`details`, `retryable` and an optional job ID; a factory makes each status
+with its fixed code and message (`invalid`, `unauthenticated`, `forbidden`,
+`not_found`, `method_not_allowed`, `conflict`, `too_large`,
+`unprocessable`, `throttled`, `internal_error`). `details` is `null` or an
+object that names fields and says why. A service raises the error; it does
+not render it.
+
+`api.http.ApiView` is the base of every JSON endpoint. A request without a
+session is 401 in that shape, never a redirect. Every `ApiError`, `Http404`
+and `PermissionDenied` that leaves a view becomes that shape, and every
+answer carries `Cache-Control: private, no-store`. A method the view does not
+have is 405 with `Allow`. The CSRF middleware runs before the view, so a
+state change without a token is 403 `csrf_failed`, through the configured
+failure view. The first answer sets the CSRF cookie, which the script of a
+page sends back with a state change. A body must be a JSON object sent as
+`application/json`; anything else is 400.
+
+The root URL configuration names the handlers for 403, 404 and 500
+(`web.errors`): the error shape under `/api/`, an HTML page elsewhere. The
+pages say the same to everybody, and they read neither the session nor the
+database (they leave out the session block of the common layout): the page of
+a 500 still renders when the database is the failure. An unexpected failure is
+500 `internal_error`, `retryable`, with a message that names nothing.
+
+`LOGGING` in the settings puts one handler on the standard error stream of
+every profile: `django.request` at `ERROR` — the exception of a failed
+request, with its traceback — and `travelbook` at `INFO`, on a root logger
+at `WARNING`. The handler sits on the root logger because the worker
+replaces the handlers of that logger with its own: one line per event in
+both processes. Refusals the person asked for (4xx) are not written: their
+paths hold what was typed, and the reverse proxy keeps the access log. The
+line of a failed readiness probe is left out as well (`core.log`): the probe
+has written its reason itself. A test walks the whole route table with every
+method, as a visitor without a session: a successful answer comes from the
+account pages and the probes alone, whatever routes later pull requests add.
+
+**Consequences.** The interface of this pull request is in English, and its
+strings are plain template text: the specification names no language of the
+interface, and a catalogue would be written for a page set that still changes
+with every pull request. Whether the pages follow the language of the trip is
+the owner's decision (`docs/inventory.md`, section 11); the catalogue and its
+tests come with the pull request that takes it. `job_id` is never set until
+there are jobs (PR-05). `Idempotency-Key` and `expected_revision` come with
+the first state change that can be repeated, or run against a stale page
+(PR-05). A page that needs a session sends a visitor to the sign-in page; the
+file route, and the trips of other people, answer 404.
+
+## ADR-0031 — A test run gives a database connection thirty seconds
+
+*Status: accepted (PR-02)*
+
+**Context.** ADR-0020 bounds a connection attempt of the application to
+`DB_CONNECT_TIMEOUT` (5 seconds). On the development machine of this project
+a new connection to the private PostgreSQL cluster took 1.5 to 2.7 seconds
+before the first answer of the server (the TCP handshake took 16
+milliseconds; the cause was not found and lies outside the project), and
+longer while the machine was busy. With five seconds, three things failed
+from time to time on that machine: a thread that opens its own connection,
+the readiness probe of a test that needs the real database, and the removal
+of the test database at the end of a run.
+
+**Decision.** The test profile gives a connection at least 30 seconds
+(`travelbook/settings/test.py`). The other profiles keep their value. That
+the readiness probe uses the configured bound is tested with values of its
+own (`tests/test_health.py`), so nothing is asserted more loosely.
+
+**Consequences.** A test run on a machine whose database does not answer
+gives up after 30 seconds per connection attempt instead of 5. A server is
+not affected, and CI, where a connection takes milliseconds, never waits.
+Two facts of PostgreSQL met on the way are written where they matter: a
+transaction in progress does not list, in `pg_stat_activity`, a session that
+started after it began (the invitation tests therefore watch the lock from a
+connection of their own), and the context manager of a psycopg connection
+closes nothing.

@@ -213,6 +213,8 @@ jobs:
           test "$(docker run --rm travelbook:ci ls -A /app/tools)" = "fetch_fonts.py"
           # Nothing of the development tree, no configuration with values.
           docker run --rm travelbook:ci sh -ec 'test ! -e /app/tests && test ! -e /app/docs && test ! -e /app/.env && test ! -e /app/.git'
+          # A page needs more than Python: the allowlist takes that in as well.
+          docker run --rm travelbook:ci sh -ec 'test -f /app/travelbook/web/templates/web/base.html && test -f /app/travelbook/web/static/web/screen.css && test -f /app/travelbook/trips/migrations/0001_initial.py'
       - name: The image refuses an incomplete production configuration
         run: |
           if docker run --rm travelbook:ci python manage.py check; then
@@ -254,6 +256,34 @@ jobs:
           printf '%s\n' "$PLAN"
           UNAPPLIED="$(printf '%s\n' "$PLAN" | grep --count '\[ \]' || true)"
           test "$UNAPPLIED" = "0"
+      - name: The stack makes accounts by invitation only
+        # The production settings, inside the image: no account without an
+        # invitation, one with it. The account lives in the database of this job.
+        # The modules are loaded by name: a line that starts with ``from`` is
+        # read as an image reference by the pin checker.
+        run: |
+          docker compose exec --no-TTY web python manage.py shell --command '
+          import importlib
+          settings = importlib.import_module("django.conf").settings
+          services = importlib.import_module("travelbook.accounts.services")
+          errors = importlib.import_module("travelbook.core.errors")
+          PHRASE = "a passphrase made up for this job"
+          assert settings.SIGNUP_MODE == "invite", settings.SIGNUP_MODE
+          try:
+              services.sign_up(username="without", password=PHRASE)
+          except errors.ApiError as error:
+              assert list(error.details) == ["invite_code"], error.details
+          else:
+              raise SystemExit("an account was made without an invitation")
+          # The command of the operator issues the invitation; its code is used
+          # right away and is not printed.
+          output = importlib.import_module("io").StringIO()
+          management = importlib.import_module("django.core.management")
+          management.call_command("createinvite", stdout=output)
+          account = services.sign_up(username="invited", password=PHRASE, invite_code=output.getvalue().strip())
+          assert account.check_password(PHRASE)
+          print("no account without an invitation; one with it")
+          '
       - name: Stack logs on failure
         if: failure()
         run: |

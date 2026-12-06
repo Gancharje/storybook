@@ -155,6 +155,56 @@ TRAVELBOOK_FONT_ROOT = _path("TRAVELBOOK_FONT_ROOT", BASE_DIR / ".fonts")
 
 AUTH_USER_MODEL = "accounts.User"
 
+# How an account is made. ``open``: anyone who reaches the sign-up page (a
+# person's own machine, a test run). ``invite``: only with a single-use
+# invitation. The production profile fixes ``invite``: opening sign-up there
+# is the owner's decision and not a variable (spec/08).
+SIGNUP_MODE = env.str("SIGNUP_MODE", default="open").strip().lower() or "open"
+INVITE_VALID_DAYS = env.int("INVITE_VALID_DAYS", default=14)
+
+LOGIN_URL = "/accounts/login/"
+LOGIN_REDIRECT_URL = "/trips/"
+LOGOUT_REDIRECT_URL = "/accounts/login/"
+# Django's own four: length, similarity to the account, common and numeric.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# The session cookie is read by no script; the CSRF cookie may be, because a
+# page's script needs the token for a request. Both stay on this site.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+# One error shape for the API as well when the token is missing.
+CSRF_FAILURE_VIEW = "travelbook.web.errors.csrf_failure"
+
+# What reaches the log, in every profile. Django's default writes the exception
+# of a failed request to the console in debug only and otherwise to the
+# administrators by mail, of which there are none: a 500 that tells the person
+# nothing would tell the operator nothing either. The console is the standard
+# error stream, which the container logs collect. The handler sits on the root
+# logger, where the worker replaces the handlers with its own (one line per
+# event there as well). Refusals the person asked for (4xx) are not written:
+# their paths hold what was typed, and the reverse proxy keeps the access log.
+# A failed readiness probe has written its reason already (travelbook.core.log).
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"not_the_probe": {"()": "travelbook.core.log.NotTheReadinessProbe"}},
+    "formatters": {
+        "plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        "django.request": {"level": "ERROR", "filters": ["not_the_probe"]},
+        "travelbook": {"level": "INFO"},
+    },
+}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
 TIME_ZONE = "UTC"

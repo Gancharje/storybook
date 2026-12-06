@@ -1,0 +1,9 @@
+{% extends "web/base.html" %}
+{# No session block here: this page must render when the database is down. #}
+{% block session %}{% endblock %}
+{% block title %}Server error · TravelBook{% endblock %}
+{% block content %}
+<h1>The server could not complete the request</h1>
+<p>Try again in a moment. If it keeps happening, tell the person who runs this site.</p>
+<p><a href="{% url 'trips' %}">Go to your trips</a></p>
+{% endblock %}

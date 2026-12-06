@@ -4,11 +4,13 @@ interview, interpret the answers and write the narrative, and a deterministic
 layout engine sets the book in fixed templates. Django orchestrates and
 validates; it does not decide meaning.
 
-Status: **PR-01, application bootstrap** — the project starts, migrates and
-answers its health endpoints; product functions arrive with the following pull
-requests. Work is delivered as 37 small pull requests (PR-00 … PR-36); see
-[`PROGRESS.md`](PROGRESS.md) for the current state and
-[`docs/architecture-review.md`](docs/architecture-review.md) for the design.
+Status: **PR-02, accounts and private project storage** — a person creates an
+account, signs in and out, and creates and sees their own trips; the private
+file storage and the error shape of the API are in place. Photos, analysis
+and the book arrive with the following pull requests. Work is delivered as 37
+small pull requests (PR-00 … PR-36); see [`PROGRESS.md`](PROGRESS.md) for the
+current state and [`docs/architecture-review.md`](docs/architecture-review.md)
+for the design.
 
 ## Requirements
 
@@ -41,7 +43,23 @@ steps are `make setup`, `make pg-init`, `make migrate`, `make run`.
 
 The application answers on `http://127.0.0.1:8000/healthz` (liveness) and
 `http://127.0.0.1:8000/readyz` (readiness: the database answers and the private
-storage directory is writable; otherwise 503). There are no product pages yet.
+storage directory is writable; otherwise 503). `http://127.0.0.1:8000/` leads
+to the sign-in page.
+
+### Accounts
+
+A person makes an account with a name and a passphrase of their own choice.
+There is no default account. In development anybody can sign up; on a server
+an account needs an invitation, a single-use code made with:
+
+```sh
+.venv/bin/python manage.py createinvite        # prints the code once
+```
+
+The code is shown once and stored only as its hash; it expires after
+`INVITE_VALID_DAYS` (14) days. Production settings refuse to start unless
+sign-up is by invitation (`SIGNUP_MODE` is fixed there, not read from the
+environment).
 
 ## Production-like stack with Docker Compose
 
@@ -55,13 +73,13 @@ docker compose down
 
 The stack uses the production settings: debug off, secure cookies, no public
 database or broker port, one image for web and worker, started as an
-unprivileged user. Only the variables that `compose.yaml` names are taken from
-the environment or from an untracked `.env` (the two secrets, `ALLOWED_HOSTS`,
-`CSRF_TRUSTED_ORIGINS`, `SECURE_SSL_REDIRECT`); the rest of a development
-`.env` never reaches a container. The reverse proxy and TLS are added with the
-deployment PR; with the default `SECURE_SSL_REDIRECT=true` the application
-answers the two probes over plain HTTP and redirects every other request to
-HTTPS.
+unprivileged user, sign-up by invitation only. Only the variables that
+`compose.yaml` names are taken from the environment or from an untracked
+`.env` (the two secrets, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`,
+`SECURE_SSL_REDIRECT`); the rest of a development `.env` never reaches a
+container. The reverse proxy and TLS are added with the deployment PR; with
+the default `SECURE_SSL_REDIRECT=true` the application answers the two probes
+over plain HTTP and redirects every other request to HTTPS.
 
 ## Tests and checks
 
@@ -87,10 +105,10 @@ reached over the network.
 | Path | Purpose |
 |---|---|
 | `travelbook/settings/` | `base` (environment), `local`, `production`, `test` |
-| `travelbook/core/` | Shared kernel: configuration validation, readiness probe |
+| `travelbook/core/` | Shared kernel: configuration validation, readiness probe, private storage, API errors |
 | `travelbook/accounts/` … `publishing/` | Domain modules in layers (`docs/architecture-review.md`, section 2) |
 | `travelbook/contracts/` | Schemas and typed input models (later PR) |
-| `travelbook/api/`, `travelbook/web/` | HTTP entry points |
+| `travelbook/api/`, `travelbook/web/` | HTTP entry points: the JSON API (`/api/v1/`) and the pages |
 | `tests/` | pytest suite, including the import rules of the module map |
 | `tools/` | Development helpers (standard library only) |
 | `deploy/` | Container entry point; deployment scripts follow |
@@ -111,6 +129,8 @@ process (web, worker, management commands). Three rules matter most:
 * A server or worker process that was not told which profile to use
   (`DJANGO_SETTINGS_MODULE`) starts with the production settings and refuses to
   run without a signing key. Only `manage.py` defaults to local development.
+* Sign-up is `open` in development and by invitation (`invite`) in production,
+  where the profile fixes the mode; an invitation always expires.
 
 ## Documents
 

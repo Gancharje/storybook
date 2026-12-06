@@ -1,0 +1,369 @@
+"""The pages: signing up, in and out; the trips; and a stored file of a trip.
+
+The clients here enforce the CSRF check; a token is read from the form of the
+page it belongs to, as a browser sends it.
+"""
+
+import logging
+import re
+import uuid
+from importlib import import_module
+
+import pytest
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
+from django.test import Client, override_settings
+
+from travelbook.accounts import services as accounts
+from travelbook.core.errors import ApiError
+from travelbook.core.storage import LocalStorage
+from travelbook.trips import services
+from travelbook.trips.models import Trip
+
+pytestmark = pytest.mark.django_db
+
+SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
+
+PHRASE = "a passphrase chosen for a test account"
+User = get_user_model()
+TOKEN = re.compile(r'name="csrfmiddlewaretoken" value="([^"]+)"')
+PDF = b"%PDF-1.4 a proof stored for the test"
+ONE_ANSWER = b"Please enter a correct username and password."
+
+
+def page_client(user=None) -> Client:
+    client = Client(enforce_csrf_checks=True)
+    if user is not None:
+        client.force_login(user)
+    return client
+
+
+def form_of(client, path) -> dict:
+    """The hidden token of the form on a page."""
+    response = client.get(path)
+    assert response.status_code == 200, response.status_code
+    match = TOKEN.search(response.content.decode("utf-8"))
+    assert match, response.content[:300]
+    return {"csrfmiddlewaretoken": match.group(1)}
+
+
+def submit(client, path, fields, *, source=None):
+    """POST a form with the token of the page it came from."""
+    return client.post(path, {**form_of(client, source or path), **fields})
+
+
+def sign_up_fields(name, phrase=PHRASE, code=""):
+    return {"username": name, "email": "", "password": phrase, "invite_code": code}
+
+
+def sign_in_fields(name, phrase=PHRASE, **extra):
+    return {"username": name, "password": phrase, **extra}
+
+
+def test_the_root_leads_a_visitor_to_the_sign_in_page():
+    response = Client().get("/", follow=True)
+    assert response.redirect_chain == [("/trips/", 302), ("/accounts/login/?next=/trips/", 302)]
+    assert b"Sign in" in response.content
+
+
+def test_a_person_creates_an_account_with_their_own_passphrase_and_is_signed_in():
+    client = page_client()
+    response = submit(client, "/accounts/signup/", sign_up_fields("maria"))
+    assert response.status_code == 302 and response.url == "/trips/"
+    user = User.objects.get()
+    assert user.username == "maria" and user.check_password(PHRASE)
+    assert client.get("/trips/").status_code == 200
+    assert client.session["_auth_user_id"] == str(user.id)
+
+
+def test_a_weak_passphrase_is_refused_and_no_account_is_made():
+    client = page_client()
+    response = submit(client, "/accounts/signup/", sign_up_fields("maria", "short"))
+    assert response.status_code == 200
+    assert User.objects.count() == 0
+    page = response.content.decode("utf-8")
+    assert "at least 8 characters" in page
+    # What was typed as a passphrase is not written back into the page.
+    assert 'value="short"' not in page
+
+
+def test_sign_up_without_the_csrf_token_is_refused():
+    client = page_client()
+    response = client.post("/accounts/signup/", sign_up_fields("maria"))
+    assert response.status_code == 403
+    assert b"could not be verified" in response.content
+    assert User.objects.count() == 0
+
+
+@override_settings(SIGNUP_MODE="invite")
+def test_with_the_gate_closed_the_sign_up_page_asks_for_an_invitation():
+    client = page_client()
+    assert "needs an invitation" in client.get("/accounts/signup/").content.decode("utf-8")
+    refused = submit(client, "/accounts/signup/", sign_up_fields("maria"))
+    assert refused.status_code == 200 and User.objects.count() == 0
+    assert "An invitation is required" in refused.content.decode("utf-8")
+
+    accepted = submit(
+        client, "/accounts/signup/", sign_up_fields("maria", code=accounts.issue_invite())
+    )
+    assert accepted.status_code == 302 and User.objects.count() == 1
+
+
+def test_a_signed_in_person_is_sent_on_from_the_account_pages():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client(maria)
+    assert client.get("/accounts/signup/", follow=True).redirect_chain[-1][0] == "/trips/"
+    assert client.get("/accounts/login/", follow=True).redirect_chain[-1][0] == "/trips/"
+
+
+def test_signing_in_and_out():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client()
+
+    wrong = submit(client, "/accounts/login/", sign_in_fields("maria", PHRASE + "?"))
+    assert wrong.status_code == 200 and ONE_ANSWER in wrong.content
+    assert "_auth_user_id" not in client.session
+
+    right = submit(client, "/accounts/login/", sign_in_fields("maria"))
+    assert right.status_code == 302 and right.url == "/trips/"
+    assert client.session["_auth_user_id"] == str(maria.id)
+
+    assert client.get("/accounts/logout/").status_code == 405
+    out = submit(client, "/accounts/logout/", {}, source="/trips/")
+    assert out.status_code == 302 and out.url == "/accounts/login/"
+    assert "_auth_user_id" not in client.session
+    assert client.get("/trips/").status_code == 302
+
+
+def test_an_unknown_name_and_a_wrong_passphrase_give_one_answer():
+    client = page_client()
+    unknown = submit(client, "/accounts/login/", sign_in_fields("nobody"))
+    assert unknown.status_code == 200 and ONE_ANSWER in unknown.content
+
+
+def test_a_next_address_of_another_site_is_not_followed():
+    User.objects.create_user("maria", password=PHRASE)
+    client = page_client()
+    response = submit(
+        client, "/accounts/login/", sign_in_fields("maria", next="https://elsewhere.example/")
+    )
+    assert response.status_code == 302 and response.url == "/trips/"
+
+
+def test_a_next_address_of_this_site_is_followed():
+    User.objects.create_user("maria", password=PHRASE)
+    client = page_client()
+    response = submit(client, "/accounts/login/", sign_in_fields("maria", next="/healthz"))
+    assert response.status_code == 302 and response.url == "/healthz"
+
+
+def test_signing_in_gives_the_visitor_a_new_session_key():
+    """Session fixation: the key a visitor arrived with does not survive sign-in."""
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client()
+    # The visitor already has a session, as after any answer that wrote to it.
+    arrival = SessionStore()
+    arrival["something"] = "kept across the sign-in"
+    arrival.create()
+    before = arrival.session_key
+    client.cookies[settings.SESSION_COOKIE_NAME] = before
+
+    response = submit(client, "/accounts/login/", sign_in_fields("maria"))
+    assert response.status_code == 302
+    after = client.cookies[settings.SESSION_COOKIE_NAME].value
+    assert after and after != before
+    assert client.session["_auth_user_id"] == str(maria.id)
+    # The data of the visit is kept; the old key opens nothing.
+    assert client.session["something"] == "kept across the sign-in"
+    assert not Session.objects.filter(session_key=before).exists()
+
+
+def test_a_signed_in_person_posting_the_sign_in_form_stays_themselves():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    User.objects.create_user("peter", password=PHRASE)
+    client = page_client(maria)
+    before = client.cookies[settings.SESSION_COOKIE_NAME].value
+    # Django's sign-in view sends a signed-in person on without reading the form.
+    response = submit(client, "/accounts/login/", sign_in_fields("peter"), source="/trips/")
+    assert response.status_code == 302 and response.url == "/trips/"
+    assert client.session["_auth_user_id"] == str(maria.id)
+    assert client.cookies[settings.SESSION_COOKIE_NAME].value == before
+
+
+def test_the_trips_page_shows_the_persons_trips_alone():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    peter = User.objects.create_user("peter", password=PHRASE)
+    services.create_trip(maria, language="en", name="Lisbon", consent=True)
+    services.create_trip(peter, language="en", name="a trip of peter", consent=True)
+
+    page = page_client(maria).get("/trips/")
+    assert page.status_code == 200
+    assert b"Lisbon" in page.content and b"maria" in page.content
+    assert b"a trip of peter" not in page.content and b"peter" not in page.content
+
+
+def test_a_trip_is_created_from_the_page():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client(maria)
+    response = submit(client, "/trips/", {"name": "Kyoto", "language": "ru", "consent": "on"})
+    trip = Trip.objects.get()
+    assert trip.owner == maria and trip.language == "ru"
+    assert response.status_code == 302 and response.url == f"/trips/{trip.id}/"
+    page = client.get(response.url)
+    assert page.status_code == 200
+    assert b"Kyoto" in page.content and b"Russian" in page.content
+
+
+def test_the_consent_box_is_required_to_create_a_trip_from_the_page():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    response = submit(page_client(maria), "/trips/", {"name": "Kyoto", "language": "ru"})
+    assert response.status_code == 200 and Trip.objects.count() == 0
+
+
+def test_the_trips_page_cannot_be_posted_to_without_the_csrf_token():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    response = page_client(maria).post(
+        "/trips/", {"name": "Kyoto", "language": "ru", "consent": "on"}
+    )
+    assert response.status_code == 403 and Trip.objects.count() == 0
+
+
+def test_a_visitor_is_asked_to_sign_in_before_a_trip_page():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    trip = services.create_trip(maria, language="en", name="Shanghai", consent=True)
+    response = Client().get(f"/trips/{trip.id}/")
+    assert response.status_code == 302
+    assert response.url.startswith("/accounts/login/?next=")
+
+
+def test_a_trip_of_somebody_else_is_a_404_page():
+    maria = User.objects.create_user("maria", password=PHRASE)
+    peter = User.objects.create_user("peter", password=PHRASE)
+    trip = services.create_trip(maria, language="en", name="Shanghai", consent=True)
+    response = page_client(peter).get(f"/trips/{trip.id}/")
+    assert response.status_code == 404
+    assert b"Not found" in response.content and b"Shanghai" not in response.content
+
+
+def stored(root, trip, data=PDF, category="pdf", suffix="pdf") -> str:
+    return LocalStorage(root).save(trip.id, category, data, suffix)
+
+
+@pytest.fixture
+def proof(private_media):
+    """A trip of Maria with one stored file; the file belongs to her alone."""
+    maria = User.objects.create_user("maria", password=PHRASE)
+    peter = User.objects.create_user("peter", password=PHRASE)
+    trip = services.create_trip(maria, language="en", consent=True)
+    key = stored(private_media, trip)
+    return maria, peter, trip, key, f"/trips/{trip.id}/files/{key}"
+
+
+def test_the_owner_downloads_a_stored_file_as_an_attachment(proof):
+    maria, _peter, _trip, key, url = proof
+    response = page_client(maria).get(url)
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == PDF
+    assert response["Content-Type"] == "application/pdf"
+    assert response["Content-Disposition"] == f'attachment; filename="{key.rsplit("/", 1)[1]}"'
+    assert response["X-Content-Type-Options"] == "nosniff"
+    assert response["Content-Security-Policy"] == "default-src 'none'"
+    assert response["Cache-Control"] == "private, no-store"
+
+
+def test_an_image_is_sent_with_its_own_content_type(private_media):
+    maria = User.objects.create_user("maria", password=PHRASE)
+    trip = services.create_trip(maria, language="en", consent=True)
+    key = stored(private_media, trip, b"\xff\xd8\xff\xe0 image bytes", "original", "jpg")
+    response = page_client(maria).get(f"/trips/{trip.id}/files/{key}")
+    assert (response.status_code, response["Content-Type"]) == (200, "image/jpeg")
+
+
+def test_nobody_else_gets_the_file_and_the_answers_are_indistinguishable(proof):
+    maria, peter, trip, _key, url = proof
+    stranger = page_client(peter).get(url)
+    visitor = Client().get(url)
+    absent = page_client(maria).get(f"/trips/{trip.id}/files/{trip.id}/pdf/{uuid.uuid4()}.pdf")
+    assert page_client(maria).get(url).status_code == 200
+    for response in (stranger, visitor, absent):
+        # No redirect to the sign-in page either: a link tells nothing.
+        assert response.status_code == 404
+        assert b"%PDF" not in response.content
+
+
+def test_a_key_of_another_trip_or_a_path_outside_the_storage_is_404(private_media):
+    maria = User.objects.create_user("maria", password=PHRASE)
+    trip = services.create_trip(maria, language="en", consent=True)
+    other = services.create_trip(maria, language="en", consent=True)
+    client = page_client(maria)
+    foreign_key = stored(private_media, other)
+    # Maria owns both trips, but a file is reached only under the trip of its key.
+    assert client.get(f"/trips/{trip.id}/files/{foreign_key}").status_code == 404
+    stem = uuid.uuid4()
+    for bad in (
+        "../../etc/passwd",
+        f"{trip.id}/pdf/../../../etc/passwd",
+        "%2e%2e%2f%2e%2e%2fetc%2fpasswd",
+        f"{trip.id}/pdf/{stem}",  # no suffix
+        f"{trip.id}/pdf/{stem}.svg",
+        f"{trip.id}/pdf/not-a-uuid.pdf",
+        f"{trip.id}/pdf/{stem}.pdf/extra",
+    ):
+        assert client.get(f"/trips/{trip.id}/files/{bad}").status_code == 404, bad
+
+
+def test_a_file_that_cannot_be_read_is_logged_by_the_kind_of_failure_alone(
+    proof, private_media, caplog
+):
+    maria, _peter, trip, key, _url = proof
+    services.open_private_file(maria, trip.id, key).handle.close()
+    (private_media / key).unlink()
+    with (
+        caplog.at_level(logging.WARNING, logger="travelbook.trips.services"),
+        pytest.raises(ApiError) as caught,
+    ):
+        services.open_private_file(maria, trip.id, key)
+    assert caught.value.status == 404
+    (record,) = caplog.records
+    # The class name and nothing else: no path, no key.
+    assert record.getMessage() == "A private file could not be opened (FileNotFoundError)."
+    assert key not in record.getMessage()
+
+
+def fail(*_args, **_kwargs):
+    raise RuntimeError("a deliberate failure for the test")
+
+
+def test_an_error_page_is_the_same_for_everybody_and_reads_nothing_from_the_database(
+    proof, django_assert_num_queries
+):
+    maria, _peter, _trip, _key, _url = proof
+    client = page_client(maria)
+    with django_assert_num_queries(0):
+        signed_in = client.get("/nowhere")
+        visitor = Client().get("/nowhere")
+    assert signed_in.status_code == visitor.status_code == 404
+    # No name, no way to sign out: nothing that tells the two answers apart.
+    assert signed_in.content == visitor.content
+    assert b"Sign out" not in signed_in.content
+
+
+def test_the_server_error_page_renders_when_the_database_is_the_failure(monkeypatch):
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client(maria)
+    client.raise_request_exception = False
+    monkeypatch.setattr(services, "trips_of", fail)
+    # No session can be read: whatever would ask who is signed in breaks too.
+    monkeypatch.setattr(SessionStore, "load", fail)
+    response = client.get("/trips/")
+    assert response.status_code == 500
+    assert b"could not complete the request" in response.content
+    assert b"deliberate" not in response.content
+
+
+def test_the_storage_is_served_by_no_public_path(proof):
+    maria, _peter, _trip, key, _url = proof
+    client = page_client(maria)
+    for prefix in ("private-media", "media", "static", "files"):
+        assert client.get(f"/{prefix}/{key}").status_code == 404, prefix

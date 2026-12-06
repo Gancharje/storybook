@@ -1,0 +1,12 @@
+{% extends "web/base.html" %}
+{% block title %}Sign in · TravelBook{% endblock %}
+{% block content %}
+<h1>Sign in</h1>
+<form method="post" action="{% url 'login' %}" class="form">
+  {% csrf_token %}
+  {% include "web/_form.html" %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <button type="submit">Sign in</button>
+</form>
+<p>No account yet? <a href="{% url 'signup' %}">Create one</a></p>
+{% endblock %}

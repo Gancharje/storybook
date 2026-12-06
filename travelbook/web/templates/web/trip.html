@@ -1,0 +1,12 @@
+{% extends "web/base.html" %}
+{% block title %}{{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block content %}
+<h1>{{ trip.name|default:"Untitled trip" }}</h1>
+<dl class="facts">
+  <dt>Language</dt><dd>{{ trip.get_language_display }}</dd>
+  <dt>Phase</dt><dd>{{ trip.get_phase_display }}{% if trip.stage_status != "ok" %} ({{ trip.get_stage_status_display }}){% endif %}</dd>
+  <dt>Revision</dt><dd>{{ trip.current_revision }}</dd>
+  <dt>Created</dt><dd><time datetime="{{ trip.created_at|date:'Y-m-d\TH:i:sO' }}">{{ trip.created_at|date:"Y-m-d H:i" }}</time></dd>
+</dl>
+<p><a href="{% url 'trips' %}">Back to your trips</a></p>
+{% endblock %}

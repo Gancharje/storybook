@@ -13,6 +13,10 @@ SETTINGS_PROFILE = "production"
 # Debug and the secret key are never negotiable in this profile.
 DEBUG = False
 
+# Hosted processing is for invited testers: an account needs an invitation.
+# Not a variable (ADR-0027).
+SIGNUP_MODE = "invite"
+
 STORAGES = {
     **STORAGES,  # noqa: F405
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},

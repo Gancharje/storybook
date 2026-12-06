@@ -19,6 +19,8 @@ BOOK_PAGE_CAP = 80
 
 LLM_MODES = ("offline", "live")
 ART_PROVIDERS = ("local", "runware")
+# How an account is made: by anyone, or only with an invitation.
+SIGNUP_MODES = ("open", "invite")
 
 # Caps that must be positive integers. ``None`` means "not configured".
 _POSITIVE_CAPS = (
@@ -114,6 +116,20 @@ def validate_settings(settings) -> list[str]:
     if art_provider not in ART_PROVIDERS:
         problems.append(f"ART_PROVIDER: must be one of {ART_PROVIDERS}, got {art_provider!r}")
 
+    # Accounts: the deployment admits invitations only (spec/08); a passphrase
+    # is always checked; an invitation always expires.
+    production = getattr(settings, "SETTINGS_PROFILE", None) == _PRODUCTION_PROFILE
+    signup_mode = getattr(settings, "SIGNUP_MODE", None)
+    if signup_mode not in SIGNUP_MODES:
+        problems.append(f"SIGNUP_MODE: must be one of {SIGNUP_MODES}, got {signup_mode!r}")
+    elif production and signup_mode != "invite":
+        problems.append("SIGNUP_MODE: the production profile admits invitations only")
+    if not getattr(settings, "AUTH_PASSWORD_VALIDATORS", None):
+        problems.append("AUTH_PASSWORD_VALIDATORS: at least one validator is required")
+    invite_days = getattr(settings, "INVITE_VALID_DAYS", None)
+    if isinstance(invite_days, bool) or not isinstance(invite_days, int) or invite_days <= 0:
+        problems.append("INVITE_VALID_DAYS: must be a positive integer")
+
     # Paid calls: a key, a budget and an existing model configuration file.
     # Its contents are verified from PR-06 on, when the gateway loads it.
     base_url = str(getattr(settings, "RUNWARE_BASE_URL", "") or "")
@@ -121,7 +137,6 @@ def validate_settings(settings) -> list[str]:
         problems.append("RUNWARE_BASE_URL: must use https")
     paid_llm = llm_mode == "live"
     paid_art = art_provider == "runware"
-    production = getattr(settings, "SETTINGS_PROFILE", None) == _PRODUCTION_PROFILE
     if paid_llm or paid_art:
         if not getattr(settings, "RUNWARE_API_KEY", ""):
             problems.append("RUNWARE_API_KEY: required for a paid mode")

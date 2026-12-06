@@ -107,7 +107,20 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert (settings.MAX_VISION_CONCURRENCY, settings.MAX_TEXT_CONCURRENCY) == (2, 2)
     assert settings.MAX_ART_CONCURRENCY == 2
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
+    # A person's own machine and a test run: anyone may sign up, with a checked passphrase.
+    assert settings.SIGNUP_MODE == "open"
+    assert settings.INVITE_VALID_DAYS == 14
+    assert len(settings.AUTH_PASSWORD_VALIDATORS) == 4
+    assert settings.SESSION_COOKIE_HTTPONLY is True
     assert settings.DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql"
+
+
+def test_a_test_run_gives_a_database_connection_more_time_than_a_server():
+    """A slow development machine answers a new connection after seconds (see
+    docs/evidence/pr-02/README.md); a thread or the removal of the test database
+    must not fail for that. What a server does with the bound is tested with
+    values of its own (tests/test_health.py)."""
+    assert settings.DATABASES["default"]["OPTIONS"]["connect_timeout"] >= 30
 
 
 def valid(**overrides):
@@ -130,6 +143,9 @@ def valid(**overrides):
         "DEV_TOTAL_BUDGET_USD": None,
         "MEDIA_ROOT_PRIVATE": Path("/srv/private-media"),
         "STATIC_ROOT": Path("/srv/static"),
+        "SIGNUP_MODE": "invite",
+        "AUTH_PASSWORD_VALIDATORS": [{"NAME": "one-validator"}],
+        "INVITE_VALID_DAYS": 14,
         "MAX_PHOTOS": 200,
         "MAX_BOOK_PAGES": 80,
     }
@@ -260,6 +276,19 @@ def test_valid_configuration_has_no_problems():
                 "SESSION_COOKIE_SECURE": True,
             },
         ),
+        # Accounts: how an account may be made, and never without a checked passphrase.
+        ("SIGNUP_MODE", {"SIGNUP_MODE": "public"}),
+        (
+            "SIGNUP_MODE",
+            {
+                "SETTINGS_PROFILE": "production",
+                "SIGNUP_MODE": "open",
+                "SECURE_PROXY_SSL_HEADER": PROXY_HEADER,
+                "SESSION_COOKIE_SECURE": True,
+            },
+        ),
+        ("AUTH_PASSWORD_VALIDATORS", {"AUTH_PASSWORD_VALIDATORS": []}),
+        ("INVITE_VALID_DAYS", {"INVITE_VALID_DAYS": 0}),
     ],
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):

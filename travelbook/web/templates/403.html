@@ -1,0 +1,13 @@
+{% extends "web/base.html" %}
+{# No session block here: the page is the same for everybody. #}
+{% block session %}{% endblock %}
+{% block title %}Not allowed · TravelBook{% endblock %}
+{% block content %}
+<h1>Not allowed</h1>
+{% if csrf_failure %}
+  <p>Your session could not be verified for this request. Reload the page and try again.</p>
+{% else %}
+  <p>You are not allowed to do that.</p>
+{% endif %}
+<p><a href="{% url 'trips' %}">Go to your trips</a></p>
+{% endblock %}

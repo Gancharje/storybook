@@ -13,7 +13,7 @@ from django.db import OperationalError, connections
 from django.test import override_settings
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from travelbook.core import health
+from travelbook.core import health, log
 
 URLS = ["/healthz", "/healthz/", "/readyz", "/readyz/"]
 
@@ -187,6 +187,19 @@ def test_readiness_returns_within_its_bound_when_the_services_hang(tmp_path):
     assert health.BROKER_TIMEOUT <= elapsed < health.worst_case_seconds()
 
 
-def test_no_product_route_exists_yet(client, db):
-    assert client.get("/").status_code == 404
-    assert client.get("/api/v1/trips/").status_code == 404
+@pytest.mark.parametrize(
+    ("path", "status", "written"),
+    [
+        ("/readyz", 503, False),
+        ("/readyz/", 503, False),
+        ("/readyz", 500, True),
+        ("/api/v1/trips", 503, True),
+        ("/trips/", 500, True),
+    ],
+)
+def test_only_the_503_of_the_readiness_probe_is_kept_out_of_the_request_log(path, status, written):
+    """The probe writes its reason itself; nothing else is kept out."""
+    record = logging.LogRecord("django.request", logging.ERROR, "log.py", 1, "", (), None)
+    record.status_code = status
+    record.request = SimpleNamespace(path=path)
+    assert log.NotTheReadinessProbe().filter(record) is written

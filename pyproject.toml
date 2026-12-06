@@ -55,6 +55,8 @@ ignore = [
 "tools/check_engineering_kit.py" = ["E501"]
 # Django generates migrations: long lines and class-level lists are its format.
 "travelbook/**/migrations/*.py" = ["E501", "RUF012"]
+# Django's ``Meta`` holds its constraints and indexes in class-level lists.
+"travelbook/**/models.py" = ["RUF012"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["travelbook"]
