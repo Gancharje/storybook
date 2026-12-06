@@ -1,0 +1,190 @@
+{
+  "title": "Кофе, рынок и один неверный поворот",
+  "motif": "дорога, которая идёт не по плану",
+  "voice": "first_person",
+  "concept": "Три части без хронологии: еда, один вечерний снимок и история, у которой нет фото. Ничего не выдумывается: только то, что сказано или видно.",
+  "units": [
+    {
+      "local_id": "opening",
+      "kind": "opening",
+      "scope_ref": "funnel:trip_context",
+      "source_refs": ["answer:t01"],
+      "visual_request_refs": [],
+      "protected_refs": [],
+      "representation_preference": "literary",
+      "intent": "Короткое начало без дат, только заданная поездкой рамка",
+      "texts": [
+        {
+          "local_id": "book_title",
+          "type": "T10",
+          "role": "title",
+          "subject_ref": "funnel:trip_context",
+          "scope_ref": "funnel:trip_context",
+          "source_refs": ["answer:t01"],
+          "word_band": "micro",
+          "purpose": "Название книги"
+        }
+      ]
+    },
+    {
+      "local_id": "food",
+      "kind": "topic",
+      "scope_ref": "topic:food",
+      "source_refs": ["asset:p01", "asset:p04", "answer:a01", "answer:a02"],
+      "visual_request_refs": ["request:header_food"],
+      "protected_refs": [],
+      "representation_preference": "documentary",
+      "intent": "Сопоставить разные впечатления без преувеличения",
+      "texts": [
+        {
+          "local_id": "food_title",
+          "type": "T01",
+          "role": "title",
+          "subject_ref": "topic:food",
+          "scope_ref": "topic:food",
+          "source_refs": ["asset:p01", "asset:p04"],
+          "word_band": "micro",
+          "purpose": "Название темы"
+        },
+        {
+          "local_id": "food_intro",
+          "type": "T02",
+          "role": "intro",
+          "subject_ref": "topic:food",
+          "scope_ref": "unit:food",
+          "source_refs": ["answer:a01"],
+          "word_band": "short",
+          "purpose": "Вступление к теме"
+        },
+        {
+          "local_id": "food_note",
+          "type": "T05",
+          "role": "impression",
+          "subject_ref": "topic:food",
+          "scope_ref": "topic:food",
+          "source_refs": ["answer:a02"],
+          "word_band": "short",
+          "purpose": "Личная оценка, без нового факта"
+        }
+      ]
+    },
+    {
+      "local_id": "turn",
+      "kind": "episode",
+      "scope_ref": "memory:m02",
+      "source_refs": ["answer:a06"],
+      "visual_request_refs": [],
+      "protected_refs": ["memory:m02"],
+      "representation_preference": "literary",
+      "intent": "История без фото рассказана текстом; не добавлять встречу, маршрут или погоду",
+      "texts": [
+        {
+          "local_id": "turn_story",
+          "type": "T07",
+          "role": "story",
+          "subject_ref": "memory:m02",
+          "scope_ref": "memory:m02",
+          "source_refs": ["answer:a06"],
+          "word_band": "short",
+          "purpose": "Короткий рассказ о неверном повороте"
+        }
+      ]
+    },
+    {
+      "local_id": "streets",
+      "kind": "topic",
+      "scope_ref": "topic:streets",
+      "source_refs": ["asset:p03", "answer:a03"],
+      "visual_request_refs": ["request:hero_streets", "request:header_streets"],
+      "protected_refs": ["asset:p03"],
+      "representation_preference": "documentary",
+      "intent": "Выбранное фото показано целиком; подпись не пересказывает видимое",
+      "texts": [
+        {
+          "local_id": "streets_title",
+          "type": "T01",
+          "role": "title",
+          "subject_ref": "topic:streets",
+          "scope_ref": "topic:streets",
+          "source_refs": ["asset:p03"],
+          "word_band": "micro",
+          "purpose": "Название темы"
+        },
+        {
+          "local_id": "hero_caption",
+          "type": "T04",
+          "role": "caption",
+          "subject_ref": "request:hero_streets",
+          "scope_ref": "topic:streets",
+          "source_refs": ["asset:p03", "answer:a03"],
+          "word_band": "short",
+          "purpose": "Подпись к выбранному фото"
+        }
+      ]
+    },
+    {
+      "local_id": "vendor",
+      "kind": "episode",
+      "scope_ref": "memory:m01",
+      "source_refs": ["answer:a05", "answer:a04"],
+      "visual_request_refs": ["request:scene"],
+      "protected_refs": [],
+      "representation_preference": "scene",
+      "intent": "Рассказать только подтверждённое предложение",
+      "texts": [
+        {
+          "local_id": "vendor_title",
+          "type": "T10",
+          "role": "title",
+          "subject_ref": "memory:m01",
+          "scope_ref": "memory:m01",
+          "source_refs": ["answer:a05"],
+          "word_band": "micro",
+          "purpose": "Название эпизода"
+        },
+        {
+          "local_id": "vendor_story",
+          "type": "T07",
+          "role": "story",
+          "subject_ref": "memory:m01",
+          "scope_ref": "memory:m01",
+          "source_refs": ["answer:a05"],
+          "word_band": "medium",
+          "purpose": "Эпизод у жаровни"
+        }
+      ]
+    },
+    {
+      "local_id": "closing",
+      "kind": "closing",
+      "scope_ref": "funnel:trip_context",
+      "source_refs": ["answer:a01"],
+      "visual_request_refs": [],
+      "protected_refs": [],
+      "representation_preference": "literary",
+      "intent": "Тихое завершение без итогового вывода",
+      "texts": [
+        {
+          "local_id": "closing_line",
+          "type": "T10",
+          "role": "pull",
+          "subject_ref": "funnel:trip_context",
+          "scope_ref": "funnel:trip_context",
+          "source_refs": ["answer:a01"],
+          "word_band": "micro",
+          "purpose": "Завершающая фраза"
+        }
+      ]
+    }
+  ],
+  "exclusions": [
+    {
+      "ref": "request:detail_cup",
+      "reason": "Деталь чашки не добавляет ничего к теме и дублирует фото целиком."
+    },
+    {
+      "ref": "asset:p02",
+      "reason": "Продавец показан в теме еды через историю m01, отдельного блока фото не получает."
+    }
+  ]
+}

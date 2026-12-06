@@ -1,0 +1,309 @@
+"""The L5 plan of a trip: what the book is about, in which order, and what it
+must not lose.
+
+``EditorialPlan`` is one answer of the literary plan (PR-16): a title, a
+voice, an optional motif, the concept, and the candidates the plan left out.
+``NarrativeUnit`` is one unit of the order the model fixed before the layout,
+with the visual requests it allows and the protected content it must carry.
+``NarrativeText`` is one text spec of a unit; the writing of L5 (PR-17) turns
+it into a text component.
+
+Every row names its trip through the plan and the revision the plan was made
+in. A later plan supersedes an earlier one; nothing here is changed once it
+is written. No template ID and no coordinates are stored: the layout is
+decided by the deterministic planner from the units (spec/02, spec/04).
+
+The limits of the text fields are those of the contract of L5, so that
+nothing that passes the contract is refused by a column.
+"""
+
+import uuid
+
+from django.db import models
+
+from travelbook.core import db
+from travelbook.core.refs import ID_MAX_LENGTH, REF_MAX_LENGTH
+
+TITLE_MAX_LENGTH = 200
+MOTIF_MAX_LENGTH = 500
+CONCEPT_MAX_LENGTH = 1500
+INTENT_MAX_LENGTH = 800
+PURPOSE_MAX_LENGTH = 500
+REASON_MAX_LENGTH = 500
+HASH_LENGTH = 64
+# The versions of the two prompt files of the plan, joined by a ``+``.
+PROMPT_VERSION_MAX_LENGTH = 2 * HASH_LENGTH + 1
+TYPE_MAX_LENGTH = 4
+ROLE_MAX_LENGTH = 16
+
+# The kinds a unit may be scoped to (the contract of L5): a topic, a memory,
+# a funnel, or another unit of the same plan.
+UNIT_SCOPE_KINDS = ("topic", "memory", "funnel", "unit")
+# The kinds a text spec may be scoped to: those of a request, the unit of the
+# text spec included and a photo instead of a unit.
+TEXT_SCOPE_KINDS = ("topic", "memory", "asset", "funnel", "unit")
+# The kinds a unit may mark as must-use.
+PROTECTED_KINDS = ("asset", "memory", "claim", "request", "component")
+
+
+class Voice(models.TextChoices):
+    """Who speaks in the book: chosen by the model from what the person said."""
+
+    FIRST_PERSON = "first_person", "First person"
+    FIRST_PERSON_PLURAL = "first_person_plural", "First person plural"
+    THIRD_PERSON = "third_person", "Third person"
+    NEUTRAL = "neutral", "Neutral"
+
+
+class UnitKind(models.TextChoices):
+    OPENING = "opening", "Opening"
+    TOPIC = "topic", "Topic"
+    EPISODE = "episode", "Episode"
+    EPISODE_GROUP = "episode_group", "Group of episodes"
+    CLOSING = "closing", "Closing"
+
+
+class Representation(models.TextChoices):
+    """How a unit prefers to be shown; ``auto`` leaves it to the planner."""
+
+    AUTO = "auto", "Automatic"
+    DOCUMENTARY = "documentary", "Documentary"
+    SCENE = "scene", "Scene"
+    COMIC = "comic", "Comic"
+    LITERARY = "literary", "Literary"
+    COLLECTION = "collection", "Collection"
+    MAP = "map", "Map"
+    ARTIFACT = "artifact", "Artifact"
+
+
+class WordBand(models.TextChoices):
+    """The size a text is written to: one of the bands the snapshot offers."""
+
+    MICRO = "micro", "Micro"
+    SHORT = "short", "Short"
+    MEDIUM = "medium", "Medium"
+    LONG = "long", "Long"
+
+
+class InputMode(models.TextChoices):
+    """How much of the snapshot the model was shown. ``complete``: all of it.
+    ``manifest``: every record, with long texts cut to their beginning and
+    said so; the plan keeps what was cut (spec/01, spec/03)."""
+
+    COMPLETE = "complete", "Complete"
+    MANIFEST = "manifest", "Compact manifest"
+
+
+class _WrittenOnce(models.QuerySet):
+    """The query set of a plan, a unit or a text spec: no update, no removal
+    of its own. A plan is superseded by a later one; the rows leave with the
+    trip, which Django deletes without asking the query set."""
+
+    def update(self, **kwargs):
+        raise RuntimeError("A plan is written once and is not changed.")
+
+    def bulk_update(self, *args, **kwargs):
+        raise RuntimeError("A plan is written once and is not changed.")
+
+    def delete(self):
+        raise RuntimeError("A plan is not removed on its own: it goes with a deleted trip.")
+
+
+class _PlanRecord(models.Model):
+    """What the three tables share: a server-made id, and the refusal to be
+    changed or removed on its own."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+
+    objects = _WrittenOnce.as_manager()
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A plan is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("A plan is not removed on its own: it goes with a deleted trip.")
+
+
+class EditorialPlan(_PlanRecord):
+    """One literary plan, made in one revision of a trip by one model call.
+
+    ``number`` counts the plans of that revision: a replan is the next one and
+    names the plan it replaces in ``supersedes``; the earlier plan stays as it
+    was. The plan no later plan supersedes is the current one. ``motif`` is
+    empty when the plan has none: a motif is never forced. ``exclusions`` holds
+    the candidates the plan left out, each with its reason. ``input_hash`` is
+    the SHA-256 of what was sent to the model as data, and ``prompt_version``
+    the versions of the two prompt files it was sent with.
+
+    ``model_call_id`` names the call the gateway made (PR-06); one call makes
+    at most one plan, which is what makes a repeated delivery harmless.
+    """
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="editorial_plans")
+    revision = models.ForeignKey(
+        "trips.Revision", on_delete=models.CASCADE, related_name="editorial_plans"
+    )
+    number = models.PositiveSmallIntegerField()
+    model_call_id = models.UUIDField()
+    title = models.CharField(max_length=TITLE_MAX_LENGTH)
+    motif = models.CharField(max_length=MOTIF_MAX_LENGTH, blank=True)
+    voice = models.CharField(max_length=19, choices=Voice.choices)
+    concept = models.TextField()
+    # ``[{"ref": "asset:…", "reason": "…"}]``, as the plan wrote it.
+    exclusions = models.JSONField()
+    input_mode = models.CharField(max_length=8, choices=InputMode.choices)
+    # What the compact input cut; None when the snapshot was sent complete.
+    compaction = models.JSONField(null=True)
+    input_hash = models.CharField(max_length=HASH_LENGTH)
+    prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
+    # The version of the contract the plan was validated against.
+    schema_digest = models.CharField(max_length=HASH_LENGTH)
+    # RESTRICT, not PROTECT: a replaced plan stays as long as its successor,
+    # and both still leave with a deleted trip (spec/02: DELETE /trips/{id}).
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.RESTRICT, related_name="superseded_by"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1), name="editorial_plan_number_gte_1"
+            ),
+            models.CheckConstraint(condition=~models.Q(title=""), name="editorial_plan_title"),
+            models.CheckConstraint(
+                condition=models.Q(voice__in=Voice.values), name="editorial_plan_voice"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_mode__in=InputMode.values),
+                name="editorial_plan_input_mode",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_plan_input_hash",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(prompt_version__regex=r"^[0-9a-f]{64}\+[0-9a-f]{64}$"),
+                name="editorial_plan_prompt_version",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(schema_digest__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_plan_schema_digest",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("exclusions", "array")
+                & db.json_is("compaction", "object", "null"),
+                name="editorial_plan_json",
+            ),
+            # Plans of one revision are numbered without a gap, and one call
+            # makes one plan.
+            models.UniqueConstraint(
+                fields=["trip", "revision", "number"], name="editorial_plan_number"
+            ),
+            models.UniqueConstraint(fields=["model_call_id"], name="editorial_plan_call"),
+            # One successor at most: the plans of a revision form a line.
+            models.UniqueConstraint(fields=["supersedes"], name="editorial_plan_chain"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Plan {self.number} of revision {self.revision.number}: {self.title}"
+
+
+class NarrativeUnit(_PlanRecord):
+    """One unit of the order of a plan.
+
+    ``order`` is the place the model gave it; nothing sorts the units after
+    that. ``scope_ref`` names what the unit is about. ``source_refs``,
+    ``visual_request_refs`` and ``protected_refs`` hold typed references, each
+    one the snapshot supplied or the plan itself declared.
+    """
+
+    plan = models.ForeignKey(EditorialPlan, on_delete=models.CASCADE, related_name="units")
+    order = models.PositiveSmallIntegerField()
+    kind = models.CharField(max_length=13, choices=UnitKind.choices)
+    scope_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    source_refs = models.JSONField()
+    visual_request_refs = models.JSONField()
+    protected_refs = models.JSONField()
+    representation_preference = models.CharField(max_length=12, choices=Representation.choices)
+    intent = models.TextField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=UnitKind.values), name="editorial_unit_kind"
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("scope_ref", kinds=UNIT_SCOPE_KINDS),
+                name="editorial_unit_scope",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("source_refs", "array")
+                & db.json_has_at_least("source_refs", 1)
+                & db.json_is("visual_request_refs", "array")
+                & db.json_is("protected_refs", "array"),
+                name="editorial_unit_refs",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(representation_preference__in=Representation.values),
+                name="editorial_unit_representation",
+            ),
+            models.CheckConstraint(condition=~models.Q(intent=""), name="editorial_unit_intent"),
+            models.UniqueConstraint(fields=["plan", "order"], name="editorial_unit_order"),
+        ]
+        ordering = ["order"]
+
+    def __str__(self) -> str:
+        return f"Unit {self.order} ({self.kind}) of {self.plan}"
+
+
+class NarrativeText(_PlanRecord):
+    """One text spec of a unit: the type and the semantic role of a text
+    component, what it is about, the evidence it rests on, the size it is
+    written to and what it is for. ``local_id`` is the temporary ID of the
+    plan's response, kept because the writing of L5 names the spec by it."""
+
+    unit = models.ForeignKey(NarrativeUnit, on_delete=models.CASCADE, related_name="texts")
+    order = models.PositiveSmallIntegerField()
+    local_id = models.CharField(max_length=ID_MAX_LENGTH)
+    type = models.CharField(max_length=TYPE_MAX_LENGTH)
+    role = models.CharField(max_length=ROLE_MAX_LENGTH)
+    subject_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    scope_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    source_refs = models.JSONField()
+    word_band = models.CharField(max_length=6, choices=WordBand.choices)
+    purpose = models.TextField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(type__regex=r"^T[0-9]{2}$"), name="editorial_text_type"
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("subject_ref"), name="editorial_text_subject"
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("scope_ref", kinds=TEXT_SCOPE_KINDS),
+                name="editorial_text_scope",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("source_refs", "array")
+                & db.json_has_at_least("source_refs", 1),
+                name="editorial_text_sources",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(word_band__in=WordBand.values), name="editorial_text_band"
+            ),
+            models.CheckConstraint(condition=~models.Q(purpose=""), name="editorial_text_purpose"),
+            models.UniqueConstraint(fields=["unit", "order"], name="editorial_text_order"),
+            models.UniqueConstraint(fields=["unit", "local_id"], name="editorial_text_local_id"),
+        ]
+        ordering = ["order"]
+
+    def __str__(self) -> str:
+        return f"{self.type} {self.role} ({self.word_band}) of unit {self.unit.order}"
