@@ -1,27 +1,95 @@
 {% extends "web/base.html" %}
 {% comment %}
-The manuscript of a trip: the text in force, in the order of the units of the
-plan. Plain on purpose; the look of the book is a later pull request. The
-text is the model's output: the template escapes it, and a line break in it
-becomes one on the page. No identifier and no source is shown here.
+The manuscript of a trip: where its flow stands, what the review found, the
+text in the order of the plan, and the forms by which the person decides.
+The words are those of the language of the trip (``t``), put together by the
+view (``page``): the template shows them and decides nothing. The text of the
+book is the output of a model: the template escapes it, and a line break in
+it becomes one on the page. No reference, no hash and no status of a job is
+shown here.
 {% endcomment %}
-{% block title %}Manuscript · {{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block title %}{{ manuscript.plan.title|default:t.title }} · {{ trip.name|default:t.untitled }} · TravelBook{% endblock %}
 {% block content %}
-<h1>{{ manuscript.plan.title|default:"Manuscript" }}</h1>
-<p class="meta">{{ trip.name|default:"Untitled trip" }} · revision {{ manuscript.revision }} · {% if manuscript.complete %}complete{% else %}not complete{% endif %}</p>
-{% if manuscript.plan.motif %}<p class="meta">Motif: {{ manuscript.plan.motif }}</p>{% endif %}
-{% for unit in manuscript.units %}
+<h1>{{ manuscript.plan.title|default:t.title }}</h1>
+<p class="meta">{{ trip.name|default:t.untitled }} · {{ page.revision }}{% if manuscript.plan %} · {{ page.written }}{% endif %}</p>
+{% if page.motif %}<p class="meta">{{ page.motif }}</p>{% endif %}
+
+<div class="flow" role="status" aria-live="polite">
+  <p class="flow-line">{{ page.line }}</p>
+  {% if page.failed %}<p>{{ page.failed }}</p>{% endif %}
+  {% if page.said %}<p>{{ page.said }}</p>{% endif %}
+</div>
+
+{% if form %}
+  {% if form.non_field_errors %}<ul class="errors" role="alert">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+  {% if page.retry %}
+    <form method="post" action="" class="action">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="retry">
+      <input type="hidden" name="key" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ manuscript.revision }}">
+      <button type="submit">{{ t.retry }}</button>
+    </form>
+  {% endif %}
+  {% if page.generate %}
+    <form method="post" action="" class="action">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="generate">
+      <input type="hidden" name="key" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ manuscript.revision }}">
+      <h2>{{ t.generate_title }}</h2>
+      <p>{{ t.generate_intro }}</p>
+      <div class="field">
+        <input type="checkbox" name="close_interview" id="close-interview">
+        <label for="close-interview">{{ t.close_interview }}</label>
+      </div>
+      <div class="field">
+        <input type="checkbox" name="consent" id="consent" aria-describedby="consent-help" {% if form.consent.value %}checked{% endif %}>
+        <label for="consent">{{ t.consent }}</label>
+        {% if form.consent.errors %}<ul class="errors" role="alert" id="consent-help">{% for error in form.consent.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+      </div>
+      <button type="submit">{{ t.generate_title }}</button>
+    </form>
+  {% endif %}
+  {% if page.approve %}
+    <form method="post" action="" class="action">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="approve">
+      <input type="hidden" name="key" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ manuscript.revision }}">
+      <h2>{{ t.approve_title }}</h2>
+      <p>{{ t.approve_intro }}</p>
+      <button type="submit">{{ t.approve }}</button>
+    </form>
+  {% endif %}
+{% endif %}
+
+{% if page.issues %}
+<section class="panel" aria-labelledby="issues-title">
+  <h2 id="issues-title">{{ t.issues_title }}</h2>
+  <p class="meta">{{ t.issues_intro }}</p>
+  <ul class="warnings">
+    {% for issue in page.issues %}
+    <li class="warning">
+      <p><strong>{{ issue.what }}</strong>{% if issue.explanation %}: {{ issue.explanation }}{% endif %}
+        <span class="meta">{{ issue.where }} · {{ issue.severity }}</span></p>
+      {% if issue.hint %}<p>{{ issue.hint }}</p>{% endif %}
+      {% if issue.suggestion %}<p>{{ issue.suggestion }}</p>{% endif %}
+      <p class="badge {% if issue.proven %}badge-checked{% else %}badge-remark{% endif %}">{{ issue.checked }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% elif manuscript.review %}<p class="meta">{{ t.nothing_found }}</p>{% endif %}
+
+{% for part in page.parts %}
 <section class="panel">
-  <h2>{{ unit.order|add:1 }}. {{ unit.kind }}{% if unit.number %} · text version {{ unit.number }}{% endif %}</h2>
-  {% for block in unit.blocks %}<div class="text text-{{ block.type }}">{{ block.text|linebreaks }}</div>
-  {% empty %}{% if unit.text_specs %}<p class="meta">Not written yet.</p>{% endif %}{% endfor %}
+  <h2>{{ part.number }}. {{ part.label }}</h2>
+  {% for block in part.blocks %}<div class="text text-{{ block.type }}">{{ block.text|linebreaks }}</div>
+  {% empty %}{% if part.written or manuscript.plan %}<p class="meta">Not written yet.</p>{% endif %}{% endfor %}
 </section>
 {% empty %}
-  {% if manuscript.plan %}
-    <p>The plan of this trip has no unit.</p>
-  {% else %}
-    <p>This trip has no literary plan yet, so there is no text to show.</p>
-  {% endif %}
+{% if not manuscript.plan %}<p>{{ t.no_plan }}</p>{% endif %}
 {% endfor %}
-<p><a href="{% url 'trip' trip.id %}">Back to the trip</a></p>
+<p><a href="{% url 'trip' trip.id %}">{{ t.back }}</a></p>
 {% endblock %}

@@ -294,3 +294,8 @@ MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
 WRITE_UNITS_PER_JOB = env.int("WRITE_UNITS_PER_JOB", default=40)
 MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
 MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)
+# The bounds of the literary flow (spec/01): how often a unit may be written
+# again after a review, and how often a revision may get a new plan. These
+# are the values of the specification.
+L5_MAX_REPAIRS_PER_UNIT = env.int("L5_MAX_REPAIRS_PER_UNIT", default=1)
+L5_MAX_REPLANS = env.int("L5_MAX_REPLANS", default=1)

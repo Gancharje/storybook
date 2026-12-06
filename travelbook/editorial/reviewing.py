@@ -55,8 +55,8 @@ from travelbook.editorial.manuscript import (
 )
 from travelbook.editorial.models import EditorialPlan, Review
 from travelbook.editorial.refs import unit_ref
-from travelbook.editorial.snapshot import Snapshot, thaw
 from travelbook.editorial.services import current_plan, ordered_units
+from travelbook.editorial.snapshot import Snapshot, thaw
 from travelbook.editorial.write_validation import count_words
 from travelbook.editorial.writing import CITED_KINDS, EVIDENCE_NAMES, observation_record
 from travelbook.gateway.interface import Completer, Prompt
@@ -109,8 +109,7 @@ CODE = "code"
 
 # What a text sets as a quotation: guillemets, German and English curly
 # quotes, straight double quotes. A straight apostrophe quotes nothing here.
-_QUOTED = re.compile(r'«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|‘([^’]+)’|"([^"
-]+)"', re.DOTALL)
+_QUOTED = re.compile(r'«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|‘([^’]+)’|"([^"\n]+)"', re.DOTALL)
 # What a visual link of a block may name, as in the writing.
 _LINK_KINDS = ("request", "component", "asset")
 
@@ -321,7 +320,9 @@ def build_review_input(
                     "visual_links": list(block.visual_links),
                 }
             )
-        manuscript.append({"unit_ref": ref, "order": unit.order, "kind": unit.kind, "texts": blocks})
+        manuscript.append(
+            {"unit_ref": ref, "order": unit.order, "kind": unit.kind, "texts": blocks}
+        )
         # What the plan says the unit is about, may cite and may show.
         wanted |= {Ref.parse(value) for value in unit.source_refs}
         wanted |= {Ref.parse(value) for value in unit.visual_request_refs}
@@ -331,12 +332,16 @@ def build_review_input(
     wanted |= set(view.protected)
     gone = sorted(str(ref) for ref in wanted if ref not in view.usable)
     if gone:
-        raise unprocessable("invalid_input", MESSAGE, {"plan_id": str(plan.id), "not_supplied": gone})
+        raise unprocessable(
+            "invalid_input", MESSAGE, {"plan_id": str(plan.id), "not_supplied": gone}
+        )
 
     evidence: dict[str, list] = {name: [] for name in (*EVIDENCE_NAMES.values(), "visual_requests")}
     originals: dict[Ref, str] = {}
     for ref in sorted(wanted, key=str):
-        record = observation_record(view, ref) if ref.kind == "observation" else view.records.get(ref)
+        record = (
+            observation_record(view, ref) if ref.kind == "observation" else view.records.get(ref)
+        )
         if not isinstance(record, dict):
             continue
         if ref.kind in EVIDENCE_NAMES:
@@ -587,7 +592,9 @@ def apply_review(
     """
     try:
         with transaction.atomic():
-            earlier = Review.objects.select_related("plan").filter(model_call_id=model_call_id).first()
+            earlier = (
+                Review.objects.select_related("plan").filter(model_call_id=model_call_id).first()
+            )
             if earlier is not None:
                 return _again(earlier, trip, source)
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -602,7 +609,9 @@ def apply_review(
             problems, read = read_review(response, source)
             if problems:
                 raise refusal(problems, message=MESSAGE)
-            reviewed = Review.objects.filter(plan=plan, manuscript_hash=source.manuscript_hash).first()
+            reviewed = Review.objects.filter(
+                plan=plan, manuscript_hash=source.manuscript_hash
+            ).first()
             if reviewed is not None:
                 return reviewed
             issues = [prove(issue, source).as_json() for issue in read.issues]
@@ -697,8 +706,8 @@ __all__ = [
     "SEVERITIES",
     "Issue",
     "ReadReview",
-    "ReviewedText",
     "ReviewInput",
+    "ReviewedText",
     "apply_review",
     "build_review_input",
     "code_issues",
