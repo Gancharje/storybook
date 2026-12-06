@@ -20,7 +20,8 @@ file and the JSON path. The codes, each with its own test:
 ``unknown_type``, ``role_not_allowed``, ``decoration_pair_refused``,
 ``mixed_slot_kinds``, ``optional_content_refused``, ``bad_rect``,
 ``slot_outside_page``, ``slot_outside_content_box``, ``decor_outside_page``,
-``bad_decor_rect``, ``unpermitted_overlap``, ``z_conflict``,
+``bad_decor_rect``, ``unpermitted_overlap``, ``z_conflict``, ``text_overlap_refused``,
+``text_obscured``, ``decor_over_text``, ``decor_over_subject``,
 ``permit_target_missing``, ``style_missing``, ``unknown_style_token``,
 ``fit_missing``, ``dpi_missing``, ``caption_without_subject``,
 ``caption_target_missing``, ``caption_target_not_image``,
@@ -384,6 +385,91 @@ def _document(document: dict, path: Path) -> Template:
     )
 
 
+def _crosses(decor: Rect, slot: Rect) -> bool:
+    """Whether a decoration reaches into a slot: a box overlaps its area, a
+    rule runs strictly inside it (a rule on a border covers nothing)."""
+    x = min(decor.right, slot.right) - max(decor.x, slot.x)
+    y = min(decor.bottom, slot.bottom) - max(decor.y, slot.y)
+    if decor.h <= EPS and decor.w <= EPS:
+        return False
+    if decor.h <= EPS:  # a horizontal rule crosses when it runs through the box
+        return x > EPS and slot.y < decor.y < slot.bottom
+    if decor.w <= EPS:  # a vertical rule
+        return y > EPS and slot.x < decor.x < slot.right
+    return x > EPS and y > EPS
+
+
+def _layout_problems(slots, decorations, where: str, refuse) -> None:
+    """The layout of one choice of slots on one page: what may overlap what,
+    and what may be drawn over what. Text is never hidden and never covered
+    (spec/04 line 42), a decoration never sits on a slot it intersects, and
+    two boxes that share area need a permit and distinct z-orders."""
+    for position, first in enumerate(slots):
+        for second in slots[position + 1 :]:
+            if not first.rect.overlaps(second.rect):
+                continue
+            if first.is_text and second.is_text:
+                refuse(
+                    "text_overlap_refused",
+                    where,
+                    f"the text slots {first.id}/{second.id} overlap; text is never covered by text",
+                )
+                continue
+            text = first if first.is_text else (second if second.is_text else None)
+            if text is None:
+                if first.id not in second.permits and second.id not in first.permits:
+                    refuse(
+                        "unpermitted_overlap",
+                        where,
+                        f"the slots {first.id}/{second.id} overlap and no slot permits it",
+                    )
+                elif first.z_index == second.z_index:
+                    refuse(
+                        "z_conflict",
+                        where,
+                        f"the overlapping slots {first.id}/{second.id} "
+                        f"share the z-index {first.z_index}",
+                    )
+                continue
+            image = second if text is first else first
+            if text.id not in image.permits and image.id not in text.permits:
+                refuse(
+                    "unpermitted_overlap",
+                    where,
+                    f"the slots {first.id}/{second.id} overlap and no slot permits it",
+                )
+            elif text.z_index < image.z_index:
+                refuse(
+                    "text_obscured",
+                    where,
+                    f"{image.id} is set over the text slot {text.id}; the text would be hidden",
+                )
+            elif text.z_index == image.z_index:
+                refuse(
+                    "z_conflict",
+                    where,
+                    f"the overlapping slots {first.id}/{second.id} "
+                    f"share the z-index {text.z_index}",
+                )
+    for decoration in decorations:
+        for slot in slots:
+            if not _crosses(decoration.rect, slot.rect):
+                continue
+            if slot.is_text:
+                if decoration.z_index >= slot.z_index:
+                    refuse(
+                        "decor_over_text",
+                        where,
+                        f"the decoration {decoration.id!r} is not below the text slot {slot.id!r}",
+                    )
+            elif decoration.z_index >= slot.z_index:
+                refuse(
+                    "decor_over_subject",
+                    where,
+                    f"the decoration {decoration.id!r} covers the subject in {slot.id!r}",
+                )
+
+
 def _template_problems(
     found: Template, path: Path, style_tokens: set[str]
 ) -> list[TemplateProblem]:
@@ -531,24 +617,7 @@ def _template_problems(
             if not rect.inside((0.0, 0.0, PAGE_MM[0], PAGE_MM[1])):
                 refuse("decor_outside_page", at, "the decoration lies outside the page")
 
-        for low, high in (
-            (first, second)
-            for position, first in enumerate(page.slots)
-            for second in page.slots[position + 1 :]
-            if first.rect.overlaps(second.rect)
-        ):
-            if low.id not in high.permits and high.id not in low.permits:
-                refuse(
-                    "unpermitted_overlap",
-                    where,
-                    f"the slots {low.id}/{high.id} overlap and no slot permits it",
-                )
-            if low.z_index == high.z_index:
-                refuse(
-                    "z_conflict",
-                    where,
-                    f"the overlapping slots {low.id}/{high.id} share the z-index {low.z_index}",
-                )
+        _layout_problems(page.slots, page.decorations, where, refuse)
 
         # A memory scope is one story: slots bound together by ``same_memory_as``
         # may not carry two stories, or two memories would print as one.

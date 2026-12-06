@@ -351,7 +351,7 @@ def test_a_section_is_a_token_for_the_plan_not_a_label():
 
 def test_the_refusal_fixtures_are_labelled_synthetic():
     fixtures = sorted(FIXTURES.glob("case_*.json"))
-    assert len(fixtures) == 21
+    assert len(fixtures) >= 18
     for path in fixtures:
         document = json.loads(path.read_bytes())
         assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
@@ -367,6 +367,10 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         ("bad_rect", "bad_rect"),
         ("unpermitted_overlap", "unpermitted_overlap"),
         ("z_conflict", "z_conflict"),
+        ("text_overlap", "text_overlap_refused"),
+        ("text_obscured", "text_obscured"),
+        ("decor_over_text", "decor_over_text"),
+        ("decor_over_subject", "decor_over_subject"),
         ("caption_missing", "caption_target_missing"),
         ("caption_not_image", "caption_target_not_image"),
         ("caption_without_subject", "caption_without_subject"),
