@@ -334,3 +334,25 @@ __all__ = [
     "request_problems",
     "text_problems",
 ]
+
+
+@transaction.atomic
+def exclude_claim_requests(trip, *, revision, claim_ref):
+    """Do not render an old value after explicit correction; preserve audit rows."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    excluded = []
+    for row in ComponentRequest.objects.filter(trip=trip, revision=stamp).exclude(
+        status=RequestStatus.EXCLUDED
+    ):
+        if (
+            claim_ref in [row.subject_ref, row.scope_ref, *row.source_refs, *row.dependencies]
+            or any(
+                key in PAYLOAD_REFS and claim_ref in (
+                    value if isinstance(value, list) else [value]
+                )
+                for key, value, _, _, _ in members(row.payload)
+            )
+        ):
+            excluded.append(row.pk)
+    ComponentRequest.objects.filter(pk__in=excluded).update(status=RequestStatus.EXCLUDED)
+    Component.objects.filter(request_id__in=excluded).update(active=False)

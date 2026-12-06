@@ -94,6 +94,13 @@
 
       <label for="story-text">{{ labels.story_label }}</label>
       <textarea id="story-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required>{{ story_text }}</textarea>
+      {% if state.correction_targets %}
+      <label for="correction-target">{{ labels.correction }}</label>
+      <select id="correction-target" name="corrects_claim_ref">
+        <option value="">{{ labels.no_correction }}</option>
+        {% for claim in state.correction_targets %}<option value="{{ claim.claim_ref }}">{{ claim.predicate }} — {{ claim.value }}</option>{% endfor %}
+      </select>
+      {% endif %}
       {% if story_scope %}<label class="story-link"><input type="checkbox" name="scope_ref" value="{{ story_scope }}" {% if story_link_checked %}checked{% endif %}> {{ labels.story_link }}</label>{% endif %}
       <div class="interview-actions">
         <button type="submit" class="quiet-button">{{ labels.story_save }}</button>

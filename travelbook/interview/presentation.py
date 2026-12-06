@@ -34,4 +34,5 @@ def current(user, trip_id, *, revision=None):
         **result,
         "stories": session.story_status(user, trip_id, revision=revision),
         "memory_review": knowledge.extraction_memories(trip, revision=revision),
+        "correction_targets": knowledge.correction_targets(trip, revision=revision),
     }

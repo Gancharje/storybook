@@ -380,7 +380,7 @@ jobs:
           models = importlib.import_module("travelbook.jobs.models")
           rows = models.Job.objects.filter(trip__name="queue-restart-smoke", trip__owner__username="invited")
           deadline = time.monotonic() + 150
-          expected = {"a": ("failed", "missing_handler", 1, False), "b": ("failed", "missing_handler", 1, False), "c": ("failed", "lease_expired", 1, False)}
+          expected = {"a": ("failed", "invalid_contract", 1, False), "b": ("failed", "invalid_contract", 1, False), "c": ("failed", "lease_expired", 1, False)}
           while time.monotonic() < deadline:
               actual = {j.input_hash[0]: (j.status, j.error_code, j.attempts, j.retryable) for j in rows.all()}
               if actual == expected:

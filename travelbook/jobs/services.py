@@ -12,7 +12,7 @@ from datetime import timedelta
 from threading import Event, Thread
 
 from django.db import connections, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from travelbook.core.clock import iso
@@ -206,6 +206,22 @@ def claim(job_id):
             return None
         if job.retry_after and job.retry_after > now:
             return None
+        if job.operation == "l4":
+            peers = Job.objects.filter(
+                trip_id=job.trip_id, revision=job.revision, operation="l4"
+            ).exclude(pk=job.pk)
+            earlier = Q(created_at__lt=job.created_at) | Q(
+                created_at=job.created_at, pk__lt=job.pk
+            )
+            # Under the trip lock, no two L4 jobs may enter inference together.
+            # Deferred queued notifications are recovered by reconcile; no attempt spent.
+            if peers.filter(status=State.RUNNING).exists() or peers.filter(
+                earlier,
+                Q(retry_after__isnull=True) | Q(retry_after__lte=now),
+                status=State.QUEUED,
+                cancel_requested=False,
+            ).exists():
+                return None
         if job.attempts >= job.max_attempts:
             _end(job, State.FAILED, code="internal_error")
             return None

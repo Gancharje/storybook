@@ -913,3 +913,61 @@ def extraction_memories(trip, *, revision):
         .prefetch_related("claims")
         .order_by("pk")
     ]
+
+
+def correction_targets(trip, *, revision):
+    """Only current, user-confirmed facts may be explicitly corrected."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    return [
+        {
+            "claim_ref": str(refs.claim_ref(row)),
+            "subject_ref": row.subject_ref,
+            "scope_ref": row.scope_ref,
+            "predicate": row.predicate,
+            "value": row.value,
+            "excerpt": row.excerpt,
+            "memory_refs": sorted(
+                str(refs.memory_ref(memory))
+                for memory in Memory.objects.filter(
+                    trip=trip, revision=stamp, active=True, claims=row
+                )
+            ),
+        }
+        for row in Claim.objects.filter(
+            trip=trip, revision=stamp, status=Claim.Status.USER_CONFIRMED
+        ).order_by("pk")
+    ]
+
+
+@transaction.atomic
+def correct_claim(trip, *, target_ref, expected_revision, **new):
+    """A user explicitly selected the target. No semantic matching heuristic."""
+    stamp = trips.revision_in_force(trip, expected_revision=expected_revision)
+    target = resolve(trip.pk, Ref.parse(target_ref), revision=expected_revision)
+    prior = target.record
+    problems = Problems()
+    if (
+        not target.ok
+        or not isinstance(prior, Claim)
+        or prior.revision_id != stamp.pk
+        or prior.status != Claim.Status.USER_CONFIRMED
+    ):
+        problems.add("$.corrects_claim_ref", "ref", "correction target is no longer active")
+    elif (
+        new["subject_ref"] != prior.subject_ref
+        or new["scope_ref"] != prior.scope_ref
+        or new["predicate"] != prior.predicate
+        or _same_value(new["value"], prior.value)
+        or new["certainty"] != "stated"
+        or not new["excerpt"]
+    ):
+        problems.add("$.claims", "correction", "replacement does not match the selected fact")
+    if problems:
+        raise refusal(problems)
+    claim = record_claim(
+        trip, expected_revision=expected_revision, supersedes=prior, **new
+    )
+    prior.status = Claim.Status.RETRACTED
+    prior.save(update_fields=["status", "updated_at"])
+    catalog.exclude_claim_requests(trip, revision=expected_revision, claim_ref=target_ref)
+    return claim

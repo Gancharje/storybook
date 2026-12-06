@@ -20,6 +20,7 @@ from travelbook.interview.models import (
     InterviewReceipt,
     InterviewSession,
 )
+from travelbook.knowledge import services as knowledge
 from travelbook.trips import limits
 from travelbook.trips import services as trips
 
@@ -375,12 +376,13 @@ def resume(user, trip_id, *, revision, key):
 
 
 @transaction.atomic
-def story(user, trip_id, *, revision, key, text, scope_ref=""):
+def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_ref=""):
     """Persist the original and durable interpretation trigger in one transaction."""
     if (
         not isinstance(text, str)
         or not text.strip()
         or not isinstance(scope_ref, str)
+        or not isinstance(corrects_claim_ref, str)
         or any(unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t" for char in text)
     ):
         raise invalid("Provide a non-empty story as text.")
@@ -388,7 +390,10 @@ def story(user, trip_id, *, revision, key, text, scope_ref=""):
     budget = limits.load(session.plan.revision.limits)
     if len(text) > budget.max_story_chars:
         raise invalid("The story exceeds the configured character limit.")
-    digest, prior = _replay(session, key, ["story", text, scope_ref])
+    body = ["story", text, scope_ref]
+    if corrects_claim_ref:
+        body.append(corrects_claim_ref)
+    digest, prior = _replay(session, key, body)
     if prior:
         return prior.response
     if scope_ref:
@@ -402,10 +407,18 @@ def story(user, trip_id, *, revision, key, text, scope_ref=""):
             or not resolve(trip.pk, ref, revision=revision).ok
         ):
             raise invalid("Choose a valid story scope.")
+    if corrects_claim_ref:
+        targets = knowledge.correction_targets(trip, revision=revision)
+        if corrects_claim_ref not in {item["claim_ref"] for item in targets}:
+            raise invalid("Choose an active fact to correct.")
     if session.stories.count() >= budget.max_story_submissions:
         raise conflict("The story submission limit is reached.")
     record = Answer.objects.create(
-        story_session=session, story_scope_ref=scope_ref, status="answered", text=text
+        story_session=session,
+        story_scope_ref=scope_ref,
+        corrects_claim_ref=corrects_claim_ref,
+        status="answered",
+        text=text
     )
     interpretation.schedule_story(trip, session, record)
     return _receipt(

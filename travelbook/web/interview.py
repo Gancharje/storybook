@@ -34,6 +34,8 @@ LABELS = {
         "story_help": "Optional. Tell it in your own words, even without a photograph.",
         "story_label": "Your story",
         "story_link": "Link this story to the current theme",
+        "correction": "Correct an earlier fact (optional)",
+        "no_correction": "New story, not a correction",
         "story_copy": "Your unsaved text (copy it before leaving)",
         "story_save": "Save story",
         "story_pending": "Stories saved, awaiting interpretation",
@@ -72,6 +74,8 @@ LABELS = {
         "story_help": "Необязательно. Расскажи своими словами, даже если нет фотографии.",
         "story_label": "Твой рассказ",
         "story_link": "Связать рассказ с текущей темой",
+        "correction": "Исправить ранее сообщённый факт (необязательно)",
+        "no_correction": "Новый рассказ, не исправление",
         "story_copy": "Несохранённый текст (скопируй перед уходом)",
         "story_save": "Сохранить рассказ",
         "story_pending": "Рассказов сохранено, ожидают обработки",
@@ -120,6 +124,7 @@ def _submit(request, trip_id):
             **common,
             text=form.get("text"),
             scope_ref=form.get("scope_ref", ""),
+            corrects_claim_ref=form.get("corrects_claim_ref", ""),
         )
     elif action == "stop":
         session.stop(request.user, trip_id, **common)

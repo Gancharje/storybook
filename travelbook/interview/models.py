@@ -181,6 +181,7 @@ class Answer(models.Model):
         InterviewSession, on_delete=models.CASCADE, related_name="stories", null=True, blank=True
     )
     story_scope_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    corrects_claim_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
     status = models.CharField(max_length=14)
     option_ids = models.JSONField(default=list)
     asset_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)

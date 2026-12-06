@@ -23,6 +23,8 @@ class ExtractionContext:
     event_eligible: frozenset[str] = field(default_factory=frozenset)
     existing_event_assets: dict[str, frozenset[str]] = field(default_factory=dict)
     trigger_originals: frozenset[str] | None = None
+    correction: dict | None = None
+    correction_answer_ref: str = ""
 
 
 def problems(context, response):
@@ -74,7 +76,40 @@ def problems(context, response):
             if existing not in context.allowed_refs or existing in declared or existing in updates:
                 found.add("$.memories", "ref", "invalid or repeated existing memory")
             updates.add(existing)
+    if context.correction is not None:
+        candidates = _correction_candidates(context, response)
+        if len(candidates) != 1:
+            found.add("$.claims", "correction", "exactly one grounded replacement is required")
+        else:
+            local_ref = "claim:" + candidates[0]["local_id"]
+            for memory_ref in context.correction["memory_refs"]:
+                if not any(
+                    row["existing_ref"] == memory_ref and local_ref in row["claim_refs"]
+                    for row in response["memories"]
+                ):
+                    found.add("$.memories", "correction", "update the affected memory")
     return found.items
+
+
+def _correction_candidates(context, response):
+    target = context.correction
+    if target is None:
+        return []
+    aliases = {
+        "memory:" + row["local_id"]: row["existing_ref"]
+        for row in response["memories"]
+        if row["existing_ref"] is not None
+    }
+    return [
+        item for item in response["claims"]
+        if aliases.get(item["subject_ref"], item["subject_ref"]) == target["subject_ref"]
+        and aliases.get(item["scope_ref"], item["scope_ref"]) == target["scope_ref"]
+        and item["predicate"] == target["predicate"]
+        and item["certainty"] == "stated"
+        and context.correction_answer_ref in item["source_refs"]
+        and item["exact_excerpt"]
+        and item["exact_excerpt"] in context.originals[context.correction_answer_ref]
+    ]
 
 
 def _canonical(local, text):
@@ -141,12 +176,13 @@ def accept(job, context, answer):
         )
         local.declare("memory", item["local_id"], refs.memory_ref(memory))
         memories.append((memory, item["claim_refs"]))
+    candidates = _correction_candidates(context, answer.data)
+    corrected = candidates[0]["local_id"] if candidates else None
     for item in answer.data["claims"]:
         subject = _canonical(local, item["subject_ref"])
         scope = _canonical(local, item["scope_ref"])
         sources = [_canonical(local, ref) for ref in item["source_refs"]]
-        claim = knowledge.record_claim(
-            trip,
+        fields = dict(
             subject_ref=subject,
             scope_ref=scope,
             predicate=item["predicate"],
@@ -156,11 +192,20 @@ def accept(job, context, answer):
             excerpt=item["exact_excerpt"],
             provenance_value=provenance,
             expected_revision=revision,
-            deduplicate=True,
         )
+        if item["local_id"] == corrected:
+            claim = knowledge.correct_claim(
+                trip, target_ref=context.correction["claim_ref"], **fields
+            )
+        else:
+            claim = knowledge.record_claim(trip, deduplicate=True, **fields)
         local.declare("claim", item["local_id"], refs.claim_ref(claim))
     for memory, claim_refs in memories:
-        linked = [_resolve(trip, revision, _canonical(local, ref), "claim") for ref in claim_refs]
+        linked = [
+            _resolve(trip, revision, _canonical(local, ref), "claim")
+            for ref in claim_refs
+            if context.correction is None or ref != context.correction["claim_ref"]
+        ]
         knowledge.add_claims(trip, memory, *linked, expected_revision=revision)
     for item in answer.data["requests"]:
         made = knowledge.create_request(

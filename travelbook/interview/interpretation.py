@@ -28,7 +28,7 @@ def _digest(value):
 
 def _answer_row(row):
     question = row.interaction
-    return {
+    result = {
         "answer_ref": f"answer:{row.pk}",
         "kind": "story" if question is None else question.draft["kind"],
         "scope_ref": row.story_scope_ref if question is None else question.funnel.scope_ref,
@@ -39,6 +39,9 @@ def _answer_row(row):
         "asset_ref": row.asset_ref or None,
         "photo_context_only": row.photo_context_only,
     }
+    if row.corrects_claim_ref:
+        result["corrects_claim_ref"] = row.corrects_claim_ref
+    return result
 
 
 def _event(session, payload):
@@ -148,6 +151,17 @@ def _load(job):
         allowed.add(photo["asset_id"])
         allowed.update(item["observation_ref"] for item in photo["observations"])
         allowed.update(item["object_ref"] for item in photo["objects"])
+    correction = None
+    correction_answer_ref = ""
+    if event[0].get("corrects_claim_ref"):
+        selected = event[0]["corrects_claim_ref"]
+        correction = next(
+            (row for row in knowledge.correction_targets(trip, revision=job.revision)
+             if row["claim_ref"] == selected), None
+        )
+        if correction is None:
+            raise JobFailure("invalid_contract")
+        correction_answer_ref = event[0]["answer_ref"]
     context = extraction.ExtractionContext(
         originals,
         frozenset(allowed),
@@ -155,6 +169,8 @@ def _load(job):
             row["memory_ref"]: frozenset(row["event_asset_ids"]) for row in memories
         },
         trigger_originals=trigger_originals,
+        correction=correction,
+        correction_answer_ref=correction_answer_ref,
     )
     ledger = session.ledger
     request = build_prompt(
@@ -163,6 +179,7 @@ def _load(job):
             "language": source["language"],
             "trigger": job.payload["trigger"],
             "original_answers": event,
+            "explicit_correction_target": correction,
             "previous_original_texts": originals,
             "topics": source["topics"],
             "photos": source["photos"],
@@ -193,6 +210,9 @@ def _load(job):
                 "Do not repeat structured claims already present in known_claims.",
                 "If no new original text exists, return no new memories.",
                 "Action proposals are inert until a separate host decision.",
+                "For explicit correction extract exactly one stated replacement with same "
+                "subject, scope and predicate, cite the new answer and exact excerpt, update "
+                "affected memories, and do not cite the superseded claim as active evidence.",
             ],
         },
         selector=job.payload["ref"],
