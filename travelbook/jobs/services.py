@@ -133,7 +133,10 @@ def enqueue(
         raise invalid("Invalid logical job key.")
     payload = _json(payload)
     with transaction.atomic():
-        trip.refresh_from_db(fields=["current_revision", "active"])
+        trip.refresh_from_db(
+            fields=["current_revision", "active"],
+            from_queryset=type(trip).objects.select_for_update(),
+        )
         if not _eligible(trip, revision, operation):
             raise conflict("The trip changed.")
         job, created = Job.objects.get_or_create(
@@ -386,8 +389,30 @@ def public_job(job):
 
 def progress(trip):
     rows = Job.objects.filter(trip=trip, revision=trip.current_revision)
-    counts = dict(rows.values("status").annotate(n=Count("pk")).values_list("status", "n"))
+    counts = dict.fromkeys(State.values, 0)
+    stages = {}
+    errors = []
+    groups = (
+        rows.values("operation", "status", "error_code")
+        .annotate(n=Count("pk"))
+        .order_by("operation", "status", "error_code")
+    )
+    for row in groups:
+        operation, state, number = row["operation"], row["status"], row["n"]
+        counts[state] += number
+        stage = stages.setdefault(operation, dict.fromkeys(State.values, 0))
+        stage[state] += number
+        if row["error_code"]:
+            errors.append(
+                {
+                    "operation": operation,
+                    "code": row["error_code"],
+                    "count": number,
+                }
+            )
     return {
         "revision": trip.current_revision,
-        "counts": {state: counts.get(state, 0) for state in State.values},
+        "counts": counts,
+        "stages": stages,
+        "errors": errors,
     }

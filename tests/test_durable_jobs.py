@@ -1,10 +1,12 @@
 """Durability and CAS on PostgreSQL, without paid or external calls."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from travelbook.core.errors import ApiError
@@ -177,3 +179,63 @@ def test_foreign_retry_and_cancel_refused(trip, django_user_model):
     with pytest.raises(ApiError) as error:
         services.retry(another, job.pk, revision=1)
     assert error.value.status == 404
+
+
+def test_progress_api_is_current_revision_and_owner_scoped(trip, client, django_user_model):
+    first = enqueue(trip)
+    claimed = services.claim(first.pk)
+    services.fail(first.pk, claimed.lease_token, JobFailure("not_dispatched", safe_to_retry=True))
+    enqueue(trip, input_hash="b" * 64, operation="l2", payload={"private": "never sent"})
+    url = f"/api/v1/trips/{trip.pk}"
+    client.force_login(trip.owner)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response["Cache-Control"] == "private, no-store"
+    progress = response.json()["progress"]
+    assert progress["counts"]["failed"] == 1
+    assert progress["counts"]["queued"] == 1
+    assert progress["stages"]["l1"]["failed"] == 1
+    assert progress["stages"]["l2"]["queued"] == 1
+    assert progress["errors"] == [{"operation": "l1", "code": "not_dispatched", "count": 1}]
+    assert b"never sent" not in response.content
+    trip.current_revision = 2
+    trip.save(update_fields=["current_revision"])
+    assert not any(client.get(url).json()["progress"]["counts"].values())
+    stranger = django_user_model.objects.create_user("stranger")
+    client.force_login(stranger)
+    assert client.get(url).status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_enqueue_and_claim_have_one_winner(trip, monkeypatch):
+    monkeypatch.setattr(services, "_dispatch", lambda _job_id: None)
+    barrier = Barrier(2)
+    trip_id = trip.pk
+    trip_model = type(trip)
+
+    def submit():
+        try:
+            local_trip = trip_model.objects.get(pk=trip_id)
+            barrier.wait(timeout=10)
+            return enqueue(local_trip).pk
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [pool.submit(submit) for _ in range(2)]
+        job_id = first.result(timeout=15)
+        assert second.result(timeout=15) == job_id
+    assert Job.objects.filter(trip_id=trip_id).count() == 1
+
+    def claim():
+        try:
+            barrier.wait(timeout=10)
+            job = services.claim(job_id)
+            return job is not None
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [pool.submit(claim) for _ in range(2)]
+        assert sorted([first.result(timeout=15), second.result(timeout=15)]) == [False, True]
+    assert Job.objects.get(pk=job_id).attempts == 1
