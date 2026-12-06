@@ -1,0 +1,192 @@
+{
+  "funnels": [
+    {
+      "local_id": "f01",
+      "scope_kind": "topic",
+      "scope_ref": "topic:food",
+      "title": "Воспоминание на улице",
+      "information_goal": "Что человек делал и что запомнилось",
+      "steps": [
+        {
+          "stage": 1,
+          "variants": [
+            {
+              "id": "s1",
+              "guard_option_ids": [],
+              "kind": "single",
+              "question": "Что ты делал в этом месте?",
+              "options": [
+                {
+                  "id": "s1_ate",
+                  "label": "Ел",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "activity",
+                      "value": "eating"
+                    }
+                  ],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_walked",
+                  "label": "Гулял",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "activity",
+                      "value": "walking"
+                    }
+                  ],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_not_tried",
+                  "label": "Не был",
+                  "status": "not_tried",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_declined",
+                  "label": "Не хочу отвечать",
+                  "status": "declined",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 2
+            }
+          ]
+        },
+        {
+          "stage": 2,
+          "variants": [
+            {
+              "id": "s2",
+              "guard_option_ids": [],
+              "kind": "single",
+              "question": "Что именно запомнилось?",
+              "options": [
+                {
+                  "id": "s2_details",
+                  "label": "Подробности",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "detail",
+                      "value": "general"
+                    }
+                  ],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 3
+            },
+            {
+              "id": "s2_ate",
+              "guard_option_ids": [
+                "s1_ate"
+              ],
+              "kind": "single",
+              "question": "Какое блюдо было самым запоминающимся?",
+              "options": [
+                {
+                  "id": "s2_dish",
+                  "label": "Блюдо",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "favorite_dish",
+                      "value": "yes"
+                    }
+                  ],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 3
+            },
+            {
+              "id": "s2_walked",
+              "guard_option_ids": [
+                "s1_walked"
+              ],
+              "kind": "single",
+              "question": "Что ты видел по дороге?",
+              "options": [
+                {
+                  "id": "s2_seen",
+                  "label": "По дороге",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:street",
+                      "scope_ref": "topic:food",
+                      "predicate": "sight",
+                      "value": "street"
+                    }
+                  ],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 3
+            }
+          ]
+        },
+        {
+          "stage": 3,
+          "variants": [
+            {
+              "id": "s3",
+              "guard_option_ids": [],
+              "kind": "photo",
+              "question": "Какое фото представляет это воспоминание?",
+              "options": [],
+              "photo_ids": [
+                "asset:p01",
+                "asset:p02"
+              ],
+              "photo_context_only": false,
+              "next_stage": 4
+            }
+          ]
+        },
+        {
+          "stage": 4,
+          "variants": [
+            {
+              "id": "s4",
+              "guard_option_ids": [],
+              "kind": "cue",
+              "question": "Что еще вспоминается?",
+              "options": [],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "active_order": [
+    "funnel:f01"
+  ],
+  "backlog_order": []
+}

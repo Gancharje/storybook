@@ -774,14 +774,10 @@ def _variant(
                 f"{at}.photo_ids", "photo", "stage 3 of kind photo names at least one real photo"
             )
     elif kind == "not_applicable":
+        # A context-only flag was reported above already: a stage that does
+        # not apply is no context frame.
         if photos:
             problems.add(f"{at}.photo_ids", "photo", "a stage that does not apply shows no photo")
-        if flagged:
-            problems.add(
-                f"{at}.photo_context_only",
-                "photo",
-                "a stage that does not apply is no context frame",
-            )
     elif visual:
         problems.add(
             f"{at}.kind", "kind", "stage 3 of a visual funnel is of kind photo or not_applicable"
