@@ -1,0 +1,523 @@
+"""Jobs: what the other modules ask of the job runner, and nothing else.
+
+A layer never writes the row of a job. It enqueues work by its logical key,
+keeps what a paid call gave it before it commits (``checkpoint``), asks how
+a trip is doing (``progress``), and stops or resumes one job. The runner owns
+the lease, the attempts, the pause and the compare-and-set of the commit
+(``travelbook.jobs.runner``).
+
+The logical key is ``(trip, revision, operation, input_hash, prompt_version,
+config_version)``: two requests for the same work on one revision are one
+row (spec/01). ``enqueue`` answers the row and whether it made it: a job
+that exists is answered as it is, whatever its state — ended or not — and
+only ``retry`` or ``resume`` makes a job run again. A message to a worker is
+sent at the commit of the transaction that queued the job, by the one caller
+that made the row, and never before.
+
+Locks are taken in one order, everywhere here: the row of the trip, then the
+row of the job (``travelbook.jobs.locks``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import Mapping
+from datetime import datetime
+from functools import partial
+from typing import Any
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Count
+
+from travelbook.core.clock import iso
+from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
+from travelbook.jobs import clock, locks, registry, tasks
+from travelbook.jobs.models import Job, Status, VERSION_MAX_LENGTH
+
+logger = logging.getLogger(__name__)
+
+# What a person reads when a request cannot be done (spec/02: 409).
+CHANGED_MESSAGE = "The trip changed since this job was made."
+DELETED_MESSAGE = "The trip was deleted."
+OLD_REVISION_MESSAGE = "The job was made for another revision of the trip."
+NOT_RETRIABLE_MESSAGE = "This job cannot be retried now."
+PAUSED_MESSAGE = "The job is paused; resume it instead."
+NOT_PAUSED_MESSAGE = "Only a paused job can be resumed."
+ENDED_MESSAGE = "A job that has ended cannot be stopped again."
+LOST_MESSAGE = "The job is no longer run by this worker; nothing was kept."
+NOT_AN_OBJECT_MESSAGE = "What a job keeps must be a JSON object."
+
+REASON_MAX_LENGTH = 2000
+# The jobs a person or the gateway can still act on.
+OPEN = frozenset({Status.QUEUED, Status.RUNNING, Status.FAILED, Status.PAUSED})
+# The jobs that may be made to run again by ``retry``.
+TO_RETRY = frozenset({Status.FAILED, Status.CANCELED, Status.STALE})
+
+# What the API and the page show of one job.
+FIELDS = (
+    "id",
+    "operation",
+    "revision",
+    "status",
+    "attempts",
+    "max_attempts",
+    "retryable",
+    "retry_after",
+    "run_after",
+    "error",
+    "error_code",
+    "reason",
+    "created_at",
+    "started_at",
+    "finished_at",
+)
+
+
+# --- The logical key ---------------------------------------------------------------
+
+
+def input_hash(payload) -> str:
+    """The SHA-256 of the canonical JSON of a payload: keys sorted, UTF-8,
+    no spaces. Two payloads that mean the same have one hash."""
+    return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+
+
+def _canonical(payload) -> str:
+    return json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+
+
+def _versions(prompt_version, config_version) -> dict:
+    for name, value in (("prompt_version", prompt_version), ("config_version", config_version)):
+        if not isinstance(value, str) or len(value) > VERSION_MAX_LENGTH:
+            raise ValueError(f"{name} is a text of at most {VERSION_MAX_LENGTH} characters")
+    return {"prompt_version": prompt_version, "config_version": config_version}
+
+
+def enqueue(
+    trip,
+    *,
+    operation,
+    payload=None,
+    revision=None,
+    prompt_version="",
+    config_version="",
+    run_after=None,
+) -> tuple[Job, bool]:
+    """Make sure there is a job for ``operation`` on ``trip``, or answer the one
+    there is: ``(job, made)``.
+
+    ``revision`` None means the revision in force at that moment, read with
+    the row of the trip locked; another number must be the one in force (409
+    otherwise, and nothing is written). ``payload`` is hashed into the logical
+    key. ``run_after`` defers the first run of the job to that moment.
+
+    Two callers that ask for the same work at once get one row — the unique
+    key decides, and the other re-reads the winner — and one message: sent at
+    the commit, by the caller that made the row. A job that exists is
+    answered as it is; ``retry`` and ``resume`` are what make a job run again.
+    """
+    registry.check_operation(operation)
+    if payload is not None and not isinstance(payload, Mapping):
+        raise ValueError("the payload of a job is a mapping")
+    versions = _versions(prompt_version, config_version)
+    digest = input_hash({} if payload is None else payload)
+    now = clock.now()
+    immediate = run_after is None or run_after <= now
+
+    def key_of(number: int) -> dict:
+        return {
+            "trip_id": trip.pk,
+            "revision": number,
+            "operation": operation,
+            "input_hash": digest,
+            **versions,
+        }
+
+    def refused(number: int, current: int) -> ApiError:
+        return conflict(CHANGED_MESSAGE, {"revision": current, "expected_revision": number})
+
+    with transaction.atomic():
+        # The trip's row, locked through one of its jobs. A trip without any
+        # job has no row to lock through: the second road, below.
+        state = locks.trip_of(trip.pk)
+        if state is not None:
+            current, active = state
+            if not active:
+                raise conflict(DELETED_MESSAGE)
+            wanted = current if revision is None else revision
+            if wanted != current:
+                raise refused(wanted, current)
+            job, made = _make(key_of(wanted), payload, run_after, now if immediate else None)
+            if made and immediate:
+                transaction.on_commit(partial(tasks.deliver, str(job.id)))
+            return job, made
+
+        # The first job of a trip. The revision is the one the caller named,
+        # or the one the trip instance carries; nothing holds the trip yet.
+        # The row is made first. Making it takes a share of the trip row's key
+        # until this transaction ends, so a change of revision that wants the
+        # trip from now on waits for it and then sees this job; a change that
+        # came before is seen by the read that follows, through the new row.
+        candidate = trip.current_revision if revision is None else revision
+        for _ in range(3):
+            job, made = _make(key_of(candidate), payload, run_after, now if immediate else None)
+            if not made:
+                return job, False
+            fresh = locks.read_trip(trip.pk)
+            if fresh is None or not fresh[1]:
+                raise conflict(DELETED_MESSAGE)
+            if fresh[0] == candidate:
+                if immediate:
+                    transaction.on_commit(partial(tasks.deliver, str(job.id)))
+                return job, True
+            if revision is not None:
+                raise refused(revision, fresh[0])
+            # The revision in force was asked for: the row was made for one
+            # the trip left, and is made again for the one in force.
+            Job.objects.filter(pk=job.pk).delete()
+            candidate = fresh[0]
+        raise refused(candidate, candidate)
+
+
+def _make(key: dict, payload, run_after, sent_at) -> tuple[Job, bool]:
+    """The job of that logical key — the one there is, or a new one."""
+    earlier = Job.objects.filter(**key).first()
+    if earlier is not None:
+        return earlier, False
+    try:
+        with transaction.atomic():
+            return (
+                Job.objects.create(
+                    **key,
+                    payload={} if payload is None else dict(payload),
+                    max_attempts=settings.JOBS_MAX_ATTEMPTS,
+                    run_after=run_after,
+                    # Written with the row: the message follows at the commit.
+                    # A row that says its message went and got none is the
+                    # job the reconciler hands over again.
+                    sent_at=sent_at,
+                ),
+                True,
+            )
+    except IntegrityError:
+        # Another caller made the row first. Its message is on the way.
+        winner = Job.objects.filter(**key).first()
+        if winner is None:
+            raise
+        return winner, False
+
+
+def revision_advanced(trip, revision: int) -> int:
+    """The trip moved on to ``revision``: the jobs of older revisions that
+    have not run — queued or paused — are ``stale`` from now. Answer how many.
+
+    Called by the service that wrote the new revision, inside its transaction
+    and under the lock it holds on the trip's row, so that a job queued for
+    the old revision and this change take turns: either the job was queued
+    first and is marked here, or it was made after and is made for the new
+    revision. A job that is running is not touched: it ends ``stale`` when it
+    finishes, by the compare-and-set of the runner.
+    """
+    now = clock.now()
+    return Job.objects.filter(
+        trip_id=trip.pk, revision__lt=revision, status__in=(Status.QUEUED, Status.PAUSED)
+    ).update(
+        status=Status.STALE,
+        retry_after=None,
+        run_after=None,
+        reason="",
+        finished_at=now,
+        updated_at=now,
+    )
+
+
+# --- What a handler keeps ----------------------------------------------------------
+
+
+def checkpoint(job, data) -> None:
+    """Keep ``data`` with the job before the handler commits its records: what
+    a paid call gave it. A later attempt reads it as ``job.result``.
+
+    Fenced by the lease: only the worker that holds the job writes it. A
+    worker that lost the job — its lease ran out and another worker took it,
+    or the job was canceled or paused — raises 409 and keeps nothing, so that
+    the handler stops before it commits. What earlier checkpoints of the job
+    kept stays, under what this one gives.
+    """
+    if not isinstance(data, Mapping):
+        raise ApiError("invalid_result", NOT_AN_OBJECT_MESSAGE, UNPROCESSABLE)
+    kept = {**dict(job.result or {}), **dict(data)}
+    try:
+        _canonical(kept)
+    except (TypeError, ValueError):
+        raise ApiError("invalid_result", NOT_AN_OBJECT_MESSAGE, UNPROCESSABLE) from None
+    changed = Job.objects.filter(
+        pk=job.pk, status=Status.RUNNING, lease_owner=getattr(job, "lease_owner", "")
+    ).update(result=kept, updated_at=clock.now())
+    if not changed:
+        raise conflict(LOST_MESSAGE, {"job_id": str(job.id)})
+    job.result = kept
+
+
+# --- What the person sees ----------------------------------------------------------
+
+
+def _moment(value):
+    return iso(value) if value is not None else None
+
+
+def _summary(row: Mapping[str, Any]) -> dict:
+    """One job as the API and the page show it: from a row of ``FIELDS``."""
+    return {
+        "id": str(row["id"]),
+        "operation": row["operation"],
+        "revision": row["revision"],
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "max_attempts": row["max_attempts"],
+        "retryable": row["retryable"],
+        "retry_after": _moment(row["retry_after"]),
+        "run_after": _moment(row["run_after"]),
+        "error": row["error"],
+        "error_code": row["error_code"],
+        "reason": row["reason"],
+        "created_at": _moment(row["created_at"]),
+        "started_at": _moment(row["started_at"]),
+        "finished_at": _moment(row["finished_at"]),
+    }
+
+
+def job_payload(job: Job) -> dict:
+    """One job as it is in the database now."""
+    row = Job.objects.filter(pk=job.pk).values(*FIELDS).first()
+    if row is None:
+        raise not_found()
+    return _summary(row)
+
+
+def jobs_of(trip) -> list[dict]:
+    """The jobs of the revision in force of the trip, newest first."""
+    state = locks.read_trip(trip.pk)
+    revision = state[0] if state is not None else trip.current_revision
+    rows = Job.objects.filter(trip_id=trip.pk, revision=revision).values(*FIELDS)
+    return [_summary(row) for row in rows.order_by("-created_at", "-pk")]
+
+
+def progress(trip) -> dict:
+    """Where the jobs of the trip are, read from the database alone: how many
+    are in each status, the ones running, the ones failed with what the person
+    may do about them, and the newest job of each operation — all for the
+    revision in force. The page and the API show this and compute nothing."""
+    state = locks.read_trip(trip.pk)
+    revision = state[0] if state is not None else trip.current_revision
+    jobs = Job.objects.filter(trip_id=trip.pk, revision=revision)
+    counts = dict.fromkeys(Status.values, 0)
+    counts.update(dict(jobs.values_list("status").annotate(number=Count("id"))))
+    running = [
+        {
+            "id": str(row["id"]),
+            "operation": row["operation"],
+            "attempts": row["attempts"],
+            "started_at": iso(row["started_at"]),
+        }
+        for row in jobs.filter(status=Status.RUNNING)
+        .order_by("started_at", "pk")
+        .values("id", "operation", "attempts", "started_at")
+    ]
+    failed = [
+        _summary(row)
+        for row in jobs.filter(status=Status.FAILED).order_by("-finished_at", "pk").values(*FIELDS)
+    ]
+    newest = jobs.order_by("operation", "-created_at", "-pk").distinct("operation").values(*FIELDS)
+    return {
+        "revision": revision,
+        "counts": counts,
+        "running": running,
+        "failed": failed,
+        "latest": {row["operation"]: _summary(row) for row in newest},
+    }
+
+
+# --- Stopping and starting again ---------------------------------------------------
+
+
+def _refusal(message: str, job: Job, details: Mapping[str, Any] | None = None) -> ApiError:
+    return ApiError("conflict", message, CONFLICT, dict(details or {}), job_id=str(job.id))
+
+
+def _in_force(state, job: Job) -> None:
+    (revision, active) = state
+    if not active:
+        raise conflict(DELETED_MESSAGE)
+    if job.revision != revision:
+        raise _refusal(
+            OLD_REVISION_MESSAGE, job, {"revision": revision, "job_revision": job.revision}
+        )
+
+
+def _locked(trip, job_id) -> tuple[tuple[int, bool], Job]:
+    """The state of the trip — its row locked — and the job of that trip with
+    its row locked. A job that is not the trip's, or is not a job, is 404."""
+    try:
+        state = locks.trip_of_job(job_id)
+        job = locks.job_of(trip.pk, job_id)
+    except (ValidationError, ValueError, TypeError):
+        raise not_found() from None
+    if state is None or job is None:
+        raise not_found()
+    return state, job
+
+
+def _queued(job: Job, now: datetime) -> None:
+    Job.objects.filter(pk=job.pk).update(
+        status=Status.QUEUED,
+        retry_after=None,
+        run_after=None,
+        retryable=False,
+        error="",
+        error_code="",
+        reason="",
+        finished_at=None,
+        sent_at=now,
+        updated_at=now,
+    )
+    transaction.on_commit(partial(tasks.deliver, str(job.id)))
+
+
+def retry(trip, job_id) -> Job:
+    """Make the failed job run again — by its id, and no other: its attempts
+    are kept and nothing else is restarted. Answer the job as it is now.
+
+    A failed job, also one whose attempts are used up (a person asks for one
+    attempt more), a canceled one and a stale one of the revision in force.
+    409 for a job that is queued, running or succeeded, that is paused (it is
+    resumed), or that was made for a revision the trip left: asking again
+    would end the same way. A job of another trip is 404.
+    """
+    with transaction.atomic():
+        state, job = _locked(trip, job_id)
+        if job.status == Status.PAUSED:
+            raise _refusal(PAUSED_MESSAGE, job, {"status": job.status})
+        if job.status not in TO_RETRY:
+            raise _refusal(NOT_RETRIABLE_MESSAGE, job, {"status": job.status})
+        _in_force(state, job)
+        _queued(job, clock.now())
+    return Job.objects.get(pk=job.pk)
+
+
+def cancel(trip, job_id) -> Job:
+    """Stop the job. A queued one never runs; a running one is stopped by the
+    fence when its worker finishes: its result is not kept and its checkpoints
+    are refused from now on. Answer the job as it is now.
+
+    Asking again for a job that is canceled changes nothing. A job that
+    succeeded or went stale has ended: 409.
+    """
+    with transaction.atomic():
+        _state, job = _locked(trip, job_id)
+        if job.status == Status.CANCELED:
+            return job
+        if job.status not in OPEN:
+            raise _refusal(ENDED_MESSAGE, job, {"status": job.status})
+        now = clock.now()
+        Job.objects.filter(pk=job.pk).update(
+            status=Status.CANCELED,
+            lease_owner="",
+            lease_expires_at=None,
+            retry_after=None,
+            run_after=None,
+            retryable=False,
+            error="",
+            error_code="",
+            reason="",
+            finished_at=now,
+            updated_at=now,
+        )
+    return Job.objects.get(pk=job.pk)
+
+
+def cancel_all(trip) -> int:
+    """Stop every job of the trip that has not ended (``cancel``). Answer how
+    many were stopped. A trip without a job, or whose jobs all ended, answers 0."""
+    with transaction.atomic():
+        if locks.trip_of(trip.pk) is None:
+            return 0
+        now = clock.now()
+        return Job.objects.filter(trip_id=trip.pk, status__in=OPEN).update(
+            status=Status.CANCELED,
+            lease_owner="",
+            lease_expires_at=None,
+            retry_after=None,
+            run_after=None,
+            retryable=False,
+            error="",
+            error_code="",
+            reason="",
+            finished_at=now,
+            updated_at=now,
+        )
+
+
+def pause(trip, job_id, reason) -> Job:
+    """Hold the job until it is resumed, with ``reason`` kept for the person
+    (a budget that is used up). A running one loses its lease: its worker is
+    fenced when it finishes. A job that ended is 409; a paused one keeps the
+    new reason. Answer the job as it is now."""
+    if not isinstance(reason, str):
+        raise ValueError("the reason of a pause is a text")
+    text = reason.strip()[:REASON_MAX_LENGTH]
+    with transaction.atomic():
+        _state, job = _locked(trip, job_id)
+        if job.status not in OPEN:
+            raise _refusal(ENDED_MESSAGE, job, {"status": job.status})
+        Job.objects.filter(pk=job.pk).update(
+            status=Status.PAUSED,
+            lease_owner="",
+            lease_expires_at=None,
+            retry_after=None,
+            retryable=False,
+            error="",
+            error_code="",
+            reason=text,
+            finished_at=None,
+            updated_at=clock.now(),
+        )
+    return Job.objects.get(pk=job.pk)
+
+
+def resume(trip, job_id) -> Job:
+    """Queue the paused job again; its message is sent at the commit. A job
+    that is not paused, or that was made for a revision the trip left, is 409.
+    Answer the job as it is now."""
+    with transaction.atomic():
+        state, job = _locked(trip, job_id)
+        if job.status != Status.PAUSED:
+            raise _refusal(NOT_PAUSED_MESSAGE, job, {"status": job.status})
+        _in_force(state, job)
+        _queued(job, clock.now())
+    return Job.objects.get(pk=job.pk)
+
+
+__all__ = [
+    "FIELDS",
+    "OPEN",
+    "TO_RETRY",
+    "cancel",
+    "cancel_all",
+    "checkpoint",
+    "enqueue",
+    "input_hash",
+    "job_payload",
+    "jobs_of",
+    "pause",
+    "progress",
+    "resume",
+    "retry",
+    "revision_advanced",
+]

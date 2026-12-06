@@ -1,0 +1,302 @@
+"""The worker's sequence: claim, heartbeat, handler, finish.
+
+One task of the broker carries one job id (``travelbook.jobs.tasks``). What a
+worker does with it, in this order:
+
+1. **Claim** — one statement: ``queued`` becomes ``running``, the lease is
+   this worker's, only where the job is queued and its time has come. A job
+   that is not queued is not claimed and the worker is done: a message
+   delivered twice, a job that ended, a job another worker holds — nothing
+   happens twice.
+2. **Heartbeat** — a thread of its own extends the lease while the handler
+   runs. When it can no longer (the job was canceled, paused, or its lease
+   ran out and another worker took it), the worker knows it lost the job.
+3. **Handler** — outside any transaction, with no row lock held: the handler
+   opens its own short transactions and makes its paid calls in between. What
+   it returns is kept as the result of the job. What it raises decides the
+   end (``_verdict``).
+4. **Finish** — the trip's row is locked, then the job's; the write holds to
+   the lease token (``fenced``). A worker whose lease ran out and was
+   replaced changes nothing. When the trip moved on to another revision, or
+   was deleted, the job ends ``stale`` and its result is dropped: a result
+   never overwrites that of a newer revision (spec/01, compare-and-set).
+
+A worker that dies leaves the job ``running`` with a lease that runs out. The
+reconciler (``travelbook.jobs.reconcile``) queues it again.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import socket
+import threading
+import uuid
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+
+from django.conf import settings
+from django.db import connection, transaction
+from django.db.models import F, Q
+
+from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
+from travelbook.jobs import clock, locks, registry
+from travelbook.jobs.models import Job, Status
+
+logger = logging.getLogger(__name__)
+
+# What is written for the person. A traceback never is: it goes to the log.
+FAILED_MESSAGE = "The job could not be completed."
+FAILED_CODE = "attempt_failed"
+STOPPED_MESSAGE = "The worker stopped while the job ran."
+STOPPED_CODE = "worker_lost"
+NOT_REGISTERED_CODE = "not_registered"
+NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}."
+
+# What ``finish`` answers besides a status: the job is gone, or this worker
+# no longer held it and changed nothing.
+GONE = "gone"
+FENCED = "fenced"
+
+ERROR_CODE_MAX_LENGTH = 32
+
+
+def lease_length() -> timedelta:
+    """How long a lease holds a job when its worker falls silent."""
+    return timedelta(seconds=settings.JOBS_LEASE_SECONDS)
+
+
+def worker_token() -> str:
+    """What names this worker in the lease it holds: its host, its process,
+    and a random part, so that no two claims are ever the same."""
+    token = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex}"
+    return token[: Job._meta.get_field("lease_owner").max_length]
+
+
+def _due(now: datetime) -> Q:
+    """A job whose time has come: no ``run_after``, or one that passed."""
+    return Q(run_after__isnull=True) | Q(run_after__lte=now)
+
+
+def claim(job_id, token: str | None = None, *, now: datetime | None = None, lease=None):
+    """Claim the job for this worker, in one statement; answer it as it is
+    now, or None when there was nothing to claim.
+
+    Only a queued job whose ``run_after`` has passed is claimed. The
+    statement is the compare-and-set: two workers that receive the same job
+    at once — one row, one claim. ``attempts`` is the number of this attempt,
+    and 1 for the first.
+    """
+    now = clock.now() if now is None else now
+    lease = lease_length() if lease is None else lease
+    token = worker_token() if token is None else token
+    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now)).update(
+        status=Status.RUNNING,
+        attempts=F("attempts") + 1,
+        lease_owner=token,
+        lease_expires_at=now + lease,
+        started_at=now,
+        updated_at=now,
+    )
+    if not claimed:
+        return None
+    return Job.objects.select_related("trip").get(pk=job_id)
+
+
+def extend(job_id, token: str, *, now: datetime | None = None, lease=None) -> bool:
+    """Extend the lease this worker holds on the job. False when it no longer
+    holds it: the job is not running under this token any more."""
+    now = clock.now() if now is None else now
+    lease = lease_length() if lease is None else lease
+    return bool(
+        Job.objects.filter(pk=job_id, status=Status.RUNNING, lease_owner=token).update(
+            lease_expires_at=now + lease, updated_at=now
+        )
+    )
+
+
+class Heartbeat:
+    """Extends the lease of a claimed job while its handler runs.
+
+    A thread of its own, with its own connection, every third of the lease:
+    one short statement, no lock kept. When the lease can no longer be
+    extended the job is lost to this worker (``lost``) — its finish and its
+    checkpoints are fenced all the same. When the database does not answer,
+    the lease may run out; the reconciler then gives the job to another
+    worker, and this one is fenced.
+    """
+
+    def __init__(self, job_id, token: str, *, lease: timedelta | None = None):
+        self.job_id = job_id
+        self.token = token
+        self.lease = lease_length() if lease is None else lease
+        # A lease of a test can be a fraction of a second: the first beat must
+        # come before it runs out.
+        self.interval = max(0.02, self.lease.total_seconds() / 3)
+        self.lost = threading.Event()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._loop, name=f"jobs-lease-{str(job_id)[:8]}", daemon=True
+        )
+
+    def __enter__(self) -> Heartbeat:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        self._stop.set()
+        # A beat that is waiting for the database ends by itself; the thread
+        # is a daemon and never keeps a worker alive.
+        self._thread.join(timeout=self.interval + 10)
+        return False
+
+    def _loop(self) -> None:
+        try:
+            while not self._stop.wait(self.interval):
+                try:
+                    kept = extend(self.job_id, self.token, lease=self.lease)
+                except Exception as error:
+                    # The kind of failure alone: a message of the driver may
+                    # hold an address.
+                    logger.warning(
+                        "The lease of job %s could not be extended (%s).",
+                        self.job_id,
+                        type(error).__name__,
+                    )
+                    continue
+                if not kept:
+                    self.lost.set()
+                    return
+        finally:
+            # The connection is this thread's; it is not left for a later job.
+            connection.close()
+
+
+def keepable(outcome: object) -> dict:
+    """What the handler returned, as the job can keep it; raises when it
+    cannot be kept (not a mapping, or not JSON)."""
+    if not isinstance(outcome, Mapping):
+        raise TypeError("the handler of a job returns a mapping")
+    kept = dict(outcome)
+    json.dumps(kept, allow_nan=False)
+    return kept
+
+
+def execute(job_id, *, token: str | None = None) -> str | None:
+    """Run one job: the sequence of the module docstring. Answer the status
+    the job ended in, ``FENCED`` or ``GONE`` when this worker changed nothing,
+    None when there was nothing to claim.
+
+    Nothing a handler raises leaves this function: the end of the job is
+    written in its row. What leaves is a mistake of the runner itself.
+    """
+    record = claim(job_id, token)
+    if record is None:
+        return None
+    with Heartbeat(record.pk, record.lease_owner):
+        try:
+            outcome: object = registry.handler_for(record.operation)(record)
+            keepable(outcome)
+        except Exception as error:
+            outcome = error
+    return finish(record, outcome)
+
+
+def _failed(message: str, code: str, now: datetime) -> dict:
+    return {
+        "status": Status.FAILED,
+        "error": message,
+        "error_code": code[:ERROR_CODE_MAX_LENGTH],
+        "retryable": True,
+    }
+
+
+def _verdict(job: Job, outcome: object, now: datetime) -> dict:
+    """The fields the job is written with at the end of an attempt."""
+    end = {
+        "lease_owner": "",
+        "lease_expires_at": None,
+        "retry_after": None,
+        "finished_at": now,
+        "updated_at": now,
+    }
+    if not isinstance(outcome, BaseException):
+        return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
+    if isinstance(outcome, ApiError) and outcome.status == CONFLICT:
+        # A stale writer, a deleted trip: the handler found that what it made
+        # cannot be written. Nothing is kept, and nothing is retried.
+        return {**end, "status": Status.STALE, "result": {}}
+    if isinstance(outcome, registry.NotRegistered):
+        message = NOT_REGISTERED_MESSAGE.format(operation=job.operation)
+        return {**end, **_failed(message, NOT_REGISTERED_CODE, now), "retryable": False}
+    if isinstance(outcome, ApiError) and outcome.status == UNPROCESSABLE:
+        # An invalid contract: asking again would give the same answer.
+        return {**end, **_failed(outcome.message, outcome.code, now), "retryable": False}
+    # Anything else — a provider that did not answer, an output that could
+    # not be read, a mistake — costs one attempt and is asked again later,
+    # with a wait that grows, until the attempts are used up.
+    message, code = (
+        (outcome.message, outcome.code)
+        if isinstance(outcome, ApiError)
+        else (FAILED_MESSAGE, FAILED_CODE)
+    )
+    verdict = {**end, **_failed(message, code, now)}
+    if job.attempts < job.max_attempts:
+        verdict["retry_after"] = now + backoff(job.attempts)
+    return verdict
+
+
+def backoff(attempt: int, *, base: float | None = None, cap: float | None = None) -> timedelta:
+    """How long to wait before the attempt after ``attempt`` (1 for the first
+    that failed) is asked again: the base, doubled for every attempt that
+    failed, a third up or down, and never more than the cap."""
+    base = settings.JOBS_RETRY_BASE_SECONDS if base is None else base
+    cap = settings.JOBS_RETRY_MAX_SECONDS if cap is None else cap
+    seconds = base * 2 ** min(attempt - 1, 30)
+    seconds = min(seconds, cap) * clock.uniform(2 / 3, 4 / 3)
+    return timedelta(seconds=min(seconds, cap))
+
+
+def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
+    """Write the end of the attempt of ``record`` — fenced by its lease.
+
+    The trip's row is locked, then the job's. A job that is no longer running
+    under the lease of ``record`` is left as it is (``FENCED``). A job whose
+    trip moved on, or was deleted, ends ``stale`` and keeps no result.
+    """
+    now = clock.now() if now is None else now
+    with transaction.atomic():
+        state = locks.trip_of_job(record.pk)
+        job = Job.objects.select_for_update().filter(pk=record.pk).first()
+        if job is None:
+            return GONE
+        if job.status != Status.RUNNING or job.lease_owner != record.lease_owner:
+            logger.info("Job %s: the lease was lost; its worker changed nothing.", job.pk)
+            return FENCED
+        revision, active = state if state is not None else (job.revision, False)
+        if not active or revision != job.revision:
+            fields = {
+                "status": Status.STALE,
+                "result": {},
+                "lease_owner": "",
+                "lease_expires_at": None,
+                "retry_after": None,
+                "finished_at": now,
+                "updated_at": now,
+            }
+        else:
+            fields = _verdict(job, outcome, now)
+        Job.objects.filter(pk=job.pk).update(**fields)
+        if isinstance(outcome, Exception) and fields["status"] == Status.FAILED:
+            # The traceback is for the log, never for the row.
+            logger.error(
+                "Job %s (%s, attempt %d of %d) failed: %s.",
+                job.pk,
+                job.operation,
+                job.attempts,
+                job.max_attempts,
+                type(outcome).__name__,
+                exc_info=not isinstance(outcome, ApiError),
+            )
+        return fields["status"]
