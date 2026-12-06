@@ -1,0 +1,80 @@
+"""Explicit fixture adapter. The live application entry point is fail-closed."""
+
+import hashlib
+import json
+from decimal import Decimal
+from time import monotonic
+
+from django.conf import settings
+
+from travelbook.gateway.interface import Answer
+from travelbook.gateway.models import ModelCall
+from travelbook.gateway.prompts import input_digest
+from travelbook.gateway.transport import OPERATIONS, Receipt, TransportError, decode
+from travelbook.jobs.interface import JobFailure
+
+
+def complete(prompt, *, trip, job=None, schema, validate=None):
+    """No implicit fixtures, no provider connection until PR-07 authorizes it."""
+    if settings.LLM_MODE == "live":
+        raise JobFailure("budget_paused", safe_to_retry=True, paused=True)
+    raise JobFailure("missing_handler")
+
+
+class FixtureCompleter:
+    """Explicit synthetic fixture session, scoped to one trip, not a fallback.
+
+    The offline demo supplies approved fixtures and canonical aliases. No
+    runtime model routing or automatic selection of another fixture.
+    """
+
+    def __init__(self, trip_id, fixtures):
+        self.trip_id = trip_id
+        self.fixtures = {
+            key: json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
+            for key, value in fixtures.items()
+        }
+
+    def __call__(self, prompt, *, trip, job=None, schema, validate=None):
+        if settings.LLM_MODE != "offline" or trip.pk != self.trip_id or not trip.active:
+            raise JobFailure("invalid_contract")
+        if (
+            prompt.operation not in OPERATIONS
+            or schema != prompt.operation
+            or (job is not None and job.revision != trip.current_revision)
+        ):
+            raise JobFailure("invalid_contract")
+        started = monotonic()
+        text = self.fixtures.get((prompt.operation, prompt.selector))
+        row = ModelCall.objects.create(
+            trip=trip,
+            revision=trip.current_revision,
+            job_id=job.id if job is not None else None,
+            operation=prompt.operation,
+            mode="offline",
+            model="synthetic-fixture",
+            prompt_version=prompt.prompt_version,
+            input_hash=input_digest(prompt),
+            config_hash=hashlib.sha256((text or "").encode()).hexdigest(),
+            status="started",
+            cost_usd=Decimal("0"),
+        )
+        try:
+            if text is None:
+                raise TransportError("missing_fixture")
+            result = Receipt(None, None, "stop", {}, Decimal("0"), text)
+            data = decode(result, schema, validate)
+        except TransportError as error:
+            row.status = "failed"
+            row.error_code = error.code
+            raise JobFailure("invalid_contract") from None
+        except Exception:
+            row.status = "failed"
+            row.error_code = "internal_error"
+            raise JobFailure("internal_error") from None
+        else:
+            row.status = "accepted"
+            return Answer(data, row.id, {}, Decimal("0"))
+        finally:
+            row.latency_ms = int((monotonic() - started) * 1000)
+            row.save(update_fields=["status", "error_code", "latency_ms"])
