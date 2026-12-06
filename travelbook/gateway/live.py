@@ -24,7 +24,9 @@ REPAIR_CODES = frozenset({"invalid_json", "schema_violation", "semantic_violatio
 
 
 def _pause():
-    return JobFailure("budget_paused", safe_to_retry=True, paused=True, retry_after_seconds=30 + randbelow(16))
+    return JobFailure(
+        "budget_paused", safe_to_retry=True, paused=True, retry_after_seconds=30 + randbelow(16)
+    )
 
 
 def _settings_scope(trip_id):
@@ -182,7 +184,7 @@ def _attempt(request, *, trip, job, schema, validate, plan, send, allow_repair):
         raise JobFailure("unknown_outcome") from None
 
     row.usage = dict(result.usage)
-    row.cost_usd = actual
+    row.cost_usd = budget.money(actual) if actual is not None else None
     if result.provider_id and fullmatch(r"[A-Za-z0-9._:@-]{1,160}", result.provider_id):
         row.provider_id = result.provider_id
     # Store only content, not provider reasoning or the request. JSON escaping
