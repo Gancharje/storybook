@@ -1,0 +1,726 @@
+"""The flow of a generation: plan, every unit, the review, and what follows
+it -- read from the rows, bounded by the settings, and asking nothing twice.
+
+The handlers are registered with the stand-in registry of PR-05 and run by
+the stand-in runner (``tests/jobs_standin.py``); the snapshot is the one the
+builder of PR-15 will hand over, as a stand-in returns it; the model is the
+scripted completer. The plan, the writings and the review answers are the
+synthetic ones of the handoff's own example and hand-made issues: nobody's
+memories, and never the output of a live model.
+"""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from tests import handoff, jobs_standin
+from tests import test_editorial_written as written
+from tests.test_editorial_review import CLEAN, issue, review
+from travelbook.core import config
+from travelbook.core.clock import iso
+from travelbook.core.errors import ApiError, throttled
+from travelbook.editorial import flow, manuscript, reviewing, services
+from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
+from travelbook.editorial.refs import unit_ref
+from travelbook.trips import services as trips_services
+from travelbook.trips.models import Trip
+
+pytestmark = pytest.mark.django_db
+
+DONE, FAILED, QUEUED, STALE = "done", "failed", "queued", "stale"
+
+
+@pytest.fixture(autouse=True)
+def stands(monkeypatch):
+    return jobs_standin.install(monkeypatch)
+
+
+class Material:
+    """A trip whose snapshot records exist, before anything is planned."""
+
+    def __init__(self, world, trip, plan=None, snapshot=None):
+        raw = snapshot if snapshot is not None else written.a_sparse_snapshot()
+        self.trip = trip
+        self.aliases = written.let_exist(world, trip, raw)
+        self.snapshot = handoff.substitute(raw, self.aliases)
+        self.plan = handoff.substitute(plan or written.sparse_plan(), self.aliases)
+
+
+@pytest.fixture
+def material(world, trip) -> Material:
+    return Material(world, trip)
+
+
+class Run:
+    """The flow of one trip, driven through the registered handlers as the
+    runner would run them."""
+
+    def __init__(self, stands, material: Material):
+        self.stands, self.queue, self.material = stands, stands.queue, material
+        self.trip = material.trip
+        self.model = jobs_standin.Scripted()
+        flow.register_handlers(self.model, lambda *_: material.snapshot, registry=stands.registry)
+
+    def start(self):
+        job, _created = self.stands.jobs.enqueue(
+            self.trip, operation="l5_plan", revision=self.trip.current_revision
+        )
+        return job
+
+    def unit(self, local_id: str):
+        """A unit of the plan in force, by its place in the plan of the fixture."""
+        return services.ordered_units(services.current_plan(self.trip))[int(local_id[1:]) - 1]
+
+    def ref(self, local_id: str) -> str:
+        return str(unit_ref(self.unit(local_id)))
+
+    def plan(self, *outputs: dict) -> None:
+        self.model.feed("l5_plan", "global", *outputs)
+
+    def write(self, local_id: str, *outputs) -> None:
+        ref = self.ref(local_id)
+        self.model.feed(
+            "l5_write",
+            ref,
+            *[
+                output
+                if isinstance(output, BaseException)
+                else handoff.substitute(output, {"unit:" + local_id: ref})
+                for output in outputs
+            ],
+        )
+
+    def review(self, *outputs: dict) -> None:
+        units = services.ordered_units(services.current_plan(self.trip))
+        names = {f"unit:u{index + 1:02d}": str(unit_ref(unit)) for index, unit in enumerate(units)}
+        self.model.feed("l5_review", "global", *(handoff.substitute(one, names) for one in outputs))
+
+    def jobs(self, operation=None) -> list:
+        return self.queue.of(self.trip, operation)
+
+    def repairs(self) -> list:
+        return [job for job in self.jobs("l5_write") if "repair_of" in job.payload]
+
+    def run(self, job):
+        return self.queue.run(job)
+
+    def drain(self) -> int:
+        return self.queue.drain()
+
+    def state(self) -> dict:
+        return services.manuscript_state(self.trip)
+
+    def asked(self, operation: str) -> list:
+        return [selector for asked, selector in self.model.asked if asked == operation]
+
+    def to_the_review(self, *, second=None, plan=None) -> None:
+        """The plan is made, both units are written, the review is queued."""
+        self.plan(plan or self.material.plan)
+        self.run(self.start())
+        self.write("u01", written.the_first())
+        self.write("u02", second or written.the_second())
+        for job in self.jobs("l5_write"):
+            self.run(job)
+        assert [job.status for job in self.jobs()[:3]] == [DONE] * 3
+        assert len(self.jobs("l5_review")) == 1
+
+    def reviews(self) -> list:
+        return self.jobs("l5_review")
+
+
+def another_title() -> dict:
+    """The second unit as the handoff wrote it, with another title: a text
+    that is not the one it replaces."""
+    later = written.the_second()
+    later["blocks"][0]["text"] = "Еда и улицы"
+    return later
+
+
+def citing_the_protected(output: dict | None = None) -> dict:
+    """A writing whose last text cites the protected answer as well as what
+    it cited before."""
+    found = output if output is not None else written.the_second()
+    found["blocks"][-1]["source_refs"] = [*found["blocks"][-1]["source_refs"], "answer:a04"]
+    return found
+
+
+def protected_by_both(world, trip, stands) -> Run:
+    """A flow whose snapshot protects an answer both units may cite. The
+    writer forces no text to cite it (PR-17: a source two units may cite is
+    no unit's alone), so a text can leave it out and the review finds that."""
+    snapshot = written.a_sparse_snapshot()
+    snapshot["protected_refs"].append("answer:a04")
+    plan = written.sparse_plan()
+    for unit in plan["units"]:
+        unit["source_refs"].append("answer:a04")
+    return Run(stands, Material(world, trip, plan, snapshot))
+
+
+@pytest.fixture
+def runner(stands, material) -> Run:
+    return Run(stands, material)
+
+
+def test_the_flow_from_the_plan_to_a_ready_text_asks_each_step_once_and_nothing_twice(runner):
+    run = runner
+    run.plan(run.material.plan)
+    run.run(run.start())
+    first, second = run.ref("u01"), run.ref("u02")
+    assert run.asked("l5_plan") == ["global"]
+    assert [(job.operation, job.payload) for job in run.jobs("l5_write")] == [
+        ("l5_write", {"unit_ref": first}),
+        ("l5_write", {"unit_ref": second}),
+    ]
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+    for job in run.jobs("l5_write"):
+        run.run(job)
+    assert run.asked("l5_write") == [first, second]
+    plan = services.current_plan(run.trip)
+    (review_job,) = run.reviews()
+    assert review_job.payload == {
+        "plan_id": str(plan.id),
+        "text": reviewing.text_hash(plan, manuscript.manuscripts_in_force(plan)),
+    }
+    # The review is asked only now that every unit has its text.
+    assert run.asked("l5_review") == []
+    run.review(CLEAN)
+    run.run(review_job)
+    state = run.state()
+    assert (state["status"], state["ready"], state["complete"]) == ("ready", True, True)
+    assert state["review"]["issues"] == [] and state["review"]["missing_protected"] == []
+    assert state["rounds"] == {
+        "repairs": {"limit": 1, "units": {first: 0, second: 0}},
+        "replans": {"used": 0, "limit": 1},
+    }
+    assert state["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}
+    assert review_job.result["state"] == "ready"
+    assert (len(run.model.asked), len(run.jobs())) == (4, 4)
+
+    # Every job delivered again: the plan is the one the call made, the units
+    # have their text, the text was reviewed: nothing is asked a second time.
+    for job in list(run.jobs()):
+        run.run(job)
+    assert len(run.model.asked) == 4 and len(run.jobs()) == 4
+    assert [job.status for job in run.jobs()] == [DONE] * 4
+    assert (EditorialPlan.objects.count(), Manuscript.objects.count()) == (1, 2)
+    assert written.everything_stored(run.trip) == written.BOTH_UNITS
+    assert run.state()["ready"] is True
+
+
+def test_the_review_is_one_job_for_one_text_and_a_text_is_reviewed_once(runner):
+    """Both units ask for the review as the manuscript becomes complete, and
+    a write job delivered again asks once more: for one text it is one job.
+    Should a runner make a second job for that text all the same, the job
+    finds the review and asks nothing."""
+    run = runner
+    run.to_the_review()
+    (queued,) = run.reviews()
+    again, created = run.stands.jobs.enqueue(
+        run.trip, operation="l5_review", payload=dict(queued.payload), revision=1
+    )
+    assert created is False and again is queued
+    (first,) = [job for job in run.jobs("l5_write") if job.payload["unit_ref"] == run.ref("u01")]
+    run.run(first)  # delivered again, now that the text is complete
+    assert len(run.reviews()) == 1 and run.asked("l5_review") == []
+    run.review(CLEAN)
+    run.stands.jobs.enqueue(  # the twin a runner that keys otherwise would make
+        run.trip,
+        operation="l5_review",
+        payload={**queued.payload, "twin": "yes"},
+        revision=1,
+    )
+    run.drain()
+    assert run.asked("l5_review") == ["global"] and Review.objects.count() == 1
+    assert [job.result["state"] for job in run.reviews()] == ["ready", "ready"]
+
+
+# --- A curable issue: one repair, then the review again ---------------------------------------
+
+
+def test_a_curable_issue_is_repaired_once_with_the_issues_and_reviewed_again(runner):
+    run = runner
+    run.to_the_review()
+    first, second = run.ref("u01"), run.ref("u02")
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    run.write("u02", another_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert run.model.asked == [
+        ("l5_plan", "global"),
+        ("l5_write", first),
+        ("l5_write", second),
+        ("l5_review", "global"),
+        ("l5_write", second),
+        ("l5_review", "global"),
+    ]
+    (repair,) = run.repairs()
+    review_one = Review.objects.order_by("number").first()
+    assert repair.payload["repair_of"] == str(review_one.id)
+    assert repair.payload["issues"][0]["code"] == "repetition"
+    assert "must_cite" in repair.payload and repair.payload["must_cite"] == []
+    # The writer was told the issue as data, under the text spec it is about.
+    told = json.loads(run.model.prompts[4].user)
+    assert [row["code"] for row in told["review_issues"]] == ["repetition"]
+    assert told["review_issues"][0]["text_spec_local_id"] == "story"
+    assert told["unit"]["unit_ref"] == second
+    assert "review_issues" not in json.loads(run.model.prompts[1].user)
+    written_again = manuscript_of(run.unit("u02"))
+    assert (written_again.number, written_again.answers_id) == (2, review_one.id)
+    assert state["rounds"]["repairs"]["units"] == {first: 0, second: 1}
+    assert (state["review"]["number"], state["rounds"]["replans"]) == (2, {"used": 0, "limit": 1})
+    assert Review.objects.count() == 2
+
+
+def manuscript_of(unit):
+    from travelbook.editorial.manuscript import manuscript_of as in_force
+
+    return in_force(unit)
+
+
+def test_a_second_critical_issue_on_the_same_unit_gets_no_second_repair_and_the_flow_fails(runner):
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("unsupported_fact")), review(issue("contradiction")))
+    run.write("u02", another_title())
+    run.drain()
+    first, second = run.reviews()
+    assert (first.status, second.status) == (DONE, FAILED)
+    assert second.result is None
+    error = second.error
+    assert error["code"] == "review_blocked" and error["retryable"] is False
+    assert error["details"]["review_id"] == str(Review.objects.order_by("-number").first().id)
+    assert [(row["code"], row["unit_ref"]) for row in error["details"]["issues"]] == [
+        ("contradiction", run.ref("u02"))
+    ]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("failed", False)
+    assert state["flow"]["failed"]["operation"] == "l5_review"
+    assert state["flow"]["failed"]["error"]["code"] == "review_blocked"
+    assert len(run.repairs()) == 1  # written again once, and no second time
+    assert Manuscript.objects.count() == 3
+    assert state["rounds"]["repairs"]["units"][run.ref("u02")] == 1
+
+
+def test_an_issue_that_is_not_critical_and_cannot_be_repaired_any_more_stays_a_warning(runner):
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(issue("generic_filler", severity="major")), review(issue("voice", severity="minor"))
+    )
+    run.write("u02", another_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert [(row["code"], row["severity"]) for row in state["review"]["issues"]] == [
+        ("voice", "minor")
+    ]
+    assert len(run.repairs()) == 1 and [job.status for job in run.reviews()] == [DONE, DONE]
+
+
+# --- Protected content ------------------------------------------------------------------------
+
+
+def to_a_written_book(run: Run, *, second=None) -> None:
+    """The plan is made by the flow and both units are written, each by its
+    own job; the review is queued."""
+    run.plan(run.material.plan)
+    run.run(run.start())
+    run.write("u01", written.the_first())
+    run.write("u02", second or written.the_second())
+    for job in run.jobs("l5_write"):
+        run.run(job)
+    assert [job.status for job in run.jobs("l5_write")] == [DONE, DONE]
+
+
+def both_repaired(run: Run) -> None:
+    """The answers of the two repairs: the first unit keeps its text, the
+    second is written again without the protected answer."""
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+
+
+def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_it(
+    world, trip, stands
+):
+    """The writer forces nothing on a source two units may cite, so a text can
+    leave it out (PR-17). The review finds it, and the repair that carries it
+    has to cite it."""
+    run = protected_by_both(world, trip, stands)
+    to_a_written_book(run)
+    first = run.ref("u01")
+    plan = services.current_plan(trip)
+    assert manuscript.uncited_protected(plan, run.material.snapshot) != []
+    run.review(CLEAN, CLEAN)
+    run.write("u01", citing_the_protected(written.the_first()))
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    (repair,) = run.repairs()
+    assert (repair.payload["unit_ref"], repair.payload["must_cite"]) == (first, ["answer:a04"])
+    assert [row["code"] for row in repair.payload["issues"]] == ["missing_protected"]
+    told = json.loads(run.model.prompts[-2].user)
+    assert told["must_cite"] == ["answer:a04"]
+    found = Review.objects.order_by("number").first()
+    [issue_found] = found.issues
+    assert (issue_found["origin"], issue_found["proven"], found.missing) == (
+        "code",
+        True,
+        ["answer:a04"],
+    )
+    assert state["review"]["missing_protected"] == [] and state["review"]["number"] == 2
+
+
+def test_a_repair_that_does_not_cite_what_it_must_fails_and_is_not_stored(world, trip, stands):
+    run = protected_by_both(world, trip, stands)
+    to_a_written_book(run)
+    run.review(CLEAN)
+    run.write("u01", written.the_first())  # the repair cites nothing new
+    run.drain()
+    (repair,) = run.repairs()
+    assert repair.status == FAILED and repair.error["code"] == "invalid_contract"
+    assert {row["code"] for row in repair.error["details"]["problems"]} == {"protected"}
+    state = run.state()
+    assert state["status"] == "failed" and state["flow"]["failed"]["operation"] == "l5_write"
+    assert Manuscript.objects.count() == 2 and len(run.reviews()) == 1
+    assert run.asked("l5_review") == ["global"]
+
+
+def to_the_replan(run: Run) -> None:
+    """Both units are repaired once for an issue of their own, and the repair
+    of the second unit leaves the protected answer out. No unit has a repair
+    left, so only a new plan can cure it: the plan is made again and written
+    with the answer cited."""
+    run.plan(run.material.plan, run.material.plan)
+    to_a_written_book(run, second=citing_the_protected())
+    run.review(
+        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
+        CLEAN,
+    )
+    run.run(run.reviews()[0])
+    both_repaired(run)
+    for job in run.repairs():
+        run.run(job)
+    assert [job.status for job in run.repairs()] == [DONE, DONE]
+    run.run(run.reviews()[-1])  # the answer is uncited and neither unit may be repaired
+    (replan,) = [job for job in run.jobs("l5_plan") if "replan_of" in job.payload]
+    run.run(replan)
+    run.write("u01", written.the_first())
+    run.write("u02", citing_the_protected())
+    for job in run.jobs("l5_write"):
+        if job.status == QUEUED:
+            run.run(job)
+
+
+def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_text(
+    world, trip, stands
+):
+    run = protected_by_both(world, trip, stands)
+    to_the_replan(run)
+    run.review(CLEAN)
+    run.drain()
+    first_plan, second_plan = EditorialPlan.objects.order_by("number")
+    (replan,) = [job for job in run.jobs("l5_plan") if "replan_of" in job.payload]
+    second_review = Review.objects.filter(plan=first_plan).order_by("number")[1]
+    assert replan.payload == {"replan_of": str(second_review.id)}
+    assert (second_plan.number, second_plan.supersedes_id) == (2, first_plan.id)
+    assert replan.result["replan_of"] == replan.payload["replan_of"]
+    state = run.state()
+    assert (state["status"], state["ready"], state["plan"]["number"]) == ("ready", True, 2)
+    assert state["rounds"]["replans"] == {"used": 1, "limit": 1}
+    assert set(state["rounds"]["repairs"]["units"].values()) == {0}  # new units, none repaired
+    assert Review.objects.count() == 3 and EditorialPlan.objects.count() == 2
+
+
+def test_the_second_time_only_a_replan_would_cure_it_the_flow_fails_with_the_source_named(
+    world, trip, stands
+):
+    run = protected_by_both(world, trip, stands)
+    to_the_replan(run)
+    # In the new plan the same thing happens once more, and no replan is left.
+    run.review(
+        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
+        CLEAN,
+    )
+    both_repaired(run)
+    run.drain()
+    last = run.reviews()[-1]
+    assert last.status == FAILED and last.error["code"] == "missing_protected"
+    assert [row["source_refs"] for row in last.error["details"]["issues"]] == [["answer:a04"]]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("failed", False)
+    assert (state["rounds"]["replans"]["used"], state["plan"]["number"]) == (1, 2)
+    assert EditorialPlan.objects.count() == 2
+
+
+# --- The revision moves, a step fails ------------------------------------
+
+
+def test_when_the_revision_moves_while_a_unit_is_written_the_job_ends_stale(material, stands):
+    run = Run(stands, material)
+    run.plan(run.material.plan)
+    run.run(run.start())
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+    first, second = run.jobs("l5_write")
+    run.run(first)
+
+    def correction(_prompt, _job):
+        # The person changed the trip while the model was writing.
+        assert written.next_revision(run.trip) == 2
+        run.queue.revision_advanced(run.trip, 2)
+
+    run.model.on_call = correction
+    run.run(second)
+    run.model.on_call = None
+    assert (second.status, second.result) == (STALE, None)
+    assert len(run.asked("l5_write")) == 2  # the model was asked; nothing was stored
+    assert written.everything_stored(run.trip) == written.ONE_UNIT
+    assert run.reviews() == []  # the stale job enqueued nothing
+    state = run.state()
+    assert (state["revision"], state["plan"], state["status"], state["units"]) == (
+        2,
+        None,
+        "empty",
+        [],
+    )
+    assert state["flow"] == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    assert Manuscript.objects.count() == 1  # the first unit stays as it was written
+    # The new revision starts its own flow; the old one is not restarted.
+    job, created = stands.jobs.enqueue(run.trip, operation="l5_plan", revision=2)
+    assert created and job.revision == 2 and second.status == STALE
+
+
+def test_a_job_of_an_earlier_revision_is_stale_before_the_model_is_asked(material, stands):
+    run = Run(stands, material)
+    run.plan(run.material.plan)
+    job = run.start()
+    assert written.next_revision(run.trip) == 2
+    run.run(job)
+    assert (job.status, run.model.asked) == (STALE, [])
+
+
+def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_for_it(runner):
+    run = runner
+    run.to_the_review()
+    first = run.ref("u01")
+    unfinished = written.the_first()
+    del unfinished["blocks"][1]  # a text spec nobody fills: refused and not stored
+    run.review(
+        review(
+            issue("generic_filler", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        )
+    )
+    run.model.feed("l5_review", "global", CLEAN)
+    run.write("u01", unfinished)
+    run.write("u02", another_title())
+    run.drain()
+    repairs = {job.payload["unit_ref"]: job for job in run.repairs()}
+    assert (repairs[first].status, repairs[run.ref("u02")].status) == (FAILED, DONE)
+    first_review, waiting = run.reviews()
+    assert (first_review.status, waiting.status) == (DONE, DONE)
+    assert (waiting.result["state"], waiting.result["units"]) == ("waiting", [first])
+    assert run.asked("l5_review") == ["global"]  # the second review asked nothing yet
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("failed", False)
+    assert state["flow"]["failed"]["operation"] == "l5_write"
+    assert state["flow"]["failed"]["job_id"] == str(repairs[first].id)
+
+    # The one action that helps: the failed step runs again through the runner.
+    answer = services.retry_failed(run.trip)
+    assert answer == {"job_id": str(repairs[first].id), "operation": "l5_write"}
+    run.write("u01", written.the_first())
+    run.drain()
+    assert repairs[first].status == DONE and repairs[first].attempts == 2
+    assert run.state()["ready"] is True
+    assert run.asked("l5_review") == ["global", "global"]
+    with pytest.raises(ApiError) as caught:
+        services.retry_failed(run.trip)
+    assert (caught.value.status, run.queue.retried) == (409, [repairs[first].id])
+
+
+def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried_again(runner):
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    run.write("u02", throttled("The model is busy."), another_title())
+    run.drain()
+    (repair,) = run.repairs()
+    assert (repair.status, repair.error["code"]) == (FAILED, "throttled")
+    assert len(run.reviews()) == 1  # the round is not over: nothing reviews it
+    state = run.state()
+    assert (state["status"], state["flow"]["failed"]["job_id"]) == ("failed", str(repair.id))
+    services.retry_failed(run.trip)
+    run.drain()
+    assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 2, True)
+
+
+# --- The bounds are settings --------------------------------------------------------------------
+
+
+def test_the_bounds_are_the_values_of_the_specification_and_are_settings(runner, settings):
+    assert (flow.repair_limit(), flow.replan_limit()) == (1, 1)
+    settings.L5_MAX_REPAIRS_PER_UNIT = 2
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(issue("unsupported_fact")),
+        review(issue("contradiction")),
+        review(issue("scope_error", severity="minor")),
+    )
+    run.write("u02", another_title(), another_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert state["rounds"]["repairs"] == {
+        "limit": 2,
+        "units": {run.ref("u01"): 0, run.ref("u02"): 2},
+    }
+    assert len(run.repairs()) == 2 and [job.status for job in run.reviews()] == [DONE, DONE, DONE]
+
+
+def test_the_two_limits_are_validated_and_named_like_the_other_caps():
+    assert {"L5_MAX_REPAIRS_PER_UNIT", "L5_MAX_REPLANS"} <= set(config._POSITIVE_CAPS)
+    broken = SimpleNamespace(L5_MAX_REPAIRS_PER_UNIT=0, L5_MAX_REPLANS="2")
+    found = [line for line in config.validate_settings(broken) if line.startswith("L5_MAX")]
+    assert found == [
+        "L5_MAX_REPAIRS_PER_UNIT: must be at least 1, got 0",
+        "L5_MAX_REPLANS: must be an integer, got '2'",
+    ]
+    example = (handoff.ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "L5_MAX_REPAIRS_PER_UNIT=1" in example and "L5_MAX_REPLANS=1" in example
+
+
+# --- The explicit Generate and the approval ----------------------------------------------------
+
+
+def test_generate_starts_one_plan_job_for_the_revision_in_force_and_refuses_an_open_interview(
+    material, stands
+):
+    trip = material.trip
+    with pytest.raises(ApiError) as caught:
+        services.generate(trip, close_interview=False, idempotency_key="ask-1")
+    assert (caught.value.code, caught.value.status, caught.value.details) == (
+        "interview_open",
+        409,
+        {"revision": 1, "phase": "draft"},
+    )
+    Trip.objects.filter(pk=trip.pk).update(phase="interviewing")
+    with pytest.raises(ApiError) as caught:
+        services.generate(trip, close_interview=True, idempotency_key="ask-2")
+    assert caught.value.code == "interview_open"  # nothing closes the interview yet
+    assert Trip.objects.get(pk=trip.pk).phase == "interviewing" and stands.queue.jobs == []
+
+    Trip.objects.filter(pk=trip.pk).update(phase="interview_closed")
+    answer = services.generate(trip, close_interview=False, idempotency_key="ask-3")
+    (job,) = stands.queue.jobs
+    assert answer == {"job_id": str(job.id), "revision": 1, "phase": "interview_closed"}
+    assert (job.operation, job.status, job.payload) == ("l5_plan", QUEUED, {})
+    # Sent again for the same revision, under the same key or another: the same job.
+    assert services.generate(trip, close_interview=False, idempotency_key="ask-4") == answer
+    assert services.generate(trip, close_interview=False, idempotency_key="ask-3") == answer
+    assert len(stands.queue.jobs) == 1
+    with pytest.raises(ApiError) as caught:  # the same key, another request
+        services.generate(trip, close_interview=True, idempotency_key="ask-3")
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    for bad in (None, "", "has spaces"):
+        with pytest.raises(ApiError) as caught:
+            services.generate(trip, close_interview=False, idempotency_key=bad)
+        assert caught.value.status == 400
+    with pytest.raises(ApiError) as caught:
+        services.generate(trip, close_interview="yes", idempotency_key="ask-5")
+    assert caught.value.details == {"close_interview": [services.CLOSE_INTERVIEW_MESSAGE]}
+    with pytest.raises(ApiError) as caught:
+        services.generate(trip, close_interview=False, idempotency_key="ask-6", expected_revision=2)
+    assert (caught.value.status, caught.value.details) == (
+        409,
+        {"revision": 1, "expected_revision": 2},
+    )
+    assert len(stands.queue.jobs) == 1
+
+
+def test_generate_closes_the_interview_through_the_trips_service_where_there_is_one(
+    material, stands, monkeypatch
+):
+    trip = material.trip
+    Trip.objects.filter(pk=trip.pk).update(phase="interviewing")
+    closed = []
+
+    def close_interview(owned):
+        closed.append(owned.phase)
+        Trip.objects.filter(pk=owned.pk).update(phase="interview_closed")
+
+    monkeypatch.setattr(trips_services, "close_interview", close_interview, raising=False)
+    answer = services.generate(trip, close_interview=True, idempotency_key="ask-1")
+    assert closed == ["interviewing"]
+    assert (answer["phase"], Trip.objects.get(pk=trip.pk).phase) == ("interview_closed",) * 2
+    assert len(stands.queue.jobs) == 1
+
+
+def test_approve_is_the_human_gate_of_a_text_that_is_ready_and_is_read_from_its_own_row(runner):
+    run = runner
+    trip = run.trip
+    with pytest.raises(ApiError) as caught:
+        services.approve(trip, idempotency_key="ok-1")
+    assert (caught.value.code, caught.value.status) == ("not_ready", 409)
+    assert caught.value.details == {
+        "revision": 1,
+        "complete": False,
+        "reviewed": False,
+        "missing_protected": [],
+        "status": "empty",
+    }
+    assert Approval.objects.count() == 0
+
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    with pytest.raises(ApiError) as caught:
+        services.approve(trip, idempotency_key="ok-2", expected_revision=2)
+    assert caught.value.status == 409 and Approval.objects.count() == 0
+    answer = services.approve(trip, idempotency_key="ok-1")
+    found = Review.objects.get()
+    approval = Approval.objects.get()
+    assert (approval.user_id, approval.revision.number) == (trip.owner_id, 1)
+    assert (approval.review, approval.input_hash) == (found, found.manuscript_hash)
+    assert answer == {
+        "trip_id": str(trip.id),
+        "revision": 1,
+        "review_id": str(found.id),
+        "approved_at": iso(approval.approved_at),
+    }
+    assert services.approve(trip, idempotency_key="ok-1") == answer  # sent again
+    with pytest.raises(ApiError) as caught:
+        services.approve(trip, idempotency_key="ok-3")
+    assert (caught.value.code, caught.value.status) == ("already_approved", 409)
+    assert Approval.objects.count() == 1
+
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("approved", True)
+    assert state["approval"] == {
+        "revision": 1,
+        "approved_at": iso(approval.approved_at),
+        "user_id": str(trip.owner_id),
+    }
+    # The approval is of one revision: it says nothing of the next.
+    assert written.next_revision(trip) == 2
+    assert run.state()["approval"] is None
+
+
+def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(runner):
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(issue("unsupported_fact", severity="major")), review(issue("unsupported_fact"))
+    )
+    run.write("u02", another_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("failed", False)
+    assert state["review"]["issues"][0]["severity"] == "critical"
+    with pytest.raises(ApiError) as caught:
+        services.approve(run.trip, idempotency_key="ok-1")
+    assert (caught.value.code, caught.value.details["status"]) == ("not_ready", "failed")

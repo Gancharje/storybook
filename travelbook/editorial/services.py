@@ -479,7 +479,7 @@ def manuscript_state(trip) -> dict[str, Any]:
                 plan,
                 review,
                 units=units,
-                repairs=repairs,
+                repairs=flow.repairs_used(units, before=review),
                 replans=state["rounds"]["replans"]["used"],
                 repair_limit=flow.repair_limit(),
                 replan_limit=flow.replan_limit(),
@@ -496,14 +496,14 @@ def manuscript_state(trip) -> dict[str, Any]:
         state["ready"] = bool(state["complete"] and settled)
     if approval is not None:
         state["status"] = "approved"
-    elif reported["status"] in ("failed", "running", "stopped"):
+    elif reported["status"] in ("failed", "running"):
         state["status"] = reported["status"]
     elif state["ready"]:
-        state["status"] = "ready"
+        state["status"] = "ready"  # a fact of the rows: a job cancelled around it undoes nothing
     elif plan is None:
         state["status"] = "empty"
     else:
-        state["status"] = "waiting"
+        state["status"] = "stopped" if reported["status"] == "stopped" else "waiting"
     return state
 
 
