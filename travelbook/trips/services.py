@@ -25,7 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from travelbook.core.clock import iso
-from travelbook.core.errors import forbidden, invalid, not_found, unauthenticated
+from travelbook.core.errors import conflict, forbidden, invalid, not_found, unauthenticated
 from travelbook.core.storage import (
     InvalidKey,
     LocalStorage,
@@ -150,6 +150,36 @@ def trip_payload(trip: Trip) -> dict:
     }
 
 
+def revision_in_force(trip: Trip, *, expected_revision: int | None = None) -> Revision:
+    """The revision the trip is in now, read from the database.
+
+    For a service of another module that stamps its result with a revision. A
+    result that was made for another revision gets 409 with the number in
+    force, and so does a write on a trip that was deleted or removed: nothing
+    is stamped with a revision that is not the trip's. The instance given is
+    brought up to date.
+    """
+    try:
+        current = Trip.objects.only("active", "current_revision").get(pk=trip.pk)
+    except (ValidationError, ValueError, TypeError):
+        raise conflict("The trip could not be found.") from None
+    except Trip.DoesNotExist:
+        raise conflict("The trip was deleted.") from None
+    if not current.active:
+        raise conflict("The trip was deleted.")
+    if expected_revision is not None and current.current_revision != expected_revision:
+        raise conflict(
+            "The trip changed since this result was made.",
+            {"revision": current.current_revision, "expected_revision": expected_revision},
+        )
+    trip.active = current.active
+    trip.current_revision = current.current_revision
+    try:
+        return Revision.objects.get(trip_id=trip.pk, number=current.current_revision)
+    except Revision.DoesNotExist:
+        raise conflict("The trip has no revision to write into.") from None
+
+
 def open_private_file(user, trip_id, key: str) -> PrivateFile:
     """Open a stored file of the caller's trip; 404 for anything else.
 
@@ -181,6 +211,7 @@ __all__ = [
     "create_trip",
     "get_trip",
     "open_private_file",
+    "revision_in_force",
     "trip_payload",
     "trips_of",
 ]

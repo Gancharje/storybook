@@ -1,0 +1,99 @@
+{
+  "title": "Вкусы и маленькие встречи",
+  "motif": null,
+  "voice": "first_person",
+  "concept": "Тематическая миниатюра без вымышленного сквозного сюжета.",
+  "units": [
+    {
+      "local_id": "u01",
+      "kind": "topic",
+      "scope_ref": "topic:food",
+      "source_refs": [
+        "asset:p01",
+        "asset:p02",
+        "answer:a01",
+        "answer:a02"
+      ],
+      "visual_request_refs": [
+        "request:hero",
+        "request:header"
+      ],
+      "protected_refs": [
+        "asset:p01"
+      ],
+      "representation_preference": "documentary",
+      "intent": "Сопоставить разные впечатления без преувеличения",
+      "texts": [
+        {
+          "local_id": "title",
+          "type": "T01",
+          "role": "title",
+          "subject_ref": "topic:food",
+          "scope_ref": "topic:food",
+          "source_refs": [
+            "asset:p01",
+            "asset:p02"
+          ],
+          "word_band": "micro",
+          "purpose": "Название темы"
+        },
+        {
+          "local_id": "note",
+          "type": "T05",
+          "role": "impression",
+          "subject_ref": "topic:food",
+          "scope_ref": "topic:food",
+          "source_refs": [
+            "answer:a01",
+            "answer:a02"
+          ],
+          "word_band": "short",
+          "purpose": "Личная оценка"
+        }
+      ]
+    },
+    {
+      "local_id": "u02",
+      "kind": "episode",
+      "scope_ref": "memory:m01",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "visual_request_refs": [
+        "request:scene"
+      ],
+      "protected_refs": [
+        "memory:m01"
+      ],
+      "representation_preference": "auto",
+      "intent": "Рассказать только подтверждённое предложение",
+      "texts": [
+        {
+          "local_id": "title2",
+          "type": "T10",
+          "role": "title",
+          "subject_ref": "memory:m01",
+          "scope_ref": "memory:m01",
+          "source_refs": [
+            "answer:a05"
+          ],
+          "word_band": "micro",
+          "purpose": "Название эпизода"
+        },
+        {
+          "local_id": "story",
+          "type": "T07",
+          "role": "story",
+          "subject_ref": "memory:m01",
+          "scope_ref": "memory:m01",
+          "source_refs": [
+            "answer:a05"
+          ],
+          "word_band": "short",
+          "purpose": "Короткое воспоминание"
+        }
+      ]
+    }
+  ],
+  "exclusions": []
+}

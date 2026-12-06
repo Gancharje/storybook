@@ -1,0 +1,72 @@
+{
+  "claims": [
+    {
+      "local_id": "k01",
+      "subject_ref": "object:vendor",
+      "scope_ref": "memory:m01",
+      "predicate": "offered_to_cook",
+      "value": true,
+      "certainty": "stated",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "exact_excerpt": "Продавец предложил самому приготовить блинчик."
+    }
+  ],
+  "memories": [
+    {
+      "local_id": "m01",
+      "existing_ref": null,
+      "original_answer_refs": [
+        "answer:a05"
+      ],
+      "summary": "Продавец предложил приготовить блинчик; неизвестно, согласился ли путешественник.",
+      "claim_refs": [
+        "claim:k01"
+      ],
+      "topic_refs": [
+        "topic:food"
+      ],
+      "event_asset_ids": [],
+      "context_asset_ids": [
+        "asset:p02"
+      ],
+      "visual_constraints": [
+        "Не изображать приготовление пользователем как факт"
+      ],
+      "priority": "high"
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "scene",
+      "type": "V08",
+      "role": "scene",
+      "subject_ref": "memory:m01",
+      "scope_ref": "memory:m01",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "description": "Продавец предлагает приготовить блинчик; только предложение, без последующего действия",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "memory_ref": "memory:m01",
+        "description": "Продавец предложил приготовить блинчик, реакция неизвестна",
+        "constraints": [
+          "Не изображать последующее действие как факт"
+        ]
+      }
+    }
+  ],
+  "action": {
+    "type": "finish_interview",
+    "target_ref": null,
+    "parent_memory_ref": null,
+    "new_goal": null,
+    "question": null,
+    "reason": "Эпизод сохранён; дополнительных вопросов не нужно.",
+    "replace_unstarted_funnel_ref": null
+  },
+  "fallback_actions": []
+}

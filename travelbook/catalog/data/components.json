@@ -1,0 +1,486 @@
+[
+  {
+    "id": "V01",
+    "name": "Фото",
+    "activation": "L1 / загрузка",
+    "required_evidence": "asset_id, размер, разрешение",
+    "production": "копирование, цветокоррекция, crop",
+    "format_geometry": "JPEG/PNG; исходная пропорция",
+    "fallback": "другое подтверждённое фото, кроме выбранного главным",
+    "slot_roles": [
+      "hero",
+      "detail",
+      "context",
+      "collection"
+    ]
+  },
+  {
+    "id": "V02",
+    "name": "Фотовырезка",
+    "activation": "L1 / объект выбран",
+    "required_evidence": "asset_id, bbox, проверенная alpha-маска",
+    "production": "сегментация по запросу",
+    "format_geometry": "PNG alpha; естественная",
+    "fallback": "V01 кроп или V03 при наличии источника",
+    "slot_roles": [
+      "detail",
+      "collection"
+    ]
+  },
+  {
+    "id": "V03",
+    "name": "Предметная иллюстрация",
+    "activation": "L1–4 / предмет выбран",
+    "required_evidence": "object_id, фото или достаточное описание",
+    "production": "генерация/стилизация с референсом",
+    "format_geometry": "PNG alpha/SVG; естественная",
+    "fallback": "V02/V01, если тот же предмет",
+    "slot_roles": [
+      "detail",
+      "collection"
+    ]
+  },
+  {
+    "id": "V04",
+    "name": "Архитектурная зарисовка",
+    "activation": "L1–2 / здание выбрано",
+    "required_evidence": "object_id, визуальный источник здания",
+    "production": "стилизация, сохранение узнаваемых черт",
+    "format_geometry": "PNG/SVG; 2:3–3:2",
+    "fallback": "V01 того же объекта",
+    "slot_roles": [
+      "detail",
+      "collection",
+      "scene"
+    ]
+  },
+  {
+    "id": "V05",
+    "name": "Персонаж",
+    "activation": "L1,4 / человек нужен",
+    "required_evidence": "entity_id, разрешение на использование лица или условный силуэт",
+    "production": "генерация с референсом либо обезличенный силуэт",
+    "format_geometry": "PNG alpha; 2:3–1:1",
+    "fallback": "силуэт, либо исключить",
+    "slot_roles": [
+      "detail",
+      "character"
+    ]
+  },
+  {
+    "id": "V06",
+    "name": "Заглавная иллюстрация",
+    "activation": "L2 / тема",
+    "required_evidence": "topic_id, visual subject refs",
+    "production": "тематическая композиция без выдуманного события",
+    "format_geometry": "PNG/SVG; 3:2–4:1 по слоту",
+    "fallback": "шаблон без заглавной иллюстрации",
+    "slot_roles": [
+      "header_art"
+    ]
+  },
+  {
+    "id": "V07",
+    "name": "Панорама",
+    "activation": "L1–2 / пространственная сцена",
+    "required_evidence": "подтверждённое изображение/пространство",
+    "production": "кроп или стилизация",
+    "format_geometry": "JPEG/PNG; 2:1–4:1",
+    "fallback": "V01 с подходящим кадром",
+    "slot_roles": [
+      "hero",
+      "scene"
+    ]
+  },
+  {
+    "id": "V08",
+    "name": "Сюжетная сцена",
+    "activation": "L4 / эпизод пригоден",
+    "required_evidence": "memory_id, подтверждённые действия, ограничения",
+    "production": "генерация условной сцены, без новых фактов",
+    "format_geometry": "PNG/SVG; 3:2–2:3",
+    "fallback": "контекстное фото или текстовый шаблон",
+    "slot_roles": [
+      "scene"
+    ]
+  },
+  {
+    "id": "V09",
+    "name": "Комиксный кадр",
+    "activation": "L4 / отдельное действие",
+    "required_evidence": "memory_id, beat_id, известный участник/действие",
+    "production": "генерация кадра, реплики отдельно",
+    "format_geometry": "PNG/SVG; 1:1–3:2",
+    "fallback": "V08 или T07, сменить шаблон",
+    "slot_roles": [
+      "panel_1",
+      "panel_2",
+      "panel_3"
+    ]
+  },
+  {
+    "id": "V10",
+    "name": "Увеличенная деталь",
+    "activation": "L1 / фрагмент",
+    "required_evidence": "asset_id, bbox, достаточное разрешение",
+    "production": "кроп/маска без добавления деталей",
+    "format_geometry": "JPEG/PNG; 1:1–3:2",
+    "fallback": "V01 того же предмета",
+    "slot_roles": [
+      "detail",
+      "collection"
+    ]
+  },
+  {
+    "id": "V11",
+    "name": "Карта",
+    "activation": "L2–4 / известная география",
+    "required_evidence": "места и координаты или достоверные топологические связи",
+    "production": "SVG по данным; не генерация географии",
+    "format_geometry": "SVG/PDF; 1:1–3:2",
+    "fallback": "схематическая карта только с известными связями или другой шаблон",
+    "slot_roles": [
+      "map"
+    ]
+  },
+  {
+    "id": "V12",
+    "name": "Артефакт",
+    "activation": "L1–4 / имеется документ",
+    "required_evidence": "исходное изображение, право использования",
+    "production": "выпрямление, кроп, редактирование личных данных",
+    "format_geometry": "PNG/JPEG; естественная",
+    "fallback": "пропуск; не подделывать билет",
+    "slot_roles": [
+      "artifact"
+    ]
+  },
+  {
+    "id": "I01",
+    "name": "Шкала оценки",
+    "activation": "L3 / выбран вариант шкалы",
+    "required_evidence": "claim_id, шкала, выбранная категория",
+    "production": "SVG, категория без придуманного числа",
+    "format_geometry": "SVG; 3:1–5:1",
+    "fallback": "T05",
+    "slot_roles": [
+      "rating"
+    ]
+  },
+  {
+    "id": "I02",
+    "name": "Пиктограмма",
+    "activation": "L3–4 / подтверждённый признак",
+    "required_evidence": "claim_id, subject_id, label",
+    "production": "словарь SVG + подпись",
+    "format_geometry": "SVG; 1:1–3:1",
+    "fallback": "T05 с тем же признаком",
+    "slot_roles": [
+      "sensory"
+    ]
+  },
+  {
+    "id": "I03",
+    "name": "Маркер фаворита",
+    "activation": "L3 / явное предпочтение",
+    "required_evidence": "claim_id, subject_id",
+    "production": "SVG + текст",
+    "format_geometry": "SVG; 3:1–5:1",
+    "fallback": "T05; не выводить из выбора фото",
+    "slot_roles": [
+      "favorite"
+    ]
+  },
+  {
+    "id": "I04",
+    "name": "Крупное число",
+    "activation": "L1–4 / число подтверждено",
+    "required_evidence": "value, unit, scope, evidence",
+    "production": "типографика кодом",
+    "format_geometry": "вектор; 1:1–3:1",
+    "fallback": "T05/T09",
+    "slot_roles": [
+      "number"
+    ]
+  },
+  {
+    "id": "I05",
+    "name": "Выноска",
+    "activation": "L1–4 / есть деталь",
+    "required_evidence": "subject_id, anchor_id, характеристика",
+    "production": "SVG линия + текст по фиксированному якорю",
+    "format_geometry": "вектор; геометрия слота",
+    "fallback": "T04 рядом с тем же объектом",
+    "slot_roles": [
+      "callout"
+    ]
+  },
+  {
+    "id": "I06",
+    "name": "Палитра",
+    "activation": "L1–3 / извлечены цвета",
+    "required_evidence": "asset_id, swatches; отдельно личная ассоциация",
+    "production": "квантование цвета кодом",
+    "format_geometry": "SVG; 4:1–6:1",
+    "fallback": "пропуск или иной шаблон",
+    "slot_roles": [
+      "palette"
+    ]
+  },
+  {
+    "id": "I07",
+    "name": "Диаграмма",
+    "activation": "L1–4 / измеримые данные",
+    "required_evidence": "значения, единицы, знаменатель при необходимости",
+    "production": "SVG из данных",
+    "format_geometry": "SVG; 3:2–1:1",
+    "fallback": "T05 с подтверждёнными числами",
+    "slot_roles": [
+      "chart"
+    ]
+  },
+  {
+    "id": "I08",
+    "name": "Схема действий",
+    "activation": "L1,4 / известны шаги",
+    "required_evidence": "step_ids, известный порядок",
+    "production": "SVG + текст",
+    "format_geometry": "SVG; 3:1 или 1:2",
+    "fallback": "T07 без выдуманных этапов",
+    "slot_roles": [
+      "process"
+    ]
+  },
+  {
+    "id": "I09",
+    "name": "Сравнение",
+    "activation": "L2–4 / общая ось сравнения",
+    "required_evidence": "subjects, criterion, values/claims",
+    "production": "таблица/SVG",
+    "format_geometry": "SVG/PDF; 3:2–1:1",
+    "fallback": "T05 по отдельным предметам",
+    "slot_roles": [
+      "comparison"
+    ]
+  },
+  {
+    "id": "T01",
+    "name": "Заглавие темы",
+    "activation": "L2; редактура L5",
+    "required_evidence": "topic_id, название",
+    "production": "LLM 5 по смыслу темы",
+    "format_geometry": "UTF-8; 1–3 строки",
+    "fallback": "краткое название L2",
+    "slot_roles": [
+      "title"
+    ]
+  },
+  {
+    "id": "T02",
+    "name": "Вводный текст",
+    "activation": "L5 / есть материал",
+    "required_evidence": "source_ids, topic_id",
+    "production": "литературная редактура",
+    "format_geometry": "UTF-8; по бюджету слота",
+    "fallback": "шаблон без вступления",
+    "slot_roles": [
+      "intro"
+    ]
+  },
+  {
+    "id": "T03",
+    "name": "Название предмета",
+    "activation": "L1–2 / объект",
+    "required_evidence": "object_id, подтверждённое название",
+    "production": "текст; редактура L5",
+    "format_geometry": "UTF-8; 1–2 строки",
+    "fallback": "видовое нейтральное имя",
+    "slot_roles": [
+      "caption"
+    ]
+  },
+  {
+    "id": "T04",
+    "name": "Подпись к изображению",
+    "activation": "L1–5 / связанный визуальный источник",
+    "required_evidence": "asset/object_id, source_ids",
+    "production": "текст без домыслов",
+    "format_geometry": "UTF-8; 1–3 строки",
+    "fallback": "T03 или иной шаблон",
+    "slot_roles": [
+      "caption"
+    ]
+  },
+  {
+    "id": "T05",
+    "name": "Личный комментарий",
+    "activation": "L3–5 / явный ответ",
+    "required_evidence": "claim_id, subject_id, scope",
+    "production": "редактура без изменения оценки",
+    "format_geometry": "UTF-8; по бюджету",
+    "fallback": "прямая подтверждённая формулировка",
+    "slot_roles": [
+      "impression",
+      "caption",
+      "sensory"
+    ]
+  },
+  {
+    "id": "T06",
+    "name": "Цитата",
+    "activation": "L4–5 / дословный фрагмент",
+    "required_evidence": "answer_id, точный диапазон",
+    "production": "точное извлечение текста",
+    "format_geometry": "UTF-8; 1–5 строк",
+    "fallback": "T05 без кавычек, если пересказ",
+    "slot_roles": [
+      "quote"
+    ]
+  },
+  {
+    "id": "T07",
+    "name": "Литературная миниатюра",
+    "activation": "L4 / память; L5 / текст",
+    "required_evidence": "memory_id, source_ids, literary text",
+    "production": "LLM 5; сохранение смысла",
+    "format_geometry": "UTF-8; короткий/длинный бюджет",
+    "fallback": "редакторское сокращение или другая страница",
+    "slot_roles": [
+      "story",
+      "story_2"
+    ]
+  },
+  {
+    "id": "T08",
+    "name": "Реплика персонажа",
+    "activation": "L4–5 / известная реплика",
+    "required_evidence": "memory_id, speaker_id, verbatim",
+    "production": "текст отдельно от графики",
+    "format_geometry": "UTF-8; 1–3 строки",
+    "fallback": "косвенная речь T07",
+    "slot_roles": [
+      "speech"
+    ]
+  },
+  {
+    "id": "T09",
+    "name": "Дата, место, координаты",
+    "activation": "L1–4 / подтверждение",
+    "required_evidence": "metadata/claim, точность, scope",
+    "production": "форматирование кодом",
+    "format_geometry": "UTF-8; 1–2 строки",
+    "fallback": "убрать неизвестную часть",
+    "slot_roles": [
+      "meta"
+    ]
+  },
+  {
+    "id": "T10",
+    "name": "Крупная фраза",
+    "activation": "L5 / мотив",
+    "required_evidence": "source_ids, редакторский заголовок",
+    "production": "литературная формулировка без ложной цитаты",
+    "format_geometry": "UTF-8; 1–4 строки",
+    "fallback": "T01 или иной шаблон",
+    "slot_roles": [
+      "title",
+      "pull"
+    ]
+  },
+  {
+    "id": "D01",
+    "name": "Стрелка",
+    "activation": "шаблон",
+    "required_evidence": "якоря, если связывает факты",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "пропуск",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D02",
+    "name": "Пунктир",
+    "activation": "шаблон",
+    "required_evidence": "якоря; не имитировать маршрут без данных",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "пропуск",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D03",
+    "name": "Рамка",
+    "activation": "шаблон",
+    "required_evidence": "геометрия",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "нет",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D04",
+    "name": "Медальон",
+    "activation": "шаблон",
+    "required_evidence": "геометрия маски",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "нет",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D05",
+    "name": "Штамп",
+    "activation": "шаблон",
+    "required_evidence": "декоративная надпись; не поддельный документ",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "пропуск",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D06",
+    "name": "Лента",
+    "activation": "шаблон",
+    "required_evidence": "геометрия и слой",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "пропуск",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D07",
+    "name": "Фактура",
+    "activation": "шаблон",
+    "required_evidence": "style_id, лицензия",
+    "production": "фон/паттерн",
+    "format_geometry": "SVG/PNG; масштаб печати",
+    "fallback": "плоский фон",
+    "slot_roles": [
+      "decoration"
+    ]
+  },
+  {
+    "id": "D08",
+    "name": "Разделитель",
+    "activation": "шаблон",
+    "required_evidence": "геометрия",
+    "production": "SVG",
+    "format_geometry": "вектор; фиксировано",
+    "fallback": "пропуск",
+    "slot_roles": [
+      "decoration"
+    ]
+  }
+]

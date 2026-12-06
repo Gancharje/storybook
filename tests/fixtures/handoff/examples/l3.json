@@ -1,0 +1,149 @@
+{
+  "funnels": [
+    {
+      "local_id": "f01",
+      "scope_kind": "topic",
+      "scope_ref": "topic:food",
+      "title": "Вкусы",
+      "information_goal": "Вспомнить личные впечатления",
+      "steps": [
+        {
+          "stage": 1,
+          "variants": [
+            {
+              "id": "q1",
+              "guard_option_ids": [],
+              "kind": "single",
+              "question": "Как тебе местная кухня?",
+              "options": [
+                {
+                  "id": "mixed",
+                  "label": "Смешанные впечатления",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "impression",
+                      "value": "mixed"
+                    }
+                  ],
+                  "request_drafts": []
+                },
+                {
+                  "id": "no",
+                  "label": "Не пробовал",
+                  "status": "not_tried",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                },
+                {
+                  "id": "unknown",
+                  "label": "Не помню",
+                  "status": "unknown",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 2
+            }
+          ]
+        },
+        {
+          "stage": 2,
+          "variants": [
+            {
+              "id": "q2",
+              "guard_option_ids": [],
+              "kind": "multiple",
+              "question": "Какие особенности еды запомнились?",
+              "options": [
+                {
+                  "id": "spicy",
+                  "label": "Некоторые блюда слишком острые",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "sensory",
+                      "value": "some_dishes_too_spicy"
+                    }
+                  ],
+                  "request_drafts": [
+                    {
+                      "local_id": "spicy_marker",
+                      "type": "I02",
+                      "role": "sensory",
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "description": "Пиктограмма остроты для общей оценки кухни, не для конкретного блюда",
+                      "visual_constraints": [
+                        "Не назначать числовую оценку"
+                      ],
+                      "priority": "normal",
+                      "payload": {
+                        "claim_ref": "claim:option0",
+                        "icon_key": "spicy",
+                        "label": "Некоторые блюда слишком острые"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "none",
+                  "label": "Ничего особенного",
+                  "status": "none",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 3
+            }
+          ]
+        },
+        {
+          "stage": 3,
+          "variants": [
+            {
+              "id": "q3",
+              "guard_option_ids": [],
+              "kind": "photo",
+              "question": "Какое фото лучше всего представляет эту тему?",
+              "options": [],
+              "photo_ids": [
+                "asset:p01",
+                "asset:p02"
+              ],
+              "photo_context_only": false,
+              "next_stage": 4
+            }
+          ]
+        },
+        {
+          "stage": 4,
+          "variants": [
+            {
+              "id": "q4",
+              "guard_option_ids": [],
+              "kind": "cue",
+              "question": "Что вспоминается, когда смотришь на выбранную фотографию?",
+              "options": [],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "active_order": [
+    "funnel:f01"
+  ],
+  "backlog_order": []
+}

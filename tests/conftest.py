@@ -1,7 +1,41 @@
-"""Shared fixtures: temporary private storage and an existing static root."""
+"""Shared fixtures: temporary private storage, an existing static root, and
+what a test of the records needs: a trip and the records of the handoff's
+synthetic example."""
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user_model
+
+from tests import handoff
+from travelbook.core import refs
+from travelbook.trips import services
+
+PHRASE = "a passphrase chosen for a test account"
+
+
+@pytest.fixture
+def registry():
+    """A resolver a test registers is gone when the test ends."""
+    before = dict(refs._resolvers)
+    yield refs
+    refs._resolvers.clear()
+    refs._resolvers.update(before)
+
+
+@pytest.fixture
+def world(registry):
+    """The records of the kinds that have no model yet (photos, answers,
+    topics), as far as a test lets them exist."""
+    known = handoff.Known()
+    known.install()
+    return known
+
+
+@pytest.fixture
+def trip(db):
+    """A trip of a person, in its first revision."""
+    user = get_user_model().objects.create_user("owner", password=PHRASE)
+    return services.create_trip(user, language="ru", consent=True)
 
 
 @pytest.fixture(autouse=True)

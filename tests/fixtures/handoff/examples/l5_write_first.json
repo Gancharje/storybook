@@ -1,0 +1,25 @@
+{
+  "unit_ref": "unit:u01",
+  "blocks": [
+    {
+      "spec_local_id": "title",
+      "text": "Вкусы путешествия",
+      "source_refs": [
+        "asset:p01",
+        "asset:p02"
+      ],
+      "visual_links": [],
+      "exact_quote": false
+    },
+    {
+      "spec_local_id": "note",
+      "text": "Не все блюда пришлись по вкусу: некоторые показались слишком острыми.",
+      "source_refs": [
+        "answer:a01",
+        "answer:a02"
+      ],
+      "visual_links": [],
+      "exact_quote": false
+    }
+  ]
+}

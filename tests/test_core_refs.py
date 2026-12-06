@@ -1,0 +1,249 @@
+"""The shared kernel on its own: typed references, who answers for them, the
+local IDs of one response, and what a provenance may hold. Nothing here opens
+the database; the verdicts are produced by resolvers the test registers."""
+
+import uuid
+
+import pytest
+
+from travelbook.core import provenance, refs
+from travelbook.core.refs import (
+    KINDS,
+    RESERVED,
+    TRIP_CONTEXT,
+    DuplicateLocalId,
+    LocalIds,
+    Ref,
+    Target,
+    Verdict,
+)
+
+THEIRS = uuid.uuid4()
+
+
+class Table:
+    """A resolver that knows a table of ``(trip, id) -> Target``."""
+
+    def __init__(self, mapping=None):
+        self.mapping = mapping or {}
+        self.asked = []
+
+    def __call__(self, trip_id, ref_id):
+        self.asked.append((trip_id, ref_id))
+        return self.mapping.get((trip_id, ref_id))
+
+
+@pytest.fixture
+def registry():
+    """Resolvers registered here are gone when the test ends."""
+    before = dict(refs._resolvers)
+    yield refs
+    refs._resolvers.clear()
+    refs._resolvers.update(before)
+
+
+def kinds_resolved_by_this_pull_request():
+    return "observation", "object", "claim", "memory", "request", "component"
+
+
+def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
+    assert KINDS == (
+        "asset",
+        "observation",
+        "object",
+        "topic",
+        "funnel",
+        "answer",
+        "claim",
+        "memory",
+        "request",
+        "component",
+        "unit",
+    )
+
+
+def test_the_owners_of_the_kinds_are_registered_when_the_application_starts():
+    # Grows with every pull request that gives a kind its model.
+    assert refs.registered() == kinds_resolved_by_this_pull_request()
+
+
+def test_a_reference_is_a_kind_and_an_id():
+    ref = Ref.parse("object:cup")
+    assert (ref.kind, ref.id, str(ref)) == ("object", "cup", "object:cup")
+    assert Ref.parse("funnel:trip_context") == TRIP_CONTEXT
+    assert Ref.parse("claim:option0").placeholder_index == 0
+    assert Ref.parse("claim:option17").placeholder_index == 17
+    assert TRIP_CONTEXT in RESERVED
+
+
+def test_a_canonical_id_is_not_a_placeholder():
+    assert Ref("claim", str(uuid.uuid4())).placeholder_index is None
+    assert Ref("claim", "options").placeholder_index is None
+    assert Ref("memory", "option0").placeholder_index is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "asset",
+        "asset:",
+        ":p01",
+        "asset:p01:extra",
+        "Asset:p01",
+        "asset:p01\n",
+        " asset:p01",
+        "asset:p01 ",
+        "asset:p 01",
+        "asset:" + "x" * 101,
+        None,
+        5,
+        b"asset:p01",
+    ],
+)
+def test_what_is_not_a_reference(text):
+    with pytest.raises(ValueError):
+        Ref.parse(text)
+
+
+def test_the_reasons_are_readable():
+    with pytest.raises(ValueError, match="written kind:id"):
+        Ref.parse("asset")
+    with pytest.raises(ValueError, match="unknown kind"):
+        Ref.parse("photo:p01")
+    with pytest.raises(ValueError, match="1 to 100 letters"):
+        Ref.parse("asset:p01\n")
+
+
+def test_valid_id_is_the_syntax_of_an_id_and_of_a_local_id():
+    assert refs.valid_id("cup") and refs.valid_id("a-b_2")
+    assert not refs.valid_id("") and not refs.valid_id("a b") and not refs.valid_id(None)
+
+
+def test_one_kind_has_one_owner(registry):
+    table = Table()
+    registry.register("asset", table)
+    registry.register("asset", table)  # the same one again changes nothing
+    with pytest.raises(ValueError, match="already answers"):
+        registry.register("asset", lambda trip_id, ref_id: None)
+    with pytest.raises(ValueError, match="no such kind"):
+        registry.register("photo", table)
+
+
+def test_a_registration_is_taken_back_only_by_its_own_resolver(registry):
+    table = Table()
+    registry.register("asset", table)
+    registry.unregister("asset", lambda trip_id, ref_id: None)
+    assert "asset" in registry.registered()
+    registry.unregister("asset", table)
+    assert "asset" not in registry.registered()
+
+
+def test_the_reserved_scope_is_not_asked_from_a_resolver(registry):
+    def nobody(trip_id, ref_id):
+        raise AssertionError("the reserved scope is not a record")
+
+    registry.register("funnel", nobody)
+    outcome = refs.resolve(uuid.uuid4(), TRIP_CONTEXT, revision=1)
+    assert outcome.ok and outcome.verdict is Verdict.RESERVED
+
+
+def test_every_verdict_comes_from_what_the_owner_answers(registry):
+    mine, ref = uuid.uuid4(), Ref("asset", str(uuid.uuid4()))
+    record = object()
+    cases = {
+        None: Verdict.DANGLING,
+        Target(record, 2, True): Verdict.STALE,
+        Target(record, 1, False): Verdict.INACTIVE,
+        Target(record, 1, True): Verdict.RESOLVED,
+        Target(record, 0, True): Verdict.RESOLVED,
+    }
+    for answer, expected in cases.items():
+        table = Table({(mine, ref.id): answer})
+        registry.register("asset", table)
+        outcome = refs.resolve(mine, ref, revision=1)
+        registry.unregister("asset", table)
+        assert outcome.verdict is expected, (answer, expected)
+        assert outcome.ok is (expected in (Verdict.RESOLVED, Verdict.RESERVED))
+        assert outcome.record is (record if expected is Verdict.RESOLVED else None)
+        assert table.asked == [(mine, ref.id)]
+
+
+def test_a_record_of_another_trip_is_as_absent_as_no_record(registry):
+    record = str(uuid.uuid4())
+    registry.register("asset", Table({(THEIRS, record): Target(object(), 1, True)}))
+    outcome = refs.resolve(uuid.uuid4(), Ref("asset", record), revision=1)
+    assert outcome.verdict is Verdict.DANGLING
+
+
+def test_a_kind_without_an_owner_confirms_nothing(registry):
+    outcome = refs.resolve(uuid.uuid4(), Ref("asset", "p01"), revision=1)
+    assert outcome.verdict is Verdict.UNOWNED and not outcome.ok
+
+
+@pytest.mark.parametrize(
+    ("verdict", "expected"),
+    [
+        (Verdict.DANGLING, "object:x is not a record of this trip"),
+        (Verdict.INACTIVE, "object:x is no longer in force"),
+        (Verdict.STALE, "was made in a later revision"),
+        (Verdict.UNOWNED, "a reference of kind object cannot be verified here"),
+    ],
+)
+def test_why_a_reference_is_refused(verdict, expected):
+    assert expected in refs.reason(refs.Resolution(Ref("object", "x"), verdict))
+
+
+def test_local_ids_become_canonical_inside_one_response():
+    local = LocalIds()
+    canonical = Ref("object", str(uuid.uuid4()))
+    assert local.declare("object", "cup", canonical) is canonical
+    assert local.canonical(Ref("object", "cup")) == canonical
+    assert local.canonical(Ref("object", str(uuid.uuid4()))) is None
+    assert local.canonical(Ref("observation", "cup")) is None
+    assert local.mapping() == {"object:cup": str(canonical)}
+
+
+def test_a_local_id_is_declared_once_whatever_its_kind():
+    local = LocalIds()
+    local.declare("object", "cup", Ref("object", str(uuid.uuid4())))
+    with pytest.raises(DuplicateLocalId):
+        local.declare("observation", "cup", Ref("observation", str(uuid.uuid4())))
+    with pytest.raises(DuplicateLocalId):
+        local.declare("object", "cup", Ref("object", str(uuid.uuid4())))
+
+
+def test_a_local_id_is_mapped_to_its_own_kind_and_must_be_a_token():
+    local = LocalIds()
+    with pytest.raises(ValueError):
+        local.declare("object", "cup", Ref("observation", str(uuid.uuid4())))
+    with pytest.raises(ValueError):
+        local.declare("object", "a cup", Ref("object", str(uuid.uuid4())))
+    with pytest.raises(ValueError):
+        local.declare("photo", "cup", Ref("photo", "x"))
+
+
+def test_a_provenance_holds_identifiers_and_hashes_only():
+    good = {
+        "producer": "L1",
+        "model_call": str(uuid.uuid4()),
+        "input_hash": "a" * 64,
+        "prompt_version": "l1@3",
+        "model_id": "google:gemma@4-31b",
+        "attempt": None,
+    }
+    assert provenance.problems(good) == []
+    assert provenance.problems(good | {"prompt": "You are …"}) == [
+        "'prompt' is not part of a provenance"
+    ]
+    assert provenance.problems(good | {"input_hash": "abc"}) == [
+        "input_hash is a SHA-256 in hexadecimal"
+    ]
+    assert provenance.problems(good | {"model_id": "x" * 201}) == [
+        "model_id is a short text on one line"
+    ]
+    assert provenance.problems(good | {"model_id": "line\nline"}) == [
+        "model_id is a short text on one line"
+    ]
+    assert provenance.problems(None) == ["provenance is an object"]
+    assert provenance.problems([good]) == ["provenance is an object"]

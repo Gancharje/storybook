@@ -1,0 +1,74 @@
+[
+  {
+    "id": "N01",
+    "base": "l1",
+    "mutation": "objects[0].bbox_xyxy=[0.8,0.2,0.1,0.7]",
+    "expected": "semantic reject invalid order"
+  },
+  {
+    "id": "N02",
+    "base": "l2",
+    "mutation": "omit asset:p02 from all topics",
+    "expected": "coverage reject"
+  },
+  {
+    "id": "N03",
+    "base": "l3",
+    "mutation": "stage 2 next_stage=1",
+    "expected": "schema reject"
+  },
+  {
+    "id": "N04",
+    "base": "l3",
+    "mutation": "photo_ids include generated image",
+    "expected": "semantic reject"
+  },
+  {
+    "id": "N05",
+    "base": "l4",
+    "mutation": "event_asset_ids=[asset:p02] without evidence",
+    "expected": "semantic/QA reject; contextual only"
+  },
+  {
+    "id": "N06",
+    "base": "l5_write",
+    "mutation": "text=Я приготовил блинчик, все смеялись.",
+    "expected": "L5 review/human reject unsupported fact"
+  },
+  {
+    "id": "N07",
+    "base": "l5_plan",
+    "mutation": "remove protected asset:p01 from all units",
+    "expected": "global protected coverage reject"
+  },
+  {
+    "id": "N08",
+    "base": "l5_plan",
+    "mutation": "add template_id=A01",
+    "expected": "schema reject"
+  },
+  {
+    "id": "N09",
+    "base": "l5_write",
+    "mutation": "exact_quote=true with paraphrase",
+    "expected": "exact quote reject"
+  },
+  {
+    "id": "N10",
+    "base": "l4",
+    "mutation": "create_funnel with depth=3 or stopped=true in host context",
+    "expected": "action refused, memory retained"
+  },
+  {
+    "id": "N11",
+    "base": "l3",
+    "mutation": "attach claimed favorite to hero selection",
+    "expected": "semantic reject role/scope mismatch"
+  },
+  {
+    "id": "N12",
+    "base": "l5_write",
+    "mutation": "source ref from another project",
+    "expected": "security reject"
+  }
+]

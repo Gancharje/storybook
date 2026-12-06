@@ -1,0 +1,52 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "assets": [
+    {
+      "id": "asset:p01",
+      "description": "Чашка кофе"
+    },
+    {
+      "id": "asset:p02",
+      "description": "Продавец у жаровни"
+    }
+  ],
+  "objects": [
+    {
+      "id": "object:cup",
+      "asset_id": "asset:p01"
+    },
+    {
+      "id": "object:vendor",
+      "asset_id": "asset:p02"
+    }
+  ],
+  "answers": [
+    {
+      "id": "answer:a01",
+      "text": "Смешанные впечатления"
+    },
+    {
+      "id": "answer:a02",
+      "text": "Некоторые блюда слишком острые"
+    },
+    {
+      "id": "answer:a03",
+      "asset_id": "asset:p01"
+    },
+    {
+      "id": "answer:a04",
+      "status": "answered",
+      "text": "Вспоминается продавец"
+    },
+    {
+      "id": "answer:a05",
+      "text": "Продавец предложил самому приготовить блинчик."
+    }
+  ],
+  "trip_scope": "funnel:trip_context",
+  "protected_refs": [
+    "asset:p01",
+    "memory:m01"
+  ],
+  "canonical_alias_note": "Example uses stable readable IDs as stand-ins for server-generated UUIDs; local IDs mapped atomically; p02 analysis supplied as context not full L1 output. Host creates hero request from a03. The l5_write example covers u02 only; implementation generates u01 as well."
+}

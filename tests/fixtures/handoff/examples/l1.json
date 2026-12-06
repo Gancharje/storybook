@@ -1,0 +1,49 @@
+{
+  "asset_id": "asset:p01",
+  "description": "На столе стоит чашка кофе. Рядом видна ложка.",
+  "observations": [
+    {
+      "local_id": "ob1",
+      "text": "Чашка кофе на столе",
+      "certainty": "visible"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "cup",
+      "label": "чашка кофе",
+      "bbox_xyxy": [
+        0.2,
+        0.25,
+        0.7,
+        0.8
+      ],
+      "certainty": "visible",
+      "attributes": [
+        "чашка"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "r01",
+      "type": "V03",
+      "role": "detail",
+      "subject_ref": "object:cup",
+      "scope_ref": "asset:p01",
+      "source_refs": [
+        "asset:p01"
+      ],
+      "description": "Чашка по фото",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "subject_ref": "object:cup",
+        "reference_asset_ids": [
+          "asset:p01"
+        ],
+        "description": "Чашка по фото"
+      }
+    }
+  ]
+}

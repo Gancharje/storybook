@@ -1,0 +1,164 @@
+"""The synthetic example of the handoff: what it supplies for a trip.
+
+The files under ``fixtures/handoff/examples`` are the handoff's own examples,
+copied byte for byte in PR-03. They are synthetic: hand-authored for the
+handoff, not the output of a live model and not anybody's memories.
+
+``example`` reads one of them. ``Known`` is what a test lets exist for the
+kinds whose models come with later pull requests (photos, answers, topics,
+funnels, units): a resolver that answers from a table. The kinds that have a
+model answer through their real resolvers.
+
+A readable id of the examples -- ``asset:p01``, ``object:cup`` -- stands for
+a canonical id (``examples/README.md`` of the handoff). For a photo, an
+answer or a topic a test simply lets that id exist. For a record with a model
+(an object, a claim, a memory) the test makes the record and maps the readable
+id to it: through ``LocalIds`` inside the response that declares it, through
+``substitute`` afterwards.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from travelbook.contracts.checks import members
+from travelbook.core import refs
+from travelbook.core.refs import KINDS, Target
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).with_name("fixtures") / "handoff"
+EXAMPLES = FIXTURES / "examples"
+BASELINE = ROOT / "docs" / "handoff-baseline.sha256"
+
+SCHEMAS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_review", "l5_write", "component_payloads")
+OUTPUTS = (
+    "l1",
+    "l1_second",
+    "l2",
+    "l3",
+    "l4",
+    "l5_plan",
+    "l5_review",
+    "l5_write",
+    "l5_write_first",
+)
+EXAMPLE_NAMES = ("context_fixture", "negative_cases", *OUTPUTS)
+
+# Handoff path -> path in the repository, for everything that was copied.
+COPIES = {
+    **{
+        f"contracts/{name}.schema.json": f"travelbook/contracts/schemas/{name}.schema.json"
+        for name in SCHEMAS
+    },
+    "contracts/components.json": "travelbook/catalog/data/components.json",
+    **{
+        f"examples/{name}.json": f"tests/fixtures/handoff/examples/{name}.json"
+        for name in EXAMPLE_NAMES
+    },
+}
+
+
+def baseline() -> dict[str, str]:
+    """``{path in the handoff: SHA-256}`` of the baseline file."""
+    lines = BASELINE.read_text(encoding="utf-8").splitlines()
+    pairs = (line.split("  ", 1) for line in lines if line and not line.startswith("#"))
+    return {path: digest for digest, path in pairs}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def example(name: str) -> dict:
+    return json.loads((EXAMPLES / f"{name}.json").read_bytes())
+
+
+def substitute(node, aliases: dict[str, str]):
+    """The example with every reference the aliases name replaced by its
+    canonical one. Nothing else changes."""
+    if isinstance(node, dict):
+        return {key: substitute(value, aliases) for key, value in node.items()}
+    if isinstance(node, list):
+        return [substitute(item, aliases) for item in node]
+    if isinstance(node, str) and node in aliases:
+        return aliases[node]
+    return node
+
+
+def request_items(response: dict) -> list[tuple[str, dict]]:
+    """``(path, item)`` of every request and request draft of an output."""
+    found = []
+    for key, value, where, _container, _draft in members(response):
+        if key in ("requests", "request_drafts") and isinstance(value, list):
+            found.extend((f"{where}[{index}]", item) for index, item in enumerate(value))
+    return found
+
+
+class Known:
+    """Records of the kinds a test supplies: ``(kind, trip, id) -> Target``."""
+
+    def __init__(self):
+        self.targets: dict[tuple[str, object, str], Target] = {}
+        self.texts: dict[tuple[str, str], str] = {}
+
+    def add(self, kind, ident, trip, *, revision=1, active=True, text=None, **facts):
+        """Let ``kind:ident`` exist for ``trip``."""
+        record = SimpleNamespace(ref=f"{kind}:{ident}", trip=trip, **facts)
+        self.targets[(kind, trip.id, ident)] = Target(record, revision, active)
+        if text is not None:
+            self.texts[(kind, ident)] = text
+        return record
+
+    def install(self) -> None:
+        """Answer for every kind that has no model yet."""
+        for kind in KINDS:
+            if kind not in refs.registered():
+                refs.register(
+                    kind, lambda trip_id, ref_id, kind=kind: self._answer(kind, trip_id, ref_id)
+                )
+
+    def _answer(self, kind, trip_id, ref_id):
+        return self.targets.get((kind, trip_id, ref_id))
+
+    def original_text(self, ref):
+        """The original of an answer the test knows; None for any other."""
+        return self.texts.get((ref.kind, ref.id))
+
+
+def context(known: Known, trip) -> None:
+    """Let what ``context_fixture.json`` supplies exist for one trip: its two
+    photos, its five original answers and the topic of the example."""
+    fixture = example("context_fixture")
+    assert fixture["label"] == "SYNTHETIC TEST ONLY"
+    for photo in fixture["assets"]:
+        known.add("asset", photo["id"].partition(":")[2], trip)
+    for answer in fixture["answers"]:
+        known.add("answer", answer["id"].partition(":")[2], trip, text=answer.get("text"))
+    known.add("topic", "food", trip)
+
+
+def digest_of_copies() -> dict[str, str]:
+    """``{handoff path: SHA-256 of the copy}``."""
+    return {path: sha256(ROOT / copy) for path, copy in COPIES.items()}
+
+
+__all__ = [
+    "BASELINE",
+    "COPIES",
+    "EXAMPLES",
+    "EXAMPLE_NAMES",
+    "OUTPUTS",
+    "ROOT",
+    "SCHEMAS",
+    "Known",
+    "baseline",
+    "context",
+    "digest_of_copies",
+    "example",
+    "request_items",
+    "sha256",
+    "substitute",
+]
