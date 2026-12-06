@@ -255,3 +255,14 @@ def advance_after_analysis(trip, *, revision):
     trip.phase = Phase.GROUPING
     trip.stage_status = StageStatus.OK
     trip.save(update_fields=["phase", "stage_status", "updated_at"])
+
+
+@transaction.atomic
+def advance_after_grouping(trip, *, revision):
+    revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase != Phase.GROUPING:
+        raise conflict("The trip is not grouping.")
+    trip.phase = Phase.PLANNING_INTERVIEW
+    trip.stage_status = StageStatus.OK
+    trip.save(update_fields=["phase", "stage_status", "updated_at"])

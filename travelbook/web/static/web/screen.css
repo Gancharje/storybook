@@ -225,3 +225,8 @@ button:disabled {
   height: 1.25rem;
   accent-color: var(--accent);
 }
+
+.topic-preview {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}

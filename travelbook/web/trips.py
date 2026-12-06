@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import ApiError
 from travelbook.jobs import services as jobs
-from travelbook.knowledge import visual
+from travelbook.knowledge import grouping, thematic, visual
 from travelbook.trips import assets, services
 from travelbook.web.forms import TripForm
 
@@ -106,6 +106,8 @@ def trip(request, trip_id):
             "trip": owned,
             "photos": page["assets"],
             "analysis": analysis,
+            "topic_preview": thematic.preview(owned),
+            "grouping": grouping.status(owned),
             "next": page["next"],
             "batch_key": uuid.uuid4().hex,
             "upload_result": result,

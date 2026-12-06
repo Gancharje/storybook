@@ -12,7 +12,7 @@ from django.db.models import F
 
 from travelbook.core import refs
 from travelbook.core.refs import Ref, Target
-from travelbook.knowledge.models import Claim, Memory, ObjectCandidate, Observation
+from travelbook.knowledge.models import Claim, Memory, ObjectCandidate, Observation, Topic
 
 
 def _found(model, ref_id: str, trip_id, in_force) -> Target | None:
@@ -65,3 +65,20 @@ def register_resolvers() -> None:
     refs.register("object", object)
     refs.register("claim", claim)
     refs.register("memory", memory)
+    refs.register("topic", topic)
+
+
+def topic(trip_id, ref_id: str) -> Target | None:
+    try:
+        row = Topic.objects.select_related("snapshot__revision", "snapshot__trip").get(
+            pk=ref_id, snapshot__trip_id=trip_id
+        )
+    except (ValidationError, ValueError, TypeError, Topic.DoesNotExist):
+        return None
+    revision = row.snapshot.revision.number
+    active = row.active and row.snapshot.trip.active
+    return Target(row, revision, active and row.snapshot.trip.current_revision == revision)
+
+
+def topic_ref(row: Topic) -> Ref:
+    return Ref("topic", str(row.pk))

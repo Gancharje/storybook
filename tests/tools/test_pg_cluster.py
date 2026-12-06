@@ -584,7 +584,17 @@ class HelperTests(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c", program])
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
-        self.assertEqual(pg_cluster.process_arguments(child.pid)[1:3], ["-c", program])
+        # On Linux /proc/<pid>/cmdline may be temporarily empty during exec.
+        # Wait only for this known live child; do not weaken the exact assertion
+        # or change the fail-closed production process identification.
+        deadline = time.monotonic() + 3
+        arguments = pg_cluster.process_arguments(child.pid)
+        while arguments == [] and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+            arguments = pg_cluster.process_arguments(child.pid)
+        self.assertIsNone(child.poll())
+        self.assertIsNotNone(arguments)
+        self.assertEqual(arguments[1:3], ["-c", program])
         child.kill()
         child.wait()
         # The handle of this test is still open, so the number was not reused.

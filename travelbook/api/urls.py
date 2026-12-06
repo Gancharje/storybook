@@ -15,6 +15,8 @@ urlpatterns = [
     path("trips/<uuid:trip_id>/", trips.TripView.as_view()),
     path("trips/<uuid:trip_id>/analyze", trips.AnalyzeView.as_view()),
     path("trips/<uuid:trip_id>/analyze/", trips.AnalyzeView.as_view()),
+    path("trips/<uuid:trip_id>/topics", trips.TopicsView.as_view()),
+    path("trips/<uuid:trip_id>/topics/", trips.TopicsView.as_view()),
     path("trips/<uuid:trip_id>/retry", trips.RetryView.as_view()),
     path("trips/<uuid:trip_id>/retry/", trips.RetryView.as_view()),
     path("trips/<uuid:trip_id>/assets", assets.AssetsView.as_view()),
