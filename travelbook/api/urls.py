@@ -6,7 +6,7 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import trips
+from travelbook.api import jobs, trips
 
 urlpatterns = [
     path("trips", trips.TripsView.as_view()),
@@ -27,4 +27,20 @@ urlpatterns += [
         name="api_asset",
     ),
     path("trips/<uuid:trip_id>/assets/<uuid:asset_id>/", trips.AssetView.as_view()),
+]
+
+# Lane A — PR-05
+# The jobs of a trip: where they are, one made to run again, one stopped. The
+# two changes take the Idempotency-Key header (spec/02).
+urlpatterns += [
+    path("trips/<uuid:trip_id>/jobs", jobs.JobsView.as_view(), name="api_jobs"),
+    path("trips/<uuid:trip_id>/jobs/", jobs.JobsView.as_view()),
+    path("trips/<uuid:trip_id>/retry", jobs.RetryView.as_view(), name="api_jobs_retry"),
+    path("trips/<uuid:trip_id>/retry/", jobs.RetryView.as_view()),
+    path(
+        "trips/<uuid:trip_id>/jobs/<uuid:job_id>/cancel",
+        jobs.CancelView.as_view(),
+        name="api_job_cancel",
+    ),
+    path("trips/<uuid:trip_id>/jobs/<uuid:job_id>/cancel/", jobs.CancelView.as_view()),
 ]

@@ -243,6 +243,28 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# A job whose handler hangs must not hold its worker for ever: the runner's
+# heartbeat would keep its lease alive as long as the process lives. The soft
+# limit raises inside the handler (the attempt is counted and the job may be
+# retried); the hard limit ends the process, the lease runs out and the
+# reconciler gives the job to another worker.
+CELERY_TASK_SOFT_TIME_LIMIT = env.int("CELERY_TASK_SOFT_TIME_LIMIT", default=1200)
+CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=1260)
+# The reconciler runs every minute. It is a task of ``travelbook.jobs.tasks``,
+# in the queue the worker shares with the jobs, and its message never
+# expires: one that waited behind a long backlog runs late — a pass reads what
+# is there and changes only what needs changing — instead of never running
+# while the backlog is longer than its message lived.
+CELERY_BEAT_SCHEDULE = {
+    "travelbook.jobs.reconcile": {
+        "task": "travelbook.jobs.tasks.reconcile",
+        "schedule": 60.0,
+    }
+}
+# The schedule is kept in memory: with the worker's embedded beat there is no
+# directory of the image that the application may write a schedule file to,
+# and a task with one fixed interval needs none.
+CELERY_BEAT_SCHEDULER = "celery.beat.Scheduler"
 
 # Provider and models: offline by default. A live call needs a key, a budget and
 # a verified model configuration (checked at start-up, enforced by the gateway).
@@ -308,3 +330,27 @@ if (
     raise ImproperlyConfigured(
         f"MAX_PROJECT_BYTES must be a positive integer, got {MAX_PROJECT_BYTES!r}"
     )
+
+# Lane A — PR-05
+# Jobs. ``JOBS_EAGER`` runs a queued job in the process at the commit of the
+# transaction that queued it, through the same claim, heartbeat and finish as
+# a worker: the test adapter (true in the test profile, false everywhere
+# else). A lease is how long a job is held for a worker that fell silent; the
+# reconciler queues it again when it ran out. A job that fails is asked again
+# after a wait that starts at the base, doubles for every failed attempt,
+# moves by a third up or down, and never exceeds the retry cap — until the
+# attempts are used up. A queued job handed to the broker more than the resend
+# age ago is handed over again. Whole seconds, one or more.
+
+JOBS_EAGER = env.bool("JOBS_EAGER", default=False)
+JOBS_LEASE_SECONDS = env.int("JOBS_LEASE_SECONDS", default=60)
+JOBS_MAX_ATTEMPTS = env.int("JOBS_MAX_ATTEMPTS", default=4)
+JOBS_RETRY_BASE_SECONDS = env.int("JOBS_RETRY_BASE_SECONDS", default=5)
+JOBS_RETRY_MAX_SECONDS = env.int("JOBS_RETRY_MAX_SECONDS", default=300)
+JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
+# The operation of the smoke test of the Compose stack
+# (``travelbook.jobs.smoke``) has a handler only where this is on: in the
+# worker of the stack the CI starts, where a handler registered in one
+# container has to run in another. Nowhere else — it is no work of the
+# product, and no deployment sets it.
+JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)

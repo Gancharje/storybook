@@ -36,3 +36,5 @@ CELERY_TASK_EAGER_PROPAGATES = True
 # No broker in a test run, and no attempt to reach one: the readiness probe
 # reports the broker as unavailable without opening a connection.
 REDIS_URL = "memory://"
+# A job runs in the process that queued it, at the commit (PR-05).
+JOBS_EAGER = True
