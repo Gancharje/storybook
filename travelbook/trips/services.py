@@ -266,3 +266,14 @@ def advance_after_grouping(trip, *, revision):
     trip.phase = Phase.PLANNING_INTERVIEW
     trip.stage_status = StageStatus.OK
     trip.save(update_fields=["phase", "stage_status", "updated_at"])
+
+
+@transaction.atomic
+def advance_after_interview_plan(trip, *, revision):
+    revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase != Phase.PLANNING_INTERVIEW:
+        raise conflict("The trip is not planning its interview.")
+    trip.phase = Phase.INTERVIEWING
+    trip.stage_status = StageStatus.OK
+    trip.save(update_fields=["phase", "stage_status", "updated_at"])
