@@ -28,6 +28,7 @@ file and the JSON path. The codes, each with its own test:
 ``caption_target_missing``, ``caption_target_not_image``,
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
+``same_subject_cycle``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -72,8 +73,6 @@ SECTION_TOKENS = ("topic", "episode")
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
-CONTENT_Z = 10
-
 _TEXT_BOUNDS = (
     ("same_subject_as", "same_subject_target_missing"),
     ("same_scope_as", "same_scope_target_missing"),
@@ -581,6 +580,31 @@ def _template_problems(
             "two story slots are bound to one memory scope through same_memory_as",
         )
 
+    # A subject binding may not run in a circle: two slots that bind
+    # themselves to each other resolve to nothing.
+    edges: dict[str, str] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            target = slot.same_subject_as
+            if target is not None and target != slot.id and target in all_names:
+                edges[slot.id] = target
+    reported: set[frozenset] = set()
+    for start in sorted(edges):
+        seen = [start]
+        current = edges.get(start)
+        while current is not None and current not in seen:
+            seen.append(current)
+            current = edges.get(current)
+        if current == start and len(seen) > 1:
+            key = frozenset(seen)
+            if key not in reported:
+                reported.add(key)
+                refuse(
+                    "same_subject_cycle",
+                    "$",
+                    f"the subject bindings of {sorted(key)} run in a circle",
+                )
+
     for page in found.pages:
         where = f"$.pages[{page.index}]"
         names = [slot.id for slot in page.slots]
@@ -934,7 +958,6 @@ def text_spec(slot: Slot, token: str, *, alignment: str = "left") -> capacity.Te
 
 __all__ = [
     "CONTENT_BOX_MM",
-    "CONTENT_Z",
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",

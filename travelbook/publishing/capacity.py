@@ -94,12 +94,19 @@ class Capacity:
 
 
 def font_root() -> Path:
-    """The root of the pinned fonts: ``TRAVELBOOK_FONT_ROOT``, else
-    ``.fonts`` in the repository."""
-    env = os.environ.get("TRAVELBOOK_FONT_ROOT")
-    if env:
-        return Path(env)
-    return Path(__file__).resolve().parents[2] / ".fonts"
+    """The root of the pinned fonts: the setting ``TRAVELBOOK_FONT_ROOT``
+    (the environment reaches it through the settings), else ``.fonts`` in
+    the repository when Django is not configured."""
+    try:
+        from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
+
+        return Path(settings.TRAVELBOOK_FONT_ROOT)
+    except (ImportError, ImproperlyConfigured, AttributeError):
+        env = os.environ.get("TRAVELBOOK_FONT_ROOT")
+        if env:
+            return Path(env)
+        return Path(__file__).resolve().parents[2] / ".fonts"
 
 
 @lru_cache(maxsize=64)
@@ -107,19 +114,17 @@ def _font(font_file: str, size_px: int, root: str) -> ImageFont.FreeTypeFont:
     path = Path(root) / font_file
     if not path.is_file():
         raise FontMissing(font_file, Path(root))
-    return ImageFont.truetype(str(path), size=size_px)
+    # BASIC, explicitly: the numbers must not depend on whether the wheel
+    # ships the Raqm shaper.
+    return ImageFont.truetype(str(path), size=size_px, layout_engine=ImageFont.Layout.BASIC)
 
 
-def _width_mm(text: str, font_file: str, size_pt: float) -> float:
-    font = _font(font_file, round(size_pt * SCALE), str(font_root()))
+def _width_mm(text: str, font_file: str, size_pt: float, root: str) -> float:
+    font = _font(font_file, round(size_pt * SCALE), root)
     return font.getlength(text) / SCALE * MM_PER_PT
 
 
-def wrap(spec: TextSpec, text: str) -> tuple[str, ...]:
-    """The lines the greedy wrapper makes: whole words, filled in order, per
-    paragraph. A newline starts a new line and a blank line stays a line, so
-    a text of paragraphs costs what it will cost in print. A word wider than
-    any line is emitted alone: ``fits`` is the gate, this is the layout."""
+def _wrap_at(spec: TextSpec, text: str, root: str) -> tuple[str, ...]:
     lines: list[str] = []
     for paragraph in text.split("\n"):
         if not paragraph.strip():
@@ -128,7 +133,7 @@ def wrap(spec: TextSpec, text: str) -> tuple[str, ...]:
         current = ""
         for word in paragraph.split():
             candidate = word if not current else f"{current} {word}"
-            if _width_mm(candidate, spec.font_file, spec.size_pt) <= spec.width_mm + 1e-9:
+            if _width_mm(candidate, spec.font_file, spec.size_pt, root) <= spec.width_mm + 1e-9:
                 current = candidate
                 continue
             if current:
@@ -139,11 +144,20 @@ def wrap(spec: TextSpec, text: str) -> tuple[str, ...]:
     return tuple(lines)
 
 
+def wrap(spec: TextSpec, text: str) -> tuple[str, ...]:
+    """The lines the greedy wrapper makes: whole words, filled in order, per
+    paragraph. A newline starts a new line and a blank line stays a line, so
+    a text of paragraphs costs what it will cost in print. A word wider than
+    any line is emitted alone: ``fits`` is the gate, this is the layout."""
+    return _wrap_at(spec, text, str(font_root()))
+
+
 def capacity(spec: TextSpec) -> Capacity:
     """How many lines the slot holds and what that is in characters, measured."""
+    root = str(font_root())
     line_mm = spec.leading_pt * MM_PER_PT
     lines = int((spec.height_mm + 1e-9) // line_mm)
-    average_mm = _width_mm(CALIBRATION, spec.font_file, spec.size_pt) / len(CALIBRATION)
+    average_mm = _width_mm(CALIBRATION, spec.font_file, spec.size_pt, root) / len(CALIBRATION)
     characters = int(lines * spec.width_mm // average_mm) if lines else 0
     return Capacity(lines=lines, characters=characters, longest_line_mm=spec.width_mm)
 
@@ -152,8 +166,9 @@ def fits(spec: TextSpec, text: str) -> tuple[bool, str | None]:
     """``(True, None)`` when the text sits in the slot, else ``(False, reason)``."""
     if not text.strip():
         return True, None
-    lines = wrap(spec, text)
-    widest = max(_width_mm(line, spec.font_file, spec.size_pt) for line in lines)
+    root = str(font_root())
+    lines = _wrap_at(spec, text, root)
+    widest = max(_width_mm(line, spec.font_file, spec.size_pt, root) for line in lines)
     if widest > spec.width_mm + 1e-9:
         return False, "word_too_wide"
     line_mm = spec.leading_pt * MM_PER_PT

@@ -147,9 +147,7 @@ def test_the_library_is_validated_when_the_application_starts(monkeypatch):
 
     real_load = library.load
     calls = []
-    monkeypatch.setattr(
-        library, "load", lambda *a, **k: (calls.append(1), real_load(*a, **k))[1]
-    )
+    monkeypatch.setattr(library, "load", lambda *a, **k: (calls.append(1), real_load(*a, **k))[1])
     apps.get_app_config("publishing").ready()
     assert calls == [1]
     assert library.template("V00") is not None
@@ -400,6 +398,7 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         ("same_subject_missing", "same_subject_target_missing"),
         ("same_scope_missing", "same_scope_target_missing"),
         ("same_memory_missing", "same_memory_target_missing"),
+        ("same_subject_cycle", "same_subject_cycle"),
         ("memory_conflict", "memory_group_conflict"),
         ("page_count", "page_count_mismatch"),
         ("bad_page_side", "bad_page_side"),

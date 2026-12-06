@@ -9,6 +9,7 @@ is an error, never a fallback.
 """
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 
@@ -89,7 +90,10 @@ def test_a_missing_font_file_is_an_error_never_a_fallback():
     assert "TRAVELBOOK_FONT_ROOT" in str(raised.value)
 
 
-def test_the_font_root_is_the_environment_or_the_repository():
+def test_the_font_root_is_the_setting_the_environment_reaches():
+    from django.conf import settings
+
+    assert capacity.font_root() == Path(settings.TRAVELBOOK_FONT_ROOT)
     assert capacity.font_root().name == ".fonts"
 
 
