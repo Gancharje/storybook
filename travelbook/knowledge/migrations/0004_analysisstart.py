@@ -34,9 +34,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(
-                        fields=("trip", "key"), name="knowledge_analysis_key"
-                    ),
+                    models.UniqueConstraint(fields=("trip", "key"), name="knowledge_analysis_key"),
                 ]
             },
         ),

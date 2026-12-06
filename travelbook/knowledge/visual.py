@@ -298,9 +298,11 @@ def start(user, trip_id, *, revision, key):
 
 
 def _sealed(trip, revision):
-    return AnalysisStart.objects.filter(
-        trip=trip, revision__number=revision
-    ).order_by("created_at", "pk").first()
+    return (
+        AnalysisStart.objects.filter(trip=trip, revision__number=revision)
+        .order_by("created_at", "pk")
+        .first()
+    )
 
 
 @transaction.atomic

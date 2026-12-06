@@ -518,9 +518,9 @@ def photo_jobs(trip, asset_refs):
     """Public fields only, no queue payload or model result."""
     wanted = set(asset_refs)
     result = {}
-    rows = Job.objects.filter(
-        trip=trip, revision=trip.current_revision, operation="l1"
-    ).order_by("created_at", "pk")
+    rows = Job.objects.filter(trip=trip, revision=trip.current_revision, operation="l1").order_by(
+        "created_at", "pk"
+    )
     for job in rows:
         ref = job.payload.get("asset_ref")
         if isinstance(ref, str) and ref in wanted:
@@ -537,7 +537,9 @@ def all_photo_jobs_succeeded(trip, job_ids):
 
 
 def barrier_progress(trip):
-    job = Job.objects.filter(
-        trip=trip, revision=trip.current_revision, operation="barrier_l1"
-    ).order_by("created_at", "pk").first()
+    job = (
+        Job.objects.filter(trip=trip, revision=trip.current_revision, operation="barrier_l1")
+        .order_by("created_at", "pk")
+        .first()
+    )
     return public_job(job) if job else None
