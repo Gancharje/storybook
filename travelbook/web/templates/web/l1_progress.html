@@ -1,0 +1,35 @@
+{% extends "web/base.html" %}
+{% block title %}Photo analysis · {{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block content %}
+<h1>Photo analysis</h1>
+<p>Every photo of <a href="{% url 'trip' trip_id=trip.id %}">{{ trip.name|default:"Untitled trip" }}</a> gets its analysis before the trip goes on. This page shows how far it is; it changes nothing.</p>
+<dl class="facts">
+  <dt>Photos</dt><dd>{{ progress.total }}</dd>
+  <dt>Analysed</dt><dd>{{ progress.accepted }}</dd>
+  <dt>Failed</dt><dd>{{ progress.failed }}</dd>
+  <dt>Waiting</dt><dd>{{ progress.pending }}</dd>
+  <dt>Status</dt>
+  <dd>{% if progress.complete %}Every photo is analysed.{% else %}Not every photo is analysed yet.{% endif %}</dd>
+</dl>
+<section class="panel">
+  <h2>Photo by photo</h2>
+  <table>
+    <caption>The photos of the trip, oldest first, with the state of their analysis.</caption>
+    <thead>
+      <tr><th scope="col">Photo</th><th scope="col">State</th><th scope="col">Why it failed</th></tr>
+    </thead>
+    <tbody>
+      {% for asset in progress.assets %}
+        <tr>
+          <td>{{ asset.asset_id }}</td>
+          <td>{{ asset.status }}</td>
+          <td>{% if asset.error %}{{ asset.error.message }}{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3">This trip has no photo yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<p><a href="{% url 'trip' trip_id=trip.id %}">Back to the trip</a></p>
+{% endblock %}

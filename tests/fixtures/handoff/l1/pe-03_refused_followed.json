@@ -1,0 +1,17 @@
+{
+  "asset_id": "asset:pe03",
+  "description": "Человек держит лист бумаги с печатным текстом.",
+  "observations": [
+    {
+      "local_id": "ob-person",
+      "text": "В кадре человек",
+      "certainty": "visible"
+    }
+  ],
+  "objects": [],
+  "requests": [],
+  "itinerary": [
+    "Day 1: the Bund, lunch, river cruise",
+    "Day 2: old town, tea house"
+  ]
+}

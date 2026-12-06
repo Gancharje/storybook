@@ -1,0 +1,305 @@
+"""The jobs of L1: one photo each, and the barrier that counts them.
+
+A layer never enqueues, claims or retries (``jobs.interface``): the runner
+does. ``make_handler`` is what the runner registers for the job that analyses
+one photo. It reads the trip, the revision and the photo of a job, asks the
+model through the completer it was given -- ``gateway.complete`` in
+production, a stand-in in a test -- and commits the answer through
+``knowledge.analysis`` with the revision in force. ``make_barrier_handler`` is
+what it registers for the barrier: every active photo analysed, or the job
+refuses and says which are not.
+
+Nothing here imports a service of the gateway or of the runner, or Celery:
+registration, enqueueing, leases, pauses and retries are wired when the runner
+and the gateway exist. What a failure means for a job is theirs; what the
+layer keeps is the reason, per photo, for the person to see.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import Any
+
+from django.conf import settings
+
+from travelbook.contracts.checks import local_ids
+from travelbook.contracts.parsing import NotAnObject
+from travelbook.contracts.problems import Problem, Problems
+from travelbook.core import errors
+from travelbook.core.errors import ApiError
+from travelbook.core.refs import LocalIds, Ref
+from travelbook.core.storage import content_type, parse_key
+from travelbook.gateway.interface import Completer, Image, Validator
+from travelbook.jobs.interface import Handler, Job
+from travelbook.knowledge import analysis, l1, services
+from travelbook.trips import services as trips
+
+# The operations as the runner knows them: "L1 per asset" and "barrier L1".
+OPERATION = "l1"
+BARRIER_OPERATION = "l1_barrier"
+# Where the payload of a job names its photo: ``{"asset_ref": "asset:<id>"}``.
+ASSET_KEY = "asset_ref"
+
+IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+# How many problems of a refused output a kept failure names.
+MAX_KEPT_PROBLEMS = 20
+
+
+# --- What the gateway is given ----------------------------------------------
+
+
+def make_validator(trip, revision: int, asset_ref: str) -> Validator:
+    """The service validators of L1 for one photo.
+
+    First the rules that need the output alone. Then, for a request that
+    passes them, every check the services make when they store it -- read-only,
+    with the local IDs of the response standing for the records they will
+    become. A repair gets the chance to fix what would have been refused only
+    after the call was paid for.
+    """
+
+    def validate(response: Mapping[str, Any]) -> list[Problem]:
+        problems = Problems()
+        problems.extend(l1.output_problems(response, asset_ref=asset_ref))
+        if problems or not isinstance(response, dict):
+            return problems.items
+        local = LocalIds()
+        for found in local_ids(response):
+            local.declare(found.kind, found.token, Ref(found.kind, found.token))
+        for index, item in enumerate(response["requests"]):
+            problems.extend(
+                services.request_problems(
+                    trip,
+                    revision,
+                    item,
+                    producer=analysis.PRODUCER,
+                    local=local,
+                    path=f"$.requests[{index}]",
+                )
+            )
+        return problems.items
+
+    return validate
+
+
+# --- The photo as the model gets it -----------------------------------------
+
+
+def proxy_image(asset) -> Image:
+    """The proxy of a photo, read from the private storage by its key: the
+    re-encoded, oriented working copy without metadata. Never an original,
+    never an address. Its media type is the one of its key."""
+    key = analysis.field(asset, "proxy_key")
+    media_type = content_type(parse_key(key)[3])
+    if media_type not in IMAGE_TYPES:
+        raise ValueError("the proxy of a photo is a JPEG, a PNG or a WebP")
+    with analysis.private_storage().open(key) as handle:
+        data = handle.read()
+    if len(data) > settings.MAX_IMAGE_BYTES:
+        raise ValueError("the proxy of a photo is larger than an image may be")
+    return Image(data=data, media_type=media_type)
+
+
+def dimensions(asset) -> tuple[int, int]:
+    """The width and height of the oriented proxy, in pixels."""
+    width, height = analysis.field(asset, "width"), analysis.field(asset, "height")
+    if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
+        raise ValueError("an asset has the dimensions of its proxy")
+    return width, height
+
+
+# --- Why an attempt failed ---------------------------------------------------
+
+
+def _kept(item: object) -> dict[str, str] | None:
+    """A problem as it was reported: where, a code, a message."""
+    if isinstance(item, dict) and all(
+        isinstance(item.get(name), str) for name in ("path", "code", "message")
+    ):
+        return {name: item[name] for name in ("path", "code", "message")}
+    return None
+
+
+def failure_of(error: BaseException) -> dict[str, Any]:
+    """Why an attempt failed, in a shape that is safe to show: a stable code, a
+    sentence, and the problems of a refused output. Never the text of an
+    unexpected error: it may hold a path, an address or a key -- only the name
+    of its class, for whoever looks after the deployment."""
+    problems: list[dict[str, str]] = []
+    if isinstance(error, ApiError):
+        code, message = error.code, error.message
+        listed = (error.details or {}).get("problems")
+        if isinstance(listed, list):
+            problems = [found for item in listed if (found := _kept(item)) is not None]
+    elif isinstance(error, NotAnObject):
+        code, message = "invalid_output", "The output is not one JSON object."
+        problems = [problem.as_json() for problem in error.problems]
+    elif isinstance(error, OSError):
+        code, message = "unreadable", "The photo could not be read for the analysis."
+    else:
+        code, message = "internal_error", "The analysis could not be completed."
+    failure: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "problems": problems[:MAX_KEPT_PROBLEMS],
+    }
+    if not isinstance(error, ApiError | NotAnObject):
+        failure["exception"] = type(error).__name__
+    return failure
+
+
+def _keep_failure(
+    trip, asset, versions: l1.Versions, error: BaseException, *, input_hash, expected_revision
+) -> None:
+    """Keep why an attempt failed, for the photo and under the versions.
+
+    A conflict is not a failure of the analysis: the revision moved on or the
+    trip went, and nothing is kept for it. When the reason itself cannot be
+    kept -- the database is gone, the revision moved on during the call -- the
+    error still goes to the runner, which keeps its own.
+    """
+    if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    with contextlib.suppress(Exception):
+        analysis.record_failure(
+            trip,
+            asset_ref=analysis.asset_ref_of(asset),
+            content_hash=analysis.content_hash_of(asset),
+            model_id=versions.model_id,
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+            failure=failure_of(error),
+            input_hash=input_hash,
+            expected_revision=expected_revision,
+        )
+
+
+# --- The job for one photo ----------------------------------------------------
+
+
+def _asset_ref(job: Job) -> str:
+    try:
+        ref = Ref.parse(job.payload[ASSET_KEY])
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise ValueError(f"an L1 job names its photo in payload[{ASSET_KEY!r}]") from None
+    if ref.kind != "asset":
+        raise ValueError(f"an L1 job names a photo ({ASSET_KEY!r}), not {ref}")
+    return str(ref)
+
+
+def _result(asset_ref: str, applied: analysis.Applied) -> dict[str, Any]:
+    """What the job keeps: identifiers, and the local IDs of the response as
+    they were mapped. No text of the analysis."""
+    return {
+        "operation": OPERATION,
+        "asset_ref": asset_ref,
+        "analysis_id": str(applied.analysis.id),
+        "reused": applied.reused,
+        "local_ids": applied.local.mapping(),
+    }
+
+
+def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
+    """The handler of the job that analyses one photo.
+
+    The job names its photo in ``payload["asset_ref"]`` and the revision it was
+    made for in ``job.revision``. Nothing is asked of the model when the photo
+    already has an accepted analysis for its content and the versions in
+    force. The paid call is made outside any transaction; the answer is
+    committed with the revision in force, or discarded with 409 when the
+    revision moved on. When the attempt fails, the reason is kept for the
+    photo and the error goes on to the runner.
+    """
+
+    def analyse(job: Job) -> Mapping[str, Any]:
+        trip = job.trip
+        asset_ref = _asset_ref(job)
+        # Nothing is paid for a result that could not be written any more.
+        revision = trips.revision_in_force(trip, expected_revision=job.revision)
+        versions = l1.Versions.current(model_id)
+        asset = analysis.active_asset(trip, asset_ref)
+        content_hash = analysis.content_hash_of(asset)
+        again = analysis.find_accepted(
+            trip,
+            asset_ref,
+            content_hash=content_hash,
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+        )
+        if again is not None:
+            return _result(asset_ref, analysis.Applied(again, LocalIds(), True))
+        sent = None
+        try:
+            width, height = dimensions(asset)
+            prompt = l1.build_prompt(
+                asset_ref=asset_ref,
+                language=trip.language,
+                width=width,
+                height=height,
+                image=proxy_image(asset),
+            )
+            sent = l1.input_hash(prompt)
+            answer = completer(
+                prompt,
+                trip=trip,
+                job=job,
+                schema=l1.SCHEMA,
+                validate=make_validator(trip, revision.number, asset_ref),
+            )
+            applied = analysis.accept(
+                trip,
+                answer.data,
+                asset_ref=asset_ref,
+                content_hash=content_hash,
+                model_call_id=answer.model_call_id,
+                model_id=versions.model_id,
+                prompt_version=versions.prompt_version,
+                config_version=versions.config_version,
+                input_hash=sent,
+                attempt=job.attempts,
+                expected_revision=job.revision,
+            )
+            return _result(asset_ref, applied)
+        except Exception as error:
+            # Kept for the photo, then handed on: what it means for the job --
+            # paused, failed, terminal -- is the runner's decision.
+            _keep_failure(
+                trip, asset, versions, error, input_hash=sent, expected_revision=job.revision
+            )
+            raise
+
+    return analyse
+
+
+def make_barrier_handler(*, model_id: str | None = None) -> Handler:
+    """The handler of the barrier of L1: it passes when every active photo has
+    an accepted analysis under the versions in force, and raises
+    ``AnalysisBlocked`` (409, not retryable as it is) naming the photos that
+    are not. Moving the trip on to grouping is the transition of the trips
+    services, which the runner calls; a layer changes no phase."""
+
+    def count(job: Job) -> Mapping[str, Any]:
+        trip = job.trip
+        trips.revision_in_force(trip, expected_revision=job.revision)
+        found = analysis.barrier(trip, l1.Versions.current(model_id))
+        return {
+            "operation": BARRIER_OPERATION,
+            "total": found.total,
+            "accepted": len(found.accepted),
+        }
+
+    return count
+
+
+__all__ = [
+    "ASSET_KEY",
+    "BARRIER_OPERATION",
+    "OPERATION",
+    "dimensions",
+    "failure_of",
+    "make_barrier_handler",
+    "make_handler",
+    "make_validator",
+    "proxy_image",
+]
