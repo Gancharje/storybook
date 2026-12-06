@@ -6,14 +6,15 @@ import pytest
 
 from tests.handoff import example, substitute
 from tests.test_interview_session import answer, current, prepared
-from travelbook.catalog.models import ComponentRequest
+from travelbook.catalog.models import ComponentRequest, RequestStatus
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.services import FixtureCompleter
 from travelbook.interview import extraction, interpretation, presentation, session
-from travelbook.interview.models import Answer, FunnelPlan
+from travelbook.interview.models import Answer, BudgetLedger, FunnelPlan
 from travelbook.jobs import services as jobs
+from travelbook.jobs.interface import PreparedResult
 from travelbook.jobs.models import Job, State
-from travelbook.knowledge.models import Claim, Memory
+from travelbook.knowledge.models import Claim, Evidence, Memory
 
 pytestmark = pytest.mark.django_db
 
@@ -152,3 +153,82 @@ def test_oversized_context_refused_before_model_call(trip, monkeypatch):
     assert job.status == State.FAILED and job.error_code == "invalid_contract"
     assert not ModelCall.objects.filter(operation="l4").exists()
     assert Answer.objects.get(story_session__isnull=False).text == ORIGINAL
+
+
+def test_pe11_explicit_correction_after_stop_preserves_history(trip, monkeypatch):
+    snapshot, _ = prepared(trip, monkeypatch)
+    topic = snapshot.local_refs["topic:food"]
+    answer(trip, current(trip), option_ids=["mixed"])
+    answer(trip, current(trip), option_ids=["spicy"])
+    prior = Claim.objects.get(predicate="sensory")
+    request = ComponentRequest.objects.get(type="I02")
+    prior_ref = f"claim:{prior.pk}"
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    ledger = BudgetLedger.objects.get()
+    ledger.started_branches = ledger.session.plan.revision.limits["max_extra_branches"]
+    ledger.save(update_fields=["started_branches"])
+    original = "Нет, блюда совсем не были острыми."
+    receipt = session.story(
+        trip.owner, trip.pk, revision=1, key="correct", text=original,
+        scope_ref=topic, corrects_claim_ref=prior_ref,
+    )
+    job = Job.objects.get(operation="l4", payload__ref=f"answer:{receipt['answer_id']}")
+    response = example("l4")
+    response["claims"][0].update(
+        subject_ref=prior.subject_ref,
+        scope_ref=prior.scope_ref,
+        predicate=prior.predicate,
+        value="not_spicy",
+        source_refs=[job.payload["ref"]],
+        exact_excerpt=original,
+    )
+    response["memories"] = []
+    response["requests"] = []
+
+    def inspect(body):
+        assert body["explicit_correction_target"]["claim_ref"] == prior_ref
+        assert body["original_answers"][0]["text"] == original
+
+    run_fixture(trip, job, response, monkeypatch, inspect)
+    assert job.status == State.SUCCEEDED, job.error_code
+    prior.refresh_from_db()
+    request.refresh_from_db()
+    assert prior.status == Claim.Status.RETRACTED
+    replacement = Claim.objects.get(supersedes=prior)
+    assert replacement.value == "not_spicy" and replacement.excerpt == original
+    assert replacement.status == Claim.Status.USER_CONFIRMED
+    assert Evidence.objects.filter(target_ref=prior_ref).exists()
+    assert Evidence.objects.filter(target_ref=f"claim:{replacement.pk}").exists()
+    assert request.status == RequestStatus.EXCLUDED
+    assert Answer.objects.get(pk=receipt["answer_id"]).text == original
+    assert current(trip)["stopped"] and current(trip)["interaction"] is None
+    assert FunnelPlan.objects.count() == 1
+    assert BudgetLedger.objects.get().started_branches == ledger.started_branches
+    assert ModelCall.objects.filter(operation="l4").count() == 1
+
+
+def test_serial_queue_does_not_spend_attempt_on_deferred_job(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    _, first = submitted(trip, key="first")
+    _, second = submitted(trip, key="second")
+    assert jobs.claim(second.pk) is None
+    running = jobs.claim(first.pk)
+    assert running is not None
+    assert jobs.claim(second.pk) is None
+    second.refresh_from_db()
+    assert second.status == State.QUEUED and second.attempts == 0
+    assert jobs.complete(first.pk, running.lease_token, PreparedResult(lambda: {}))
+    assert jobs.claim(second.pk) is not None
+
+
+def test_backfill_only_unscheduled_originals(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(interpretation, "schedule_story", lambda *_args: None)
+        receipt = session.story(trip.owner, trip.pk, revision=1, key="legacy", text=ORIGINAL)
+    created = interpretation.backfill_originals(trip, revision=1)
+    assert len(created) == 1
+    assert interpretation.backfill_originals(trip, revision=1) == []
+    job = Job.objects.get(pk=created[0])
+    assert job.payload["ref"] == f"answer:{receipt['answer_id']}"
+    assert not ModelCall.objects.filter(operation="l4").exists()

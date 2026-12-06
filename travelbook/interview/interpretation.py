@@ -136,6 +136,28 @@ def _load(job):
             if not outcome.ok or not isinstance(text, str) or not text:
                 raise JobFailure("invalid_contract")
             originals[value] = text
+    # Keep the global theme map, but full visual details only for the relevant
+    # scope, selected photos and existing memories. Unscoped stories retain a
+    # compact description for every asset, with no fabricated relevance.
+    scopes = {row["scope_ref"] for row in event if row["scope_ref"]}
+    selected = {row["asset_ref"] for row in event if row["asset_ref"]}
+    for memory in memories:
+        if memory["memory_ref"] in scopes:
+            scopes.update(memory["topic_refs"])
+        selected.update(memory["event_asset_ids"])
+        selected.update(memory["context_asset_ids"])
+    for topic in source["topics"]:
+        if topic["topic_ref"] in scopes:
+            selected.update(topic["asset_ids"])
+    photos = [
+        photo if photo["asset_id"] in selected else {
+            "asset_id": photo["asset_id"],
+            "description": photo["description"],
+            "observations": [],
+            "objects": [],
+        }
+        for photo in source["photos"]
+    ]
     funnels = [
         {"funnel_ref": f"funnel:{row.pk}", "scope_ref": row.scope_ref, "title": row.title}
         for row in Funnel.objects.filter(plan=session.plan).order_by("pk")
@@ -147,7 +169,7 @@ def _load(job):
     allowed.update(row["claim_ref"] for row in source["known_claims"])
     allowed.update(row["request_ref"] for row in source["available_requests"])
     allowed.update(row["memory_ref"] for row in memories)
-    for photo in source["photos"]:
+    for photo in photos:
         allowed.add(photo["asset_id"])
         allowed.update(item["observation_ref"] for item in photo["observations"])
         allowed.update(item["object_ref"] for item in photo["objects"])
@@ -182,7 +204,7 @@ def _load(job):
             "explicit_correction_target": correction,
             "previous_original_texts": originals,
             "topics": source["topics"],
-            "photos": source["photos"],
+            "photos": photos,
             "known_claims": source["known_claims"],
             "known_memories": memories,
             "available_requests": source["available_requests"],
@@ -274,3 +296,22 @@ def story_counts(trip, session):
             status.get(ref) not in {"succeeded", "failed", "stale", "canceled"} for ref in refs
         ),
     }
+
+
+@transaction.atomic
+def backfill_originals(trip, *, revision):
+    """Explicit owner-service maintenance: schedule old originals, never duplicate."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    known = {
+        row["payload"].get("ref")
+        for row in jobs.operation_records(trip, revision=revision, operation="l4")
+        if row["payload"].get("trigger") == "story"
+    }
+    created = []
+    for row in Answer.objects.filter(
+        story_session__plan__trip=trip, story_session__plan__revision=stamp
+    ).select_related("story_session__plan__revision").order_by("created_at", "pk"):
+        if f"answer:{row.pk}" not in known:
+            job = schedule_story(trip, row.story_session, row)
+            created.append(str(job.pk))
+    return created

@@ -5,12 +5,13 @@ import pytest
 from tests.handoff import example, substitute
 from tests.test_interview_session import prepared
 from travelbook.catalog.models import ComponentRequest
-from travelbook.gateway.prompts import build_prompt, input_digest
+from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import FixtureCompleter
 from travelbook.interview import extraction, session
 from travelbook.interview.models import Answer
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
+from travelbook.jobs.models import Job
 from travelbook.knowledge.models import Claim, Evidence, Memory
 
 
@@ -48,16 +49,10 @@ def _original(trip, key, text, scope):
 
 def _fixture_call(trip, response, context, selector):
     request = build_prompt("l4", {"originals": context.originals}, selector=selector)
-    job = jobs.enqueue(
-        trip,
-        revision=1,
-        operation="l4",
-        input_hash=input_digest(request),
-        prompt_version=request.prompt_version,
-        config_version="synthetic",
-        payload={"selector": selector},
-    )
+    # Use the actual durable original's job, not a second synthetic queue row.
+    job = Job.objects.get(operation="l4", payload__ref=next(reversed(context.originals)))
     claimed = jobs.claim(job.pk)
+    assert claimed is not None
     adapter = FixtureCompleter(trip.pk, {("l4", selector): response})
     answer = adapter(
         request,

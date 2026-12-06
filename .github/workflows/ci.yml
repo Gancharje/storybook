@@ -357,16 +357,16 @@ jobs:
           trip = trips.create_trip(owner, name="queue-restart-smoke", language="en", consent=True)
           def queue(key):
               return jobs.enqueue(trip, revision=1, operation="l4", input_hash=key * 64, prompt_version="synthetic", config_version="synthetic", payload={"fixture": True})
-          normal = queue("a")
-          tasks.run_job.delay(str(normal.pk))
           dispatch = jobs._dispatch
           jobs._dispatch = lambda job_id: None
           try:
-              orphan = queue("b")
               expired = queue("c")
+              assert jobs.claim(expired.pk)
+              orphan = queue("b")
           finally:
               jobs._dispatch = dispatch
-          assert jobs.claim(expired.pk)
+          normal = queue("a")
+          tasks.run_job.delay(str(normal.pk))
           past = timezone.now() - dt.timedelta(seconds=1)
           models.Job.objects.filter(pk=orphan.pk).update(dispatch_after=past)
           models.Job.objects.filter(pk=expired.pk).update(lease_until=past)

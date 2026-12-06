@@ -182,17 +182,17 @@ def accept(job, context, answer):
         subject = _canonical(local, item["subject_ref"])
         scope = _canonical(local, item["scope_ref"])
         sources = [_canonical(local, ref) for ref in item["source_refs"]]
-        fields = dict(
-            subject_ref=subject,
-            scope_ref=scope,
-            predicate=item["predicate"],
-            value=item["value"],
-            certainty=item["certainty"],
-            source_refs=sources,
-            excerpt=item["exact_excerpt"],
-            provenance_value=provenance,
-            expected_revision=revision,
-        )
+        fields = {
+            "subject_ref": subject,
+            "scope_ref": scope,
+            "predicate": item["predicate"],
+            "value": item["value"],
+            "certainty": item["certainty"],
+            "source_refs": sources,
+            "excerpt": item["exact_excerpt"],
+            "provenance_value": provenance,
+            "expected_revision": revision,
+        }
         if item["local_id"] == corrected:
             claim = knowledge.correct_claim(
                 trip, target_ref=context.correction["claim_ref"], **fields
