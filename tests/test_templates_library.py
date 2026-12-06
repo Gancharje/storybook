@@ -1,0 +1,472 @@
+"""The fixed template library: the ten v0.3 pages, their migration, and what
+is refused.
+
+The ten golden geometries are pinned here in millimetres, slot by slot and
+rule by rule, exactly as the handoff's ``contracts/templates.json`` carries
+them; the migrations of ``contracts/MIGRATION_NOTES.md`` are pinned as the
+explicit ``accepted_pairs`` and the two memory bindings of S06. A rectangle
+that drifts, a pair that widens, a label that returns -- each is its own
+test.
+
+The refusal cases are synthetic templates under ``fixtures/templates``, each
+labelled as test-only and each broken in exactly one place, so the validator's
+code is isolated. Nothing here loads the handoff: the golden numbers live in
+this file.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from travelbook.publishing import library
+from travelbook.publishing.library import LibraryError
+
+FIXTURES = Path(__file__).parent / "fixtures" / "templates"
+TEMPLATES_DIR = library.TEMPLATES
+
+ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+
+# The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
+GOLDEN_RECTS = {
+    ("V00", "title"): (14, 23, 152, 29),
+    ("V00", "hero"): (14, 59, 152, 116),
+    ("V00", "cap"): (14, 184, 152, 36),
+    ("A01", "title"): (14, 21, 152, 28),
+    ("A01", "header"): (20, 49, 140, 36),
+    ("A01", "hero"): (14, 90, 152, 67),
+    ("A01", "impression"): (14, 161, 152, 19),
+    ("A01", "d1"): (15, 182, 70, 26),
+    ("A01", "d1_caption"): (15, 210, 70, 12),
+    ("A01", "d2"): (95, 182, 70, 26),
+    ("A01", "d2_caption"): (95, 210, 70, 12),
+    ("A02", "title"): (14, 21, 152, 28),
+    ("A02", "header"): (30, 50, 120, 31),
+    ("A02", "hero"): (14, 88, 91, 107),
+    ("A02", "d1"): (111, 91, 55, 34),
+    ("A02", "d1_caption"): (111, 127, 55, 15),
+    ("A02", "d2"): (111, 146, 55, 34),
+    ("A02", "d2_caption"): (111, 182, 55, 15),
+    ("A02", "impression"): (14, 201, 152, 21),
+    ("A03", "title"): (14, 23, 152, 29),
+    ("A03", "d1"): (15, 60, 74, 45),
+    ("A03", "c1"): (95, 64, 70, 32),
+    ("A03", "d2"): (93, 111, 72, 48),
+    ("A03", "c2"): (15, 115, 72, 23),
+    ("A03", "favorite"): (15, 140, 11, 10),
+    ("A03", "d3"): (15, 162, 72, 40),
+    ("A03", "c3"): (95, 166, 70, 34),
+    ("A03", "impression"): (30, 207, 135, 15),
+    ("A03", "sensory"): (15, 205, 11, 13),
+    ("S01", "title"): (14, 23, 152, 29),
+    ("S01", "hero"): (14, 58, 152, 84),
+    ("S01", "story"): (14, 153, 95, 67),
+    ("S01", "detail"): (116, 157, 49, 41),
+    ("S01", "caption"): (116, 201, 49, 20),
+    ("S02", "title"): (14, 23, 152, 29),
+    ("S02", "context"): (14, 61, 152, 72),
+    ("S02", "context_label"): (14, 137, 152, 14),
+    ("S02", "story"): (14, 157, 152, 65),
+    ("S03", "title"): (14, 23, 152, 29),
+    ("S03", "scene"): (14, 61, 152, 88),
+    ("S03", "story"): (14, 158, 152, 64),
+    ("S04", "title"): (14, 30, 152, 38),
+    ("S04", "story"): (22, 81, 136, 135),
+    ("S05", "title"): (14, 21, 152, 29),
+    ("S05", "panel1"): (14, 58, 87, 48),
+    ("S05", "beat1"): (108, 63, 58, 40),
+    ("S05", "panel2"): (14, 111, 87, 48),
+    ("S05", "beat2"): (108, 116, 58, 40),
+    ("S05", "panel3"): (14, 164, 87, 48),
+    ("S05", "beat3"): (108, 169, 58, 40),
+    ("S06", "title"): (14, 23, 152, 29),
+    ("S06", "h1"): (14, 62, 152, 20),
+    ("S06", "story"): (14, 86, 152, 49),
+    ("S06", "h2"): (14, 146, 152, 20),
+    ("S06", "story2"): (14, 170, 152, 52),
+}
+
+# The v0.3 rules (two corners); a line is one zero extent.
+GOLDEN_DECOR = {
+    ("V00", "rule_1"): (14, 54, 166, 54),
+    ("A01", "rule_1"): (14, 87, 166, 87),
+    ("A02", "rule_1"): (14, 84, 166, 84),
+    ("A03", "rule_1"): (14, 53, 166, 53),
+    ("A03", "rule_2"): (14, 108, 166, 108),
+    ("A03", "rule_3"): (14, 158, 166, 158),
+    ("S01", "rule_1"): (14, 148, 166, 148),
+    ("S02", "rule_1"): (14, 153, 166, 153),
+    ("S03", "rule_1"): (14, 153, 166, 153),
+    ("S04", "rule_1"): (22, 73, 71, 73),
+    ("S05", "rule_1"): (14, 54, 166, 54),
+    ("S05", "rule_2"): (14, 108, 166, 108),
+    ("S05", "rule_3"): (14, 161, 166, 161),
+    ("S06", "rule_1"): (14, 139, 166, 139),
+}
+
+# Family and density as the v0.3 reference carries them.
+GOLDEN_META = {
+    "V00": ("visual", "low"),
+    "A01": ("topic", "high"),
+    "A02": ("topic", "high"),
+    "A03": ("collection", "medium"),
+    "S01": ("topic_story", "medium"),
+    "S02": ("story", "medium"),
+    "S03": ("story", "medium"),
+    "S04": ("story", "low"),
+    "S05": ("comic", "high"),
+    "S06": ("two_stories", "medium"),
+}
+
+DETAIL_TYPES = ("V01", "V02", "V03", "V04", "V10")
+
+
+def slots_of(template_id):
+    return library.template(template_id).page().slots
+
+
+def rect_of(template_id, slot_id):
+    slot = library.template(template_id).slot(slot_id)
+    return (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
+
+
+def codes_of(path):
+    return sorted({problem.code for problem in library.problems([path])})
+
+
+# -- the ten load, and are the v0.3 pages ----------------------------------
+
+
+def test_the_packaged_library_loads_with_no_problems():
+    assert library.problems() == ()
+
+
+def test_the_library_holds_exactly_the_ten_golden_templates():
+    assert library.templates().keys() == set(ALL_IDS)
+    assert len(library.load()) == 10
+    assert library.template("A01") is not None
+    assert library.template("A99") is None
+    assert library.template(3) is None
+
+
+def test_the_package_directory_holds_one_file_per_template():
+    expected = {f"{tid}.json" for tid in ALL_IDS} | {"styles.json", "library.schema.json"}
+    assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
+
+
+@pytest.mark.parametrize("template_id", ALL_IDS)
+def test_each_template_says_its_v03_family_density_and_one_page(template_id):
+    template = library.template(template_id)
+    assert (template.family, template.density) == GOLDEN_META[template_id]
+    assert template.page_count == 1 == len(template.pages)
+    assert template.page_side == "either"
+    assert template.version == "1"
+    assert template.style_version == "1"
+    assert template.owner == f"{template_id}@1"
+    assert template.content_box == (14.0, 14.0, 166.0, 222.0)
+    assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
+
+
+def test_the_golden_rectangles_are_the_v03_millimetres():
+    found = {
+        (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
+        for template in library.templates().values()
+        for slot in template.page().slots
+    }
+    assert found == GOLDEN_RECTS
+
+
+def test_the_golden_rules_are_the_v03_lines_of_the_template():
+    found = {
+        (template.id, decoration.id): (
+            decoration.rect.x,
+            decoration.rect.y,
+            decoration.rect.right,
+            decoration.rect.bottom,
+        )
+        for template in library.templates().values()
+        for decoration in template.page().decorations
+    }
+    assert found == GOLDEN_DECOR
+    for template in library.templates().values():
+        for decoration in template.page().decorations:
+            assert decoration.kind == "rule"
+            assert decoration.z_index == 5
+            assert decoration.owner == template.owner
+
+
+def test_every_content_slot_is_required_at_z_ten_and_images_carry_dpi():
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            assert slot.required is True
+            assert slot.z_index == library.CONTENT_Z
+            if slot.is_text:
+                assert slot.min_dpi is None
+            else:
+                assert slot.min_dpi == 300
+                assert slot.fit in ("contain", "cover")
+
+
+def test_the_style_tokens_of_v03_are_the_shared_table():
+    expected = {
+        "title": ("Serif", "noto/NotoSerif-Regular.ttf", 30.0, 34.0, "#263f35"),
+        "title_small": ("Serif", "noto/NotoSerif-Regular.ttf", 24.0, 29.0, "#263f35"),
+        "body": ("Serif", "noto/NotoSerif-Regular.ttf", 11.0, 16.0, "#383e36"),
+        "intro": ("SerifI", "noto/NotoSerif-Italic.ttf", 13.0, 18.0, "#69573e"),
+        "caption": ("Sans", "lato/Lato-Regular.ttf", 9.5, 13.0, "#4b5549"),
+        "quote": ("SerifI", "noto/NotoSerif-Italic.ttf", 23.0, 29.0, "#965e42"),
+        "literary": ("Serif", "noto/NotoSerif-Regular.ttf", 15.0, 23.0, "#383e36"),
+        "episode": ("Serif", "noto/NotoSerif-Regular.ttf", 13.0, 19.0, "#383e36"),
+        "small": ("Sans", "lato/Lato-Regular.ttf", 8.5, 11.0, "#756a58"),
+    }
+    found = {
+        token: (style.font, style.file, style.pt, style.leading, style.color)
+        for token, style in library.styles().items()
+    }
+    assert found == expected
+
+
+def test_every_style_token_a_slot_names_is_the_pinned_typography():
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            if slot.style is not None:
+                assert slot.style in library.styles()
+
+
+def test_the_v03_pairs_that_needed_no_migration_stay_the_cartesian_truth():
+    assert library.template("V00").slot("title").pairs == (("T01", "title"), ("T10", "title"))
+    assert library.template("V00").slot("hero").pairs == (("V01", "hero"), ("V07", "hero"))
+    assert library.template("A01").slot("hero").pairs == (("V01", "hero"),)
+    assert library.template("A01").slot("d1").pairs == tuple(
+        (component_type, "detail") for component_type in DETAIL_TYPES
+    )
+    assert library.template("A03").slot("d1").pairs == tuple(
+        (component_type, "collection") for component_type in DETAIL_TYPES
+    )
+    assert library.template("S05").slot("panel2").pairs == (("V09", "panel_2"),)
+    assert library.template("S02").slot("context").pairs == (("V01", "context"),)
+    assert library.template("S02").slot("context_label").pairs == (("T04", "caption"),)
+    assert library.template("S03").slot("scene").pairs == (("V08", "scene"),)
+    assert library.template("A03").slot("favorite").pairs == (("I03", "favorite"),)
+    assert library.template("A03").slot("sensory").pairs == (("I02", "sensory"),)
+    assert library.template("S01").slot("caption").pairs == (
+        ("T03", "caption"),
+        ("T04", "caption"),
+        ("T05", "caption"),
+    )
+    assert library.template("S05").slot("beat1").pairs == (("T04", "caption"), ("T05", "caption"))
+
+
+def test_the_fits_and_styles_of_v03_are_kept():
+    assert library.template("V00").slot("hero").fit == "contain"
+    assert library.template("A01").slot("hero").fit == "cover"
+    assert library.template("A01").slot("header").fit == "contain"
+    assert library.template("V00").slot("title").style == "title"
+    assert library.template("V00").slot("cap").style == "body"
+    assert library.template("S04").slot("story").style == "literary"
+    assert library.template("S06").slot("h1").style == "title_small"
+    assert library.template("A03").slot("impression").style == "caption"
+    assert library.template("S06").slot("story").style == "episode"
+
+
+def test_a_caption_is_bound_to_the_slot_it_captions():
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            if slot.takes_role("caption"):
+                assert slot.same_subject_as is not None
+
+
+# -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
+
+
+def test_v00_cap_takes_t02_only_as_intro_and_the_impression_stays_t05():
+    pairs = library.template("V00").slot("cap").pairs
+    assert pairs == (
+        ("T03", "caption"),
+        ("T04", "caption"),
+        ("T05", "caption"),
+        ("T05", "impression"),
+        ("T02", "intro"),
+    )
+
+
+def test_a01_and_a02_impression_take_t05_or_explicit_t02_intro():
+    expected = (("T05", "impression"), ("T02", "intro"))
+    assert library.template("A01").slot("impression").pairs == expected
+    assert library.template("A02").slot("impression").pairs == expected
+
+
+def test_a03_impression_is_an_actual_t05_and_no_rating_is_added():
+    assert library.template("A03").slot("impression").pairs == (("T05", "impression"),)
+    for slot in slots_of("A03"):
+        assert not slot.takes_type("I01")
+        assert not slot.takes_type("T02")
+
+
+def test_an_impression_is_never_taken_from_anything_but_t05():
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            for component_type, role in slot.pairs:
+                if role == "impression":
+                    assert component_type == "T05"
+
+
+def test_s06_episode_titles_keep_t10_title_and_bind_to_the_two_memory_scopes():
+    h1 = library.template("S06").slot("h1")
+    h2 = library.template("S06").slot("h2")
+    assert h1.pairs == (("T10", "title"),)
+    assert h2.pairs == (("T10", "title"),)
+    # the first episode title is bound to the first memory scope (its story),
+    # the second to the second, and the two are distinct
+    assert h1.same_memory_as == "story"
+    assert h2.same_memory_as == "story2"
+    assert library.template("S06").slot("story").pairs == (("T07", "story"),)
+    assert library.template("S06").slot("story2").pairs == (("T07", "story_2"),)
+    assert h1.same_memory_as != h2.same_memory_as
+
+
+def test_no_generic_episode_title_role_was_introduced():
+    for path in sorted(TEMPLATES_DIR.glob("*.json")):
+        assert "episode_title" not in path.read_text(encoding="utf-8")
+
+
+def test_no_gastronomy_label_is_left_anywhere_in_the_package():
+    for path in sorted((Path(library.__file__).parent).rglob("*")):
+        if path.is_file():
+            text = path.read_bytes().decode("utf-8", errors="replace").casefold()
+            assert "гастрон" not in text
+            assert "gastron" not in text
+
+
+def test_a_section_is_a_token_for_the_plan_not_a_label():
+    for template_id in ALL_IDS:
+        section = library.template(template_id).section
+        assert section is not None
+        assert section.token in library.SECTION_TOKENS
+        assert section.style in library.styles()
+
+
+# -- what the validator refuses (synthetic fixtures) -----------------------
+
+
+def test_the_refusal_fixtures_are_labelled_synthetic():
+    fixtures = sorted(FIXTURES.glob("case_*.json"))
+    assert len(fixtures) == 21
+    for path in fixtures:
+        document = json.loads(path.read_bytes())
+        assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
+
+
+@pytest.mark.parametrize(
+    "case,code",
+    [
+        ("unknown_type", "unknown_type"),
+        ("role_not_allowed", "role_not_allowed"),
+        ("outside_page", "slot_outside_page"),
+        ("outside_content_box", "slot_outside_content_box"),
+        ("bad_rect", "bad_rect"),
+        ("unpermitted_overlap", "unpermitted_overlap"),
+        ("z_conflict", "z_conflict"),
+        ("caption_missing", "caption_target_missing"),
+        ("caption_not_image", "caption_target_not_image"),
+        ("caption_without_subject", "caption_without_subject"),
+        ("same_subject_missing", "same_subject_target_missing"),
+        ("same_scope_missing", "same_scope_target_missing"),
+        ("same_memory_missing", "same_memory_target_missing"),
+        ("memory_conflict", "memory_group_conflict"),
+        ("page_count", "page_count_mismatch"),
+        ("bad_page_side", "bad_page_side"),
+        ("missing_required_slot", "missing_required_slot"),
+        ("optional_content", "optional_content_refused"),
+    ],
+)
+def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
+    path = FIXTURES / f"case_{case}.json"
+    with pytest.raises(LibraryError) as raised:
+        library.load([path])
+    assert [problem.code for problem in raised.value.problems] == [code]
+    assert codes_of(path) == [code]
+
+
+def test_a_decoration_pair_is_refused_and_names_the_missing_image_members():
+    codes = codes_of(FIXTURES / "case_decoration_pair.json")
+    assert codes == ["decoration_pair_refused", "dpi_missing", "fit_missing"]
+
+
+def test_a_permitted_overlap_loads_and_keeps_its_z_order():
+    path = FIXTURES / "case_permitted_overlap.json"
+    assert library.problems([path]) == ()
+    loaded = library.load([path])
+    hero = loaded.get("F08").slot("hero")
+    inset = loaded.get("F08").slot("inset")
+    assert hero.permits == ("inset",)
+    assert hero.z_index != inset.z_index
+    assert hero.rect.overlaps(inset.rect)
+
+
+def test_a_complete_variant_loads_and_selects_its_slots():
+    path = FIXTURES / "case_variant_complete.json"
+    assert library.problems([path]) == ()
+    loaded = library.load([path])
+    template = loaded.get("F21")
+    assert template.variant_ids() == ("default", "wide")
+    assert [slot.id for slot in template.variant_slots("wide")] == ["title", "hero"]
+    assert [slot.id for slot in template.variant_slots("default")] == ["title", "hero"]
+    assert template.variant_slots("narrow") == ()
+
+
+def test_a_refusal_names_the_file_and_the_json_path():
+    problems = library.problems([FIXTURES / "case_unknown_type.json"])
+    (problem,) = problems
+    assert problem.file.endswith("case_unknown_type.json")
+    assert problem.path.startswith("$.pages[0].slots[0]")
+    assert problem.as_json()["code"] == "unknown_type"
+
+
+def test_a_library_error_carries_its_problems():
+    paths = [FIXTURES / "case_unknown_type.json", FIXTURES / "case_bad_rect.json"]
+    with pytest.raises(LibraryError) as raised:
+        library.load(paths)
+    assert len(raised.value.problems) == 2
+    assert "2 problems" in str(raised.value)
+
+
+def test_a_duplicate_template_id_is_refused(tmp_path):
+    document = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    document["description"] = "SYNTHETIC TEST ONLY: a copy of V00 with the same id."
+    copy = tmp_path / "copy.json"
+    copy.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    codes = {problem.code for problem in library.problems([TEMPLATES_DIR / "V00.json", copy])}
+    assert "duplicate_template_id" in codes
+
+
+def test_an_unreadable_file_is_refused(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(b"{ not json")
+    codes = {problem.code for problem in library.problems([bad])}
+    assert codes == {"unreadable_json"}
+
+
+def test_a_nonfinite_number_is_refused(tmp_path):
+    document = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    document["pages"][0]["slots"][0]["rect_mm"][2] = float("nan")
+    bad = tmp_path / "nan.json"
+    bad.write_text(json.dumps(document), encoding="utf-8")  # writes a NaN literal
+    assert codes_of(bad) == ["unreadable_json"]
+
+
+# -- the small surface around the library ----------------------------------
+
+
+def test_the_memory_bindings_of_s06_form_two_distinct_scopes():
+    template = library.template("S06")
+    groups = {
+        slot.id: slot.same_memory_as
+        for slot in template.page().slots
+        if slot.same_memory_as is not None
+    }
+    assert groups == {"h1": "story", "h2": "story2"}
+    story, story2 = template.slot("story"), template.slot("story2")
+    assert story.takes_role("story") and story2.takes_role("story_2")
+    assert story.same_subject_as == "h1"
+    assert story2.same_subject_as == "h2"

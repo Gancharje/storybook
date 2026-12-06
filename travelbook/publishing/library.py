@@ -482,6 +482,8 @@ def _template_problems(
                     refuse("dpi_missing", at, f"the image slot {slot.id!r} carries no minimum dpi")
 
             for bound, code in _TEXT_BOUNDS:
+                if bound == "same_subject_as" and slot.takes_role("caption"):
+                    continue  # a caption's dangling subject is the caption check's report
                 target = getattr(slot, bound)
                 if target is not None and (target == slot.id or target not in names):
                     refuse(
