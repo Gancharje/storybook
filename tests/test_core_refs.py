@@ -43,7 +43,7 @@ def registry():
 
 
 def kinds_resolved_by_this_pull_request():
-    return "observation", "object", "claim", "memory", "request", "component"
+    return "observation", "object", "claim", "memory", "request", "component", "unit"
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
