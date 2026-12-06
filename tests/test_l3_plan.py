@@ -880,3 +880,51 @@ def test_a_scope_that_is_not_written_for_its_kind_is_no_scope():
         with pytest.raises(ValueError):
             l3.Scope.of(kind, ref)
     assert l3.Scope.of("topic", "topic:ABC").data() == {"kind": "topic", "ref": "topic:ABC"}
+
+
+def test_several_topic_funnels_a_memory_funnel_and_the_trip_context_are_stored_exactly(book):
+    """One plan with two topic funnels, a memory funnel and the trip context:
+    the orders as the model gave them, the trip context in neither, four
+    stages in each, and the hero choices among the photos of their own
+    topic."""
+    memory = book.remember()
+    context = book.fixtured("context.json")
+    response = answer(
+        [
+            context["funnels"][0],
+            context["funnels"][1],
+            visual("street", book.aliases[STREET], [book.aliases[P02]]),
+            book.fixtured("pe-09.json")["funnels"][0],
+        ],
+        active=["f01", "street"],
+        backlog=["m01"],
+    )
+    before = counts(book.trip)
+
+    plan = applied(book, response).plan
+
+    funnels = list(plan.funnels.order_by("position"))
+    assert [(funnel.position, funnel.local_id, funnel.scope_kind) for funnel in funnels] == [
+        (0, "context", "trip"),
+        (1, "f01", "topic"),
+        (2, "street", "topic"),
+        (3, "m01", "memory"),
+    ]
+    assert (funnels[2].scope_ref, funnels[3].scope_ref) == (
+        book.aliases[STREET],
+        str(refs.memory_ref(memory)),
+    )
+    assert (plan.active_order, plan.backlog_order) == (["f01", "street"], ["m01"])
+    for funnel in funnels:
+        assert [stage.stage for stage in funnel.stages.order_by("stage")] == [1, 2, 3, 4]
+    heroes = [
+        Variant.objects.get(funnel=funnel, stage__stage=3).photo_ids for funnel in funnels[1:3]
+    ]
+    assert heroes == [
+        [book.aliases[P01], book.aliases[P02]],
+        [book.aliases[P02]],
+    ]
+    without = Variant.objects.get(funnel=funnels[3], stage__stage=3)
+    assert (without.kind, without.photo_ids, without.question) == ("not_applicable", [], "")
+    assert counts(book.trip)[:5] == (1, 0, 4, 16, 16)
+    assert counts(book.trip)[5:] == before[5:]

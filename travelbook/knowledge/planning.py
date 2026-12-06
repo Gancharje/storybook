@@ -625,6 +625,7 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
         "funnels": 0,
         "active_order": [],
         "backlog_order": [],
+        "scopes": [],
         "failure": _why(trip, newest),
     }
     if newest is None:
