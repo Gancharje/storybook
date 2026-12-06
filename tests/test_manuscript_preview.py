@@ -19,11 +19,12 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from tests import handoff
+from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
 from tests.test_editorial_write_input import fixture
 from travelbook.catalog.refs import component_ref
 from travelbook.editorial.write_handlers import write_handler
+from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db
@@ -39,6 +40,17 @@ UNAUTHENTICATED = {
     "retryable": False,
 }
 NO_PLAN = {"plan": None, "complete": False, "units": []}
+# What PR-18 adds to the answer: the state of the manuscript around the text.
+# A trip without a plan has no review, nothing is ready, no job ran.
+STATE = {
+    "phase": "draft",
+    "status": "empty",
+    "review": None,
+    "ready": False,
+    "rounds": {"repairs": {"limit": 1, "units": {}}, "replans": {"used": 0, "limit": 1}},
+    "flow": {"status": "idle", "step": None, "pending": 0, "failed": None},
+    "approval": None,
+}
 PLAN = handoff.example("l5_plan")
 BLOCK = {
     "order",
@@ -64,11 +76,31 @@ UNIT = {
 }
 
 
+@pytest.fixture(autouse=True)
+def stands(monkeypatch):
+    """The job runner (PR-05) and the request record (PR-04) as stand-ins: the
+    state of a manuscript reads what the runner reports."""
+    return jobs_standin.install(monkeypatch)
+
+
+@pytest.fixture
+def en_trip(db):
+    """A trip in English: the page shows the words of the language of a trip."""
+    user = get_user_model().objects.create_user("author", password=PHRASE)
+    return trips.create_trip(user, language="en", consent=True)
+
+
 @pytest.fixture
 def sparse_book(world, trip):
     """The sparse book of ``test_editorial_written.py``: the plan of the
     handoff's example over the sparse snapshot."""
     return written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+
+
+@pytest.fixture
+def en_book(world, en_trip):
+    """The sparse book of an English trip, for the page."""
+    return written.Book(world, en_trip, written.sparse_plan(), written.a_sparse_snapshot())
 
 
 @pytest.fixture
@@ -144,7 +176,7 @@ def test_a_trip_without_a_plan_has_no_manuscript_and_that_is_an_answer(trip):
     for path in api_paths(trip):
         response = api(owner_of(trip)).get(path)
         assert (response.status_code, response["Cache-Control"]) == (200, NO_STORE), path
-        assert response.json() == {"trip_id": str(trip.id), "revision": 1} | NO_PLAN
+        assert response.json() == {"trip_id": str(trip.id), "revision": 1} | NO_PLAN | STATE
 
 
 @pytest.mark.django_db(transaction=True)
@@ -164,7 +196,12 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
         bodies.append(response.json())
     assert bodies[0] == bodies[1]
     body = bodies[0]
-    assert set(body) == {"trip_id", "revision", "plan", "complete", "units"}
+    assert set(body) == {"trip_id", "revision", "plan", "complete", "units"} | set(STATE)
+    # Written by the handler of PR-17 and never reviewed: nothing says it is ready.
+    assert (body["ready"], body["review"], body["status"]) == (False, None, "waiting")
+    assert body["rounds"]["repairs"]["units"] == dict.fromkeys(
+        [unit["unit_ref"] for unit in body["units"]], 0
+    )
     assert (body["trip_id"], body["revision"], body["complete"]) == (str(trip.id), 1, True)
     assert body["plan"] == {
         "id": str(book.plan.id),
@@ -246,7 +283,7 @@ def test_after_the_trip_moved_on_the_manuscript_is_read_in_the_revision_in_force
     write_the_book(book, one_unit="u02")
     assert written.next_revision(book.trip) == 2
     body = api(owner_of(book.trip)).get(api_paths(book.trip)[0]).json()
-    assert body == {"trip_id": str(book.trip.id), "revision": 2} | NO_PLAN
+    assert body == {"trip_id": str(book.trip.id), "revision": 2} | NO_PLAN | STATE
     assert written.everything_stored(book.trip) == written.ONE_UNIT  # still stored
 
 
@@ -339,8 +376,8 @@ def test_a_visitor_is_sent_to_the_sign_in_page(trip):
     assert (response.status_code, response.url) == (302, f"/accounts/login/?next={page_path(trip)}")
 
 
-def test_the_owner_without_a_plan_sees_that_there_is_no_text_yet(trip):
-    response = page(owner_of(trip)).get(page_path(trip))
+def test_the_owner_without_a_plan_sees_that_there_is_no_text_yet(en_trip):
+    response = page(owner_of(en_trip)).get(page_path(en_trip))
     assert (response.status_code, response["Cache-Control"]) == (200, NO_STORE)
     content = response.content.decode("utf-8")
     assert "This trip has no literary plan yet, so there is no text to show." in content
@@ -349,8 +386,8 @@ def test_the_owner_without_a_plan_sees_that_there_is_no_text_yet(trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
-    book = sparse_book
+def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(en_book):
+    book = en_book
     write_the_book(book)
     response = page(owner_of(book.trip)).get(page_path(book.trip))
     assert (response.status_code, response["Cache-Control"]) == (200, NO_STORE)
@@ -365,7 +402,9 @@ def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
     # Unit 1, then unit 2; in each the order of its text specs.
     places = [content.index(text) for text in texts]
     assert places == sorted(places)
-    assert content.index("1. topic") < content.index("2. episode") < places[2]
+    # A part is named by its number and a word for its kind, never by the name of the kind.
+    assert content.index("1. Theme") < content.index("2. Episode") < places[2]
+    assert "topic" not in content and "episode" not in content
     assert content.count('<section class="panel">') == 2
     for text in texts:  # the text of each spec, once, and whole
         assert content.count(text) == 1
@@ -376,9 +415,9 @@ def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_plan_with_a_motif_shows_it(world, trip):
+def test_a_plan_with_a_motif_shows_it(world, en_trip):
     plan = sparse_plan_with_motif()
-    book = written.Book(world, trip, plan, written.a_sparse_snapshot())
+    book = written.Book(world, en_trip, plan, written.a_sparse_snapshot())
     write_the_book(book, one_unit="u02")
     content = page(owner_of(book.trip)).get(page_path(book.trip)).content.decode("utf-8")
     assert '<p class="meta">Motif: Тихие радости пути</p>' in content
@@ -387,8 +426,8 @@ def test_a_plan_with_a_motif_shows_it(world, trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_unit_that_was_not_written_is_said_on_the_page(sparse_book):
-    book = sparse_book
+def test_a_unit_that_was_not_written_is_said_on_the_page(en_book):
+    book = en_book
     write_the_book(book, one_unit="u02")
     content = page(owner_of(book.trip)).get(page_path(book.trip)).content.decode("utf-8")
     assert "revision 1 · not complete" in content
@@ -400,8 +439,8 @@ def test_a_unit_that_was_not_written_is_said_on_the_page(sparse_book):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_page_shows_the_write_in_force(sparse_book):
-    book = sparse_book
+def test_the_page_shows_the_write_in_force(en_book):
+    book = en_book
     write_the_book(book, one_unit="u02")
     earlier = written.the_second()["blocks"][0]["text"]
     later = written.the_second()
@@ -412,9 +451,9 @@ def test_the_page_shows_the_write_in_force(sparse_book):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_text_is_shown_as_text_never_as_markup(sparse_book):
+def test_the_text_is_shown_as_text_never_as_markup(en_book):
     """The text is the output of a model; the page escapes it."""
-    book = sparse_book
+    book = en_book
     writing = written.the_second()
     writing["blocks"][0]["text"] = "<script>alert(1)</script> и ещё два слова"
     write_the_book_with(book, u02=writing)
@@ -427,8 +466,8 @@ def test_the_text_is_shown_as_text_never_as_markup(sparse_book):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_line_break_in_a_text_is_kept_by_the_endpoint_and_shown_by_the_page(sparse_book):
-    book = sparse_book
+def test_a_line_break_in_a_text_is_kept_by_the_endpoint_and_shown_by_the_page(en_book):
+    book = en_book
     writing = written.the_second()
     writing["blocks"][0]["text"] = "строка одна\nстрока две"
     write_the_book_with(book, u02=writing)
@@ -455,12 +494,18 @@ def test_a_trip_that_is_not_for_the_caller_is_the_404_page(sparse_book):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_page_reads_only_and_its_methods_are_named(sparse_book):
+def test_the_page_names_its_methods_and_a_post_that_is_no_form_writes_nothing(sparse_book):
+    """The page reads, and its three forms post. Any other method is refused,
+    and a post that is not one of the forms changes nothing."""
     book = sparse_book
     write_the_book(book)
     client = page(owner_of(book.trip))
-    for method in ("post", "put", "patch", "delete"):
+    for method in ("put", "patch", "delete"):
         response = getattr(client, method)(page_path(book.trip))
-        assert (response.status_code, response["Allow"]) == (405, "GET, HEAD"), method
+        assert (response.status_code, response["Allow"]) == (405, "GET, HEAD, POST"), method
     assert client.head(page_path(book.trip)).status_code == 200
+    assert client.options(page_path(book.trip))["Allow"] == "GET, HEAD, POST"
+    refused = client.post(page_path(book.trip), {"action": "approve"})
+    assert refused.status_code == 400  # not a complete form: nothing is approved
+    assert b'value="approve"' not in refused.content  # and the text is not ready
     assert written.everything_stored(book.trip) == written.BOTH_UNITS

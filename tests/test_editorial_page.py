@@ -1,0 +1,321 @@
+"""The page of the manuscript: what a person reads of the flow, of the issues,
+and the three forms by which they decide.
+
+The page is asked with the session of the owner; a trip that is not theirs is
+the 404 page. The flow behind the page is the scripted one of the flow tests;
+the job runner and the request record are the stand-ins. The trips are in
+Russian unless said otherwise: the page speaks the language of the trip.
+"""
+
+import uuid
+
+import pytest
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import Client
+
+from tests import jobs_standin
+from tests import test_editorial_flow as flow_tests
+from tests import test_editorial_review as review_tests
+from tests.test_editorial_review import CLEAN, issue, review
+from travelbook.editorial.models import Approval
+from travelbook.trips import services as trips
+from travelbook.trips.models import Trip
+
+pytestmark = pytest.mark.django_db
+
+PHRASE = "a passphrase chosen for a test account"
+NO_STORE = "private, no-store"
+TECHNICAL = (
+    "unit:",
+    "answer:",
+    "input_hash",
+    "l5_plan",
+    "l5_review",
+    "l5_write",
+    "review_blocked",
+    "{",
+)
+
+
+def page(user=None, **options) -> Client:
+    client = Client(**options)
+    if user is not None:
+        client.force_login(user)
+    return client
+
+
+def owner_of(trip):
+    return get_user_model().objects.get(pk=trip.owner_id)
+
+
+def path_of(trip) -> str:
+    return f"/trips/{trip.id}/manuscript/"
+
+
+def form(action: str, revision=1, **fields) -> dict:
+    """What one of the three forms of the page sends."""
+    return {"action": action, "key": str(uuid.uuid4()), "revision": str(revision), **fields}
+
+
+def text_of(response) -> str:
+    return response.content.decode("utf-8")
+
+
+@pytest.fixture(autouse=True)
+def stands(monkeypatch):
+    return jobs_standin.install(monkeypatch)
+
+
+@pytest.fixture
+def run(world, trip, stands) -> flow_tests.Run:
+    """The flow of a trip in Russian that is past its interview."""
+    Trip.objects.filter(pk=trip.pk).update(phase="interview_closed")
+    return flow_tests.Run(stands, flow_tests.Material(world, trip))
+
+
+@pytest.fixture
+def ready(run) -> flow_tests.Run:
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    assert run.state()["ready"] is True
+    return run
+
+
+def a_failed_review(run) -> None:
+    """The second unit is written with a quotation nobody said; the repair
+    keeps one; the second review proves it and no repair is left."""
+    story = review_tests.written.the_second()
+    story["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
+    run.to_the_review(second=story)
+    said = review(issue("invented_quote", sources=["answer:a05"]))
+    run.review(said, said)
+    again = flow_tests.another_title()
+    again["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
+    run.write("u02", again)
+    run.drain()
+    assert run.reviews()[-1].status == "failed"
+
+
+# --- Who sees the page ------------------------------------------------------------------------
+
+
+def test_a_visitor_is_sent_to_the_sign_in_page(run):
+    response = Client().get(path_of(run.trip))
+    assert (response.status_code, response.url) == (
+        302,
+        f"/accounts/login/?next={path_of(run.trip)}",
+    )
+
+
+def test_a_trip_that_is_not_for_the_caller_is_the_404_page(ready):
+    theirs = page(get_user_model().objects.create_user("stranger", password=PHRASE))
+    seen = theirs.get(path_of(ready.trip))
+    assert seen.status_code == 404 and b"Not found" in seen.content
+    refused = theirs.post(path_of(ready.trip), form("approve"))
+    assert refused.status_code == 404 and Approval.objects.count() == 0
+
+
+# --- The Generate form ------------------------------------------------------------------------
+
+
+def test_before_anything_is_written_the_page_offers_generate_with_the_consent_and_nothing_else(run):
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "У этого путешествия ещё нет литературного плана, поэтому показывать нечего." in content
+    assert "Текст ещё не создавался." in content
+    assert "Написать текст" in content
+    # The choice to close the interview, and the line of consent to the provider.
+    assert 'name="close_interview"' in content
+    assert (
+        "Я согласен(на), что тексты создаёт настроенный ИИ-провайдер из материалов "
+        "этого путешествия." in content
+    )
+    for other in ("approve", "retry"):
+        assert f'value="{other}"' not in content
+    for internal in TECHNICAL:
+        assert internal not in content, internal
+
+
+def test_generate_without_consent_is_refused_in_words_and_starts_nothing(run):
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("generate"))
+    assert response.status_code == 400
+    content = text_of(response)
+    assert "Без согласия на то, что текст пишет ИИ-провайдер, начать нельзя." in content
+    assert run.jobs() == [] and run.stands.requests.rows == {}
+
+
+def test_generate_for_a_trip_whose_interview_is_open_is_refused_in_words_and_changes_nothing(
+    world, trip, stands
+):
+    Trip.objects.filter(pk=trip.pk).update(phase="interviewing")
+    run = flow_tests.Run(stands, flow_tests.Material(world, trip))
+    client = page(owner_of(trip))
+    response = client.post(path_of(trip), form("generate", consent="on", close_interview="on"))
+    assert response.status_code == 409
+    assert (
+        "Интервью не закрыто, поэтому текст не создаётся. Закройте интервью и попробуйте снова."
+        in text_of(response)
+    )
+    assert run.jobs() == [] and Trip.objects.get(pk=trip.pk).phase == "interviewing"
+
+
+def test_generate_with_consent_starts_the_flow_and_the_page_says_what_is_being_done(run):
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("generate", consent="on"))
+    assert (response.status_code, response.url) == (303, path_of(run.trip))
+    (job,) = run.jobs("l5_plan")
+    assert job.status == "queued"
+    content = text_of(client.get(path_of(run.trip)))
+    assert "Сейчас: составляется план книги. Осталось шагов: 1." in content
+    assert 'value="generate"' not in content  # nothing starts twice
+
+
+def test_the_forms_need_the_token_of_the_session(run):
+    client = page(owner_of(run.trip), enforce_csrf_checks=True)
+    client.get(path_of(run.trip))  # the page holds the token
+    refused = client.post(path_of(run.trip), form("generate", consent="on"))
+    assert refused.status_code == 403 and run.jobs() == []
+    token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    accepted = client.post(
+        path_of(run.trip), form("generate", consent="on"), HTTP_X_CSRFTOKEN=token
+    )
+    assert accepted.status_code == 303 and len(run.jobs()) == 1
+
+
+def test_a_form_sent_for_a_revision_that_moved_on_is_refused_and_the_person_is_told(run):
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("generate", consent="on", revision=2))
+    assert response.status_code == 409
+    assert (
+        "Путешествие изменилось с тех пор, как вы открыли эту страницу. Посмотрите на текст "
+        "таким, как он теперь, и решите снова." in text_of(response)
+    )
+    assert run.jobs() == []
+
+
+# --- The issues, the failed step, and the one action ------------------------------------------
+
+
+def test_a_failed_review_shows_its_issue_in_words_checked_against_the_original_and_the_retry(run):
+    a_failed_review(run)
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Работа остановилась, текст не закончен." in content
+    assert "Цитата, которой вы не говорили" in content  # the code, in words
+    assert "Проверено по вашим исходным словам" in content  # proven by the code
+    assert "часть 2 (Эпизод) · критично" in content
+    # The reviewer's own words are shown as what they are, and what they suggest.
+    assert "Этого нет в рассказе путешественника." in content
+    assert "Что сделать: Убери это место или замени его тем, что рассказано." in content
+    assert "Шаг, на котором остановилось: написанный текст сверяется с вашими ответами." in content
+    assert (
+        "Проверка нашла критичное место, которое не исправить повторным написанием части."
+        in content
+    )
+    assert 'value="retry"' in content and "Повторить неудавшийся шаг" in content
+    # The one action that helps, and never a blind restart or an approval.
+    for other in ("generate", "approve"):
+        assert f'value="{other}"' not in content
+    for internal in TECHNICAL:
+        assert internal not in content, internal
+
+
+def test_trying_the_failed_step_again_goes_through_the_runner_and_never_restarts(run):
+    a_failed_review(run)
+    failed = run.reviews()[-1]
+    made = len(run.jobs())
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("retry"))
+    assert (response.status_code, response.url) == (303, path_of(run.trip))
+    assert (failed.status, failed.attempts, run.queue.retried) == ("queued", 1, [failed.id])
+    assert len(run.jobs()) == made  # nothing was started again
+    assert "Сейчас: написанный текст сверяется с вашими ответами. Осталось шагов: 1." in text_of(
+        client.get(path_of(run.trip))
+    )
+
+
+def test_an_issue_the_code_cannot_prove_is_shown_as_a_remark_and_the_text_can_be_approved(run):
+    run.to_the_review()
+    run.review(
+        review(issue("generic_filler", severity="major")), review(issue("voice", severity="minor"))
+    )
+    run.write("u02", flow_tests.another_title())
+    run.drain()
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Голос повествования" in content and "часть 2 (Эпизод) · замечание" in content
+    assert "Замечание редактора: программой не проверено" in content
+    assert "Проверено по вашим исходным словам" not in content
+    assert "Текст написан. Прочитайте его: судить о нём вам." in content
+    assert 'value="approve"' in content and 'value="retry"' not in content
+
+
+# --- The Approve form -------------------------------------------------------------------------
+
+
+def test_approve_is_not_offered_while_the_text_is_unwritten_or_failed(run):
+    client = page(owner_of(run.trip))
+    before = text_of(client.get(path_of(run.trip)))
+    assert 'value="approve"' not in before and "Утвердить текст" not in before
+    assert 'value="generate"' in before  # the empty trip can be generated
+    a_failed_review(run)
+    failed = text_of(client.get(path_of(run.trip)))
+    assert 'value="approve"' not in failed and "Утвердить текст" not in failed
+    assert 'value="retry"' in failed
+
+
+def test_the_text_that_is_ready_is_approved_by_its_owner_and_the_page_says_so(ready):
+    client = page(owner_of(ready.trip))
+    content = text_of(client.get(path_of(ready.trip)))
+    assert 'value="approve"' in content and "Утвердить текст" in content
+    assert "Текст утверждаете только вы. Замечания выше даны для вашей оценки." in content
+    assert 'value="generate"' not in content
+
+    approved = client.post(path_of(ready.trip), form("approve"))
+    assert (approved.status_code, approved.url) == (303, path_of(ready.trip))
+    assert Approval.objects.count() == 1
+    after = text_of(client.get(path_of(ready.trip)))
+    assert "Вы утвердили этот текст: " in after
+    for gone in ("approve", "generate", "retry"):
+        assert f'value="{gone}"' not in after
+    for internal in TECHNICAL:
+        assert internal not in after, internal
+
+
+def test_approving_a_text_that_is_not_ready_is_refused_in_words_and_records_nothing(run):
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("approve"))
+    assert response.status_code == 409
+    assert "Текст ещё не готов к утверждению." in text_of(response)
+    assert Approval.objects.count() == 0
+
+
+def test_a_post_that_is_no_form_of_the_page_is_refused_and_does_nothing(ready):
+    client = page(owner_of(ready.trip))
+    response = client.post(path_of(ready.trip), {"action": "approve"})
+    assert response.status_code == 400 and Approval.objects.count() == 0
+    response = client.post(path_of(ready.trip), form("erase"))
+    assert response.status_code == 400 and Approval.objects.count() == 0
+
+
+# --- The language of the trip -----------------------------------------------------------------
+
+
+def test_the_page_speaks_the_language_of_the_trip(world, stands):
+    user = get_user_model().objects.create_user("author", password=PHRASE)
+    trip = trips.create_trip(user, language="en", consent=True)
+    Trip.objects.filter(pk=trip.pk).update(phase="interview_closed")
+    client = page(user)
+    before = text_of(client.get(path_of(trip)))
+    assert "I agree that the texts are written by the configured AI provider" in before
+    assert "Close the interview first, if it is still open" in before
+    assert "Я согласен" not in before
+    run = flow_tests.Run(stands, flow_tests.Material(world, trip))
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    content = text_of(client.get(path_of(trip)))
+    assert "The text is written. Read it: it is yours to judge." in content
+    assert "revision 1 · complete" in content and "2 of 2 parts written" in content
+    assert "Текст написан" not in content
+    assert "Я согласен" not in content

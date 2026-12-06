@@ -467,11 +467,16 @@ def manuscript_state(trip) -> dict[str, Any]:
         }
     if plan is not None:
         units = loaded["units"]
-        repairs = flow.repairs_used(units)
+        # Every repair of the plan, read once: what was used, and what the
+        # last review may decide with.
+        rows = flow.repairs_of(units)
+        repairs = flow.count_repairs(rows)
         state["rounds"]["repairs"]["units"] = {
             str(unit_ref(unit)): repairs.get(unit.pk, 0) for unit in units
         }
-        state["rounds"]["replans"]["used"] = flow.replans_used(trip, state["revision"])
+        # The plans of a revision are numbered without a gap and the one in
+        # force is the last: those before it are the replans.
+        state["rounds"]["replans"]["used"] = plan.number - 1
         review = reviewing.latest_review(plan)
         settled = False
         if review is not None:
@@ -479,7 +484,7 @@ def manuscript_state(trip) -> dict[str, Any]:
                 plan,
                 review,
                 units=units,
-                repairs=flow.repairs_used(units, before=review),
+                repairs=flow.count_repairs(rows, before=review),
                 replans=state["rounds"]["replans"]["used"],
                 repair_limit=flow.repair_limit(),
                 replan_limit=flow.replan_limit(),
