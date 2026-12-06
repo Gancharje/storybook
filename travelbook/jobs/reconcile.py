@@ -18,6 +18,11 @@ Three lists, each bounded to ``BATCH`` jobs a run:
   was handed to the broker a while ago (``JOBS_RESEND_AFTER``), or never, is
   handed over again. One that is queued for a revision the trip left, or for
   a trip that was deleted, is made ``stale`` instead: it is never sent.
+
+A job of a revision its trip left, or of a trip that is not active, is never
+given a worker by any of the three: the first two end it ``stale`` where they
+would have queued it, as the third always did. To let it run would be a
+wasted attempt — paid call included — for a result nobody keeps.
 """
 
 from __future__ import annotations
@@ -34,16 +39,35 @@ from travelbook.jobs.models import Job, Status
 BATCH = 200
 
 
+def left_behind(revision: int, current: int, active: bool) -> bool:
+    """Whether a job is of a revision its trip left, or of a trip that is not
+    active: it must never run again."""
+    return not active or revision != current
+
+
 def _lost_workers(now: datetime, batch: int) -> dict:
-    found = {"requeued": 0, "failed": 0}
+    found = {"requeued": 0, "failed": 0, "stale": 0}
     lost = (
         Job.objects.filter(status=Status.RUNNING, lease_expires_at__lte=now)
         .order_by("lease_expires_at", "pk")
-        .values_list("pk", "attempts", "max_attempts")[:batch]
+        .values_list(
+            "pk", "attempts", "max_attempts", "revision", "trip__current_revision", "trip__active"
+        )[:batch]
     )
-    for pk, attempts, limit in lost:
+    for pk, attempts, limit, revision, current, active in lost:
         # Holds to the lease that ran out: one extended since is left alone.
         held = Job.objects.filter(pk=pk, status=Status.RUNNING, lease_expires_at__lte=now)
+        if left_behind(revision, current, active):
+            # Not queued again, and not ended failed either: nobody ran it.
+            if held.update(
+                status=Status.STALE,
+                lease_owner="",
+                lease_expires_at=None,
+                finished_at=now,
+                updated_at=now,
+            ):
+                found["stale"] += 1
+            continue
         if attempts < limit:
             if held.update(
                 status=Status.QUEUED,
@@ -68,17 +92,30 @@ def _lost_workers(now: datetime, batch: int) -> dict:
     return found
 
 
-def _failed_that_may_run_again(now: datetime, batch: int) -> int:
-    resumed = 0
+def _failed_that_may_run_again(now: datetime, batch: int) -> dict:
+    found = {"resumed": 0, "stale": 0}
     due = (
         Job.objects.filter(status=Status.FAILED, retryable=True, retry_after__lte=now)
         .order_by("retry_after", "pk")
-        .values_list("pk", flat=True)[:batch]
+        .values_list("pk", "revision", "trip__current_revision", "trip__active")[:batch]
     )
-    for pk in due:
-        if Job.objects.filter(
-            pk=pk, status=Status.FAILED, retryable=True, retry_after__lte=now
-        ).update(
+    for pk, revision, current, active in due:
+        held = Job.objects.filter(pk=pk, status=Status.FAILED, retryable=True, retry_after__lte=now)
+        if left_behind(revision, current, active):
+            # The wait is over, but nobody asks again for a revision that is
+            # not the one in force: what the attempt failed of is forgotten.
+            if held.update(
+                status=Status.STALE,
+                retry_after=None,
+                retryable=False,
+                error="",
+                error_code="",
+                finished_at=now,
+                updated_at=now,
+            ):
+                found["stale"] += 1
+            continue
+        if held.update(
             status=Status.QUEUED,
             error="",
             error_code="",
@@ -88,9 +125,9 @@ def _failed_that_may_run_again(now: datetime, batch: int) -> int:
             sent_at=now,
             updated_at=now,
         ):
-            resumed += 1
+            found["resumed"] += 1
             tasks.deliver(str(pk))
-    return resumed
+    return found
 
 
 def _messages_that_never_came(now: datetime, batch: int) -> dict:
@@ -103,7 +140,7 @@ def _messages_that_never_came(now: datetime, batch: int) -> dict:
         .values_list("pk", "revision", "trip__current_revision", "trip__active", "sent_at")[:batch]
     )
     for pk, revision, current, active, sent_at in late:
-        if not active or revision != current:
+        if left_behind(revision, current, active):
             if Job.objects.filter(pk=pk, status=Status.QUEUED).update(
                 status=Status.STALE, finished_at=now, updated_at=now
             ):
@@ -128,8 +165,8 @@ def reconcile(*, now: datetime | None = None, batch: int = BATCH) -> dict:
     a lease runs out and a wait ends without a clock that waits.
     """
     now = clock.now() if now is None else now
-    counts = {"requeued": 0, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
-    counts.update(_lost_workers(now, batch))
-    counts["resumed"] = _failed_that_may_run_again(now, batch)
-    counts.update(_messages_that_never_came(now, batch))
+    counts = dict.fromkeys(("requeued", "failed", "resumed", "resent", "stale"), 0)
+    for part in (_lost_workers, _failed_that_may_run_again, _messages_that_never_came):
+        for name, number in part(now, batch).items():
+            counts[name] += number
     return counts

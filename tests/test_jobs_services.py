@@ -21,7 +21,7 @@ from tests import test_jobs_support as support
 from tests.tools import make_photos as m
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError
-from travelbook.jobs import registry, runner, services, tasks
+from travelbook.jobs import reconcile, registry, runner, services, tasks
 from travelbook.jobs.models import Job, Status
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -441,6 +441,32 @@ def test_revision_advanced_makes_queued_and_paused_jobs_of_older_revisions_stale
     # The revision in force is not an older one: nothing is touched.
     assert services.revision_advanced(trip, 2) == 0
     assert services.revision_advanced(trip, 1) == 0
+
+
+def test_revision_advanced_ends_the_failures_of_older_revisions_that_waited_for_another_attempt(
+    trip, broker, frozen, handlers, settings
+):
+    settings.JOBS_MAX_ATTEMPTS = 3
+    waiting = queued(trip, handlers(support.boom), {"s": "waiting"})
+    settled = queued(trip, handlers(support.refuse), {"s": "settled"})
+    assert tasks.run(str(waiting.pk)) == Status.FAILED
+    assert tasks.run(str(settled.pk)) == Status.FAILED
+    assert fresh(waiting).retry_after == frozen.at + timedelta(seconds=5)
+
+    assert services.revision_advanced(trip, 2) == 1
+    row = fresh(waiting)
+    assert (row.status, row.retry_after, row.retryable) == (Status.STALE, None, False)
+    assert (row.error, row.error_code, row.finished_at) == ("", "", frozen.at)
+    # A failure that is never asked again on its own is left as the person saw it.
+    assert fresh(settled).status == Status.FAILED
+    assert services.revision_advanced(trip, 2) == 0
+    # Its wait is over: nothing is handed over, and nothing could be claimed.
+    frozen.advance(1000)
+    assert reconcile.reconcile(now=frozen.at) == dict.fromkeys(
+        ("requeued", "failed", "resumed", "resent", "stale"), 0
+    )
+    assert runner.claim(waiting.pk, "a-late-message") is None
+    assert broker.count(str(waiting.pk)) == 1
 
 
 def test_adding_a_photo_makes_the_queued_job_of_the_old_revision_stale_in_the_same_transaction(

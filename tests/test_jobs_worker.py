@@ -26,6 +26,7 @@ import pytest
 from django.conf import settings
 from django.core.management import call_command
 from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 import travelbook
@@ -33,6 +34,7 @@ from tests import test_jobs_support as support
 from travelbook.core.errors import ApiError, conflict, throttled
 from travelbook.jobs import clock, reconcile, runner, services, tasks
 from travelbook.jobs.models import Job, Status
+from travelbook.trips.models import Trip
 
 # The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
 # in the namespace of this module; the rest is reached through ``support``.
@@ -403,6 +405,127 @@ def test_a_failed_job_whose_retry_after_has_passed_is_queued_and_handed_over_aga
     )
     assert broker == [str(job.pk)] * 2
     assert reconcile.reconcile(now=frozen.at + timedelta(seconds=6)) == NOTHING
+
+
+# --- A job of a revision the trip left never runs again ----------------------------
+
+
+def test_a_job_that_waits_for_another_attempt_of_a_revision_the_trip_left_never_runs(
+    trip, broker, frozen, handlers, settings
+):
+    """The case of the review: a job fails with a wait, the person adds a photo
+    meanwhile, and the wait ends. No worker is given to it — the paid call is
+    not made for a result that would be dropped."""
+    settings.JOBS_MAX_ATTEMPTS = 3
+    job = support.queued(trip, handlers(support.boom))
+    assert tasks.run(str(job.pk)) == FAILED
+    assert support.fresh(job).retry_after == frozen.at + timedelta(seconds=5)
+    support.moved_on(trip, 2)  # what adding a photo does to the jobs of revision 1
+    frozen.advance(1000)  # the wait is over
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+    row = support.fresh(job)
+    assert (row.status, row.retry_after, row.retryable) == (Status.STALE, None, False)
+    assert (row.error, row.error_code) == ("", "")
+    assert broker.count(str(job.pk)) == 1  # the message of the first attempt, and no other
+    assert tasks.run(str(job.pk)) is None  # a message that came late would claim nothing
+
+
+def test_what_no_pass_saw_of_a_left_revision_is_ended_by_the_pass_that_would_have_queued_it(
+    trip, broker, frozen, handlers, settings
+):
+    """A failure written, or a worker lost, after the trip moved on — rows no
+    advance of the revision marked: the reconciler ends them stale, with
+    attempts left or used up, instead of queueing or failing them."""
+    settings.JOBS_MAX_ATTEMPTS = 3
+    operation = handlers(support.ok)
+    waiting = support.queued(trip, operation, {"s": "waiting"})
+    lost = support.queued(trip, operation, {"s": "lost"})
+    exhausted = support.queued(trip, operation, {"s": "exhausted"})
+    Trip.objects.filter(pk=trip.pk).update(current_revision=2)  # the trip moved on
+    Job.objects.filter(pk=waiting.pk).update(
+        status=FAILED,
+        attempts=1,
+        retryable=True,
+        retry_after=frozen.at,
+        error="The job could not be completed.",
+        error_code="attempt_failed",
+        finished_at=frozen.at,
+    )
+    for job, attempts in ((lost, 1), (exhausted, 3)):
+        Job.objects.filter(pk=job.pk).update(
+            status=RUNNING,
+            attempts=attempts,
+            lease_owner="the-worker-that-died",
+            lease_expires_at=frozen.at,
+            started_at=frozen.at,
+        )
+    assert reconcile.reconcile(now=frozen.at) == {
+        "requeued": 0,
+        "failed": 0,
+        "resumed": 0,
+        "resent": 0,
+        "stale": 3,
+    }
+    for job, attempts in ((waiting, 1), (lost, 1), (exhausted, 3)):
+        row = support.fresh(job)
+        assert (row.status, row.attempts, row.lease_owner, row.finished_at) == (
+            Status.STALE,
+            attempts,
+            "",
+            frozen.at,
+        )
+        assert broker.count(str(job.pk)) == 1
+    row = support.fresh(waiting)
+    assert (row.retry_after, row.retryable, row.error, row.error_code) == (None, False, "", "")
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+
+
+def test_nothing_of_a_trip_that_is_not_active_is_given_a_worker_again(
+    trip, broker, frozen, handlers, settings
+):
+    settings.JOBS_MAX_ATTEMPTS = 3
+    operation = handlers(support.ok)
+    waiting = support.queued(trip, handlers(support.boom))
+    assert tasks.run(str(waiting.pk)) == FAILED
+    lost = support.queued(trip, operation)
+    runner.claim(lost.pk, "the-worker-that-dies")
+    gone = {"active": False, "deleted_at": timezone.now()}  # a trip is not active once deleted
+    Trip.objects.filter(pk=trip.pk).update(**gone)
+    frozen.advance(1000)  # the wait and the lease are over
+    assert reconcile.reconcile(now=frozen.at)["stale"] == 2
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+    assert [support.fresh(job).status for job in (waiting, lost)] == [Status.STALE] * 2
+    assert broker.count(str(waiting.pk)) == 1
+
+
+def test_a_job_of_a_revision_the_trip_left_or_of_an_inactive_trip_is_never_claimed(
+    trip, broker, frozen, handlers
+):
+    """Whatever queued it — a message that came late, a pass that saw nothing
+    — the claim of the worker holds to the revision in force."""
+    operation = handlers(support.ok)
+    old = support.queued(trip, operation, {"s": "old"})
+    support.moved_on(trip, 2)
+    # Of revision 1, and queued again by whatever road.
+    Job.objects.filter(pk=old.pk).update(status=QUEUED, finished_at=None)
+    current = support.queued(trip, operation, {"s": "current"})
+    deleted = {"active": False, "deleted_at": timezone.now()}
+    Trip.objects.filter(pk=trip.pk).update(**deleted)
+    assert runner.claim(old.pk, "a-late-message") is None
+    assert runner.claim(current.pk, "a-late-message") is None
+    Trip.objects.filter(pk=trip.pk).update(active=True, deleted_at=None)
+    assert runner.claim(old.pk, "a-late-message") is None  # the revision is not the one in force
+    for job in (old, current):
+        assert (support.fresh(job).status, support.fresh(job).attempts) == (QUEUED, 0)
+    with CaptureQueriesContext(connection) as queries:
+        claimed = runner.claim(current.pk, "a-late-message")
+    # One statement; the trip is read in it, not locked by it.
+    assert claimed is not None and claimed.attempts == 1
+    updates = [query["sql"] for query in queries if "UPDATE" in query["sql"]]
+    assert len(updates) == 1 and "trips_trip" in updates[0]
+    assert "FOR UPDATE" not in updates[0]
+    assert (support.fresh(old).status, support.fresh(old).attempts) == (QUEUED, 0)
+    assert (support.fresh(current).status, support.fresh(current).attempts) == (RUNNING, 1)
 
 
 def test_the_reconciler_is_safe_to_run_twice_at_the_same_moment(trip, broker, frozen, handlers):

@@ -214,7 +214,8 @@ def _make(key: dict, payload, run_after, sent_at) -> tuple[Job, bool]:
 
 def revision_advanced(trip, revision: int) -> int:
     """The trip moved on to ``revision``: the jobs of older revisions that
-    have not run — queued or paused — are ``stale`` from now. Answer how many.
+    have not run — queued or paused — and the failures of older revisions
+    that waited to be asked again are ``stale`` from now. Answer how many.
 
     Called by the service that wrote the new revision, inside its transaction
     and under the lock it holds on the trip's row, so that a job queued for
@@ -222,11 +223,14 @@ def revision_advanced(trip, revision: int) -> int:
     first and is marked here, or it was made after and is made for the new
     revision. A job that is running is not touched: it ends ``stale`` when it
     finishes, by the compare-and-set of the runner.
+
+    A failure that waited for another attempt is ended here as well: asked
+    again, it would run — paid call included — for a revision nobody wants,
+    and end stale only after that.
     """
     now = clock.now()
-    return Job.objects.filter(
-        trip_id=trip.pk, revision__lt=revision, status__in=(Status.QUEUED, Status.PAUSED)
-    ).update(
+    older = Job.objects.filter(trip_id=trip.pk, revision__lt=revision)
+    not_run = older.filter(status__in=(Status.QUEUED, Status.PAUSED)).update(
         status=Status.STALE,
         retry_after=None,
         run_after=None,
@@ -234,6 +238,17 @@ def revision_advanced(trip, revision: int) -> int:
         finished_at=now,
         updated_at=now,
     )
+    # Only a failed job that may be retried carries a ``retry_after``.
+    waiting = older.filter(retry_after__isnull=False).update(
+        status=Status.STALE,
+        retry_after=None,
+        retryable=False,
+        error="",
+        error_code="",
+        finished_at=now,
+        updated_at=now,
+    )
+    return not_run + waiting
 
 
 # --- What a handler keeps ----------------------------------------------------------

@@ -84,19 +84,27 @@ def _due(now: datetime) -> Q:
     return Q(run_after__isnull=True) | Q(run_after__lte=now)
 
 
+def _in_force() -> Q:
+    """A job whose revision is the one in force on an active trip. One of a
+    revision the trip left is never claimed, whatever queued it: it ends
+    ``stale`` by the reconciler, and running it would cost an attempt — paid
+    call included — for a result the runner drops."""
+    return Q(trip__active=True, revision=F("trip__current_revision"))
+
+
 def claim(job_id, token: str | None = None, *, now: datetime | None = None, lease=None):
     """Claim the job for this worker, in one statement; answer it as it is
     now, or None when there was nothing to claim.
 
-    Only a queued job whose ``run_after`` has passed is claimed. The
-    statement is the compare-and-set: two workers that receive the same job
-    at once — one row, one claim. ``attempts`` is the number of this attempt,
-    and 1 for the first.
+    Only a queued job whose ``run_after`` has passed and whose revision is
+    still the one in force is claimed. The statement is the compare-and-set:
+    two workers that receive the same job at once — one row, one claim.
+    ``attempts`` is the number of this attempt, and 1 for the first.
     """
     now = clock.now() if now is None else now
     lease = lease_length() if lease is None else lease
     token = worker_token() if token is None else token
-    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now)).update(
+    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now), _in_force()).update(
         status=Status.RUNNING,
         attempts=F("attempts") + 1,
         lease_owner=token,
