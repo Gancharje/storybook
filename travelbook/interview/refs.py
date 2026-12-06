@@ -1,6 +1,7 @@
 """Owner and revision scoped resolver for persisted planned funnels."""
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 
 from travelbook.core import refs
 from travelbook.core.refs import Target
@@ -27,10 +28,17 @@ def register_resolvers():
 def answer(trip_id, ref_id):
     try:
         row = Answer.objects.select_related(
-            "interaction__session__plan__revision", "interaction__session__plan__trip"
-        ).get(pk=ref_id, interaction__session__plan__trip_id=trip_id)
+            "interaction__session__plan__revision",
+            "interaction__session__plan__trip",
+            "story_session__plan__revision",
+            "story_session__plan__trip",
+        ).get(
+            Q(interaction__session__plan__trip_id=trip_id)
+            | Q(story_session__plan__trip_id=trip_id),
+            pk=ref_id,
+        )
     except (ValidationError, ValueError, TypeError, Answer.DoesNotExist):
         return None
-    plan = row.interaction.session.plan
+    plan = row.story_session.plan if row.story_session_id else row.interaction.session.plan
     revision = plan.revision.number
     return Target(row, revision, plan.trip.active and plan.trip.current_revision == revision)

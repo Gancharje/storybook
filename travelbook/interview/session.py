@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import unicodedata
 from copy import deepcopy
 
 from django.db import transaction
@@ -139,6 +140,8 @@ def _public(interaction):
         "interaction_id": str(interaction.pk),
         "question_version": interaction.question_version,
         "funnel_ref": f"funnel:{interaction.funnel_id}",
+        "funnel_title": interaction.funnel.title,
+        "scope_ref": interaction.funnel.scope_ref,
         "stage": interaction.stage_number,
         "kind": draft["kind"],
         "question": draft["question"],
@@ -364,3 +367,69 @@ def resume(user, trip_id, *, revision, key):
     session.save(update_fields=["stopped", "held_steps"])
     trips.resume_interview(trip, revision=revision)
     return _receipt(session, key, digest, _state(session, ledger))
+
+
+@transaction.atomic
+def story(user, trip_id, *, revision, key, text, scope_ref=""):
+    """Save a voluntary original before any future interpretation.
+
+    PR-13 will dispatch L4 from this canonical Answer. Until then the public
+    receipt explicitly says pending_interpretation; no model call or new prompt.
+    """
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or not isinstance(scope_ref, str)
+        or any(
+            unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t"
+            for char in text
+        )
+    ):
+        raise invalid("Provide a non-empty story as text.")
+    trip, session, ledger = _locked(user, trip_id, revision)
+    budget = limits.load(session.plan.revision.limits)
+    if len(text) > budget.max_story_chars:
+        raise invalid("The story exceeds the configured character limit.")
+    digest, prior = _replay(session, key, ["story", text, scope_ref])
+    if prior:
+        return prior.response
+    if scope_ref:
+        try:
+            ref = Ref.parse(scope_ref)
+        except ValueError:
+            raise invalid("Choose a valid story scope.") from None
+        if (
+            ref.kind not in {"topic", "memory"}
+            or str(ref) != scope_ref
+            or not resolve(trip.pk, ref, revision=revision).ok
+        ):
+            raise invalid("Choose a valid story scope.")
+    if session.stories.count() >= budget.max_story_submissions:
+        raise conflict("The story submission limit is reached.")
+    record = Answer.objects.create(
+        story_session=session, story_scope_ref=scope_ref, status="answered", text=text
+    )
+    return _receipt(
+        session,
+        key,
+        digest,
+        {
+            **_state(session, ledger),
+            "answer_id": str(record.pk),
+            "story_status": "pending_interpretation",
+        },
+    )
+
+
+@transaction.atomic
+def story_status(user, trip_id, *, revision):
+    """Public counters only, no raw original text or model output."""
+    _, session, _ = _locked(user, trip_id, revision)
+    budget = limits.load(session.plan.revision.limits)
+    count = session.stories.count()
+    return {
+        "saved": count,
+        "pending": count,
+        "remaining": max(0, budget.max_story_submissions - count),
+        "max_chars": budget.max_story_chars,
+    }

@@ -174,7 +174,13 @@ class Answer(models.Model):
     """Accepted answer, including a distinct status and its original selection."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    interaction = models.OneToOneField(Interaction, on_delete=models.CASCADE, related_name="answer")
+    interaction = models.OneToOneField(
+        Interaction, on_delete=models.CASCADE, related_name="answer", null=True, blank=True
+    )
+    story_session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="stories", null=True, blank=True
+    )
+    story_scope_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
     status = models.CharField(max_length=14)
     option_ids = models.JSONField(default=list)
     asset_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
@@ -197,6 +203,13 @@ class Answer(models.Model):
                     ]
                 ),
                 name="interview_answer_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(interaction__isnull=False, story_session__isnull=True)
+                    | models.Q(interaction__isnull=True, story_session__isnull=False)
+                ),
+                name="interview_answer_origin",
             ),
         ]
 
