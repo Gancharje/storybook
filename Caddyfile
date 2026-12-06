@@ -1,0 +1,38 @@
+# TravelBook — reverse proxy of the production stack (compose.production.yaml).
+#
+# Caddy is the only public entrance. It terminates TLS and speaks plain HTTP to
+# the application on the private Compose network. The site address is the public
+# host name from the environment file (TRAVELBOOK_DOMAIN): a public certificate
+# is obtained and renewed automatically, for which the ports 80 and 443 must
+# reach this host. A name below .localhost (the smoke test) gets a certificate
+# from Caddy's own certificate authority instead, with no request to anyone.
+#
+# Forwarded headers: Caddy ignores the X-Forwarded-* headers a visitor sends and
+# sets its own from the real connection (X-Forwarded-For, -Proto, -Host). The
+# application port is not published, so the proxy is the only way in.
+{
+	# Caddy never adds its own certificate authority to the trust store of the
+	# container: a public name gets a public certificate, and the smoke test
+	# trusts the authority explicitly.
+	skip_install_trust
+}
+
+{$TRAVELBOOK_DOMAIN} {
+	# Nothing names the server software. The security headers (HSTS, the
+	# content type, framing, the referrer policy) come from the application.
+	header -Server
+
+	# No limit on the size of a request body: the application enforces the byte
+	# cap of a photo and this endpoint takes several files in one request.
+
+	# Caddy passes the Host header of the visitor unchanged; the application
+	# accepts it only when it is one of its allowed hosts.
+	reverse_proxy web:8000
+
+	# Access log to the container log, which Docker rotates (5 files of 10 MB).
+	# Caddy leaves cookies and authorisation headers out of it.
+	log {
+		output stdout
+		format json
+	}
+}

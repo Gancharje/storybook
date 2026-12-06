@@ -1,0 +1,134 @@
+name: Release
+
+# Builds the application image from one exact commit of main and pushes it to
+# the registry. Started by hand on main only, in the environment ``release``
+# (docs/runbook.md, Release): nothing is released by a push or a pull request.
+#
+# The registry is GitHub Container Registry and the credential is the token of
+# the repository: there is no secret to keep for the registry. What the server
+# deploys is the digest of the pushed image, the reference that cannot change
+# afterwards; it is written to the summary of the run. A tag is added for the
+# eye only.
+#
+# Actions are pinned to full commit SHAs; the versions are those of ci.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Name of the release, used as the tag of the image (for example 1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release at a time. A second one waits; it is never cancelled half way.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: release-image
+    # A run that was started on another branch does nothing at all.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Protected by the owner: reviewers who must approve, and main only
+    # (docs/runbook.md, Release). Without that protection the environment is
+    # an empty name.
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The name of the release makes a valid tag, and the commit is the one that was dispatched
+        # The input reaches the shell through the environment, never through
+        # the text of the script.
+        env:
+          RELEASE_NAME: ${{ inputs.release }}
+          DISPATCHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "ERROR: the name of the release may hold letters, digits, dots, dashes and underscores only"
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$DISPATCHED_SHA"
+      - name: Build the image of this commit
+        env:
+          RELEASE_NAME: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          # The registry wants lower case.
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${RELEASE_NAME}" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --tag "${IMAGE}:${RELEASE_NAME}" \
+            --tag "${IMAGE}:sha-${GITHUB_SHA}" \
+            .
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+      - name: The image is what CI checks (unprivileged, no configuration of a deployment in it)
+        env:
+          RELEASE_NAME: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm "${IMAGE}:${RELEASE_NAME}" id -u)" = "10001"
+          # No environment file was taken into the image, and its own
+          # environment names no secret of a deployment.
+          docker run --rm --entrypoint sh "${IMAGE}:${RELEASE_NAME}" -ec '
+            test "$(id -u)" = 10001
+            ! find /app /opt/travelbook -name ".env*" | grep -q .
+          '
+          if docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${IMAGE}:${RELEASE_NAME}" |
+            grep -E '^(DJANGO_SECRET_KEY|POSTGRES_PASSWORD|RUNWARE_API_KEY)='; then
+            echo "ERROR: the image carries a secret in its environment"
+            exit 1
+          fi
+      - name: Sign in to the registry with the token of the repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+      - name: Push, and read the digest of the pushed image back from the registry
+        env:
+          RELEASE_NAME: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          docker push --quiet "${IMAGE}:${RELEASE_NAME}"
+          docker push --quiet "${IMAGE}:sha-${GITHUB_SHA}"
+          DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${RELEASE_NAME}")"
+          if [[ ! "$DIGEST" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: the registry gave no digest for the image: $DIGEST"
+            exit 1
+          fi
+          # The digest resolves to the image that was built here.
+          docker pull --quiet "$DIGEST" > /dev/null
+          test "$(docker image inspect --format '{{.Id}}' "$DIGEST")" = \
+            "$(docker image inspect --format '{{.Id}}' "${IMAGE}:${RELEASE_NAME}")"
+          {
+            echo "## Release ${RELEASE_NAME}"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`${GITHUB_SHA}\` |"
+            echo "| Image by digest | \`${DIGEST}\` |"
+            echo "| Platform | \`$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$DIGEST")\` |"
+            echo
+            echo "On the server, from the checkout of this commit:"
+            echo
+            echo '```sh'
+            echo "bash deploy/deploy.sh ${DIGEST}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign out
+        if: always()
+        run: docker logout ghcr.io

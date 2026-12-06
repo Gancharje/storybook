@@ -1,0 +1,18 @@
+# TravelBook: health of the production stack, once a minute. It restarts the
+# application when it is hung and reports everything else. Installed by hand
+# on the server (docs/runbook.md, step 8).
+
+[Unit]
+Description=TravelBook: health of the production stack
+Documentation=file:/opt/travelbook/docs/runbook.md
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Operator settings, when they differ from the defaults. No secret here.
+EnvironmentFile=-/etc/travelbook/operator.env
+WorkingDirectory=/opt/travelbook
+ExecStart=/bin/bash /opt/travelbook/deploy/watchdog.sh
+# A restart of the worker waits for a running job (five minutes at most).
+TimeoutStartSec=8min

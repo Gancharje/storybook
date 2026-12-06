@@ -1,0 +1,273 @@
+# Production stack for the server: one image for web and worker, PostgreSQL and
+# Redis on an internal network without published ports, Caddy as the only
+# public entrance with automatic HTTPS. Started and stopped by the scripts in
+# deploy/ (docs/runbook.md); the image is named by digest and never built here.
+#
+# A standalone file, not an overlay on compose.yaml: that file publishes the
+# application port on the loopback interface of its host and builds locally,
+# and an overlay can neither remove a published port nor a build section.
+#
+# Secrets are interpolated by Docker Compose from the environment file the
+# scripts name (default /etc/travelbook/travelbook.env, outside the
+# repository). Only the variables named under ``environment`` reach a container.
+# The versions behind the digests are listed in docs/decisions.md.
+
+name: travelbook
+
+# Container logs are rotated by Docker: bounded in size, nothing to maintain.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# Shared by web, worker and the one-shot migrate. Resource limits are initial
+# values for a host with 4 vCPU and 8 GB of memory; they are not measured.
+x-app: &app
+  image: "${TRAVELBOOK_IMAGE:?the application image, named by digest (deploy/deploy.sh sets it)}"
+  environment: &app-environment
+    DJANGO_SETTINGS_MODULE: travelbook.settings.production
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in the environment file}
+    DATABASE_URL: postgresql://travelbook:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the environment file}@postgres:5432/travelbook
+    REDIS_URL: redis://redis:6379/0
+    # 127.0.0.1 is always allowed: the container health check calls the probe
+    # with that host name, whatever the public host is.
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS in the environment file},127.0.0.1
+    CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?set CSRF_TRUSTED_ORIGINS in the environment file}
+    # Caddy answers plain HTTP with a redirect of its own; the application
+    # does the same from the scheme the proxy forwards. The probes are exempt.
+    SECURE_SSL_REDIRECT: ${SECURE_SSL_REDIRECT:-true}
+    SECURE_HSTS_SECONDS: ${SECURE_HSTS_SECONDS:-31536000}
+    SECURE_HSTS_INCLUDE_SUBDOMAINS: ${SECURE_HSTS_INCLUDE_SUBDOMAINS:-true}
+    SECURE_HSTS_PRELOAD: ${SECURE_HSTS_PRELOAD:-false}
+    MEDIA_ROOT_PRIVATE: /app/private-media
+    # The fonts baked into the image (a blank value would point elsewhere).
+    TRAVELBOOK_FONT_ROOT: /opt/travelbook/fonts
+    DB_CONN_MAX_AGE: ${DB_CONN_MAX_AGE:-60}
+    DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-5}
+    # Worker concurrency starts at 2 (spec/08).
+    CELERY_WORKER_CONCURRENCY: ${CELERY_WORKER_CONCURRENCY:-2}
+    INVITE_VALID_DAYS: ${INVITE_VALID_DAYS:-14}
+    # Paid processing is off until the owner sets a mode, the key and a cap
+    # (spec/06, spec/07). A blank cap blocks every live call.
+    # A variable that may be empty is quoted: an empty value that is not a
+    # string would make Compose take the variable of the same name from the
+    # environment of whoever runs it.
+    LLM_MODE: ${LLM_MODE:-offline}
+    ART_PROVIDER: ${ART_PROVIDER:-local}
+    RUNWARE_API_KEY: "${RUNWARE_API_KEY:-}"
+    RUNWARE_BASE_URL: ${RUNWARE_BASE_URL:-https://api.runware.ai/v1}
+    RUNWARE_MODEL_L1: ${RUNWARE_MODEL_L1:-google:gemma@4-31b}
+    RUNWARE_MODEL_L2: ${RUNWARE_MODEL_L2:-deepseek:v4@flash}
+    RUNWARE_MODEL_L3: ${RUNWARE_MODEL_L3:-deepseek:v4@flash}
+    RUNWARE_MODEL_L4: ${RUNWARE_MODEL_L4:-deepseek:v4@flash}
+    RUNWARE_MODEL_L5: ${RUNWARE_MODEL_L5:-deepseek:v4@flash}
+    RUNWARE_ART_SIMPLE_MODEL: ${RUNWARE_ART_SIMPLE_MODEL:-runware:400@4}
+    RUNWARE_ART_COMPLEX_MODEL: ${RUNWARE_ART_COMPLEX_MODEL:-alibaba:qwen-image@2.1-turbo}
+    MODEL_CONFIG_PATH: ${MODEL_CONFIG_PATH:-config/runware_models.json}
+    PROJECT_BUDGET_USD: "${PROJECT_BUDGET_USD:-}"
+    MAX_LLM_CALLS: "${MAX_LLM_CALLS:-}"
+    MAX_PROJECT_TOKENS: "${MAX_PROJECT_TOKENS:-}"
+    MAX_LLM_ATTEMPTS: ${MAX_LLM_ATTEMPTS:-2}
+    MAX_VISION_CONCURRENCY: ${MAX_VISION_CONCURRENCY:-2}
+    MAX_TEXT_CONCURRENCY: ${MAX_TEXT_CONCURRENCY:-2}
+    MAX_PHOTOS: ${MAX_PHOTOS:-200}
+    MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-20971520}
+    MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-50000000}
+    MAX_STORY_CHARS: ${MAX_STORY_CHARS:-12000}
+    MAX_STORY_SUBMISSIONS: ${MAX_STORY_SUBMISSIONS:-100}
+    MAX_SYSTEM_STEPS: ${MAX_SYSTEM_STEPS:-40}
+    MAX_INITIAL_FUNNELS: ${MAX_INITIAL_FUNNELS:-8}
+    MAX_EXTRA_BRANCHES: ${MAX_EXTRA_BRANCHES:-2}
+    MAX_BRANCH_DEPTH: ${MAX_BRANCH_DEPTH:-2}
+    MAX_EXTRA_STEPS: ${MAX_EXTRA_STEPS:-10}
+    MAX_CLARIFICATIONS: ${MAX_CLARIFICATIONS:-2}
+    MAX_BOOK_PAGES: ${MAX_BOOK_PAGES:-80}
+    MAX_ART_ATTEMPTS: ${MAX_ART_ATTEMPTS:-2}
+    MAX_ART_CONCURRENCY: ${MAX_ART_CONCURRENCY:-2}
+  restart: unless-stopped
+  logging: *logging
+  networks: [app, data]
+  # The process runs as the unprivileged user of the image (uid 10001) and can
+  # gain no privilege: every capability is dropped.
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    # No ``ports``: reachable from the data network only, which has no route
+    # to the internet.
+    environment:
+      POSTGRES_USER: travelbook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the environment file}
+      POSTGRES_DB: travelbook
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U travelbook -d travelbook"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1536M
+
+  redis:
+    image: redis:8-bookworm@sha256:b5f8ef9acac81e0c2fde20f83f69e9c7dc6491f9a8e21c1f7e2cad20605edfa3
+    # The broker keeps queued messages across a restart (append-only file on a
+    # volume) and never evicts them.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 768M
+
+  # One-shot: applies migrations before web and worker start.
+  migrate:
+    <<: *app
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    restart: "no"
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  web:
+    <<: *app
+    # No ``ports``: only Caddy reaches the application, over the Compose
+    # network. The container health check calls the readiness probe.
+    volumes:
+      - private-media:/app/private-media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # Longer than gunicorn's own graceful timeout (30 s).
+    stop_grace_period: 45s
+    # The readiness probe answers within about ten seconds even when a service
+    # hangs (travelbook/core/health.py); the client here waits longer than that.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=15)"
+      interval: 10s
+      timeout: 18s
+      retries: 12
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1024M
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "travelbook", "worker", "-l", "INFO"]
+    volumes:
+      - private-media:/app/private-media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # A warm shutdown lets a running job finish instead of being killed mid-call.
+    stop_grace_period: 300s
+    # The probe starts a second Celery client that waits for the worker's
+    # answer: it needs its own time, and a worker that is still starting is
+    # not sick. Three consecutive failures make it unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A travelbook inspect ping --timeout 10 | grep -q pong"]
+      interval: 15s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.5"
+          memory: 2560M
+
+  caddy:
+    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    # The only published ports of the stack: HTTPS with automatic redirection.
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TRAVELBOOK_DOMAIN: ${TRAVELBOOK_DOMAIN:?set TRAVELBOOK_DOMAIN in the environment file}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates and the account of the certificate authority survive a
+      # restart of the container.
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [app]
+    # Starts once the application is ready, so that the certificate is asked
+    # for only when there is something to serve.
+    depends_on:
+      web:
+        condition: service_healthy
+    # Caddy's own management endpoint answers on the loopback interface of its
+    # container; it is not published.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    logging: *logging
+    # Runs as root as the image does, with the one capability that binding the
+    # ports 80 and 443 needs and no other.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+volumes:
+  pgdata:
+  redisdata:
+  private-media:
+  caddy_data:
+  caddy_config:
+
+networks:
+  # Caddy, web and worker: the way in for visitors and the way out to the
+  # provider of paid calls.
+  app: {}
+  # PostgreSQL, Redis and the application: no route to the internet, so a
+  # database or a broker can be reached from the application only.
+  data:
+    internal: true

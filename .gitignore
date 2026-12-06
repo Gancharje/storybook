@@ -2,7 +2,9 @@
 .env
 .env.*
 *.env
+# The two templates carry no value; everything else of this shape is ignored.
 !.env.example
+!.env.production.example
 *.pem
 *.key
 *.p12
