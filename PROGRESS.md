@@ -166,3 +166,8 @@ PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) initial head 95d592b
 PR-12 CI 47689778988 regression 1033 passed, 3 skipped, 90%; 47690054905 1037 passed, 1 failed, 3 skipped (4/5 new HTTP tests passed). Corrected streaming-response test to consume JPEG per existing intake test; no media authorization change. E501 corrected. Added explicit optional story scope checkbox, actual Chromium regression and synthetic screenshot output with pinned test-only tooling; actual run and screenshot inspection pending. No new runtime deps, no live calls. Draft only.
 
 PR-12 CI 47690367153: locked tests 1038 passed, 4 skipped, 92%; all five new HTTP cases passed. Separate real browser test 1 passed, 23.48s. Two real synthetic screenshots recovered and visually inspected, stored in docs/evidence/chatgpt-pr12-{desktop-question,mobile-photo}-initial.png. Found stop placement and RU signout issues; moved controls to top, localized signout, added paused held count and EN UI/viewport checks; exact Ruff format diff applied. New CI pending, screenshots are pre-refinement evidence. No live calls, main/GLM/VPS changes. PR-12 draft until acceptance.
+
+
+### Independent PR-12 accepted / PR-13 draft
+
+PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) squash `73ca1ca465d0af8ebfa04a20d9e044ba693542f3`; [CI 47690827534](https://github.com/Gancharje/storybook/actions/runs/47690827534) 1039 passed, 4 skipped, 92%, all six green; separate browser 1 passed in 18.28s, final screenshots visually inspected. PR-13 initial L4 structural extraction/atomic apply, canonical memory update, three fixture tests. No worker/scheduling yet, PE-11 correction and live quality still open; tests pending. No model charges, main/GLM/VPS changes or independent reviewer.

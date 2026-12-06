@@ -537,6 +537,7 @@ def record_memory(
     provenance_value: dict,
     original_text: Expected | None = None,
     expected_revision: int | None = None,
+    existing: Memory | None = None,
 ) -> Memory:
     """One memory and everything it rests on. The original of every answer it
     was made from must be readable: it is kept as evidence. Event photos and
@@ -544,6 +545,20 @@ def record_memory(
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         problems = Problems()
+        prior_answers = set()
+        if existing is not None:
+            existing = Memory.objects.filter(
+                pk=existing.pk, trip=trip, revision=revision, active=True
+            ).first()
+            if existing is None:
+                problems.add("$.existing_ref", "ref", "memory is not active in this revision")
+                raise refusal(problems)
+            prior_answers = set(existing.original_answer_refs)
+            answer_refs = list(dict.fromkeys([*existing.original_answer_refs, *answer_refs]))
+            topic_refs = list(dict.fromkeys([*existing.topic_refs, *topic_refs]))
+            event_asset_ids = list(dict.fromkeys([*existing.event_asset_ids, *event_asset_ids]))
+            context_asset_ids = list(dict.fromkeys([*existing.context_asset_ids, *context_asset_ids]))
+            visual_constraints = list(dict.fromkeys([*existing.visual_constraints, *visual_constraints]))
         reader = Reader(trip.id, revision.number, None, False, problems)
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         if not answers:
@@ -583,19 +598,26 @@ def record_memory(
         if problems:
             raise refusal(problems)
 
-        memory = Memory.objects.create(
-            trip=trip,
-            revision=revision,
-            summary=summary,
-            original_answer_refs=[str(ref) for ref in answers],
-            topic_refs=[str(ref) for ref in topics],
-            event_asset_ids=[str(ref) for ref in events],
-            context_asset_ids=[str(ref) for ref in contexts],
-            visual_constraints=list(visual_constraints),
-            priority=priority,
-        )
+        fields = {
+            "summary": summary,
+            "original_answer_refs": [str(ref) for ref in answers],
+            "topic_refs": [str(ref) for ref in topics],
+            "event_asset_ids": [str(ref) for ref in events],
+            "context_asset_ids": [str(ref) for ref in contexts],
+            "visual_constraints": list(visual_constraints),
+            "priority": priority,
+        }
+        if existing is None:
+            memory = Memory.objects.create(trip=trip, revision=revision, **fields)
+        else:
+            memory = existing
+            for key, value in fields.items():
+                setattr(memory, key, value)
+            memory.save(update_fields=[*fields, "updated_at"])
         memory.claims.add(*claims)
         for answer, text in originals.items():
+            if str(answer) in prior_answers:
+                continue
             _evidence(
                 trip,
                 revision,

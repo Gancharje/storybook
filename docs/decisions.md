@@ -1056,3 +1056,8 @@ PR-10 scope review: targeted memory preparation is an inert source/context contr
 
 
 PR-12 visual QA: actual Chromium desktop/mobile fixture run passed; initial screenshots show readable controls and keyboard focus but stop below optional story and English signout in RU. Move stop/resume into top navigation and localize header label; show held unshown steps when paused rather than zero reservation as progress. Retain initial screenshots as traceable QA evidence, not final screen claim. Story scope is explicit opt-in, not guessed from current theme. Browser runner has separately pinned test-only packages, no runtime dependency and no real media. Final CI and screenshot verification remain required.
+
+
+## Independent PR-13 initial extraction
+
+Extend existing memory through the knowledge owner service; preserve identity, prior original answer refs, topic/photo membership, constraints, linked claims and evidence. Explicitly refuse overlap instead of promoting contextual imagery to event evidence. L4 caller must supply the actual allowed refs, original texts and independently supported event-eligible IDs; context builder pending. Validate structural references and exact excerpts before commit, use existing domain request checks and accepted call provenance. No action dispatch; returned proposal is inert. Exact duplicate reuse only for identical scope, value, status, sources and excerpt. No automatic semantic correction heuristic or unverified supersedes; PE-11 remains open. Rollback by reverting code, not deleting saved originals. No baseline changes or spend.
