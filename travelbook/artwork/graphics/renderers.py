@@ -32,6 +32,8 @@ from travelbook.artwork.graphics.base import (
     HAIRLINE,
     INK,
     INK_SOFT,
+    LETTER,
+    MIN_TYPE_MM,
     PAPER,
     Graphic,
     Refusal,
@@ -98,9 +100,28 @@ def _contract(component_type: str, payload: Mapping) -> None:
 
 # -- drawing helpers -------------------------------------------------------
 
-# The measure of a letter, as a share of its point size, for wrapping only:
-# the estimate breaks lines; it reads no meaning and drops no word.
-_LETTER = 0.52
+# The measure of a letter, as a share of its size, for wrapping only: the
+# estimate breaks lines; it reads no meaning and drops no word.
+_LETTER = LETTER
+
+
+def _finish(doc: Document, **kwargs: object) -> Graphic:
+    """The drawing, refused when it does not fit: no renderer returns a
+    drawing whose smallest type is below the minimum of spec/04 or whose text
+    leaves the slot -- the page pull requests read a ``Graphic`` that fits."""
+    made = doc.finish(**kwargs)
+    if made.overflow:
+        raise Refusal(
+            "does_not_fit",
+            f"{made.overflow[0]!r} does not fit the slot it is drawn for",
+        )
+    if made.min_font_mm is not None and made.min_font_mm < MIN_TYPE_MM:
+        raise Refusal(
+            "does_not_fit",
+            f"the smallest type of this drawing is {made.min_font_mm:.2f} mm, "
+            f"below the minimum of {MIN_TYPE_MM:.2f} mm",
+        )
+    return made
 
 
 def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
@@ -185,7 +206,10 @@ def _draw_icon(doc: Document, key: str, cx: float, cy: float, size_mm: float) ->
             elif shape.kind == "line":
                 doc.line(shape.at[0], shape.at[1], shape.at[2], shape.at[3], **attrs)
             elif shape.kind == "rect":
-                doc.rect(shape.at[0], shape.at[1], shape.at[2], shape.at[3], **attrs)
+                # The vocabulary spells a rounded corner as a fifth measure;
+                # a rect that carries one keeps it.
+                corner = {"rx": f"{shape.at[4]:g}"} if len(shape.at) > 4 else {}
+                doc.rect(shape.at[0], shape.at[1], shape.at[2], shape.at[3], **{**attrs, **corner})
             elif shape.kind in ("polyline", "polygon"):
                 getattr(doc, shape.kind)(str(shape.at[0]), **attrs)
             elif shape.kind == "path":
@@ -267,11 +291,18 @@ def _rating(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         marker_x = bar_x + bar_w * (number - low) / (high - low)
         doc.circle(marker_x, bar_y + 0.7, 2.0, fill=ACCENT)
         value_line = f"{quantity.text(number)} {unit}"
+        value_size = min(slot.height_mm * 0.24, 4.6)
+        # The value sits over its marker; an end-of-scale value would run past
+        # the slot, so the label is clamped inside it -- the marker stays
+        # where the scale says, the label does not leave the card. A value
+        # too wide for the whole slot is refused below (``does_not_fit``).
+        half = len(value_line) * value_size * _LETTER / 2
+        label_x = min(max(marker_x, half + 0.4), slot.width_mm - half - 0.4)
         doc.text(
-            marker_x,
+            label_x,
             bar_y - 2.4,
             value_line,
-            size=min(slot.height_mm * 0.24, 4.6),
+            size=value_size,
             anchor="middle",
             fill=ACCENT,
             weight="bold",
@@ -282,7 +313,7 @@ def _rating(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             bar_x + bar_w, bar_y + 4.8, quantity.text(high), size=small, anchor="end", fill=INK_SOFT
         )
     _contract("I01", payload)
-    return doc.finish(sources=(claim,))
+    return _finish(doc, sources=(claim,))
 
 
 def _pictogram(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -311,7 +342,7 @@ def _pictogram(request: object, slot: Slot, _sources: Mapping | None) -> Graphic
         size=size,
         width=slot.width_mm - text_x - 2.0,
     )
-    return doc.finish(sources=(claim,))
+    return _finish(doc, sources=(claim,))
 
 
 def _favorite(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -344,7 +375,7 @@ def _favorite(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         width=slot.width_mm - text_x - 2.0,
         fill=ACCENT,
     )
-    return doc.finish(sources=(claim,))
+    return _finish(doc, sources=(claim,))
 
 
 def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -381,7 +412,7 @@ def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         anchor="middle",
         weight="bold",
     )
-    return doc.finish(sources=(claim,))
+    return _finish(doc, sources=(claim,))
 
 
 def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -417,7 +448,7 @@ def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     y0 = box_y + (box_h - step * len(lines)) / 2 + size * 0.85
     for index, line in enumerate(lines):
         doc.text(box_x + 1.6, y0 + step * index, line, size=size, anchor="start")
-    return doc.finish(sources=(claim,))
+    return _finish(doc, sources=(claim,))
 
 
 def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
@@ -466,7 +497,7 @@ def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
             slot.height_mm * 0.5,
             fill=palette.hex_of(color),
         )
-    return doc.finish(sources=tuple(named))
+    return _finish(doc, sources=tuple(named))
 
 
 def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -532,7 +563,7 @@ def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         doc.text(
             bar_x + reach + 1.6, y + bar_h * 0.78, quantity.text(value), size=small, anchor="start"
         )
-    return doc.finish(sources=_collected(row[2] for row in rows))
+    return _finish(doc, sources=_collected(row[2] for row in rows))
 
 
 def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -619,7 +650,7 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             width = slot.width_mm - x - radius - 4.0
             lines = len(_wrap(label, width, size))
             _block(doc, x + radius + 2.4, cy - size * lines * 0.6, label, size=size, width=width)
-    return doc.finish(sources=_collected(claims))
+    return _finish(doc, sources=_collected(claims))
 
 
 def _rendered(value: object) -> str:
@@ -720,7 +751,7 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
             size=size,
             width=slot.width_mm - label_w - 4.0,
         )
-    return doc.finish(sources=_collected(row[2] for row in rows))
+    return _finish(doc, sources=_collected(row[2] for row in rows))
 
 
 def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
@@ -824,7 +855,9 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             width=box_w - 2.0,
             anchor="middle",
         )
-    relation_size = min(2.6, cell_h * 0.22)
+    # The relation is never written below the minimum type of spec/04; a
+    # grid too dense for it is refused below, not drawn small.
+    relation_size = max(MIN_TYPE_MM, min(2.6, cell_h * 0.22))
     for start, end, relation in relations:
         (x1, y1), (x2, y2) = positions[start], positions[end]
         mid_x, mid_y = (x1 + x2) / 2, (y1 + y2) / 2
@@ -845,7 +878,7 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             anchor="middle",
             fill=INK_SOFT,
         )
-    return doc.finish(sources=_collected(node_sources, edge_sources))
+    return _finish(doc, sources=_collected(node_sources, edge_sources))
 
 
 RENDERERS: dict[str, Callable[[object, Slot, Mapping | None], Graphic]] = {

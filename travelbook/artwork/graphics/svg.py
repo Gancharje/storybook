@@ -2,11 +2,14 @@
 
 The document accepts only the elements of a fixed whitelist and only the
 attributes of a fixed list; every text is escaped on the way in, every id is
-handed out by a counter and is unique inside the one document, and an image
-is embedded only as a ``data:`` URI of a PNG the package itself made. Nothing
+handed out by a counter and carries the number of its document, so ids of
+several graphics inlined into one page cannot collide, and an image
+is embedded only as a ``data:image/png;base64,`` URI of a PNG the package
+itself made. Nothing
 a request carries can therefore reach the document as markup: a label that
 holds ``<script>`` is drawn as text that reads ``<script>``, and there is no
-attribute, element or reference the writer could be talked into.
+attribute, element or reference the writer could be talked into. A text that
+carries a character no XML node may hold is refused, not written.
 
 Coordinates are written with two decimals of a millimetre; the numbers of the
 request are written by the renderers with the exact formatter of
@@ -17,9 +20,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import count
 from xml.sax.saxutils import escape
 
-from travelbook.artwork.graphics.base import FONT, INK, Graphic, Refusal
+from travelbook.artwork.graphics.base import FONT, INK, LETTER, Graphic, Refusal, Text
 
 _ELEMENTS = frozenset(
     {
@@ -106,6 +110,16 @@ def coord(value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
+# Every document carries the next number of the process, once: two graphics
+# inlined into one page by a later pull request cannot collide on an id, and
+# the sequence is the same on every run -- no clock, no random.
+_DOCUMENTS = count(1)
+
+# A text that leaves the slot by more than this, in millimetres, is an
+# overflow; less is the rounding of the estimate.
+_AT_EDGE = 0.2
+
+
 @dataclass(slots=True)
 class _Node:
     tag: str
@@ -119,7 +133,7 @@ class Document:
 
     ``group`` opens a ``<g>`` for the calls that follow and closes it again;
     ``clip`` wraps every following call of the group in a clip path. ``texts``
-    collects what was written, in draw order.
+    collects every text node with its box, in draw order.
     """
 
     def __init__(self, width_mm: float, height_mm: float) -> None:
@@ -127,8 +141,9 @@ class Document:
         self.height_mm = float(height_mm)
         if not self.width_mm > 0 or not self.height_mm > 0:
             raise ValueError("a slot is wider and higher than zero")
+        self._number = next(_DOCUMENTS)
         self._counter = 0
-        self.texts: list[str] = []
+        self.texts: list[Text] = []
         self._root = _Node(
             "svg",
             [
@@ -144,9 +159,10 @@ class Document:
     # -- structure ---------------------------------------------------------
 
     def uid(self, prefix: str) -> str:
-        """An id unique inside this document."""
+        """An id unique inside this document and named for it: two documents
+        of one page carry different numbers, so their ids cannot collide."""
         self._counter += 1
-        return f"{prefix}-{self._counter}"
+        return f"{prefix}-{self._number}-{self._counter}"
 
     def _parent(self) -> _Node:
         return self._stack[-1]
@@ -211,7 +227,13 @@ class Document:
 
     # -- elements ----------------------------------------------------------
 
-    def _add(self, tag: str, attrs: list[tuple[str, str]], text: str | None = None) -> None:
+    def _add(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str]],
+        text: str | None = None,
+        box: Text | None = None,
+    ) -> None:
         if tag not in _ELEMENTS:
             raise ValueError(f"no such element of a drawing: {tag}")
         clean = []
@@ -226,8 +248,8 @@ class Document:
             clean.append((written, _clean(str(value))))
         node = _Node(tag, clean, text=text)
         self._parent().children.append(node)
-        if text is not None:
-            self.texts.append(text)
+        if box is not None:
+            self.texts.append(box)
 
     def rect(self, x: float, y: float, width: float, height: float, **attrs: str) -> None:
         self._add(
@@ -278,6 +300,12 @@ class Document:
     ) -> None:
         if anchor not in ("start", "middle", "end"):
             raise ValueError(f"no such text anchor: {anchor}")
+        # The box the page pull requests read: the estimate of ``LETTER``
+        # measures it, never the ink of a font. ``y`` is the baseline; the
+        # box reaches from eight tenths of a size above it to two tenths
+        # below, which is where the glyphs of a line live.
+        width = max(len(content), 1) * size * LETTER
+        left = x - {"start": 0.0, "middle": width / 2, "end": width}[anchor]
         self._add(
             "text",
             [
@@ -290,6 +318,7 @@ class Document:
                 ("font-weight", weight),
             ],
             text=content,
+            box=Text(content, left, y - size * 0.8, width, size),
         )
 
     def image_png(self, x: float, y: float, width: float, height: float, data_uri: str) -> None:
@@ -321,7 +350,9 @@ class Document:
         z: int | None = None,
     ) -> Graphic:
         """The drawing as a ``Graphic``: the SVG as text, its size, the texts
-        it holds and the references it was drawn from."""
+        it holds with their boxes, the smallest type it used, the texts whose
+        box leaves the slot, and the references it was drawn from."""
+        sizes = [text.height for text in self.texts]
         return Graphic(
             svg=self.serialize(),
             width_mm=self.width_mm,
@@ -330,6 +361,15 @@ class Document:
             sources=tuple(dict.fromkeys(sources)),
             decor=decor,
             z=z,
+            min_font_mm=min(sizes) if sizes else None,
+            overflow=tuple(
+                text.content
+                for text in self.texts
+                if text.x < -_AT_EDGE
+                or text.y < -_AT_EDGE
+                or text.x + text.width > self.width_mm + _AT_EDGE
+                or text.y + text.height > self.height_mm + _AT_EDGE
+            ),
         )
 
 

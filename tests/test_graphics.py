@@ -24,9 +24,10 @@ from PIL import Image
 from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
-from travelbook.artwork.graphics.base import Graphic
+from travelbook.artwork.graphics.base import MIN_TYPE_MM, Graphic
 from travelbook.artwork.graphics.icons import ICONS
 from travelbook.artwork.graphics.quantity import text as quantity_text
+from travelbook.artwork.graphics.svg import Document
 
 
 def req(component_type: str, payload: dict, *, producer: str = "L3", subject: str = "claim:c1"):
@@ -34,6 +35,16 @@ def req(component_type: str, payload: dict, *, producer: str = "L3", subject: st
     return SimpleNamespace(
         type=component_type, payload=payload, producer=producer, subject_ref=subject
     )
+
+
+# A slot of its own for the families the shared one is too small for: the
+# callout anchors to another subject, and the process draws its numbered
+# circles with the minimum type of spec/04.
+SLOTS = {"I05": Slot(60.0, 30.0, "asset:a1"), "I08": Slot(80.0, 40.0, "topic:t1")}
+
+
+def slot_for(component_type: str) -> Slot:
+    return SLOTS.get(component_type, SLOT)
 
 
 # -- valid requests, one per family -----------------------------------------
@@ -131,21 +142,22 @@ CASES = {
 @pytest.mark.parametrize("component_type", sorted(CASES))
 def test_a_valid_request_renders_only_what_it_was_given(component_type):
     payload, expected_texts, kwargs = CASES[component_type]
-    slot = SLOT if component_type != "I05" else Slot(60.0, 30.0, "asset:a1")
-    made = render(req(component_type, payload, **kwargs), slot)
+    made = render(req(component_type, payload, **kwargs), slot_for(component_type))
     assert isinstance(made, Graphic)
-    assert (made.width_mm, made.height_mm) == (slot.width_mm, slot.height_mm)
+    assert (made.width_mm, made.height_mm) == (
+        slot_for(component_type).width_mm,
+        slot_for(component_type).height_mm,
+    )
     assert_safe(made)
     for text in expected_texts:
-        assert text in made.texts, f"{text!r} is not drawn: {made.texts}"
+        assert text in made.contents, f"{text!r} is not drawn: {made.contents}"
 
 
 @pytest.mark.parametrize("component_type", sorted(CASES))
 def test_two_renders_are_byte_identical(component_type):
     payload, _expected, kwargs = CASES[component_type]
-    slot = SLOT if component_type != "I05" else Slot(60.0, 30.0, "asset:a1")
-    first = render(req(component_type, payload, **kwargs), slot)
-    second = render(req(component_type, payload, **kwargs), slot)
+    first = render(req(component_type, payload, **kwargs), slot_for(component_type))
+    second = render(req(component_type, payload, **kwargs), slot_for(component_type))
     assert first.svg == second.svg
 
 
@@ -159,7 +171,7 @@ def test_the_rating_draws_the_exact_scale_not_a_conversion():
         "unit": "из 10",
     }
     made = render(req("I01", payload), SLOT)
-    assert made.texts == ("Дорога", "8 из 10", "1", "10")
+    assert made.contents == ("Дорога", "8 из 10", "1", "10")
     assert "8/10" not in made.svg and "of 10" not in made.svg
 
 
@@ -173,16 +185,16 @@ def test_the_qualitative_rating_draws_no_number_at_all():
         "unit": None,
     }
     made = render(req("I01", payload), SLOT)
-    assert not any(char.isdigit() for text in made.texts for char in text)
+    assert not any(char.isdigit() for text in made.contents for char in text)
     assert not any(char.isdigit() for text in _text_nodes(made) for char in text)
 
 
 def test_a_number_is_written_exactly():
     payload = {"claim_ref": "claim:c2", "value": 412.5, "unit": "km", "label": "Дорога"}
     made = render(req("I04", payload), SLOT)
-    assert "412.5 km" in made.texts
+    assert "412.5 km" in made.contents
     whole = render(req("I04", {**payload, "value": 7}), SLOT)
-    assert "7 km" in whole.texts
+    assert "7 km" in whole.contents
 
 
 def test_the_callout_is_anchored_to_the_subject_of_its_slot():
@@ -190,7 +202,7 @@ def test_the_callout_is_anchored_to_the_subject_of_its_slot():
     slot = Slot(50.0, 30.0, "asset:a1")
     made = render(req("I05", payload, subject="asset:a1"), slot)
     assert_safe(made)
-    assert "Костёр" in made.texts
+    assert "Костёр" in made.contents
     for value in _numbers_of_first_path(made):  # the leader stays inside the slot
         assert 0 <= value <= 50
 
@@ -198,20 +210,20 @@ def test_the_callout_is_anchored_to_the_subject_of_its_slot():
 def test_the_chart_draws_every_value_of_its_period():
     payload = CASES["I07"][0]
     made = render(req("I07", payload), SLOT)
-    assert made.texts == CASES["I07"][1]
+    assert made.contents == CASES["I07"][1]
     assert made.sources == ("claim:c4a", "claim:c4b", "claim:c4c")
 
 
 def test_the_process_numbers_its_confirmed_steps():
-    made = render(req("I08", CASES["I08"][0], producer="L4"), SLOT)
-    assert "1" in made.texts and "2" in made.texts and "3" in made.texts
-    assert "Собрали" in made.texts and "рюкзак" in made.texts
+    made = render(req("I08", CASES["I08"][0], producer="L4"), slot_for("I08"))
+    assert "1" in made.contents and "2" in made.contents and "3" in made.contents
+    assert "Собрали" in made.contents and "рюкзак" in made.contents
     assert made.sources == ("claim:s1", "claim:s2", "claim:s3")
 
 
 def test_the_comparison_is_a_table_of_what_was_given():
     made = render(req("I09", CASES["I09"][0]), SLOT)
-    assert made.texts == CASES["I09"][1]
+    assert made.contents == CASES["I09"][1]
     assert made.sources == ("claim:c5a", "claim:c5b")
 
 
@@ -225,8 +237,8 @@ def test_a_qualitative_comparison_is_allowed_and_labeled():
         ],
     }
     made = render(req("I09", payload), SLOT)
-    assert "Нужна ли виза" in made.texts and "Грузия" in made.texts
-    assert not any(char.isdigit() for text in made.texts for char in text)
+    assert "Нужна ли виза" in made.contents and "Грузия" in made.contents
+    assert not any(char.isdigit() for text in made.contents for char in text)
 
 
 def test_a_boolean_comparison_cell_is_refused():
@@ -273,7 +285,7 @@ def test_the_line_breaks_of_a_label_stay_allowed():
     payload = {"claim_ref": "claim:c1", "icon_key": "sun", "label": "Доро\nга"}
     made = render(req("I02", payload), SLOT)
     assert_safe(made)
-    assert "Доро" in made.texts and "га" in made.texts
+    assert "Доро" in made.contents and "га" in made.contents
 
 
 def test_an_image_is_embedded_as_a_png_of_this_package_only():
@@ -286,7 +298,7 @@ def test_an_image_is_embedded_as_a_png_of_this_package_only():
 
 def test_the_map_draws_the_confirmed_nodes_and_their_relations():
     made = render(req("V11", CASES["V11"][0]), SLOT)
-    assert made.texts == CASES["V11"][1]
+    assert made.contents == CASES["V11"][1]
     assert made.sources == ("claim:n1", "claim:n2", "claim:n3", "claim:e1", "claim:e2")
     assert_safe(made)
 
@@ -520,6 +532,106 @@ def test_a_type_no_renderer_draws_is_refused():
     assert raised.value.code == "unknown_type"
 
 
+# -- the drawing fits, or it is refused ---------------------------------------
+
+
+def test_every_text_carries_its_box_and_the_smallest_type_is_named():
+    payload = {
+        "claim_ref": "claim:c1",
+        "label": "Дорога",
+        "numeric_value": 8,
+        "scale_min": 1,
+        "scale_max": 10,
+        "unit": "из 10",
+    }
+    slot = Slot(70.0, 26.0)
+    made = render(req("I01", payload), slot)
+    assert made.texts and made.min_font_mm == min(text.height for text in made.texts)
+    for text in made.texts:
+        assert text.x >= 0 and text.x + text.width <= slot.width_mm + 1e-9
+        assert text.y >= 0 and text.y + text.height <= slot.height_mm + 1e-9
+    assert made.overflow == ()
+    assert made.min_font_mm >= MIN_TYPE_MM
+
+
+def test_the_scale_value_is_clamped_inside_the_slot():
+    # An end-of-scale value sits over the marker at nine tenths of the slot;
+    # the label is clamped inside, the marker stays where the scale says.
+    payload = {
+        "claim_ref": "claim:c1",
+        "label": "Дорога",
+        "numeric_value": 10,
+        "scale_min": 1,
+        "scale_max": 10,
+        "unit": "из 10",
+    }
+    slot = Slot(70.0, 26.0)
+    made = render(req("I01", payload), slot)
+    value = next(text for text in made.texts if text.content == "10 из 10")
+    assert value.x >= 0 and value.x + value.width <= slot.width_mm
+    assert made.overflow == ()
+    marker_x = 70.0 * 0.1 + 70.0 * 0.8  # where the scale puts it: past the label
+    assert value.x + value.width / 2 < marker_x
+
+
+def test_a_callout_that_cannot_fit_is_refused():
+    # Three hundred characters in a 50 x 30 slot: refused, never wrapped past
+    # the box.
+    payload = {"subject_ref": "asset:a1", "claim_ref": "claim:c3", "text": "слово " * 50}
+    with pytest.raises(Refusal) as raised:
+        render(req("I05", payload, subject="asset:a1"), Slot(50.0, 30.0, "asset:a1"))
+    assert raised.value.code == "does_not_fit"
+
+
+def test_process_digits_below_the_minimum_type_are_refused():
+    payload = {
+        "steps": [
+            {"label": f"Шаг {index}", "claim_ref": f"claim:s{index}"} for index in range(1, 7)
+        ],
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I08", payload), Slot(30.0, 60.0))  # portrait, one to two
+    assert raised.value.code == "does_not_fit"
+
+
+def test_chart_labels_below_the_minimum_type_are_refused():
+    payload = {
+        "unit": "km",
+        "period": "Дни 1–8",
+        "items": [
+            {"label": f"День {index}", "value": 10 + index, "claim_ref": f"claim:c4{index}"}
+            for index in range(1, 9)
+        ],
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I07", payload), Slot(80.0, 40.0))
+    assert raised.value.code == "does_not_fit"
+
+
+def test_an_icon_keeps_the_corner_radius_of_its_rects():
+    heated = render(
+        req("I02", {"claim_ref": "claim:c1", "icon_key": "heat", "label": "Жара"}), SLOT
+    )
+    assert 'rx="0.7"' in heated.svg
+    bus = render(
+        req("I02", {"claim_ref": "claim:c1", "icon_key": "bus", "label": "Автобус"}), SLOT
+    )
+    assert 'rx="0.6"' in bus.svg
+
+
+def test_ids_of_two_documents_cannot_collide():
+    # The page pull request inlines several graphics into one document; the
+    # ids carry the number of their own, so they cannot meet. The sequence is
+    # fixed: no clock, no random.
+    first = Document(10.0, 10.0)
+    second = Document(10.0, 10.0)
+    one = first.uid("clip")
+    two = second.uid("clip")
+    assert one != two
+    assert re.fullmatch(r"clip-\d+-1", one)
+    assert re.fullmatch(r"clip-\d+-1", two)
+
+
 # -- no inference ------------------------------------------------------------
 
 
@@ -533,7 +645,7 @@ def test_no_number_is_inferred_from_a_description():
         "unit": None,
     }
     made = render(req("I01", payload), SLOT)
-    for text in (*made.texts, *_text_nodes(made)):
+    for text in (*made.contents, *_text_nodes(made)):
         assert not any(char.isdigit() for char in text)
 
 
@@ -546,7 +658,7 @@ def test_a_label_is_drawn_verbatim_not_read():
     }
     made = render(req("I02", payload), SLOT)
     assert_safe(made)
-    assert '<b>& "300 km"</b> onclick=' in " ".join(made.texts)
+    assert '<b>& "300 km"</b> onclick=' in " ".join(made.contents)
     assert "<b>" not in made.svg.replace("&lt;b&gt;", "")
 
 
