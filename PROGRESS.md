@@ -101,3 +101,8 @@ Target host supplied by the owner (not published); deployment commit SHA none; h
 ### Independent iteration — PR-05 accepted, PR-06 in progress
 
 PR-05 squash `20dadf04bb231f9504c80c329477c1aa3e949f0a` [#14](https://github.com/Gancharje/storybook/pull/14), [CI 47677604202](https://github.com/Gancharje/storybook/actions/runs/47677604202): 914 passed, 3 skipped, 93% coverage, all six checks green; real Redis/Celery restart test green. PR-06 [#11](https://github.com/Gancharje/storybook/pull/11) integrated over PR-05, explicit fixture adapter, private call metadata, hashed prompts and candidate model policy. Live application completer remains blocked. Initial integrated CI 47678165066 identified two SIM117 lint issues in the inherited transport tests, corrected in this follow-up. Final CI pending. Shared spend ledger and live capability probe remain PR-07; no calls made or credentials stored. Next: verify PR-06, implement atomic global/stage/project ledger and reconcile GLM's account usage before any live dispatch.
+
+
+### Independent PR-06 accepted / PR-07 integration
+
+PR-06 [#11](https://github.com/Gancharje/storybook/pull/11) squash `c10ce7856b4c67b414a37f55d43010011fcb112b`, [CI 47678870295](https://github.com/Gancharje/storybook/actions/runs/47678870295) 948 passed, 3 skipped, 94% coverage, all six jobs green. PR-07 [#17](https://github.com/Gancharje/storybook/pull/17) initial CI 47678983703: 963 passed, 1 failed, 3 skipped; missing transaction import in test, fixed. Rebased by merge on accepted PR-06. Live authorization remains BLOCKED until verified route, shared spend reconciliation and account-scoped privacy evidence. No paid calls, no VPS changes. Never merge into main.

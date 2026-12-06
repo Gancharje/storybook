@@ -196,7 +196,7 @@ def _locked(attempt_id):
 
 
 @transaction.atomic(durable=True)
-def begin_dispatch(attempt_id):
+def begin_dispatch(attempt_id, *, check=None):
     """A second delivery never grants a second transmission of this attempt."""
     account = _account(authorize=True)
     external = _external(account)
@@ -222,6 +222,8 @@ def begin_dispatch(attempt_id):
         raise BudgetDenied("budget_paused")
     if rows.filter(modality=attempt.modality, state=BudgetState.DISPATCHED).count() >= concurrency:
         raise BudgetDenied("concurrency_paused")
+    if check is not None:
+        check()
     attempt.state = BudgetState.DISPATCHED
     attempt.save(update_fields=["state", "updated_at"])
 

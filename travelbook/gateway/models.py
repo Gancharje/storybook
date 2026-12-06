@@ -20,6 +20,8 @@ class ModelCall(models.Model):
     usage = models.JSONField(default=dict)
     cost_usd = models.DecimalField(max_digits=20, decimal_places=12, null=True)
     provider_id = models.CharField(max_length=160, blank=True)
+    budget_attempt_id = models.UUIDField(null=True, unique=True)
+    raw_content = models.TextField(blank=True, default="")
     latency_ms = models.PositiveIntegerField(default=0)
     error_code = models.CharField(max_length=40, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

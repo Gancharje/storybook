@@ -6,7 +6,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-from django.db import connections
+from django.db import connections, transaction
 
 from travelbook.gateway import budget
 from travelbook.gateway.models import BudgetAccount, BudgetAttempt, BudgetProject, BudgetState
