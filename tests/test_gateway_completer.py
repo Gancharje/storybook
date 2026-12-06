@@ -666,18 +666,18 @@ def test_a_fault_of_the_gateway_is_of_unknown_fate_and_its_text_stays_out_of_the
     snapshot, caplog
 ):
     caplog.set_level(logging.DEBUG, logger="travelbook")
-    secret = "SENTINEL-RAW-EXCEPTION-MESSAGE with a header and a body"
+    private_text = "SENTINEL-RAW-EXCEPTION-MESSAGE with a header and a body"
     with pytest.raises(ApiError) as caught:
-        asking(Scripted(RuntimeError(secret)))(review(), trip=None, schema="l5_review")
+        asking(Scripted(RuntimeError(private_text)))(review(), trip=None, schema="l5_review")
 
     assert (caught.value.code, caught.value.status) == ("outcome_unknown", 504)
-    assert caught.value.retryable is False and secret not in caught.value.message
+    assert caught.value.retryable is False and private_text not in caught.value.message
     (row,) = rows()
     assert (row.status, row.error_category, row.actual_cost_usd) == ("unknown", "internal", None)
     assert row.estimated_cost_usd == cost_of(review())
     # The frames are for the log; the message of the exception is not.
     assert "RuntimeError" in caplog.text and "test_gateway_completer.py" in caplog.text
-    assert secret not in caplog.text
+    assert private_text not in caplog.text
 
 
 @pytest.mark.django_db
