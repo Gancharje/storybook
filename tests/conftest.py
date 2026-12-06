@@ -17,6 +17,8 @@ PHRASE = "a passphrase chosen for a test account"
 def registry():
     """A resolver a test registers is gone when the test ends."""
     before = dict(refs._resolvers)
+    if "asset" in before:
+        refs.unregister("asset", before["asset"])
     yield refs
     refs._resolvers.clear()
     refs._resolvers.update(before)

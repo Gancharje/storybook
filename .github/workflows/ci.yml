@@ -286,6 +286,49 @@ jobs:
           assert account.check_password(PHRASE)
           print("no account without an invitation; one with it")
           '
+      - name: Photo files and rows survive web and worker restart
+        run: |
+          docker compose exec --no-TTY web python manage.py shell --command '
+          import importlib
+          import io
+          users = importlib.import_module("django.contrib.auth").get_user_model()
+          trips = importlib.import_module("travelbook.trips.services")
+          assets = importlib.import_module("travelbook.trips.assets")
+          uploaded = importlib.import_module("django.core.files.uploadedfile")
+          image = importlib.import_module("PIL.Image")
+          exif = image.Exif()
+          exif[274] = 6
+          buf = io.BytesIO()
+          image.new("RGB", (40, 30), "blue").save(buf, "JPEG", exif=exif)
+          owner = users.objects.get(username="invited")
+          trip = trips.create_trip(owner, language="en", consent=True)
+          result = assets.upload_batch(owner, trip.id, [uploaded.SimpleUploadedFile("synthetic.jpg", buf.getvalue(), content_type="image/jpeg")], key="ci-storage-restart", revision=1)
+          assert result["active_count"] == 1, result
+          assert result["items"][0]["asset"]["width"] == 30
+          assert result["items"][0]["asset"]["height"] == 40
+          print("Synthetic EXIF-oriented photo persisted by web")
+          '
+          docker compose restart web worker
+          docker compose up --detach --no-build --wait --wait-timeout 240
+          docker compose exec --no-TTY worker python manage.py shell --command '
+          import hashlib
+          import importlib
+          models = importlib.import_module("travelbook.trips.models")
+          trips = importlib.import_module("travelbook.trips.services")
+          image = importlib.import_module("PIL.Image")
+          row = models.Asset.objects.get(trip__owner__username="invited", name="synthetic.jpg")
+          assert row.active and (row.width, row.height) == (30, 40)
+          owner = row.trip.owner
+          for key, expected, original in ((row.original_key, row.sha256, True), (row.proxy_key, row.proxy_sha256, False), (row.thumbnail_key, None, False)):
+              with trips.open_private_file(owner, row.trip_id, key).handle as handle:
+                  if expected:
+                      assert hashlib.sha256(handle.read()).hexdigest() == expected
+                      handle.seek(0)
+                  with image.open(handle) as photo:
+                      assert photo.size == ((40, 30) if original else (30, 40))
+                      assert photo.getexif().get(274) == (6 if original else None)
+          print("Worker after restart: all three private files readable, hashes and orientation intact")
+          '
       - name: Stack logs on failure
         if: failure()
         run: |

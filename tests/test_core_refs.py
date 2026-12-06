@@ -37,13 +37,17 @@ class Table:
 def registry():
     """Resolvers registered here are gone when the test ends."""
     before = dict(refs._resolvers)
+    # This unit suite owns its test resolver for asset; the real resolver
+    # is tested against PostgreSQL in test_photo_intake.
+    if "asset" in before:
+        refs.unregister("asset", before["asset"])
     yield refs
     refs._resolvers.clear()
     refs._resolvers.update(before)
 
 
 def kinds_resolved_by_this_pull_request():
-    return "observation", "object", "claim", "memory", "request", "component"
+    return "asset", "observation", "object", "claim", "memory", "request", "component"
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():

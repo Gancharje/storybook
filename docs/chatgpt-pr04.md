@@ -1,0 +1,15 @@
+# Independent PR-04 — photo intake
+
+Normalization is locally tested: 25 tests with actual Pillow; combined with PR-06 transport 53 tests passed. This follow-up adds the Asset/UploadBatch models, migration, transaction-scoped storage, immutable upload receipt, exact replay, per-file errors, project byte quota, cursor pagination and pre-analysis tombstone/removal API. New PostgreSQL tests are authored but not yet executed here: Django/PostgreSQL are absent locally. The independent CI branch has been enabled; no acceptance claim until CI is verified.
+
+MVP decisions in this draft: batches of 1–8 files (client can repeat to 200), 2 GiB default project quota configurable via settings, count retained bytes against quota; no metadata extraction. Physical cleanup and sealed snapshot correction remain pending. Web upload UI, asset resolver registration, integration and full tests are still required. No AI calls or VPS changes. No credentials committed.
+
+## CI evidence
+
+Independent base CI [47662847122](https://github.com/Gancharje/storybook/actions/runs/47662847122) completed successfully. PR-04 [47663140878](https://github.com/Gancharje/storybook/actions/runs/47663140878) applied the PostgreSQL migration with no missing model migrations, passed all 31 new tests (25 photo normalization, 6 database intake), and reported 893 passed / 2 failed / 3 skipped overall. The two failures were the exact route allowlist tests; the four newly implemented authenticated asset routes have been added to the allowlist without changing public access assertions. Three lint errors were also corrected. Final CI and formatter verification pending. No completed-PR claim yet. The updated independent CI prints formatting differences and retains all existing checks. Next: finish web upload UI, resolver integration, removal access/cleanup and full 200-file acceptance, verify CI and review before squash to chatgpt/mvp.
+
+Iteration 3: added the real asset resolver, private thumbnail and web upload/remove form, idempotent deletion, old file URL denial, and 18/200-ID regression tests. No EXIF fields exported (privacy-preserving MVP default); upload UI supports repeated batches of eight; no automatic photo selection. These additions await full CI; no live calls or deploy.
+
+## Resumed independent implementation, 2026-12-06
+
+PR-04 head `11f76e2e4d5b3b2d5659ce8b88dc6ad663005716` completed all six CI jobs successfully in [47664103720](https://github.com/Gancharje/storybook/actions/runs/47664103720). Verified the intake, asset resolver, authorization and tombstone code against PR-04/AC03. Added a Compose CI smoke step: generate one synthetic JPEG with EXIF orientation, ingest it via the web container, restart web and worker, then read the database row and original/proxy/thumbnail from the worker and check hashes, dimensions and EXIF stripping. New CI not yet verified. No personal data, no live API, no VPS changes. Physical cleanup of tombstones/crash orphans belongs to later cleanup work; no claim that this is already implemented.
