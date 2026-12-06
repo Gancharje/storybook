@@ -42,7 +42,7 @@ class AnswerView(ApiView):
 
 class StoryView(ApiView):
     def post(self, request, trip_id):
-        data = _data(request, ("expected_revision", "text"), ("scope_ref",))
+        data = _data(request, ("expected_revision", "text"), ("scope_ref", "corrects_claim_ref"))
         return JsonResponse(
             session.story(
                 request.user,

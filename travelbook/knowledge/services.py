@@ -423,6 +423,7 @@ def record_claim(
     original_text: Expected | None = None,
     supersedes: Claim | None = None,
     expected_revision: int | None = None,
+    deduplicate: bool = False,
 ) -> Claim:
     """A claim extracted from an answer or an analysis.
 
@@ -475,6 +476,23 @@ def record_claim(
             problems.add("$.supersedes", "ref", "the claim replaced belongs to another trip")
         if problems:
             raise refusal(problems)
+
+        if deduplicate and supersedes is None:
+            # Validate the new evidence before reuse. No semantic matching:
+            # exact scope, value, status, sources and excerpt only.
+            prior = Claim.objects.filter(
+                trip=trip,
+                revision=revision,
+                subject_ref=str(subject),
+                scope_ref=str(scope),
+                predicate=predicate,
+                value=value,
+                status=status,
+                source_refs=[str(ref) for ref in sources],
+                excerpt=excerpt or "",
+            ).first()
+            if prior is not None:
+                return prior
 
         claim = Claim.objects.create(
             trip=trip,
@@ -537,6 +555,7 @@ def record_memory(
     provenance_value: dict,
     original_text: Expected | None = None,
     expected_revision: int | None = None,
+    existing: Memory | None = None,
 ) -> Memory:
     """One memory and everything it rests on. The original of every answer it
     was made from must be readable: it is kept as evidence. Event photos and
@@ -544,6 +563,24 @@ def record_memory(
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         problems = Problems()
+        prior_answers = set()
+        if existing is not None:
+            existing = Memory.objects.filter(
+                pk=existing.pk, trip=trip, revision=revision, active=True
+            ).first()
+            if existing is None:
+                problems.add("$.existing_ref", "ref", "memory is not active in this revision")
+                raise refusal(problems)
+            prior_answers = set(existing.original_answer_refs)
+            answer_refs = list(dict.fromkeys([*existing.original_answer_refs, *answer_refs]))
+            topic_refs = list(dict.fromkeys([*existing.topic_refs, *topic_refs]))
+            event_asset_ids = list(dict.fromkeys([*existing.event_asset_ids, *event_asset_ids]))
+            context_asset_ids = list(
+                dict.fromkeys([*existing.context_asset_ids, *context_asset_ids])
+            )
+            visual_constraints = list(
+                dict.fromkeys([*existing.visual_constraints, *visual_constraints])
+            )
         reader = Reader(trip.id, revision.number, None, False, problems)
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         if not answers:
@@ -583,19 +620,26 @@ def record_memory(
         if problems:
             raise refusal(problems)
 
-        memory = Memory.objects.create(
-            trip=trip,
-            revision=revision,
-            summary=summary,
-            original_answer_refs=[str(ref) for ref in answers],
-            topic_refs=[str(ref) for ref in topics],
-            event_asset_ids=[str(ref) for ref in events],
-            context_asset_ids=[str(ref) for ref in contexts],
-            visual_constraints=list(visual_constraints),
-            priority=priority,
-        )
+        fields = {
+            "summary": summary,
+            "original_answer_refs": [str(ref) for ref in answers],
+            "topic_refs": [str(ref) for ref in topics],
+            "event_asset_ids": [str(ref) for ref in events],
+            "context_asset_ids": [str(ref) for ref in contexts],
+            "visual_constraints": list(visual_constraints),
+            "priority": priority,
+        }
+        if existing is None:
+            memory = Memory.objects.create(trip=trip, revision=revision, **fields)
+        else:
+            memory = existing
+            for key, value in fields.items():
+                setattr(memory, key, value)
+            memory.save(update_fields=[*fields, "updated_at"])
         memory.claims.add(*claims)
         for answer, text in originals.items():
+            if str(answer) in prior_answers:
+                continue
             _evidence(
                 trip,
                 revision,
@@ -843,3 +887,85 @@ __all__ = [
     "ref_of",
     "request_problems",
 ]
+
+
+@transaction.atomic
+def extraction_memories(trip, *, revision):
+    """Stable current-revision memory context; no cross-domain ORM access."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    return [
+        {
+            "memory_ref": str(refs.memory_ref(row)),
+            "summary": row.summary,
+            "original_answer_refs": row.original_answer_refs,
+            "claim_refs": sorted(
+                str(refs.claim_ref(claim))
+                for claim in row.claims.all()
+                if claim.status != Claim.Status.RETRACTED
+            ),
+            "topic_refs": row.topic_refs,
+            "event_asset_ids": row.event_asset_ids,
+            "context_asset_ids": row.context_asset_ids,
+            "visual_constraints": row.visual_constraints,
+            "priority": row.priority,
+        }
+        for row in Memory.objects.filter(trip=trip, revision=stamp, active=True)
+        .prefetch_related("claims")
+        .order_by("pk")
+    ]
+
+
+def correction_targets(trip, *, revision):
+    """Only current, user-confirmed facts may be explicitly corrected."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    return [
+        {
+            "claim_ref": str(refs.claim_ref(row)),
+            "subject_ref": row.subject_ref,
+            "scope_ref": row.scope_ref,
+            "predicate": row.predicate,
+            "value": row.value,
+            "excerpt": row.excerpt,
+            "memory_refs": sorted(
+                str(refs.memory_ref(memory))
+                for memory in Memory.objects.filter(
+                    trip=trip, revision=stamp, active=True, claims=row
+                )
+            ),
+        }
+        for row in Claim.objects.filter(
+            trip=trip, revision=stamp, status=Claim.Status.USER_CONFIRMED
+        ).order_by("pk")
+    ]
+
+
+@transaction.atomic
+def correct_claim(trip, *, target_ref, expected_revision, **new):
+    """A user explicitly selected the target. No semantic matching heuristic."""
+    stamp = trips.revision_in_force(trip, expected_revision=expected_revision)
+    target = resolve(trip.pk, Ref.parse(target_ref), revision=expected_revision)
+    prior = target.record
+    problems = Problems()
+    if (
+        not target.ok
+        or not isinstance(prior, Claim)
+        or prior.revision_id != stamp.pk
+        or prior.status != Claim.Status.USER_CONFIRMED
+    ):
+        problems.add("$.corrects_claim_ref", "ref", "correction target is no longer active")
+    elif (
+        new["subject_ref"] != prior.subject_ref
+        or new["scope_ref"] != prior.scope_ref
+        or new["predicate"] != prior.predicate
+        or _same_value(new["value"], prior.value)
+        or new["certainty"] != "stated"
+        or not new["excerpt"]
+    ):
+        problems.add("$.claims", "correction", "replacement does not match the selected fact")
+    if problems:
+        raise refusal(problems)
+    claim = record_claim(trip, expected_revision=expected_revision, supersedes=prior, **new)
+    prior.status = Claim.Status.RETRACTED
+    prior.save(update_fields=["status", "updated_at"])
+    catalog.exclude_claim_requests(trip, revision=expected_revision, claim_ref=target_ref)
+    return claim

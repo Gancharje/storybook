@@ -166,3 +166,26 @@ PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) initial head 95d592b
 PR-12 CI 47689778988 regression 1033 passed, 3 skipped, 90%; 47690054905 1037 passed, 1 failed, 3 skipped (4/5 new HTTP tests passed). Corrected streaming-response test to consume JPEG per existing intake test; no media authorization change. E501 corrected. Added explicit optional story scope checkbox, actual Chromium regression and synthetic screenshot output with pinned test-only tooling; actual run and screenshot inspection pending. No new runtime deps, no live calls. Draft only.
 
 PR-12 CI 47690367153: locked tests 1038 passed, 4 skipped, 92%; all five new HTTP cases passed. Separate real browser test 1 passed, 23.48s. Two real synthetic screenshots recovered and visually inspected, stored in docs/evidence/chatgpt-pr12-{desktop-question,mobile-photo}-initial.png. Found stop placement and RU signout issues; moved controls to top, localized signout, added paused held count and EN UI/viewport checks; exact Ruff format diff applied. New CI pending, screenshots are pre-refinement evidence. No live calls, main/GLM/VPS changes. PR-12 draft until acceptance.
+
+
+### Independent PR-12 accepted / PR-13 draft
+
+PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) squash `73ca1ca465d0af8ebfa04a20d9e044ba693542f3`; [CI 47690827534](https://github.com/Gancharje/storybook/actions/runs/47690827534) 1039 passed, 4 skipped, 92%, all six green; separate browser 1 passed in 18.28s, final screenshots visually inspected. PR-13 initial L4 structural extraction/atomic apply, canonical memory update, three fixture tests. No worker/scheduling yet, PE-11 correction and live quality still open; tests pending. No model charges, main/GLM/VPS changes or independent reviewer.
+
+PR-13 [#26](https://github.com/Gancharje/storybook/pull/26), initial head 08198a6. Added actual DB fixture scenarios for canonical memory extension and invalid quote preservation, 5 total new authored tests. CI pending. No worker/automatic interpretation yet, no provider calls.
+
+First PR-13 CI 47691475261: security, secret scan and engineering-kit passed; lint found unsorted import and two long lines (fixed). Functional result not yet available. Latest integration fixture tests not yet verified. No paid calls.
+
+PR-13 CI 47691657759: 1043 passed, 1 failed, 4 skipped; all five new tests passed. Architecture failure corrected in code (deduplication inside knowledge service, not cross-domain ORM import), exact Ruff format diff applied. New CI pending. No live calls.
+
+PR-13 durable L4 story and funnel-boundary triggers wired; accepted knowledge + original answer context, pre-dispatch bound, offline pause, final memory snapshot guard, inert action result, story counters. No claim of CI success. Concurrent stale memory result refused, no auto billed repeat; sequential orchestration, old original backfill, correction PE-11 and adaptation remain open. No live calls.
+
+PR-13 queue wiring regression CI 47693270671: 1044 passed, 4 skipped, 91% coverage, Chromium 1 passed (16.33s). Architecture green; exact formatter diff applied. Four new worker scenarios (stopped story/injection, offline pause/invalid result, boundary-only, context overflow), empty trigger guard and owner memory review data/UI added; new CI pending. PE-11 explicit supersession still open. Original Handoff PR-13/14, spec/02,03 and PE-10–12 rechecked. No live calls.
+
+PR-13 final previous CI 47693674183: 1048 passed, 4 skipped, 91%, browser passed 15.06s; Docker smoke failed due to obsolete missing_handler expectation for registered l4. Corrected expected invalid_contract, retained recovery assertions. Added serial L4 claim under trip lock and explicit user-selected correction target/grounded replacement/supersedes with audit preservation, affected memory update and direct request exclusion. Baseline unchanged. New tests/CI pending; no merge or live calls.
+
+PR-13 additional candidate: explicit PE-11 correction after stop/exhausted branch budget (synthetic fixture), serial queue deferred attempt, explicit idempotent backfill tests authored. Smoke fixture now creates expired running job first under serialization; initial extraction tests reuse actual durable story job. Compact visual detail outside relevant scopes, keep all asset descriptions; no silent truncation. No actual historical backfill invoked. New CI pending.
+
+PR-13 CI 47696172812 on a4ac19e: 1051 passed, 4 skipped, 91%; all 12 new tests passed, Chromium 1 passed in 17.87s; Docker queue restart recovered duplicate/orphan/expired job, security/engineering-kit/secret-scan green. Sole failing check Ruff format; exact seven-file formatter diff applied. Added actual remaining branch/extra-step/clarification counters to L4 budget context and PE-11 zero-branch assertion. Latest CI pending. No live calls, no external reviewer. Full 200-photo context stress not yet verified; direct correction invalidation only, downstream dependency revalidation remains later PR. Explicit backfill not run against real data.
+
+PR-13 CI 47696604002: 1051 passed, 4 skipped, 91%; Chromium 1 passed in 14.71s, Docker and other non-lint gates green. Sole remaining formatter diff: three trailing commas. Applied without functional changes; final CI pending. No live calls.
