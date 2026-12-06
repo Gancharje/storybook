@@ -66,11 +66,11 @@ def test_candidate_price_does_not_authorize(account):
 
 
 def test_stage_shared_across_projects_and_modalities(account):
-    first, second = project(), project()
-    reserve(first, amount="0.20")
+    first, second = project(cap="2.00"), project()
+    reserve(first, amount="1.40", stage="PR-32")
     with pytest.raises(budget.BudgetDenied, match="budget_paused"):
-        reserve(second, amount="0.06", modality="art", tokens=0)
-    reserve(second, amount="0.05", modality="art", tokens=0)
+        reserve(second, amount="0.11", stage="PR-32", modality="art", tokens=0)
+    reserve(second, amount="0.10", stage="PR-32", modality="art", tokens=0)
     assert BudgetAttempt.objects.count() == 2
 
 
@@ -197,3 +197,42 @@ def test_concurrent_reservations_cannot_overspend_stage(account):
         futures = [pool.submit(try_reserve, scope) for scope in scopes]
         assert sorted(future.result(timeout=15) for future in futures) == [False, True]
     assert BudgetAttempt.objects.count() == 1
+
+
+def test_paid_stage_cannot_use_another_modality(account):
+    with pytest.raises(budget.BudgetDenied, match="wrong_stage_modality"):
+        reserve(project(), modality="art", tokens=0)
+    with pytest.raises(budget.BudgetDenied, match="wrong_stage_modality"):
+        reserve(project(), stage="PR-22")
+
+
+def test_reservation_must_commit_before_external_io(account):
+    scope = project()
+    with transaction.atomic(), pytest.raises(RuntimeError, match="durable"):
+        reserve(scope)
+    assert BudgetAttempt.objects.count() == 0
+
+
+def test_new_cap_is_checked_again_at_dispatch(account):
+    scope = project()
+    attempt = reserve(scope)
+    account.cap_usd = Decimal("0.05")
+    account.save()
+    with pytest.raises(budget.BudgetDenied, match="budget_paused"):
+        budget.begin_dispatch(attempt.pk)
+    attempt.refresh_from_db()
+    assert attempt.state == BudgetState.RESERVED
+
+
+def test_concurrency_gate_applies_to_dispatched_attempts(account, settings):
+    settings.MAX_TEXT_CONCURRENCY = 1
+    scope = project()
+    first = reserve(scope, key="a", amount="0.01")
+    second = reserve(scope, key="b", amount="0.01")
+    budget.begin_dispatch(first.pk)
+    with pytest.raises(budget.BudgetDenied, match="concurrency_paused"):
+        budget.begin_dispatch(second.pk)
+    budget.mark_unknown(first.pk)
+    budget.begin_dispatch(second.pk)
+    first.refresh_from_db()
+    assert first.charged_usd == Decimal("0.01")

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from re import fullmatch
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Sum
 
@@ -16,7 +17,13 @@ STAGES = {
     "PR-33": Decimal("2.00"),
     "documented_fix_reserve": Decimal("0.75"),
 }
-CENT_PRECISION = Decimal("0.000000000001")
+MONEY_PRECISION = Decimal("0.000000000001")
+STAGE_MODALITIES = {"PR-07": {"vision", "text"}, "PR-22": {"art"}}
+CONCURRENCY_SETTINGS = {
+    "vision": "MAX_VISION_CONCURRENCY",
+    "text": "MAX_TEXT_CONCURRENCY",
+    "art": "MAX_ART_CONCURRENCY",
+}
 ZERO = Decimal("0")
 
 
@@ -31,7 +38,7 @@ def money(value):
         amount = Decimal(value)
         if not amount.is_finite() or not ZERO <= amount < Decimal("10000000"):
             raise BudgetDenied("invalid_amount")
-        return amount.quantize(CENT_PRECISION, rounding=ROUND_CEILING)
+        return amount.quantize(MONEY_PRECISION, rounding=ROUND_CEILING)
     except InvalidOperation:
         raise BudgetDenied("invalid_amount") from None
 
@@ -127,7 +134,7 @@ def _quote(quote):
     return amount, tokens
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def reserve(project_id, stage, logical_key, quote):
     """All scopes share one row lock, including graphic and text attempts."""
     if stage not in STAGES or not isinstance(logical_key, str) or not fullmatch(
@@ -135,6 +142,8 @@ def reserve(project_id, stage, logical_key, quote):
     ):
         raise BudgetDenied("invalid_scope")
     amount, tokens = _quote(quote)
+    if stage in STAGE_MODALITIES and quote.modality not in STAGE_MODALITIES[stage]:
+        raise BudgetDenied("wrong_stage_modality")
     account = _account(authorize=True)
     external = _external(account)
     project = BudgetProject.objects.filter(pk=project_id).first()
@@ -186,18 +195,38 @@ def _locked(attempt_id):
     return attempt
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def begin_dispatch(attempt_id):
     """A second delivery never grants a second transmission of this attempt."""
-    _account(authorize=True)
+    account = _account(authorize=True)
+    external = _external(account)
     attempt = _locked(attempt_id)
     if attempt.state != BudgetState.RESERVED:
         raise BudgetDenied("already_dispatched")
+    rows = BudgetAttempt.objects.all()
+    project_rows = rows.filter(project_id=attempt.project_id)
+    global_usd, _ = _sums(rows)
+    stage_usd, _ = _sums(rows.filter(stage=attempt.stage))
+    project_usd, project_tokens = _sums(project_rows)
+    project = attempt.project
+    if (
+        global_usd + sum(external.values(), ZERO) > account.cap_usd
+        or stage_usd + external[attempt.stage] > STAGES[attempt.stage]
+        or project_usd > project.cap_usd
+        or project_tokens > project.token_cap
+        or project_rows.exclude(state=BudgetState.RELEASED).count() > project.call_cap
+    ):
+        raise BudgetDenied("budget_paused")
+    concurrency = getattr(settings, CONCURRENCY_SETTINGS[attempt.modality], 0)
+    if type(concurrency) is not int or concurrency < 1:
+        raise BudgetDenied("budget_paused")
+    if rows.filter(modality=attempt.modality, state=BudgetState.DISPATCHED).count() >= concurrency:
+        raise BudgetDenied("concurrency_paused")
     attempt.state = BudgetState.DISPATCHED
     attempt.save(update_fields=["state", "updated_at"])
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def release_undispatched(attempt_id):
     _account(authorize=False)
     attempt = _locked(attempt_id)
@@ -211,7 +240,7 @@ def release_undispatched(attempt_id):
     attempt.save(update_fields=["state", "charged_usd", "charged_tokens", "updated_at"])
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def mark_unknown(attempt_id):
     _account(authorize=False)
     attempt = _locked(attempt_id)
@@ -223,7 +252,7 @@ def mark_unknown(attempt_id):
     attempt.save(update_fields=["state", "updated_at"])
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def settle_estimate(attempt_id, estimate):
     account = _account(authorize=False)
     attempt = _locked(attempt_id)
@@ -241,7 +270,7 @@ def settle_estimate(attempt_id, estimate):
     attempt.save()
 
 
-@transaction.atomic
+@transaction.atomic(durable=True)
 def settle_actual(attempt_id, *, actual, tokens=None, allow_repair=False):
     account = _account(authorize=False)
     attempt = _locked(attempt_id)
