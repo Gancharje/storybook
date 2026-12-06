@@ -303,3 +303,10 @@ def settle_actual(attempt_id, *, actual, tokens=None, allow_repair=False):
         account.frozen = True
         account.save(update_fields=["frozen"])
     attempt.save()
+
+
+@transaction.atomic(durable=True)
+def freeze():
+    account = _account(authorize=False)
+    account.frozen = True
+    account.save(update_fields=["frozen"])

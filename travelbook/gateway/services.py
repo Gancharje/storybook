@@ -8,6 +8,7 @@ from time import monotonic
 from django.conf import settings
 
 from travelbook.gateway.interface import Answer
+from travelbook.gateway.live import complete_live
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.prompts import input_digest
 from travelbook.gateway.transport import OPERATIONS, Receipt, TransportError, decode
@@ -15,9 +16,9 @@ from travelbook.jobs.interface import JobFailure
 
 
 def complete(prompt, *, trip, job=None, schema, validate=None):
-    """No implicit fixtures, no provider connection until PR-07 authorizes it."""
+    """No implicit fixtures; verified live policy and budget are mandatory."""
     if settings.LLM_MODE == "live":
-        raise JobFailure("budget_paused", safe_to_retry=True, paused=True)
+        return complete_live(prompt, trip=trip, job=job, schema=schema, validate=validate)
     raise JobFailure("missing_handler")
 
 
