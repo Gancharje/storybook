@@ -96,6 +96,9 @@
           "required": true,
           "z_index": 10,
           "style": "body",
+          "same_subject_roles": [
+            "caption"
+          ],
           "same_subject_as": "hero"
         }
       ],

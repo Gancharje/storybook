@@ -196,16 +196,21 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             assert decoration.owner == template.owner
 
 
-def test_every_content_slot_is_required_at_z_ten_and_images_carry_dpi():
+def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
     for template in library.templates().values():
         for slot in template.page().slots:
             assert slot.required is True
-            assert slot.z_index == library.CONTENT_Z
+            assert slot.z_index == 10
             if slot.is_text:
                 assert slot.min_dpi is None
-            else:
+            elif slot.is_raster:
                 assert slot.min_dpi == 300
-                assert slot.fit in ("contain", "cover")
+                assert slot.fit in library.FITS
+            else:
+                assert slot.is_vector
+                assert slot.min_dpi is None  # a warning target, not demanded of vectors
+                if slot.fit is not None:
+                    assert slot.fit in library.FITS
 
 
 def test_the_style_tokens_of_v03_are_the_shared_table():
@@ -281,14 +286,18 @@ def test_a_caption_is_bound_to_the_slot_it_captions():
 
 
 def test_v00_cap_takes_t02_only_as_intro_and_the_impression_stays_t05():
-    pairs = library.template("V00").slot("cap").pairs
-    assert pairs == (
+    cap = library.template("V00").slot("cap")
+    assert cap.pairs == (
         ("T03", "caption"),
         ("T04", "caption"),
         ("T05", "caption"),
         ("T05", "impression"),
         ("T02", "intro"),
     )
+    # the v0.3 binding is role-scoped: the cap shares the hero's subject for
+    # the caption role only, as the reference carries it
+    assert cap.same_subject_roles == ("caption",)
+    assert cap.takes_role("caption")
 
 
 def test_a01_and_a02_impression_take_t05_or_explicit_t02_intro():
@@ -398,6 +407,8 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         ("duplicate_variant_id", "duplicate_variant_id"),
         ("reserved_variant_id", "reserved_variant_id"),
         ("unknown_variant_slot", "unknown_variant_slot"),
+        ("bad_fit", "bad_fit"),
+        ("bad_binding_role", "bad_binding_role"),
     ],
 )
 def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
@@ -408,14 +419,14 @@ def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
     assert codes_of(path) == [code]
 
 
-def test_a_decoration_pair_is_refused_and_names_the_missing_image_members():
+def test_a_decoration_pair_is_refused_and_alone():
     codes = codes_of(FIXTURES / "case_decoration_pair.json")
-    assert codes == ["decoration_pair_refused", "dpi_missing", "fit_missing"]
+    assert codes == ["decoration_pair_refused"]
 
 
-def test_a_slot_of_two_kinds_is_refused_and_still_demands_its_image_members():
+def test_a_slot_of_two_kinds_is_refused_and_alone():
     codes = codes_of(FIXTURES / "case_mixed_slot_kinds.json")
-    assert codes == ["dpi_missing", "fit_missing", "mixed_slot_kinds"]
+    assert codes == ["mixed_slot_kinds"]
 
 
 def test_a_broken_style_table_is_refused_with_its_own_code():

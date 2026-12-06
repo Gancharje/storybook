@@ -23,7 +23,8 @@ file and the JSON path. The codes, each with its own test:
 ``bad_decor_rect``, ``unpermitted_overlap``, ``z_conflict``, ``text_overlap_refused``,
 ``text_obscured``, ``decor_over_text``, ``decor_over_subject``,
 ``permit_target_missing``, ``style_missing``, ``unknown_style_token``,
-``fit_missing``, ``dpi_missing``, ``caption_without_subject``,
+``fit_missing``, ``bad_fit``, ``dpi_missing``, ``caption_without_subject``,
+``bad_binding_role``,
 ``caption_target_missing``, ``caption_target_not_image``,
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
@@ -68,6 +69,8 @@ UNIT_KINDS = ("opening", "topic", "episode", "episode_group", "closing")
 # What a ``section`` token may name: the scope a plan fills in, never a label
 # a template hardcodes.
 SECTION_TOKENS = ("topic", "episode")
+# How a raster slot takes its picture; a vector slot may name one too.
+FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
 CONTENT_Z = 10
 
@@ -161,6 +164,7 @@ class Slot:
     style: str | None = None
     min_dpi: float | None = None
     same_subject_as: str | None = None
+    same_subject_roles: tuple[str, ...] = ()
     same_scope_as: str | None = None
     same_memory_as: str | None = None
     permits: tuple[str, ...] = ()
@@ -169,6 +173,20 @@ class Slot:
     def is_text(self) -> bool:
         """Whether every pair asks for a text type (a T type)."""
         return all(component_type.startswith("T") for component_type, _ in self.pairs)
+
+    @property
+    def is_raster(self) -> bool:
+        """Whether every pair asks for a raster picture (a V type)."""
+        return bool(self.pairs) and all(
+            component_type.startswith("V") for component_type, _ in self.pairs
+        )
+
+    @property
+    def is_vector(self) -> bool:
+        """Whether every pair asks for a vector graphic (an I type)."""
+        return bool(self.pairs) and all(
+            component_type.startswith("I") for component_type, _ in self.pairs
+        )
 
     def takes_role(self, role: str) -> bool:
         return any(pair_role == role for _, pair_role in self.pairs)
@@ -354,6 +372,7 @@ def _slot(slot: dict) -> Slot:
         style=slot.get("style"),
         min_dpi=slot.get("min_dpi"),
         same_subject_as=slot.get("same_subject_as"),
+        same_subject_roles=tuple(slot.get("same_subject_roles", ())),
         same_scope_as=slot.get("same_scope_as"),
         same_memory_as=slot.get("same_memory_as"),
         permits=tuple(slot.get("permits_overlap_with", ())),
@@ -605,6 +624,14 @@ def _template_problems(
                     )
             if text_pairs and image_pairs:
                 refuse("mixed_slot_kinds", at, f"the slot {slot.id!r} mixes text and image pairs")
+            raster_pairs = [pair for pair in slot.pairs if pair[0].startswith("V")]
+            vector_pairs = [pair for pair in slot.pairs if pair[0].startswith("I")]
+            if raster_pairs and vector_pairs:
+                refuse(
+                    "mixed_slot_kinds",
+                    at,
+                    f"the slot {slot.id!r} mixes raster and vector pairs",
+                )
             if slot.is_text:
                 if slot.style is None:
                     refuse("style_missing", at, f"the text slot {slot.id!r} carries no style token")
@@ -614,11 +641,25 @@ def _template_problems(
                         f"{at}.style",
                         f"no style {slot.style!r} in the table",
                     )
-            else:
+            elif slot.is_raster:
                 if slot.fit is None:
-                    refuse("fit_missing", at, f"the image slot {slot.id!r} carries no fit")
+                    refuse("fit_missing", at, f"the raster slot {slot.id!r} carries no fit")
+                elif slot.fit not in FITS:
+                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
                 if slot.min_dpi is None:
-                    refuse("dpi_missing", at, f"the image slot {slot.id!r} carries no minimum dpi")
+                    refuse("dpi_missing", at, f"the raster slot {slot.id!r} carries no min_dpi")
+            else:
+                # a vector slot needs no fit and no dpi; if it carries a fit
+                # anyway it must still name one of the two
+                if slot.fit is not None and slot.fit not in FITS:
+                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
+            for role in slot.same_subject_roles:
+                if not slot.takes_role(role):
+                    refuse(
+                        "bad_binding_role",
+                        f"{at}.same_subject_roles",
+                        f"{role!r} is no role the slot {slot.id!r} accepts",
+                    )
 
             for bound, code in _TEXT_BOUNDS:
                 if bound == "same_subject_as" and slot.takes_role("caption"):
@@ -897,6 +938,7 @@ __all__ = [
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",
+    "FITS",
     "PAGE_MM",
     "PAGE_SIDES",
     "SCHEMA",

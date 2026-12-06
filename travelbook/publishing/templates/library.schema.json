@@ -113,8 +113,20 @@
         "required": {"type": "boolean"},
         "fit": {"type": "string"},
         "style": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
-        "min_dpi": {"type": "number", "exclusiveMinimum": 0, "maximum": 4800},
+        "min_dpi": {
+          "description": "The print target in dots per inch below which the planner warns (spec/04 line 42: a warning under a configurable gate), never a hard refusal of the library. Demanded of raster image slots; a vector slot carries none.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 4800
+        },
         "same_subject_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "same_subject_roles": {
+          "description": "The accepted roles the subject binding holds for; empty means it holds for every role the slot takes.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
+          "uniqueItems": true,
+          "maxItems": 12
+        },
         "same_scope_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "same_memory_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "z_index": {"type": "integer", "minimum": 0, "maximum": 100},

@@ -180,7 +180,6 @@
           "required": true,
           "z_index": 10,
           "fit": "contain",
-          "min_dpi": 300,
           "same_subject_as": "d2"
         },
         {
@@ -280,7 +279,6 @@
           "required": true,
           "z_index": 10,
           "fit": "contain",
-          "min_dpi": 300,
           "same_subject_as": "impression"
         }
       ],
