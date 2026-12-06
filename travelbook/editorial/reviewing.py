@@ -599,6 +599,11 @@ def apply_review(
                 return _again(earlier, trip, source)
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
             plan = source.plan
+            if plan.revision_id != revision.pk:
+                raise conflict(
+                    "The review was made for an earlier revision of this trip.",
+                    {"revision": revision.number},
+                )
             in_force = current_plan(trip, revision=revision.number)
             if in_force is None or in_force.pk != plan.pk:
                 raise conflict(PLANNED, {"plan_id": str(plan.id)})
