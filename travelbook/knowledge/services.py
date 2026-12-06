@@ -557,8 +557,12 @@ def record_memory(
             answer_refs = list(dict.fromkeys([*existing.original_answer_refs, *answer_refs]))
             topic_refs = list(dict.fromkeys([*existing.topic_refs, *topic_refs]))
             event_asset_ids = list(dict.fromkeys([*existing.event_asset_ids, *event_asset_ids]))
-            context_asset_ids = list(dict.fromkeys([*existing.context_asset_ids, *context_asset_ids]))
-            visual_constraints = list(dict.fromkeys([*existing.visual_constraints, *visual_constraints]))
+            context_asset_ids = list(
+                dict.fromkeys([*existing.context_asset_ids, *context_asset_ids])
+            )
+            visual_constraints = list(
+                dict.fromkeys([*existing.visual_constraints, *visual_constraints])
+            )
         reader = Reader(trip.id, revision.number, None, False, problems)
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         if not answers:

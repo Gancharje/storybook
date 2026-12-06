@@ -10,7 +10,8 @@ from travelbook.contracts.problems import Problems, refusal
 from travelbook.contracts.status import claim_status
 from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.services import accepted_provenance
-from travelbook.knowledge import refs, services as knowledge
+from travelbook.knowledge import refs
+from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim
 from travelbook.trips import services as trips
 
