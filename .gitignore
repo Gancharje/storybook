@@ -1,6 +1,7 @@
 # --- Secrets and local configuration: never commit ---
 .env
 .env.*
+*.env
 !.env.example
 *.pem
 *.key
@@ -29,6 +30,11 @@ node_modules/
 *.otf
 *.woff
 *.woff2
+/.fonts/
+
+# --- Build and tool outputs ---
+/staticfiles/
+/requirements-audit.txt
 
 # --- Private user data: never commit ---
 /private-media/

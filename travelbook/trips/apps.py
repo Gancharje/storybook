@@ -1,0 +1,8 @@
+from django.apps import AppConfig
+
+
+class TripsConfig(AppConfig):
+    """Trips: trip, revision, the phase state machine, assets, private uploads."""
+
+    name = "travelbook.trips"
+    label = "trips"

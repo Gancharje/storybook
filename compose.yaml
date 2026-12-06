@@ -1,0 +1,119 @@
+# Default stack for a production-like run: one image for web and worker,
+# PostgreSQL and Redis without public ports, migrations before the services.
+# Secrets are interpolated by Compose from the environment or from an untracked
+# .env file. Only the variables named under ``environment`` reach a container:
+# nothing else from a development .env file is passed through.
+# The production overlay for the server is added with the deployment PR.
+
+name: travelbook
+
+x-app: &app
+  image: ${TRAVELBOOK_IMAGE:-travelbook:local}
+  build: .
+  environment: &app-environment
+    DJANGO_SETTINGS_MODULE: travelbook.settings.production
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY in the environment or .env}
+    DATABASE_URL: postgresql://travelbook:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the environment or .env}@postgres:5432/travelbook
+    REDIS_URL: redis://redis:6379/0
+    # 127.0.0.1 is always allowed: the container health check calls the probe
+    # with that host name, whatever the public host is.
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost},127.0.0.1
+    CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+    # The application redirects a request that did not arrive over TLS to
+    # HTTPS (the proxy passes the scheme); the probes are exempt.
+    SECURE_SSL_REDIRECT: ${SECURE_SSL_REDIRECT:-true}
+    MEDIA_ROOT_PRIVATE: /app/private-media
+    # The fonts baked into the image (a blank value would point elsewhere).
+    TRAVELBOOK_FONT_ROOT: /opt/travelbook/fonts
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_USER: travelbook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the environment or .env}
+      POSTGRES_DB: travelbook
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U travelbook -d travelbook"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-bookworm@sha256:b5f8ef9acac81e0c2fde20f83f69e9c7dc6491f9a8e21c1f7e2cad20605edfa3
+    # The broker keeps queued messages across a restart and never evicts them.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: applies migrations before web and worker start.
+  migrate:
+    <<: *app
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - private-media:/app/private-media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    # Longer than gunicorn's own graceful timeout (30 s).
+    stop_grace_period: 45s
+    # The readiness probe answers within about ten seconds even when a service
+    # hangs (travelbook/core/health.py); the client here waits longer than that.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=15)"
+      interval: 10s
+      timeout: 18s
+      retries: 12
+      start_period: 15s
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "travelbook", "worker", "-l", "INFO"]
+    volumes:
+      - private-media:/app/private-media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    # A warm shutdown lets a running job finish instead of being killed mid-call.
+    stop_grace_period: 300s
+    # The probe starts a second Celery client that waits for the worker's
+    # answer: it needs its own time, and a worker that is still starting is
+    # not sick. Three consecutive failures make it unhealthy.
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A travelbook inspect ping --timeout 10 | grep -q pong"]
+      interval: 15s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  pgdata:
+  redisdata:
+  private-media:

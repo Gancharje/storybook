@@ -1,0 +1,25 @@
+# Text files use LF everywhere: shell scripts must keep LF to run in containers.
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+Makefile text eol=lf
+
+# Files imported with a hash provenance (schemas, catalogs, model configuration)
+# must keep their exact bytes: no end-of-line conversion, on any platform.
+travelbook/contracts/** -text
+config/** -text
+docs/handoff-baseline.sha256 -text
+
+# Binary assets are never converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.pdf binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.zip binary

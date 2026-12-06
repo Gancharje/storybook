@@ -6,6 +6,7 @@ Each test builds a throw-away copy of the repository's engineering kit and
 changes exactly one thing, so every rule of the checker is shown to reject a
 real violation and to accept a legitimate file.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -21,7 +22,9 @@ from decimal import Decimal
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("check_engineering_kit", REPO_ROOT / "tools" / "check_engineering_kit.py")
+SPEC = importlib.util.spec_from_file_location(
+    "check_engineering_kit", REPO_ROOT / "tools" / "check_engineering_kit.py"
+)
 kit = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(kit)
 
@@ -56,8 +59,15 @@ def dump_json(path: Path, data: dict) -> None:
 
 
 def entry(entry_id: str, stage: str, state: str, amount: str) -> dict:
-    return {"id": entry_id, "date": "2026-12-06", "stage": stage, "state": state, "amount_usd": amount,
-            "purpose": "fixture", "model": "fixture:model"}
+    return {
+        "id": entry_id,
+        "date": "2026-12-06",
+        "stage": stage,
+        "state": state,
+        "amount_usd": amount,
+        "purpose": "fixture",
+        "model": "fixture:model",
+    }
 
 
 def ledger_with(entries: list[dict]) -> dict:
@@ -66,14 +76,21 @@ def ledger_with(entries: list[dict]) -> dict:
     ledger["entries"] = entries
     for stage, record in ledger["stages"].items():
         for state in kit.MONEY_STATES:
-            record[f"{state}_usd"] = str(sum(
-                (Decimal(item["amount_usd"]) for item in entries
-                 if item["stage"] == stage and kit.ENTRY_STATES[item["state"]] == state),
-                Decimal(0),
-            ))
+            record[f"{state}_usd"] = str(
+                sum(
+                    (
+                        Decimal(item["amount_usd"])
+                        for item in entries
+                        if item["stage"] == stage and kit.ENTRY_STATES[item["state"]] == state
+                    ),
+                    Decimal(0),
+                )
+            )
     spent = Decimal(0)
     for state in kit.MONEY_STATES:
-        total = sum((Decimal(record[f"{state}_usd"]) for record in ledger["stages"].values()), Decimal(0))
+        total = sum(
+            (Decimal(record[f"{state}_usd"]) for record in ledger["stages"].values()), Decimal(0)
+        )
         ledger["totals"][f"{state}_usd"] = str(total)
         spent += total
     ledger["totals"]["spent_usd"] = str(spent)
@@ -156,16 +173,24 @@ class KitCheckTestCase(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
     def test_stage_over_cap_fails(self) -> None:
-        dump_json(self.root / "docs" / "budget-ledger.json", ledger_with([entry("L-0001", "PR-07", "settled", "0.30")]))
+        dump_json(
+            self.root / "docs" / "budget-ledger.json",
+            ledger_with([entry("L-0001", "PR-07", "settled", "0.30")]),
+        )
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("exceeds its cap", output)
 
     def test_total_over_authorization_fails(self) -> None:
-        entries = [entry(f"L-{index}", stage, "settled", str(kit.STAGE_CAPS[stage])) for index, stage in enumerate(kit.STAGE_CAPS)]
-        entries.append(entry("L-99", "PR-33", "settled", "0.01"))  # pushes PR-33 over its cap and the total over 5.00
+        entries = [
+            entry(f"L-{index}", stage, "settled", str(kit.STAGE_CAPS[stage]))
+            for index, stage in enumerate(kit.STAGE_CAPS)
+        ]
+        entries.append(
+            entry("L-99", "PR-33", "settled", "0.01")
+        )  # pushes PR-33 over its cap and the total over 5.00
         dump_json(self.root / "docs" / "budget-ledger.json", ledger_with(entries))
-        code, output = run(self.root)
+        code, _ = run(self.root)
         self.assertEqual(code, 1)
 
     def test_caps_are_compared_as_numbers(self) -> None:
@@ -193,8 +218,11 @@ class KitCheckTestCase(unittest.TestCase):
         self.assertIn("must be false", output)
 
     def test_negative_amount_fails(self) -> None:
-        dump_json(self.root / "docs" / "budget-ledger.json", ledger_with([entry("L-0001", "PR-07", "settled", "-0.01")]))
-        code, output = run(self.root)
+        dump_json(
+            self.root / "docs" / "budget-ledger.json",
+            ledger_with([entry("L-0001", "PR-07", "settled", "-0.01")]),
+        )
+        code, _ = run(self.root)
         self.assertEqual(code, 1)
 
     # --- agent kit ----------------------------------------------------------
@@ -213,7 +241,11 @@ class KitCheckTestCase(unittest.TestCase):
 
     def test_missing_baseline_kit_entry_fails(self) -> None:
         baseline = self.root / "docs" / "handoff-baseline.sha256"
-        kept = [line for line in baseline.read_text(encoding="utf-8").splitlines(keepends=True) if not line.endswith("  AGENTS.md\n")]
+        kept = [
+            line
+            for line in baseline.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not line.endswith("  AGENTS.md\n")
+        ]
         baseline.write_text("".join(kept), encoding="utf-8")
         code, output = run(self.root)
         self.assertEqual(code, 1)
@@ -221,7 +253,9 @@ class KitCheckTestCase(unittest.TestCase):
 
     def test_baseline_malformed_line_fails(self) -> None:
         baseline = self.root / "docs" / "handoff-baseline.sha256"
-        baseline.write_text("not-a-digest  AGENTS.md\n" + baseline.read_text(encoding="utf-8"), encoding="utf-8")
+        baseline.write_text(
+            "not-a-digest  AGENTS.md\n" + baseline.read_text(encoding="utf-8"), encoding="utf-8"
+        )
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("malformed line 1", output)
@@ -229,14 +263,20 @@ class KitCheckTestCase(unittest.TestCase):
     def test_baseline_digest_before_section_fails(self) -> None:
         baseline = self.root / "docs" / "handoff-baseline.sha256"
         digest = "0" * 64
-        baseline.write_text(f"{digest}  AGENTS.md\n" + baseline.read_text(encoding="utf-8"), encoding="utf-8")
+        baseline.write_text(
+            f"{digest}  AGENTS.md\n" + baseline.read_text(encoding="utf-8"), encoding="utf-8"
+        )
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("digest before any section header (line 1)", output)
 
     def test_baseline_missing_archive_header_fails(self) -> None:
         baseline = self.root / "docs" / "handoff-baseline.sha256"
-        kept = [line for line in baseline.read_text(encoding="utf-8").splitlines(keepends=True) if not line.startswith("# archive_sha256:")]
+        kept = [
+            line
+            for line in baseline.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not line.startswith("# archive_sha256:")
+        ]
         baseline.write_text("".join(kept), encoding="utf-8")
         code, output = run(self.root)
         self.assertEqual(code, 1)
@@ -246,11 +286,17 @@ class KitCheckTestCase(unittest.TestCase):
         import hashlib
 
         path = self.root / ".zcode" / "agents" / "code-reviewer.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("  - Glob", "  - Glob\n  - Bash"), encoding="utf-8")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("  - Glob", "  - Glob\n  - Bash"),
+            encoding="utf-8",
+        )
         new_digest = hashlib.sha256(path.read_bytes()).hexdigest()
         baseline = self.root / "docs" / "handoff-baseline.sha256"
         updated = re.sub(
-            r"^[0-9a-f]{64}(  \.zcode/agents/code-reviewer\.md)$", rf"{new_digest}\1", baseline.read_text(encoding="utf-8"), flags=re.MULTILINE
+            r"^[0-9a-f]{64}(  \.zcode/agents/code-reviewer\.md)$",
+            rf"{new_digest}\1",
+            baseline.read_text(encoding="utf-8"),
+            flags=re.MULTILINE,
         )
         self.assertNotEqual(updated, baseline.read_text(encoding="utf-8"))
         baseline.write_text(updated, encoding="utf-8")
@@ -260,14 +306,19 @@ class KitCheckTestCase(unittest.TestCase):
 
     def test_skill_with_wrong_name_fails(self) -> None:
         path = self.root / ".zcode" / "skills" / "visual-lego" / "SKILL.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("name: visual-lego", "name: other-name"), encoding="utf-8")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("name: visual-lego", "name: other-name"),
+            encoding="utf-8",
+        )
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("skill visual-lego:", output)
 
     def test_skill_frontmatter_without_closing_fence_fails(self) -> None:
         path = self.root / ".zcode" / "skills" / "visual-lego" / "SKILL.md"
-        path.write_text("---\nname: visual-lego\ndescription: \"x\"\n# no closing fence\n", encoding="utf-8")
+        path.write_text(
+            '---\nname: visual-lego\ndescription: "x"\n# no closing fence\n', encoding="utf-8"
+        )
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn("unterminated frontmatter", output)
@@ -329,6 +380,49 @@ class KitCheckTestCase(unittest.TestCase):
         code, output = run(self.root)
         self.assertEqual(code, 1)
         self.assertIn(".github/workflows/x.yml", output)
+
+    def test_application_and_tests_are_scanned(self) -> None:
+        self.write("travelbook/x.py", "API" + "_KEY = '" + "b" * 20 + "'\n")
+        self.write("tests/test_x.py", "API" + "_KEY = '" + "b" * 20 + "'\n")
+        code, output = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("credential-shaped assignment in travelbook/x.py", output)
+        self.assertIn("credential-shaped assignment in tests/test_x.py", output)
+
+    def test_a_credential_name_with_a_quoted_value_fails_in_source(self) -> None:
+        # In source a message names the variable as often as a value does:
+        # there only a quoted string of eight or more characters is a value.
+        self.write("travelbook/x.py", "DJANGO" + "_SECRET_KEY = '" + "k" * 8 + "'\n")
+        code, output = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("credential name assigned a quoted value in travelbook/x.py", output)
+
+    def test_messages_and_short_stand_ins_pass_in_source(self) -> None:
+        # The message is split here so that this file, where the looser rule
+        # applies, does not itself read as a credential followed by a value.
+        self.write(
+            "travelbook/y.py",
+            "MESSAGE = 'DJANGO" + "_SECRET" + "_KEY: required (set the environment variable)'\n"
+            "PLACEHOLDER = {'RUNWARE" + "_API" + "_KEY': 'x'}\n"
+            "value = other" + "_password(12)\n",
+        )
+        self.write("tests/test_x.py", "os.environ['POSTGRES" + "_PASSWORD'] = os.environ[NAME]\n")
+        code, output = run(self.root)
+        self.assertEqual(code, 0, output)
+
+    def test_eight_characters_are_enough_outside_source(self) -> None:
+        self.write("docs/notes.md", "RUNWARE" + "_API_KEY=" + "k" * 8 + "\n")
+        code, output = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("named credential assigned a value in docs/notes.md", output)
+
+    def test_build_files_are_scanned(self) -> None:
+        self.write("Dockerfile", "ENV AUTH" + "_TOKEN=" + "c" * 20 + "\n")
+        self.write("Makefile", "export API" + "_KEY = " + "d" * 20 + "\n")
+        code, output = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("credential-shaped assignment in Dockerfile", output)
+        self.assertIn("credential-shaped assignment in Makefile", output)
 
 
 if __name__ == "__main__":

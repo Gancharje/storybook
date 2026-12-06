@@ -1,12 +1,15 @@
 name: CI
 
-# Offline only: no provider keys, no paid calls, no user data (see docs/inventory.md).
-# Actions are pinned to full commit SHAs on purpose; keep it that way.
+# No live provider call, no secret and no user data in any job. Package
+# registries, the font host and the advisory databases are reached over the
+# network; nothing is executed against a paid service.
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  # A manual run on any branch, for a check that must not wait for a pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,36 +18,251 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Actions are pinned to full commit SHAs, images to digests. The versions are
+# listed in docs/decisions.md. uv uses the interpreter that setup-python
+# provides, never a downloaded one.
+env:
+  PYTHON_VERSION: "3.12"
+  UV_VERSION: "0.13.8"
+  UV_PYTHON_PREFERENCE: only-system
+
 jobs:
   engineering-kit:
     name: engineering-kit
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
-      - name: Test the kit checker itself
-        run: python -I tools/test_check_engineering_kit.py
-      - name: Validate the engineering kit
-        run: python -I tools/check_engineering_kit.py .
+          python-version: "${{ env.PYTHON_VERSION }}"
+      - run: python -I tools/test_check_engineering_kit.py
+      - run: python -I tools/check_engineering_kit.py .
 
   secret-scan:
     name: secret-scan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check out full history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: "${{ github.token }}"
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "${{ env.UV_VERSION }}"
+          enable-cache: true
+      # --locked: also fails when pyproject.toml and uv.lock disagree.
+      - run: uv sync --locked
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/ruff format --check .
+      - name: Makefile targets parse
+        run: make -n setup check audit up down
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "${{ env.UV_VERSION }}"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Licences of every locked package are allowed
+        run: .venv/bin/python tools/check_licenses.py
+      - name: Image digests and action commits match the recorded pins
+        run: .venv/bin/python tools/check_pins.py
+      - name: Bandit on application code and tools (medium and high)
+        # Low findings are any use of subprocess with an argument list and no
+        # shell, the safe form; they are not reported.
+        run: .venv/bin/bandit --quiet --severity-level medium --recursive travelbook tools --config pyproject.toml
+      - name: pip-audit on the lock (runtime and development packages)
+        run: |
+          uv export --frozen --no-emit-project --no-annotate --format requirements.txt --output-file requirements-audit.txt
+          .venv/bin/pip-audit --disable-pip --requirement requirements-audit.txt
+          rm requirements-audit.txt
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+        env:
+          POSTGRES_USER: travelbook
+          POSTGRES_DB: travelbook
+          # Trust authentication on a loopback-only container that lives for one
+          # job: there is no credential to protect, to store or to leak.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U travelbook -d travelbook"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      redis:
+        image: redis:8-bookworm@sha256:b5f8ef9acac81e0c2fde20f83f69e9c7dc6491f9a8e21c1f7e2cad20605edfa3
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # Management commands of this job run with the test profile as well.
+      DJANGO_SETTINGS_MODULE: travelbook.settings.test
+      DATABASE_URL: postgresql://travelbook@127.0.0.1:5432/travelbook
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "${{ env.UV_VERSION }}"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Models and migrations agree
+        run: .venv/bin/python manage.py makemigrations --check --dry-run
+      - name: Migrations apply to PostgreSQL
+        run: .venv/bin/python manage.py migrate --noinput
+      - name: Tests with coverage
+        run: |
+          .venv/bin/coverage run -m pytest
+          .venv/bin/coverage report
+      - name: The runtime dependency set alone starts a worker that answers
+        # The image installs the project without the development group: a module
+        # that only that group provides imports here and fails there. The worker
+        # therefore runs from a second environment without that group, against
+        # the Redis service of this job, with the production settings.
+        run: |
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/runtime"
+          uv sync --locked --no-dev
+          export DJANGO_SETTINGS_MODULE=travelbook.settings.production
+          export DJANGO_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export ALLOWED_HOSTS=localhost
+          CELERY="$UV_PROJECT_ENVIRONMENT/bin/celery"
+          # Under ``timeout``: ten minutes of life at most, and a worker that
+          # ignores the term signal is killed thirty seconds after it.
+          timeout --kill-after=30 600 "$CELERY" -A travelbook worker --loglevel INFO --hostname smoke@%h > "$RUNNER_TEMP/worker.log" 2>&1 &
+          WORKER=$!
+          ANSWERED=no
+          for _ in $(seq 1 40); do
+            if "$CELERY" -A travelbook inspect ping --timeout 2 | grep --quiet pong; then
+              ANSWERED=yes; break
+            fi
+            # A worker that died is reported at once with its own output.
+            if ! kill -0 "$WORKER" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          kill -TERM "$WORKER" 2>/dev/null || true
+          wait "$WORKER" 2>/dev/null || true
+          cat "$RUNNER_TEMP/worker.log"
+          test "$ANSWERED" = yes
+
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TRAVELBOOK_IMAGE: travelbook:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image (locked dependencies, pinned fonts, non-root runtime)
+        run: docker build --tag travelbook:ci .
+      - name: The image runs as an unprivileged user
+        run: test "$(docker run --rm travelbook:ci id -u)" = "10001"
+      - name: The image holds only what the allowlist names (.dockerignore)
+        run: |
+          EXPECTED="$(printf '%s\n' .venv deploy manage.py private-media pyproject.toml staticfiles tools travelbook uv.lock)"
+          ACTUAL="$(docker run --rm travelbook:ci ls -A /app | LC_ALL=C sort)"
+          printf 'image /app:\n%s\n' "$ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+          test "$(docker run --rm travelbook:ci ls -A /app/tools)" = "fetch_fonts.py"
+          # Nothing of the development tree, no configuration with values.
+          docker run --rm travelbook:ci sh -ec 'test ! -e /app/tests && test ! -e /app/docs && test ! -e /app/.env && test ! -e /app/.git'
+      - name: The image refuses an incomplete production configuration
+        run: |
+          if docker run --rm travelbook:ci python manage.py check; then
+            echo "ERROR: the application started without a signing key"; exit 1
+          fi
+          KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          docker run --rm -e DJANGO_SECRET_KEY="$KEY" -e ALLOWED_HOSTS=localhost travelbook:ci python manage.py check
+      - name: Deployment checklist (informational until the deployment PR)
+        run: |
+          KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          docker run --rm -e DJANGO_SECRET_KEY="$KEY" -e ALLOWED_HOSTS=localhost travelbook:ci \
+            python manage.py check --deploy || true
+      - name: Secrets of the stack (random, for this job only; nothing is committed)
+        # Every later step reads them: a stack that failed to start is still
+        # inspected and stopped.
+        run: |
+          DATABASE="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          SIGNING="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          printf '::add-mask::%s\n' "$DATABASE" "$SIGNING"
+          printf 'POSTGRES_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\n' "$DATABASE" "$SIGNING" >> "$GITHUB_ENV"
+      - name: Compose stack starts, migrates and answers the probes
+        run: |
+          # On failure: the state of every container and what the services said.
+          stack-state() {
+            docker compose ps --all || true
+            docker compose logs --no-color --tail 150 migrate web worker || true
+          }
+          cp .env.example .env
+          docker compose config --quiet
+          # Default TLS settings: pages redirect, the probes do not.
+          status=0
+          docker compose up --detach --no-build --wait --wait-timeout 240 || status=$?
+          if [ "$status" != 0 ]; then stack-state; exit "$status"; fi
+          curl --fail --silent --show-error http://127.0.0.1:8000/healthz | grep --quiet '"status": "ok"'
+          curl --fail --silent --show-error http://127.0.0.1:8000/readyz | grep --quiet '"status": "ok"'
+          docker compose exec --no-TTY worker celery --app travelbook inspect ping --timeout 10 | grep --quiet pong
+          docker compose exec --no-TTY web python tools/fetch_fonts.py --verify-only
+          PLAN="$(docker compose exec --no-TTY web python manage.py showmigrations --plan)"
+          printf '%s\n' "$PLAN"
+          UNAPPLIED="$(printf '%s\n' "$PLAN" | grep --count '\[ \]' || true)"
+          test "$UNAPPLIED" = "0"
+      - name: Stack logs on failure
+        if: failure()
+        run: |
+          docker compose ps --all || true
+          docker compose logs --no-color --tail 200 || true
+      - name: Stop the stack
+        if: always()
+        # A job that failed before the secrets step has no stack to stop.
+        run: |
+          if [ -n "${DJANGO_SECRET_KEY:-}" ]; then
+            docker compose down --volumes --remove-orphans
+          fi

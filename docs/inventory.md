@@ -144,27 +144,31 @@ in-memory interview budget that replays receipts after stop, centre crops
 without subject protection, a renderer without ownership checks, simplistic
 line wrapping, no model calls. See `docs/architecture-review.md`.
 
-## 9. Stack to lock in PR-01
+## 9. Stack (locked in PR-01)
 
-Latest compatible versions on PyPI on 2026-12-05 (to be pinned and locked in
-PR-01, after resolving them together):
+Versions found on PyPI on 2026-12-05 and locked together in PR-01
+(`pyproject.toml`, `uv.lock`: 91 third-party packages with hashes for all
+platforms, plus the project itself, which is not built and has none; the
+licence of each package is recorded in `docs/dependency-licenses.json`):
 
 | Package | Version | Note |
 |---|---|---|
 | Django | 5.2.20 | Latest 5.2 LTS patch. 6.1.4 exists but is not the LTS line the specification asks for |
 | celery / redis | 5.7.0 / 8.2.0 | Worker and broker client |
-| psycopg | 3 | PostgreSQL driver, binary wheels |
+| psycopg | 3.3.9 | PostgreSQL driver, binary wheels |
 | Pillow | 13.0.0 | Image decoding and proxies |
 | pydantic / jsonschema | 2.14.4 / 4.26.0 | Typed input models and local schema validation |
 | reportlab / svglib | 5.1.3 / 2.5.0 | PDF renderer |
-| pypdfium2 | latest in PR-01 | PDF rasterisation for thumbnails and QA (ADR-0005) |
+| pypdfium2 | 5.15.2 | PDF rasterisation for thumbnails and QA (ADR-0005) |
 | openai | 3.65.0 | Client for the Runware OpenAI-compatible endpoint, retries disabled |
 | pytest / pytest-django | 9.2.0 / 4.14.0 | Tests |
 | ruff | 0.17.6 | Lint and format |
 | gunicorn | 27.0.1 | WSGI server |
 | django-environ | 0.14.0 | Settings from environment variables |
+| whitenoise | 6.12.0 | Static files served by the application (added in PR-01) |
 | fonttools / pypdf | 4.69.1 / 7.2.0 | Glyph coverage and PDF text checks (QA) |
 | bandit / pip-audit / gitleaks | 1.9.4 / 2.10.1 / binary | Security checks in CI and before pushes |
+| coverage | 7.18.0 | Test coverage (development only, added in PR-01) |
 
 ## 10. Budget and gates
 
@@ -175,7 +179,7 @@ inventory.
 
 | Gate | Status | Reason |
 |---|---|---|
-| G0 offline end-to-end and tests | not run | No application code yet |
+| G0 offline end-to-end and tests | not run | PR-01 provides the bootstrap only; the offline end-to-end run is PR-31 |
 | G1 live L1–L5 on Runware | blocked | Key not yet in an environment; live calls wait for the budget guard (PR-07) |
 | G2 real trip with owner's photos | blocked | The 18 Shanghai photos are not available as a verified set; needed from the owner before PR-33 |
 | G3 live Runware art generation | not run | Adapter arrives in PR-22 |
@@ -196,7 +200,7 @@ inventory.
 
 ## 11. Items that need the owner
 
-1. Run `/reload` in the open ZCode session (or start a new session) so the five project subagents and the two repaired MCP servers attach. The eleven Skills are already active. Needed before PR-01 so that reviews use the project subagents.
+1. Done on 2026-12-05: the session was reloaded; the five project subagents and the two repaired MCP servers are attached, so reviews use the project reviewer from PR-01 on.
 2. Optional: switch Tool Search to Auto to reduce token usage in long sessions.
 3. Optional: install Docker Desktop (administrator rights) to run Compose locally; otherwise CI is the authority for image and broker tests.
 4. Confirm, or reject, the font delivery of ADR-0004 (download instead of system packages).
