@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -42,7 +43,7 @@ from django.db.models import F, Q
 
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.jobs import clock, locks, registry
-from travelbook.jobs.models import Job, Status
+from travelbook.jobs.models import REASON_MAX_LENGTH, Job, Status
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,10 @@ STOPPED_MESSAGE = "The worker stopped while the job ran."
 STOPPED_CODE = "worker_lost"
 NOT_REGISTERED_CODE = "not_registered"
 NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}."
+# The refusals of the gateway that end the attempt with the job waiting for a
+# person: the budget has no room for the call, or spending is frozen (PR-07).
+# Asking again would give the same answer.
+PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen"})
 
 # What ``finish`` answers besides a status: the job is gone, or this worker
 # no longer held it and changed nothing.
@@ -233,6 +238,23 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     if isinstance(outcome, ApiError) and outcome.status == UNPROCESSABLE:
         # An invalid contract: asking again would give the same answer.
         return {**end, **_failed(outcome.message, outcome.code, now), "retryable": False}
+    if isinstance(outcome, ApiError):
+        if outcome.code in PAUSE_CODES:
+            # Nothing is retried on its own: the job waits until a person
+            # resumes it, and keeps the reason for that person.
+            return {
+                **end,
+                "status": Status.PAUSED,
+                "retryable": False,
+                "error": "",
+                "error_code": "",
+                "reason": outcome.message.strip()[:REASON_MAX_LENGTH],
+                "finished_at": None,
+            }
+        if not outcome.retryable:
+            # The error says so: a paid call whose fate is unknown, a key the
+            # provider refuses. Asking again is not allowed.
+            return {**end, **_failed(outcome.message, outcome.code, now), "retryable": False}
     # Anything else — a provider that did not answer, an output that could
     # not be read, a mistake — costs one attempt and is asked again later,
     # with a wait that grows, until the attempts are used up.
@@ -243,8 +265,24 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     )
     verdict = {**end, **_failed(message, code, now)}
     if job.attempts < job.max_attempts:
-        verdict["retry_after"] = now + backoff(job.attempts)
+        verdict["retry_after"] = now + (asked_wait(outcome) or backoff(job.attempts))
     return verdict
+
+
+def asked_wait(error: BaseException) -> timedelta | None:
+    """The wait the provider named before the same call is made again (its
+    Retry-After with the jitter, as the gateway writes it), never longer than
+    the longest wait of the runner; None when the error names none."""
+    if isinstance(error, ApiError) and isinstance(error.details, Mapping):
+        seconds = error.details.get("retry_after_seconds")
+        if (
+            isinstance(seconds, (int, float))
+            and not isinstance(seconds, bool)
+            and math.isfinite(seconds)
+            and seconds > 0
+        ):
+            return timedelta(seconds=min(seconds, settings.JOBS_RETRY_MAX_SECONDS))
+    return None
 
 
 def backoff(attempt: int, *, base: float | None = None, cap: float | None = None) -> timedelta:
@@ -288,6 +326,16 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
         else:
             fields = _verdict(job, outcome, now)
         Job.objects.filter(pk=job.pk).update(**fields)
+        if fields["status"] == Status.PAUSED:
+            # A person is needed: the job does not move until one resumes it.
+            logger.warning(
+                "Job %s (%s, attempt %d of %d) is paused: %s",
+                job.pk,
+                job.operation,
+                job.attempts,
+                job.max_attempts,
+                fields["reason"],
+            )
         if isinstance(outcome, Exception) and fields["status"] == Status.FAILED:
             # The traceback is for the log, never for the row.
             logger.error(

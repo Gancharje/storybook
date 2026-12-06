@@ -36,7 +36,7 @@ from django.db.models import Count
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
 from travelbook.jobs import clock, locks, registry, tasks
-from travelbook.jobs.models import VERSION_MAX_LENGTH, Job, Status
+from travelbook.jobs.models import REASON_MAX_LENGTH, VERSION_MAX_LENGTH, Job, Status
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,6 @@ ENDED_MESSAGE = "A job that has ended cannot be stopped again."
 LOST_MESSAGE = "The job is no longer run by this worker; nothing was kept."
 NOT_AN_OBJECT_MESSAGE = "What a job keeps must be a JSON object."
 
-REASON_MAX_LENGTH = 2000
 # The jobs a person or the gateway can still act on.
 OPEN = frozenset({Status.QUEUED, Status.RUNNING, Status.FAILED, Status.PAUSED})
 # The jobs that may be made to run again by ``retry``.

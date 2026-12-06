@@ -37,6 +37,9 @@ from django.db import models
 from travelbook.core import db
 from travelbook.jobs.registry import OPERATION_MAX_LENGTH
 
+# How much of the reason of a pause or of a cancellation is kept for the person.
+REASON_MAX_LENGTH = 2000
+
 
 class Status(models.TextChoices):
     """Where a job is (spec/01). ``queued``: waiting for a worker. ``running``:

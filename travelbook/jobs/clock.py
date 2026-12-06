@@ -10,7 +10,7 @@ is seen everywhere at once.
 
 from __future__ import annotations
 
-import random
+import secrets
 from datetime import datetime
 
 from travelbook.core.clock import utc_now
@@ -22,5 +22,7 @@ def now() -> datetime:
 
 
 def uniform(low: float, high: float) -> float:
-    """A number drawn evenly between ``low`` and ``high``: the jitter of a wait."""
-    return random.uniform(low, high)
+    """A number drawn evenly between ``low`` and ``high``: the jitter of a
+    wait. It comes from the system's source, so that no two workers that
+    start together draw one sequence."""
+    return secrets.SystemRandom().uniform(low, high)

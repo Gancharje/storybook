@@ -68,6 +68,44 @@ def losing_a_key(job):
     raise KeyError("asset_ref")
 
 
+def the_budget_has_no_room(job):
+    """A handler the gateway refused: the budget has no room (PR-07)."""
+    raise ApiError(
+        "budget_exhausted",
+        "The project budget has no room for this call.",
+        429,
+        {"pause": True},
+        retryable=False,
+    )
+
+
+def the_fate_of_the_call_is_unknown(job):
+    """A handler whose paid call may have been billed (504): not asked again."""
+    raise ApiError("outcome_unknown", "The provider did not answer in time.", 504, retryable=False)
+
+
+def the_provider_names_its_wait(job):
+    """A 429 that says how long to wait."""
+    raise ApiError(
+        "rate_limited",
+        "The provider asks to wait.",
+        429,
+        {"retry_after_seconds": 40},
+        retryable=True,
+    )
+
+
+def the_provider_names_an_endless_wait(job):
+    """A 429 whose wait is longer than any the runner makes."""
+    raise ApiError(
+        "rate_limited",
+        "The provider asks to wait.",
+        429,
+        {"retry_after_seconds": 10**6},
+        retryable=True,
+    )
+
+
 def returning_text(job):
     """A handler that returns what a job cannot keep."""
     return "a text, not a mapping"
@@ -630,6 +668,51 @@ def test_another_refusal_of_a_handler_keeps_its_message_and_code_and_is_asked_ag
         "throttled",
     )
     assert row.retry_after is not None
+
+
+def test_a_job_the_budget_refuses_is_paused_until_a_person_resumes_it(
+    trip, broker, frozen, handlers, caplog
+):
+    job = support.queued(trip, handlers(the_budget_has_no_room))
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = support.fresh(job)
+    assert (row.retryable, row.retry_after, row.attempts) == (False, None, 1)
+    assert (row.error, row.error_code, row.finished_at) == ("", "", None)
+    assert row.reason == "The project budget has no room for this call."
+    assert "budget has no room" in caplog.text
+    # Nothing moves it by itself: no redelivery, no pass of the reconciler.
+    frozen.advance(10000)
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+    assert tasks.run(str(job.pk)) is None
+    assert broker.count(str(job.pk)) == 1
+    # A person resumes it: then, and only then, it is asked again.
+    services.resume(trip, job.pk)
+    assert broker.count(str(job.pk)) == 2
+
+
+def test_a_refusal_that_may_not_be_retried_fails_the_job_once(trip, broker, frozen, handlers):
+    job = support.queued(trip, handlers(the_fate_of_the_call_is_unknown))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.retry_after, row.attempts) == (False, None, 1)
+    assert (row.error, row.error_code) == (
+        "The provider did not answer in time.",
+        "outcome_unknown",
+    )
+    assert broker.count(str(job.pk)) == 1
+
+
+def test_the_wait_the_provider_names_is_kept_and_is_capped(trip, broker, frozen, handlers):
+    job = support.queued(trip, handlers(the_provider_names_its_wait))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.error_code) == (True, "rate_limited")
+    assert row.retry_after == frozen.at + timedelta(seconds=40)
+    other = support.queued(trip, handlers(the_provider_names_an_endless_wait))
+    assert tasks.run(str(other.pk)) == FAILED
+    assert support.fresh(other).retry_after == frozen.at + timedelta(
+        seconds=settings.JOBS_RETRY_MAX_SECONDS
+    )
 
 
 def test_the_backoff_doubles_is_jittered_by_a_third_and_is_capped(monkeypatch):
