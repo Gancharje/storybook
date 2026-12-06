@@ -110,8 +110,9 @@ class Known:
         self.texts: dict[tuple[str, str], str] = {}
 
     def add(self, kind, ident, trip, *, revision=1, active=True, text=None, **facts):
-        """Let ``kind:ident`` exist for ``trip``."""
-        record = SimpleNamespace(ref=f"{kind}:{ident}", trip=trip, **facts)
+        """Let ``kind:ident`` exist for ``trip``. The text of an answer is on
+        its record, where a service reads the original."""
+        record = SimpleNamespace(ref=f"{kind}:{ident}", trip=trip, text=text, **facts)
         self.targets[(kind, trip.id, ident)] = Target(record, revision, active)
         if text is not None:
             self.texts[(kind, ident)] = text

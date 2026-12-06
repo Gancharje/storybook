@@ -120,7 +120,9 @@ def _read(
     payload = item.get("payload")
     if isinstance(payload, dict):
         for key, value, where, _container, _draft in members(payload, f"{path}.payload"):
-            if key in PAYLOAD_REFS:
+            # A member that may be null says "nothing" with null; the payload
+            # contract is the one that refuses a null where none is allowed.
+            if key in PAYLOAD_REFS and value is not None:
                 reading.any(value, PAYLOAD_REFS[key], where)
     return problems.items, read
 

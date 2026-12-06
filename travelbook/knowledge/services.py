@@ -133,10 +133,20 @@ def _provenance(value: object, problems: Problems) -> None:
         problems.add("$.provenance", "provenance", found)
 
 
-def _original_text(original_text: Expected | None) -> Expected:
-    if original_text is None:
-        return lambda ref: None
-    return original_text
+def _original_text(trip_id, revision: int, original_text: Expected | None) -> Expected:
+    """How the original of a cited answer is read: what the caller can tell,
+    and otherwise the ``text`` of the answer's record (its resolver's record),
+    in the revision the caller works for."""
+
+    def read(ref: Ref) -> str | None:
+        text = original_text(ref) if original_text is not None else None
+        if not (isinstance(text, str) and text):
+            outcome = resolve(trip_id, ref, revision=revision)
+            record = outcome.record if outcome.ok else None
+            text = getattr(record, "text", None)
+        return text if isinstance(text, str) and text else None
+
+    return read
 
 
 def _evidence(
@@ -407,7 +417,7 @@ def record_claim(
             status = None
         _provenance(provenance_value, problems)
 
-        read = _original_text(original_text)
+        read = _original_text(trip.id, revision.number, original_text)
         answers = {ref: read(ref) for ref in sources if ref.kind == "answer"}
         if status == Claim.Status.USER_CONFIRMED and not answers:
             problems.add(
@@ -530,7 +540,7 @@ def record_memory(
             problems.add("$.priority", "value", "priority is one of: " + ", ".join(Priority.values))
         _provenance(provenance_value, problems)
 
-        read = _original_text(original_text)
+        read = _original_text(trip.id, revision.number, original_text)
         originals = {ref: read(ref) for ref in answers}
         for ref, text in originals.items():
             if not isinstance(text, str) or not text:
@@ -703,7 +713,7 @@ def request_problems(
 
     text = payload.get("text")
     if producer in QUOTING_ROLES and isinstance(text, str):
-        read = _original_text(original_text)
+        read = _original_text(trip.id, revision, original_text)
         originals = cited_texts(item.get("source_refs"), read) + cited_texts(
             payload.get("source_refs"), read
         )
