@@ -1,0 +1,19 @@
+{
+  "version": "1",
+  "styles": {
+    "title": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 30,
+      "leading": 34,
+      "color": "#263f35"
+    },
+    "body": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 0,
+      "leading": 16,
+      "color": "#383e36"
+    }
+  }
+}

@@ -130,8 +130,9 @@ def rect_of(template_id, slot_id):
     return (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
 
 
-def codes_of(path):
-    return sorted({problem.code for problem in library.problems([path])})
+def codes_of(path, styles=None):
+    problems = library.problems([path], styles_path=styles) if styles else library.problems([path])
+    return sorted({problem.code for problem in problems})
 
 
 # -- the ten load, and are the v0.3 pages ----------------------------------
@@ -383,19 +384,52 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         ("missing_required_slot", "missing_required_slot"),
         ("slot_in_no_variant", "slot_in_no_variant"),
         ("variant_dangling", "variant_dangling_target"),
+        ("schema_violation", "schema_violation"),
+        ("duplicate_slot_id", "duplicate_slot_id"),
+        ("style_missing", "style_missing"),
+        ("unknown_style_token", "unknown_style_token"),
+        ("permit_target_missing", "permit_target_missing"),
+        ("bad_unit_kind", "bad_unit_kind"),
+        ("bad_density", "bad_density"),
+        ("bad_section", "bad_section"),
+        ("bad_margins", "bad_margins"),
+        ("decor_outside_page", "decor_outside_page"),
+        ("bad_decor_rect", "bad_decor_rect"),
+        ("duplicate_variant_id", "duplicate_variant_id"),
+        ("reserved_variant_id", "reserved_variant_id"),
+        ("unknown_variant_slot", "unknown_variant_slot"),
     ],
 )
 def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
     path = FIXTURES / f"case_{case}.json"
     with pytest.raises(LibraryError) as raised:
         library.load([path])
-    assert [problem.code for problem in raised.value.problems] == [code]
+    assert {problem.code for problem in raised.value.problems} == {code}
     assert codes_of(path) == [code]
 
 
 def test_a_decoration_pair_is_refused_and_names_the_missing_image_members():
     codes = codes_of(FIXTURES / "case_decoration_pair.json")
     assert codes == ["decoration_pair_refused", "dpi_missing", "fit_missing"]
+
+
+def test_a_slot_of_two_kinds_is_refused_and_still_demands_its_image_members():
+    codes = codes_of(FIXTURES / "case_mixed_slot_kinds.json")
+    assert codes == ["dpi_missing", "fit_missing", "mixed_slot_kinds"]
+
+
+def test_a_broken_style_table_is_refused_with_its_own_code():
+    codes = codes_of(FIXTURES / "case_image_only.json", styles=FIXTURES / "bad_styles_table.json")
+    assert codes == ["bad_style_table"]
+
+
+def test_a_broken_style_entry_is_refused_with_its_own_code():
+    codes = codes_of(FIXTURES / "case_image_only.json", styles=FIXTURES / "bad_styles_entry.json")
+    assert codes == ["bad_style_entry"]
+
+
+def test_the_packaged_style_table_validates():
+    assert library.problems() == ()
 
 
 def test_a_permitted_overlap_loads_and_keeps_its_z_order():
