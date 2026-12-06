@@ -377,9 +377,11 @@ def _in_force(state, job: Job) -> None:
 
 def _locked(trip, job_id) -> tuple[tuple[int, bool], Job]:
     """The state of the trip — its row locked — and the job of that trip with
-    its row locked. A job that is not the trip's, or is not a job, is 404."""
+    its row locked. A job that is not the trip's, or is not a job, is 404, and
+    no row of any trip is locked on the way: the trip is reached through the
+    job as one of the trip's own."""
     try:
-        state = locks.trip_of_job(job_id)
+        state = locks.trip_of_job(trip.pk, job_id)
         job = locks.job_of(trip.pk, job_id)
     except (ValidationError, ValueError, TypeError):
         raise not_found() from None

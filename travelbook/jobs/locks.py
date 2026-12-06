@@ -48,13 +48,18 @@ def state_of(job: Job | None) -> TripState:
     return None if job is None else (job.trip.current_revision, job.trip.active)
 
 
-def trip_of_job(job_id) -> TripState:
-    """Lock the row of the trip of the job ``job_id`` and answer its state;
-    None when there is no such job.
+def trip_of_job(trip_id, job_id) -> TripState:
+    """Lock the row of the trip ``trip_id`` reached through the job ``job_id``
+    of that trip, and answer the trip's state. None when ``job_id`` is no job
+    of that trip — and then nothing is locked.
+
+    Only the trip named is reached, through the job as one of its own: a
+    request that names the job of another trip locks nobody's row on its way
+    to a 404. Before, the trip of whoever owned the job was locked first.
 
     Call it inside a transaction, before the job's row is locked.
     """
-    return _locked(Job.objects.filter(pk=job_id))
+    return _locked(Job.objects.filter(pk=job_id, trip_id=trip_id))
 
 
 def trip_of(trip_id) -> TripState:

@@ -14,14 +14,14 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
 
 from tests import test_jobs_support as support
 from tests.tools import make_photos as m
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError
-from travelbook.jobs import reconcile, registry, runner, services, tasks
+from travelbook.jobs import locks, reconcile, registry, runner, services, tasks
 from travelbook.jobs.models import Job, Status
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -789,6 +789,58 @@ def test_a_job_of_another_trip_or_no_job_is_404(trip, broker, handlers):
     theirs = queued(trips.create_trip(stranger, language="en", consent=True), operation)
     refused(404, lambda: services.retry(trip, theirs.pk))
     assert (fresh(job).status, fresh(theirs).status) == (Status.QUEUED, Status.QUEUED)
+
+
+def test_a_job_of_another_trip_is_refused_without_locking_that_trip(
+    trip, broker, handlers, monkeypatch
+):
+    """``POST /trips/{mine}/jobs/{theirs}/cancel`` names the job of another
+    person. The row of that person's trip is never locked: two crossing
+    requests would otherwise hold their own trip and wait for each other's,
+    and the database ends one of them. A probe from another connection, with
+    NOWAIT, looks at the moment between the lock of the trip and the lock of
+    the job — where reaching the trip through the job alone once locked the
+    trip of whoever owned the job."""
+    operation = handlers(support.ok)
+    stranger = get_user_model().objects.create_user("stranger", password=PHRASE)
+    other = trips.create_trip(stranger, language="en", consent=True)
+    made = {holder.pk: queued(holder, operation) for holder in (trip, other)}
+
+    def free(trip_id) -> str:
+        # NOWAIT: the statement fails at once instead of waiting for a lock.
+        with transaction.atomic():
+            Trip.objects.select_for_update(nowait=True).get(pk=trip_id)
+        return "free"
+
+    seen = []
+    lock_the_job = locks.job_of
+
+    def lock_the_job_and_look(trip_id, job_id):
+        seen.append(support.at_once(lambda: free(trip.pk), lambda: free(other.pk)))
+        return lock_the_job(trip_id, job_id)
+
+    def asked(caller, change, job_id) -> None:
+        with transaction.atomic():
+            # As the request holds it (``trips.services.answer_request``): the
+            # row of the caller's trip, locked for the whole request.
+            Trip.objects.select_for_update().get(pk=caller.pk)
+            refused(404, lambda: change(caller, job_id))
+        # The caller's trip is locked; the trip of the job's owner is not.
+        looked = seen[-1]
+        assert [
+            "locked" if isinstance(outcome, OperationalError) else outcome for outcome in looked
+        ] == ["locked" if holder is caller else "free" for holder in (trip, other)], looked
+
+    monkeypatch.setattr(locks, "job_of", lock_the_job_and_look)
+    changes = (
+        services.cancel,
+        services.retry,
+        lambda caller, job_id: services.pause(caller, job_id, "why"),
+        services.resume,
+    )
+    for caller, owner in ((trip, other), (other, trip)):
+        for change in changes:
+            asked(caller, change, made[owner.pk].pk)
 
 
 def test_the_reason_of_a_pause_is_a_text_and_never_long(trip, broker, handlers):

@@ -313,7 +313,7 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
     """
     now = clock.now() if now is None else now
     with transaction.atomic():
-        state = locks.trip_of_job(record.pk)
+        state = locks.trip_of_job(record.trip_id, record.pk)
         job = Job.objects.select_for_update().filter(pk=record.pk).first()
         if job is None:
             return GONE
