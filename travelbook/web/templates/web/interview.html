@@ -1,0 +1,111 @@
+{% extends "web/base.html" %}
+{% load static %}
+{% block html_lang %}{{ trip.language }}{% endblock %}
+{% block signout_label %}{{ labels.signout }}{% endblock %}
+{% block title %}{{ labels.title }} · TravelBook{% endblock %}
+{% block content %}
+<div class="interview-shell">
+  <nav class="interview-nav">
+    <a href="{% url 'trip' trip_id=trip.pk %}">{{ labels.back }}</a>
+    {% if state %}
+    <div class="interview-control">
+    {% if state.stopped and not state.finished %}
+    <form method="post" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+      <input type="hidden" name="key" value="{{ action_key }}_resume">
+      <button name="action" value="resume" class="quiet-button">{{ labels.resume }}</button>
+    </form>
+    {% elif not state.stopped %}
+    <form method="post" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+      <input type="hidden" name="key" value="{{ action_key }}_stop">
+      <button name="action" value="stop" class="quiet-button">{{ labels.stop }}</button>
+    </form>
+    {% endif %}
+    </div>
+    {% endif %}
+  </nav>
+  <h1 class="interview-heading">{{ labels.title }}</h1>
+  {% if error_message %}<p role="alert" class="errors">{{ error_message }}</p>{% endif %}
+  {% for message in messages %}<p role="status" class="note">{{ message }}</p>{% endfor %}
+  {% if state %}
+  <div class="interview-progress">
+    <span>{{ labels.completed }}: {{ state.completed_funnels }} {{ labels.of }} {{ state.total_funnels }}</span>
+    <span>{{ labels.remaining }}: {% if state.stopped %}{{ state.held_steps }}{% else %}{{ state.budget.reserved_steps }}{% endif %}</span>
+  </div>
+  {% if question %}
+  <section class="interview-question" aria-labelledby="question-title">
+    <p class="interview-eyebrow">{{ labels.topic }}: {{ question.funnel_title }} · {{ labels.stage }} {{ question.stage }} {{ labels.of }} 4</p>
+    <h2 id="question-title" tabindex="-1">{{ question.question }}</h2>
+    <form method="post" class="interview-form" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="answer">
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+      <input type="hidden" name="key" value="{{ action_key }}_answer">
+      <input type="hidden" name="interaction_id" value="{{ question.interaction_id }}">
+      <input type="hidden" name="question_version" value="{{ question.question_version }}">
+      {% if question.kind == "single" or question.kind == "multiple" %}
+      <fieldset class="interview-options" aria-labelledby="question-title">
+        <legend class="help">{% if question.kind == "multiple" %}{{ labels.multi }}{% else %}{{ labels.single }}{% endif %}</legend>
+        {% for option in question.options %}
+        <label class="choice-chip">
+          <input type="{% if question.kind == 'multiple' %}checkbox{% else %}radio{% endif %}"
+            name="option_ids" value="{{ option.id }}" data-option-status="{{ option.status }}">
+          <span>{{ option.label }}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      {% elif question.kind == "photo" %}
+      <fieldset class="interview-photos" aria-labelledby="question-title">
+        <legend class="help">{{ labels.choose }}</legend>
+        {% if question.photo_context_only %}<p class="help">{{ labels.context }}</p>{% endif %}
+        {% for photo in question.photos %}
+        <label class="photo-choice">
+          <img src="{{ photo.thumbnail_url }}" alt="{{ photo.name }}" width="240" height="180" loading="eager">
+          <span class="photo-choice-label"><input type="radio" name="asset_id" value="{{ photo.ref }}" required>
+          <span>{{ photo.name }}</span></span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      {% endif %}
+      <div class="interview-actions">
+        <button type="submit" name="status" value="answered">{{ labels.continue }}</button>
+        <button type="submit" name="status" value="skipped" formnovalidate class="quiet-button">{{ labels.skip }}</button>
+      </div>
+    </form>
+  </section>
+  {% else %}
+  <section class="interview-question">
+    <h2>{% if state.finished %}{{ labels.finished }}{% else %}{{ labels.stopped }}{% endif %}</h2>
+    <p>{{ labels.preserved }}</p>
+  </section>
+  {% endif %}
+  <section class="story-panel" aria-labelledby="story-title">
+    <h2 id="story-title">{{ labels.story }}</h2>
+    <p class="help">{{ labels.story_help }}</p>
+    {% if state.stories.remaining %}
+    <form method="post" class="story-form" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="story">
+      <input type="hidden" name="key" value="{{ story_key }}">
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+
+      <label for="story-text">{{ labels.story_label }}</label>
+      <textarea id="story-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required>{{ story_text }}</textarea>
+      {% if story_scope %}<label class="story-link"><input type="checkbox" name="scope_ref" value="{{ story_scope }}" {% if story_link_checked %}checked{% endif %}> {{ labels.story_link }}</label>{% endif %}
+      <div class="interview-actions">
+        <button type="submit" class="quiet-button">{{ labels.story_save }}</button>
+        <span class="help">{{ labels.story_limit }}: {{ state.stories.remaining }}</span>
+      </div>
+    </form>
+    {% else %}<p>{{ labels.no_story }}</p>{% if story_text %}<label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" readonly>{{ story_text }}</textarea>{% endif %}{% endif %}
+    {% if state.stories.pending %}<p role="status" class="help">{{ labels.story_pending }}: {{ state.stories.pending }}</p>{% endif %}
+  </section>
+  {% elif story_text %}
+  <div class="story-form"><label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" rows="5" readonly>{{ story_text }}</textarea></div>
+  {% endif %}
+</div>
+<script defer src="{% static 'web/interview.js' %}"></script>
+{% endblock %}

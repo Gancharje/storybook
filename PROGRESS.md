@@ -155,3 +155,14 @@ PR-11 [#24](https://github.com/Gancharje/storybook/pull/24), initial head f67001
 Initial PR-11 implementation CI 47688478149 (before new tests): 1020 passed, 3 skipped, 88% coverage; one E501 in ledger constraint fixed. New tests are pending in CI 47688625725; formatter still to be checked. No live calls.
 
 PR-11 CI 47688691377: 1030 passed, 3 skipped, 92%, all 10 new tests passed. Exact Ruff diff for five files applied. Added not_applicable, effect rollback and concurrent stop/answer tests, plus fail-closed version change guard; final CI pending. No new runtime role, no provider calls, no main/GLM/VPS changes.
+
+
+### Independent PR-11 accepted / PR-12 draft
+
+PR-11 [#24](https://github.com/Gancharje/storybook/pull/24) squash `cccecddd5cbe75d0cac54f07284491de0b618dc2`; [CI 47688984979](https://github.com/Gancharje/storybook/actions/runs/47688984979): 1033 passed, 3 skipped, 92%, all six green. PR-12 initial slice: authenticated API and real server-rendered RU/EN interview, native choices/private thumbnails, skip/stop/resume, voluntary original Answer storage and explicit pending state. No L4, no paid requests, no GLM/main/VPS changes. Tests, browser evidence and CI pending, no merge. See docs/chatgpt-pr12.md.
+
+PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) initial head 95d592b. Added five HTTP/template scenarios and fixed RUF012 in method names, real server-generated saved-story message. No live calls. Browser test/evidence and final full CI pending. No merge.
+
+PR-12 CI 47689778988 regression 1033 passed, 3 skipped, 90%; 47690054905 1037 passed, 1 failed, 3 skipped (4/5 new HTTP tests passed). Corrected streaming-response test to consume JPEG per existing intake test; no media authorization change. E501 corrected. Added explicit optional story scope checkbox, actual Chromium regression and synthetic screenshot output with pinned test-only tooling; actual run and screenshot inspection pending. No new runtime deps, no live calls. Draft only.
+
+PR-12 CI 47690367153: locked tests 1038 passed, 4 skipped, 92%; all five new HTTP cases passed. Separate real browser test 1 passed, 23.48s. Two real synthetic screenshots recovered and visually inspected, stored in docs/evidence/chatgpt-pr12-{desktop-question,mobile-photo}-initial.png. Found stop placement and RU signout issues; moved controls to top, localized signout, added paused held count and EN UI/viewport checks; exact Ruff format diff applied. New CI pending, screenshots are pre-refinement evidence. No live calls, main/GLM/VPS changes. PR-12 draft until acceptance.

@@ -230,3 +230,39 @@ button:disabled {
   border-top: 1px solid var(--line);
   padding-top: 0.75rem;
 }
+
+
+/* Interview: single focused prompt, clear native controls, no decorative imagery. */
+.interview-shell { max-width: 39rem; margin: 0 auto; overflow-wrap: anywhere; }
+.interview-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1.25rem; font-size: .9rem; }
+.interview-heading { font-family: Georgia, serif; font-weight: 400; font-size: clamp(1.9rem, 5vw, 2.8rem); margin: 0 0 .75rem; }
+.interview-progress { display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: var(--ink-soft); font-size: .85rem; margin-bottom: 1.25rem; }
+.interview-question { padding: clamp(1rem, 4vw, 2rem); background: white; border: 1px solid var(--line); border-radius: 12px; }
+.interview-eyebrow { font-size: .85rem; color: var(--ink-soft); margin: 0 0 .75rem; }
+.interview-question h2 { font-size: clamp(1.25rem, 3.8vw, 1.65rem); line-height: 1.35; margin: 0 0 1.25rem; }
+.interview-options, .interview-photos { padding: 0; border: 0; min-width: 0; margin: 0 0 1.25rem; }
+.interview-options legend, .interview-photos legend { margin-bottom: .8rem; }
+.choice-chip { display: flex; align-items: center; gap: .7rem; border: 1px solid var(--line); border-radius: 8px; padding: .8rem; min-height: 48px; margin-bottom: .6rem; cursor: pointer; }
+.choice-chip input, .photo-choice input { flex-shrink: 0; width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--accent); }
+.choice-chip:has(input:checked), .photo-choice:has(input:checked) { border-color: var(--accent); background: #eef4f9; box-shadow: inset 0 0 0 1px var(--accent); }
+.choice-chip:focus-within, .photo-choice:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.interview-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.interview-photos > .help { grid-column: 1 / -1; }
+.photo-choice { display: block; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: .4rem; cursor: pointer; }
+.photo-choice img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: var(--paper); border-radius: 5px; }
+.photo-choice-label { display: flex; gap: .45rem; align-items: center; padding: .5rem .2rem; font-size: .875rem; overflow-wrap: anywhere; }
+.interview-actions { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; }
+.interview-actions button, .interview-control button { min-height: 44px; }
+.quiet-button { background: white; color: var(--accent); border: 1px solid var(--line); }
+.story-panel { padding: 1.25rem 0; }
+.story-panel h2 { font-family: Georgia, serif; font-weight: 400; margin: 0 0 .5rem; font-size: 1.4rem; }
+.story-form label { display: block; font-size: .875rem; margin-top: .9rem; }
+.story-form textarea { width: 100%; margin: .4rem 0 .65rem; resize: vertical; font: inherit; color: var(--ink); background: #fff; padding: .65rem; border: 1px solid var(--ink-soft); border-radius: 6px; }
+.interview-control form { margin: 0; }
+@media (max-width: 30rem) {
+  .interview-actions button { width: 100%; }
+  .photo-choice-label { align-items: flex-start; }
+}
+
+.story-form .story-link { display: flex; align-items: center; gap: .5rem; margin: 0 0 .75rem; min-height: 44px; cursor: pointer; }
+.story-link input { width: 1.15rem; height: 1.15rem; flex-shrink: 0; accent-color: var(--accent); }

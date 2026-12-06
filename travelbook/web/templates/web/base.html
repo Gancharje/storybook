@@ -5,7 +5,7 @@ the database itself is the failure, and it is the same for everybody. An
 error page brings its own style as well (``error_style.html``): it must
 render when the stylesheet cannot be looked up.
 {% endcomment %}<!DOCTYPE html>
-<html lang="en">
+<html lang="{% block html_lang %}en{% endblock %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,7 +20,7 @@ render when the stylesheet cannot be looked up.
       <form method="post" action="{% url 'logout' %}" class="bar-session">
         {% csrf_token %}
         <span class="bar-user">{{ request.user.username }}</span>
-        <button type="submit">Sign out</button>
+        <button type="submit">{% block signout_label %}Sign out{% endblock %}</button>
       </form>
     {% endif %}
   {% endblock %}

@@ -160,6 +160,18 @@ jobs:
         run: |
           .venv/bin/coverage run -m pytest
           .venv/bin/coverage report
+      - name: Real browser interview regression (synthetic data only)
+        env:
+          TRAVELBOOK_BROWSER_TEST: "1"
+        run: |
+          # Explicit test-only pinned tooling, installed after the locked suite.
+          # Use the runner's installed browser, with Playwright's browser as fallback.
+          uv pip install --python .venv/bin/python --no-deps playwright==1.57.0 pyee==13.0.1 greenlet==3.5.1
+          uv pip check --python .venv/bin/python
+          if ! command -v google-chrome && ! command -v chromium; then
+            .venv/bin/python -m playwright install chromium
+          fi
+          .venv/bin/python -m pytest -q -s tests/test_interview_browser.py
       - name: The runtime dependency set alone starts a worker that answers
         # The image installs the project without the development group: a module
         # that only that group provides imports here and fails there. The worker

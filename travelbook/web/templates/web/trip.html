@@ -9,6 +9,9 @@
   <dt>Revision</dt><dd>{{ trip.current_revision }}</dd>
   <dt>Created</dt><dd><time datetime="{{ trip.created_at|date:'Y-m-d\TH:i:sO' }}">{{ trip.created_at|date:"Y-m-d H:i" }}</time></dd>
 </dl>
+{% if trip.phase == "interviewing" or trip.phase == "interview_closed" %}
+<p><a href="{% url 'interview' trip_id=trip.pk %}">{% if trip.language == "ru" %}Перейти к интервью{% else %}Open interview{% endif %}</a></p>
+{% endif %}
 <section class="panel" aria-labelledby="photo-title">
   <h2 id="photo-title">Your photographs</h2>
   {% if trip.phase == "draft" or trip.phase == "ingesting" %}
