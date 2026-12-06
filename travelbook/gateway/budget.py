@@ -463,6 +463,7 @@ class BudgetGuard:
                 row,
                 reservation,
                 actual=actual,
+                unknown=not known,
                 status=status,
                 tokens=tuple(getattr(call, name, None) for name in TOKEN_COLUMNS),
                 call_id=call.pk,
@@ -486,9 +487,11 @@ class BudgetGuard:
                 **more,
             )
 
+        money = row.spent_usd + row.reserved_usd + row.unknown_usd
         if row.frozen:
             raise refuse(
                 "frozen",
+                cap="frozen",
                 frozen_reason=row.frozen_reason,
                 frozen_model_call_id=(
                     None if row.frozen_model_call_id is None else str(row.frozen_model_call_id)
@@ -496,19 +499,26 @@ class BudgetGuard:
                 frozen_at=None if row.frozen_at is None else row.frozen_at.isoformat(),
             )
         if caps.project_usd is None:
-            raise refuse("unset", PROJECT)
+            raise refuse("unset", PROJECT, stand=_Stand(PROJECT, None, money, "usd"))
         if caps.stage_usd is not None:
             if not stage:
                 raise refuse("stage_missing", STAGES)
             if stage not in caps.stage_usd:
                 raise refuse("stage_unknown", STAGES)
         estimate = self._priced(call, refuse)
-        wanted = {PROJECT, DEVELOPMENT, f"stage:{stage}"}
+        # Every cap but the stages this call is not of.
+        wanted = {PROJECT, DEVELOPMENT, CALLS, TOKENS, f"stage:{stage}"}
         for stand in _stands(row, caps):
             if stand.name not in wanted:
                 continue
-            # A call is one more of a counter: one logical call, one token at least.
-            share = estimate if stand.unit == "usd" else 1
+            # What this call adds to a counter: a first attempt is one logical
+            # call more (a repair is not); any call reports a token at least.
+            if stand.unit == "usd":
+                share: Decimal | int = estimate
+            elif stand.unit == "calls":
+                share = 1 if call.attempt == 1 else 0
+            else:
+                share = 1
             if stand.used + share > stand.limit:
                 raise _refusal(
                     row,
@@ -551,6 +561,7 @@ class BudgetGuard:
         kept = call.price_snapshot
         if (
             kept.get("version") != prices.version
+            or call.config_version != prices.version
             or kept.get("model") != call.model
             or kept.get("input_per_million_usd") != plain(prices.input_per_million)
             or kept.get("output_per_million_usd") != plain(prices.output_per_million)
@@ -619,32 +630,35 @@ def _settle(
     reservation: _Reservation,
     *,
     actual: Decimal | None,
+    unknown: bool,
     status: str,
     tokens: tuple[int | None, ...],
     call_id: UUID,
     write: Mapping[str, Any] | None = None,
 ) -> datetime:
     """The one place money moves after a reserve: the estimate leaves where it
-    was held and -- at a known cost -- the actual becomes spent, or at none it
-    becomes unknown and stays charged. An actual above the estimate charges
-    the difference and freezes spending. The caller holds the lock of the
-    row. Returns the moment, which is written to the call as ``settled_at``
-    (with ``write``: what a resolution changes on the row)."""
+    was held and -- at a known cost -- the actual becomes spent (None, for a
+    call a person ended as unchanged, is nothing); while the cost is unknown
+    (``unknown``) it becomes ``unknown_usd`` and stays charged. An actual
+    above the estimate charges the difference and freezes spending. The
+    caller holds the lock of the row. Returns the moment, which is written to
+    the call as ``settled_at`` (with ``write``: what a resolution changes)."""
     now = timezone.now()
     estimate = reservation.estimate
     held_in = "unknown_usd" if reservation.settled else "reserved_usd"
     setattr(row, held_in, max(ZERO, getattr(row, held_in) - estimate))
     if reservation.stage:
         _move(row, reservation.stage, held_in, -estimate)
-    if actual is None:
+    if unknown:
         row.unknown_usd += estimate
         if reservation.stage:
             _move(row, reservation.stage, "unknown_usd", estimate)
     else:
-        row.spent_usd += actual
+        charged = ZERO if actual is None else actual
+        row.spent_usd += charged
         if reservation.stage:
-            _move(row, reservation.stage, "spent_usd", actual)
-        if actual > estimate:
+            _move(row, reservation.stage, "spent_usd", charged)
+        if charged > estimate:
             row.frozen = True
             row.frozen_reason = FreezeReason.ACTUAL_ABOVE_RESERVATION
             row.frozen_model_call_id = call_id
@@ -652,7 +666,7 @@ def _settle(
             logger.error(
                 "gateway: spending is frozen: model call %s cost %s where %s was reserved",
                 call_id,
-                text(actual),
+                text(charged),
                 text(estimate),
             )
     if not reservation.settled:
@@ -762,6 +776,7 @@ def resolve(
             row,
             reservation,
             actual=actual,
+            unknown=False,  # the person said what it cost, or that nothing did
             status=call.status,
             tokens=tuple(getattr(call, name) for name in TOKEN_COLUMNS),
             call_id=call.id,
