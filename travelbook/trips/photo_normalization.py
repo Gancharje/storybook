@@ -11,8 +11,11 @@ from typing import BinaryIO
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"),
-           "WEBP": ("webp", "image/webp")}
+FORMATS = {
+    "JPEG": ("jpg", "image/jpeg"),
+    "PNG": ("png", "image/png"),
+    "WEBP": ("webp", "image/webp"),
+}
 PROXY_EDGE = 1600
 THUMB_EDGE = 320
 CHUNK_BYTES = 64 * 1024
@@ -50,7 +53,9 @@ def safe_name(name: str) -> str:
         raise PhotoError("invalid_name")
     name = unicodedata.normalize("NFC", name).strip()
     if (
-        not name or len(name) > 255 or name in {".", ".."}
+        not name
+        or len(name) > 255
+        or name in {".", ".."}
         or any(c in name for c in ("/", "\\", ":"))
         or any(unicodedata.category(c).startswith("C") for c in name)
     ):
@@ -100,7 +105,11 @@ def _jpeg(image: Image.Image, edge: int, quality: int) -> bytes:
 
 
 def normalize_photo(
-    source: BinaryIO, *, name: str, max_bytes: int, max_pixels: int,
+    source: BinaryIO,
+    *,
+    name: str,
+    max_bytes: int,
+    max_pixels: int,
 ) -> NormalizedPhoto:
     """Keep exact original bytes; orient pixels before making both derivatives.
 
@@ -131,6 +140,14 @@ def normalize_photo(
     except (UnidentifiedImageError, OSError, ValueError, SyntaxError, EOFError):
         raise PhotoError("invalid_file") from None
     return NormalizedPhoto(
-        name, suffix, mime, width, height, hashlib.sha256(original).hexdigest(),
-        hashlib.sha256(proxy).hexdigest(), original, proxy, thumbnail,
+        name,
+        suffix,
+        mime,
+        width,
+        height,
+        hashlib.sha256(original).hexdigest(),
+        hashlib.sha256(proxy).hexdigest(),
+        original,
+        proxy,
+        thumbnail,
     )

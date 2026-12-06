@@ -134,11 +134,19 @@ def upload_batch(user, trip_id, files, *, key, revision):
                 thumb = storage.save(trip.id, "thumbnail", photo.thumbnail, "jpg")
                 written.append(thumb)
                 asset = Asset.objects.create(
-                    trip=trip, revision=revision, name=photo.name, mime=photo.mime,
-                    sha256=photo.sha256, proxy_sha256=photo.proxy_sha256,
-                    width=photo.width, height=photo.height, byte_count=len(photo.original),
-                    stored_bytes=photo.storage_bytes, original_key=original,
-                    proxy_key=proxy, thumbnail_key=thumb,
+                    trip=trip,
+                    revision=revision,
+                    name=photo.name,
+                    mime=photo.mime,
+                    sha256=photo.sha256,
+                    proxy_sha256=photo.proxy_sha256,
+                    width=photo.width,
+                    height=photo.height,
+                    byte_count=len(photo.original),
+                    stored_bytes=photo.storage_bytes,
+                    original_key=original,
+                    proxy_key=proxy,
+                    thumbnail_key=thumb,
                 )
                 count += 1
                 used += photo.storage_bytes
@@ -148,7 +156,10 @@ def upload_batch(user, trip_id, files, *, key, revision):
                 trip.save(update_fields=["phase", "updated_at"])
             result = {"items": items, "revision": revision, "active_count": count}
             UploadBatch.objects.create(
-                trip=trip, key=key, fingerprint=fingerprint, result=result,
+                trip=trip,
+                key=key,
+                fingerprint=fingerprint,
+                result=result,
             )
         return result
     except Exception:
@@ -168,7 +179,7 @@ def list_assets(user, trip_id, *, after=None, limit=50):
             rows = rows.filter(id__gt=uuid.UUID(after))
         except (ValueError, TypeError, AttributeError):
             raise invalid("Invalid asset cursor.") from None
-    page = list(rows[:limit + 1])
+    page = list(rows[: limit + 1])
     return {
         "assets": [asset_payload(asset) for asset in page[:limit]],
         "next": str(page[limit - 1].id) if len(page) > limit else None,
@@ -210,9 +221,7 @@ def remove_asset(user, trip_id, asset_id, *, revision, key):
         )
         trip.save(update_fields=["current_revision", "updated_at"])
         result = {"revision": trip.current_revision, "removed": str(asset.id)}
-        UploadBatch.objects.create(
-            trip=trip, key=key, fingerprint=fingerprint, result=result
-        )
+        UploadBatch.objects.create(trip=trip, key=key, fingerprint=fingerprint, result=result)
         return result
 
 
@@ -233,6 +242,4 @@ def active_assets_for_revision(trip, *, revision):
     snapshot is read. No image bytes or semantic selection here.
     """
     services.revision_in_force(trip, expected_revision=revision)
-    return list(
-        Asset.objects.filter(trip=trip, active=True, revision__lte=revision).order_by("id")
-    )
+    return list(Asset.objects.filter(trip=trip, active=True, revision__lte=revision).order_by("id"))

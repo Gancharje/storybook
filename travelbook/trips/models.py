@@ -127,7 +127,6 @@ class Revision(models.Model):
         super().save(*args, **kwargs)
 
 
-
 class Asset(models.Model):
     """Original and derivatives of one accepted upload, scoped to a trip."""
 
@@ -154,12 +153,16 @@ class Asset(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(width__gt=0, height__gt=0, byte_count__gt=0,
-                                   revision__gte=1, stored_bytes__gte=models.F("byte_count")),
+                condition=models.Q(
+                    width__gt=0,
+                    height__gt=0,
+                    byte_count__gt=0,
+                    revision__gte=1,
+                    stored_bytes__gte=models.F("byte_count"),
+                ),
                 name="trips_asset_positive",
             ),
         ]
-
 
     def __str__(self) -> str:
         return f"Asset {self.id}"

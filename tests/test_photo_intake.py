@@ -51,11 +51,18 @@ def test_replay_conflict(trip):
 
 
 def test_per_file_error_and_duplicate_retained(trip):
-    result = submit(trip, [
-        upload(), SimpleUploadedFile("bad.jpg", b"bad"), upload(),
-    ])
+    result = submit(
+        trip,
+        [
+            upload(),
+            SimpleUploadedFile("bad.jpg", b"bad"),
+            upload(),
+        ],
+    )
     assert [entry["status"] for entry in result["items"]] == [
-        "accepted", "rejected", "accepted",
+        "accepted",
+        "rejected",
+        "accepted",
     ]
     assert result["active_count"] == 2
     assert Asset.objects.filter(trip=trip).count() == 2
@@ -98,7 +105,6 @@ def test_remove_bumps_revision(trip):
     assert error.value.status == 409
 
 
-
 def test_removed_file_denied_and_reference_inactive(trip):
     result = submit(trip, [upload()])
     asset_id = result["items"][0]["asset"]["asset_id"]
@@ -106,9 +112,7 @@ def test_removed_file_denied_and_reference_inactive(trip):
     reference = Ref("asset", asset_id)
     assert refs.resolve(trip.id, reference, revision=1).verdict == Verdict.RESOLVED
     first = assets.remove_asset(trip.owner, trip.id, asset_id, revision=1, key="remove-1")
-    assert assets.remove_asset(
-        trip.owner, trip.id, asset_id, revision=1, key="remove-1"
-    ) == first
+    assert assets.remove_asset(trip.owner, trip.id, asset_id, revision=1, key="remove-1") == first
     assert refs.resolve(trip.id, reference, revision=2).verdict == Verdict.INACTIVE
     for key in (row.original_key, row.proxy_key, row.thumbnail_key):
         with pytest.raises(ApiError) as error:
@@ -144,15 +148,31 @@ def test_api_and_web_upload_thumbnail_are_private(trip, client, django_user_mode
     response.close()
     page = f"/trips/{trip.id}/"
     assert client.get(page).status_code == 200
-    assert client.post(page, {
-        "action": "upload", "files": [upload("web.jpg")],
-        "expected_revision": "1", "batch_key": "web-1",
-    }).status_code == 200
+    assert (
+        client.post(
+            page,
+            {
+                "action": "upload",
+                "files": [upload("web.jpg")],
+                "expected_revision": "1",
+                "batch_key": "web-1",
+            },
+        ).status_code
+        == 200
+    )
     assert Asset.objects.filter(trip=trip).count() == 2
     stranger = django_user_model.objects.create_user("other")
     client.force_login(stranger)
     assert client.get(thumbnail).status_code == 404
     assert client.get(url).status_code == 404
-    assert client.post(url, {
-        "files": [upload()], "expected_revision": "1",
-    }, HTTP_IDEMPOTENCY_KEY="foreign").status_code == 404
+    assert (
+        client.post(
+            url,
+            {
+                "files": [upload()],
+                "expected_revision": "1",
+            },
+            HTTP_IDEMPOTENCY_KEY="foreign",
+        ).status_code
+        == 404
+    )

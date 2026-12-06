@@ -60,13 +60,19 @@ def trip(request, trip_id):
                 action = request.POST.get("action")
                 if action == "upload":
                     result = assets.upload_batch(
-                        request.user, trip_id, request.FILES.getlist("files"),
-                        key=key, revision=revision,
+                        request.user,
+                        trip_id,
+                        request.FILES.getlist("files"),
+                        key=key,
+                        revision=revision,
                     )
                 elif action == "remove":
                     assets.remove_asset(
-                        request.user, trip_id, request.POST.get("asset_id"),
-                        key=key, revision=revision,
+                        request.user,
+                        trip_id,
+                        request.POST.get("asset_id"),
+                        key=key,
+                        revision=revision,
                     )
                     return redirect("trip", trip_id=trip_id)
                 else:
@@ -78,15 +84,20 @@ def trip(request, trip_id):
                     raise _missing(error) from None
                 message = error.message
         owned = services.get_trip(request.user, trip_id)
-        page = assets.list_assets(
-            request.user, trip_id, after=request.GET.get("after"), limit=50
-        )
+        page = assets.list_assets(request.user, trip_id, after=request.GET.get("after"), limit=50)
     except ApiError as error:
         raise _missing(error) from None
     return render(
-        request, "web/trip.html",
-        {"trip": owned, "photos": page["assets"], "next": page["next"],
-         "batch_key": uuid.uuid4().hex, "upload_result": result, "upload_error": message},
+        request,
+        "web/trip.html",
+        {
+            "trip": owned,
+            "photos": page["assets"],
+            "next": page["next"],
+            "batch_key": uuid.uuid4().hex,
+            "upload_result": result,
+            "upload_error": message,
+        },
     )
 
 

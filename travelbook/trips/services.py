@@ -197,9 +197,11 @@ def open_private_file(user, trip_id, key: str) -> PrivateFile:
     trip = get_trip(user, trip_id)
     if not key_belongs_to(key, trip.id):
         raise not_found()
-    if Asset.objects.filter(trip=trip, active=False).filter(
-        Q(original_key=key) | Q(proxy_key=key) | Q(thumbnail_key=key)
-    ).exists():
+    if (
+        Asset.objects.filter(trip=trip, active=False)
+        .filter(Q(original_key=key) | Q(proxy_key=key) | Q(thumbnail_key=key))
+        .exists()
+    ):
         raise not_found()
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     try:

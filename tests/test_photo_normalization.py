@@ -24,9 +24,14 @@ def norm(data, name="photo.jpg", **kwargs):
     return normalize_photo(io.BytesIO(data), name=name, **limits)
 
 
-@pytest.mark.parametrize(("fmt", "mime"), [
-    ("JPEG", "image/jpeg"), ("PNG", "image/png"), ("WEBP", "image/webp"),
-])
+@pytest.mark.parametrize(
+    ("fmt", "mime"),
+    [
+        ("JPEG", "image/jpeg"),
+        ("PNG", "image/png"),
+        ("WEBP", "image/webp"),
+    ],
+)
 def test_original_and_actual_mime(fmt, mime):
     raw = picture(fmt)
     photo = norm(raw, name="misleading.jpg")

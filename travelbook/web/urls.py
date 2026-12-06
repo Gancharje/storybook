@@ -26,6 +26,7 @@ urlpatterns = [
     path("trips/<uuid:trip_id>/files/<path:key>", trips.trip_file, name="trip_file"),
     path(
         "trips/<uuid:trip_id>/assets/<uuid:asset_id>/thumbnail/",
-        trips.asset_thumbnail, name="asset_thumbnail",
+        trips.asset_thumbnail,
+        name="asset_thumbnail",
     ),
 ]

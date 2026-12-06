@@ -17,16 +17,22 @@ def integer(value, field):
 
 class AssetsView(ApiView):
     def get(self, request, trip_id, *args, **kwargs):
-        return JsonResponse(assets.list_assets(
-            request.user, trip_id, after=request.GET.get("after"),
-            limit=integer(request.GET.get("limit", "50"), "limit"),
-        ))
+        return JsonResponse(
+            assets.list_assets(
+                request.user,
+                trip_id,
+                after=request.GET.get("after"),
+                limit=integer(request.GET.get("limit", "50"), "limit"),
+            )
+        )
 
     def post(self, request, trip_id, *args, **kwargs):
         if request.content_type != "multipart/form-data":
             raise invalid("Send multipart/form-data.")
         result = assets.upload_batch(
-            request.user, trip_id, request.FILES.getlist("files"),
+            request.user,
+            trip_id,
+            request.FILES.getlist("files"),
             key=request.headers.get("Idempotency-Key"),
             revision=integer(request.POST.get("expected_revision"), "expected_revision"),
         )
@@ -36,8 +42,12 @@ class AssetsView(ApiView):
 class AssetView(ApiView):
     def delete(self, request, trip_id, asset_id, *args, **kwargs):
         data = json_object(request)
-        return JsonResponse(assets.remove_asset(
-            request.user, trip_id, asset_id,
-            revision=integer(data.get("expected_revision"), "expected_revision"),
-            key=request.headers.get("Idempotency-Key"),
-        ))
+        return JsonResponse(
+            assets.remove_asset(
+                request.user,
+                trip_id,
+                asset_id,
+                revision=integer(data.get("expected_revision"), "expected_revision"),
+                key=request.headers.get("Idempotency-Key"),
+            )
+        )
