@@ -543,3 +543,17 @@ def barrier_progress(trip):
         .first()
     )
     return public_job(job) if job else None
+
+
+def operation_records(trip, *, revision, operation):
+    """Internal, revision-scoped job metadata for a domain's own operation."""
+    return [
+        {
+            "job_id": str(row.pk),
+            "payload": row.payload,
+            "status": row.status,
+            "retryable": row.retryable,
+        }
+        for row in Job.objects.filter(trip=trip, revision=revision, operation=operation)
+        .order_by("created_at", "pk")
+    ]

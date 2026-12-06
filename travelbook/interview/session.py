@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from travelbook.core.errors import conflict, invalid
 from travelbook.core.refs import Ref, resolve, valid_id
-from travelbook.interview import effects, validation
+from travelbook.interview import effects, interpretation, validation
 from travelbook.interview.models import (
     Answer,
     BudgetLedger,
@@ -133,6 +133,10 @@ def _advance(session, ledger, interaction):
         raise conflict("The planned transition is invalid.")
     session.save(update_fields=["root_index", "stage_number", "finished", "completed_funnels"])
     ledger.save(update_fields=["reserved_steps", "spent_steps"])
+    if target is None:
+        interpretation.schedule_boundary(
+            interaction.session.plan.trip, session, f"funnel:{interaction.funnel_id}"
+        )
 
 
 def _public(interaction):
@@ -372,11 +376,7 @@ def resume(user, trip_id, *, revision, key):
 
 @transaction.atomic
 def story(user, trip_id, *, revision, key, text, scope_ref=""):
-    """Save a voluntary original before any future interpretation.
-
-    PR-13 will dispatch L4 from this canonical Answer. Until then the public
-    receipt explicitly says pending_interpretation; no model call or new prompt.
-    """
+    """Persist the original and durable interpretation trigger in one transaction."""
     if (
         not isinstance(text, str)
         or not text.strip()
@@ -407,6 +407,7 @@ def story(user, trip_id, *, revision, key, text, scope_ref=""):
     record = Answer.objects.create(
         story_session=session, story_scope_ref=scope_ref, status="answered", text=text
     )
+    interpretation.schedule_story(trip, session, record)
     return _receipt(
         session,
         key,
@@ -427,7 +428,7 @@ def story_status(user, trip_id, *, revision):
     count = session.stories.count()
     return {
         "saved": count,
-        "pending": count,
+        **interpretation.story_counts(session.plan.trip, session),
         "remaining": max(0, budget.max_story_submissions - count),
         "max_chars": budget.max_story_chars,
     }

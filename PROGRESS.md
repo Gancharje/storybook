@@ -177,3 +177,5 @@ PR-13 [#26](https://github.com/Gancharje/storybook/pull/26), initial head 08198a
 First PR-13 CI 47691475261: security, secret scan and engineering-kit passed; lint found unsorted import and two long lines (fixed). Functional result not yet available. Latest integration fixture tests not yet verified. No paid calls.
 
 PR-13 CI 47691657759: 1043 passed, 1 failed, 4 skipped; all five new tests passed. Architecture failure corrected in code (deduplication inside knowledge service, not cross-domain ORM import), exact Ruff format diff applied. New CI pending. No live calls.
+
+PR-13 durable L4 story and funnel-boundary triggers wired; accepted knowledge + original answer context, pre-dispatch bound, offline pause, final memory snapshot guard, inert action result, story counters. No claim of CI success. Concurrent stale memory result refused, no auto billed repeat; sequential orchestration, old original backfill, correction PE-11 and adaptation remain open. No live calls.

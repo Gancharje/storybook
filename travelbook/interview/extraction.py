@@ -21,6 +21,8 @@ class ExtractionContext:
     originals: dict[str, str]
     allowed_refs: frozenset[str]
     event_eligible: frozenset[str] = field(default_factory=frozenset)
+    existing_event_assets: dict[str, frozenset[str]] = field(default_factory=dict)
+    trigger_originals: frozenset[str] = field(default_factory=frozenset)
 
 
 def problems(context, response):
@@ -60,9 +62,16 @@ def problems(context, response):
     for item in response["memories"]:
         if not set(item["original_answer_refs"]) <= set(context.originals):
             found.add("$.memories", "source", "memory needs supplied original answers")
-        if not set(item["event_asset_ids"]) <= context.event_eligible:
-            found.add("$.memories", "photo", "context-only photos cannot become event evidence")
         existing = item["existing_ref"]
+        eligible = context.event_eligible | context.existing_event_assets.get(
+            existing, frozenset()
+        )
+        if not set(item["event_asset_ids"]) <= eligible:
+            found.add("$.memories", "photo", "context-only photos cannot become event evidence")
+        if context.trigger_originals and not (
+            set(item["original_answer_refs"]) & context.trigger_originals
+        ):
+            found.add("$.memories", "source", "memory must cite an original from this trigger")
         if existing is not None:
             if existing not in context.allowed_refs or existing in declared or existing in updates:
                 found.add("$.memories", "ref", "invalid or repeated existing memory")

@@ -887,3 +887,29 @@ __all__ = [
     "ref_of",
     "request_problems",
 ]
+
+
+@transaction.atomic
+def extraction_memories(trip, *, revision):
+    """Stable current-revision memory context; no cross-domain ORM access."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    return [
+        {
+            "memory_ref": str(refs.memory_ref(row)),
+            "summary": row.summary,
+            "original_answer_refs": row.original_answer_refs,
+            "claim_refs": sorted(
+                str(refs.claim_ref(claim))
+                for claim in row.claims.all()
+                if claim.status != Claim.Status.RETRACTED
+            ),
+            "topic_refs": row.topic_refs,
+            "event_asset_ids": row.event_asset_ids,
+            "context_asset_ids": row.context_asset_ids,
+            "visual_constraints": row.visual_constraints,
+            "priority": row.priority,
+        }
+        for row in Memory.objects.filter(trip=trip, revision=stamp, active=True)
+        .prefetch_related("claims")
+        .order_by("pk")
+    ]

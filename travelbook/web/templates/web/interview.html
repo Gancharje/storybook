@@ -102,6 +102,9 @@
     </form>
     {% else %}<p>{{ labels.no_story }}</p>{% if story_text %}<label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" readonly>{{ story_text }}</textarea>{% endif %}{% endif %}
     {% if state.stories.pending %}<p role="status" class="help">{{ labels.story_pending }}: {{ state.stories.pending }}</p>{% endif %}
+    {% if state.stories.interpreted %}<p role="status" class="help">{{ labels.story_interpreted }}: {{ state.stories.interpreted }}</p>{% endif %}
+    {% if state.stories.failed %}<p role="status" class="help">{{ labels.story_failed }}: {{ state.stories.failed }}</p>{% endif %}
+    {% if state.stories.paused %}<p role="status" class="help">{{ labels.story_paused }}: {{ state.stories.paused }}</p>{% endif %}
   </section>
   {% elif story_text %}
   <div class="story-form"><label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" rows="5" readonly>{{ story_text }}</textarea></div>
