@@ -5,7 +5,9 @@ description = "TravelBook MVP: Django modular monolith that orchestrates five se
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "django==5.2.20",
-    "celery==5.7.0",
+    # The broker runs on the Redis transport: its dependencies are declared by
+    # the ``redis`` extra (kombu needs ``packaging`` for it).
+    "celery[redis]==5.7.0",
     "redis==8.2.0",
     "psycopg[binary]==3.3.9",
     "pillow==13.0.0",

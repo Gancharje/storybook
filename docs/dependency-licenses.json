@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "lock_sha256": "41354e24393d08bb378aeb8885f2445f79fc3938668aa3a0141418f30bfbe5ea",
+  "lock_sha256": "f06c96d1c2f844a9faa57d0919de0dfdb54249ae51e4121f7080bc6fe3e3b7a5",
   "generated_from": "uv.lock via tools/check_licenses.py --update",
   "policy": {
     "allow": [
@@ -283,9 +283,9 @@
       "source": "classifier"
     },
     "packaging": {
-      "version": "26.4",
+      "version": "26.3",
       "license": "Apache-2.0 OR BSD-2-Clause",
-      "scope": "dev",
+      "scope": "runtime",
       "source": "license-expression"
     },
     "pillow": {

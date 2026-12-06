@@ -10,7 +10,7 @@ Nothing here contains secrets, server addresses or personal paths.
 uv 0.13.8; CPython 3.12.16; PostgreSQL 16.16 (private cluster, ADR-0025)
 $ uv lock                           → Resolved 92 packages (exit 0)
 $ uv sync --locked                  → exit 0 (91 third-party packages and the project)
-$ python tools/check_licenses.py    → 91 packages, 53 runtime, 38 dev, all licences
+$ python tools/check_licenses.py    → 91 packages, 54 runtime, 37 dev, all licences
                                       allowed (exit 0)
 $ python tools/check_pins.py        → pins: OK (4 images, 4 actions, all as recorded
                                       in docs/image-pins.json) (exit 0)
@@ -81,6 +81,14 @@ push; the notable ones:
   the tests now allow 120 s for a cold start, and the tool's own default is
   unchanged.
 
+After the fixes for the first CI run (section 5), with the development machine
+loaded by other programs (a database connection took 2.5–3.3 s), the changed
+parts were repeated on it and the full suite left to CI, which is the
+authority for it (ADR-0013): `pytest tests/tools/test_pg_cluster.py::
+RunningClusterTests` → 12 passed in 148.20 s; `tests/tools/test_check_pins.py`
+and `test_make_env.py` → 40 passed, 1 skipped; engineering-kit tests 35 OK;
+`check_licenses.py` → 91 packages, 54 runtime, 37 dev.
+
 ## 4. Reproduction
 
 ```
@@ -99,6 +107,48 @@ request (six jobs: `engineering-kit`, `secret-scan`, `lint`, `security`,
 squash commit are recorded in `PROGRESS.md` with the next pull request. The
 `docker` job is the first execution of the image and the Compose stack: Docker
 is not installed on the development machine (ADR-0013).
+
+**The first run (47587914895, commit `2bf263b`).** `engineering-kit`, `lint`,
+`secret-scan` and `security` passed; `test` and `docker` failed for two reasons
+that only Linux and the image could show.
+
+1. `test`: 387 passed, 3 skipped, 1 failed in 30 s. The runner's PostgreSQL
+   answers `18.7 (Ubuntu 18.7-1.pgdg26.04+5)` to `SHOW server_version`; the
+   test expected the line to end after the number. It now accepts the suffix
+   of a distribution build inside that line.
+2. `docker`: the image was built, `/app` held what the allowlist names, the
+   migrations ran and the web container became healthy; the worker container
+   was reported "unhealthy" eight seconds after its start, and the two steps
+   that followed could not read the stack's variables, so nothing said why.
+   Docker reports a container that has exited as unhealthy, so the worker had
+   died. Its transport could not be loaded: `kombu/transport/redis.py` imports
+   `packaging` on import, kombu declares that module only in its `redis`
+   extra, and the project required Celery without it. The image has no
+   development package, and with it the module was absent. The same worker
+   started in development because pytest, Bandit and pip-audit bring it.
+
+Reproduced on the development machine with two environments installed from the
+lock without the `dev` group, each starting a worker against an address
+nothing listens on:
+
+```
+$ uv sync --locked --no-dev                  (pyproject.toml and uv.lock of 2bf263b)
+$ celery -A travelbook worker --pool solo    (production settings, ephemeral key)
+  → exit 1: kombu/transport/redis.py, line 119, in <module>
+    from packaging.version import Version
+    ModuleNotFoundError: No module named 'packaging'
+$ uv sync --locked --no-dev                  (celery[redis])
+$ celery -A travelbook worker --pool solo
+  → stays up: "consumer: Cannot connect to redis://…: … Trying again in …"
+```
+
+Fixed with: `celery[redis]` in `pyproject.toml` (`packaging` 26.3 in the lock,
+its scope now runtime; the licence check reported the stale record itself); a
+step in the `test` job that starts a worker from an environment without the
+`dev` group and requires an answer to `inspect ping` from the Redis service;
+in the `docker` job, the two secrets of the stack handed to every step, the
+state of the containers and the service logs printed when the stack fails; and
+the worker health check given the time its probe needs (ADR-0022).
 
 ## 6. Independent review
 

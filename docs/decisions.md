@@ -356,11 +356,18 @@ installs exactly the lock, in development, in CI and in the image, and fails
 when `pyproject.toml` and the lock disagree. The project itself is not built
 into a wheel (`package = false`): Django finds it from the working directory.
 Development tools (pytest, Ruff, Bandit, pip-audit, coverage, pypdf, fonttools)
-form the `dev` group and never enter the image.
+form the `dev` group and never enter the image. Celery is required with its
+`redis` extra: the broker runs on the Redis transport, and kombu declares what
+that transport needs (the `packaging` module) only in the extra.
 
 **Consequences.** An upgrade is a deliberate change of both files. A version
 that resolves on one platform but not the other fails the lock, not a later
-build.
+build. A dependency that only an extra names is invisible in development when
+a tool of the `dev` group brings the same module: the first CI run of the
+image showed it, the worker there died on `ModuleNotFoundError: packaging` as
+soon as it opened the broker, while the same worker started everywhere a
+development package was installed. The `test` job therefore starts a worker
+from an environment without the `dev` group (ADR-0023).
 
 ## ADR-0019 — Settings profiles and validation at start-up
 
@@ -467,11 +474,17 @@ only the variables that `compose.yaml` names, interpolated from the environment
 or the untracked `.env`: nothing else of a development `.env` reaches a
 production-profile container, and the font root of the image is set explicitly.
 The web health check calls the readiness probe with host `127.0.0.1`, so that
-host is always added to `ALLOWED_HOSTS`. Stop grace periods exceed the graceful
-timeouts of the processes (web 45 s, worker 300 s), so a running job has five
-minutes to finish instead of being killed mid-call; task time limits are set
-with the first tasks (PR-05). Images for PostgreSQL 17, Redis 8 and uv are
-pinned by digest as well.
+host is always added to `ALLOWED_HOSTS`. The worker's health check is
+`celery inspect ping`: it starts a second Celery client that waits up to ten
+seconds for the worker's answer, so the probe has twenty seconds of its own,
+thirty seconds of start period for a worker that is still booting, and three
+consecutive failures make the container unhealthy. A container that has exited
+is reported by Docker as unhealthy, not as stopped: "unhealthy" a few seconds
+after a start means the process died, and its own output says why. Stop grace
+periods exceed the graceful timeouts of the processes (web 45 s, worker
+300 s), so a running job has five minutes to finish instead of being killed
+mid-call; task time limits are set with the first tasks (PR-05). Images for
+PostgreSQL 17, Redis 8 and uv are pinned by digest as well.
 
 **Consequences.** The image cannot be built on the development machine (no
 Docker, ADR-0013); the CI `docker` job is the authority and builds and runs the
@@ -491,10 +504,16 @@ registries, the font host and the advisory databases are reached over the
 network): `engineering-kit` and `secret-scan` (unchanged), `lint` (Ruff,
 Makefile), `security` (licence check, pin check, Bandit, pip-audit over the
 lock), `test` (PostgreSQL and Redis service containers, migrations, pytest with
-coverage; its management commands run with the test profile) and `docker`
-(build, unprivileged user, the content of `/app` equal to what the allowlist
-names, refusal without a signing key, full Compose stack with the default TLS
-settings and the probes asserted on their body). The PostgreSQL service
+coverage; its management commands run with the test profile; a worker started
+from a second environment installed without the `dev` group, with the
+production settings, must answer `inspect ping` against the Redis service) and
+`docker` (build, unprivileged user, the content of `/app` equal to what the
+allowlist names, refusal without a signing key, full Compose stack with the
+default TLS settings and the probes asserted on their body). The two secrets of
+the stack are generated once per `docker` job, masked in the log and handed to
+every step: when the stack fails to start, the state of every container and the
+logs of the migration, web and worker services are printed before the job
+fails, and the stack is stopped in any case. The PostgreSQL service
 container uses trust authentication and is published on the runner's loopback
 interface only: it lives for one job and has no credential to leak. uv uses the
 interpreter that `setup-python` provides. All six are required by the ruleset on
@@ -616,7 +635,7 @@ GPL", "MIT, CDDL 1.0", "Apache-2.0 WITH Commons-Clause") is refused, not read
 as the permissive licence. The metadata fetch accepts HTTPS only, also for
 redirects, and bounds the size of a response.
 
-**Consequences.** All 91 locked packages pass (53 runtime, 38 development).
+**Consequences.** All 91 locked packages pass (54 runtime, 37 development).
 Weak copyleft applies to three runtime libraries used unmodified: `psycopg` and
 `psycopg-binary` (LGPL-3.0-only) and `svglib` (LGPL-3.0-or-later). The record
 describes the declared licence of each package, not libraries bundled inside

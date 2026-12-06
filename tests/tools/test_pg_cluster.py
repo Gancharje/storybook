@@ -746,7 +746,9 @@ class RunningClusterTests(PrivateClusterCase):
         self.assertIn("status: running\n", out)
         self.assertIn(f"data directory: {self.data_dir.resolve()}\n", out)
         self.assertIn(f"port: {self.port}\n", out)
-        self.assertRegex(out, r"PostgreSQL version: \d+\.\d+\n")
+        # The server's own text: a distribution build adds its suffix after the
+        # number ("18.7 (Ubuntu 18.7-1.pgdg26.04+5)"), the official one does not.
+        self.assertRegex(out, r"PostgreSQL version: \d+\.\d+[^\n]*\n")
 
     def test_url_prints_exactly_the_connection_url(self):
         code, out, _ = self.cli("url")
