@@ -441,3 +441,72 @@ class AnalysisStart(Stamped):
 
     def __str__(self):
         return f"Analysis start {self.pk}"
+
+
+class TopicSnapshot(Stamped):
+    """Accepted global L2 result, linked to the exact L1 corpus."""
+
+    model_call_id = models.UUIDField(unique=True)
+    corpus_hash = models.CharField(max_length=64)
+    input_hash = models.CharField(max_length=64)
+    prompt_version = models.CharField(max_length=100)
+    config_version = models.CharField(max_length=100)
+    asset_refs = models.JSONField()
+    analysis_ids = models.JSONField()
+    local_refs = models.JSONField()
+    relation_ids = models.JSONField()
+    request_refs = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "revision"], name="knowledge_topics_once"),
+        ]
+
+    def __str__(self):
+        return f"Topic snapshot {self.pk}"
+
+
+class Topic(models.Model):
+    """A provisional model-proposed theme, not a predefined category or event."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    snapshot = models.ForeignKey(TopicSnapshot, on_delete=models.CASCADE, related_name="topics")
+    title = models.CharField(max_length=200)
+    summary = models.TextField()
+    active = models.BooleanField(default=True)
+    position = models.PositiveSmallIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["snapshot", "position"], name="knowledge_topic_position"
+            ),
+            models.CheckConstraint(
+                condition=~Q(title="") & ~Q(summary=""), name="knowledge_topic_text"
+            ),
+        ]
+        ordering = ["position", "pk"]
+
+    def __str__(self):
+        return self.title
+
+
+class TopicMembership(models.Model):
+    """The same asset or object may belong to multiple topics."""
+
+    topic = models.ForeignKey(Topic, on_delete=models.CASCADE, related_name="members")
+    member_ref = models.CharField(max_length=REF_MAX_LENGTH)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["topic", "member_ref"], name="knowledge_topic_member_once"
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("member_ref", kinds=("asset", "object")),
+                name="knowledge_topic_member_kind",
+            ),
+        ]
+
+    def __str__(self):
+        return self.member_ref
