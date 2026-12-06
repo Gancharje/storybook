@@ -146,7 +146,10 @@ def test_a_topic_made_in_a_later_revision_is_stale_for_an_earlier_one(world, tri
     assert core.resolve(trip.id, refs.topic_ref(old), revision=2).verdict is Verdict.INACTIVE
 
 
-def test_the_kind_of_a_topic_has_one_owner_and_a_relation_is_no_kind(world, trip, photos):
+def test_the_kind_of_a_topic_has_one_owner_and_a_relation_is_no_kind():
+    # The registry as the application left it at start-up: the ``registry``
+    # fixture lends tests a ``register`` of their own (since PR-04), so the
+    # rule of one owner is asked of the real one here, with no fixture.
     assert "topic" in core.KINDS and "relation" not in core.KINDS
     assert "topic" in core.registered()
     with pytest.raises(ValueError, match="another resolver already answers for topic"):
