@@ -36,3 +36,10 @@ urlpatterns += [
         name="trip_asset_remove",
     ),
 ]
+
+# Lane B — PR-08
+from travelbook.web import l1  # noqa: E402
+
+urlpatterns += [
+    path("trips/<uuid:trip_id>/analysis/l1/", l1.progress, name="l1_progress"),
+]
