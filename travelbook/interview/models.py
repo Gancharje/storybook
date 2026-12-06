@@ -1,51 +1,41 @@
-"""The records of the plan of the interview, and nothing else yet.
+"""The records of the interview of a trip: its session, what it displayed and
+what the person answered.
 
-``Plan`` is what L3 made for the interview of a trip -- the versioned plan of
-funnels -- and ``Funnel``, ``Stage`` and ``QuestionVariant`` are its result;
-``interview.planning`` writes them. Nothing of a plan is evidence: no claim,
-no memory and no request is written from it, and what an option would make
-sits inside that option until a person chooses it (PR-11). The claims, the
-memories and the analyses stay in ``knowledge``: this module reaches their
-records only through that app's services.
+``Session`` is one per trip: open, stopped or finished, and the counters of
+the budget of steps. It is the one record here that changes, and only under
+the lock of the trip's row (``interview.services``).
 
-The limits of the text fields are those of the wire contract of L3, so that
-nothing that passes the contract is refused by a column. The column lengths
-of the versions and of the status are this app's own copies of the shapes the
-records share (a SHA-256 in hexadecimal, a model id, a status of at most
-eight letters): the rows here are not rows of another app's tables.
+``Interaction`` is one displayed prompt: the funnel, the stage and the variant
+it was made from, and exactly what was shown. What was shown does not change
+afterwards -- the model refuses, and the database refuses again (migration
+``0001``): only whether the prompt still waits for an answer may change.
+
+``Answer`` is what the person answered, written once and never edited, as a
+row of evidence is. It is its own receipt: the idempotency key of the command
+that stored it is on the row, one key being one command for one trip.
+
+Every record names its trip and the revision it was made in.
 """
 
 import uuid
 
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
+from travelbook.contracts.status import ANSWER_STATUSES
 from travelbook.core import db
-from travelbook.core.refs import REF_MAX_LENGTH, TRIP_CONTEXT
+from travelbook.core.refs import REF_MAX_LENGTH
+from travelbook.interview import rules
 
-# The limits of the contract of L3.
-PLAN_LOCAL_ID_MAX_LENGTH = 100
-FUNNEL_TITLE_MAX_LENGTH = 200
-INFORMATION_GOAL_MAX_LENGTH = 500
-SCOPE_KINDS = ("topic", "memory", "trip")
-VARIANT_KINDS = ("single", "multiple", "photo", "cue", "not_applicable")
-# A funnel has exactly these stages, each once.
-STAGES = 4
-# The one scope that is not a displayed funnel (spec/03): the host supplies
-# it, the trip context is stored under it and it stands in no order.
-TRIP_SCOPE = str(TRIP_CONTEXT)
-_LOCAL = r"[A-Za-z0-9_-]{1,100}"
-# A SHA-256 in hexadecimal; a status of at most eight letters; the longest
-# model id. The lengths of this app's own columns.
-HEX_LENGTH = 64
+# A SHA-256 in hexadecimal: the digest of what was shown, the hash of a command.
+HASH_MAX_LENGTH = 64
 _HEX = r"^[0-9a-f]{64}$"
-STATUS_MAX_LENGTH = 8
-MODEL_ID_MAX_LENGTH = 200
 
 
-class Stamped(models.Model):
-    """What every record of a trip has: its trip, its revision, its moment.
-    Reached from a trip as ``trip.<record>_set``."""
+class _OfTrip(models.Model):
+    """What the records of a session have: their trip, their revision, their
+    moment. Reached from a trip as ``trip.answer_set`` and ``trip.interaction_set``."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
@@ -57,318 +47,293 @@ class Stamped(models.Model):
 
 
 class _AppendOnly(models.QuerySet):
-    """The query set of a written-once table: no update, no bulk update."""
+    """The query set of a table that is written once: no update, no bulk update."""
 
     def update(self, **kwargs):
-        raise RuntimeError("A record of the plan is written once and is not changed.")
+        raise RuntimeError("An answer is written once and is not changed.")
 
     def bulk_update(self, *args, **kwargs):
-        raise RuntimeError("A record of the plan is written once and is not changed.")
+        raise RuntimeError("An answer is written once and is not changed.")
 
 
-class Plan(Stamped):
-    """One attempt of L3 for a trip: the plan of the interview, accepted, or
-    failed with the reason.
+class Session(models.Model):
+    """The interview of one trip, and where it stands.
 
-    A plan is versioned as a grouping is. It is known by the hash of its
-    input -- the topics in force with their photos, and the scope and the
-    language of the call -- and by the versions it was made under: the
-    prompt, and the configuration of the contract, the catalog, the rules of
-    the host and the model. The database allows one accepted plan for each of
-    these together. The plan in force is the accepted one whose input is what
-    the trip holds now, under the versions in force (``interview.planning``):
-    a second run for the same input finds it, calls nothing and stores
-    nothing, and a plan made for other photos or another grouping is out of
-    force from then on, without a row being changed. ``supersedes`` names the
-    plan that was in force before this one took its place.
+    ``status`` is ``open``, ``stopped`` or ``finished``. ``plan`` is the plan
+    the session runs on: the plan in force when a prompt was last displayed.
+    ``position`` is how many funnels of the active order of that plan are
+    behind the session -- started, or passed over because they show nothing.
+    ``funnel`` and ``stage`` name the funnel in progress and the stage that
+    comes next in it; both are empty between two funnels. The prompt that
+    waits for an answer is the one pending interaction of the session.
 
-    ``active_order`` and ``backlog_order`` are the two orders of the model, as
-    lists of the local IDs of the displayed funnels: what the interview shows
-    first, and what it may show when budget is left. The trip context stands
-    in neither. ``model_call_ids`` names the calls the plan took.
-
-    Nothing of a plan is evidence. The drafts of an option are kept inside
-    that option (``QuestionVariant.options``) and nowhere else; a claim, a
-    memory or a request is written only when a person chooses the option
-    (PR-11).
-
-    A row is written once and never changed: the model refuses, and the
-    database refuses again (migration ``0002``). A failed attempt is a row of
-    its own with ``failure`` saying why in words that are safe to show; its
-    ``input_hash`` and its calls are empty when nothing was sent. A plan
-    leaves with its trip, and with the plan it replaced.
+    The counters of the budget (spec/01) are changed in one transaction with
+    what they count. ``steps_reserved`` is what is reserved for the funnel in
+    progress and not shown yet; ``steps_displayed`` counts every prompt shown,
+    once, and never gives one back. ``funnels_started`` counts the funnels
+    whose first prompt was displayed. The counters of branches, depth, extra
+    steps and clarifications exist and are checked; nothing raises them before
+    the branches of PR-14.
     """
 
-    class Status(models.TextChoices):
-        ACCEPTED = "accepted", "Accepted"
-        FAILED = "failed", "Failed"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.OneToOneField("trips.Trip", on_delete=models.CASCADE, related_name="interview")
 
-    input_hash = models.CharField(max_length=HEX_LENGTH, blank=True)
-    status = models.CharField(max_length=STATUS_MAX_LENGTH, choices=Status.choices)
-    model_call_ids = models.JSONField(default=list)
-    model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
-    prompt_version = models.CharField(max_length=HEX_LENGTH)
-    config_version = models.CharField(max_length=HEX_LENGTH)
-    active_order = models.JSONField(default=list)
-    backlog_order = models.JSONField(default=list)
-    # The number of accepted plans of this identity (the input and the
-    # versions) that were written before this one: 0 for the first, and one
-    # more for every replacement that took its place because it went out of
-    # force. The identity itself is never changed, and a replacement is a new
-    # row -- a plan is written once.
-    replacement = models.PositiveSmallIntegerField(default=0)
-    # What the input was sent as (spec/07: nothing is silently truncated):
-    # how far the rungs of the compaction went -- 0 when the message fitted
-    # whole -- and the three sizes in bytes, what the input was whole, what
-    # was sent, and the budget of one call. None for a failed attempt and
-    # for a plan that answered instead of being written.
-    compaction = models.JSONField(null=True, blank=True)
-    # None for an accepted plan.
-    failure = models.JSONField(null=True, blank=True)
-    # The plan this one took the place of; None for the first plan. A plan
-    # goes with the plan it replaced when the trip is removed, as a correcting
-    # claim goes with the claim it corrects.
-    supersedes = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        STOPPED = "stopped", "Stopped"
+        FINISHED = "finished", "Finished"
+
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.OPEN)
+    # The plan goes with its trip; so does the session.
+    plan = models.ForeignKey(
+        "knowledge.Plan", null=True, on_delete=models.CASCADE, related_name="sessions"
     )
+    position = models.PositiveSmallIntegerField(default=0)
+    funnel = models.ForeignKey(
+        "knowledge.Funnel", null=True, on_delete=models.CASCADE, related_name="sessions"
+    )
+    stage = models.PositiveSmallIntegerField(null=True)
+    steps_reserved = models.PositiveIntegerField(default=0)
+    steps_displayed = models.PositiveIntegerField(default=0)
+    funnels_started = models.PositiveSmallIntegerField(default=0)
+    branches_started = models.PositiveSmallIntegerField(default=0)
+    branch_depth = models.PositiveSmallIntegerField(default=0)
+    extra_steps_started = models.PositiveSmallIntegerField(default=0)
+    clarifications_started = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            # The values, not ``Status``: a nested class is not in scope in ``Meta``.
+            models.CheckConstraint(
+                condition=Q(status__in=("open", "stopped", "finished")),
+                name="interview_session_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(stage__isnull=True) | Q(stage__gte=1, stage__lte=rules.STAGES),
+                name="interview_session_stage",
+            ),
+            # A funnel is in progress exactly when a stage is next in it.
+            models.CheckConstraint(
+                condition=Q(funnel__isnull=True, stage__isnull=True)
+                | Q(funnel__isnull=False, stage__isnull=False),
+                name="interview_session_funnel",
+            ),
+        ]
+        indexes = [
+            # The sessions a plan has: the plan goes with its trip, never alone.
+            models.Index(fields=["plan"], name="interview_session_plan"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Interview of {self.trip} ({self.status})"
+
+
+class Interaction(_OfTrip):
+    """One displayed prompt.
+
+    ``funnel``, ``stage`` and ``variant`` are what it was made from. ``shown``
+    is exactly what the screen was given. ``digest`` is the SHA-256 of that
+    document without its own version, and ``question_version`` is that digest
+    as a positive whole number: what an answer must name to be an answer to
+    this prompt and to no other. ``after`` is the answer after which the
+    prompt was displayed -- what that answer's ``next`` was --, and empty when
+    ``interaction`` displayed it.
+
+    ``pending`` says whether the prompt still waits for its answer. A session
+    has at most one pending prompt (the database refuses a second), and that
+    one is the current interaction. It stays pending through a stop and is
+    answered after the resume; under another plan it is stale for good.
+
+    Written at the display. The one change a row takes is ``pending``: the
+    model refuses any other, and the database refuses again.
+    """
+
+    session = models.ForeignKey(
+        "interview.Session", on_delete=models.CASCADE, related_name="interactions"
+    )
+    funnel = models.ForeignKey(
+        "knowledge.Funnel", on_delete=models.CASCADE, related_name="interactions"
+    )
+    stage = models.ForeignKey(
+        "knowledge.Stage", on_delete=models.CASCADE, related_name="interactions"
+    )
+    variant = models.ForeignKey(
+        "knowledge.Variant", on_delete=models.CASCADE, related_name="interactions"
+    )
+    question_version = models.PositiveBigIntegerField()
+    digest = models.CharField(max_length=HASH_MAX_LENGTH)
+    shown = models.JSONField()
+    shown_at = models.DateTimeField(default=timezone.now)
+    after = models.ForeignKey(
+        "interview.Answer", null=True, on_delete=models.CASCADE, related_name="led_to"
+    )
+    pending = models.BooleanField(default=True)
+
+    # What may be written to a row that exists.
+    _CHANGEABLE = frozenset({"pending"})
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(question_version__gte=1), name="interview_prompt_version"
+            ),
+            models.CheckConstraint(condition=Q(digest__regex=_HEX), name="interview_prompt_digest"),
+            models.CheckConstraint(
+                condition=db.json_is("shown", "object"), name="interview_prompt_shown"
+            ),
+            # One answer leads to one prompt, and one prompt waits at a time.
+            models.UniqueConstraint(fields=["after"], name="interview_prompt_after_once"),
+            models.UniqueConstraint(
+                fields=["session"], condition=Q(pending=True), name="interview_prompt_pending_once"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["funnel"], name="interview_prompt_funnel"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Stage {self.stage.stage} of {self.funnel}, shown {self.shown_at:%Y-%m-%d %H:%M}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            fields = kwargs.get("update_fields")
+            # Only whether the prompt is still pending is written; nothing else.
+            if fields is None or set(fields) != self._CHANGEABLE:
+                raise RuntimeError("What was shown does not change; only whether it is pending.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("A prompt that was shown is not removed on its own.")
+
+
+class Answer(_OfTrip):
+    """One answer of the person: to a question, or a story given freely.
+
+    A question names the interaction it answers (``interaction``); a story
+    names none and holds its words in ``text``, as they were typed. ``status``
+    is ``answered``, or one of the ways of not answering; a status that is not
+    ``answered`` carries nothing else: no option, no photo, no text. A photo
+    chosen is ``hero_ref``, a reference to a real photo of the trip. It is the
+    hero of what the funnel is about, never a favorite and never a claim.
+
+    ``idempotency_key`` and ``request_hash`` make the row the receipt of its
+    command: sent again under the key with the same body, the first result is
+    answered again; with another body, 409.
+
+    Written once. The model refuses to change a row, the query set refuses an
+    update, and a trigger of the database refuses every ``UPDATE`` and any
+    ``DELETE`` of a row whose trip still exists. A correction is a new answer
+    (PR-13), never a change of this one.
+    """
+
+    class Kind(models.TextChoices):
+        QUESTION = "question", "Answer to a question"
+        STORY = "story", "A story given freely"
+
+    session = models.ForeignKey(
+        "interview.Session", on_delete=models.CASCADE, related_name="answers"
+    )
+    interaction = models.ForeignKey(
+        "interview.Interaction", null=True, on_delete=models.CASCADE, related_name="answer"
+    )
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    status = models.CharField(
+        max_length=14, choices=[(status, status) for status in ANSWER_STATUSES]
+    )
+    option_ids = models.JSONField()
+    # Empty means "no photo was chosen".
+    hero_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    # Empty means "no text was given".
+    text = models.TextField(blank=True)
+    # A story may say what it is about; empty when it does not.
+    topic_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    memory_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    idempotency_key = models.CharField(max_length=rules.KEY_MAX_LENGTH)
+    request_hash = models.CharField(max_length=HASH_MAX_LENGTH)
 
     objects = _AppendOnly.as_manager()
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=[
-                    "trip",
-                    "input_hash",
-                    "prompt_version",
-                    "config_version",
-                    "replacement",
-                ],
-                # The value, not ``Status``: a nested class is not in scope in ``Meta``.
-                condition=Q(status="accepted"),
-                name="interview_plan_accepted",
+                fields=["trip", "idempotency_key"], name="interview_answer_key_once"
+            ),
+            # One prompt, one answer.
+            models.UniqueConstraint(fields=["interaction"], name="interview_answer_once"),
+            # The values, not ``Kind``: a nested class is not in scope in ``Meta``.
+            models.CheckConstraint(
+                condition=Q(kind__in=("question", "story")), name="interview_answer_kind"
             ),
             models.CheckConstraint(
-                condition=Q(status__in=("accepted", "failed")), name="interview_plan_status"
-            ),
-            models.CheckConstraint(condition=~Q(model_id=""), name="interview_plan_model"),
-            models.CheckConstraint(
-                condition=Q(prompt_version__regex=_HEX)
-                & Q(config_version__regex=_HEX)
-                & (Q(input_hash="") | Q(input_hash__regex=_HEX)),
-                name="interview_plan_hashes",
+                condition=Q(status__in=ANSWER_STATUSES), name="interview_answer_status"
             ),
             models.CheckConstraint(
-                condition=db.json_is("model_call_ids", "array")
-                & db.json_is("active_order", "array")
-                & db.json_is("backlog_order", "array")
-                & db.json_is("failure", "object", "null"),
-                name="interview_plan_json",
+                condition=db.json_is("option_ids", "array"), name="interview_answer_options"
             ),
             models.CheckConstraint(
-                condition=Q(
-                    status="accepted",
-                    failure__isnull=True,
-                )
-                & ~Q(input_hash="")
-                & db.json_has_at_least("model_call_ids", 1)
-                | Q(status="failed", failure__isnull=False),
-                name="interview_plan_shape",
-            ),
-        ]
-        indexes = [
-            models.Index(fields=["trip", "status", "-created_at"], name="interview_plan_latest"),
-        ]
-
-    def __str__(self) -> str:
-        return f"Plan of {self.trip} ({self.status})"
-
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            raise RuntimeError("A plan is written once and is not changed.")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise RuntimeError("A plan is not removed on its own: it goes with a deleted trip.")
-
-
-class Funnel(Stamped):
-    """One funnel of a plan: what it is about, and where it stood in the output.
-
-    ``scope_kind`` and ``scope_ref`` say what the funnel is about, as the
-    contract writes them: a topic of the grouping in force, a memory of the
-    trip, or the reserved scope of the trip itself (``TRIP_SCOPE``). The trip
-    context is the one funnel under the reserved scope: it is stored, it is
-    not a displayed visual funnel and it stands in no order. A local ID
-    (``local_id``) is the model's own name for the funnel inside its plan.
-
-    A row is written once and never changed: the model refuses, and the
-    database refuses again (migration ``0002``). A funnel leaves with its
-    plan, and with the trip.
-    """
-
-    plan = models.ForeignKey("interview.Plan", on_delete=models.CASCADE, related_name="funnels")
-    local_id = models.CharField(max_length=PLAN_LOCAL_ID_MAX_LENGTH)
-    scope_kind = models.CharField(max_length=6, choices=[(kind, kind) for kind in SCOPE_KINDS])
-    scope_ref = models.CharField(max_length=REF_MAX_LENGTH)
-    title = models.CharField(max_length=FUNNEL_TITLE_MAX_LENGTH)
-    information_goal = models.CharField(max_length=INFORMATION_GOAL_MAX_LENGTH)
-    # Where the funnel stood in the output: the order it is listed in.
-    position = models.PositiveSmallIntegerField()
-
-    objects = _AppendOnly.as_manager()
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["plan", "local_id"], name="interview_funnel_local"),
-            models.CheckConstraint(
-                condition=Q(local_id__regex=rf"^{_LOCAL}$"), name="interview_funnel_local_id"
+                condition=Q(hero_ref="") | db.ref_syntax("hero_ref", kinds=("asset",)),
+                name="interview_answer_hero",
             ),
             models.CheckConstraint(
-                condition=Q(scope_kind__in=SCOPE_KINDS)
-                & (
-                    Q(scope_kind="topic", scope_ref__regex=rf"^(topic):{_LOCAL}$")
-                    | Q(scope_kind="memory", scope_ref__regex=rf"^(memory):{_LOCAL}$")
-                    | Q(scope_kind="trip", scope_ref=TRIP_SCOPE)
+                condition=Q(topic_ref="") | db.ref_syntax("topic_ref", kinds=("topic",)),
+                name="interview_answer_topic",
+            ),
+            models.CheckConstraint(
+                condition=Q(memory_ref="") | db.ref_syntax("memory_ref", kinds=("memory",)),
+                name="interview_answer_memory",
+            ),
+            models.CheckConstraint(
+                condition=Q(idempotency_key__regex=rules.KEY_SYNTAX), name="interview_answer_key"
+            ),
+            models.CheckConstraint(
+                condition=Q(request_hash__regex=_HEX), name="interview_answer_hash"
+            ),
+            # A story is words and names no question; an answer to a question names it.
+            models.CheckConstraint(
+                condition=(
+                    Q(kind="story", interaction__isnull=True, status="answered", hero_ref="")
+                    & ~Q(text="")
+                    & ~db.json_has_at_least("option_ids", 1)
+                    | Q(kind="question", interaction__isnull=False)
                 ),
-                name="interview_funnel_scope",
+                name="interview_answer_shape",
             ),
+            # A status that is not ``answered`` carries nothing else.
             models.CheckConstraint(
-                condition=~Q(title="") & ~Q(information_goal=""), name="interview_funnel_text"
+                condition=Q(status="answered")
+                | (Q(hero_ref="") & Q(text="") & ~db.json_has_at_least("option_ids", 1)),
+                name="interview_answer_nothing_else",
             ),
         ]
         indexes = [
-            models.Index(fields=["plan", "position"], name="interview_funnel_order"),
+            models.Index(fields=["session"], name="interview_answer_session"),
         ]
 
     def __str__(self) -> str:
-        return self.title
+        return f"{self.kind} {self.status} ({self.created_at:%Y-%m-%d %H:%M})"
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
-            raise RuntimeError("A funnel of a plan is written once and is not changed.")
+            raise RuntimeError("An answer is written once and is not changed.")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        raise RuntimeError(
-            "A funnel is not removed on its own: it goes with its plan or a deleted trip."
-        )
+        raise RuntimeError("An answer is not removed on its own: it goes with a deleted trip.")
 
-
-class Stage(Stamped):
-    """One stage of a funnel, 1 to 4, each once. ``question`` is the question
-    of the default variant of the stage; empty when the default has none (a
-    stage that does not apply asks nothing). The variants of the stage are
-    its ``variants``, in the order of the output.
-
-    A row is written once and never changed: the model refuses, and the
-    database refuses again (migration ``0002``). A stage leaves with its
-    funnel, and with the trip.
-    """
-
-    funnel = models.ForeignKey("interview.Funnel", on_delete=models.CASCADE, related_name="stages")
-    stage = models.PositiveSmallIntegerField()
-    question = models.TextField(blank=True)
-
-    objects = _AppendOnly.as_manager()
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["funnel", "stage"], name="interview_stage_once"),
-            models.CheckConstraint(
-                condition=Q(stage__gte=1, stage__lte=STAGES), name="interview_stage_number"
-            ),
+    def original(self) -> str | None:
+        """What the person gave with this answer, as a text: the words as
+        typed; for a choice among options, the label of each option chosen, as
+        it was shown. None when the answer holds neither -- a photo chosen on
+        its own, or a way of not answering."""
+        if self.text:
+            return self.text
+        shown = self.interaction.shown if self.interaction_id else {}
+        labels = [
+            option["label"]
+            for option in shown.get("options", ())
+            if option["id"] in self.option_ids
         ]
-
-    def __str__(self) -> str:
-        return f"Stage {self.stage} of {self.funnel}"
-
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            raise RuntimeError("A stage of a funnel is written once and is not changed.")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise RuntimeError(
-            "A stage is not removed on its own: it goes with its funnel or a deleted trip."
-        )
-
-
-class QuestionVariant(Stamped):
-    """One variant of the question of a stage.
-
-    The variant without a guard is the default of its stage; any other guards
-    on option IDs (``guard_option_ids``) of strictly earlier stages of the same
-    funnel, and the first variant whose guard is satisfied is the one asked
-    (``interview.planning.variant_for``). ``local_id`` is the model's own ID of
-    the variant, unique within the funnel -- which is why the variant names
-    its funnel next to its stage: the database can then refuse a second
-    variant of one ID in one funnel.
-
-    ``options`` holds the options exactly as the validated response gave them:
-    ``id``, ``label``, ``status``, ``claim_drafts`` and ``request_drafts``.
-    The drafts are not evidence; they become records only through the choice
-    of a person (PR-11). ``photo_ids`` names real, active photos of the trip.
-    ``question`` is empty when the variant has none. ``next_stage`` is the
-    stage that follows when this variant is asked -- a later one, or None for
-    the end of the funnel.
-
-    A row is written once and never changed: the model refuses, and the
-    database refuses again (migration ``0002``). A variant leaves with its
-    funnel, and with the trip.
-    """
-
-    funnel = models.ForeignKey(
-        "interview.Funnel", on_delete=models.CASCADE, related_name="all_variants"
-    )
-    stage = models.ForeignKey("interview.Stage", on_delete=models.CASCADE, related_name="variants")
-    # Where the variant stood in the output of its stage: the order it is
-    # listed in, which is the order in which a guard is tried.
-    position = models.PositiveSmallIntegerField()
-    local_id = models.CharField(max_length=PLAN_LOCAL_ID_MAX_LENGTH)
-    guard_option_ids = models.JSONField()
-    kind = models.CharField(max_length=16, choices=[(kind, kind) for kind in VARIANT_KINDS])
-    question = models.TextField(blank=True)
-    options = models.JSONField()
-    photo_ids = models.JSONField()
-    photo_context_only = models.BooleanField()
-    next_stage = models.PositiveSmallIntegerField(null=True)
-
-    objects = _AppendOnly.as_manager()
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["funnel", "local_id"], name="interview_variant_once"),
-            models.CheckConstraint(
-                condition=Q(local_id__regex=rf"^{_LOCAL}$"), name="interview_variant_local_id"
-            ),
-            models.CheckConstraint(
-                condition=Q(kind__in=VARIANT_KINDS), name="interview_variant_kind"
-            ),
-            models.CheckConstraint(
-                condition=db.json_is("guard_option_ids", "array")
-                & db.json_is("options", "array")
-                & db.json_is("photo_ids", "array"),
-                name="interview_variant_json",
-            ),
-            models.CheckConstraint(
-                condition=Q(next_stage__isnull=True) | Q(next_stage__gte=2, next_stage__lte=STAGES),
-                name="interview_variant_next",
-            ),
-        ]
-        indexes = [
-            models.Index(fields=["stage", "position"], name="interview_variant_order"),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.kind} {self.local_id} (stage {self.stage.stage})"
-
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            raise RuntimeError("A variant of a stage is written once and is not changed.")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise RuntimeError(
-            "A variant is not removed on its own: it goes with its funnel or a deleted trip."
-        )
+        return "\n".join(labels) or None
