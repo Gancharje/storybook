@@ -231,19 +231,19 @@ def _load(job):
                     0,
                     source["limits"]["max_extra_branches"]
                     - ledger.started_branches
-                    - ledger.reserved_branches
+                    - ledger.reserved_branches,
                 ),
                 "remaining_extra_steps": max(
                     0,
                     source["limits"]["max_extra_steps"]
                     - ledger.spent_extra_steps
-                    - ledger.reserved_extra_steps
+                    - ledger.reserved_extra_steps,
                 ),
                 "remaining_clarifications": max(
                     0,
                     source["limits"]["max_clarifications"]
                     - ledger.spent_clarifications
-                    - ledger.reserved_clarifications
+                    - ledger.reserved_clarifications,
                 ),
                 "limits": source["limits"],
             },
