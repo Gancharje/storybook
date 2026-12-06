@@ -30,7 +30,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import Count
 
 from travelbook.core.clock import iso
@@ -108,6 +108,38 @@ def enqueue(
     config_version="",
     run_after=None,
 ) -> tuple[Job, bool]:
+    """Make sure there is a job for ``operation`` on ``trip``, or answer the
+    one there is: ``(job, made)``. ``_enqueue`` says how. What it says of a
+    deadlock is handled here: the caller that the database ended asks once
+    more, outside any transaction of its own."""
+    asked = (trip, operation, payload, revision, prompt_version, config_version, run_after)
+    try:
+        return _enqueue(*asked)
+    except OperationalError as error:
+        if connection.in_atomic_block or not _deadlock(error):
+            raise
+    return _enqueue(*asked)
+
+
+# PostgreSQL ends a transaction with this SQLSTATE when two of them hold each
+# other (``deadlock_detected``).
+DEADLOCK = "40P01"
+
+
+def _deadlock(error: OperationalError) -> bool:
+    """Whether the database ended the transaction because two of them held
+    each other. Django raises an error of its own and keeps the driver's as
+    the cause: the SQLSTATE is read on one or the other."""
+    for value in (error, getattr(error, "__cause__", None)):
+        state = getattr(value, "sqlstate", None) or getattr(value, "pgcode", None)
+        if state == DEADLOCK:
+            return True
+    return False
+
+
+def _enqueue(
+    trip, operation, payload, revision, prompt_version, config_version, run_after
+) -> tuple[Job, bool]:
     """Make sure there is a job for ``operation`` on ``trip``, or answer the one
     there is: ``(job, made)``.
 
@@ -120,7 +152,16 @@ def enqueue(
     key decides, and the other re-reads the winner — and one message: sent at
     the commit, by the caller that made the row. A job that exists is
     answered as it is; ``retry`` and ``resume`` are what make a job run again.
+
+    Two callers that ask for the first job of a trip at once can hold each
+    other — one on the row of the trip, the other on the key of the new row —
+    and the database ends one of them (a deadlock, SQLSTATE 40P01). Nothing
+    was written by the one it ends, so ``enqueue`` asks once more; inside the
+    transaction of a caller the error is raised, as that transaction is the
+    caller's to begin again. Two callers that ask for any other job take turns
+    on the trip's row and never meet: the unique key decides between them.
     """
+
     registry.check_operation(operation)
     if payload is not None and not isinstance(payload, Mapping):
         raise ValueError("the payload of a job is a mapping")

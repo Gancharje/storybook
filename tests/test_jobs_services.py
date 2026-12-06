@@ -16,6 +16,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
+from psycopg.errors import DeadlockDetected
 
 from tests import test_jobs_support as support
 from tests.tools import make_photos as m
@@ -367,6 +368,81 @@ def test_a_job_for_a_revision_that_moved_meanwhile_is_made_for_the_one_in_force(
     assert made and advanced
     assert fresh(job).revision == 5
     assert Job.objects.filter(trip=trip).count() == 1
+
+
+def deadlock_detected() -> OperationalError:
+    """What Django raises when PostgreSQL ends a transaction because two held
+    each other: its own error, the driver's kept as the cause."""
+    error = OperationalError("deadlock detected")
+    error.__cause__ = DeadlockDetected("deadlock detected")
+    return error
+
+
+def test_a_caller_that_the_database_ended_in_a_deadlock_asks_once_more(
+    trip, broker, handlers, monkeypatch
+):
+    """Two callers that ask for the first job of a trip at once can hold each
+    other — the two roads of ``enqueue`` — and the database ends one of them.
+    Nothing was written by that one: it asks once more, and finds one row."""
+    operation = handlers(support.ok)
+    reach = locks.trip_of
+    asked = []
+
+    def deadlocked_once(trip_id):
+        asked.append(trip_id)
+        if len(asked) == 1:
+            raise deadlock_detected()
+        return reach(trip_id)
+
+    monkeypatch.setattr(locks, "trip_of", deadlocked_once)
+    job, made = services.enqueue(trip, operation=operation, payload={"a": 1})
+    assert made and asked == [trip.pk, trip.pk]
+    assert broker == [str(job.pk)]  # one row, one message
+    assert services.enqueue(trip, operation=operation, payload={"a": 1}) == (fresh(job), False)
+    assert asked == [trip.pk] * 3 and broker == [str(job.pk)]
+
+
+def test_only_a_deadlock_is_asked_again(trip, broker, handlers, monkeypatch):
+    """Any other error of the database ends ``enqueue``; a deadlock twice ends
+    it too: the second asking is the last."""
+
+    def unreachable(trip_id):
+        raise OperationalError("the connection was closed")
+
+    monkeypatch.setattr(locks, "trip_of", unreachable)
+    operation = handlers(support.ok)
+    with pytest.raises(OperationalError, match="connection was closed"):
+        services.enqueue(trip, operation=operation)
+    asked = []
+
+    def always_deadlocked(trip_id):
+        asked.append(trip_id)
+        raise deadlock_detected()
+
+    monkeypatch.setattr(locks, "trip_of", always_deadlocked)
+    with pytest.raises(OperationalError):
+        services.enqueue(trip, operation=operation)
+    assert len(asked) == 2
+    assert broker == [] and not Job.objects.exists()
+
+
+def test_a_deadlock_inside_the_transaction_of_a_caller_is_not_asked_again(
+    trip, broker, handlers, monkeypatch
+):
+    """Inside a transaction of a caller the database ended that whole
+    transaction: it is the caller's to begin again, not ``enqueue``'s."""
+    asked = []
+
+    def deadlocked(trip_id):
+        asked.append(trip_id)
+        raise deadlock_detected()
+
+    monkeypatch.setattr(locks, "trip_of", deadlocked)
+    operation = handlers(support.ok)
+    with pytest.raises(OperationalError), transaction.atomic():
+        services.enqueue(trip, operation=operation)
+    assert asked == [trip.pk]
+    assert broker == [] and not Job.objects.exists()
 
 
 def test_a_job_for_a_deleted_trip_is_refused(trip, broker, handlers):
