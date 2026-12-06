@@ -129,7 +129,9 @@ class BudgetLedger(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(max_steps__gte=models.F("reserved_steps") + models.F("spent_steps")),
+                condition=models.Q(
+                    max_steps__gte=models.F("reserved_steps") + models.F("spent_steps")
+                ),
                 name="interview_step_cap",
             ),
         ]
