@@ -16,6 +16,7 @@ Exit status 0 when every check passes, 1 otherwise. No network, no secrets.
 
 Usage: ``python -I tools/check_engineering_kit.py [REPO_ROOT]``
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -72,7 +73,12 @@ STAGE_CAPS = {
 }
 MONEY_STATES = ("settled_actual", "estimated", "unknown", "reserved")
 ENTRY_REQUIRED = ("id", "date", "stage", "state", "amount_usd", "purpose", "model")
-ENTRY_STATES = {"settled": "settled_actual", "estimated": "estimated", "unknown": "unknown", "reserved": "reserved"}
+ENTRY_STATES = {
+    "settled": "settled_actual",
+    "estimated": "estimated",
+    "unknown": "unknown",
+    "reserved": "reserved",
+}
 
 REQUIRED_DOCS = (
     "AGENTS.md",
@@ -120,11 +126,28 @@ BASELINE_SECTIONS = {
 }
 
 THIS_FILE = Path(__file__).resolve()
-TEXT_SUFFIXES = {".md", ".sha256", ".json", ".py", ".sh", ".mjs", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".txt", ".example"}
+TEXT_SUFFIXES = {
+    ".md",
+    ".sha256",
+    ".json",
+    ".py",
+    ".sh",
+    ".mjs",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".txt",
+    ".example",
+}
 # Spacing around the separator is horizontal only: a blank value at the end of
 # a line must not be read together with the next line's variable name.
 SECRET_PATTERNS = (
-    ("private key material", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\s*\n[A-Za-z0-9+/=]{40,}")),
+    (
+        "private key material",
+        re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----\s*\n[A-Za-z0-9+/=]{40,}"),
+    ),
     (
         "named credential assigned a value",
         re.compile(
@@ -137,7 +160,19 @@ SECRET_PATTERNS = (
             r"(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|token)[\"']?[ \t]*[:=][ \t]*['\"]?[A-Za-z0-9+/=_-]{20,}"
         ),
     ),
+    # The rule for application and test source only, where a credential name is
+    # followed by a message as often as by a value: a quoted string of eight or
+    # more characters assigned to it is a value, whatever precedes the name.
+    (
+        "credential name assigned a quoted value",
+        re.compile(
+            r"\b(?:RUNWARE_API_KEY|DJANGO_SECRET_KEY|[A-Z0-9_]*(?:_API_KEY|_SECRET_KEY|_ACCESS_TOKEN|_AUTH_TOKEN|_PASSWORD))[\"']?[ \t]*[:=][ \t]*[\"'][A-Za-z0-9+/=_.-]{8,}[\"']"
+        ),
+    ),
 )
+# Everything that is written by hand is scanned: instructions and documents,
+# configuration, the workflow, the tools, the application and its tests, and
+# the build files.
 SCAN_ROOTS = (
     "AGENTS.md",
     "PROGRESS.md",
@@ -149,8 +184,18 @@ SCAN_ROOTS = (
     "tools",
     ".github",
     "deploy",
+    "travelbook",
+    "tests",
+    "manage.py",
+    "Dockerfile",
+    "Makefile",
 )
 SCAN_ROOT_FILES = ("*.yml", "*.yaml", "*.toml", "*.ini", "*.cfg")
+# Text files that have no suffix.
+TEXT_NAMES = {".env.example", "Dockerfile", "Makefile"}
+# Rules that apply only outside, or only inside, application and test source.
+SOURCE_SKIP = frozenset({"named credential assigned a value"})
+SOURCE_ONLY = frozenset({"credential name assigned a quoted value"})
 
 
 def read_text(path: Path) -> str:
@@ -221,10 +266,14 @@ def money(value: object, label: str) -> Decimal:
 def check_skills(root: Path, problems: list[str]) -> int:
     base = root / ".zcode" / "skills"
     entries = sorted(base.iterdir()) if base.is_dir() else []
-    names = sorted(entry.name for entry in entries if entry.is_dir() and (entry / "SKILL.md").is_file())
+    names = sorted(
+        entry.name for entry in entries if entry.is_dir() and (entry / "SKILL.md").is_file()
+    )
     for entry in entries:
         if entry.name not in names:
-            problems.append(f"skills: unexpected entry {entry.name!r} (only <skill-name>/SKILL.md is allowed)")
+            problems.append(
+                f"skills: unexpected entry {entry.name!r} (only <skill-name>/SKILL.md is allowed)"
+            )
     if set(names) != EXPECTED_SKILLS:
         problems.append(
             f"skills: expected exactly {sorted(EXPECTED_SKILLS)}, found {names}; "
@@ -260,15 +309,21 @@ def check_agents(root: Path, problems: list[str]) -> int:
         try:
             front, body = load_definition(path)
             if not valid_definition(front, body, name, AGENT_NAME):
-                problems.append(f"agent {name}: name/description/body do not follow the subagent file rules")
+                problems.append(
+                    f"agent {name}: name/description/body do not follow the subagent file rules"
+                )
         except (OSError, ValueError) as error:
             problems.append(f"agent {name}: {error}")
             continue
         if front.get("injectAgentsMd") != "true":
             problems.append(f"agent {name}: injectAgentsMd must be true")
         tools = front.get("tools")
-        if name in READ_ONLY_AGENTS and (not isinstance(tools, list) or set(tools) != READ_ONLY_TOOLS):
-            problems.append(f"agent {name}: must be read-only with tools {sorted(READ_ONLY_TOOLS)}, got {tools!r}")
+        if name in READ_ONLY_AGENTS and (
+            not isinstance(tools, list) or set(tools) != READ_ONLY_TOOLS
+        ):
+            problems.append(
+                f"agent {name}: must be read-only with tools {sorted(READ_ONLY_TOOLS)}, got {tools!r}"
+            )
         checked += 1
     return checked
 
@@ -297,14 +352,22 @@ def check_ledger(ledger: dict, problems: list[str]) -> None:
     try:
         authorization = ledger["authorization"]
         authorized = money(authorization["authorized_total_usd"], "authorized_total_usd")
-        recorded_caps = {key: money(value, f"stage_caps_usd.{key}") for key, value in ledger["stage_caps_usd"].items()}
+        recorded_caps = {
+            key: money(value, f"stage_caps_usd.{key}")
+            for key, value in ledger["stage_caps_usd"].items()
+        }
         if recorded_caps != STAGE_CAPS or authorized != AUTHORIZED_TOTAL:
             problems.append(
                 f"budget ledger: caps differ from the owner authorization ({AUTHORIZED_TOTAL}; "
                 f"{ {key: str(value) for key, value in STAGE_CAPS.items()} }); only the owner may change them"
             )
-        if authorization.get("auto_top_up") is not False or authorization.get("live_authorized_by_default") is not False:
-            problems.append("budget ledger: auto_top_up and live_authorized_by_default must be false")
+        if (
+            authorization.get("auto_top_up") is not False
+            or authorization.get("live_authorized_by_default") is not False
+        ):
+            problems.append(
+                "budget ledger: auto_top_up and live_authorized_by_default must be false"
+            )
         stage_sums = {state: Decimal(0) for state in MONEY_STATES}
         for stage, cap in STAGE_CAPS.items():
             record = ledger["stages"][stage]
@@ -322,12 +385,16 @@ def check_ledger(ledger: dict, problems: list[str]) -> None:
             total = money(ledger["totals"][f"{state}_usd"], f"totals.{state}_usd")
             total_spent += total
             if total != stage_sums[state]:
-                problems.append(f"budget ledger: totals.{state}_usd {total} != sum over stages {stage_sums[state]}")
+                problems.append(
+                    f"budget ledger: totals.{state}_usd {total} != sum over stages {stage_sums[state]}"
+                )
         if money(ledger["totals"]["spent_usd"], "totals.spent_usd") != total_spent:
             problems.append("budget ledger: totals.spent_usd is not the sum of its states")
         remaining = money(ledger["totals"]["remaining_usd"], "totals.remaining_usd")
         if remaining != authorized - total_spent or remaining < 0:
-            problems.append("budget ledger: remaining_usd must equal authorized minus spent and never be negative")
+            problems.append(
+                "budget ledger: remaining_usd must equal authorized minus spent and never be negative"
+            )
     except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError) as error:
         problems.append(f"budget ledger: malformed: {error!r}")
 
@@ -356,7 +423,9 @@ def check_ledger_entries(ledger: dict, problems: list[str]) -> None:
                 problems.append(f"budget ledger entry {entry['id']}: unknown stage or state")
                 continue
             key = (entry["stage"], ENTRY_STATES[entry["state"]])
-            per_stage[key] = per_stage.get(key, Decimal(0)) + money(entry["amount_usd"], f"entry {entry['id']} amount_usd")
+            per_stage[key] = per_stage.get(key, Decimal(0)) + money(
+                entry["amount_usd"], f"entry {entry['id']} amount_usd"
+            )
         except (TypeError, ValueError) as error:
             problems.append(f"budget ledger entry {entry!r}: {error!r}")
     stages = ledger.get("stages")
@@ -369,18 +438,24 @@ def check_ledger_entries(ledger: dict, problems: list[str]) -> None:
             problems.append(f"budget ledger: {error}")
             continue
         if recorded != amount:
-            problems.append(f"budget ledger: {stage}.{state}_usd is {recorded} but its entries sum to {amount}")
+            problems.append(
+                f"budget ledger: {stage}.{state}_usd is {recorded} but its entries sum to {amount}"
+            )
     for stage in STAGE_CAPS:
         for state in MONEY_STATES:
             if (stage, state) in per_stage:
                 continue
             try:
-                recorded = money(stages.get(stage, {}).get(f"{state}_usd", "0"), f"{stage}.{state}_usd")
+                recorded = money(
+                    stages.get(stage, {}).get(f"{state}_usd", "0"), f"{stage}.{state}_usd"
+                )
             except ValueError as error:
                 problems.append(f"budget ledger: {error}")
                 continue
             if recorded != 0:
-                problems.append(f"budget ledger: {stage}.{state}_usd is {recorded} without a matching entry")
+                problems.append(
+                    f"budget ledger: {stage}.{state}_usd is {recorded} without a matching entry"
+                )
 
 
 def parse_baseline(text: str, problems: list[str]) -> dict[str, dict[str, str]]:
@@ -426,7 +501,9 @@ def check_baseline(root: Path, problems: list[str]) -> int:
             )
     kit = sections.get("agent_kit", {})
     if set(kit) != EXPECTED_KIT_PATHS:
-        problems.append(f"handoff baseline: agent_kit must list exactly the {len(EXPECTED_KIT_PATHS)} kit files")
+        problems.append(
+            f"handoff baseline: agent_kit must list exactly the {len(EXPECTED_KIT_PATHS)} kit files"
+        )
     verified = 0
     for relative, recorded in sorted(kit.items()):
         file = root / relative
@@ -453,11 +530,21 @@ def scan_for_secrets(root: Path, problems: list[str]) -> int:
         files.update(path for path in root.glob(pattern) if path.is_file())
     scanned = 0
     for path in sorted(files):
-        if path == THIS_FILE or (path.suffix not in TEXT_SUFFIXES and path.name != ".env.example"):
+        if path == THIS_FILE or (path.suffix not in TEXT_SUFFIXES and path.name not in TEXT_NAMES):
             continue
         scanned += 1
+        in_source = path.is_relative_to(root / "travelbook") or path.is_relative_to(root / "tests")
         text = read_text(path)
         for label, secret_pattern in SECRET_PATTERNS:
+            # In source code a name that merely looks like a credential is
+            # normal: tests carry stand-ins and messages name the variable.
+            # There only a quoted value counts as a value. A real key of any
+            # kind is also caught by the entropy-based scan (Gitleaks) that
+            # runs before every push and in CI.
+            if in_source and label in SOURCE_SKIP:
+                continue
+            if not in_source and label in SOURCE_ONLY:
+                continue
             if secret_pattern.search(text):
                 problems.append(f"hygiene: {label} in {path.relative_to(root).as_posix()}")
     return scanned

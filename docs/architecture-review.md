@@ -58,7 +58,7 @@ layer 0   contracts ──► core ◄────────┘              s
 
 | Module | Owns | May import |
 |---|---|---|
-| `core` | Typed reference syntax, reference resolver registry, error types, clocks, private storage interface, safe HTTP client, pagination | nothing |
+| `core` | Typed reference syntax, reference resolver registry, error types, clocks, private storage interface, safe HTTP client, pagination; settings validation and the readiness probe | nothing |
 | `contracts` | JSON Schemas, typed input models, local validators | `core` |
 | `accounts` | User, Invite, sign-up gate, ownership helper | `core` |
 | `trips` | Trip, Revision, phase state machine, Asset, private uploads | `core`, `accounts`, `jobs` |
@@ -86,10 +86,25 @@ registers a resolver for its kinds at start-up; resolution always checks that
 the target belongs to the same trip and is active. `core` imports no domain
 module.
 
+`core` also does no input or output, with one exception that is fixed here so
+that it does not grow: the readiness probe (`core.health`, behind `/readyz`).
+"Can this process serve" belongs to no domain module, so the probe opens a
+database connection of its own and runs one query, checks that the private
+storage directory exists and is writable, and asks the broker once. Each step
+is bounded in time, and the probe answers within ten seconds whatever the
+services do (ADR-0020); it holds no connection afterwards and contains no
+business logic. `core.config` judges the settings object it is given and touches
+nothing else.
+
 A module reads another module's data only through that module's service or
-query functions and never writes it. PR-01 adds a CI test that parses the
-imports of every module under `travelbook/` and fails the build on any import
-outside the table above, so the graph cannot drift silently.
+query functions and never writes it. Since PR-01 a test (`tests/test_architecture.py`,
+ADR-0024) parses every module under `travelbook/`, follows each import to the
+module the name really comes from and fails on any import outside the table
+above, on an import of another module's `models`, on a dynamic import or a
+project module named in a string in domain code, and on any use of Celery
+outside the project files and `jobs`. The test cannot see an alias made by
+assignment, a module name assembled at run time, or a model named by label;
+those cases are left to review.
 
 Celery tasks are defined only in `jobs` and dispatch by `operation` to the
 registered handlers. A broker message carries the job ID and nothing else: no
@@ -469,7 +484,7 @@ For the named PR:
 
 | PR | Point |
 |---|---|
-| PR-01 | Lock the stack; image and Compose layout; schedule of the reconciler |
+| PR-01 | Resolved: stack locked (ADR-0018), image and Compose layout (ADR-0022). The reconciler schedule moves to PR-05, where the reconciler exists |
 | PR-03 | Hash-checked import of schemas and catalogs; validator interface |
 | PR-07 | Price snapshot format, conservative estimation formula, reconciliation of unknown outcomes |
 | PR-11, PR-14 | Exact counters and release rules of the step budget under races |

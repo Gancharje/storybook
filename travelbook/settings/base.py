@@ -1,0 +1,222 @@
+"""Environment-driven settings. The names are a stable interface (spec/06).
+
+Every value comes from the environment. A local ``.env`` file is read for
+development only and never overrides a real environment variable. No secret
+is stored in this module or in the repository.
+"""
+
+import os
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+import environ
+from django.core.exceptions import ImproperlyConfigured
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+
+SETTINGS_PROFILE = "base"
+
+env = environ.Env()
+# The untracked ``.env`` file is a convenience for the local profile only. A
+# test or production process takes nothing from a file that happens to sit next
+# to the code; it reads real environment variables. Real variables always win.
+_PROFILE = os.environ.get("DJANGO_SETTINGS_MODULE", "")
+_configured = os.environ.get("TRAVELBOOK_ENV_FILE", "").strip()
+ENV_FILE = BASE_DIR / _configured if _configured else BASE_DIR / ".env"
+if _PROFILE.endswith(".local") and ENV_FILE.is_file():
+    env.read_env(ENV_FILE)
+
+
+def _raw(name):
+    """The variable as written in the environment; an empty string means unset."""
+    return os.environ.get(name, "").strip()
+
+
+def _path(name, default):
+    """A path from the environment; a relative value is taken from the project root."""
+    raw = _raw(name)
+    return BASE_DIR / raw if raw else default
+
+
+def _optional_int(name, default=None):
+    raw = _raw(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise ImproperlyConfigured(f"{name} must be an integer, got {raw!r}") from None
+
+
+def _money(name, default=None):
+    """A finite decimal amount of money, or ``default`` when the variable is unset."""
+    raw = _raw(name)
+    if not raw:
+        return default
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation:
+        raise ImproperlyConfigured(f"{name} must be a decimal amount, got {raw!r}") from None
+    if "e" in raw.lower():
+        # ``1e400`` is a finite decimal and absurd as a budget: plain numbers only.
+        raise ImproperlyConfigured(f"{name} must be a plain decimal amount, got {raw!r}")
+    if not amount.is_finite():
+        # ``NaN`` and ``Infinity`` parse as decimals and would defeat every cap.
+        raise ImproperlyConfigured(f"{name} must be a finite amount, got {raw!r}")
+    return amount
+
+
+# Django core
+
+SECRET_KEY = env.str("DJANGO_SECRET_KEY", default="")
+DEBUG = env.bool("DJANGO_DEBUG", default=False)
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=[])
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+
+INSTALLED_APPS = [
+    # Project: validates the configuration when Django starts.
+    "travelbook.apps.TravelBookConfig",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    # Domain modules, lower layers first (docs/architecture-review.md, section 2).
+    "travelbook.core.apps.CoreConfig",
+    "travelbook.accounts.apps.AccountsConfig",
+    "travelbook.trips.apps.TripsConfig",
+    "travelbook.jobs.apps.JobsConfig",
+    "travelbook.gateway.apps.GatewayConfig",
+    "travelbook.catalog.apps.CatalogConfig",
+    "travelbook.knowledge.apps.KnowledgeConfig",
+    "travelbook.interview.apps.InterviewConfig",
+    "travelbook.editorial.apps.EditorialConfig",
+    "travelbook.artwork.apps.ArtworkConfig",
+    "travelbook.publishing.apps.PublishingConfig",
+    # HTTP entry points.
+    "travelbook.api.apps.ApiConfig",
+    "travelbook.web.apps.WebConfig",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "travelbook.urls"
+WSGI_APPLICATION = "travelbook.wsgi.application"
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+# Storage and static files
+
+DATABASES = {
+    "default": env.db("DATABASE_URL", default="postgresql://travelbook@127.0.0.1:5433/travelbook"),
+}
+DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
+# The application's connections give up when the database is unreachable. A slow
+# development machine may need a longer limit; the readiness probe uses the same
+# value and its own statement timeout (travelbook/core/health.py).
+DATABASES["default"].setdefault("OPTIONS", {}).setdefault(
+    "connect_timeout", env.int("DB_CONNECT_TIMEOUT", default=5)
+)
+
+STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+
+# Originals, proxies, derivatives and PDFs are private: served only through
+# owner-checked views, never from a public media directory (spec/06).
+MEDIA_ROOT_PRIVATE = _path("MEDIA_ROOT_PRIVATE", BASE_DIR / "private-media")
+TRAVELBOOK_FONT_ROOT = _path("TRAVELBOOK_FONT_ROOT", BASE_DIR / ".fonts")
+
+# Accounts
+
+AUTH_USER_MODEL = "accounts.User"
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+USE_TZ = True
+TIME_ZONE = "UTC"
+USE_I18N = True
+LANGUAGE_CODE = "en-us"
+
+# Celery: the broker carries job IDs only; the database stays authoritative.
+
+REDIS_URL = env.str("REDIS_URL", default="redis://127.0.0.1:6379/0")
+CELERY_BROKER_URL = REDIS_URL
+CELERY_TIMEZONE = "UTC"
+CELERY_ENABLE_UTC = True
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+# Provider and models: offline by default. A live call needs a key, a budget and
+# a verified model configuration (checked at start-up, enforced by the gateway).
+
+RUNWARE_API_KEY = env.str("RUNWARE_API_KEY", default="")
+RUNWARE_BASE_URL = env.str("RUNWARE_BASE_URL", default="https://api.runware.ai/v1")
+LLM_MODE = env.str("LLM_MODE", default="offline").strip().lower() or "offline"
+ART_PROVIDER = env.str("ART_PROVIDER", default="local").strip().lower() or "local"
+RUNWARE_MODEL_L1 = env.str("RUNWARE_MODEL_L1", default="google:gemma@4-31b")
+RUNWARE_MODEL_L2 = env.str("RUNWARE_MODEL_L2", default="deepseek:v4@flash")
+RUNWARE_MODEL_L3 = env.str("RUNWARE_MODEL_L3", default="deepseek:v4@flash")
+RUNWARE_MODEL_L4 = env.str("RUNWARE_MODEL_L4", default="deepseek:v4@flash")
+RUNWARE_MODEL_L5 = env.str("RUNWARE_MODEL_L5", default="deepseek:v4@flash")
+RUNWARE_ART_SIMPLE_MODEL = env.str("RUNWARE_ART_SIMPLE_MODEL", default="runware:400@4")
+RUNWARE_ART_COMPLEX_MODEL = env.str(
+    "RUNWARE_ART_COMPLEX_MODEL", default="alibaba:qwen-image@2.1-turbo"
+)
+MODEL_CONFIG_PATH = _path("MODEL_CONFIG_PATH", BASE_DIR / "config" / "runware_models.json")
+
+# Budget ledger: an unset PROJECT_BUDGET_USD blocks live calls. Amounts are
+# decimal and share one ledger that is never reset (spec/06, spec/07).
+
+PROJECT_BUDGET_USD = _money("PROJECT_BUDGET_USD")
+DEV_TOTAL_BUDGET_USD = _money("DEV_TOTAL_BUDGET_USD")
+DEV_STAGE_BUDGETS_PATH = _path("DEV_STAGE_BUDGETS_PATH", None)
+MAX_LLM_CALLS = _optional_int("MAX_LLM_CALLS")
+MAX_PROJECT_TOKENS = _optional_int("MAX_PROJECT_TOKENS")
+
+# Resource caps. Defaults are the owner-approved MVP values: configurable
+# downward for tests, never raised without a separate scope approval.
+
+MAX_LLM_ATTEMPTS = env.int("MAX_LLM_ATTEMPTS", default=2)
+MAX_VISION_CONCURRENCY = env.int("MAX_VISION_CONCURRENCY", default=2)
+MAX_TEXT_CONCURRENCY = env.int("MAX_TEXT_CONCURRENCY", default=2)
+MAX_PHOTOS = env.int("MAX_PHOTOS", default=200)
+MAX_IMAGE_BYTES = env.int("MAX_IMAGE_BYTES", default=20971520)
+MAX_IMAGE_PIXELS = env.int("MAX_IMAGE_PIXELS", default=50000000)
+MAX_STORY_CHARS = env.int("MAX_STORY_CHARS", default=12000)
+MAX_STORY_SUBMISSIONS = env.int("MAX_STORY_SUBMISSIONS", default=100)
+MAX_SYSTEM_STEPS = env.int("MAX_SYSTEM_STEPS", default=40)
+MAX_INITIAL_FUNNELS = env.int("MAX_INITIAL_FUNNELS", default=8)
+MAX_EXTRA_BRANCHES = env.int("MAX_EXTRA_BRANCHES", default=2)
+MAX_BRANCH_DEPTH = env.int("MAX_BRANCH_DEPTH", default=2)
+MAX_EXTRA_STEPS = env.int("MAX_EXTRA_STEPS", default=10)
+MAX_CLARIFICATIONS = env.int("MAX_CLARIFICATIONS", default=2)
+MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
+MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
+MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)

@@ -1,0 +1,18 @@
+# An allowlist: the build context starts with nothing and lists what the image
+# needs. A new file must be added here on purpose; nothing private can reach the
+# image by being present in a checkout. The CI ``docker`` job asserts the result.
+*
+!manage.py
+!pyproject.toml
+!uv.lock
+!travelbook
+!travelbook/**
+!deploy
+!deploy/**
+# One file out of the tools directory. Re-including the directory alone would
+# take every file in it, so its other content is excluded again.
+!tools
+tools/*
+!tools/fetch_fonts.py
+**/__pycache__
+**/*.pyc

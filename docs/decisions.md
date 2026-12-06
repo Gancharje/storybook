@@ -32,7 +32,12 @@ against the baseline. Reference research and the v0.3 archive are never pushed.
 
 ## ADR-0002 — Stack pins
 
-*Status: accepted in principle (PR-00); exact lock is produced and verified in PR-01*
+*Status: accepted in principle (PR-00); locked in PR-01 (`uv.lock`, ADR-0018)*
+
+**Amended (PR-01).** Two packages were added to the list of the decision:
+`whitenoise` 6.12.0 (serves static files from the application; MIT) and
+`coverage` 7.18.0 (development only; Apache-2.0). All other pins resolve exactly
+as named, together, on Python 3.12.
 
 **Context.** The specification requires Django 5.2 LTS on Python 3.12 and
 verified, locked versions rather than "latest".
@@ -42,8 +47,12 @@ verified, locked versions rather than "latest".
 Pillow 13, pydantic 2 and jsonschema 4 for local validation, reportlab 5 with
 svglib 2 for the PDF renderer, pytest 9 with pytest-django 4, Ruff, Gunicorn.
 The OpenAI SDK is used only as an HTTP client for Runware's OpenAI-compatible
-endpoint, with its automatic retries disabled. Full pins are locked in PR-01
-after resolving them together on Python 3.12 and in the Linux image.
+endpoint, with its automatic retries disabled. Full pins were locked in PR-01
+after resolving them together on Python 3.12 (`uv.lock`: 91 third-party
+packages with hashes for all platforms, plus the project itself, which is not
+built and has none). The same lock is installed in the Linux image by the
+CI `docker` job, so a version that resolves on Windows but not in the image
+fails that job and not a later deployment.
 
 **Consequences.** Upgrades are deliberate PRs. The newest major Django (6.1) is
 not used because the specification names the 5.2 LTS line.
@@ -269,7 +278,7 @@ and again on the server in PR-36.
 
 ## ADR-0014 — Django modular monolith layout
 
-*Status: accepted (PR-00), to be reviewed again in PR-01*
+*Status: accepted (PR-00); implemented in PR-01, the import rules are enforced by ADR-0024*
 
 **Context.** The specification fixes a Django modular monolith with five runtime
 roles and forbids microservices, generic repositories and extra semantic
@@ -332,3 +341,284 @@ the project subagents after the owner reloads the session.
 
 **Consequences.** The findings of that review were fixed before the merge and
 are summarised in the pull-request description.
+
+## ADR-0018 — Locked dependencies, installed by uv
+
+*Status: accepted (PR-01)*
+
+**Context.** ADR-0002 names the stack to lock; the specification requires
+verified, locked versions. The development machine is Windows, the image and CI
+run Linux, so one lock must cover both.
+
+**Decision.** `pyproject.toml` holds exact versions; `uv.lock` (uv 0.13.8,
+required by `[tool.uv]`) holds hashes for all platforms. `uv sync --locked`
+installs exactly the lock, in development, in CI and in the image, and fails
+when `pyproject.toml` and the lock disagree. The project itself is not built
+into a wheel (`package = false`): Django finds it from the working directory.
+Development tools (pytest, Ruff, Bandit, pip-audit, coverage, pypdf, fonttools)
+form the `dev` group and never enter the image.
+
+**Consequences.** An upgrade is a deliberate change of both files. A version
+that resolves on one platform but not the other fails the lock, not a later
+build.
+
+## ADR-0019 — Settings profiles and validation at start-up
+
+*Status: accepted (PR-01)*
+
+**Context.** The configuration names of the specification are a stable
+interface. A wrong configuration must not be discovered on the first request or,
+worse, on the first paid call.
+
+**Decision.** `travelbook/settings/base.py` reads every value from the
+environment and defines all names of the specification with the documented
+defaults. A relative path resolves against the project root. Three profiles
+build on it: `local` (debug on by default, a random signing key kept in the
+ignored `var/` directory, the only profile that reads an untracked `.env`, which
+never overrides a real variable), `production` (debug off, secure cookies, TLS
+through the reverse proxy) and `test`. A process that was never told which
+profile to use does not get the development one: the WSGI and Celery entry
+points default to the production settings, which refuse to start without a
+signing key; only the command line (`manage.py`) defaults to `local`.
+`travelbook.core.config.validate_settings` runs when Django starts, in every
+process, and refuses to start on: a missing signing key; outside debug a key
+that is short, a pattern (fewer than 16 different characters) or a known
+placeholder, the one the local profile generates included; no allowed hosts
+outside debug, or a wildcard, a leading-dot pattern, a port number or a bare
+IPv6 address in them; an unknown mode; a paid mode without key, budget or model
+configuration file, or, outside the production profile, without
+`DEV_TOTAL_BUDGET_USD` (the development authorisation, which the project budget
+may not exceed); a budget that is not a finite plain decimal, is negative or
+lies above the development cap; a cap above the owner-approved ceilings (200
+photos, 80 book pages); private storage inside a served directory; a production
+profile without TLS settings. Money is read as `Decimal`, written without an
+exponent; an unset `PROJECT_BUDGET_USD` means that live calls are blocked. The
+model file is checked for existence here; its contents are verified from PR-06
+on, when the gateway loads it.
+
+**Consequences.** A new rule is a new test in `tests/test_settings.py`. The
+deployment checklist (`manage.py check --deploy`) is evaluated in PR-35.
+
+## ADR-0020 — Health and readiness endpoints
+
+*Status: accepted (PR-01)*
+
+**Context.** Containers and the release script need probes. Probes must be
+cheap, must return in bounded time and must not disclose users or configuration.
+
+**Decision.** `GET /healthz` is liveness: it answers as long as the process
+answers. `GET /readyz` is readiness: the database answers a query and the
+private storage directory exists and is writable; otherwise it answers 503. The
+broker is reported (`ok` or `error`) but does not decide readiness: pages are
+served without it, and the reconciler (PR-05) re-enqueues what the broker lost.
+Every check is bounded in time, so that a service that hangs cannot hold every
+worker: the probe opens a database connection of its own, exactly as the
+application would, with the application's connect timeout
+(`DB_CONNECT_TIMEOUT`, 5 seconds) and a statement timeout of 2 seconds, and it
+asks the broker once, with a 2 second socket timeout and no retry.
+`readiness()` returns within ten seconds whatever the services do. The body
+carries check names and `ok`/`error` only; details go to the log as an
+exception class name. Both answers carry `Cache-Control: no-store`. The
+production profile redirects plain HTTP to HTTPS; the two probes are exempt
+(`SECURE_REDIRECT_EXEMPT`), because a container health check speaks HTTP on the
+private network and would otherwise be answered with a redirect.
+
+**Consequences.** The web health check of the Compose stack and CI call
+`/readyz` and wait longer than ten seconds; the worker is checked with `celery
+inspect ping`. The release script (PR-35) uses both endpoints.
+
+## ADR-0021 — A custom user model from the first migration
+
+*Status: accepted (PR-01)*
+
+**Context.** Django cannot replace the user model after migrations depend on
+it. Accounts, invitations and the sign-up gate are implemented in PR-02.
+
+**Decision.** PR-01 creates `accounts.User` as a minimal `AbstractUser`
+subclass and sets `AUTH_USER_MODEL`. It adds no field and no credential;
+sign-up, login and the invite gate are PR-02.
+
+**Consequences.** Later PRs extend the model with ordinary migrations. The
+test suite checks that the stock `auth_user` table is never created.
+
+## ADR-0022 — Image and Compose layout
+
+*Status: accepted (PR-01); the production overlay follows in PR-35*
+
+**Context.** The specification asks for default Compose services (web, worker,
+postgres, redis), one image for web and worker, health checks, named volumes and
+an init migration command, a non-root container and pinned dependencies.
+
+**Decision.** One multi-stage `Dockerfile`: uv and the Python base image are
+pinned by digest; dependencies are installed from the lock in a separate layer;
+the eight fonts are fetched by `tools/fetch_fonts.py` at build time (ADR-0004)
+and baked into the image. The build context is an allowlist (`.dockerignore`):
+only the application, the entry point, the font fetch, `manage.py`,
+`pyproject.toml` and the lock reach the image; of `tools/` the one file
+`fetch_fonts.py`, because re-including a directory would take every file in it.
+The CI `docker` job asserts the content of `/app`. Code and dependencies belong
+to root; the process runs as user `travelbook` (uid 10001) with the production
+profile. `deploy/entrypoint.sh` collects static files for the web process and
+checks that migrations are applied before a worker starts. `compose.yaml` runs
+`postgres` and `redis` without public ports, a one-shot `migrate` service that
+web and worker wait for, and binds the application port to the host loopback
+only; Redis keeps an append-only file and never evicts. A container receives
+only the variables that `compose.yaml` names, interpolated from the environment
+or the untracked `.env`: nothing else of a development `.env` reaches a
+production-profile container, and the font root of the image is set explicitly.
+The web health check calls the readiness probe with host `127.0.0.1`, so that
+host is always added to `ALLOWED_HOSTS`. Stop grace periods exceed the graceful
+timeouts of the processes (web 45 s, worker 300 s), so a running job has five
+minutes to finish instead of being killed mid-call; task time limits are set
+with the first tasks (PR-05). Images for PostgreSQL 17, Redis 8 and uv are
+pinned by digest as well.
+
+**Consequences.** The image cannot be built on the development machine (no
+Docker, ADR-0013); the CI `docker` job is the authority and builds and runs the
+whole stack on every pull request. Gunicorn's `--forwarded-allow-ips` is left at
+its default (loopback inside the container): which proxy address may set
+`X-Forwarded-Proto` is decided with the reverse proxy in PR-35.
+
+## ADR-0023 — CI jobs and required checks
+
+*Status: accepted (PR-01)*
+
+**Context.** The specification requires offline CI on every pull request: lint,
+migrations, tests, image build, secret scan.
+
+**Decision.** Six jobs, none with a secret or a live provider call (package
+registries, the font host and the advisory databases are reached over the
+network): `engineering-kit` and `secret-scan` (unchanged), `lint` (Ruff,
+Makefile), `security` (licence check, pin check, Bandit, pip-audit over the
+lock), `test` (PostgreSQL and Redis service containers, migrations, pytest with
+coverage; its management commands run with the test profile) and `docker`
+(build, unprivileged user, the content of `/app` equal to what the allowlist
+names, refusal without a signing key, full Compose stack with the default TLS
+settings and the probes asserted on their body). The PostgreSQL service
+container uses trust authentication and is published on the runner's loopback
+interface only: it lives for one job and has no credential to leak. uv uses the
+interpreter that `setup-python` provides. All six are required by the ruleset on
+`main`. Image digests and action commits are recorded in
+`docs/image-pins.json` by `tools/check_pins.py --update` and compared offline on
+every run: each image reference in `Dockerfile` and `compose.yaml` (`FROM`,
+`COPY --from`, `RUN --mount=from=` and `image:`) must carry exactly the recorded
+pin, a reference built from a variable or an image outside the record fails,
+and every `uses:` line of every workflow file must name a recorded action at a
+full commit. Bandit reports medium and higher. The five low findings are kept
+and not waived: the import of `subprocess` in `tools/pg_cluster.py`, its uses
+with an argument list and no shell (the safe form), and the `ps` it calls by
+name for the macOS branch. No waiver exists: the tools that fetch from the
+network accept HTTPS only, for redirects as well. The
+engineering-kit hygiene scan covers application code, tests and the build files
+as well. In source, where a message names a credential variable as often as a
+value follows it, the rule "a named credential has a value" gives way to a
+stricter one: a quoted string of eight or more characters assigned to such a
+name. Gitleaks, which runs before every push and in CI, looks for high-entropy
+strings; a human-chosen password of low entropy is not what it finds, which is
+why the hygiene rules exist in addition.
+
+**Consequences.** A new job becomes required when it is introduced. A published
+advisory for a locked package fails `security` until the lock is updated.
+
+## ADR-0024 — The import rules are a test
+
+*Status: accepted (PR-01)*
+
+**Context.** The module map of `docs/architecture-review.md` is a layered
+graph; a cycle or a shortcut would be invisible in review.
+
+**Decision.** `tests/test_architecture.py` parses every module under
+`travelbook/` and follows each import to the module the name really comes from,
+so a re-export through another module does not hide its origin, whichever way it
+was made (`from x import y`, or `import a.b as c` and then `from x import c`).
+It fails on: an import outside the table of the map; an import of another
+module's `models`, a module or a package (they are reached through that
+module's services), in entry points as well; an import of the task module, of
+Celery or of its broker library outside the project files and `jobs`; an import
+of a settings, URL or Celery module from domain code; an entry point importing
+the provider adapter; a project file importing a domain module other than entry
+points and `core`; any project import in a domain package `__init__` (no
+re-exports); a dynamic import in domain code: `importlib` (also when imported
+from its parent), `django.utils.module_loading`, `__import__`, `exec` and
+`eval`; and a project module named in a string literal written out in full
+(the `name` of an `AppConfig` class excepted). Imports under
+`if TYPE_CHECKING:` do not count; their `else` branch does. The table itself is
+checked to be acyclic, and the checker is tested against synthetic imports.
+Celery searches only `travelbook.jobs` for a task module.
+
+What the test cannot see, and a review therefore covers: an alias made by
+assignment (`Trip = models.Trip`); a module name put together at run time (an
+f-string, concatenation); a model named by label
+(`apps.get_model("trips", "Trip")`). Relation strings (`ForeignKey("trips.Trip")`)
+are wanted: they are how lower layers refer to a model without importing it.
+
+**Consequences.** A change to the module map is a change to this test and to
+the architecture review, visible in the same pull request.
+
+## ADR-0025 — Development without Docker
+
+*Status: accepted (PR-01); implements ADR-0003*
+
+**Context.** The development machine has PostgreSQL binaries but no
+administrator rights, no Docker and no Redis.
+
+**Decision.** Three standard-library helpers. `tools/pg_cluster.py` creates,
+starts and stops a private cluster on `127.0.0.1:5433`: trust authentication on
+loopback only, started detached so that it never hangs a console, and a marker
+file that makes the tool refuse any cluster it did not create, so the system
+service is never touched. Nothing is signalled on the strength of a number:
+`pg_ctl stop` signals the process named in `postmaster.pid`, and after a crash
+or a power loss that number can belong to any other program. The tool therefore
+looks at the process itself and stops it only when it is a PostgreSQL server
+started with this data directory; a file that names another process is stale
+and is removed by `start`, `stop` and `restart`, and one that cannot be judged
+stops the command with an error. On Windows the data directory must consist of
+ASCII characters only, unless the system code page is UTF-8: PostgreSQL there
+takes its arguments and writes `postmaster.pid` in the system code page, and a
+server started in a directory with other characters reports a different path
+than the one it was given (observed with PostgreSQL 16); every command refuses
+such a directory before it does anything. `tools/make_env.py` writes an
+untracked `.env` with generated secrets, readable by the owner only where the
+system has file modes; the file is written in one step, and a refresh keeps
+every value that is not blank, including variables the example does not name.
+It also creates the private storage directory, without which the readiness
+probe answers 503. `tools/fetch_fonts.py` fetches and verifies the fonts. Tests
+use the private cluster and run Celery tasks in process; the broker itself is
+exercised in CI by the Compose stack (the worker health check goes through
+Redis), and task code against a broker is tested from PR-05 on.
+
+**Consequences.** Nothing in the application depends on these tools; the image
+uses only the font fetch.
+
+## ADR-0026 — Licence verification of the lock
+
+*Status: accepted (PR-01)*
+
+**Context.** The specification requires pinned dependencies with verified
+licences. PyPI licence metadata is inconsistent (PEP 639 expressions,
+classifiers, free text), and CI must not depend on the network for the check.
+
+**Decision.** `tools/check_licenses.py --update` (maintainer, network) derives
+one SPDX expression per locked package from PyPI, refuses to guess where the
+metadata is ambiguous and records the result with the SHA-256 of `uv.lock` in
+`docs/dependency-licenses.json`. The default mode `--check` (offline, CI job
+`security`) fails when the lock changed, a package is missing or a licence is
+not on the allowlist. The allowlist admits MIT, BSD (two and three clauses),
+Apache-2.0, ISC, PSF-2.0, Python-2.0, MIT-CMU, HPND, Zlib, 0BSD, CC0-1.0 and the
+weak copyleft licences MPL-2.0 and LGPL (2.1, 3.0) for unmodified libraries, in
+AND/OR combinations; strong copyleft, source-available and unknown licences
+fail. Development tools follow the same allowlist. Twelve packages whose
+metadata says only "BSD" were confirmed by hand against the licence file in the
+wheel; each override in the tool names its version and evidence, so a version
+change asks for a new confirmation. A copyleft, source-available or
+proprietary licence named without a version next to a permissive one ("MIT AND
+GPL", "MIT, CDDL 1.0", "Apache-2.0 WITH Commons-Clause") is refused, not read
+as the permissive licence. The metadata fetch accepts HTTPS only, also for
+redirects, and bounds the size of a response.
+
+**Consequences.** All 91 locked packages pass (53 runtime, 38 development).
+Weak copyleft applies to three runtime libraries used unmodified: `psycopg` and
+`psycopg-binary` (LGPL-3.0-only) and `svglib` (LGPL-3.0-or-later). The record
+describes the declared licence of each package, not libraries bundled inside
+wheels (for example `lxml` bundles `libiconv` under LGPL 2.1, and `pypdfium2`
+bundles PDFium); those are listed in the release attribution.

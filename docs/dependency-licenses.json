@@ -1,0 +1,574 @@
+{
+  "schema": 1,
+  "lock_sha256": "41354e24393d08bb378aeb8885f2445f79fc3938668aa3a0141418f30bfbe5ea",
+  "generated_from": "uv.lock via tools/check_licenses.py --update",
+  "policy": {
+    "allow": [
+      "MIT",
+      "BSD-2-Clause",
+      "BSD-3-Clause",
+      "Apache-2.0",
+      "ISC",
+      "MPL-2.0",
+      "LGPL-2.1-only",
+      "LGPL-2.1-or-later",
+      "LGPL-3.0-only",
+      "LGPL-3.0-or-later",
+      "PSF-2.0",
+      "Python-2.0",
+      "MIT-CMU",
+      "HPND",
+      "Zlib",
+      "0BSD",
+      "CC0-1.0"
+    ]
+  },
+  "packages": {
+    "amqp": {
+      "version": "5.4.2",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "annotated-types": {
+      "version": "0.8.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "anyio": {
+      "version": "4.16.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "asgiref": {
+      "version": "3.13.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "attrs": {
+      "version": "26.1.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "bandit": {
+      "version": "1.9.4",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "billiard": {
+      "version": "4.3.2",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "boolean-py": {
+      "version": "5.0",
+      "license": "BSD-2-Clause",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "cachecontrol": {
+      "version": "0.15.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "celery": {
+      "version": "5.7.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "certifi": {
+      "version": "2026.11.20",
+      "license": "MPL-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "charset-normalizer": {
+      "version": "3.5.3",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "click": {
+      "version": "8.5.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "click-didyoumean": {
+      "version": "0.3.1",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "classifier"
+    },
+    "click-plugins": {
+      "version": "1.1.1.2",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "click-repl": {
+      "version": "0.4.1",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "colorama": {
+      "version": "0.4.6",
+      "license": "BSD-3-Clause",
+      "scope": "dev",
+      "source": "manual"
+    },
+    "coverage": {
+      "version": "7.18.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "cssselect2": {
+      "version": "0.10.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "cyclonedx-python-lib": {
+      "version": "11.14.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "defusedxml": {
+      "version": "0.7.1",
+      "license": "PSF-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "django": {
+      "version": "5.2.20",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "django-environ": {
+      "version": "0.14.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "filelock": {
+      "version": "4.3.3",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "fonttools": {
+      "version": "4.69.1",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "gunicorn": {
+      "version": "27.0.1",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "h11": {
+      "version": "0.16.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "classifier"
+    },
+    "httpcore2": {
+      "version": "2.18.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "httpx2": {
+      "version": "2.18.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "httpx2-jsfetch": {
+      "version": "1.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "idna": {
+      "version": "3.21",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "iniconfig": {
+      "version": "2.3.1",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "jiter": {
+      "version": "0.19.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "jsonschema": {
+      "version": "4.26.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "jsonschema-specifications": {
+      "version": "2025.9.1",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "kombu": {
+      "version": "5.7.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "license-expression": {
+      "version": "30.4.4",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "lxml": {
+      "version": "6.2.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "markdown-it-py": {
+      "version": "4.3.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "mdurl": {
+      "version": "0.1.2",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "msgpack": {
+      "version": "1.2.4",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "openai": {
+      "version": "3.65.0",
+      "license": "Apache-2.0",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "packageurl-python": {
+      "version": "0.17.6",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "packaging": {
+      "version": "26.4",
+      "license": "Apache-2.0 OR BSD-2-Clause",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pillow": {
+      "version": "13.0.0",
+      "license": "MIT-CMU",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "pip": {
+      "version": "26.3",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pip-api": {
+      "version": "0.0.35",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "pip-audit": {
+      "version": "2.10.1",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "pip-requirements-parser": {
+      "version": "32.0.1",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "platformdirs": {
+      "version": "4.14.9",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pluggy": {
+      "version": "1.7.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "prompt-toolkit": {
+      "version": "3.0.53",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "psycopg": {
+      "version": "3.3.9",
+      "license": "LGPL-3.0-only",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "psycopg-binary": {
+      "version": "3.3.9",
+      "license": "LGPL-3.0-only",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "py-serializable": {
+      "version": "2.2.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "pydantic": {
+      "version": "2.14.4",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "pydantic-core": {
+      "version": "2.50.5",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "pygments": {
+      "version": "2.21.0",
+      "license": "BSD-2-Clause",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pyparsing": {
+      "version": "3.3.3",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pypdf": {
+      "version": "7.2.0",
+      "license": "BSD-3-Clause",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pypdfium2": {
+      "version": "5.15.2",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "pytest": {
+      "version": "9.2.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "pytest-django": {
+      "version": "4.14.0",
+      "license": "BSD-3-Clause",
+      "scope": "dev",
+      "source": "license-text"
+    },
+    "python-dateutil": {
+      "version": "2.9.0.post0",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "pyyaml": {
+      "version": "6.0.4",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "redis": {
+      "version": "8.2.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "referencing": {
+      "version": "0.37.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "reportlab": {
+      "version": "5.1.3",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "requests": {
+      "version": "2.34.2",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "rich": {
+      "version": "15.0.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "rpds-py": {
+      "version": "2026.9.1",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "ruff": {
+      "version": "0.17.6",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "six": {
+      "version": "1.17.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "classifier"
+    },
+    "sniffio": {
+      "version": "1.3.1",
+      "license": "Apache-2.0 OR MIT",
+      "scope": "runtime",
+      "source": "classifier"
+    },
+    "sortedcontainers": {
+      "version": "2.4.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "sqlparse": {
+      "version": "0.6.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "stevedore": {
+      "version": "5.10.0",
+      "license": "Apache-2.0",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "svglib": {
+      "version": "2.5.0",
+      "license": "LGPL-3.0-or-later",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "tinycss2": {
+      "version": "1.5.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "tomli": {
+      "version": "2.5.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "tomli-w": {
+      "version": "1.2.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "classifier"
+    },
+    "truststore": {
+      "version": "0.10.5",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "typing-extensions": {
+      "version": "4.16.0",
+      "license": "PSF-2.0",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "typing-inspection": {
+      "version": "0.4.5",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "tzdata": {
+      "version": "2026.6",
+      "license": "Apache-2.0",
+      "scope": "runtime",
+      "source": "license-text"
+    },
+    "tzlocal": {
+      "version": "5.4.5",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    },
+    "urllib3": {
+      "version": "2.8.0",
+      "license": "MIT",
+      "scope": "dev",
+      "source": "license-expression"
+    },
+    "vine": {
+      "version": "5.1.0",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "wcwidth": {
+      "version": "0.9.6",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "classifier"
+    },
+    "webencodings": {
+      "version": "0.6.1",
+      "license": "BSD-3-Clause",
+      "scope": "runtime",
+      "source": "manual"
+    },
+    "whitenoise": {
+      "version": "6.12.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "source": "license-expression"
+    }
+  }
+}
