@@ -298,3 +298,224 @@ jobs:
           if [ -n "${DJANGO_SECRET_KEY:-}" ]; then
             docker compose down --volumes --remove-orphans
           fi
+
+  # Added with the production deployment (PR-35). The stack of the server, with
+  # its proxy, is brought up here with values made up for this job, and the
+  # scripts of deploy/ run against it: a release, a backup, a restore, a second
+  # release and the rollback from it. No secret of anybody is involved: the two
+  # secrets of the stack are random and live for one job, paid processing is
+  # off, and the name of the site is one that resolves to nobody, for which
+  # Caddy issues a certificate of its own. Nothing here reaches a server.
+  production-smoke:
+    name: production-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SITE: travelbook.localhost
+      # Where the scripts of deploy/ keep things on this runner, instead of the
+      # directories of a server (/etc/travelbook and the like).
+      TRAVELBOOK_ENV_FILE: ${{ runner.temp }}/travelbook/travelbook.env
+      TRAVELBOOK_STATE_DIR: ${{ runner.temp }}/travelbook/state
+      TRAVELBOOK_BACKUP_DIR: ${{ runner.temp }}/travelbook/backups
+      TRAVELBOOK_BACKUP_PASSPHRASE_FILE: ${{ runner.temp }}/travelbook/backup-passphrase
+      TRAVELBOOK_BACKUP_TARGET: ${{ runner.temp }}/travelbook/off-host
+      TRAVELBOOK_CURL_CACERT: ${{ runner.temp }}/travelbook/caddy-root.crt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image, and a second one to roll back from
+        # The second has the same layers and one label changed: another image,
+        # so that a rollback can be seen by the image that runs afterwards.
+        run: |
+          docker build --tag travelbook:smoke .
+          docker build --label org.opencontainers.image.version=rollback-target --tag travelbook:smoke-rollback .
+      - name: The image took no environment file in
+        run: |
+          docker run --rm --entrypoint sh travelbook:smoke -ec '
+            test "$(id -u)" = 10001
+            ! find /app /opt/travelbook -name ".env*" | grep -q .
+          '
+      - name: Secrets of the stack (random, for this job only; nothing is committed)
+        # Every later step reads them: a stack that failed to start is still
+        # inspected and stopped.
+        run: |
+          DATABASE="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          SIGNING="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          printf '::add-mask::%s\n' "$DATABASE" "$SIGNING"
+          printf 'POSTGRES_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\n' "$DATABASE" "$SIGNING" >> "$GITHUB_ENV"
+      - name: Environment file with synthetic values, made from the template
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$TRAVELBOOK_ENV_FILE")" "$TRAVELBOOK_STATE_DIR" "$TRAVELBOOK_BACKUP_DIR" "$TRAVELBOOK_BACKUP_TARGET"
+          # The five values the template marks as required, filled in as the
+          # runbook says; everything else keeps the value of the template.
+          sed \
+            -e "s|^TRAVELBOOK_DOMAIN=.*|TRAVELBOOK_DOMAIN=$SITE|" \
+            -e "s|^ALLOWED_HOSTS=.*|ALLOWED_HOSTS=$SITE|" \
+            -e "s|^CSRF_TRUSTED_ORIGINS=.*|CSRF_TRUSTED_ORIGINS=https://$SITE|" \
+            -e "s|^DJANGO_SECRET_KEY=\$|DJANGO_SECRET_KEY=$DJANGO_SECRET_KEY|" \
+            -e "s|^POSTGRES_PASSWORD=\$|POSTGRES_PASSWORD=$POSTGRES_PASSWORD|" \
+            .env.production.example > "$TRAVELBOOK_ENV_FILE"
+          chmod 600 "$TRAVELBOOK_ENV_FILE"
+          # Paid processing stays off: the provider has no key here.
+          test "$(grep -c '^RUNWARE_API_KEY=$' "$TRAVELBOOK_ENV_FILE")" = 1
+          printf 'a passphrase made up for the backup of this job\n' > "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE"
+          chmod 600 "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE"
+          # The repository holds its two templates and no environment file with values.
+          find . -name '.env*' -not -path './.git/*' | LC_ALL=C sort > "$RUNNER_TEMP/env-files"
+          printf './.env.example\n./.env.production.example\n' | diff - "$RUNNER_TEMP/env-files"
+      - name: First release of the production stack, with the release script
+        # The certificate authority of the proxy is made when the proxy first
+        # runs: the checks over TLS come right after, with it.
+        run: |
+          set -euo pipefail
+          NEW="$(docker image inspect --format '{{.Id}}' travelbook:smoke)"
+          bash deploy/deploy.sh "$NEW" --skip-https-check
+          caddy="$(docker ps --filter label=com.docker.compose.project=travelbook --filter label=com.docker.compose.service=caddy --quiet | head -n 1)"
+          test -n "$caddy"
+          docker cp "$caddy:/data/caddy/pki/authorities/local/root.crt" "$TRAVELBOOK_CURL_CACERT"
+          echo "NEW=$NEW" >> "$GITHUB_ENV"
+      - name: Through the proxy over TLS, as a visitor without a session
+        run: |
+          set -euo pipefail
+          tls=(--cacert "$TRAVELBOOK_CURL_CACERT" --resolve "$SITE:443:127.0.0.1" --silent --show-error)
+          code() { curl "${tls[@]}" --output /dev/null --write-out '%{http_code}' "$1"; }
+          # Plain HTTP never reaches the application: the proxy redirects.
+          plain=(--resolve "$SITE:80:127.0.0.1" --output /dev/null --write-out '%{http_code}')
+          case "$(curl "${plain[@]}" "http://$SITE/accounts/login/")" in
+            301 | 308) ;;
+            *) echo "plain HTTP was answered with a page"; exit 1 ;;
+          esac
+          for probe in healthz readyz; do
+            curl "${tls[@]}" --fail "https://$SITE/$probe" | grep --quiet '"status": "ok"'
+          done
+          headers="$(curl "${tls[@]}" --dump-header - --output /dev/null "https://$SITE/accounts/login/")"
+          grep --ignore-case --quiet '^strict-transport-security:' <<< "$headers"
+          grep --ignore-case --quiet '^set-cookie: csrftoken=.*secure' <<< "$headers"
+          if grep --ignore-case --quiet '^server:' <<< "$headers"; then echo "the proxy names its software"; exit 1; fi
+          # A private page leads to the sign-in page, the API answers 401, a file 404.
+          test "$(code "https://$SITE/trips/")" = 302
+          test "$(code "https://$SITE/api/v1/trips")" = 401
+          test "$(code "https://$SITE/trips/00000000-0000-0000-0000-000000000000/files/x.png")" = 404
+          # A sign-in posted through the proxy passes the CSRF check of the application:
+          # a refused request would be 403, a missing scheme a redirect.
+          jar="$RUNNER_TEMP/jar"
+          curl "${tls[@]}" --cookie-jar "$jar" --output /dev/null "https://$SITE/accounts/login/"
+          token="$(awk '$6 == "csrftoken" { print $7 }' "$jar")"
+          test -n "$token"
+          test "$(curl "${tls[@]}" --cookie "$jar" --cookie-jar "$jar" --output /dev/null \
+            --write-out '%{http_code}' --data-urlencode "csrfmiddlewaretoken=$token" \
+            --data-urlencode "username=smoke-nobody" --data-urlencode "password=not-the-one" \
+            --referer "https://$SITE/accounts/login/" "https://$SITE/accounts/login/")" = 200
+      - name: Nothing but the proxy publishes a port
+        run: |
+          set -euo pipefail
+          container() {
+            docker ps --filter label=com.docker.compose.project=travelbook \
+              --filter label=com.docker.compose.service="$1" --quiet | head -n 1
+          }
+          for service in web worker postgres redis; do
+            id="$(container "$service")"
+            test -n "$id"
+            if docker inspect --format '{{json .NetworkSettings.Ports}}' "$id" | grep --quiet HostPort; then
+              echo "$service publishes a port"; exit 1
+            fi
+          done
+          docker port "$(container caddy)" | awk '{ print $1 }' | LC_ALL=C sort -u > "$RUNNER_TEMP/published"
+          printf '443/tcp\n80/tcp\n' | diff - "$RUNNER_TEMP/published"
+      - name: The secrets of this job are nowhere in the image
+        # The image is searched for the two values of this job. They are masked
+        # in the log and written nowhere.
+        env:
+          PROBE_SIGNING: ${{ env.DJANGO_SECRET_KEY }}
+          PROBE_DATABASE: ${{ env.POSTGRES_PASSWORD }}
+        run: |
+          set -euo pipefail
+          docker run --rm --env PROBE_SIGNING --env PROBE_DATABASE --entrypoint sh travelbook:smoke -ec '
+            if grep -raFq -- "$PROBE_SIGNING" /app || grep -raFq -- "$PROBE_DATABASE" /app; then
+              echo "ERROR: a secret of the deployment is in the image"; exit 1
+            fi
+          '
+      - name: Synthetic state, a backup, a change, and the restore that undoes it
+        run: |
+          set -euo pipefail
+          export TRAVELBOOK_IMAGE="$NEW"
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          smoke() { "${compose[@]}" exec -T web python -c "$(cat deploy/smoke_state.py)" "$1"; }
+          smoke seed
+          smoke state | tee "$RUNNER_TEMP/state"
+          grep --quiet '^STATE ' "$RUNNER_TEMP/state"
+          BACKUP="$(bash deploy/backup.sh)"
+          echo "backup: $BACKUP"
+          test -f "$BACKUP.sha256"
+          # Copied off the host, as the target of this job asks.
+          ls "$TRAVELBOOK_BACKUP_TARGET" | LC_ALL=C sort > "$RUNNER_TEMP/copied"
+          printf '%s\n%s.sha256\n' "$(basename "$BACKUP")" "$(basename "$BACKUP")" | diff - "$RUNNER_TEMP/copied"
+          smoke mutate
+          if smoke state | diff - "$RUNNER_TEMP/state" > /dev/null; then
+            echo "ERROR: the change left the state as it was"; exit 1
+          fi
+          # A backup that was changed by one byte is refused before anything is restored.
+          mkdir "$RUNNER_TEMP/changed"
+          cp "$BACKUP" "$BACKUP.sha256" "$RUNNER_TEMP/changed/"
+          changed="$RUNNER_TEMP/changed/$(basename "$BACKUP")"
+          printf '\377' | dd of="$changed" bs=1 seek=$(( $(stat -c %s "$changed") / 2 )) conv=notrunc status=none
+          if bash deploy/restore.sh --verify-only "$changed" 2>&1 | tee "$RUNNER_TEMP/refused"; then
+            echo "ERROR: a changed backup was accepted"; exit 1
+          fi
+          grep --quiet 'does not match the sum' "$RUNNER_TEMP/refused"
+          bash deploy/restore.sh --verify-only "$BACKUP"
+          bash deploy/restore.sh "$BACKUP" --yes
+          smoke state | diff - "$RUNNER_TEMP/state"
+      - name: A restart of web and worker loses nothing
+        run: |
+          set -euo pipefail
+          export TRAVELBOOK_IMAGE="$NEW"
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          "${compose[@]}" restart web worker
+          "${compose[@]}" up --detach --wait --wait-timeout 240
+          "${compose[@]}" exec -T web python -c "$(cat deploy/smoke_state.py)" state | diff - "$RUNNER_TEMP/state"
+      - name: A second release, then the rollback to the first
+        run: |
+          set -euo pipefail
+          export TRAVELBOOK_IMAGE="$NEW"
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          web() {
+            docker inspect --format '{{.Image}}' "$(docker ps --filter label=com.docker.compose.project=travelbook \
+              --filter label=com.docker.compose.service=web --quiet | head -n 1)"
+          }
+          SECOND="$(docker image inspect --format '{{.Id}}' travelbook:smoke-rollback)"
+          test "$SECOND" != "$NEW"
+          bash deploy/deploy.sh "$SECOND"
+          test "$(web)" = "$SECOND"
+          "${compose[@]}" exec -T web python -c "$(cat deploy/smoke_state.py)" state | diff - "$RUNNER_TEMP/state"
+          # A tag names something that can change: refused before anything happens.
+          if bash deploy/rollback.sh travelbook:smoke 2>&1 | tee "$RUNNER_TEMP/refused"; then
+            echo "ERROR: a tag was accepted for a rollback"; exit 1
+          fi
+          grep --quiet 'digest' "$RUNNER_TEMP/refused"
+          # Back to the release before, from the record the release script keeps.
+          bash deploy/rollback.sh
+          test "$(web)" = "$NEW"
+          "${compose[@]}" exec -T web python -c "$(cat deploy/smoke_state.py)" state | diff - "$RUNNER_TEMP/state"
+          cat "$TRAVELBOOK_STATE_DIR/current"
+      - name: The watchdog finds nothing to do on a healthy stack
+        run: |
+          bash deploy/watchdog.sh
+      - name: The state of the stack and its logs when something failed
+        if: failure()
+        run: |
+          if [ -f "$TRAVELBOOK_ENV_FILE" ]; then
+            stack=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+            TRAVELBOOK_IMAGE=travelbook:smoke "${stack[@]}" ps --all || true
+            TRAVELBOOK_IMAGE=travelbook:smoke "${stack[@]}" logs --no-color --tail 200 || true
+          fi
+      - name: Stop the stack and remove its volumes
+        if: always()
+        # A job that failed before the secrets step has no stack to stop.
+        run: |
+          if [ -n "${DJANGO_SECRET_KEY:-}" ] && [ -f "$TRAVELBOOK_ENV_FILE" ]; then
+            TRAVELBOOK_IMAGE=travelbook:smoke docker compose --file compose.production.yaml \
+              --env-file "$TRAVELBOOK_ENV_FILE" down --volumes --remove-orphans
+          fi

@@ -1,0 +1,13 @@
+# TravelBook: the health check runs every minute, ten minutes after the host
+# started. While one run is active the next one waits: runs never overlap.
+
+[Unit]
+Description=TravelBook: health of the production stack every minute
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
