@@ -203,6 +203,9 @@ jobs:
     timeout-minutes: 25
     env:
       TRAVELBOOK_IMAGE: travelbook:ci
+      # The worker of this stack alone knows the operation of the smoke test of
+      # the jobs (compose.yaml passes the variable to the worker).
+      JOBS_SMOKE: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

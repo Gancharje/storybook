@@ -7,7 +7,7 @@ import pytest
 from django.conf import settings
 
 from tests import process
-from tests.test_settings import valid
+from tests.test_settings import filler, valid
 from travelbook.core import config
 
 # --- Defaults ----------------------------------------------------------------------
@@ -67,6 +67,29 @@ def test_the_environment_sets_the_jobs_settings():
         "b.JOBS_RETRY_MAX_SECONDS, b.JOBS_RESEND_AFTER)",
     )
     assert process.last_line(result) == "15 2 2 9 45"
+
+
+def test_the_handler_of_the_smoke_test_is_registered_where_the_ci_stack_alone_says_so():
+    """``JOBS_SMOKE`` is off in every profile: no deployment knows the
+    operation of the smoke test. The stack the CI starts turns it on, for its
+    worker."""
+    assert settings.JOBS_SMOKE is False
+    # The start-up of the application reads the configuration: a key it accepts.
+    production = {"DJANGO_SECRET_KEY": filler(60), "ALLOWED_HOSTS": "localhost"}
+    stack = {**production, "JOBS_SMOKE": "true"}
+    setting = "import travelbook.settings.production as p; print(p.JOBS_SMOKE)"
+    started = (
+        "import django; django.setup(); "
+        "from travelbook.jobs import registry; print('smoke' in registry.registered())"
+    )
+    # A deployment: the setting is off and nothing registers the handler at its start.
+    for code in (setting, started):
+        result = process.run_process("travelbook.settings.production", production, "-c", code)
+        assert process.last_line(result) == "False", code
+    # The stack of the CI tells its worker: the setting is on, the handler is registered.
+    for code in (setting, started):
+        result = process.run_process("travelbook.settings.production", stack, "-c", code)
+        assert process.last_line(result) == "True", code
 
 
 # --- What the start-up refuses -----------------------------------------------------

@@ -97,6 +97,12 @@ services:
     # every minute) runs inside the worker; this stack has no service of its
     # own for it.
     command: ["celery", "-A", "travelbook", "worker", "-B", "-l", "INFO"]
+    environment:
+      # The worker alone knows the operation of the smoke test of the CI
+      # (``JOBS_SMOKE``): a handler registered in one container cannot run in
+      # another. Nothing else turns it on.
+      <<: *app-environment
+      JOBS_SMOKE: ${JOBS_SMOKE:-false}
     volumes:
       - private-media:/app/private-media
     depends_on:

@@ -9,9 +9,11 @@ payload says. So the smoke test can prove that one job runs once, that a job
 survives the restart of a worker, and that a job of an old revision ends
 stale.
 
-It is registered when the application starts (``travelbook.jobs.apps``), in
-the worker as well: a handler registered in one container cannot run in
-another. No route and no service of the product enqueues it.
+It is registered where ``JOBS_SMOKE`` is on, when the application starts
+(``travelbook.jobs.apps``): in the worker of the Compose stack of the CI
+alone — a handler registered in one container cannot run in another — and
+wherever the command that hands jobs to that worker runs (``smoke_jobs``).
+No route and no service of the product enqueues it.
 """
 
 from __future__ import annotations

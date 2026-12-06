@@ -346,3 +346,9 @@ JOBS_MAX_ATTEMPTS = env.int("JOBS_MAX_ATTEMPTS", default=4)
 JOBS_RETRY_BASE_SECONDS = env.int("JOBS_RETRY_BASE_SECONDS", default=5)
 JOBS_RETRY_MAX_SECONDS = env.int("JOBS_RETRY_MAX_SECONDS", default=300)
 JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
+# The operation of the smoke test of the Compose stack
+# (``travelbook.jobs.smoke``) has a handler only where this is on: in the
+# worker of the stack the CI starts, where a handler registered in one
+# container has to run in another. Nowhere else — it is no work of the
+# product, and no deployment sets it.
+JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)

@@ -77,7 +77,9 @@ class Command(BaseCommand):
         parser.add_argument("--wait", type=int, default=150, help="Seconds to wait at most.")
 
     def handle(self, *args, **options):
-        smoke.register()  # the same handler the worker registered when it started
+        # The handler the worker has where ``JOBS_SMOKE`` is on; this process
+        # registers it for a run under the eager adapter.
+        smoke.register()
         try:
             trip_id = uuid.UUID(str(options["trip"]))
         except (ValueError, AttributeError):
