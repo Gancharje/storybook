@@ -14,7 +14,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, resolve
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.services import FixtureCompleter
-from travelbook.interview import planner, session
+from travelbook.interview import effects, planner, session
 from travelbook.interview.models import Answer, BudgetLedger, Interaction, InterviewSession
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import State
@@ -116,12 +116,15 @@ def test_selected_effects_scope_hero_and_exact_display_charge(trip, monkeypatch)
     assert Answer.objects.count() == Interaction.objects.count() == 4
 
 
-@pytest.mark.parametrize("selection,expected", [
-    ({"status": "skipped"}, "skipped"),
-    ({"option_ids": ["unknown"]}, "unknown"),
-    ({"option_ids": ["no"]}, "not_tried"),
-    ({"status": "declined"}, "declined"),
-])
+@pytest.mark.parametrize(
+    "selection,expected",
+    [
+        ({"status": "skipped"}, "skipped"),
+        ({"option_ids": ["unknown"]}, "unknown"),
+        ({"option_ids": ["no"]}, "not_tried"),
+        ({"status": "declined"}, "declined"),
+    ],
+)
 def test_exceptional_status_has_no_effects(trip, monkeypatch, selection, expected):
     prepared(trip, monkeypatch)
     first = current(trip)
@@ -139,9 +142,7 @@ def test_guard_and_forward_jump_release_unshown_slots(trip, monkeypatch):
     def modify(response):
         stages = response["funnels"][0]["steps"]
         guarded = deepcopy(stages[1]["variants"][0])
-        guarded.update(
-            id="q2_skip", guard_option_ids=["no"], kind="cue", options=[], next_stage=4
-        )
+        guarded.update(id="q2_skip", guard_option_ids=["no"], kind="cue", options=[], next_stage=4)
         stages[1]["variants"].append(guarded)
 
     prepared(trip, monkeypatch, modify)
@@ -165,8 +166,12 @@ def test_stale_question_wrong_options_and_unknown_mixing(trip, monkeypatch):
     row = first["interaction"]
     with pytest.raises(ApiError) as error:
         session.answer(
-            trip.owner, trip.pk, revision=1, key="stale",
-            interaction_id=row["interaction_id"], question_version="wrong",
+            trip.owner,
+            trip.pk,
+            revision=1,
+            key="stale",
+            interaction_id=row["interaction_id"],
+            question_version="wrong",
             option_ids=["mixed"],
         )
     assert error.value.status == 409
@@ -241,3 +246,84 @@ def test_concurrent_first_display_is_charged_once(trip, monkeypatch):
     assert Interaction.objects.count() == InterviewSession.objects.count() == 1
     assert BudgetLedger.objects.get().spent_steps == 1
     assert BudgetLedger.objects.get().reserved_steps == 3
+
+
+def test_not_applicable_releases_slot_without_display(trip, monkeypatch):
+    def modify(response):
+        ref = response["funnels"][0]["scope_ref"]
+        replacement = substitute(response, {ref: "funnel:trip_context"})
+        response.clear()
+        response.update(replacement)
+        funnel = response["funnels"][0]
+        funnel["scope_kind"] = "trip"
+        choice = funnel["steps"][2]["variants"][0]
+        choice.update(kind="not_applicable", question=None, photo_ids=[])
+
+    prepared(trip, monkeypatch, modify)
+    answer(trip, current(trip), status="skipped")
+    answer(trip, current(trip), status="skipped")
+    fourth = current(trip)
+    assert fourth["interaction"]["stage"] == 4
+    invisible = Interaction.objects.get(stage_number=3)
+    assert invisible.displayed_at is None and invisible.answer.status == "not_applicable"
+    assert fourth["budget"]["spent_steps"] == 3
+    assert fourth["budget"]["reserved_steps"] == 0
+    assert not Claim.objects.exists()
+    assert not ComponentRequest.objects.filter(role="hero").exists()
+
+
+def test_refused_effect_rolls_back_answer_and_prior_claim(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    answer(trip, current(trip), status="skipped")
+    second = current(trip)
+    original_count = Evidence.objects.count()
+
+    def refuse(*args, **kwargs):
+        raise ApiError("invalid_contract", "Synthetic refusal", 422)
+
+    monkeypatch.setattr(effects.knowledge, "create_request", refuse)
+    with pytest.raises(ApiError) as error:
+        answer(trip, second, option_ids=["spicy"])
+    assert error.value.status == 422
+    assert not Claim.objects.exists()
+    assert Evidence.objects.count() == original_count
+    assert Answer.objects.count() == 1
+    assert current(trip) == second
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_racing_answer_never_reopens_session(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    first = current(trip)
+    ready = Barrier(2)
+
+    def send():
+        try:
+            ready.wait(timeout=10)
+            try:
+                answer(trip, first, option_ids=["mixed"])
+                return "accepted"
+            except ApiError as error:
+                assert error.status == 409
+                return "blocked"
+        finally:
+            connections.close_all()
+
+    def stop():
+        try:
+            ready.wait(timeout=10)
+            return session.stop(trip.owner, trip.pk, revision=1, key="race-stop")
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sent = pool.submit(send)
+        stopped = pool.submit(stop)
+        result = sent.result(timeout=15)
+        assert stopped.result(timeout=15)["stopped"]
+    assert current(trip)["interaction"] is None
+    assert current(trip)["stopped"]
+    assert Claim.objects.count() == (1 if result == "accepted" else 0)
+    assert Answer.objects.count() == Claim.objects.count()
+    assert BudgetLedger.objects.get().spent_steps == 1
+    assert BudgetLedger.objects.get().reserved_steps == 0

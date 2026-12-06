@@ -41,6 +41,10 @@ def _locked(user, trip_id, revision):
     session = InterviewSession.objects.select_for_update().filter(plan=plan).first()
     budget = limits.load(stamp.limits)
     if session is None:
+        # A future adaptive plan must transfer the same ledger explicitly;
+        # changing the plan version cannot silently create a fresh allowance.
+        if InterviewSession.objects.filter(plan__trip=trip, plan__revision=stamp).exists():
+            raise conflict("The changed plan requires an explicit session transition.")
         if trip.phase != "interviewing":
             raise conflict("The interview is closed.")
         if (
@@ -95,7 +99,8 @@ def _variant(session, funnel):
         chosen.update(ids)
     variants = list(funnel.stages.get(number=session.stage_number).variants.all())
     matches = [
-        row for row in variants
+        row
+        for row in variants
         if row.draft["guard_option_ids"] and set(row.draft["guard_option_ids"]) <= chosen
     ]
     defaults = [row for row in variants if not row.draft["guard_option_ids"]]
@@ -162,8 +167,7 @@ def current(user, trip_id, *, revision):
         variant = _variant(session, funnel)
         draft = deepcopy(variant.draft)
         if draft["kind"] == "photo" and any(
-            not resolve(trip.pk, Ref.parse(ref), revision=revision).ok
-            for ref in draft["photo_ids"]
+            not resolve(trip.pk, Ref.parse(ref), revision=revision).ok for ref in draft["photo_ids"]
         ):
             raise conflict("A planned photograph is no longer available.")
         _release(ledger, 1)
@@ -199,9 +203,7 @@ def _replay(session, key, body):
 
 
 def _receipt(session, key, digest, response):
-    InterviewReceipt.objects.create(
-        session=session, key=key, body_hash=digest, response=response
-    )
+    InterviewReceipt.objects.create(session=session, key=key, body_hash=digest, response=response)
     return response
 
 
@@ -223,7 +225,9 @@ def _selection(trip, revision, row, status, option_ids, asset_id):
     if kind in {"single", "multiple"}:
         by_id = {option["id"]: option for option in draft["options"]}
         if (
-            asset_id or not option_ids or not set(option_ids) <= set(by_id)
+            asset_id
+            or not option_ids
+            or not set(option_ids) <= set(by_id)
             or (kind == "single" and len(option_ids) != 1)
         ):
             raise invalid("Select only the offered options.")
@@ -233,7 +237,9 @@ def _selection(trip, revision, row, status, option_ids, asset_id):
             raise invalid("An exceptional option is exclusive.")
         return (
             selected[0]["status"] if special else "answered",
-            selected, "", "\n".join(option["label"] for option in selected),
+            selected,
+            "",
+            "\n".join(option["label"] for option in selected),
         )
     if kind == "photo":
         if option_ids or asset_id not in draft["photo_ids"]:
@@ -248,8 +254,16 @@ def _selection(trip, revision, row, status, option_ids, asset_id):
 
 @transaction.atomic
 def answer(
-    user, trip_id, *, revision, key, interaction_id, question_version,
-    status="answered", option_ids=None, asset_id="",
+    user,
+    trip_id,
+    *,
+    revision,
+    key,
+    interaction_id,
+    question_version,
+    status="answered",
+    option_ids=None,
+    asset_id="",
 ):
     """Persist the original selection, its selected effects and the cursor atomically."""
     option_ids = [] if option_ids is None else option_ids
@@ -260,9 +274,18 @@ def answer(
     if any(not isinstance(item, str) for item in option_ids) or not isinstance(asset_id, str):
         raise invalid("Invalid answer selection.")
     trip, session, ledger = _locked(user, trip_id, revision)
-    digest, prior = _replay(session, key, [
-        "answer", interaction_id, question_version, status, option_ids, asset_id,
-    ])
+    digest, prior = _replay(
+        session,
+        key,
+        [
+            "answer",
+            interaction_id,
+            question_version,
+            status,
+            option_ids,
+            asset_id,
+        ],
+    )
     if prior:
         return prior.response
     if session.stopped or session.finished or trip.phase != "interviewing":
@@ -272,13 +295,14 @@ def answer(
         session=session, funnel=funnel, stage_number=session.stage_number
     ).first()
     if (
-        row is None or str(row.pk) != interaction_id or row.question_version != question_version
-        or row.displayed_at is None or Answer.objects.filter(interaction=row).exists()
+        row is None
+        or str(row.pk) != interaction_id
+        or row.question_version != question_version
+        or row.displayed_at is None
+        or Answer.objects.filter(interaction=row).exists()
     ):
         raise conflict("The displayed question changed.")
-    status, selected, photo, text = _selection(
-        trip, revision, row, status, option_ids, asset_id
-    )
+    status, selected, photo, text = _selection(trip, revision, row, status, option_ids, asset_id)
     record = Answer.objects.create(
         interaction=row,
         status=status,
@@ -290,9 +314,16 @@ def answer(
     if record.status == "answered":
         effects.activate(trip, revision, record, selected)
     _advance(session, ledger, row)
-    return _receipt(session, key, digest, {
-        **_state(session, ledger), "answer_id": str(record.pk), "answer_status": record.status,
-    })
+    return _receipt(
+        session,
+        key,
+        digest,
+        {
+            **_state(session, ledger),
+            "answer_id": str(record.pk),
+            "answer_status": record.status,
+        },
+    )
 
 
 @transaction.atomic
@@ -320,7 +351,9 @@ def resume(user, trip_id, *, revision, key):
     if prior:
         return prior.response
     if (
-        not session.stopped or session.finished or trip.phase != "interview_closed"
+        not session.stopped
+        or session.finished
+        or trip.phase != "interview_closed"
         or ledger.spent_steps + session.held_steps > ledger.max_steps
     ):
         raise conflict("The interview cannot resume.")

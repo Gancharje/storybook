@@ -174,9 +174,7 @@ class Answer(models.Model):
     """Accepted answer, including a distinct status and its original selection."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    interaction = models.OneToOneField(
-        Interaction, on_delete=models.CASCADE, related_name="answer"
-    )
+    interaction = models.OneToOneField(Interaction, on_delete=models.CASCADE, related_name="answer")
     status = models.CharField(max_length=14)
     option_ids = models.JSONField(default=list)
     asset_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
@@ -187,10 +185,17 @@ class Answer(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(status__in=[
-                    "answered", "skipped", "unknown", "declined", "not_tried",
-                    "none", "not_applicable",
-                ]),
+                condition=models.Q(
+                    status__in=[
+                        "answered",
+                        "skipped",
+                        "unknown",
+                        "declined",
+                        "not_tried",
+                        "none",
+                        "not_applicable",
+                    ]
+                ),
                 name="interview_answer_status",
             ),
         ]

@@ -153,3 +153,5 @@ PR-10 [#20](https://github.com/Gancharje/storybook/pull/20) squash `83f09d168e65
 PR-11 [#24](https://github.com/Gancharje/storybook/pull/24), initial head f67001a. Authored 10 session/ledger tests including PostgreSQL concurrent display, selected claims/I02, hero separate from favorite, stop/resume replay, forward skips, unknown/not-tried/declined and owner/version. Tests not yet verified; initial CI queued. Next fix functional/format errors and add concurrency/negative tests for answer/stop, review not-applicable behavior, final acceptance. AC11 partial; L4 semantic extraction and adaptive branches deferred. No live calls.
 
 Initial PR-11 implementation CI 47688478149 (before new tests): 1020 passed, 3 skipped, 88% coverage; one E501 in ledger constraint fixed. New tests are pending in CI 47688625725; formatter still to be checked. No live calls.
+
+PR-11 CI 47688691377: 1030 passed, 3 skipped, 92%, all 10 new tests passed. Exact Ruff diff for five files applied. Added not_applicable, effect rollback and concurrent stop/answer tests, plus fail-closed version change guard; final CI pending. No new runtime role, no provider calls, no main/GLM/VPS changes.

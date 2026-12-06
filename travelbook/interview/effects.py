@@ -42,9 +42,15 @@ def activate(trip, revision, answer, selected):
             mapping[f"claim:option{index}"] = f"claim:{claim.pk}"
         for draft in option["request_drafts"]:
             item = _rewrite(deepcopy(draft), mapping)
-            item["source_refs"] = list(dict.fromkeys([
-                *item.get("source_refs", []), source, *mapping.values(),
-            ]))
+            item["source_refs"] = list(
+                dict.fromkeys(
+                    [
+                        *item.get("source_refs", []),
+                        source,
+                        *mapping.values(),
+                    ]
+                )
+            )
             knowledge.create_request(
                 trip,
                 item,
