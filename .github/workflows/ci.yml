@@ -72,7 +72,7 @@ jobs:
       # --locked: also fails when pyproject.toml and uv.lock disagree.
       - run: uv sync --locked
       - run: .venv/bin/ruff check .
-      - run: .venv/bin/ruff format --check .
+      - run: .venv/bin/ruff format --check --diff .
       - name: Makefile targets parse
         run: make -n setup check audit up down
 
