@@ -160,21 +160,22 @@ rmdir "$incoming"'
 # name. When that fails, the database from before is back under its name and
 # the function returns 1.
 swap_database() {
+    # The statements report what they did on their output; it is not wanted here.
     sql postgres --command "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DATABASE' AND pid <> pg_backend_pid();" >/dev/null
-    if ! sql postgres --command "ALTER DATABASE $DATABASE RENAME TO $displaced_database;"; then
+    if ! sql postgres --command "ALTER DATABASE $DATABASE RENAME TO $displaced_database;" >/dev/null; then
         displaced_database=""
         return 1
     fi
-    if ! sql postgres --command "CREATE DATABASE $DATABASE OWNER $DATABASE_USER;"; then
-        sql postgres --command "ALTER DATABASE $displaced_database RENAME TO $DATABASE;"
+    if ! sql postgres --command "CREATE DATABASE $DATABASE OWNER $DATABASE_USER;" >/dev/null; then
+        sql postgres --command "ALTER DATABASE $displaced_database RENAME TO $DATABASE;" >/dev/null
         displaced_database=""
         return 1
     fi
     if ! compose exec -T postgres pg_restore --username "$DATABASE_USER" --dbname "$DATABASE" \
         --exit-on-error <"$1"; then
         say "the restore into the new database failed: the database from before goes back"
-        sql postgres --command "DROP DATABASE $DATABASE;"
-        sql postgres --command "ALTER DATABASE $displaced_database RENAME TO $DATABASE;"
+        sql postgres --command "DROP DATABASE $DATABASE;" >/dev/null
+        sql postgres --command "ALTER DATABASE $displaced_database RENAME TO $DATABASE;" >/dev/null
         displaced_database=""
         return 1
     fi
@@ -201,7 +202,7 @@ $unknown"
 
 # ---- 3. verify by restoring ---------------------------------------------------
 say "verifying the backup by restoring it"
-backup_verify "$work" "$id"
+backup_verify "$work" "$id" 1>&2
 if [ "$verify_only" = yes ]; then
     phase=done
     say "the backup restores: the tables have the recorded row counts and every file reads back. Nothing was changed."

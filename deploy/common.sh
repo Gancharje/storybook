@@ -468,8 +468,9 @@ backup_pack() {
     [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
     archive="$TRAVELBOOK_BACKUP_DIR/travelbook-$created.tar.enc"
     [ ! -e "$archive" ] || die "$archive exists already"
-    tar -C "$work" -cf "$archive.plain" .
-    openssl enc "${ENCRYPTION[@]}" -in "$archive.plain" -out "$archive"
+    # Neither program prints; should one, it must not land in the path.
+    tar -C "$work" -cf "$archive.plain" . 1>&2
+    openssl enc "${ENCRYPTION[@]}" -in "$archive.plain" -out "$archive" 1>&2
     rm -f -- "$archive.plain"
     (cd "$TRAVELBOOK_BACKUP_DIR" && sha256sum "travelbook-$created.tar.enc" >"$archive.sha256")
     remove_set_directory "$work"
@@ -527,18 +528,22 @@ backup_copy() {
 
 # Seals, verifies, packs and removes a captured set. $1 = the directory,
 # $2 = yes|no, $3 = an application image ID (default: of the current release).
+# Prints the archive and nothing else: callers keep this output as a value.
 backup_finalize() {
     local work="$1" archive image="${3:-}"
     check_set_directory "$work"
     [ -f "$work/media.tar" ] || die "$work is not a captured backup set"
     [ -n "$image" ] || image="$(current_image_id)"
     encryption_options
-    if [ ! -f "$work/SHA256SUMS" ]; then seal_backup "$work" "$image"; fi
+    # What a step prints goes to the error stream. A client of the database
+    # reports what it did ("CREATE DATABASE"), and the archive must be the
+    # only line a caller reads (found by the smoke job).
+    if [ ! -f "$work/SHA256SUMS" ]; then seal_backup "$work" "$image" 1>&2; fi
     say "verifying the set by restoring it"
-    backup_verify "$work" "$image"
+    backup_verify "$work" "$image" 1>&2
     say "encrypting"
     archive="$(backup_pack "$work")"
-    backup_copy "$archive" "$2"
+    backup_copy "$archive" "$2" 1>&2
     backup_prune
     say "backup: $archive"
     printf '%s\n' "$archive"

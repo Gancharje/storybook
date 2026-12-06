@@ -718,6 +718,70 @@ def test_a_directory_outside_the_backup_directory_is_never_removed(tmp_path):
     assert (outside / "keep").is_file()
 
 
+def test_a_finalized_backup_prints_its_archive_and_nothing_else(tmp_path):
+    """Found by the smoke job: the client of the database reported
+    ``CREATE DATABASE`` on its output, and the backup script handed two lines
+    to the caller that keeps its output as the path of the archive. Docker is
+    stood in for; the statements answer with their report, the files are read
+    back for real."""
+    backups = tmp_path / "backups"
+    work = backups / ".set-finalize"
+    work.mkdir(parents=True)
+    media = tmp_path / "media"
+    (media / "trips").mkdir(parents=True)
+    (media / "trips" / "a.png").write_bytes(b"private content of one test\x00" + os.urandom(64))
+    name = "travelbook-20261206T120000Z.tar.enc"
+    (work / "database.dump").write_bytes(os.urandom(4096))
+    (work / "migrations.txt").write_bytes(b"accounts.0001_initial\n")
+    (work / "tables.txt").write_bytes(b"accounts_user 3\n")
+    (work / "manifest.txt").write_bytes(b"created=20261206T120000Z\nimage=sha256:abc\n")
+    phrase = tmp_path / "phrase"
+    phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
+    os.chmod(phrase, 0o600)
+    program = """
+source deploy/common.sh
+set_directory="$(cd "$1" && pwd)"
+media="$(cd "$2" && pwd)"
+tar -C "$media" -cf "$set_directory/media.tar" .
+compose() {
+    case "$*" in
+        *"CREATE DATABASE"*) printf 'CREATE DATABASE\\n' ;;
+        *"SELECT table_name ||"*) cat "$SMOKE_TABLES" ;;
+    esac
+    return 0
+}
+docker() {
+    while [ "$1" != --entrypoint ]; do shift; done
+    program="$2"
+    shift 3
+    # A container is its own process: the program runs in a subshell.
+    ("$program" "$@")
+}
+backup_finalize "$set_directory" no sha256:abc
+"""
+    result = run_bash(
+        "-c",
+        POSIX_PATHS + program,
+        "x",
+        work.as_posix(),
+        media.as_posix(),
+        environment={
+            **os.environ,
+            "LC_ALL": "C",
+            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+            "SMOKE_TABLES": (work / "tables.txt").as_posix(),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert len(lines) == 1, result.stdout
+    assert lines[0].endswith(f"/backups/{name}"), lines[0]
+    assert (backups / name).is_file()
+    assert (backups / f"{name}.sha256").is_file()
+    assert not work.exists()
+
+
 # ---- The worker answers, without Docker ----------------------------------------
 
 # What ``celery inspect ping`` does (5.7): the reply is printed at once, the
