@@ -277,3 +277,23 @@ def advance_after_interview_plan(trip, *, revision):
     trip.phase = Phase.INTERVIEWING
     trip.stage_status = StageStatus.OK
     trip.save(update_fields=["phase", "stage_status", "updated_at"])
+
+
+@transaction.atomic
+def hold_interview(trip, *, revision):
+    revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase != Phase.INTERVIEWING:
+        raise conflict("The trip is not interviewing.")
+    trip.phase = Phase.INTERVIEW_CLOSED
+    trip.save(update_fields=["phase", "updated_at"])
+
+
+@transaction.atomic
+def resume_interview(trip, *, revision):
+    revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase != Phase.INTERVIEW_CLOSED:
+        raise conflict("The interview cannot resume in this phase.")
+    trip.phase = Phase.INTERVIEWING
+    trip.save(update_fields=["phase", "updated_at"])

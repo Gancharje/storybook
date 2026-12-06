@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 
 from travelbook.core import refs
 from travelbook.core.refs import Target
-from travelbook.interview.models import Funnel
+from travelbook.interview.models import Answer, Funnel
 
 
 def funnel(trip_id, ref_id):
@@ -21,3 +21,16 @@ def funnel(trip_id, ref_id):
 
 def register_resolvers():
     refs.register("funnel", funnel)
+    refs.register("answer", answer)
+
+
+def answer(trip_id, ref_id):
+    try:
+        row = Answer.objects.select_related(
+            "interaction__session__plan__revision", "interaction__session__plan__trip"
+        ).get(pk=ref_id, interaction__session__plan__trip_id=trip_id)
+    except (ValidationError, ValueError, TypeError, Answer.DoesNotExist):
+        return None
+    plan = row.interaction.session.plan
+    revision = plan.revision.number
+    return Target(row, revision, plan.trip.active and plan.trip.current_revision == revision)
