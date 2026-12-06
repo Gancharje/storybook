@@ -1,0 +1,472 @@
+"""The manuscript of a trip: the only code that writes it.
+
+``apply_write`` stores what the validators accepted for one unit, in the
+revision in force: for every block a text request and its text component,
+made through the catalog, and a manuscript that binds them to the text specs
+of the unit, in the order of the plan. A result that was made for another
+revision, or for a plan that was replaced since, gets 409 and nothing is
+stored. A later write of the same unit supersedes the earlier one and changes
+nothing of it. A model call makes one manuscript, which is what makes a
+repeated delivery harmless.
+
+``write_unit`` is what one call does: it asks the model through the completer
+the gateway provides, and stores what came back. The completer returns only
+an answer that satisfied the contract and the validators, after at most one
+repair; the module itself asks nothing twice.
+
+The caller is responsible for the right to the trip: a job reaches it through
+its trip. The reading functions (``manuscript_view``) take the trip a caller
+was given by ``trips.services.get_trip``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch
+
+from travelbook.catalog.refs import component_ref
+from travelbook.contracts.problems import refusal
+from travelbook.core.errors import conflict
+from travelbook.core.refs import Ref
+from travelbook.editorial.models import (
+    Manuscript,
+    ManuscriptBlock,
+    NarrativeText,
+    NarrativeUnit,
+)
+from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.services import current_plan, ordered_units
+from travelbook.editorial.snapshot import Snapshot
+from travelbook.editorial.texts import PRODUCER, text_component
+from travelbook.editorial.write_validation import MESSAGE, ReadWrite, read_write
+from travelbook.editorial.writing import (
+    CITED_KINDS,
+    SCHEMA,
+    Brief,
+    Neighbour,
+    TextToWrite,
+    WriteInput,
+    WrittenText,
+    WrittenUnit,
+    prompt_version,
+)
+from travelbook.gateway.interface import Completer
+from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from travelbook.editorial.models import EditorialPlan
+
+PLANNED = "The plan this unit belongs to is no longer in force."
+NO_UNIT = "The unit this output was made for is not a record of this trip."
+PROTECTED_MESSAGE = "A source the user protected is cited by no text of the manuscript."
+
+# The blocks of a manuscript with the text and the sources of each: what every
+# reading of a manuscript needs, read in two queries whatever their number.
+_BLOCKS = ManuscriptBlock.objects.select_related("spec", "component", "component__request")
+
+
+def _loaded(queryset):
+    return queryset.select_related("unit").prefetch_related(Prefetch("blocks", queryset=_BLOCKS))
+
+
+def with_blocks(manuscript: Manuscript) -> Manuscript:
+    """The same manuscript read again, with its units and its blocks loaded:
+    what the next unit of a pass needs to see of it."""
+    return _loaded(Manuscript.objects.filter(pk=manuscript.pk)).get()
+
+
+def _texts_of(manuscript: Manuscript) -> tuple[WrittenText, ...]:
+    return tuple(
+        WrittenText(block.component.type, block.component.role, block.component.text)
+        for block in manuscript.blocks.all()
+    )
+
+
+def _again(earlier: Manuscript, trip, source: WriteInput) -> Manuscript:
+    """The manuscript this model call already made: the same answer delivered
+    twice is one manuscript. A call belongs to one trip, one unit and one
+    input."""
+    if (
+        earlier.unit.plan.trip_id != trip.pk
+        or str(earlier.unit_id) != source.ref.id
+        or earlier.input_hash != source.input_hash
+        or earlier.prompt_version != source.prompt_version
+    ):
+        raise ValueError("this model call already wrote a manuscript for another trip or input")
+    return earlier
+
+
+# --- What a unit is to the writing ---------------------------------------------------
+
+
+def _neighbour(row: NarrativeUnit) -> Neighbour:
+    return Neighbour(unit_ref(row), row.kind, Ref.parse(row.scope_ref), row.intent)
+
+
+def _cited(row: NarrativeUnit) -> set[Ref]:
+    """What a unit cites, as the plan stored it: its own sources and those of
+    each of its text specs."""
+    return {Ref.parse(ref) for ref in row.source_refs} | {
+        Ref.parse(ref) for spec in row.texts.all() for ref in spec.source_refs
+    }
+
+
+def brief_of(
+    plan: EditorialPlan,
+    unit: NarrativeUnit,
+    *,
+    units=None,
+    written_before: Iterable[WrittenUnit] = (),
+) -> Brief:
+    """What the writing of ``unit`` needs of its plan, read from the rows of
+    the plan. ``units`` are the units of the plan in their order, when the
+    caller has them; ``written_before`` the units before this one that were
+    written, in the order of the plan."""
+    rows = list(units) if units is not None else ordered_units(plan)
+    position = next((index for index, row in enumerate(rows) if row.pk == unit.pk), None)
+    if position is None:
+        raise ValueError("the unit is not a unit of this plan")
+    others: set[Ref] = set()
+    for row in rows:
+        if row.pk != unit.pk:
+            others |= _cited(row)
+    return Brief(
+        title=plan.title,
+        motif=plan.motif or None,
+        voice=plan.voice,
+        concept=plan.concept,
+        ref=unit_ref(unit),
+        kind=unit.kind,
+        scope=Ref.parse(unit.scope_ref),
+        sources=tuple(Ref.parse(ref) for ref in unit.source_refs),
+        intent=unit.intent,
+        representation=unit.representation_preference,
+        visuals=tuple(Ref.parse(ref) for ref in unit.visual_request_refs),
+        texts=tuple(
+            TextToWrite(
+                local_id=spec.local_id,
+                type=spec.type,
+                role=spec.role,
+                subject=Ref.parse(spec.subject_ref),
+                scope=Ref.parse(spec.scope_ref),
+                sources=tuple(Ref.parse(ref) for ref in spec.source_refs),
+                word_band=spec.word_band,
+                purpose=spec.purpose,
+            )
+            for spec in unit.texts.all()
+        ),
+        previous=_neighbour(rows[position - 1]) if position else None,
+        following=_neighbour(rows[position + 1]) if position + 1 < len(rows) else None,
+        others_cite=frozenset(others),
+        written_before=tuple(written_before),
+    )
+
+
+def written_before(
+    units: Iterable[NarrativeUnit], unit: NarrativeUnit, in_force: Mapping
+) -> tuple[WrittenUnit, ...]:
+    """The units before ``unit`` in the order of the plan that have a write in
+    force, with their text: what lets the model see what was written already.
+    ``in_force`` maps the id of a unit to its write in force."""
+    found = []
+    for row in units:
+        if row.order >= unit.order:
+            break
+        stored = in_force.get(row.pk)
+        if stored is not None:
+            found.append(WrittenUnit(unit_ref(row), row.kind, _texts_of(stored)))
+    return tuple(found)
+
+
+# --- Reading the manuscript ------------------------------------------------------------
+
+
+def manuscripts_in_force(plan: EditorialPlan) -> dict[uuid.UUID, Manuscript]:
+    """``{id of the unit: its write in force}`` for the units of the plan that
+    have one: the write no later write supersedes, its blocks loaded."""
+    rows = _loaded(Manuscript.objects.filter(unit__plan=plan, superseded_by__isnull=True))
+    return {row.unit_id: row for row in rows}
+
+
+def manuscript_of(unit: NarrativeUnit) -> Manuscript | None:
+    """The write in force of one unit, or None when the unit was not written."""
+    return _loaded(Manuscript.objects.filter(unit=unit, superseded_by__isnull=True)).first()
+
+
+def _block_payload(block: ManuscriptBlock) -> dict[str, Any]:
+    return {
+        "order": block.order,
+        "spec_local_id": block.spec.local_id,
+        "type": block.component.type,
+        "role": block.component.role,
+        "text": block.component.text,
+        "source_refs": list(block.component.request.source_refs),
+        "exact_quote": block.exact_quote,
+        "visual_links": list(block.visual_links),
+        "component_ref": str(component_ref(block.component)),
+    }
+
+
+def manuscript_view(trip) -> dict[str, Any]:
+    """The manuscript in force of a trip in the revision in force: its plan,
+    and every unit in the order of the plan with the write in force and its
+    blocks. A trip without a plan has none. Read only."""
+    view: dict[str, Any] = {
+        "revision": trip.current_revision,
+        "plan": None,
+        "complete": False,
+        "units": [],
+    }
+    plan = current_plan(trip)
+    if plan is None:
+        return view
+    units = ordered_units(plan)
+    in_force = manuscripts_in_force(plan)
+    view["plan"] = {
+        "id": str(plan.id),
+        "number": plan.number,
+        "title": plan.title,
+        "motif": plan.motif or None,
+        "voice": plan.voice,
+        "concept": plan.concept,
+    }
+    expected = 0
+    for unit in units:
+        specs = list(unit.texts.all())
+        written = in_force.get(unit.pk)
+        expected += bool(specs)
+        view["units"].append(
+            {
+                "unit_ref": str(unit_ref(unit)),
+                "order": unit.order,
+                "kind": unit.kind,
+                "scope_ref": unit.scope_ref,
+                "text_specs": [spec.local_id for spec in specs],
+                "written": written is not None,
+                "manuscript_id": str(written.id) if written is not None else None,
+                "number": written.number if written is not None else None,
+                "blocks": (
+                    [_block_payload(block) for block in written.blocks.all()]
+                    if written is not None
+                    else []
+                ),
+            }
+        )
+    view["complete"] = expected > 0 and all(
+        unit["written"] for unit in view["units"] if unit["text_specs"]
+    )
+    return view
+
+
+def manuscript_payload(trip) -> dict[str, Any]:
+    """The manuscript of a trip as the API sends it."""
+    return {"trip_id": str(trip.id)} | manuscript_view(trip)
+
+
+def manuscript_result(
+    plan: EditorialPlan, units: Iterable[NarrativeUnit], in_force: Mapping
+) -> dict[str, Any]:
+    """What a job of the writing keeps as its result: the plan, and for each
+    of its units the write in force."""
+    return {
+        "plan_id": str(plan.id),
+        "revision": plan.revision.number,
+        "prompt_version": prompt_version(),
+        "manuscript": [
+            {
+                "unit_ref": str(unit_ref(unit)),
+                "manuscript_id": str(in_force[unit.pk].id),
+                "number": in_force[unit.pk].number,
+                "model_call_id": str(in_force[unit.pk].model_call_id),
+                "input_hash": in_force[unit.pk].input_hash,
+            }
+            for unit in units
+            if unit.pk in in_force
+        ],
+    }
+
+
+def uncited_protected(
+    plan: EditorialPlan, snapshot: Snapshot | Mapping, *, in_force: Mapping | None = None
+) -> list[Ref]:
+    """The sources the user protected that no text of the manuscript cites.
+    Only the kinds a unit carries by being cited are looked at: a memory, a
+    topic and a visual are carried in another way. ``in_force`` is what
+    ``manuscripts_in_force`` read, when the caller has it."""
+    view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
+    found = manuscripts_in_force(plan) if in_force is None else in_force
+    cited: set[Ref] = set()
+    for manuscript in found.values():
+        for block in manuscript.blocks.all():
+            cited |= {Ref.parse(ref) for ref in block.component.request.source_refs}
+    return [ref for ref in view.protected if ref.kind in CITED_KINDS and ref not in cited]
+
+
+# --- Writing the manuscript ---------------------------------------------------------------
+
+
+def _unit_in_force(trip, ref: Ref, revision) -> NarrativeUnit:
+    """The unit an output names, if it is a unit of this trip whose plan is
+    the plan in force in the revision in force. Anything else is 409."""
+    try:
+        unit = NarrativeUnit.objects.select_related("plan").get(pk=ref.id, plan__trip_id=trip.pk)
+    except (ValidationError, ValueError, TypeError, NarrativeUnit.DoesNotExist):
+        raise conflict(NO_UNIT) from None
+    plan = unit.plan
+    if plan.revision_id != revision.pk or plan.superseded_by.exists():
+        raise conflict(PLANNED, {"plan_id": str(plan.id)})
+    return unit
+
+
+def _specs_of(unit: NarrativeUnit, source: WriteInput) -> dict[str, NarrativeText]:
+    """The text specs of the unit as the plan stored them, by local ID. The
+    input must have been built from them: the text components are bound to
+    what the plan said, never to what a caller says it said."""
+    specs = {spec.local_id: spec for spec in unit.texts.all()}
+    if {(text.local_id, text.type, text.role) for text in source.brief.texts} != {
+        (spec.local_id, spec.type, spec.role) for spec in specs.values()
+    }:
+        raise ValueError("the input was not built from the text specs of this unit")
+    return specs
+
+
+def _blocks(
+    trip,
+    specs: dict[str, NarrativeText],
+    source: WriteInput,
+    read: ReadWrite,
+    revision: int,
+    call,
+    manuscript: Manuscript,
+) -> list[ManuscriptBlock]:
+    """The rows of the blocks of one manuscript, each with the text component
+    made for it, in the order of the text specs."""
+    provenance_value = {
+        "producer": PRODUCER,
+        "model_call": str(call),
+        "input_hash": source.input_hash,
+        "prompt_version": source.prompt_version,
+    }
+    return [
+        ManuscriptBlock(
+            manuscript=manuscript,
+            order=order,
+            spec=specs[block.spec.local_id],
+            component=text_component(
+                trip,
+                block,
+                specs[block.spec.local_id],
+                provenance_value=provenance_value,
+                expected_revision=revision,
+                path=f"$.blocks[{order}]",
+            ),
+            exact_quote=block.exact_quote,
+            visual_links=[str(ref) for ref in block.visuals],
+        )
+        for order, block in enumerate(read.blocks)
+    ]
+
+
+def apply_write(
+    trip,
+    response: Mapping,
+    *,
+    source: WriteInput,
+    model_call_id,
+    expected_revision: int | None = None,
+) -> Manuscript:
+    """Store the writing ``response`` for one unit, in the revision in force.
+
+    The writing is checked again here, against the input it was made from:
+    nothing is stored that the validators refuse (422 ``invalid_contract``).
+    A result made for another revision, for a plan that was replaced, or for
+    a unit of another trip gets 409 and nothing is stored. A model call makes
+    one manuscript: called again with the same call, this returns that
+    manuscript.
+    """
+    try:
+        with transaction.atomic():
+            earlier = (
+                Manuscript.objects.select_related("unit__plan")
+                .filter(model_call_id=model_call_id)
+                .first()
+            )
+            if earlier is not None:
+                return _again(earlier, trip, source)
+            # The row of the trip is locked from here to the end: every write
+            # of the trip takes its turn.
+            revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+            unit = _unit_in_force(trip, source.ref, revision)
+            specs = _specs_of(unit, source)
+            problems, read = read_write(response, source)
+            if problems:
+                raise refusal(problems, message=MESSAGE)
+            # The writes of the unit form a line; the last one is locked while
+            # the next is appended to it.
+            latest = (
+                Manuscript.objects.select_for_update().filter(unit=unit).order_by("-number").first()
+            )
+            manuscript = Manuscript.objects.create(
+                unit=unit,
+                number=1 if latest is None else latest.number + 1,
+                model_call_id=model_call_id,
+                input_hash=source.input_hash,
+                prompt_version=source.prompt_version,
+                schema_digest=source.schema_digest,
+                supersedes=latest,
+            )
+            ManuscriptBlock.objects.bulk_create(
+                _blocks(trip, specs, source, read, revision.number, model_call_id, manuscript)
+            )
+            return manuscript
+    except IntegrityError:
+        earlier = Manuscript.objects.filter(model_call_id=model_call_id).first()
+        if earlier is None:
+            # Not two deliveries of one call: something else broke a rule the
+            # database keeps, and it is not dressed up as a refusal.
+            raise
+        # Two deliveries of one call raced: one of them stored the manuscript.
+        return _again(earlier, trip, source)
+
+
+def write_unit(
+    trip,
+    source: WriteInput,
+    complete: Completer,
+    *,
+    job=None,
+    expected_revision: int | None = None,
+) -> Manuscript:
+    """Ask the model for the writing of one unit and store it. The completer
+    is the gateway's: it returns only an answer that satisfied the schema and
+    the validator of the writing, after at most one repair, and raises
+    otherwise."""
+    answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
+    return apply_write(
+        trip,
+        answer.data,
+        source=source,
+        model_call_id=answer.model_call_id,
+        expected_revision=expected_revision,
+    )
+
+
+__all__ = [
+    "PROTECTED_MESSAGE",
+    "apply_write",
+    "brief_of",
+    "manuscript_of",
+    "manuscript_payload",
+    "manuscript_result",
+    "manuscript_view",
+    "manuscripts_in_force",
+    "uncited_protected",
+    "with_blocks",
+    "write_unit",
+    "written_before",
+]

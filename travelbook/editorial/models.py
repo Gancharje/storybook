@@ -313,3 +313,100 @@ class NarrativeText(_PlanRecord):
 
     def __str__(self) -> str:
         return f"{self.type} {self.role} ({self.word_band}) of unit {self.unit.order}"
+
+
+# --- The manuscript (PR-17) ------------------------------------------------------
+
+
+class Manuscript(_PlanRecord):
+    """What one model call of the writing of L5 wrote for one unit of a plan.
+
+    One row per call: the text components it made, in the order of the text
+    specs of the unit. ``number`` counts the writes of that unit: a later write
+    supersedes the earlier one and names it in ``supersedes``; the earlier one
+    stays as it was. The write no later write supersedes is the one in force,
+    and only while no later plan supersedes the plan of its unit. ``input_hash``
+    is the SHA-256 of what was sent to the model as data, and ``prompt_version``
+    the versions of the two prompt files it was sent with. ``model_call_id``
+    names the call the gateway made: one call makes at most one manuscript,
+    which is what makes a repeated delivery harmless.
+    """
+
+    unit = models.ForeignKey(NarrativeUnit, on_delete=models.CASCADE, related_name="manuscripts")
+    number = models.PositiveSmallIntegerField()
+    model_call_id = models.UUIDField()
+    input_hash = models.CharField(max_length=HASH_LENGTH)
+    prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
+    # The version of the contract the output was validated against.
+    schema_digest = models.CharField(max_length=HASH_LENGTH)
+    # RESTRICT, not PROTECT: PROTECT would also refuse the trip itself, as
+    # soon as one unit was written twice, and nothing else may remove a
+    # manuscript. RESTRICT keeps the earlier write as long as its successor
+    # stands, and lets both go with a deleted trip.
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.RESTRICT, related_name="superseded_by"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(number__gte=1), name="editorial_manuscript_number_gte_1"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_manuscript_input_hash",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(prompt_version__regex=r"^[0-9a-f]{64}\+[0-9a-f]{64}$"),
+                name="editorial_manuscript_prompt_version",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(schema_digest__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_manuscript_schema_digest",
+            ),
+            # The writes of a unit are numbered without a gap, and one call
+            # makes one manuscript.
+            models.UniqueConstraint(fields=["unit", "number"], name="editorial_manuscript_number"),
+            models.UniqueConstraint(fields=["model_call_id"], name="editorial_manuscript_call"),
+            # One successor at most: the writes of a unit form a line.
+            models.UniqueConstraint(fields=["supersedes"], name="editorial_manuscript_chain"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Manuscript {self.number} of unit {self.unit.order}"
+
+
+class ManuscriptBlock(_PlanRecord):
+    """One block of a manuscript: the text component made for one text spec
+    of its unit. The text itself is the component's (the catalog owns it); the
+    block says which spec it fills, in which place, and what the writing said
+    of it: that it is an exact quote, and which visuals it belongs to."""
+
+    manuscript = models.ForeignKey(Manuscript, on_delete=models.CASCADE, related_name="blocks")
+    order = models.PositiveSmallIntegerField()
+    spec = models.ForeignKey(NarrativeText, on_delete=models.CASCADE, related_name="blocks")
+    # RESTRICT, not PROTECT: a component a manuscript cites is not deleted on
+    # its own, but PROTECT would refuse the deletion of the trip itself (the
+    # trip's revisions lead to its requests and components), and a trip that
+    # was deleted must take its manuscript with it (spec/02: ``DELETE
+    # /trips/{id}``). The component goes with the manuscript that cites it.
+    component = models.ForeignKey(
+        "catalog.Component", on_delete=models.RESTRICT, related_name="manuscript_blocks"
+    )
+    exact_quote = models.BooleanField()
+    visual_links = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=db.json_is("visual_links", "array"), name="editorial_block_links"
+            ),
+            # One place per block, and every text spec filled exactly once.
+            models.UniqueConstraint(fields=["manuscript", "order"], name="editorial_block_order"),
+            models.UniqueConstraint(fields=["manuscript", "spec"], name="editorial_block_spec"),
+        ]
+        ordering = ["order"]
+
+    def __str__(self) -> str:
+        return f"Block {self.order} ({self.spec.type} {self.spec.role}): {self.spec.local_id}"

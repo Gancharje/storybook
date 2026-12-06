@@ -1,0 +1,109 @@
+"""The handler of the job that writes the units of a plan.
+
+A handler is what the job runner (PR-05) calls: ``handle(job)`` reads the
+plan in force for the revision of the job, asks the model for one unit after
+the other, in the order of the plan, and stores each through the services of
+this module. The runner owns the lease, the attempts, the pause and the
+compare-and-set of the commit; the registration of the handler is made where
+the registry of the jobs exists.
+
+One call writes one unit (``writing``). The payload of the job may name one
+unit (``unit_ref``) to write; without it every unit that has a text is
+written. A unit already written from the very same input is not asked again:
+a job delivered again, or retried after a later unit failed, asks only for
+what is missing.
+
+The single repair of an invalid output is the completer's: the validator it
+is given is the one of the writing. This module asks nothing twice on its
+own.
+
+The snapshot of a revision is built by ``knowledge.snapshots.build``
+(PR-15). It does not exist yet, so the handler takes its builder as an
+argument: a callable ``(trip, revision) -> snapshot``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from travelbook.core.errors import unprocessable
+from travelbook.editorial.handlers import SnapshotSource
+from travelbook.editorial.manuscript import (
+    PROTECTED_MESSAGE,
+    brief_of,
+    manuscript_result,
+    manuscripts_in_force,
+    uncited_protected,
+    with_blocks,
+    write_unit,
+    written_before,
+)
+from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.services import current_plan, ordered_units
+from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input
+from travelbook.gateway.interface import Completer
+from travelbook.jobs.interface import Handler, Job
+
+NO_PLAN = "The trip has no literary plan to write from."
+NO_UNIT = "The job names no unit of the plan in force that has a text to write."
+
+
+def write_handler(
+    complete: Completer, build_snapshot: SnapshotSource, *, budget: int = INPUT_CHAR_BUDGET
+) -> Handler:
+    """The handler of the writing job for one way of asking the model and one
+    way of reading the snapshot of a revision.
+
+    ``complete`` is the gateway's in production and a stand-in in a test.
+    A trip without a plan for the revision of the job gets 422
+    ``invalid_input`` before anything is asked of the model. When the whole
+    plan was written and a source the user protected is cited by no text,
+    the job fails with 422 ``missing_protected``: what was written stays
+    stored, and the omission is not silent.
+    """
+
+    def handle(job: Job) -> Mapping[str, Any]:
+        plan = current_plan(job.trip, revision=job.revision)
+        if plan is None:
+            raise unprocessable("invalid_input", NO_PLAN, {"revision": job.revision})
+        snapshot = build_snapshot(job.trip, job.revision)
+        units = ordered_units(plan)
+        wanted = [unit for unit in units if unit.texts.all()]
+        named = job.payload.get("unit_ref") if isinstance(job.payload, Mapping) else None
+        if named is not None:
+            wanted = [unit for unit in wanted if str(unit_ref(unit)) == named]
+            if not wanted:
+                raise unprocessable("invalid_input", NO_UNIT, {"unit_ref": named})
+        in_force = manuscripts_in_force(plan)
+        for unit in wanted:
+            source = build_write_input(
+                brief_of(
+                    plan, unit, units=units, written_before=written_before(units, unit, in_force)
+                ),
+                snapshot,
+                budget=budget,
+            )
+            stored = in_force.get(unit.pk)
+            if stored is not None and (stored.input_hash, stored.prompt_version) == (
+                source.input_hash,
+                source.prompt_version,
+            ):
+                continue  # written from this very input already
+            in_force[unit.pk] = with_blocks(
+                write_unit(job.trip, source, complete, job=job, expected_revision=job.revision)
+            )
+        if named is None:
+            missing = uncited_protected(plan, snapshot, in_force=in_force)
+            if missing:
+                raise unprocessable(
+                    "missing_protected",
+                    PROTECTED_MESSAGE,
+                    {"missing": [str(ref) for ref in missing]},
+                )
+        return manuscript_result(plan, wanted, in_force)
+
+    return handle
+
+
+__all__ = ["NO_PLAN", "NO_UNIT", "write_handler"]

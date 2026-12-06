@@ -1,0 +1,27 @@
+{% extends "web/base.html" %}
+{% comment %}
+The manuscript of a trip: the text in force, in the order of the units of the
+plan. Plain on purpose; the look of the book is a later pull request. The
+text is the model's output: the template escapes it, and a line break in it
+becomes one on the page. No identifier and no source is shown here.
+{% endcomment %}
+{% block title %}Manuscript · {{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block content %}
+<h1>{{ manuscript.plan.title|default:"Manuscript" }}</h1>
+<p class="meta">{{ trip.name|default:"Untitled trip" }} · revision {{ manuscript.revision }} · {% if manuscript.complete %}complete{% else %}not complete{% endif %}</p>
+{% if manuscript.plan.motif %}<p class="meta">Motif: {{ manuscript.plan.motif }}</p>{% endif %}
+{% for unit in manuscript.units %}
+<section class="panel">
+  <h2>{{ unit.order|add:1 }}. {{ unit.kind }}</h2>
+  {% for block in unit.blocks %}<div class="text text-{{ block.type }}">{{ block.text|linebreaks }}</div>
+  {% empty %}{% if unit.text_specs %}<p class="meta">Not written yet.</p>{% endif %}{% endfor %}
+</section>
+{% empty %}
+  {% if manuscript.plan %}
+    <p>The plan of this trip has no unit.</p>
+  {% else %}
+    <p>This trip has no literary plan yet, so there is no text to show.</p>
+  {% endif %}
+{% endfor %}
+<p><a href="{% url 'trip' trip.id %}">Back to the trip</a></p>
+{% endblock %}
