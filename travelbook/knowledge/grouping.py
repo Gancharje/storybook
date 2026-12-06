@@ -32,9 +32,7 @@ def _enqueue(trip, revision, config, payload, version, digest):
 
 def schedule(trip, *, revision, config_version):
     """Called from L1 barrier commit; no provider work under row locks."""
-    return _enqueue(
-        trip, revision, config_version, {"mode": "plan"}, "l2-plan-v1", str(revision)
-    )
+    return _enqueue(trip, revision, config_version, {"mode": "plan"}, "l2-plan-v1", str(revision))
 
 
 def _corpus(job):
@@ -73,12 +71,19 @@ def _plan(job):
             request = thematic.request_for(part, selector=selector)
             payload = {"mode": mode, "run_id": str(run.pk), "index": index}
             child = _enqueue(
-                job.trip, job.revision, run.config_version, payload,
-                request.prompt_version, input_digest(request),
+                job.trip,
+                job.revision,
+                run.config_version,
+                payload,
+                request.prompt_version,
+                input_digest(request),
             )
             run.manifest.append(
-                {"analysis_ids": list(part.analysis_ids), "digest": part.digest,
-                 "job_id": str(child.pk)}
+                {
+                    "analysis_ids": list(part.analysis_ids),
+                    "digest": part.digest,
+                    "job_id": str(child.pk),
+                }
             )
             if mode == "global":
                 run.final_job_id = child.pk
@@ -123,8 +128,11 @@ def _responses(run):
         if row.position != index or str(row.job_id) != run.manifest[index]["job_id"]:
             raise JobFailure("invalid_contract")
         accepted_provenance(
-            run.trip, row.model_call_id, revision=run.revision.number,
-            operation="l2", job_id=row.job_id,
+            run.trip,
+            row.model_call_id,
+            revision=run.revision.number,
+            operation="l2",
+            job_id=row.job_id,
         )
     return [row.response for row in rows]
 
@@ -163,7 +171,8 @@ def _prepare_request(job, run, corpus, parts):
     # all other model jobs bind the exact input digest.
     digest = (
         _hash([run.corpus_hash, run.manifest, _responses(run)])
-        if mode == "reconcile" else input_digest(request)
+        if mode == "reconcile"
+        else input_digest(request)
     )
     if job.input_hash != _hash([job.payload, digest]):
         raise JobFailure("invalid_contract")
@@ -176,7 +185,10 @@ def prepare(job, *, completer=complete):
     run, corpus, parts = _load(job)
     request, scope = _prepare_request(job, run, corpus, parts)
     answer = completer(
-        request, trip=job.trip, job=job, schema="l2",
+        request,
+        trip=job.trip,
+        job=job,
+        schema="l2",
         validate=lambda output: thematic.problems(scope, output),
     )
 
@@ -187,14 +199,20 @@ def prepare(job, *, completer=complete):
             raise JobFailure("invalid_contract")
         if job.payload["mode"] == "chunk":
             accepted_provenance(
-                job.trip, answer.model_call_id, revision=job.revision,
-                operation="l2", job_id=job.id,
+                job.trip,
+                answer.model_call_id,
+                revision=job.revision,
+                operation="l2",
+                job_id=job.id,
             )
             if thematic.problems(scope, answer.data):
                 raise JobFailure("invalid_contract")
             GroupingPart.objects.create(
-                run=current, position=job.payload["index"], job_id=job.pk,
-                model_call_id=answer.model_call_id, response=dict(answer.data),
+                run=current,
+                position=job.payload["index"],
+                job_id=job.pk,
+                model_call_id=answer.model_call_id,
+                response=dict(answer.data),
             )
             if current.parts.count() == len(parts):
                 # Commit the final job even if its compact context is too large:
