@@ -29,7 +29,9 @@ class Migration(migrations.Migration):
                 ("request_refs", models.JSONField()),
                 (
                     "revision",
-                    models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="trips.revision"),
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="trips.revision"
+                    ),
                 ),
                 (
                     "trip",

@@ -116,9 +116,7 @@ def accept(trip, *, revision, asset_ref, answer, job_id):
     _asset(trip, asset_ref, revision)
     if problems(asset_ref, answer.data):
         raise JobFailure("invalid_contract")
-    previous = PhotoAnalysis.objects.filter(
-        trip=trip, revision=stamp, asset_ref=asset_ref
-    ).first()
+    previous = PhotoAnalysis.objects.filter(trip=trip, revision=stamp, asset_ref=asset_ref).first()
     if previous:
         if previous.model_call_id != answer.model_call_id:
             raise JobFailure("invalid_contract")
