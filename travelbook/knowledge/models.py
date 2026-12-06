@@ -510,3 +510,39 @@ class TopicMembership(models.Model):
 
     def __str__(self):
         return self.member_ref
+
+
+class GroupingRun(Stamped):
+    """Durable L2 plan; every part is bound to the exact accepted corpus."""
+
+    corpus_hash = models.CharField(max_length=64)
+    config_version = models.CharField(max_length=100)
+    max_bytes = models.PositiveIntegerField()
+    manifest = models.JSONField()
+    final_job_id = models.UUIDField(null=True, unique=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "revision"], name="knowledge_grouping_once"),
+        ]
+
+    def __str__(self):
+        return f"Grouping run {self.pk}"
+
+
+class GroupingPart(models.Model):
+    """Private, provisional accepted chunk; never a published topic."""
+
+    run = models.ForeignKey(GroupingRun, on_delete=models.CASCADE, related_name="parts")
+    position = models.PositiveSmallIntegerField()
+    job_id = models.UUIDField(unique=True)
+    model_call_id = models.UUIDField(unique=True)
+    response = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["run", "position"], name="knowledge_grouping_part"),
+        ]
+
+    def __str__(self):
+        return f"Grouping part {self.position}"

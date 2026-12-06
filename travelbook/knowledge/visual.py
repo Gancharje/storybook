@@ -18,7 +18,7 @@ from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import accepted_provenance, complete, visual_config_version
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
-from travelbook.knowledge import refs, services
+from travelbook.knowledge import grouping, refs, services
 from travelbook.knowledge.models import AnalysisStart, PhotoAnalysis
 from travelbook.trips import assets
 from travelbook.trips import services as trips
@@ -348,8 +348,10 @@ def prepare_barrier(job):
         ):
             raise JobFailure("invalid_contract")
         trips.advance_after_analysis(trip, revision=job.revision)
-        # PR-09 attaches L2 here. Never report that grouping has already run.
-        return {"coverage": result["accepted"], "next": "l2_pending"}
+        next_job = grouping.schedule(
+            trip, revision=job.revision, config_version=manifest["config_version"]
+        )
+        return {"coverage": result["accepted"], "next": "l2", "job_id": str(next_job.pk)}
 
     return PreparedResult(apply)
 

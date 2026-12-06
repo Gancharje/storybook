@@ -132,8 +132,8 @@ def test_failed_photo_only_is_retried_and_barrier_advances_once(trip, client, mo
     barrier.refresh_from_db()
     assert trip.phase == "grouping"
     assert barrier.status == State.SUCCEEDED and barrier.attempts == 1
-    assert barrier.result == {"coverage": 3, "next": "l2_pending"}
-    assert not Job.objects.filter(operation="l2").exists()
+    plan = Job.objects.get(operation="l2")
+    assert barrier.result == {"coverage": 3, "next": "l2", "job_id": str(plan.pk)}
     assert Job.objects.filter(operation="l1", attempts=1).count() == 2
 
 

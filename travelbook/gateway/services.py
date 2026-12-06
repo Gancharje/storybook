@@ -116,3 +116,23 @@ def visual_config_version():
     except BudgetDenied:
         raise conflict("The live analysis configuration is not verified.") from None
     return "live-" + plan.quote.snapshot_hash
+
+
+def grouping_context_limit(config_version):
+    """Conservative text-byte ceiling under the exact sealed configuration."""
+    if settings.LLM_MODE == "offline" and config_version == "offline-fixture-v1":
+        return 128 * 1024
+    if settings.LLM_MODE == "live":
+        try:
+            plan = load_live_plan("l2")
+        except BudgetDenied:
+            pass
+        else:
+            if config_version == "live-" + plan.quote.snapshot_hash:
+                # Bound serialized text by the approved input token allowance
+                # and worst-case JSON escaping. Gateway checks actual wire size too.
+                return min(
+                    plan.quote.token_bound - plan.route.output_limit,
+                    plan.max_wire_bytes // 6,
+                )
+    raise JobFailure("budget_paused", safe_to_retry=True, paused=True)

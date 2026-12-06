@@ -92,6 +92,25 @@
   </ul>
   {% if next %}<p><a href="?after={{ next|urlencode }}">More photographs</a></p>{% endif %}
 </section>
+{% if trip.phase == "grouping" %}
+<section class="panel" aria-labelledby="grouping-title">
+  <h2 id="grouping-title">Thematic grouping</h2>
+  <p>{{ grouping.counts.succeeded|default:0 }} grouping jobs completed.</p>
+  {% for error in grouping.errors %}<p role="status">{{ error.code }} ({{ error.count }})</p>{% endfor %}
+  {% for job in grouping.retryable_jobs %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="retry">
+    <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+    <input type="hidden" name="job_id" value="{{ job.job_id }}">
+    <input type="hidden" name="batch_key" value="{{ batch_key }}_group_{{ forloop.counter }}">
+    <button type="submit">Retry grouping job</button>
+    {% if job.retry_after %}<p>Available after {{ job.retry_after }}</p>{% endif %}
+  </form>
+  {% endfor %}
+  <p><a href="">Refresh grouping status</a></p>
+</section>
+{% endif %}
 {% if topic_preview %}
 <section class="panel" aria-labelledby="topics-title">
   <h2 id="topics-title">Thematic groups</h2>

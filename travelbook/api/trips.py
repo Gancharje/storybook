@@ -9,7 +9,7 @@ from django.http import JsonResponse
 from travelbook.api.http import ApiView, json_object
 from travelbook.core.errors import invalid
 from travelbook.jobs import services as jobs
-from travelbook.knowledge import thematic, visual
+from travelbook.knowledge import grouping, thematic, visual
 from travelbook.trips import services
 
 
@@ -47,9 +47,10 @@ class TripView(ApiView):
                 **services.trip_payload(trip),
                 "progress": jobs.progress(trip),
                 "analysis": analysis,
+                "grouping": grouping.status(trip),
                 "allowed_actions": {
                     "analyze": analysis["total"] > 0 and trip.phase in {"draft", "ingesting"},
-                    "retry": any(photo.get("retryable") for photo in analysis["photos"]),
+                    "retry": bool(jobs.progress(trip)["retryable_jobs"]),
                 },
             }
         )
