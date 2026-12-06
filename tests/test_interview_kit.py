@@ -272,7 +272,7 @@ def first_option(shown: dict) -> dict:
     return {"text": "Своими словами."}
 
 
-def refused(call, code: str, status: int = 409, *args, **kwargs) -> ApiError:
+def refused(call, code: str, status: int = 409, /, *args, **kwargs) -> ApiError:
     """``call(*args, **kwargs)`` is refused with ``code`` and ``status``, and is
     not retryable; the refusal itself, for what its details say."""
     with pytest.raises(ApiError) as caught:
