@@ -46,6 +46,7 @@ OUTPUTS = (
     "l5_write_first",
 )
 EXAMPLE_NAMES = ("context_fixture", "negative_cases", *OUTPUTS)
+PROMPT_NAMES = ("common", "l1", "l2", "l3", "l4", "l5_plan", "l5_review", "l5_write")
 
 # Handoff path -> path in the repository, for everything that was copied.
 COPIES = {
@@ -57,6 +58,10 @@ COPIES = {
     **{
         f"examples/{name}.json": f"tests/fixtures/handoff/examples/{name}.json"
         for name in EXAMPLE_NAMES
+    },
+    **{
+        f"prompts/runtime/{name}.md": f"travelbook/contracts/prompts/{name}.md"
+        for name in PROMPT_NAMES
     },
 }
 

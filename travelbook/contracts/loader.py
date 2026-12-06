@@ -8,6 +8,9 @@ a schema says the shape of an output, and what it cannot say -- references
 that exist, order inside a bounding box, a quote that is exact -- is the work
 of the other modules of this package and of the services.
 
+The runtime prompts under ``prompts/`` are copies too; ``prompt`` reads one
+and names its version.
+
 The problem messages are written for the model that has to repair its output:
 they name the place and what is wrong there, and nothing of the inside of the
 service.
@@ -37,6 +40,11 @@ DIALECT = "https://json-schema.org/draft/2020-12/schema"
 VERSION = "v1"
 
 SCHEMA_DIR = Path(__file__).with_name("schemas")
+
+# The runtime prompts of the roles, copies too (``prompts/``): the common part
+# and one per role.
+PROMPT_NAMES = ("common", "l1", "l2", "l3", "l4", "l5_plan", "l5_review", "l5_write")
+PROMPT_DIR = Path(__file__).with_name("prompts")
 
 _NOUNS = {
     "object": "an object",
@@ -87,6 +95,23 @@ def digest(name: str) -> str:
     return hashlib.sha256((SCHEMA_DIR / f"{_checked(name)}.schema.json").read_bytes()).hexdigest()
 
 
+def _prompt_name(name: str) -> str:
+    if name not in PROMPT_NAMES:
+        raise ValueError(f"no such prompt: {name}")
+    return name
+
+
+@cache
+def prompt(name: str) -> tuple[str, str]:
+    """The text of a runtime prompt and the SHA-256 of its bytes: the
+    ``prompt_version`` of every call that used it."""
+    data = (PROMPT_DIR / f"{_prompt_name(name)}.md").read_bytes()
+    try:
+        return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+    except UnicodeDecodeError as error:
+        raise ValueError(f"the prompt {name} is not UTF-8 text") from error
+
+
 @cache
 def _validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(_parsed(name))
@@ -109,6 +134,12 @@ def load() -> None:
             problems.append(f"{name}: is not a schema of {DIALECT}")
         if name != PAYLOAD_SCHEMA and document.get("$id") != f"urn:travelbook:{name}:{VERSION}":
             problems.append(f"{name}: its $id is not urn:travelbook:{name}:{VERSION}")
+    for name in PROMPT_NAMES:
+        try:
+            if not prompt(name)[0].strip():
+                problems.append(f"{name}: the prompt is empty")
+        except (OSError, ValueError) as error:
+            problems.append(f"{name}: {error}")
     if problems:
         raise ValueError("the contracts are not valid: " + "; ".join(problems))
 
@@ -247,6 +278,8 @@ def request_types() -> tuple[str, ...]:
 __all__ = [
     "DIALECT",
     "PAYLOAD_SCHEMA",
+    "PROMPT_DIR",
+    "PROMPT_NAMES",
     "SCHEMA_DIR",
     "SCHEMA_NAMES",
     "VERSION",
@@ -254,6 +287,7 @@ __all__ = [
     "digest",
     "load",
     "payload_problems",
+    "prompt",
     "request_types",
     "roles",
     "schema",

@@ -159,6 +159,10 @@ def test_the_loaders_read_the_copied_bytes():
     for name in (*loader.SCHEMA_NAMES, loader.PAYLOAD_SCHEMA):
         assert loader.digest(name) == recorded[f"contracts/{name}.schema.json"]
     assert registry.digest() == recorded["contracts/components.json"]
+    for name in loader.PROMPT_NAMES:
+        text, version = loader.prompt(name)
+        assert version == recorded[f"prompts/runtime/{name}.md"]
+        assert text.strip()
 
 
 def test_nothing_else_was_copied():
@@ -167,6 +171,7 @@ def test_nothing_else_was_copied():
         path.relative_to(handoff.ROOT).as_posix()
         for folder in (
             handoff.ROOT / "travelbook/contracts/schemas",
+            handoff.ROOT / "travelbook/contracts/prompts",
             handoff.ROOT / "travelbook/catalog/data",
             handoff.EXAMPLES,
         )
@@ -174,6 +179,11 @@ def test_nothing_else_was_copied():
         if path.is_file()
     }
     assert found == copied
+
+
+def test_a_prompt_that_does_not_exist_is_named():
+    with pytest.raises(ValueError, match="no such prompt: l6"):
+        loader.prompt("l6")
 
 
 def test_every_file_of_the_fixture_directory_is_a_listed_example():
