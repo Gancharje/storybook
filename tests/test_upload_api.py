@@ -13,7 +13,6 @@ file as the server hands it on. Every picture is drawn by
 import hashlib
 import io
 import json
-import random
 import uuid
 
 import pytest
@@ -166,9 +165,16 @@ def multipart(fields=(), files=(), boundary=BOUNDARY):
 
 def noise(width=1800, height=1800) -> bytes:
     """A picture of noise: it does not compress, so its file is as large as a
-    photo of a camera and does not fit what the server keeps in memory."""
-    raw = random.Random(20240506).randbytes(width * height)
-    return m.encode(Image.frombytes("L", (width, height), raw), "PNG")
+    photo of a camera and does not fit what the server keeps in memory.
+    The bytes come from a chain of sums: the same on every machine, and no
+    source of random numbers is needed for a picture."""
+    size = width * height
+    raw = bytearray()
+    block = b"noise of one test"
+    while len(raw) < size:
+        block = hashlib.sha256(block).digest()
+        raw += block
+    return m.encode(Image.frombytes("L", (width, height), bytes(raw[:size])), "PNG")
 
 
 # --- One photo ----------------------------------------------------------------------
