@@ -1,17 +1,39 @@
 {% extends "web/base.html" %}
 {% load static %}
 {% block html_lang %}{{ trip.language }}{% endblock %}
+{% block signout_label %}{{ labels.signout }}{% endblock %}
 {% block title %}{{ labels.title }} · TravelBook{% endblock %}
 {% block content %}
 <div class="interview-shell">
-  <nav class="interview-nav"><a href="{% url 'trip' trip_id=trip.pk %}">{{ labels.back }}</a></nav>
+  <nav class="interview-nav">
+    <a href="{% url 'trip' trip_id=trip.pk %}">{{ labels.back }}</a>
+    {% if state %}
+    <div class="interview-control">
+    {% if state.stopped and not state.finished %}
+    <form method="post" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+      <input type="hidden" name="key" value="{{ action_key }}_resume">
+      <button name="action" value="resume" class="quiet-button">{{ labels.resume }}</button>
+    </form>
+    {% elif not state.stopped %}
+    <form method="post" data-submit-once>
+      {% csrf_token %}
+      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
+      <input type="hidden" name="key" value="{{ action_key }}_stop">
+      <button name="action" value="stop" class="quiet-button">{{ labels.stop }}</button>
+    </form>
+    {% endif %}
+    </div>
+    {% endif %}
+  </nav>
   <h1 class="interview-heading">{{ labels.title }}</h1>
   {% if error_message %}<p role="alert" class="errors">{{ error_message }}</p>{% endif %}
   {% for message in messages %}<p role="status" class="note">{{ message }}</p>{% endfor %}
   {% if state %}
   <div class="interview-progress">
     <span>{{ labels.completed }}: {{ state.completed_funnels }} {{ labels.of }} {{ state.total_funnels }}</span>
-    <span>{{ labels.remaining }}: {{ state.budget.reserved_steps }}</span>
+    <span>{{ labels.remaining }}: {% if state.stopped %}{{ state.held_steps }}{% else %}{{ state.budget.reserved_steps }}{% endif %}</span>
   </div>
   {% if question %}
   <section class="interview-question" aria-labelledby="question-title">
@@ -81,23 +103,6 @@
     {% else %}<p>{{ labels.no_story }}</p>{% if story_text %}<label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" readonly>{{ story_text }}</textarea>{% endif %}{% endif %}
     {% if state.stories.pending %}<p role="status" class="help">{{ labels.story_pending }}: {{ state.stories.pending }}</p>{% endif %}
   </section>
-  <div class="interview-footer">
-    {% if state.stopped and not state.finished %}
-    <form method="post" data-submit-once>
-      {% csrf_token %}
-      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
-      <input type="hidden" name="key" value="{{ action_key }}_resume">
-      <button name="action" value="resume" class="quiet-button">{{ labels.resume }}</button>
-    </form>
-    {% elif not state.stopped %}
-    <form method="post" data-submit-once>
-      {% csrf_token %}
-      <input type="hidden" name="expected_revision" value="{{ state.revision }}">
-      <input type="hidden" name="key" value="{{ action_key }}_stop">
-      <button name="action" value="stop" class="quiet-button">{{ labels.stop }}</button>
-    </form>
-    {% endif %}
-  </div>
   {% elif story_text %}
   <div class="story-form"><label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" rows="5" readonly>{{ story_text }}</textarea></div>
   {% endif %}

@@ -20,7 +20,7 @@ render when the stylesheet cannot be looked up.
       <form method="post" action="{% url 'logout' %}" class="bar-session">
         {% csrf_token %}
         <span class="bar-user">{{ request.user.username }}</span>
-        <button type="submit">Sign out</button>
+        <button type="submit">{% block signout_label %}Sign out{% endblock %}</button>
       </form>
     {% endif %}
   {% endblock %}

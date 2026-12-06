@@ -69,6 +69,7 @@ def _state(session, ledger):
         "plan_version": session.plan.version,
         "revision": session.plan.revision.number,
         "stopped": session.stopped,
+        "held_steps": session.held_steps,
         "finished": session.finished,
         "completed_funnels": len(session.completed_funnels),
         "total_funnels": len(session.plan.active_order),
@@ -380,10 +381,7 @@ def story(user, trip_id, *, revision, key, text, scope_ref=""):
         not isinstance(text, str)
         or not text.strip()
         or not isinstance(scope_ref, str)
-        or any(
-            unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t"
-            for char in text
-        )
+        or any(unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t" for char in text)
     ):
         raise invalid("Provide a non-empty story as text.")
     trip, session, ledger = _locked(user, trip_id, revision)

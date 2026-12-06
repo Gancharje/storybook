@@ -11,6 +11,7 @@ from travelbook.core.refs import Ref, resolve
 from travelbook.gateway.models import ModelCall
 from travelbook.interview.models import Answer, BudgetLedger, Interaction
 from travelbook.knowledge.models import Claim
+from travelbook.trips import services
 
 pytestmark = pytest.mark.django_db
 
@@ -86,17 +87,21 @@ def test_api_csrf_ownership_and_stale_request(trip, monkeypatch, django_user_mod
     client = api(trip.owner)
     assert client.get(url).status_code == 200
     raw = json.dumps({"expected_revision": 1})
-    assert client.post(
-        url + "/stop", raw, content_type="application/json", HTTP_IDEMPOTENCY_KEY="no-csrf"
-    ).status_code == 403
+    assert (
+        client.post(
+            url + "/stop", raw, content_type="application/json", HTTP_IDEMPOTENCY_KEY="no-csrf"
+        ).status_code
+        == 403
+    )
     stranger = api(django_user_model.objects.create_user("other"))
     assert stranger.get(url).status_code == 404
     refused = post(stranger, url + "/story", "foreign", expected_revision=1, text="x")
     assert refused.status_code == 404
     assert post(client, url + "/stop", "stale", expected_revision=2).status_code == 409
-    assert post(
-        client, url + "/stop", "unexpected", expected_revision=1, owner="other"
-    ).status_code == 400
+    assert (
+        post(client, url + "/stop", "unexpected", expected_revision=1, owner="other").status_code
+        == 400
+    )
     assert Answer.objects.count() == 0
 
 
@@ -115,14 +120,13 @@ def test_story_after_stop_preserves_original_and_no_auto_resume(trip, monkeypatc
     assert saved.status_code == 201
     assert saved.json()["story_status"] == "pending_interpretation"
     assert post(client, url + "/story", "story", **fields).json() == saved.json()
-    assert post(
-        client, url + "/story", "story", **{**fields, "text": "changed"}
-    ).status_code == 409
+    assert post(client, url + "/story", "story", **{**fields, "text": "changed"}).status_code == 409
     row = Answer.objects.get()
     assert row.interaction_id is None and row.text == original and row.story_scope_ref == scope
     assert resolve(trip.pk, Ref("answer", str(row.pk)), revision=1).record == row
     state = client.get(url).json()
     assert state["stopped"] and state["interaction"] is None
+    assert state["held_steps"] == first["budget"]["reserved_steps"]
     assert state["stories"]["pending"] == 1
     assert state["budget"]["spent_steps"] == first["budget"]["spent_steps"]
     assert ModelCall.objects.count() == calls and not Claim.objects.exists()
@@ -139,10 +143,17 @@ def test_story_limits_empty_and_foreign_scope(trip, monkeypatch):
     for index, value in enumerate([" ", "x" * (cap["max_chars"] + 1), "x\x00y"]):
         result = post(client, url + "/story", f"bad-{index}", expected_revision=1, text=value)
         assert result.status_code == 400
-    assert post(
-        client, url + "/story", "foreign-scope", expected_revision=1,
-        text="test", scope_ref="topic:missing",
-    ).status_code == 400
+    assert (
+        post(
+            client,
+            url + "/story",
+            "foreign-scope",
+            expected_revision=1,
+            text="test",
+            scope_ref="topic:missing",
+        ).status_code
+        == 400
+    )
     assert Answer.objects.count() == 0
 
 
@@ -151,8 +162,11 @@ def web_reply(client, url, state, key, **fields):
     return client.post(
         url,
         {
-            "action": "answer", "key": key, "expected_revision": state["revision"],
-            "interaction_id": q["interaction_id"], "question_version": q["question_version"],
+            "action": "answer",
+            "key": key,
+            "expected_revision": state["revision"],
+            "interaction_id": q["interaction_id"],
+            "question_version": q["question_version"],
             **fields,
         },
         follow=True,
@@ -169,9 +183,7 @@ def test_server_rendered_forms_skip_stop_resume_story(trip, monkeypatch, client)
     assert first.content.decode().count('id="question-title"') == 1
     assert b"claim_drafts" not in first.content
     assert b'name="text"' in first.content
-    second = web_reply(
-        client, url, first.context["state"], "first-web", option_ids=["mixed"]
-    )
+    second = web_reply(client, url, first.context["state"], "first-web", option_ids=["mixed"])
     assert second.context["question"]["stage"] == 2
     third = web_reply(
         client, url, second.context["state"], "skip-web", status="skipped", option_ids=["spicy"]
@@ -204,3 +216,24 @@ def test_server_rendered_forms_skip_stop_resume_story(trip, monkeypatch, client)
     final = web_reply(client, url, fourth.context["state"], "cue-web", status="skipped")
     assert final.context["state"]["finished"] and final.context["question"] is None
     assert final.context["state"]["budget"]["spent_steps"] == 4
+
+
+def test_english_chrome_and_optional_story_scope(trip, monkeypatch, client):
+    english = services.create_trip(trip.owner, language="en", consent=True)
+
+    def modify(response):
+        funnel = response["funnels"][0]
+        funnel["title"] = "Tastes"
+        funnel["steps"][0]["variants"][0]["question"] = "How was the local food?"
+
+    prepared(english, monkeypatch, modify)
+    client.force_login(trip.owner)
+    page = client.get(f"/trips/{english.pk}/interview/")
+    assert page.status_code == 200
+    assert b'<html lang="en">' in page.content
+    assert b"Your memories" in page.content
+    assert b"How was the local food?" in page.content
+    assert b"Finish for now" in page.content
+    assert b"Link this story to the current theme" in page.content
+    assert b'name="scope_ref"' in page.content
+    assert b'type="checkbox" name="scope_ref"' in page.content

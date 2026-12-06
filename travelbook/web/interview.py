@@ -17,6 +17,7 @@ LABELS = {
     "en": {
         "title": "Your memories",
         "back": "Back to trip",
+        "signout": "Sign out",
         "topic": "Theme",
         "stage": "Step",
         "of": "of",
@@ -48,6 +49,7 @@ LABELS = {
     "ru": {
         "title": "Твои воспоминания",
         "back": "К путешествию",
+        "signout": "Выйти",
         "topic": "Тема",
         "stage": "Шаг",
         "of": "из",
@@ -152,7 +154,8 @@ def interview(request, trip_id):
         if error.status in (401, 403, 404):
             raise Http404() from error
         return render(
-            request, "web/interview.html",
+            request,
+            "web/interview.html",
             {
                 "trip": trip,
                 "labels": labels,

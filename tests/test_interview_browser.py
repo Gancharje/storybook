@@ -56,7 +56,7 @@ def capture(page, name):
     png = page.screenshot(full_page=True, animations="disabled")
     encoded = base64.b64encode(png).decode("ascii")
     for start in range(0, len(encoded), 3000):
-        print(f"BROWSER_PNG:{name}:{start // 3000}:{encoded[start:start + 3000]}")
+        print(f"BROWSER_PNG:{name}:{start // 3000}:{encoded[start : start + 3000]}")
 
 
 def assert_mobile_fits(page):
@@ -88,16 +88,16 @@ def test_real_desktop_and_mobile_interview(trip, monkeypatch, live_server, clien
         page.on("pageerror", lambda error: errors.append(str(error)))
         assert page.goto(url).status == 200
         assert page.locator("#question-title").count() == 1
-        assert page.locator(".interview-question").evaluate(
-            "(e) => getComputedStyle(e).borderRadius"
-        ) == "12px"
+        assert page.get_by_role("button", name="Выйти", exact=True).is_visible()
+        assert (
+            page.locator(".interview-question").evaluate("(e) => getComputedStyle(e).borderRadius")
+            == "12px"
+        )
         radio = page.locator('input[name="option_ids"][value="mixed"]')
         radio.focus()
         radio.press("Space")
         assert radio.is_checked()
-        assert radio.evaluate(
-            "(e) => getComputedStyle(e.closest('label')).outlineStyle"
-        ) == "solid"
+        assert radio.evaluate("(e) => getComputedStyle(e.closest('label')).outlineStyle") == "solid"
         capture(page, "desktop-question")
         page.get_by_role("button", name="Продолжить", exact=True).click()
         page.wait_for_load_state("networkidle")
@@ -125,6 +125,8 @@ def test_real_desktop_and_mobile_interview(trip, monkeypatch, live_server, clien
             image.evaluate("(e) => e.decode()")
             assert image.evaluate("(e) => e.naturalWidth > 0")
         assert_mobile_fits(page)
+        stop_box = page.get_by_role("button", name="Закончить пока", exact=True).bounding_box()
+        assert stop_box["y"] + stop_box["height"] <= 844
         chosen = page.locator('input[name="asset_id"]').nth(1)
         assert chosen.get_attribute("value") == corpus.asset_refs[1]
         chosen.check()
