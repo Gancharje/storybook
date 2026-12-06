@@ -93,7 +93,10 @@ services:
 
   worker:
     <<: *app
-    command: ["celery", "-A", "travelbook", "worker", "-l", "INFO"]
+    # ``-B``: the periodic reconciler of the jobs (``CELERY_BEAT_SCHEDULE``,
+    # every minute) runs inside the worker; this stack has no service of its
+    # own for it.
+    command: ["celery", "-A", "travelbook", "worker", "-B", "-l", "INFO"]
     volumes:
       - private-media:/app/private-media
     depends_on:

@@ -293,6 +293,83 @@ jobs:
           assert account.check_password(PHRASE)
           print("no account without an invitation; one with it")
           '
+      - name: Jobs run once, survive the restart of the worker and end stale on an old revision (PR-05)
+        # The smoke test of the job runner, from the web container against the
+        # real worker: a job runs once however many times the same work is
+        # asked for; a job that runs while the worker restarts or is killed
+        # ends succeeded, never lost (a killed worker loses its lease and the
+        # reconciler gives the job to the worker that came after); a job of a
+        # revision the trip left ends stale. The command is in ``jobs``, which
+        # reaches no account and no trip: the trip is made, advanced and
+        # removed here. A line that starts with ``from`` is read as an image
+        # reference by the pin checker: the modules are loaded by name.
+        run: |
+          set -eu
+          web() { docker compose exec --no-TTY web "$@"; }
+          smoke() { web python manage.py smoke_jobs "$@"; }
+          # The worker answers, as the health check of its service asks.
+          pings() {
+            OUTPUT="$(docker compose exec --no-TTY worker celery --app travelbook inspect ping --timeout 10)"
+            grep --quiet pong <<< "$OUTPUT"
+          }
+          # A person and a trip made for this job only. The last line: the trip and its revision.
+          MADE="$(web python manage.py shell --command '
+          import importlib
+          auth = importlib.import_module("django.contrib.auth")
+          trips = importlib.import_module("travelbook.trips.services")
+          user = auth.get_user_model().objects.create_user("smoke-jobs")
+          trip = trips.create_trip(user, language="en", consent=True)
+          print(trip.id, trip.current_revision)
+          ')"
+          read -r TRIP REVISION <<< "$(printf '%s\n' "$MADE" | tail -n 1)"
+          remove() {
+            web python manage.py shell --command '
+          import importlib
+          auth = importlib.import_module("django.contrib.auth")
+          models = importlib.import_module("travelbook.trips.models")
+          user = auth.get_user_model().objects.get(username="smoke-jobs")
+          models.Trip.objects.filter(owner=user).delete()
+          user.delete()
+          ' || true
+          }
+          trap remove EXIT
+          # The trip moves on to its next revision, where the service that
+          # advances a revision does it.
+          advance() {
+            docker compose exec --no-TTY --env TRIP="$TRIP" web python manage.py shell --command '
+          import importlib
+          import os
+          db = importlib.import_module("django.db")
+          trips = importlib.import_module("travelbook.trips.services")
+          models = importlib.import_module("travelbook.trips.models")
+          with db.transaction.atomic():
+              trip = models.Trip.objects.select_for_update().get(id=os.environ["TRIP"])
+              trips._advance(trip, models.Revision.Reason.CREATED, ())
+          print(trip.current_revision)
+          '
+          }
+          # 1. Two requests for the same work at once: one job, run once.
+          smoke --trip "$TRIP" --revision "$REVISION" once
+          # 2. A job of twenty seconds while the worker restarts. The restart
+          #    is a warm shutdown: the worker finishes the job before it goes.
+          RESTARTED="$(smoke --trip "$TRIP" start --seconds 20)"
+          docker compose restart worker
+          smoke --trip "$TRIP" await --job "$RESTARTED"
+          pings
+          # 3. A job that runs while the trip moves on ends stale and keeps no result.
+          STALE="$(smoke --trip "$TRIP" start --seconds 12)"
+          advance
+          smoke --trip "$TRIP" await --job "$STALE" --expect stale
+          # 4. The worker is killed while a job runs. Its lease runs out, the
+          #    reconciler queues the job again and the worker that came after
+          #    finishes it: two attempts, the second one succeeds.
+          KILLED="$(smoke --trip "$TRIP" start --seconds 20)"
+          docker compose kill --signal SIGKILL worker
+          docker compose start worker
+          smoke --trip "$TRIP" await --job "$KILLED" --expect recovered
+          pings
+          remove
+          trap - EXIT
       - name: Stack logs on failure
         if: failure()
         run: |
