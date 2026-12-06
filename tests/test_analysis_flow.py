@@ -25,9 +25,7 @@ pytestmark = pytest.mark.django_db
 
 
 def post(client, url, key="start", **data):
-    return client.post(
-        url, data, content_type="application/json", HTTP_IDEMPOTENCY_KEY=key
-    )
+    return client.post(url, data, content_type="application/json", HTTP_IDEMPOTENCY_KEY=key)
 
 
 def test_analyze_is_owner_checked_csrf_protected_and_sealed(trip, monkeypatch, django_user_model):
@@ -46,7 +44,8 @@ def test_analyze_is_owner_checked_csrf_protected_and_sealed(trip, monkeypatch, d
     replay = client.post(url + "/", payload, content_type="application/json", **headers)
     assert replay.json() == first.json()
     headers["HTTP_IDEMPOTENCY_KEY"] = "other-key"
-    assert client.post(url, payload, content_type="application/json", **headers).json() == first.json()
+    alias = client.post(url, payload, content_type="application/json", **headers)
+    assert alias.json() == first.json()
     assert Job.objects.filter(operation="l1").count() == 2
     assert AnalysisStart.objects.count() == 2
     trip.refresh_from_db()
@@ -56,7 +55,8 @@ def test_analyze_is_owner_checked_csrf_protected_and_sealed(trip, monkeypatch, d
     assert error.value.status == 409
     stranger = api(django_user_model.objects.create_user("other"))
     headers["HTTP_X_CSRFTOKEN"] = token(stranger)
-    assert stranger.post(url, payload, content_type="application/json", **headers).status_code == 404
+    refused = stranger.post(url, payload, content_type="application/json", **headers)
+    assert refused.status_code == 404
 
 
 def test_empty_and_stale_start_are_refused(trip, client):
