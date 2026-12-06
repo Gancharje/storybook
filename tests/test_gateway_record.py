@@ -34,6 +34,10 @@ THE_COLUMNS = {
     "created_at",
     "started_at",
     "finished_at",
+    # PR-07: the stage of development, and when the budget reserved and settled.
+    "stage",
+    "reserved_at",
+    "settled_at",
 }
 
 # What may hold text: fixed vocabularies, ids, digests, versions -- and one
@@ -46,6 +50,7 @@ TEXT_COLUMNS = {
     "prompt_version",
     "config_version",
     "status",
+    "stage",
     "provider_request_id",
     "error_category",
     "price_snapshot",
