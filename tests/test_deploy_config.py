@@ -718,6 +718,85 @@ def test_a_directory_outside_the_backup_directory_is_never_removed(tmp_path):
     assert (outside / "keep").is_file()
 
 
+# ---- The worker answers, without Docker ----------------------------------------
+
+# What ``celery inspect ping`` does (5.7): the reply is printed at once, the
+# client goes on listening until its timeout and prints the nodes then. The
+# scripts run under ``pipefail``: a reader that stops at ``pong`` breaks the
+# pipe, and a worker that answers must not be reported as missing.
+CHECK_INTERNAL = """
+source deploy/common.sh
+compose() {
+    case "$3" in
+        web) return 0 ;;
+        worker) %s ;;
+    esac
+}
+check_internal
+"""
+ANSWERING_WORKER = (
+    r"printf -- '-> celery@one: OK\n    pong\n'; sleep 0.3; printf '\n1 node online.\n'"
+)
+
+
+def test_a_worker_that_answers_is_not_reported_as_missing():
+    result = run_bash("-c", CHECK_INTERNAL % ANSWERING_WORKER)
+    assert result.returncode == 0, result.stderr
+    assert "does not answer" not in result.stderr
+
+
+def test_a_worker_that_does_not_answer_is_reported():
+    # 69 is what the client exits with when no node replied.
+    result = run_bash("-c", CHECK_INTERNAL % "return 69")
+    assert result.returncode == 1, result.stderr
+    assert "the worker does not answer celery inspect ping" in result.stderr
+
+
+def test_the_watchdog_reports_a_backup_set_left_in_plaintext(tmp_path):
+    """Three sets were left behind. The first is named and the script reports
+    instead of dying: the listing is read to its end, where a ``head`` would
+    stop at the first line and end ``find`` with SIGPIPE under ``pipefail``."""
+    backups = tmp_path / "backups"
+    (backups / "travelbook-20261206T120000Z.tar.enc").parent.mkdir(parents=True)
+    (backups / "travelbook-20261206T120000Z.tar.enc").write_bytes(os.urandom(64))
+    for name in (".set-b", ".set-a", ".set-c"):
+        (backups / name).mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "current").write_text("IMAGE=sha256:" + "0" * 64 + "\n", encoding="utf-8")
+    env_file = tmp_path / "travelbook.env"
+    env_file.write_text("", encoding="utf-8")
+    # Every service runs and is healthy; nothing of Docker is asked for real.
+    program = """
+docker() {
+    case "$1" in
+        inspect) printf 'healthy\\n' ;;
+        info) printf '/var/lib/docker\\n' ;;
+    esac
+    if [ "${6:-}" = ps ]; then printf 'c-%s\\n' "${10}"; fi
+    return 0
+}
+export -f docker
+bash deploy/watchdog.sh
+"""
+    result = run_bash(
+        "-c",
+        POSIX_PATHS + program,
+        environment={
+            **os.environ,
+            "LC_ALL": "C",
+            "TRAVELBOOK_ENV_FILE": env_file.as_posix(),
+            "TRAVELBOOK_STATE_DIR": state.as_posix(),
+            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+        },
+    )
+    assert result.returncode == 1, result.stderr
+    problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 1, result.stderr
+    assert ".set-a" in problems[0]
+    assert "did not succeed" not in result.stderr
+
+
 # ---- Nothing secret-shaped in the repository ----------------------------------
 
 

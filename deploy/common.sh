@@ -166,6 +166,12 @@ stop_application() { compose stop web worker 1>&2; }
 # Liveness and readiness of the application and an answer of the worker, asked
 # inside the network. The worker's answer travels through the broker, so it
 # shows that the broker is up as well. Returns 1 when something is wrong.
+#
+# The answer of the worker is read in full before it is searched. The client
+# of ``inspect`` goes on listening until its timeout and prints one more line
+# then: a ``grep -q`` in the pipeline would be over at ``pong``, and under
+# ``pipefail`` that last line would end ``docker compose`` with SIGPIPE and
+# report a worker that answers as missing.
 check_internal() {
     compose exec -T web python -c "
 import urllib.request
@@ -175,10 +181,12 @@ for path in ('/healthz', '/readyz'):
         say "the probes of the application do not answer 200 inside the network"
         return 1
     }
-    compose exec -T worker celery -A travelbook inspect ping --timeout 10 2>/dev/null | grep -q pong || {
+    local reply=""
+    reply="$(compose exec -T worker celery -A travelbook inspect ping --timeout 10 2>/dev/null)" || true
+    if ! grep pong <<<"$reply" >/dev/null; then
         say "the worker does not answer celery inspect ping"
         return 1
-    }
+    fi
 }
 
 smoke_internal() {

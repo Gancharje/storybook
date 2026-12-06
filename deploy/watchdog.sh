@@ -120,7 +120,10 @@ if [ -z "$newest" ]; then
 elif [ -n "$(find "$newest" -mmin +1560)" ]; then
     report "the newest backup is older than 26 hours: $newest"
 fi
-leftover="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type d -name '.set-*' | head -n 1)"
+# ``sed`` reads the listing to its end: ``head`` would stop at the first line
+# and end ``find`` with SIGPIPE under ``pipefail`` where there are two.
+leftover="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type d -name '.set-*' |
+    sort | sed -n 1p)"
 if [ -n "$leftover" ]; then
     report "a backup set in plaintext was left behind in $leftover (deploy/backup.sh --finalize, or remove it)"
 fi
