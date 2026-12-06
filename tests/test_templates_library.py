@@ -146,7 +146,7 @@ def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     from django.apps import apps
 
     calls = []
-    monkeypatch.setattr(library, "load", lambda *a, **k: calls.append(1) or library._packaged())
+    monkeypatch.setattr(library, "load", lambda *a, **k: calls.append(1))
     apps.get_app_config("publishing").ready()
     assert calls == [1]
     assert library.template("V00") is not None
