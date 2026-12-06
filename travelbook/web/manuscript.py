@@ -13,8 +13,8 @@ calling the same service the API calls:
 * Generate: explicit, with the choice to close the interview first and with
   a line of consent to the configured AI provider.
 * Approve: offered only when the text is ready. It is the human gate.
-* Try again: offered only when a step failed. It goes through the retry of
-  the job runner, never through a restart.
+* Try again: offered when a step failed and trying it again can change
+  something. It goes through the retry of the job runner, never a restart.
 
 What a person reads here is put into words first: no reference, no hash and
 no status of a job is shown. The words are those of the language of the trip.
@@ -33,6 +33,7 @@ from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import ApiError
 from travelbook.editorial import services
+from travelbook.editorial.flow import REVIEW, SETTLED
 from travelbook.trips import services as trips
 
 NO_STORE = "private, no-store"
@@ -88,6 +89,11 @@ TEXT: dict[str, dict[str, Any]] = {
             "interview_open": "The interview is not closed.",
         },
         "retry": "Try the failed step again",
+        "settled": (
+            "Trying this step again would change nothing: the review is kept, and its "
+            "answer would be the same. When the material of the trip changes, the "
+            "text can be started again."
+        ),
         "issues_title": "What the review found",
         "issues_intro": (
             "These are remarks for you to judge. The review of a model is "
@@ -191,6 +197,11 @@ TEXT: dict[str, dict[str, Any]] = {
             "interview_open": "Интервью не закрыто.",
         },
         "retry": "Повторить неудавшийся шаг",
+        "settled": (
+            "Повторить этот шаг ничего не изменит: проверка сохранена, и ответ будет "
+            "тот же. Когда материалы путешествия изменятся, текст можно будет начать "
+            "заново."
+        ),
         "issues_title": "Что нашла проверка",
         "issues_intro": (
             "Это замечания для вашей оценки. Проверка модели — никогда не "
@@ -337,8 +348,11 @@ def narrate(state: dict, text: dict) -> dict:
     failed = flow.get("failed") or {}
     said = ""
     failed_line = ""
+    error = failed.get("error") or {}
+    # A review that found what no bounded step can cure is kept: the step run
+    # again would read it and fail the same way, without a question to the model.
+    settled = failed.get("operation") == REVIEW and error.get("code") in SETTLED
     if failed:
-        error = failed.get("error") or {}
         said = text["failed_said"].get(error.get("code")) or text["said"].format(
             message=error.get("message", "")
         )
@@ -367,9 +381,10 @@ def narrate(state: dict, text: dict) -> dict:
         ],
         "failed": failed_line,
         "said": said,
-        # Whether a failed step can run again is the runner's to say: the page
-        # offers that one action and nothing else.
-        "retry": bool(failed),
+        # The one action the page offers for a failed step. A failure that is
+        # settled gets no button: trying the step again would change nothing.
+        "retry": bool(failed) and not settled,
+        "settled": text["settled"] if settled else "",
         "issues": _issues(state, text),
         "generate": status in ("empty", "waiting"),
         "approve": status == "ready",

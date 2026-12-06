@@ -18,6 +18,7 @@ from tests import jobs_standin
 from tests import test_editorial_flow as flow_tests
 from tests import test_editorial_review as review_tests
 from tests.test_editorial_review import CLEAN, issue, review
+from travelbook.core.errors import throttled
 from travelbook.editorial.models import Approval
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -96,6 +97,16 @@ def a_failed_review(run) -> None:
     run.write("u02", again)
     run.drain()
     assert run.reviews()[-1].status == "failed"
+
+
+def a_failed_repair(run) -> None:
+    """The review asks for one repair, and the call of the writer fails: a
+    step that can run again."""
+    run.to_the_review()
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    run.write("u02", throttled("The model is busy."), flow_tests.another_title())
+    run.drain()
+    assert run.repairs()[-1].status == "failed"
 
 
 # --- Who sees the page ------------------------------------------------------------------------
@@ -213,26 +224,35 @@ def test_a_failed_review_shows_its_issue_in_words_checked_against_the_original_a
         "Проверка нашла критичное место, которое не исправить повторным написанием части."
         in content
     )
-    assert 'value="retry"' in content and "Повторить неудавшийся шаг" in content
-    # The one action that helps, and never a blind restart or an approval.
-    for other in ("generate", "approve"):
+    # The review is kept: trying the step again would fail the same way, so it is
+    # not offered, and the page says so. No blind restart either, no approval.
+    settled = (
+        "Повторить этот шаг ничего не изменит: проверка сохранена, и ответ будет "
+        "тот же. Когда материалы путешествия изменятся, текст можно будет начать "
+        "заново."
+    )
+    assert settled in content
+    for other in ("retry", "generate", "approve"):
         assert f'value="{other}"' not in content
     for internal in TECHNICAL:
         assert internal not in content, internal
 
 
 def test_trying_the_failed_step_again_goes_through_the_runner_and_never_restarts(run):
-    a_failed_review(run)
-    failed = run.reviews()[-1]
+    a_failed_repair(run)
+    before = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Шаг, на котором остановилось: пишутся части текста." in before
+    assert 'value="retry"' in before and "Повторить неудавшийся шаг" in before
+    failed = run.repairs()[-1]
     made = len(run.jobs())
     client = page(owner_of(run.trip))
     response = client.post(path_of(run.trip), form("retry"))
     assert (response.status_code, response.url) == (303, path_of(run.trip))
     assert (failed.status, failed.attempts, run.queue.retried) == ("queued", 1, [failed.id])
     assert len(run.jobs()) == made  # nothing was started again
-    assert "Сейчас: написанный текст сверяется с вашими ответами. Осталось шагов: 1." in text_of(
-        client.get(path_of(run.trip))
-    )
+    after = text_of(client.get(path_of(run.trip)))
+    assert "Сейчас: пишутся части текста. Осталось шагов: 1." in after
+    assert 'value="retry"' not in after  # the step runs; there is nothing to try again
 
 
 def test_an_issue_the_code_cannot_prove_is_shown_as_a_remark_and_the_text_can_be_approved(run):
@@ -261,7 +281,7 @@ def test_approve_is_not_offered_while_the_text_is_unwritten_or_failed(run):
     a_failed_review(run)
     failed = text_of(client.get(path_of(run.trip)))
     assert 'value="approve"' not in failed and "Утвердить текст" not in failed
-    assert 'value="retry"' in failed
+    assert 'value="retry"' not in failed  # a kept review is not asked again
 
 
 def test_the_text_that_is_ready_is_approved_by_its_owner_and_the_page_says_so(ready):
