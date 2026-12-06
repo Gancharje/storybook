@@ -1,0 +1,288 @@
+"""The lifecycle of a request where it needs the evidence and the capabilities.
+
+``lifecycle.services`` moves a request and guards the move with what the records
+of the trip can say; it reads no knowledge record and knows no capability.
+This module adds the two, in the order the planner uses them:
+
+* ``materialize`` reads a request against its records again -- the payload as
+  the records give it -- and writes the cache key of the request;
+* ``availability`` says whether a request can be made here and now, flag by
+  flag, and whether a component that was made can be used;
+* ``schedule``, ``fail`` and ``retry`` move a request through its
+  production: approved → queued → ready, or failed and back to queued.
+
+Every function names the trip and writes with the revision in force: a
+result made for another revision gets 409 and nothing is stored. The caller
+is responsible for the right to the trip.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from django.db import transaction
+
+from travelbook.artwork import capabilities, reachability
+from travelbook.artwork import materialize as reading
+from travelbook.catalog import lifecycle, rules
+from travelbook.contracts.problems import Problem
+from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from travelbook.catalog.models import ComponentRequest
+    from travelbook.trips.models import Trip
+
+
+@dataclass(frozen=True, slots=True)
+class Materialized:
+    """A request read against its records, at the revision in force."""
+
+    request: ComponentRequest
+    # The payload as the records give it.
+    resolved: dict
+    # ``{reference: what its record says}``, for the records that could be read.
+    records: dict
+    # What the request is made from: the kinds a person may correct or exclude.
+    sources: tuple[str, ...]
+    cache_key: str
+    # The request was made for an earlier revision.
+    stale: bool
+    # A reference is out of force, or the contract, the type or the role no longer holds.
+    evidence: tuple[Problem, ...]
+    # What the records say differs from what the request says.
+    payload: tuple[Problem, ...]
+    # What it depends on is not there for it.
+    dependencies: tuple[Problem, ...]
+    # A draft that still waits for its option.
+    waiting: tuple[Problem, ...]
+
+    @property
+    def problems(self) -> tuple[Problem, ...]:
+        return (*self.evidence, *self.payload, *self.dependencies, *self.waiting)
+
+    @property
+    def inputs_ok(self) -> bool:
+        """The request is current and nothing is wrong with what it rests on."""
+        return not self.stale and not self.problems
+
+
+@dataclass(frozen=True, slots=True)
+class Availability:
+    """Whether a request can be made here and now, and why not.
+
+    Each flag says one thing that must hold. ``inputs_ok`` is what the
+    evidence says whatever the status; ``producible`` adds a way of making
+    the type and a status that has not been made yet; ``ready`` is a
+    component in force. ``necessity`` and ``fallbacks`` come from the
+    registry: an optional type may be missing from a book, visibly; a
+    required one is made, or replaced through a fallback, or the book blocks.
+    """
+
+    status: str
+    necessity: str
+    fallbacks: tuple[str, ...]
+    # The baseline way of making the type (``catalog.rules``).
+    production: str
+    cache_key: str
+    # Made for the revision in force.
+    current: bool
+    # Every reference exists and is in force, and the contract still holds.
+    evidence: bool
+    # What the records say equals what the request says.
+    payload: bool
+    # Everything it depends on exists and is active.
+    dependencies: bool
+    # A draft no longer waits for its option.
+    activated: bool
+    # A way of making the type has a producer in the profile.
+    capability: bool
+    # The component of the request exists and is in force.
+    component: bool
+    problems: tuple[Problem, ...]
+
+    @property
+    def inputs_ok(self) -> bool:
+        return (
+            self.current and self.evidence and self.payload and self.dependencies and self.activated
+        )
+
+    @property
+    def producible(self) -> bool:
+        return (
+            self.inputs_ok
+            and self.capability
+            and self.status in (lifecycle.CANDIDATE, lifecycle.APPROVED)
+        )
+
+    @property
+    def ready(self) -> bool:
+        return self.inputs_ok and self.component and self.status == lifecycle.READY
+
+    def as_json(self) -> dict:
+        """The availability as the API and the page may show it."""
+        return {
+            "status": self.status,
+            "producible": self.producible,
+            "ready": self.ready,
+            "necessity": self.necessity,
+            "fallbacks": list(self.fallbacks),
+            "production": self.production,
+            "flags": {
+                "current": self.current,
+                "evidence": self.evidence,
+                "payload": self.payload,
+                "dependencies": self.dependencies,
+                "activated": self.activated,
+                "capability": self.capability,
+                "component": self.component,
+            },
+            "problems": [problem.as_json() for problem in self.problems],
+        }
+
+
+def materialize(
+    trip: Trip, request: ComponentRequest, *, expected_revision: int | None = None
+) -> Materialized:
+    """Read a request against its records, in the revision in force, and
+    write the cache key of the resolved inputs on the request.
+
+    Nothing is refused: what is wrong is in the result, under the flag it
+    belongs to. A request of an earlier revision is ``stale`` and keeps the
+    key it had. A request of another trip is a mistake of the caller: nothing
+    of one trip is written on the record of another.
+    """
+    if request.trip_id != trip.id:
+        raise ValueError("the request is not a request of this trip")
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        evidence = lifecycle.in_force_problems(trip.id, revision.number, request)
+        found = reading.resolve(trip.id, revision.number, request, {p.path for p in evidence})
+        dependencies = lifecycle.dependency_problems(trip.id, revision.number, request.dependencies)
+        waiting = lifecycle.waiting_problems(request)
+        key = reading.input_key(request, found.records)
+        stale = request.revision_id != revision.pk
+        if not stale and request.cache_key != key:
+            lifecycle.remember_inputs(request, key)
+        return Materialized(
+            request=request,
+            resolved=found.resolved,
+            records=found.records,
+            sources=tuple(lifecycle.source_links(request)),
+            cache_key=key,
+            stale=stale,
+            evidence=tuple(evidence),
+            payload=found.problems,
+            dependencies=tuple(dependencies),
+            waiting=tuple(waiting),
+        )
+
+
+def availability(
+    trip: Trip,
+    request: ComponentRequest,
+    *,
+    profile: capabilities.Profile | None = None,
+    expected_revision: int | None = None,
+) -> Availability:
+    """Whether a request can be made here and now, or its component used.
+
+    ``profile`` is the ways of making a component that have a producer; the
+    one of this build is used when none is given.
+    """
+    found = profile if profile is not None else capabilities.current()
+    made = materialize(trip, request, expected_revision=expected_revision)
+    rule = rules.rule(request.type)
+    if rule is None:
+        raise ValueError(f"{request.type!r} is not a type of the registry")
+    return Availability(
+        status=request.status,
+        necessity=rule.necessity,
+        fallbacks=rule.fallbacks,
+        production=rule.production,
+        cache_key=made.cache_key,
+        current=not made.stale,
+        evidence=not made.evidence,
+        payload=not made.payload,
+        dependencies=not made.dependencies,
+        activated=not made.waiting,
+        capability=found.can(rule.production),
+        component=lifecycle.component_in_force(request),
+        problems=made.problems,
+    )
+
+
+def _reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
+    """What keeps a request from being made, for the refusal that says so:
+    its problems, and a missing way of making its type."""
+    reasons = list(found.problems)
+    if not found.capability:
+        reasons.append(
+            Problem(
+                "$.type",
+                "capability",
+                f"{request.type} is made by {found.production}, which has no producer here",
+            )
+        )
+    return reasons
+
+
+def schedule(
+    trip: Trip,
+    request: ComponentRequest,
+    *,
+    profile: capabilities.Profile | None = None,
+    expected_revision: int | None = None,
+) -> ComponentRequest:
+    """approved → queued, for a request that can be made here and now. What
+    cannot be made, or rests on something out of force, is refused with 409
+    and the availability says why; it is neither queued nor made."""
+    found = availability(trip, request, profile=profile, expected_revision=expected_revision)
+    return lifecycle.schedule(
+        trip,
+        request,
+        producible=found.producible,
+        problems=_reasons(found, request),
+        expected_revision=expected_revision,
+    )
+
+
+def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
+    """queued → failed: the production of the request failed."""
+    return lifecycle.fail(trip, request)
+
+
+def retry(
+    trip: Trip,
+    request: ComponentRequest,
+    *,
+    profile: capabilities.Profile | None = None,
+    expected_revision: int | None = None,
+) -> ComponentRequest:
+    """failed → queued, for what can be made here and now."""
+    found = availability(trip, request, profile=profile, expected_revision=expected_revision)
+    return lifecycle.retry(
+        trip,
+        request,
+        producible=found.inputs_ok and found.capability,
+        problems=_reasons(found, request),
+        expected_revision=expected_revision,
+    )
+
+
+def reachability_report() -> dict:
+    """The reachability report of the catalog: a stub that says it is not
+    evaluated, for every type (``artwork.reachability``)."""
+    return reachability.report()
+
+
+__all__ = [
+    "Availability",
+    "Materialized",
+    "availability",
+    "fail",
+    "materialize",
+    "reachability_report",
+    "retry",
+    "schedule",
+]
