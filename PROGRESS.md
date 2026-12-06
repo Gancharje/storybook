@@ -194,3 +194,5 @@ PR-13 CI 47696604002: 1051 passed, 4 skipped, 91%; Chromium 1 passed in 14.71s, 
 ### Independent PR-13 accepted / PR-14 draft
 
 PR-13 [#26](https://github.com/Gancharje/storybook/pull/26) squash `f53e3663a8e9295654e9caa38953938827b87824`; [CI 47697419973](https://github.com/Gancharje/storybook/actions/runs/47697419973): 1051 passed, 4 skipped, 91%, browser passed 10.13s, six green. PR-14 initial root action service, immutable plan + execution cursor, monotonic epoch and decision replay trace, integrated after extraction under final CAS. No branch/invite/clarify execution yet; tests and review pending. No live calls, main/GLM/VPS changes. See docs/chatgpt-pr14.md.
+
+PR-14 [#28](https://github.com/Gancharje/storybook/pull/28), initial head 1b9c7c6. Seven targeted actual L4 CAS tests authored: skip/replay, immutable shown question with ordered fallback, stop/resume stale epoch, finish, close topic, switch immutable roots, unsupported branch still preserves memory. Added stopped interpretation decision assertion. Initial CI 47697952264 pending; new tests/format/migration consistency pending. No new branches or prompts implemented yet. No live calls.

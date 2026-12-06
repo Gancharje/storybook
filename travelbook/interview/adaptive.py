@@ -160,6 +160,9 @@ def dispatch(job, proposals):
         if result["outcome"] != "applied":
             result["reason"] = "no_permitted_action"
     AdaptiveDecision.objects.create(
-        session=session, job_id=job.pk, epoch=epoch, result=result
+        session=session,
+        job_id=job.pk,
+        epoch=epoch if type(epoch) is int and epoch >= 0 else None,
+        result=result,
     )
     return result
