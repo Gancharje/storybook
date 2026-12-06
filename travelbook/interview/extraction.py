@@ -22,7 +22,6 @@ class ExtractionContext:
     originals: dict[str, str]
     allowed_refs: frozenset[str]
     event_eligible: frozenset[str] = field(default_factory=frozenset)
-    known_claims: tuple = ()
 
 
 def problems(context, response):
@@ -46,9 +45,7 @@ def problems(context, response):
                 found.add(path, "ref", "reference was not supplied or declared")
     for item in response["claims"]:
         originals = [
-            context.originals[ref]
-            for ref in item["source_refs"]
-            if ref in context.originals
+            context.originals[ref] for ref in item["source_refs"] if ref in context.originals
         ]
         if item["certainty"] == "stated" and not originals:
             found.add("$.claims", "source", "stated claim needs a supplied original")
@@ -170,9 +167,7 @@ def accept(job, context, answer):
             )
         local.declare("claim", item["local_id"], refs.claim_ref(claim))
     for memory, claim_refs in memories:
-        linked = [
-            _resolve(trip, revision, _canonical(local, ref), "claim") for ref in claim_refs
-        ]
+        linked = [_resolve(trip, revision, _canonical(local, ref), "claim") for ref in claim_refs]
         knowledge.add_claims(trip, memory, *linked, expected_revision=revision)
     for item in answer.data["requests"]:
         made = knowledge.create_request(
