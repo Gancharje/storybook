@@ -122,7 +122,7 @@ class Known:
         """Answer for every kind that has no model yet."""
         # Synthetic handoff IDs are intentionally not database UUIDs. The
         # registry fixture restores the real resolver at the end of the test.
-        for kind in ("asset", "topic"):
+        for kind in ("asset", "topic", "funnel"):
             existing = refs._resolvers.get(kind)
             if existing is not None:
                 refs.unregister(kind, existing)

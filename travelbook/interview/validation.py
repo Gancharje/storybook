@@ -183,7 +183,9 @@ def problems(context, response):
                 photos = set(variant["photo_ids"])
                 if kind == "photo":
                     available = (
-                        scope.context_photos if variant["photo_context_only"] else scope.event_photos
+                        scope.context_photos
+                        if variant["photo_context_only"]
+                        else scope.event_photos
                     )
                     if stage != 3 or not photos or not photos <= available or variant["options"]:
                         found.add(here, "photo", "photo stage must offer real allowed photo IDs")

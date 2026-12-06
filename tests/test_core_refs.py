@@ -39,15 +39,16 @@ def registry():
     before = dict(refs._resolvers)
     # This unit suite owns its test resolver for asset; the real resolver
     # is tested against PostgreSQL in test_photo_intake.
-    if "asset" in before:
-        refs.unregister("asset", before["asset"])
+    for kind in ("asset", "funnel"):
+        if kind in before:
+            refs.unregister(kind, before[kind])
     yield refs
     refs._resolvers.clear()
     refs._resolvers.update(before)
 
 
 def kinds_resolved_by_this_pull_request():
-    return "asset", "observation", "object", "topic", "claim", "memory", "request", "component"
+    return ("asset", "observation", "object", "topic", "funnel", "claim", "memory", "request", "component")
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
