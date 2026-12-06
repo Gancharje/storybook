@@ -81,6 +81,17 @@ def the_budget_has_no_room(job):
     )
 
 
+def the_spending_is_frozen(job):
+    """A handler the gateway refused: spending is frozen (PR-07)."""
+    raise ApiError(
+        "budget_frozen",
+        "Spending is frozen for this project.",
+        403,
+        {"pause": True},
+        retryable=False,
+    )
+
+
 def the_fate_of_the_call_is_unknown(job):
     """A handler whose paid call may have been billed (504): not asked again."""
     raise ApiError("outcome_unknown", "The provider did not answer in time.", 504, retryable=False)
@@ -837,16 +848,23 @@ def test_a_blank_code_or_message_of_a_handler_never_reaches_the_row(
     assert broker.count(str(job.pk)) == 1 and tasks.run(str(job.pk)) is None
 
 
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        (the_budget_has_no_room, "The project budget has no room for this call."),
+        (the_spending_is_frozen, "Spending is frozen for this project."),
+    ],
+)
 def test_a_job_the_budget_refuses_is_paused_until_a_person_resumes_it(
-    trip, broker, frozen, handlers, caplog
+    trip, broker, frozen, handlers, caplog, refusal, reason
 ):
-    job = support.queued(trip, handlers(the_budget_has_no_room))
+    job = support.queued(trip, handlers(refusal))
     assert tasks.run(str(job.pk)) == Status.PAUSED
     row = support.fresh(job)
     assert (row.retryable, row.retry_after, row.attempts) == (False, None, 1)
     assert (row.error, row.error_code, row.finished_at) == ("", "", None)
-    assert row.reason == "The project budget has no room for this call."
-    assert "budget has no room" in caplog.text
+    assert row.reason == reason
+    assert reason in caplog.text
     # Nothing moves it by itself: no redelivery, no pass of the reconciler.
     frozen.advance(10000)
     assert reconcile.reconcile(now=frozen.at) == NOTHING

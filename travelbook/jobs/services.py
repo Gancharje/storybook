@@ -432,19 +432,28 @@ def _locked(trip, job_id) -> tuple[tuple[int, bool], Job]:
 
 
 def _queued(job: Job, now: datetime) -> None:
+    """Queue the job again. Its message is sent at the commit when its time
+    has come — most jobs were scheduled for none — and otherwise when it
+    comes, by the reconciler (``reconcile``): a job that was scheduled for a
+    later moment keeps its time, and resumed before it does not run early.
+    ``job`` is the row as it is, locked by the caller."""
+    due = job.run_after is None or job.run_after <= now
     Job.objects.filter(pk=job.pk).update(
         status=Status.QUEUED,
         retry_after=None,
-        run_after=None,
         retryable=False,
         error="",
         error_code="",
         reason="",
         finished_at=None,
-        sent_at=now,
+        # Written with the row: the message follows at the commit. A row that
+        # says its message went and got none is the job the reconciler hands
+        # over again.
+        sent_at=now if due else None,
         updated_at=now,
     )
-    transaction.on_commit(partial(tasks.deliver, str(job.id)))
+    if due:
+        transaction.on_commit(partial(tasks.deliver, str(job.id)))
 
 
 def retry(trip, job_id) -> Job:
@@ -549,7 +558,8 @@ def pause(trip, job_id, reason) -> Job:
 
 
 def resume(trip, job_id) -> Job:
-    """Queue the paused job again; its message is sent at the commit. A job
+    """Queue the paused job again; its message is sent at the commit — at its
+    time, for a job that was scheduled for a later moment and keeps it. A job
     that is not paused, or that was made for a revision the trip left, is 409.
     Answer the job as it is now."""
     with transaction.atomic():

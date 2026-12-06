@@ -832,6 +832,34 @@ def test_a_job_that_ended_is_neither_paused_nor_resumed(trip, broker, handlers):
     assert fresh(done).status == Status.SUCCEEDED
 
 
+def test_a_job_scheduled_for_later_keeps_its_time_when_it_is_resumed(
+    trip, broker, frozen, handlers
+):
+    """``pause`` kept the moment a job was scheduled for and ``resume`` cleared
+    it: resumed before its time, the job ran at once. It keeps its time."""
+    operation = handlers(support.ok)
+    at = frozen.at + timedelta(hours=1)
+    job = queued(trip, operation, {"s": "later"}, run_after=at)
+    services.pause(trip, job.pk, "The budget is used up.")
+    assert fresh(job).run_after == at
+    resumed = services.resume(trip, job.pk)
+    assert (resumed.status, resumed.run_after, resumed.sent_at) == (Status.QUEUED, at, None)
+    assert broker == []  # nothing is handed over before its time
+    assert tasks.run(str(job.pk)) is None  # and a message that came would claim nothing
+    nothing = dict.fromkeys(("requeued", "failed", "resumed", "resent", "stale"), 0)
+    assert reconcile.reconcile(now=at - timedelta(seconds=1)) == nothing
+    frozen.advance(3600)  # its time has come
+    assert reconcile.reconcile(now=frozen.at)["resent"] == 1
+    assert broker == [str(job.pk)]
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    # A job that failed was run already: asked again, it is handed over at once.
+    failed = queued(trip, handlers(support.boom), {"s": "failed"})
+    assert tasks.run(str(failed.pk)) == Status.FAILED
+    broker.clear()
+    assert services.retry(trip, failed.pk).sent_at == frozen.at
+    assert broker == [str(failed.pk)]
+
+
 def test_a_paused_job_of_a_revision_the_trip_left_is_not_resumed(trip, broker, handlers):
     operation = handlers(support.ok)
     job = queued(trip, operation)
