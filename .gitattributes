@@ -9,8 +9,11 @@ Makefile text eol=lf
 # Files imported with a hash provenance (schemas, catalogs, model configuration)
 # must keep their exact bytes: no end-of-line conversion, on any platform.
 travelbook/contracts/** -text
+travelbook/catalog/data/** -text
 config/** -text
 docs/handoff-baseline.sha256 -text
+# The synthetic examples of the handoff, copied as test fixtures (PR-03).
+tests/fixtures/handoff/** -text
 
 # Binary assets are never converted.
 *.png binary

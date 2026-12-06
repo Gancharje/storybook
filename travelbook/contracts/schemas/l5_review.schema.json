@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:travelbook:l5_review:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "unit_ref": {
+            "type": "string",
+            "pattern": "^(?:unit):[A-Za-z0-9_-]{1,100}$"
+          },
+          "text_spec_local_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "enum": [
+              "unsupported_fact",
+              "invented_quote",
+              "scope_error",
+              "repetition",
+              "voice",
+              "contradiction",
+              "visual_duplication",
+              "generic_filler",
+              "missing_protected"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "major",
+              "minor"
+            ]
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:asset|observation|answer|claim|memory):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "explanation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "suggestion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "unit_ref",
+          "text_spec_local_id",
+          "code",
+          "severity",
+          "source_refs",
+          "explanation",
+          "suggestion"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 300
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1500
+    }
+  },
+  "required": [
+    "issues",
+    "summary"
+  ]
+}

@@ -931,3 +931,79 @@ transaction in progress does not list, in `pg_stat_activity`, a session that
 started after it began (the invitation tests therefore watch the lock from a
 connection of their own), and the context manager of a psycopg connection
 closes nothing.
+
+## ADR-0032 — A reference is resolved by its owner, a contract is imported, evidence is written once
+
+*Status: accepted (PR-03)*
+
+**Context.** The outputs of the five roles refer to records of other kinds
+(`asset:…`, `claim:…`, a local ID of the same response, the placeholder of an
+option not chosen yet), and the handoff is the only source of the eight output
+contracts, the registry of the 39 components, the runtime prompts and the
+synthetic examples. A module has to refuse the output of a model with a
+message the model can act on, and to read the record of another module
+without importing its model. The evidence a claim rests on must not change
+after the fact. Since PR-03 the layers are written in parallel with the job
+runner and the gateway.
+
+**Decision.**
+
+1. `core.refs` knows the syntax of a reference — `kind:id`, eleven kinds —
+   and nothing of records. The module that owns a kind registers a resolver
+   for it at start-up, and a resolution returns a verdict: `RESOLVED`,
+   `RESERVED` (`funnel:trip_context`), `DANGLING` (not a record of this
+   trip), `INACTIVE`, `STALE` (made in a later revision than the one asked
+   for) or `UNOWNED` (no module answers for the kind yet). The local IDs of
+   one response are mapped to canonical references by `LocalIds`;
+   `claim:optionN` is legal only inside a request draft of an L3 option.
+2. The normative files are imported byte for byte: the schemas and the
+   prompts under `travelbook/contracts`, the registry under
+   `travelbook/catalog/data`, the examples under `tests/fixtures/handoff`. A
+   test compares each SHA-256 with `docs/handoff-baseline.sha256` and checks
+   that nothing else was copied. No copy is edited to fit a layer.
+3. A problem names a JSON path and has a stable code; at most fifty are
+   reported. An output that fails its contract is refused with 422
+   `invalid_contract` and its problems as details — the text of the single
+   repair.
+4. Services are the only writers of the models of their module. Every write
+   names the trip and runs in the revision in force:
+   `trips.services.revision_in_force` re-reads the trip and answers 409 to a
+   deleted trip or a stale writer.
+5. The check of a component request is split by ownership. `catalog` checks
+   the type, the role, the payload contract and the references. `knowledge`
+   checks what a payload says about the evidence: an object shown lies in the
+   photo named, a value shown equals the claim cited, and text asked for by
+   L1–L4 quotes a cited answer word for word or repeats the value of a cited
+   claim (ADR-0015). The original of an answer is the `text` of its record.
+6. Evidence is written once: the model refuses an update, the query set
+   refuses an update, and a database trigger refuses every `UPDATE` and any
+   `DELETE` that is not the deletion of the trip. A correction is a new row.
+   The status of a claim is the canonical value, mapped from the wire.
+7. Two interfaces are fixed before their implementations exist, for the
+   parallel lanes: `gateway.interface` (`Prompt`, `Image`, `Answer`,
+   `Completer`) and `jobs.interface` (`Job`, `Handler`). A layer takes the
+   completer as an argument and is tested with a stand-in; the production
+   wiring is an integration step of the Lead.
+8. `trips.services.revision_in_force` locks the row of the trip until the
+   transaction of its caller ends: the check and the write are one. The
+   change of a revision (PR-05) locks the same row.
+9. A record leaves only with its trip. A correcting row and a component go
+   with the row they belong to — `CASCADE` on the two `supersedes` and on
+   `Component.request` — so that a trip that was corrected or produced can
+   still be removed; no service deletes a claim or evidence on its own.
+10. A text asked for by L1–L4 is stored only through `knowledge.services`,
+    which applies the rule of the text; a request the host makes is checked
+    against the contract of a request item; an id written as a UUID has one
+    spelling; one output is read up to 32 MiB, more than the schemas allow
+    for a trip of 200 photos.
+
+**Consequences.** A dangling, inactive, stale or unconfirmed reference is
+told apart at every layer and reported with its reason. A kind without a
+model has no resolver until its pull request; tests supply a table-backed one
+(`tests/handoff.Known`). The trigger is specific to PostgreSQL, the database
+of the project. A module written against the interfaces is implemented, not
+integrated: until the real runner and gateway have run through it, it is
+reported as waiting for integration. The independent review of PR-03 found
+no high and four medium findings; the medium ones and seven low ones are
+fixed in the same pull request, each with a regression test
+(`docs/evidence/pr-03/README.md`).

@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:travelbook:l2:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "local_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "asset_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:asset):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "object_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:object):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 0,
+            "maxItems": 600
+          }
+        },
+        "required": [
+          "local_id",
+          "title",
+          "summary",
+          "asset_ids",
+          "object_ids"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 200
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "left_ref": {
+            "type": "string",
+            "pattern": "^(?:topic):[A-Za-z0-9_-]{1,100}$"
+          },
+          "right_ref": {
+            "type": "string",
+            "pattern": "^(?:topic):[A-Za-z0-9_-]{1,100}$"
+          },
+          "kind": {
+            "enum": [
+              "contrast",
+              "shared_subject",
+              "context",
+              "similarity",
+              "detail_of"
+            ]
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:asset|observation|answer|claim|memory):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "left_ref",
+          "right_ref",
+          "kind",
+          "source_refs",
+          "description"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 400
+    },
+    "requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "local_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+          },
+          "type": {
+            "enum": [
+              "V01",
+              "V02",
+              "V03",
+              "V04",
+              "V05",
+              "V06",
+              "V07",
+              "V08",
+              "V09",
+              "V10",
+              "V11",
+              "V12",
+              "I01",
+              "I02",
+              "I03",
+              "I04",
+              "I05",
+              "I06",
+              "I07",
+              "I08",
+              "I09",
+              "T01",
+              "T02",
+              "T03",
+              "T04",
+              "T05",
+              "T06",
+              "T07",
+              "T08",
+              "T09",
+              "T10"
+            ]
+          },
+          "role": {
+            "enum": [
+              "artifact",
+              "callout",
+              "caption",
+              "character",
+              "chart",
+              "collection",
+              "comparison",
+              "context",
+              "decoration",
+              "detail",
+              "favorite",
+              "header_art",
+              "hero",
+              "impression",
+              "intro",
+              "map",
+              "meta",
+              "number",
+              "palette",
+              "panel_1",
+              "panel_2",
+              "panel_3",
+              "process",
+              "pull",
+              "quote",
+              "rating",
+              "scene",
+              "sensory",
+              "speech",
+              "story",
+              "story_2",
+              "title"
+            ]
+          },
+          "subject_ref": {
+            "type": "string",
+            "pattern": "^(?:asset|observation|object|topic|answer|claim|memory|request|component|unit|funnel):[A-Za-z0-9_-]{1,100}$"
+          },
+          "scope_ref": {
+            "type": "string",
+            "pattern": "^(?:topic|memory|asset|funnel):[A-Za-z0-9_-]{1,100}$"
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:asset|observation|answer|claim|memory):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "visual_constraints": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "priority": {
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "description": "Exact type-specific payload; independently validate {type,payload} against component_payloads.schema.json. L3 drafts may reference claim:optionN mapped only after selection."
+          }
+        },
+        "required": [
+          "local_id",
+          "type",
+          "role",
+          "subject_ref",
+          "scope_ref",
+          "source_refs",
+          "description",
+          "visual_constraints",
+          "priority",
+          "payload"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 400
+    }
+  },
+  "required": [
+    "topics",
+    "relations",
+    "requests"
+  ]
+}

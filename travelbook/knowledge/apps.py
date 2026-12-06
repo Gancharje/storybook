@@ -6,3 +6,9 @@ class KnowledgeConfig(AppConfig):
 
     name = "travelbook.knowledge"
     label = "knowledge"
+
+    def ready(self):
+        # Say who answers for the references this module owns.
+        from travelbook.knowledge import refs
+
+        refs.register_resolvers()

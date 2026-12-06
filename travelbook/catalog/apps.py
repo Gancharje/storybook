@@ -6,3 +6,14 @@ class CatalogConfig(AppConfig):
 
     name = "travelbook.catalog"
     label = "catalog"
+
+    def ready(self):
+        # Read the contracts and the registry now, so that a release whose
+        # files are broken does not start, and say who answers for the
+        # references this module owns.
+        from travelbook.catalog import refs, registry
+        from travelbook.contracts import loader
+
+        loader.load()
+        registry.entries()
+        refs.register_resolvers()

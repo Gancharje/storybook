@@ -1,0 +1,28 @@
+{
+  "asset_id": "asset:p02",
+  "description": "У жаровни стоит продавец. Видна плоская лепёшка.",
+  "observations": [
+    {
+      "local_id": "ob2",
+      "text": "Продавец у жаровни",
+      "certainty": "visible"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "vendor",
+      "label": "продавец",
+      "bbox_xyxy": [
+        0.1,
+        0.12,
+        0.7,
+        0.88
+      ],
+      "certainty": "visible",
+      "attributes": [
+        "человек у жаровни"
+      ]
+    }
+  ],
+  "requests": []
+}

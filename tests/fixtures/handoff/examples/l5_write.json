@@ -1,0 +1,23 @@
+{
+  "unit_ref": "unit:u02",
+  "blocks": [
+    {
+      "spec_local_id": "title2",
+      "text": "Не только еда",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "visual_links": [],
+      "exact_quote": false
+    },
+    {
+      "spec_local_id": "story",
+      "text": "Запомнилось предложение продавца: мне предложили самому приготовить блинчик.",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "visual_links": [],
+      "exact_quote": false
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:travelbook:l5_write:v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "unit_ref": {
+      "type": "string",
+      "pattern": "^(?:unit):[A-Za-z0-9_-]{1,100}$"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "spec_local_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,100}$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12000
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:asset|observation|answer|claim|memory):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "visual_links": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:request|component|asset):[A-Za-z0-9_-]{1,100}$"
+            },
+            "minItems": 0,
+            "maxItems": 20
+          },
+          "exact_quote": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "spec_local_id",
+          "text",
+          "source_refs",
+          "visual_links",
+          "exact_quote"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 40
+    }
+  },
+  "required": [
+    "unit_ref",
+    "blocks"
+  ]
+}
