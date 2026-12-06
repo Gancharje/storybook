@@ -374,9 +374,17 @@ def status(trip):
             {
                 **job,
                 "asset_ref": ref,
-                "analysis_status": "accepted" if ref not in missing else job.get(
-                    "status", "not_started"
+                "analysis_status": (
+                    "accepted" if ref not in missing else job.get("status", "not_started")
                 ),
             }
         )
     return {**result, "photos": photos}
+
+
+def attach_status(page, analysis):
+    """Enrich an authorized page without importing trip models into the UI."""
+    records = {row["asset_ref"]: row for row in analysis["photos"]}
+    for item in page:
+        row = records.get("asset:" + item["asset_id"], {})
+        item["analysis"] = row or {"analysis_status": "not_started"}

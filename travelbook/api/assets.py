@@ -4,7 +4,8 @@ from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
 from travelbook.core.errors import invalid
-from travelbook.trips import assets
+from travelbook.knowledge import visual
+from travelbook.trips import assets, services
 
 
 def integer(value, field):
@@ -17,14 +18,15 @@ def integer(value, field):
 
 class AssetsView(ApiView):
     def get(self, request, trip_id, *args, **kwargs):
-        return JsonResponse(
-            assets.list_assets(
-                request.user,
-                trip_id,
-                after=request.GET.get("after"),
-                limit=integer(request.GET.get("limit", "50"), "limit"),
-            )
+        page = assets.list_assets(
+            request.user,
+            trip_id,
+            after=request.GET.get("after"),
+            limit=integer(request.GET.get("limit", "50"), "limit"),
         )
+        trip = services.get_trip(request.user, trip_id)
+        visual.attach_status(page["assets"], visual.status(trip))
+        return JsonResponse(page)
 
     def post(self, request, trip_id, *args, **kwargs):
         if request.content_type != "multipart/form-data":
