@@ -444,10 +444,9 @@ def test_a_spread_has_two_pages_and_a_side_has_one():
 def _write_tmp(document, name="broken.json"):
     import tempfile
 
-    handle = tempfile.NamedTemporaryFile("w", suffix=name, delete=False, encoding="utf-8")
-    handle.write(json.dumps(document, ensure_ascii=False))
-    handle.close()
-    return Path(handle.name)
+    with tempfile.NamedTemporaryFile("w", suffix=name, delete=False, encoding="utf-8") as handle:
+        handle.write(json.dumps(document, ensure_ascii=False))
+        return Path(handle.name)
 
 
 def test_a_variant_selects_slots_across_the_pages_of_a_spread():
