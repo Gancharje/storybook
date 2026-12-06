@@ -1,0 +1,863 @@
+"""The renderers of the information graphics I01–I09 and the schematic V11.
+
+One renderer per family, each a pure function of its inputs: a request whose
+payload passed the payload contract, and the slot it is drawn for. Before
+anything is drawn the renderer re-checks, in order: first the invariants the
+contract cannot say -- the ones these types live by --, then the payload
+contract itself, then the drawing. A failure stops at the first gate:
+
+* every number drawn is a number of the payload, written exactly (the units
+  and the period travel with it); a number without its unit, a chart without
+  its period, values of different units on one axis are refused;
+* nothing is read out of a text: a label is drawn as it stands, and where the
+  request carries no value the drawing carries no number;
+* the pictograms come from the fixed vocabulary only, the favorite is drawn
+  only for an explicit preference of L3, the callout is anchored to the
+  subject of its slot, the process takes no more than the fixed maximum of
+  steps, and the map draws the confirmed nodes and edges or nothing.
+
+The texts of a ``Graphic`` are the text nodes of its SVG, exactly as they
+were drawn: the document collects them. No clock, no network, no storage, no
+model: the same request and slot give byte-identical SVG.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from math import ceil, sqrt
+
+from travelbook.artwork.graphics import icons, palette, quantity
+from travelbook.artwork.graphics.base import (
+    ACCENT,
+    HAIRLINE,
+    INK,
+    INK_SOFT,
+    PAPER,
+    Graphic,
+    Refusal,
+    Slot,
+)
+from travelbook.artwork.graphics.svg import Document, coord
+from travelbook.contracts.loader import payload_problems
+
+# The fixed maximum of the process: more steps are refused, never cut.
+PROCESS_MAX_STEPS = 6
+
+
+# -- shared guards ---------------------------------------------------------
+
+
+def _payload(request: object) -> Mapping:
+    payload = getattr(request, "payload", None)
+    if not isinstance(payload, Mapping):
+        raise Refusal("payload", "the payload of a request is an object")
+    return payload
+
+
+def _field(payload: Mapping, key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value:
+        raise Refusal("payload", f"{key} is a nonempty string")
+    return value
+
+
+def _measured(payload: Mapping, key: str) -> float:
+    value = payload.get(key)
+    if value is None:
+        raise Refusal("payload", f"{key} is missing")
+    if not quantity.is_number(value):
+        raise Refusal("value", f"{key} is a finite number")
+    return value
+
+
+def _unit(payload: Mapping, key: str = "unit") -> str:
+    value = payload.get(key)
+    if not quantity.is_unit(value):
+        raise Refusal("missing_unit", f"{key}: a number is drawn with its unit, or not at all")
+    return value
+
+
+def _collected(*groups: Sequence[object]) -> tuple[str, ...]:
+    """The references the drawing rests on, in payload order, without doubles."""
+    found: list[str] = []
+    for group in groups:
+        for item in group:
+            if isinstance(item, str) and item:
+                found.append(item)
+    return tuple(dict.fromkeys(found))
+
+
+def _contract(component_type: str, payload: Mapping) -> None:
+    """The payload contract, checked again here: the caller validated the
+    request, the renderer does not draw what it was not given."""
+    problems = payload_problems(component_type, payload)
+    if problems:
+        shown = "; ".join(f"{problem.path}: {problem.message}" for problem in problems[:4])
+        raise Refusal("payload", f"the payload does not hold the form the contract asks: {shown}")
+
+
+# -- drawing helpers -------------------------------------------------------
+
+# The measure of a letter, as a share of its point size, for wrapping only:
+# the estimate breaks lines; it reads no meaning and drops no word.
+_LETTER = 0.52
+
+
+def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
+    """Break a label over lines of an estimated measure. The lines together
+    carry every character of the label; nothing is rounded to fit."""
+    per_line = max(1, int(width_mm / (size_mm * _LETTER)))
+    lines: list[str] = []
+    for paragraph in content.split("\n"):
+        current = ""
+        for word in paragraph.split(" "):
+            candidate = f"{current} {word}" if current else word
+            if len(candidate) <= per_line:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            while len(word) > per_line:
+                lines.append(word[:per_line])
+                word = word[per_line:]
+            current = word
+        lines.append(current)
+    return lines
+
+
+def _block(
+    doc: Document,
+    x: float,
+    y: float,
+    content: str,
+    *,
+    size: float,
+    width: float,
+    anchor: str = "start",
+    fill: str = INK,
+    weight: str = "normal",
+    leading: float = 1.25,
+) -> None:
+    """A label wrapped over lines, drawn from the top of the block."""
+    lines = _wrap(content, width, size)
+    step = size * leading
+    for index, line in enumerate(lines):
+        doc.text(
+            x,
+            y + step * (index + 0.82),
+            line,
+            size=size,
+            anchor=anchor,
+            fill=fill,
+            weight=weight,
+        )
+
+
+def _card(doc: Document) -> None:
+    """The slot as a quiet card: paper under the drawing, a hairline around."""
+    doc.rect(0, 0, doc.width_mm, doc.height_mm, fill=PAPER)
+    doc.rect(
+        0.2,
+        0.2,
+        doc.width_mm - 0.4,
+        doc.height_mm - 0.4,
+        fill="none",
+        stroke=HAIRLINE,
+        stroke_width="0.3",
+    )
+
+
+def _draw_icon(doc: Document, key: str, cx: float, cy: float, size_mm: float) -> None:
+    """One icon of the vocabulary, centered at (cx, cy), scaled to ``size_mm``."""
+    origin_x, origin_y = cx - size_mm / 2, cy - size_mm / 2
+    with doc.group(
+        transform=f"translate({coord(origin_x)} {coord(origin_y)}) scale({coord(size_mm / 10)})",
+        stroke=INK,
+        stroke_width="0.62",
+        fill="none",
+        stroke_linecap="round",
+        stroke_linejoin="round",
+    ):
+        for shape in icons.ICONS[key]:
+            attrs: dict[str, str] = {"fill": INK, "stroke": "none"} if shape.filled else {}
+            if shape.kind == "circle":
+                doc.circle(shape.at[0], shape.at[1], shape.at[2], **attrs)
+            elif shape.kind == "line":
+                doc.line(shape.at[0], shape.at[1], shape.at[2], shape.at[3], **attrs)
+            elif shape.kind == "rect":
+                doc.rect(shape.at[0], shape.at[1], shape.at[2], shape.at[3], **attrs)
+            elif shape.kind in ("polyline", "polygon"):
+                getattr(doc, shape.kind)(str(shape.at[0]), **attrs)
+            elif shape.kind == "path":
+                doc.path(shape.at[0], **attrs)
+            else:
+                raise ValueError(f"no such shape of an icon: {shape.kind}")
+
+
+def _lines_centered(
+    doc: Document,
+    x: float,
+    y_center: float,
+    content: str,
+    *,
+    size: float,
+    width: float,
+    anchor: str = "start",
+    fill: str = INK,
+) -> None:
+    """A wrapped label, vertically centered on ``y_center``."""
+    lines = _wrap(content, width, size)
+    step = size * 1.25
+    top = y_center - step * len(lines) / 2
+    _block(doc, x, top, content, size=size, width=width, anchor=anchor, fill=fill)
+
+
+# -- families --------------------------------------------------------------
+
+
+def _rating(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I01: the category, or the exact scale value the person gave."""
+    payload = _payload(request)
+    label = _field(payload, "label")
+    claim = payload.get("claim_ref")
+    if not isinstance(claim, str) or not claim:
+        raise Refusal("payload", "claim_ref is a reference")
+    value = payload.get("numeric_value")
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    if value is None:
+        # A qualitative category: the label stands alone, no number anywhere.
+        size = min(slot.height_mm * 0.34, 7.0)
+        width = slot.width_mm * 0.88
+        lines = _wrap(label, width, size)
+        top = slot.height_mm * 0.14
+        _block(
+            doc,
+            slot.width_mm * 0.5,
+            top,
+            label,
+            size=size,
+            width=width,
+            anchor="middle",
+        )
+        # the rule sits under the label, wherever its lines ended
+        rule_y = min(top + size * 1.25 * len(lines) + 1.6, slot.height_mm - 3.0)
+        doc.rect(slot.width_mm * 0.14, rule_y, slot.width_mm * 0.72, 0.9, fill=ACCENT)
+    else:
+        number = _measured(payload, "numeric_value")
+        unit = _unit(payload)
+        low = _measured(payload, "scale_min")
+        high = _measured(payload, "scale_max")
+        if low >= high:
+            raise Refusal("scale", "the scale of a rating rises from its minimum to its maximum")
+        if not low <= number <= high:
+            raise Refusal("range", f"{quantity.text(number)} lies outside the scale it names")
+        size = min(slot.height_mm * 0.2, 4.0)
+        _block(
+            doc,
+            slot.width_mm * 0.06,
+            slot.height_mm * 0.08,
+            label,
+            size=size,
+            width=slot.width_mm * 0.88,
+        )
+        bar_y = slot.height_mm * 0.58
+        bar_x, bar_w = slot.width_mm * 0.1, slot.width_mm * 0.8
+        doc.rect(bar_x, bar_y, bar_w, 1.4, fill=HAIRLINE)
+        marker_x = bar_x + bar_w * (number - low) / (high - low)
+        doc.circle(marker_x, bar_y + 0.7, 2.0, fill=ACCENT)
+        value_line = f"{quantity.text(number)} {unit}"
+        doc.text(
+            marker_x,
+            bar_y - 2.4,
+            value_line,
+            size=min(slot.height_mm * 0.24, 4.6),
+            anchor="middle",
+            fill=ACCENT,
+            weight="bold",
+        )
+        small = min(slot.height_mm * 0.16, 3.2)
+        doc.text(bar_x, bar_y + 4.8, quantity.text(low), size=small, anchor="start", fill=INK_SOFT)
+        doc.text(
+            bar_x + bar_w, bar_y + 4.8, quantity.text(high), size=small, anchor="end", fill=INK_SOFT
+        )
+    _contract("I01", payload)
+    return doc.finish(sources=(claim,))
+
+
+def _pictogram(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I02: an icon of the fixed vocabulary with its label."""
+    payload = _payload(request)
+    label = _field(payload, "label")
+    key = payload.get("icon_key")
+    if not icons.has(key):
+        raise Refusal("unknown_icon", f"{key!r} is not a name of the icon vocabulary")
+    claim = payload.get("claim_ref")
+    if not isinstance(claim, str) or not claim:
+        raise Refusal("payload", "claim_ref is a reference")
+    _contract("I02", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    icon_mm = min(slot.height_mm * 0.62, slot.width_mm * 0.3, 16.0)
+    icon_cx = icon_mm * 0.7 + 2.0
+    _draw_icon(doc, key, icon_cx, slot.height_mm * 0.5, icon_mm)
+    text_x = icon_cx + icon_mm * 0.5 + 3.0
+    size = min(slot.height_mm * 0.24, 4.4)
+    _lines_centered(
+        doc,
+        text_x,
+        slot.height_mm * 0.5,
+        label,
+        size=size,
+        width=slot.width_mm - text_x - 2.0,
+    )
+    return doc.finish(sources=(claim,))
+
+
+def _favorite(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I03: the marker of an explicit preference, and nothing else."""
+    payload = _payload(request)
+    producer = getattr(request, "producer", None)
+    if producer != "L3":
+        raise Refusal(
+            "not_explicit_preference",
+            "a favorite is drawn for an explicit preference of L3, never from a photo choice",
+        )
+    label = _field(payload, "label")
+    claim = payload.get("claim_ref")
+    if not isinstance(claim, str) or not claim:
+        raise Refusal("payload", "claim_ref is a reference")
+    _contract("I03", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    icon_mm = min(slot.height_mm * 0.6, 10.0)
+    icon_cx = icon_mm * 0.8 + 2.0
+    _draw_icon(doc, icons.FAVORITE_ICON, icon_cx, slot.height_mm * 0.5, icon_mm)
+    text_x = icon_cx + icon_mm * 0.5 + 3.0
+    size = min(slot.height_mm * 0.3, 5.0)
+    _lines_centered(
+        doc,
+        text_x,
+        slot.height_mm * 0.5,
+        label,
+        size=size,
+        width=slot.width_mm - text_x - 2.0,
+        fill=ACCENT,
+    )
+    return doc.finish(sources=(claim,))
+
+
+def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I04: one confirmed number, its unit and its label, large."""
+    payload = _payload(request)
+    label = _field(payload, "label")
+    unit = _unit(payload)
+    value = _measured(payload, "value")
+    claim = payload.get("claim_ref")
+    if not isinstance(claim, str) or not claim:
+        raise Refusal("payload", "claim_ref is a reference")
+    _contract("I04", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    size = min(slot.height_mm * 0.15, 4.0)
+    _block(
+        doc,
+        slot.width_mm * 0.5,
+        slot.height_mm * 0.1,
+        label,
+        size=size,
+        width=slot.width_mm * 0.88,
+        anchor="middle",
+        fill=INK_SOFT,
+    )
+    value_line = f"{quantity.text(value)} {unit}"
+    # the number fits its slot: the estimate is of the measure, not the value
+    fit = slot.width_mm * 0.92 / (len(value_line) * _LETTER)
+    doc.text(
+        slot.width_mm * 0.5,
+        slot.height_mm * 0.6,
+        value_line,
+        size=min(slot.height_mm * 0.4, slot.width_mm * 0.3, fit),
+        anchor="middle",
+        weight="bold",
+    )
+    return doc.finish(sources=(claim,))
+
+
+def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I05: a callout anchored to the subject of the slot it belongs to."""
+    payload = _payload(request)
+    subject = payload.get("subject_ref")
+    request_subject = getattr(request, "subject_ref", None)
+    if not isinstance(subject, str) or request_subject != subject or slot.subject_ref != subject:
+        raise Refusal("anchor_subject", "a callout, its request and its slot name the same subject")
+    content = _field(payload, "text")
+    claim = payload.get("claim_ref")
+    if not isinstance(claim, str) or not claim:
+        raise Refusal("payload", "claim_ref is a reference")
+    _contract("I05", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    margin = 2.0
+    box_x, box_w = slot.width_mm * 0.44, slot.width_mm * 0.54 - margin
+    box_y, box_h = slot.height_mm * 0.18, slot.height_mm * 0.64
+    size = min(box_h / 3.5, 4.2)
+    lines = _wrap(content, box_w - 3.0, size)
+    step = size * 1.3
+    # The safe leader: inside the slot, from a dot at the left edge to the
+    # box, with a horizontal elbow.
+    anchor_x, anchor_y = slot.width_mm * 0.06, slot.height_mm * 0.5
+    elbow_y = min(max(slot.height_mm * 0.5, box_y), box_y + box_h)
+    with doc.group(**{"stroke": ACCENT, "stroke-width": "0.45", "fill": "none"}):
+        doc.path(
+            f"M {coord(anchor_x)} {coord(anchor_y)} "
+            f"L {coord(box_x * 0.55)} {coord(elbow_y)} L {coord(box_x)} {coord(elbow_y)}"
+        )
+    doc.circle(anchor_x, anchor_y, 1.1, fill=ACCENT)
+    doc.rect(box_x, box_y, box_w, box_h, fill=PAPER, stroke=INK, stroke_width="0.4")
+    y0 = box_y + (box_h - step * len(lines)) / 2 + size * 0.85
+    for index, line in enumerate(lines):
+        doc.text(box_x + 1.6, y0 + step * index, line, size=size, anchor="start")
+    return doc.finish(sources=(claim,))
+
+
+def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
+    """I06: the palette as it was measured from the source assets."""
+    payload = _payload(request)
+    asset_ids = payload.get("asset_ids")
+    if (
+        not isinstance(asset_ids, list)
+        or not asset_ids
+        or not all(isinstance(item, str) and item for item in asset_ids)
+    ):
+        raise Refusal("payload", "asset_ids is a nonempty list of references")
+    count = payload.get("count")
+    if not isinstance(count, int) or isinstance(count, bool) or not 3 <= count <= 8:
+        raise Refusal("payload", "count is a whole number from 3 to 8")
+    named: dict[str, bytes] = {}
+    if isinstance(sources, Mapping):
+        for asset_id in asset_ids:
+            data = sources.get(asset_id)
+            if isinstance(data, bytes) and data:
+                named[asset_id] = data
+    if not named:
+        raise Refusal(
+            "missing_sources",
+            "the palette is measured from its assets: no bytes of the named assets were given",
+        )
+    try:
+        colors = palette.measured(list(named.values()), count)
+    except ValueError as error:
+        raise Refusal("unreadable_source", str(error)) from error
+    _contract("I06", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    width = slot.width_mm / len(colors)
+    for index, color in enumerate(colors):
+        doc.rect(
+            index * width,
+            slot.height_mm * 0.25,
+            width,
+            slot.height_mm * 0.5,
+            fill=palette.hex_of(color),
+        )
+    return doc.finish(sources=tuple(named))
+
+
+def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I07: bars from the measured values of one period and one unit."""
+    payload = _payload(request)
+    unit = _unit(payload)
+    period = payload.get("period")
+    if not isinstance(period, str) or not period:
+        raise Refusal("missing_period", "period: a chart names the period of its values")
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) < 2:
+        raise Refusal("payload", "items is a list of at least two values")
+    rows: list[tuple[str, float, str]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise Refusal("payload", "every value is an object")
+        if "unit" in item and item["unit"] != unit:
+            raise Refusal(
+                "incomparable_units",
+                "not one axis: the units differ",
+            )
+        label = item.get("label")
+        value = item.get("value")
+        claim = item.get("claim_ref")
+        if not isinstance(label, str) or not label:
+            raise Refusal("payload", "every value carries a label")
+        if not quantity.is_number(value):
+            raise Refusal("payload", "every value carries a finite number")
+        if not isinstance(claim, str) or not claim:
+            raise Refusal("payload", "every value carries its claim")
+        rows.append((label, value, claim))
+    _contract("I07", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    head_size = min(slot.height_mm * 0.1, 3.6)
+    doc.text(
+        slot.width_mm * 0.04, head_size * 1.7, period, size=head_size, anchor="start", fill=INK_SOFT
+    )
+    doc.text(
+        slot.width_mm * 0.96,
+        head_size * 1.7,
+        unit,
+        size=head_size,
+        anchor="end",
+        fill=ACCENT,
+        weight="bold",
+    )
+    top = head_size * 2.8
+    bottom = slot.height_mm - 3.0
+    label_w = min(slot.width_mm * 0.36, 42.0)
+    bar_x = label_w + 3.0
+    bar_max = max(2.0, slot.width_mm - bar_x - 12.0)
+    row_h = (bottom - top) / len(rows)
+    bar_h = min(row_h * 0.55, 7.0)
+    small = min(head_size, row_h * 0.4)
+    largest = max(abs(value) for _label, value, _claim in rows) or 1.0
+    for index, (label, value, _claim) in enumerate(rows):
+        y = top + row_h * index + (row_h - bar_h) / 2
+        doc.text(label_w, y + bar_h * 0.78, label, size=small, anchor="end")
+        doc.rect(bar_x, y, bar_max, bar_h, fill="none", stroke=HAIRLINE, stroke_width="0.3")
+        reach = max(0.6, bar_max * abs(value) / largest)
+        doc.rect(bar_x, y, reach, bar_h, fill=ACCENT)
+        doc.text(
+            bar_x + reach + 1.6, y + bar_h * 0.78, quantity.text(value), size=small, anchor="start"
+        )
+    return doc.finish(sources=_collected(row[2] for row in rows))
+
+
+def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I08: the confirmed steps, numbered, no more than the fixed maximum."""
+    payload = _payload(request)
+    steps = payload.get("steps")
+    if not isinstance(steps, list):
+        raise Refusal("payload", "steps is a list")
+    if len(steps) > PROCESS_MAX_STEPS:
+        raise Refusal(
+            "too_many_steps", f"a process draws at most {PROCESS_MAX_STEPS} steps, never more"
+        )
+    if len(steps) < 2:
+        raise Refusal("payload", "steps is a list of at least two steps")
+    labels: list[str] = []
+    claims: list[str] = []
+    for step in steps:
+        if not isinstance(step, Mapping):
+            raise Refusal("payload", "every step is an object")
+        label = step.get("label")
+        claim = step.get("claim_ref")
+        if not isinstance(label, str) or not label:
+            raise Refusal("payload", "every step carries a label")
+        if not isinstance(claim, str) or not claim:
+            raise Refusal("payload", "every step carries its claim")
+        labels.append(label)
+        claims.append(claim)
+    _contract("I08", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    if slot.width_mm >= slot.height_mm:
+        cell = slot.width_mm / len(labels)
+        radius = min(cell * 0.14, slot.height_mm * 0.17, 5.0)
+        y = slot.height_mm * 0.3
+        size = min(slot.height_mm * 0.1, cell * 0.1 + 1.4, 3.4)
+        for index, label in enumerate(labels):
+            cx = cell * (index + 0.5)
+            doc.circle(cx, y, radius, fill="none", stroke=ACCENT, stroke_width="0.5")
+            doc.text(
+                cx,
+                y + radius * 0.42,
+                str(index + 1),
+                size=radius * 0.95,
+                anchor="middle",
+                fill=ACCENT,
+                weight="bold",
+            )
+            if index:
+                doc.line(
+                    cell * (index - 0.5) + radius + 1.5,
+                    y,
+                    cx - radius - 1.5,
+                    y,
+                    stroke=HAIRLINE,
+                    stroke_width="0.45",
+                )
+            _block(doc, cx, y + radius + 1.6, label, size=size, width=cell - 2.4, anchor="middle")
+    else:
+        row = slot.height_mm / len(labels)
+        radius = min(row * 0.16, slot.width_mm * 0.1, 5.0)
+        x = slot.width_mm * 0.1
+        size = min(row * 0.22, 3.6)
+        for index, label in enumerate(labels):
+            cy = row * (index + 0.5)
+            doc.circle(x, cy, radius, fill="none", stroke=ACCENT, stroke_width="0.5")
+            doc.text(
+                x,
+                cy + radius * 0.42,
+                str(index + 1),
+                size=radius * 0.95,
+                anchor="middle",
+                fill=ACCENT,
+                weight="bold",
+            )
+            if index:
+                doc.line(
+                    x,
+                    row * (index - 0.5) + radius + 1.2,
+                    x,
+                    cy - radius - 1.2,
+                    stroke=HAIRLINE,
+                    stroke_width="0.45",
+                )
+            width = slot.width_mm - x - radius - 4.0
+            lines = len(_wrap(label, width, size))
+            _block(doc, x + radius + 2.4, cy - size * lines * 0.6, label, size=size, width=width)
+    return doc.finish(sources=_collected(claims))
+
+
+def _rendered(value: object) -> str:
+    """A comparison cell, written as it was given."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if quantity.is_number(value):
+        return quantity.text(value)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list) and all(isinstance(item, str) and item for item in value):
+        return ", ".join(value)
+    raise Refusal("payload", "a comparison cell is a number, a text, yes or no, or a list of texts")
+
+
+def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """I09: the subjects on one common axis, as a small table."""
+    payload = _payload(request)
+    basis = _field(payload, "basis")
+    unit = payload.get("unit")
+    if unit is not None and not quantity.is_unit(unit):
+        raise Refusal("payload", "unit is a unit or nothing")
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) < 2:
+        raise Refusal("payload", "items is a list of at least two subjects")
+    rows: list[tuple[str, str, str]] = []
+    numeric = False
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise Refusal("payload", "every subject is an object")
+        if "unit" in item and item["unit"] != unit:
+            raise Refusal(
+                "incomparable_units",
+                "not one axis: the units differ",
+            )
+        label = item.get("label")
+        claim = item.get("claim_ref")
+        if not isinstance(label, str) or not label:
+            raise Refusal("payload", "every subject carries a label")
+        if not isinstance(claim, str) or not claim:
+            raise Refusal("payload", "every subject carries its claim")
+        numeric = numeric or quantity.is_number(item.get("value"))
+        rows.append((label, _rendered(item.get("value")), claim))
+    if numeric and unit is None:
+        raise Refusal("missing_unit", "a comparison of numbers names the unit they share")
+    _contract("I09", payload)
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    head_size = min(slot.height_mm * 0.12, 4.2)
+    _block(
+        doc,
+        slot.width_mm * 0.04,
+        slot.height_mm * 0.06,
+        basis,
+        size=head_size,
+        width=slot.width_mm * 0.7,
+        weight="bold",
+    )
+    if unit is not None:
+        doc.text(
+            slot.width_mm * 0.96,
+            slot.height_mm * 0.06 + head_size * 1.3,
+            unit,
+            size=head_size * 0.85,
+            anchor="end",
+            fill=ACCENT,
+        )
+    top = slot.height_mm * 0.22
+    row_h = (slot.height_mm - top - 3.0) / len(rows)
+    label_w = slot.width_mm * 0.46
+    size = min(head_size, row_h * 0.4)
+    for index, (label, cell, _claim) in enumerate(rows):
+        y = top + row_h * index
+        doc.line(
+            slot.width_mm * 0.04, y, slot.width_mm * 0.96, y, stroke=HAIRLINE, stroke_width="0.3"
+        )
+        _block(
+            doc,
+            label_w - 2.0,
+            y + (row_h - size) / 2,
+            label,
+            size=size,
+            width=label_w - 4.0,
+            anchor="end",
+        )
+        _block(
+            doc,
+            label_w + 2.0,
+            y + (row_h - size) / 2,
+            cell,
+            size=size,
+            width=slot.width_mm - label_w - 4.0,
+        )
+    return doc.finish(sources=_collected(row[2] for row in rows))
+
+
+def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
+    """V11: the schematic of the confirmed nodes and edges, no geography."""
+    payload = _payload(request)
+    if payload.get("schematic") is not True:
+        raise Refusal("not_schematic", "this map is a schematic; it claims no geography")
+    nodes = payload.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        raise Refusal("payload", "nodes is a nonempty list")
+    edges = payload.get("edges")
+    if not isinstance(edges, list):
+        raise Refusal("payload", "edges is a list")
+    labels: dict[str, str] = {}
+    node_sources: list[str] = []
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            raise Refusal("payload", "every node is an object")
+        node_id = node.get("id")
+        if not isinstance(node_id, str) or not node_id:
+            raise Refusal("payload", "every node carries an id")
+        if node_id in labels:
+            raise Refusal("duplicate", f"the node {node_id!r} is named twice")
+        label = node.get("label")
+        refs = node.get("source_refs")
+        if not isinstance(label, str) or not label:
+            raise Refusal("payload", "every node carries a label")
+        if (
+            not isinstance(refs, list)
+            or not refs
+            or not all(isinstance(item, str) and item for item in refs)
+        ):
+            raise Refusal("payload", "every node names its sources")
+        labels[node_id] = label
+        node_sources.extend(refs)
+    relations: list[tuple[str, str, str]] = []
+    edge_sources: list[str] = []
+    for edge in edges:
+        if not isinstance(edge, Mapping):
+            raise Refusal("payload", "every edge is an object")
+        start, end, relation = edge.get("a"), edge.get("b"), edge.get("relation")
+        refs = edge.get("source_refs")
+        if not isinstance(start, str) or not isinstance(end, str) or not start or not end:
+            raise Refusal("payload", "every edge names its ends")
+        if start not in labels or end not in labels:
+            raise Refusal(
+                "no_route",
+                f"the edge {start!r} - {end!r} names a node the request does not carry",
+            )
+        if not isinstance(relation, str) or not relation:
+            raise Refusal("payload", "every edge names its relation")
+        if (
+            not isinstance(refs, list)
+            or not refs
+            or not all(isinstance(item, str) and item for item in refs)
+        ):
+            raise Refusal("payload", "every edge names its sources")
+        relations.append((start, end, relation))
+        edge_sources.extend(refs)
+    _contract("V11", payload)
+    # A schematic layout: the nodes in the order they were confirmed, on a
+    # grid. No coordinate of the world is drawn anywhere.
+    count = len(labels)
+    columns = ceil(sqrt(count))
+    rows = ceil(count / columns)
+    margin, gap = 5.0, 2.5
+    cell_w = (slot.width_mm - margin * 2) / columns
+    cell_h = (slot.height_mm - margin * 2 - gap * (rows - 1)) / rows
+    doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
+    positions = {
+        node_id: (
+            margin + cell_w * (index % columns + 0.5),
+            margin + (cell_h + gap) * (index // columns) + cell_h * 0.5,
+        )
+        for index, node_id in enumerate(labels)
+    }
+    label_size = min(cell_h * 0.3, 3.4)
+    box_w = min(cell_w * 0.86, 34.0)
+    box_h = min(cell_h * 0.6, 12.0)
+    # first the edges, then the boxes over them, then the relations on top
+    for start, end, _relation in relations:
+        (x1, y1), (x2, y2) = positions[start], positions[end]
+        doc.line(x1, y1, x2, y2, stroke=INK_SOFT, stroke_width="0.4")
+    for node_id, (cx, cy) in positions.items():
+        doc.rect(
+            cx - box_w / 2,
+            cy - box_h / 2,
+            box_w,
+            box_h,
+            fill=PAPER,
+            stroke=ACCENT,
+            stroke_width="0.55",
+        )
+        _block(
+            doc,
+            cx,
+            cy - box_h / 2 + box_h * 0.14,
+            labels[node_id],
+            size=label_size,
+            width=box_w - 2.0,
+            anchor="middle",
+        )
+    relation_size = min(2.6, cell_h * 0.22)
+    for start, end, relation in relations:
+        (x1, y1), (x2, y2) = positions[start], positions[end]
+        mid_x, mid_y = (x1 + x2) / 2, (y1 + y2) / 2
+        halo_w = max(8.0, len(relation) * relation_size * _LETTER + 2.4)
+        doc.rect(
+            mid_x - halo_w / 2,
+            mid_y - relation_size,
+            halo_w,
+            relation_size * 2,
+            fill=PAPER,
+            opacity="0.92",
+        )
+        doc.text(
+            mid_x,
+            mid_y + relation_size * 0.36,
+            relation,
+            size=relation_size,
+            anchor="middle",
+            fill=INK_SOFT,
+        )
+    return doc.finish(sources=_collected(node_sources, edge_sources))
+
+
+RENDERERS: dict[str, Callable[[object, Slot, Mapping | None], Graphic]] = {
+    "I01": _rating,
+    "I02": _pictogram,
+    "I03": _favorite,
+    "I04": _number,
+    "I05": _callout,
+    "I06": _swatches,
+    "I07": _chart,
+    "I08": _process,
+    "I09": _comparison,
+    "V11": _map,
+}
+
+
+def render_family(
+    component_type: str, request: object, slot: Slot, sources: Mapping | None = None
+) -> Graphic:
+    """Render the family of ``component_type``; refused when no renderer of
+    this package draws it."""
+    renderer = RENDERERS.get(component_type)
+    if renderer is None:
+        raise Refusal("unknown_type", f"no renderer of this package draws {component_type!r}")
+    return renderer(request, slot, sources)
+
+
+__all__ = ["PROCESS_MAX_STEPS", "RENDERERS", "render_family"]
