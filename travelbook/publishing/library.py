@@ -18,7 +18,7 @@ file and the JSON path. The codes, each with its own test:
 ``bad_unit_kind``, ``bad_page_side``, ``bad_density``, ``bad_section``,
 ``bad_margins``, ``page_count_mismatch``, ``duplicate_slot_id``,
 ``unknown_type``, ``role_not_allowed``, ``decoration_pair_refused``,
-``mixed_slot_kinds``, ``optional_content_refused``, ``bad_rect``,
+``mixed_slot_kinds``, ``bad_rect``,
 ``slot_outside_page``, ``slot_outside_content_box``, ``decor_outside_page``,
 ``bad_decor_rect``, ``unpermitted_overlap``, ``z_conflict``, ``text_overlap_refused``,
 ``text_obscured``, ``decor_over_text``, ``decor_over_subject``,
@@ -28,7 +28,10 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
+``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
+An id no variant declares is an ``UnknownVariant`` at run time, not a silent
+empty choice.
 
 Nothing here chooses coordinates: every rectangle a template holds was
 authored, and what the planner may do with them is another module's question.
@@ -57,7 +60,7 @@ PAGE_MM = (180.0, 240.0)
 CONTENT_BOX_MM = (14.0, 14.0, 166.0, 222.0)
 EPS = 1e-6
 
-VERSION = "1"
+VERSION = "2"
 PAGE_SIDES = ("left", "right", "either", "spread")
 DENSITIES = ("low", "medium", "high")
 # The narrative unit kinds of the L5 plan contract.
@@ -97,6 +100,17 @@ class LibraryError(Exception):
         super().__init__(
             f"the template library was refused ({len(self.problems)} problems): {heads}"
         )
+
+
+class UnknownVariant(KeyError):
+    """A variant id a template does not declare; ``code`` names it."""
+
+    code = "unknown_variant"
+
+    def __init__(self, template_id: str, variant_id: str):
+        self.template_id = template_id
+        self.variant_id = variant_id
+        super().__init__(f"the template {template_id!r} declares no variant {variant_id!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,16 +250,28 @@ class Template:
                 return slot
         return None
 
+    def find_slot(self, slot_id: str) -> Slot | None:
+        """The slot of the template with this id, on whichever page."""
+        for page in self.pages:
+            for slot in page.slots:
+                if slot.id == slot_id:
+                    return slot
+        return None
+
     def variant_ids(self) -> tuple[str, ...]:
         return (DEFAULT_VARIANT, *(variant.id for variant in self.variants))
 
     def variant_slots(self, variant_id: str = DEFAULT_VARIANT, page: int = 0) -> tuple[Slot, ...]:
-        """The slots of one page that the variant chooses, in the page's order."""
+        """The slots of one page that the variant chooses, in the page's order.
+
+        ``UnknownVariant`` for an id the template does not declare."""
         if variant_id == DEFAULT_VARIANT:
             chosen = {slot.id for slot in self.page(page).slots}
         else:
             declared = next((item for item in self.variants if item.id == variant_id), None)
-            chosen = set(declared.slots) if declared is not None else set()
+            if declared is None:
+                raise UnknownVariant(self.id, variant_id)
+            chosen = set(declared.slots)
         return tuple(slot for slot in self.page(page).slots if slot.id in chosen)
 
 
@@ -494,13 +520,46 @@ def _template_problems(
             f"no style {found.section.style!r} in the table",
         )
     x0, y0, x1, y1 = found.margins
-    if not (0 <= x0 < x1 <= PAGE_MM[0] + EPS and 0 <= y0 < y1 <= PAGE_MM[1] + EPS):
+    margins_ok = 0 <= x0 < x1 <= PAGE_MM[0] + EPS and 0 <= y0 < y1 <= PAGE_MM[1] + EPS
+    if not margins_ok:
         refuse("bad_margins", "$.margins_mm", "the margins do not bound a box on the page")
-    if found.page_count != len(found.pages):
+    # A spread is exactly two physical pages; a single side is exactly one.
+    wanted_pages = 2 if found.page_side == "spread" else 1
+    if found.page_count != wanted_pages or len(found.pages) != wanted_pages:
         refuse(
             "page_count_mismatch",
             "$.page_count",
-            f"the template says {found.page_count} pages and carries {len(found.pages)}",
+            f"a template on the {found.page_side!r} side carries {len(found.pages)} pages "
+            f"and says page_count {found.page_count}; it is {wanted_pages}",
+        )
+
+    all_names = {slot.id for page in found.pages for slot in page.slots}
+
+    def root_of(parent: dict, name: str) -> str:
+        while parent[name] != name:
+            parent[name] = parent[parent[name]]
+            name = parent[name]
+        return name
+
+    # A memory scope is one story: slots bound together by ``same_memory_as``
+    # may not carry two stories, or two memories would print as one. The
+    # bindings resolve across the whole template, not only one page.
+    parent = {slot.id: slot.id for page in found.pages for slot in page.slots}
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.same_memory_as in parent:
+                parent[root_of(parent, slot.id)] = root_of(parent, slot.same_memory_as)
+    stories_in_group: dict[str, int] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.takes_role("story") or slot.takes_role("story_2"):
+                group = root_of(parent, slot.id)
+                stories_in_group[group] = stories_in_group.get(group, 0) + 1
+    if any(count > 1 for count in stories_in_group.values()):
+        refuse(
+            "memory_group_conflict",
+            "$",
+            "two story slots are bound to one memory scope through same_memory_as",
         )
 
     for page in found.pages:
@@ -510,18 +569,12 @@ def _template_problems(
             at = f"{where}.slots[{index}]"
             if names.count(slot.id) > 1:
                 refuse("duplicate_slot_id", f"{at}.id", f"the slot {slot.id!r} is declared twice")
-            if not slot.required:
-                refuse(
-                    "optional_content_refused",
-                    f"{at}.required",
-                    f"{slot.id!r} is optional content: author a variant instead of a blank region",
-                )
             if not (slot.rect.w > EPS and slot.rect.h > EPS):
                 refuse("bad_rect", f"{at}.rect_mm", "the rect has no positive width and height")
                 continue
             if not slot.rect.inside((0.0, 0.0, PAGE_MM[0], PAGE_MM[1])):
                 refuse("slot_outside_page", at, f"the slot {slot.id!r} lies outside the page")
-            elif not slot.rect.inside(found.margins):
+            elif margins_ok and not slot.rect.inside(found.margins):
                 refuse(
                     "slot_outside_content_box",
                     at,
@@ -571,11 +624,11 @@ def _template_problems(
                 if bound == "same_subject_as" and slot.takes_role("caption"):
                     continue  # a caption's dangling subject is the caption check's report
                 target = getattr(slot, bound)
-                if target is not None and (target == slot.id or target not in names):
+                if target is not None and (target == slot.id or target not in all_names):
                     refuse(
                         code,
                         f"{at}.{bound}",
-                        f"{bound} names {target!r}, which is no slot of the page",
+                        f"{bound} names {target!r}, which is no slot of the template",
                     )
             if slot.takes_role("caption"):
                 if slot.same_subject_as is None:
@@ -584,8 +637,8 @@ def _template_problems(
                         at,
                         f"the caption slot {slot.id!r} captions nothing named",
                     )
-                elif slot.same_subject_as in names:
-                    captioned = found.slot(slot.same_subject_as, page.index)
+                elif slot.same_subject_as in all_names:
+                    captioned = found.find_slot(slot.same_subject_as)
                     if captioned is not None and captioned.is_text:
                         refuse(
                             "caption_target_not_image",
@@ -617,72 +670,70 @@ def _template_problems(
             if not rect.inside((0.0, 0.0, PAGE_MM[0], PAGE_MM[1])):
                 refuse("decor_outside_page", at, "the decoration lies outside the page")
 
-        _layout_problems(page.slots, page.decorations, where, refuse)
-
-        # A memory scope is one story: slots bound together by ``same_memory_as``
-        # may not carry two stories, or two memories would print as one.
-        parent = {slot.id: slot.id for slot in page.slots}
-
-        def root(name: str, parent: dict = parent) -> str:
-            while parent[name] != name:
-                parent[name] = parent[parent[name]]
-                name = parent[name]
-            return name
-
-        for slot in page.slots:
-            if slot.same_memory_as in parent:
-                parent[root(slot.id)] = root(slot.same_memory_as)
-        stories_in_group: dict[str, int] = {}
-        for slot in page.slots:
-            if slot.takes_role("story") or slot.takes_role("story_2"):
-                group = root(slot.id)
-                stories_in_group[group] = stories_in_group.get(group, 0) + 1
-        if any(count > 1 for count in stories_in_group.values()):
-            refuse(
-                "memory_group_conflict",
-                where,
-                "two story slots are bound to one memory scope through same_memory_as",
-            )
-
-    seen: set[str] = set()
-    for variant in found.variants:
-        if variant.id == DEFAULT_VARIANT:
-            refuse(
-                "reserved_variant_id",
-                "$.variants",
-                f"{DEFAULT_VARIANT!r} is the implicit all-slots variant and is not declared",
-            )
-            continue
-        if variant.id in seen:
-            refuse(
-                "duplicate_variant_id",
-                "$.variants",
-                f"the variant id {variant.id!r} is taken twice",
-            )
-            continue
-        seen.add(variant.id)
+    # The layout rules hold per variant: two boxes may share a page as long as
+    # no chosen variant asks for both. Without declared variants the whole
+    # template is the one implicit variant.
+    if not found.variants:
         for page in found.pages:
-            names = {slot.id for slot in page.slots}
-            unknown = [name for name in variant.slots if name not in names]
+            _layout_problems(page.slots, page.decorations, f"$.pages[{page.index}]", refuse)
+    else:
+        seen: set[str] = set()
+        for position, variant in enumerate(found.variants):
+            variant_at = f"$.variants[{position}]"
+            if variant.id == DEFAULT_VARIANT:
+                refuse(
+                    "reserved_variant_id",
+                    variant_at,
+                    f"{DEFAULT_VARIANT!r} is the implicit all-slots variant and is not declared",
+                )
+                continue
+            if variant.id in seen:
+                refuse(
+                    "duplicate_variant_id",
+                    "$.variants",
+                    f"the variant id {variant.id!r} is taken twice",
+                )
+                continue
+            seen.add(variant.id)
+            chosen = set(variant.slots)
+            unknown = sorted(name for name in chosen if name not in all_names)
             if unknown:
                 refuse(
                     "unknown_variant_slot",
-                    "$.variants",
-                    f"the variant {variant.id!r} names {unknown[0]!r}, "
-                    "which is no slot of the page",
+                    variant_at,
+                    f"the variant {variant.id!r} names {unknown[0]!r}, which is no slot",
                 )
                 continue
-            missing = [
-                slot.id
-                for slot in page.slots
-                if slot.required and slot.id not in set(variant.slots)
-            ]
-            if missing:
-                refuse(
-                    "missing_required_slot",
-                    "$.variants",
-                    f"the variant {variant.id!r} lacks the required slot {missing[0]!r}",
-                )
+            for page in found.pages:
+                for slot in page.slots:
+                    if slot.required and slot.id not in chosen:
+                        refuse(
+                            "missing_required_slot",
+                            variant_at,
+                            f"the variant {variant.id!r} lacks the required slot {slot.id!r}",
+                        )
+                    elif slot.id not in chosen:
+                        for other in found.variants:
+                            if slot.id in set(other.slots):
+                                break
+                        else:
+                            refuse(
+                                "slot_in_no_variant",
+                                variant_at,
+                                f"no variant of {found.id!r} carries the slot {slot.id!r}",
+                            )
+                selected = [slot for slot in page.slots if slot.id in chosen]
+                _layout_problems(selected, page.decorations, variant_at, refuse)
+                for slot in selected:
+                    for bound in ("same_subject_as", "same_scope_as", "same_memory_as"):
+                        target = getattr(slot, bound)
+                        if target is not None and target not in chosen:
+                            refuse(
+                                "variant_dangling_target",
+                                variant_at,
+                                f"the variant {variant.id!r} carries {slot.id!r} "
+                                f"without its {bound} target {target!r}",
+                            )
     return found_problems
 
 
@@ -851,6 +902,7 @@ __all__ = [
     "Style",
     "Template",
     "TemplateProblem",
+    "UnknownVariant",
     "Variant",
     "load",
     "problems",

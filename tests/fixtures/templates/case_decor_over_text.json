@@ -1,5 +1,5 @@
 {
-  "version": "1",
+  "version": "2",
   "id": "F24",
   "family": "test_case",
   "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",

@@ -160,7 +160,7 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     assert (template.family, template.density) == GOLDEN_META[template_id]
     assert template.page_count == 1 == len(template.pages)
     assert template.page_side == "either"
-    assert template.version == "1"
+    assert template.version == "2"
     assert template.style_version == "1"
     assert template.owner == f"{template_id}@1"
     assert template.content_box == (14.0, 14.0, 166.0, 222.0)
@@ -381,7 +381,8 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         ("page_count", "page_count_mismatch"),
         ("bad_page_side", "bad_page_side"),
         ("missing_required_slot", "missing_required_slot"),
-        ("optional_content", "optional_content_refused"),
+        ("slot_in_no_variant", "slot_in_no_variant"),
+        ("variant_dangling", "variant_dangling_target"),
     ],
 )
 def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
@@ -416,7 +417,67 @@ def test_a_complete_variant_loads_and_selects_its_slots():
     assert template.variant_ids() == ("default", "wide")
     assert [slot.id for slot in template.variant_slots("wide")] == ["title", "hero"]
     assert [slot.id for slot in template.variant_slots("default")] == ["title", "hero"]
-    assert template.variant_slots("narrow") == ()
+
+
+def test_an_unknown_variant_id_is_an_error_not_an_empty_choice():
+    path = FIXTURES / "case_variant_complete.json"
+    template = library.load([path]).get("F21")
+    with pytest.raises(library.UnknownVariant) as raised:
+        template.variant_slots("narrow")
+    assert raised.value.code == "unknown_variant"
+    assert "F21" in str(raised.value)
+
+
+def test_a_spread_has_two_pages_and_a_side_has_one():
+    spread = FIXTURES / "case_two_page.json"
+    assert library.problems([spread]) == ()
+    template = library.load([spread]).get("F30")
+    assert len(template.pages) == template.page_count == 2
+    # a spread that claims one page is refused, as a side that claims two is
+    document = json.loads(spread.read_bytes())
+    document["page_count"] = 1
+    with pytest.raises(LibraryError) as raised:
+        library.load([_write_tmp(document)])
+    assert {p.code for p in raised.value.problems} == {"page_count_mismatch"}
+
+
+def _write_tmp(document, name="broken.json"):
+    import tempfile
+
+    handle = tempfile.NamedTemporaryFile("w", suffix=name, delete=False, encoding="utf-8")
+    handle.write(json.dumps(document, ensure_ascii=False))
+    handle.close()
+    return Path(handle.name)
+
+
+def test_a_variant_selects_slots_across_the_pages_of_a_spread():
+    template = library.load([FIXTURES / "case_two_page_variant.json"]).get("F31")
+    assert library.problems([FIXTURES / "case_two_page_variant.json"]) == ()
+    assert [slot.id for slot in template.variant_slots("main", page=1)] == ["verso_title"]
+    assert [slot.id for slot in template.variant_slots("rich", page=1)] == [
+        "verso_title",
+        "verso_hero",
+    ]
+    assert [slot.id for slot in template.variant_slots("main", page=0)] == ["title", "hero", "cap"]
+
+
+def test_overlapping_slots_may_live_in_different_variants():
+    path = FIXTURES / "case_variant_split_overlap.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F32")
+    assert template.slot("a").rect.overlaps(template.slot("b").rect)
+    assert [slot.id for slot in template.variant_slots("a_only")] == ["title", "a"]
+    assert [slot.id for slot in template.variant_slots("b_only")] == ["title", "b"]
+
+
+def test_a_variant_is_closed_under_its_bound_targets():
+    codes = codes_of(FIXTURES / "case_variant_dangling.json")
+    assert codes == ["variant_dangling_target"]
+
+
+def test_every_slot_belongs_to_at_least_one_variant():
+    codes = codes_of(FIXTURES / "case_slot_in_no_variant.json")
+    assert codes == ["slot_in_no_variant"]
 
 
 def test_a_refusal_names_the_file_and_the_json_path():

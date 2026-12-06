@@ -17,7 +17,7 @@
     "pages"
   ],
   "properties": {
-    "version": {"const": "1"},
+    "version": {"const": "2"},
     "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{2,3}$"},
     "family": {"type": "string", "pattern": "^[a-z][a-z_]{2,29}$"},
     "description": {"type": "string", "minLength": 1, "maxLength": 300},
@@ -33,6 +33,7 @@
     "density": {"type": "string"},
     "style_version": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,20}$"},
     "section": {
+      "description": "Metadata only, no rectangle: the scope a plan fills the page into. It is drawn through the title slots the template already has; no geometry is invented for it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["token", "style"],
@@ -143,6 +144,7 @@
       }
     },
     "variant": {
+      "description": "A named subset of the template's slots; every slot belongs to at least one variant, a variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "slots"],
@@ -151,7 +153,6 @@
         "slots": {
           "type": "array",
           "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
-          "minItems": 1,
           "uniqueItems": true,
           "maxItems": 80
         }
