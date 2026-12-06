@@ -91,3 +91,8 @@ Target host supplied by the owner (not published); deployment commit SHA none; h
 ## Photo intake scope
 
 1–200 photos, full L1 coverage (owner decision v1.3); bulk intake and automatic preselection deferred.
+
+
+## Independent ChatGPT implementation track (chatgpt/mvp only)
+
+2026-12-06. The sections above were inherited from the GLM base and are historical for this branch. PR-00–03 reused. PR-04 merged: [GitHub #13](https://github.com/Gancharje/storybook/pull/13), squash `d672020a3ff216b814c2205d172ac61ac211a07a`; [CI](https://github.com/Gancharje/storybook/actions/runs/47676851587) 899 passed, 3 skipped, coverage 93%, all six jobs green, shared storage verified after container restart. PR-05 [GitHub #14](https://github.com/Gancharje/storybook/pull/14) integrated on the PR-04 base, pending final CI and merge; durable progress, retry idempotency, heartbeat and restart checks. PR-06 [GitHub #11](https://github.com/Gancharje/storybook/pull/11) is a draft transport slice; needs integration and gateway acceptance. PR-07 budget enforcement not yet implemented. No provider requests or VPS changes in this iteration. Do not treat inherited ledger amounts as independently verified current account spend; the shared development budget must be reconciled before live smoke. Next: finish integrated PR-05 CI, then PR-06 and PR-07. Never write to main/tb/* from this track.

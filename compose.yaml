@@ -113,6 +113,16 @@ services:
       retries: 3
       start_period: 30s
 
+  # One scheduler only. The queue lives in PostgreSQL, not the beat file.
+  scheduler:
+    <<: *app
+    command: ["celery", "-A", "travelbook", "beat", "-l", "INFO", "--schedule=/tmp/travelbook-beat"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:

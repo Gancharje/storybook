@@ -13,6 +13,8 @@ urlpatterns = [
     path("trips/", trips.TripsView.as_view()),
     path("trips/<uuid:trip_id>", trips.TripView.as_view()),
     path("trips/<uuid:trip_id>/", trips.TripView.as_view()),
+    path("trips/<uuid:trip_id>/retry", trips.RetryView.as_view()),
+    path("trips/<uuid:trip_id>/retry/", trips.RetryView.as_view()),
     path("trips/<uuid:trip_id>/assets", assets.AssetsView.as_view()),
     path("trips/<uuid:trip_id>/assets/", assets.AssetsView.as_view()),
     path("trips/<uuid:trip_id>/assets/<uuid:asset_id>", assets.AssetView.as_view()),
