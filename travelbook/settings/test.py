@@ -21,6 +21,15 @@ STORAGES = {
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 MEDIA_ROOT_PRIVATE = BASE_DIR / "var" / "test-private-media"  # noqa: F405
+# A connection in a test run may take its time. On a slow development machine
+# the database answered a new connection after 1.5 to 2.7 seconds, and later
+# still while the machine was busy; a thread that opens one, the readiness
+# probe and the removal of the test database must not fail for that. The bound
+# of a server is tested with values of its own (tests/test_health.py).
+DATABASES["default"]["OPTIONS"]["connect_timeout"] = max(  # noqa: F405
+    30,
+    int(DATABASES["default"]["OPTIONS"].get("connect_timeout") or 0),  # noqa: F405
+)
 CELERY_BROKER_URL = "memory://"
 CELERY_TASK_ALWAYS_EAGER = True
 CELERY_TASK_EAGER_PROPAGATES = True

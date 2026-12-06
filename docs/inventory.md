@@ -209,3 +209,5 @@ inventory.
 7. Before any real photo is sent to Runware: confirm that Zero Data Retention is activated for the organisation on the routes used, and approve or reject the Qwen image route, which has no such statement.
 8. Before PR-36: make the domain name resolve to the server, and say which remaining stage or the reserve pays for the deployed live smoke test (deployment creates no budget).
 9. Before PR-35: approve rotation of the transmitted VPS password and creation of a dedicated deploy key.
+10. The language of the pages (PR-02, ADR-0030): the specification names none, and the pages of PR-02 are in English. Say whether the interface should follow the language of the trip (Russian or English), the language of the browser, or stay English. Until then every new page stays in English; the catalogue and its tests come with the pull request that takes the decision.
+11. Information, no decision needed (PR-02, ADR-0027): a forgotten passphrase is reset by the owner on the server with Django's own `python manage.py changepassword <name>`. Nothing in the application offers a self-service recovery: the specification names none and there is no mail transport.

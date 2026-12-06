@@ -1,0 +1,10 @@
+{% extends "web/base.html" %}
+{# No session block here: the page is the same for everybody. #}
+{% block session %}{% endblock %}
+{% block stylesheet %}{% include "web/error_style.html" %}{% endblock %}
+{% block title %}Not found · TravelBook{% endblock %}
+{% block content %}
+<h1>Not found</h1>
+<p>The page you asked for does not exist, or it is not yours to open.</p>
+<p><a href="{% url 'trips' %}">Go to your trips</a></p>
+{% endblock %}

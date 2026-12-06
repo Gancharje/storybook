@@ -1,0 +1,186 @@
+"""Trips: what a signed-in person may do with their own trips, and nothing else.
+
+Every function takes the user and applies the ownership itself; an entry point
+never filters. A trip that is not the caller's, that was deleted or that does
+not exist is one answer — 404 — so that the answer never tells whether
+somebody else's trip exists.
+
+Private files are reached only through ``open_private_file``: it checks the
+owner, then that the key lies in the namespace of that trip, and only then
+opens it. There is no public media path. The backend that opens the file is
+chosen here, in this one function; a second backend (ADR-0029) is a change of
+this line and of the lines that write, not of any rule above them.
+"""
+
+from __future__ import annotations
+
+import logging
+import unicodedata
+from dataclasses import dataclass
+from typing import BinaryIO
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+
+from travelbook.core.clock import iso
+from travelbook.core.errors import forbidden, invalid, not_found, unauthenticated
+from travelbook.core.storage import (
+    InvalidKey,
+    LocalStorage,
+    content_type,
+    key_belongs_to,
+    parse_key,
+)
+from travelbook.trips.limits import as_json, current
+from travelbook.trips.models import Language, Revision, Trip
+from travelbook.trips.rules import NAME_MAX_LENGTH
+
+logger = logging.getLogger(__name__)
+
+# The codes of ``Language``, as a form lists them and a request may send them.
+LANGUAGE_CHOICES = tuple(Language.choices)
+LANGUAGE_CODES = tuple(code for code, _label in LANGUAGE_CHOICES)
+TRIP_MESSAGE = "The trip could not be created."
+CONSENT_MESSAGE = "Consent to processing is required to create a trip."
+LANGUAGE_MESSAGE = "Choose one of: " + ", ".join(LANGUAGE_CODES) + "."
+NAME_MESSAGE = f"Use at most {NAME_MAX_LENGTH} characters, without control characters."
+
+
+@dataclass(frozen=True)
+class PrivateFile:
+    """A stored file opened for reading, with the name and type it is sent as."""
+
+    name: str
+    content_type: str
+    handle: BinaryIO
+
+
+def _require_user(user) -> None:
+    if not getattr(user, "is_authenticated", False):
+        raise unauthenticated()
+    if not getattr(user, "is_active", False):
+        raise forbidden("This account is not active.")
+
+
+def _name(value) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise invalid(TRIP_MESSAGE, {"name": [NAME_MESSAGE]})
+    name = value.strip()
+    # No control character, and nothing that cannot be stored as UTF-8: a
+    # lone surrogate (the category ``Cs``) passes JSON decoding and would fail
+    # on the way to the database.
+    if len(name) > NAME_MAX_LENGTH or any(
+        unicodedata.category(char) in ("Cc", "Cs") for char in name
+    ):
+        raise invalid(TRIP_MESSAGE, {"name": [NAME_MESSAGE]})
+    return name
+
+
+def _language(value) -> str:
+    if not isinstance(value, str) or value not in LANGUAGE_CODES:
+        raise invalid(TRIP_MESSAGE, {"language": [LANGUAGE_MESSAGE]})
+    return value
+
+
+def _consent(value) -> None:
+    # Only the JSON value ``true`` is consent: a string, a number or a missing
+    # field is not.
+    if value is not True:
+        raise invalid(TRIP_MESSAGE, {"consent": [CONSENT_MESSAGE]})
+
+
+def create_trip(user, *, language, name="", consent=False) -> Trip:
+    """Create a trip in phase ``draft`` with its first revision."""
+    _require_user(user)
+    name = _name(name)
+    language = _language(language)
+    _consent(consent)
+    with transaction.atomic():
+        trip = Trip.objects.create(
+            owner=user,
+            name=name,
+            language=language,
+            consent_at=timezone.now(),
+        )
+        Revision.objects.create(
+            trip=trip, number=1, reason=Revision.Reason.CREATED, limits=as_json(current())
+        )
+    return trip
+
+
+def trips_of(user):
+    """The caller's trips that are not deleted, most recently changed first.
+
+    The database is told the order: without it the order is whatever the
+    query plan gives. The index ``trips_trip_owner_list`` covers the three
+    columns; the id only decides between two trips changed in the same moment.
+    """
+    _require_user(user)
+    return Trip.objects.filter(owner=user, active=True).order_by("-updated_at", "pk")
+
+
+def get_trip(user, trip_id) -> Trip:
+    """The caller's trip, or 404."""
+    _require_user(user)
+    try:
+        return Trip.objects.get(pk=trip_id, owner=user, active=True)
+    except (ValidationError, ValueError, TypeError):
+        # Not a UUID: the same answer as everything else that is not found.
+        raise not_found() from None
+    except Trip.DoesNotExist:
+        raise not_found() from None
+
+
+def trip_payload(trip: Trip) -> dict:
+    """A trip as the API sends it."""
+    return {
+        "trip_id": str(trip.id),
+        "name": trip.name,
+        "language": trip.language,
+        "phase": trip.phase,
+        "stage_status": trip.stage_status,
+        "revision": trip.current_revision,
+        "consent_at": iso(trip.consent_at),
+        "created_at": iso(trip.created_at),
+        "updated_at": iso(trip.updated_at),
+    }
+
+
+def open_private_file(user, trip_id, key: str) -> PrivateFile:
+    """Open a stored file of the caller's trip; 404 for anything else.
+
+    The caller closes ``handle``.
+    """
+    trip = get_trip(user, trip_id)
+    if not key_belongs_to(key, trip.id):
+        raise not_found()
+    storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+    try:
+        handle = storage.open(key)
+    except InvalidKey:
+        raise not_found() from None
+    except OSError as error:
+        # Absent, or a directory in the way. The class name is all that is logged.
+        logger.warning("A private file could not be opened (%s).", type(error).__name__)
+        raise not_found() from None
+    _trip, _category, stem, suffix = parse_key(key)
+    return PrivateFile(name=f"{stem}.{suffix}", content_type=content_type(suffix), handle=handle)
+
+
+__all__ = [
+    "CONSENT_MESSAGE",
+    "LANGUAGE_CODES",
+    "LANGUAGE_MESSAGE",
+    "NAME_MESSAGE",
+    "TRIP_MESSAGE",
+    "PrivateFile",
+    "create_trip",
+    "get_trip",
+    "open_private_file",
+    "trip_payload",
+    "trips_of",
+]

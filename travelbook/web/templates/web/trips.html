@@ -1,0 +1,30 @@
+{% extends "web/base.html" %}
+{% block title %}Trips · TravelBook{% endblock %}
+{% block content %}
+<h1>Your trips</h1>
+
+<section class="panel">
+  <h2>New trip</h2>
+  <form method="post" action="{% url 'trips' %}" class="form">
+    {% csrf_token %}
+    {% include "web/_form.html" %}
+    <button type="submit">Create trip</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Trips</h2>
+  {% if trips %}
+    <ul class="trips">
+      {% for trip in trips %}
+        <li>
+          <a class="trip-name" href="{% url 'trip' trip.id %}">{{ trip.name|default:"Untitled trip" }}</a>
+          <span class="meta">{{ trip.get_language_display }} · {{ trip.get_phase_display }} · revision {{ trip.current_revision }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No trips yet. Create the first one above.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,73 @@
+"""What every part of the application shares: the error shape and the clock."""
+
+from datetime import UTC, datetime, timedelta
+from datetime import timezone as fixed_offset
+
+import pytest
+from django.utils import timezone
+
+from travelbook.core import clock, errors
+
+THE_SHAPE = {"code", "message", "details", "retryable"}
+
+
+def test_an_error_is_answered_in_the_shape_and_names_its_job_when_one_is_concerned():
+    error = errors.ApiError(
+        "failed", "The job failed.", 500, {"cause": "storage"}, True, job_id="job-17"
+    )
+    assert error.payload() == {
+        "code": "failed",
+        "message": "The job failed.",
+        "details": {"cause": "storage"},
+        "retryable": True,
+        "job_id": "job-17",
+    }
+    # No job, no key: the shape of an answer without one is not padded.
+    assert set(errors.internal_error().payload()) == THE_SHAPE
+
+
+@pytest.mark.parametrize(
+    ("made", "status", "code", "retryable"),
+    [
+        (lambda: errors.invalid("Not valid.", {"name": ["No."]}), 400, "invalid", False),
+        (lambda: errors.unreadable(), 400, "invalid", False),
+        (lambda: errors.unauthenticated(), 401, "unauthenticated", False),
+        (lambda: errors.forbidden(), 403, "forbidden", False),
+        (lambda: errors.csrf_failed(), 403, "csrf_failed", False),
+        (lambda: errors.not_found(), 404, "not_found", False),
+        (lambda: errors.method_not_allowed(["POST", "GET"]), 405, "method_not_allowed", False),
+        (lambda: errors.conflict("Stale."), 409, "conflict", False),
+        (lambda: errors.too_large(), 413, "too_large", False),
+        (lambda: errors.unprocessable("no_fit", "No template fits."), 422, "no_fit", False),
+        (lambda: errors.throttled("Later."), 429, "throttled", True),
+        (lambda: errors.internal_error(), 500, "internal_error", True),
+    ],
+)
+def test_every_factory_makes_its_status_with_its_code(made, status, code, retryable):
+    error = made()
+    assert (error.status, error.code, error.retryable) == (status, code, retryable)
+    body = error.payload()
+    assert set(body) == THE_SHAPE
+    assert body["code"] == code and body["retryable"] == retryable
+    # The message is the exception's own text: a log line says what was refused.
+    assert body["message"] == error.message == str(error)
+    assert body["message"].endswith(".")
+
+
+def test_the_methods_a_route_has_are_named_in_the_405():
+    error = errors.method_not_allowed(["POST", "GET"])
+    assert error.message == "Method not allowed. Allowed: GET, POST."
+    assert errors.method_not_allowed(["GET"]).message == "Method not allowed. Allowed: GET."
+
+
+def test_the_clock_gives_the_moment_aware_in_utc(monkeypatch):
+    fixed = datetime(2026, 5, 1, 12, 30, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: fixed)
+    assert clock.utc_now() == fixed
+
+
+def test_a_moment_is_written_in_utc_with_microseconds():
+    an_hour_ahead = fixed_offset(timedelta(hours=1))
+    moment = datetime(2026, 5, 1, 14, 30, 5, 123456, tzinfo=an_hour_ahead)
+    assert clock.iso(moment) == "2026-05-01T13:30:05.123456Z"
+    assert clock.iso(datetime(2026, 5, 1, tzinfo=UTC)) == "2026-05-01T00:00:00.000000Z"

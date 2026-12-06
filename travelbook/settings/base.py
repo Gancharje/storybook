@@ -155,6 +155,77 @@ TRAVELBOOK_FONT_ROOT = _path("TRAVELBOOK_FONT_ROOT", BASE_DIR / ".fonts")
 
 AUTH_USER_MODEL = "accounts.User"
 
+# How an account is made. ``open``: anyone who reaches the sign-up page (a
+# person's own machine, a test run). ``invite``: only with a single-use
+# invitation. The production profile fixes ``invite``: opening sign-up there
+# is the owner's decision and not a variable (spec/08).
+SIGNUP_MODE = env.str("SIGNUP_MODE", default="open").strip().lower() or "open"
+INVITE_VALID_DAYS = env.int("INVITE_VALID_DAYS", default=14)
+
+LOGIN_URL = "/accounts/login/"
+LOGIN_REDIRECT_URL = "/trips/"
+LOGOUT_REDIRECT_URL = "/accounts/login/"
+# Django's own four: length, similarity to the account, common and numeric.
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# The session cookie is read by no script; the CSRF cookie may be, because a
+# page's script needs the token for a request. Both stay on this site.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+# One error shape for the API as well when the token is missing.
+CSRF_FAILURE_VIEW = "travelbook.web.errors.csrf_failure"
+
+# What reaches the log, in every profile. Django's default writes the exception
+# of a failed request to the console in debug only and otherwise to the
+# administrators by mail, of which there are none: a 500 that tells the person
+# nothing would tell the operator nothing either. The console is the standard
+# error stream, which the container logs collect. The handler sits on the root
+# logger, where the worker replaces the handlers with its own (one line per
+# event there as well). The 4xx lines of the request log are not written:
+# their paths hold what was typed, and the reverse proxy keeps the access log.
+# What Django reports as a security event is written at warning and above (it
+# chooses: a host that is not allowed and a body over the limit of the server
+# are errors, a failed CSRF check a warning) — as one line, without the
+# traceback of Django's own middleware. A failed readiness probe has written
+# its reason already (travelbook.core.log).
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "not_the_probe": {"()": "travelbook.core.log.NotTheReadinessProbe"},
+        "no_middleware_traceback": {"()": "travelbook.core.log.NoTracebackOfAMiddlewareRefusal"},
+    },
+    "formatters": {
+        "plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "plain",
+            "filters": ["no_middleware_traceback"],
+        },
+    },
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        # Django applies its own default first, which puts a console handler
+        # on this logger: wherever debug mode is on it would write every
+        # record of Django a second time, without the filters above. The
+        # records reach the one handler by propagation instead.
+        "django": {"handlers": []},
+        "django.request": {"level": "ERROR", "filters": ["not_the_probe"]},
+        # Named so that it does not depend on Django's own default: a refused
+        # host, a failed CSRF check, a body over the limit of the server.
+        "django.security": {"level": "WARNING"},
+        "travelbook": {"level": "INFO"},
+    },
+}
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
 TIME_ZONE = "UTC"
