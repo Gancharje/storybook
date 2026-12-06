@@ -50,6 +50,8 @@ TEXT: dict[str, dict[str, Any]] = {
         "title": "Manuscript",
         "untitled": "Untitled trip",
         "revision": "revision {number}",
+        "whole": "complete",
+        "partial": "not complete",
         "motif": "Motif: {motif}",
         "parts_written": "{written} of {total} parts written",
         "kinds": {
@@ -80,7 +82,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "failed_step": "The step that failed: {step}.",
         "failed_said": {
             "review_blocked": (
-                "The review found a critical problem that writingthe part again cannot cure."
+                "The review found a critical problem that writing the part again cannot cure."
             ),
             "missing_protected": "A story or a fact you asked to keep is in no part of the text.",
             "interview_open": "The interview is not closed.",
@@ -88,7 +90,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "retry": "Try the failed step again",
         "issues_title": "What the review found",
         "issues_intro": (
-            "These are remarks for you to judge. The review of a model is"
+            "These are remarks for you to judge. The review of a model is "
             "never an approval: only you approve the text."
         ),
         "issue_whole": "the whole text",
@@ -110,17 +112,17 @@ TEXT: dict[str, dict[str, Any]] = {
         "by_code": "Found by the check itself",
         "suggestion": "What to do: {suggestion}",
         "missing_hint": (
-            "It is in no part of the text. The part that should carry it will"
+            "It is in no part of the text. The part that should carry it will "
             "be written again, or the book planned again."
         ),
         "nothing_found": "The review found nothing to change.",
         "generate_title": "Write the text",
         "generate_intro": (
-            "The plan, the text and its review are made in the"
+            "The plan, the text and its review are made in the "
             "background. This page shows how far they are."
         ),
         "consent": (
-            "I agree that the texts are written by the configured AI"
+            "I agree that the texts are written by the configured AI "
             "provider from the material of this trip."
         ),
         "close_interview": "Close the interview first, if it is still open",
@@ -131,12 +133,12 @@ TEXT: dict[str, dict[str, Any]] = {
         "back": "Back to the trip",
         "unknown_action": "This page does not know that action.",
         "changed": (
-            "The trip changed since you opened this page. Look at the"
+            "The trip changed since you opened this page. Look at the "
             "text as it is now and decide again."
         ),
         "refused": {
             "interview_open": (
-                "The interview is not closed, so the text is not"
+                "The interview is not closed, so the text is not "
                 "written. Close the interview and try again."
             ),
             "not_ready": "The text is not ready to be approved yet.",
@@ -149,6 +151,8 @@ TEXT: dict[str, dict[str, Any]] = {
         "title": "Рукопись",
         "untitled": "Путешествие без названия",
         "revision": "редакция {number}",
+        "whole": "полностью",
+        "partial": "не полностью",
         "motif": "Сквозной мотив: {motif}",
         "parts_written": "Написано частей: {written} из {total}",
         "kinds": {
@@ -179,17 +183,17 @@ TEXT: dict[str, dict[str, Any]] = {
         "failed_step": "Шаг, на котором остановилось: {step}.",
         "failed_said": {
             "review_blocked": (
-                "Проверка нашла критичное место, которое неисправить повторным написанием части."
+                "Проверка нашла критичное место, которое не исправить повторным написанием части."
             ),
             "missing_protected": (
-                "История или факт, которые вы просили сохранить, непопали ни в одну часть текста."
+                "История или факт, которые вы просили сохранить, не попали ни в одну часть текста."
             ),
             "interview_open": "Интервью не закрыто.",
         },
         "retry": "Повторить неудавшийся шаг",
         "issues_title": "Что нашла проверка",
         "issues_intro": (
-            "Это замечания для вашей оценки. Проверка модели — никогда не"
+            "Это замечания для вашей оценки. Проверка модели — никогда не "
             "утверждение: текст утверждаете только вы."
         ),
         "issue_whole": "весь текст",
@@ -211,16 +215,16 @@ TEXT: dict[str, dict[str, Any]] = {
         "by_code": "Найдено самой проверкой",
         "suggestion": "Что сделать: {suggestion}",
         "missing_hint": (
-            "Этого нет ни в одной части текста. Часть, которая должна это нести,"
+            "Этого нет ни в одной части текста. Часть, которая должна это нести, "
             "будет написана заново или план книги составится заново."
         ),
         "nothing_found": "Проверка не нашла, что менять.",
         "generate_title": "Написать текст",
         "generate_intro": (
-            "План, текст и его проверка создаются в фоне. Этастраница показывает, как далеко дело."
+            "План, текст и его проверка создаются в фоне. Эта страница показывает, как далеко дело."
         ),
         "consent": (
-            "Я согласен(на), что тексты создаёт настроенный"
+            "Я согласен(на), что тексты создаёт настроенный "
             "ИИ-провайдер из материалов этого путешествия."
         ),
         "close_interview": "Сначала закрыть интервью, если оно ещё открыто",
@@ -231,12 +235,12 @@ TEXT: dict[str, dict[str, Any]] = {
         "back": "Назад к путешествию",
         "unknown_action": "Этой странице неизвестно такое действие.",
         "changed": (
-            "Путешествие изменилось с тех пор, как вы открыли эту страницу."
+            "Путешествие изменилось с тех пор, как вы открыли эту страницу. "
             "Посмотрите на текст таким, как он теперь, и решите снова."
         ),
         "refused": {
             "interview_open": (
-                "Интервью не закрыто, поэтому текст не создаётся."
+                "Интервью не закрыто, поэтому текст не создаётся. "
                 "Закройте интервью и попробуйте снова."
             ),
             "not_ready": "Текст ещё не готов к утверждению.",
@@ -346,7 +350,9 @@ def narrate(state: dict, text: dict) -> dict:
     plan = state.get("plan") or {}
     return {
         "line": line,
-        "revision": text["revision"].format(number=state["revision"]),
+        "revision": f"{text['revision'].format(number=state['revision'])} · {
+            text['whole'] if state['complete'] else text['partial']
+        }",
         "motif": text["motif"].format(motif=plan["motif"]) if plan.get("motif") else "",
         "written": text["parts_written"].format(written=written, total=expected),
         # The parts of the book as a person names them: a number and a word for the kind.

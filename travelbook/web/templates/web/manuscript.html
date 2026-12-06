@@ -11,17 +11,17 @@ shown here.
 {% block title %}{{ manuscript.plan.title|default:t.title }} · {{ trip.name|default:t.untitled }} · TravelBook{% endblock %}
 {% block content %}
 <h1>{{ manuscript.plan.title|default:t.title }}</h1>
-<p class="meta">{{ trip.name|default:t.untitled }} · {{ page.revision }}{% if manuscript.plan %} · {{ page.written }}{% endif %}</p>
+<p class="meta">{{ trip.name|default:t.untitled }} · {{ page.revision }}</p>
 {% if page.motif %}<p class="meta">{{ page.motif }}</p>{% endif %}
 
 <div class="flow" role="status" aria-live="polite">
   <p class="flow-line">{{ page.line }}</p>
+  {% if manuscript.plan %}<p class="meta">{{ page.written }}</p>{% endif %}
   {% if page.failed %}<p>{{ page.failed }}</p>{% endif %}
   {% if page.said %}<p>{{ page.said }}</p>{% endif %}
 </div>
 
-{% if form %}
-  {% if form.non_field_errors %}<ul class="errors" role="alert">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+{% if form.non_field_errors %}<ul class="errors" role="alert">{% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
   {% if page.retry %}
     <form method="post" action="" class="action">
       {% csrf_token %}
@@ -62,7 +62,6 @@ shown here.
       <button type="submit">{{ t.approve }}</button>
     </form>
   {% endif %}
-{% endif %}
 
 {% if page.issues %}
 <section class="panel" aria-labelledby="issues-title">

@@ -51,7 +51,6 @@ from typing import Any
 from uuid import UUID
 
 from django.conf import settings
-from django.db.models import Count
 
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
@@ -146,9 +145,17 @@ def replan_limit() -> int:
     return _limit(REPLANS_SETTING, SPEC_REPLANS)
 
 
-def repairs_used(units, *, before: Review | None = None) -> dict[UUID, int]:
-    """``{id of the unit: the repairs it had}``: its writes that name a
-    review, counted from the rows.
+def repairs_of(units) -> list[tuple[UUID, int]]:
+    """``(id of the unit, number of the review it answers)`` for every repair
+    of these units, read from the rows in one question."""
+    rows = Manuscript.objects.filter(unit__in=units, answers__isnull=False).values_list(
+        "unit_id", "answers__number"
+    )
+    return list(rows)
+
+
+def count_repairs(rows, *, before: Review | None = None) -> dict[UUID, int]:
+    """``{id of the unit: the repairs it had}`` of the rows ``repairs_of`` read.
 
     ``before`` counts the repairs made before that review -- the ones the
     reviews earlier than it asked for. A review decides with those, so its
@@ -156,11 +163,16 @@ def repairs_used(units, *, before: Review | None = None) -> dict[UUID, int]:
     made: which unit carries a protected source does not move from one unit
     to the next while the round is being written.
     """
-    rows = Manuscript.objects.filter(unit__in=units, answers__isnull=False)
-    if before is not None:
-        rows = rows.filter(unit__plan_id=before.plan_id, answers__number__lt=before.number)
-    counted = rows.values_list("unit_id").annotate(repairs=Count("id"))
-    return dict(counted)
+    counted: dict[UUID, int] = {}
+    for unit_id, number in rows:
+        if before is None or number < before.number:
+            counted[unit_id] = counted.get(unit_id, 0) + 1
+    return counted
+
+
+def repairs_used(units, *, before: Review | None = None) -> dict[UUID, int]:
+    """The same, asked of the rows: ``{id of the unit: the repairs it had}``."""
+    return count_repairs(repairs_of(units), before=before)
 
 
 def replans_used(trip, revision: int) -> int:
@@ -607,12 +619,14 @@ __all__ = [
     "WRITE",
     "Decision",
     "Repair",
+    "count_repairs",
     "decide",
     "flow_status",
     "jobs",
     "plan_flow_handler",
     "register_handlers",
     "repair_limit",
+    "repairs_of",
     "repairs_used",
     "replan_limit",
     "replans_used",
