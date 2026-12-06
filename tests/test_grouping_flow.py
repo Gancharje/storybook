@@ -82,7 +82,7 @@ def test_global_path_and_duplicate_delivery(trip, monkeypatch):
     assert thematic.public_topics(trip)["coverage"]["ready"]
     assert ModelCall.objects.filter(operation="l2").count() == 1
     assert not GroupingPart.objects.exists()
-    assert not Job.objects.filter(operation="l3").exists()
+    assert Job.objects.filter(operation="l3").count() == 1
 
 
 def test_default_offline_worker_pauses_without_synthetic_output(trip, monkeypatch):

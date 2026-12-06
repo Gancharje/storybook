@@ -119,12 +119,16 @@ def visual_config_version():
 
 
 def grouping_context_limit(config_version):
+    return text_context_limit("l2", config_version)
+
+
+def text_context_limit(operation, config_version):
     """Conservative text-byte ceiling under the exact sealed configuration."""
     if settings.LLM_MODE == "offline" and config_version == "offline-fixture-v1":
         return 128 * 1024
     if settings.LLM_MODE == "live":
         try:
-            plan = load_live_plan("l2")
+            plan = load_live_plan(operation)
         except BudgetDenied:
             pass
         else:

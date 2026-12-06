@@ -5,7 +5,7 @@ import json
 
 from django.db import transaction
 
-from travelbook.gateway.prompts import input_digest
+from travelbook.gateway.prompts import build_prompt, input_digest
 from travelbook.gateway.services import accepted_provenance, complete, grouping_context_limit
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
@@ -230,7 +230,17 @@ def prepare(job, *, completer=complete):
             job.trip, revision=job.revision, corpus=current_corpus, answer=answer, job=job
         )
         trips.advance_after_grouping(job.trip, revision=job.revision)
-        return {"snapshot_id": str(result.pk), "next": "l3_pending"}
+        source = thematic.initial_interview_source(job.trip, revision=job.revision)
+        next_job = jobs.enqueue(
+            job.trip,
+            revision=job.revision,
+            operation="l3",
+            input_hash=thematic.interview_source_hash(source),
+            prompt_version=build_prompt("l3", {}).prompt_version,
+            config_version=job.config_version,
+            payload={"snapshot_id": str(result.pk)},
+        )
+        return {"snapshot_id": str(result.pk), "next": "l3", "job_id": str(next_job.pk)}
 
     return PreparedResult(apply)
 

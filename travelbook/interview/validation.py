@@ -1,6 +1,6 @@
 """Structural L3 checks. The host validates, it never invents interview semantics."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from travelbook.catalog import registry
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, members
@@ -22,6 +22,7 @@ class Scope:
     event_photos: frozenset[str]
     context_photos: frozenset[str]
     refs: frozenset[str]
+    owners: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -58,14 +59,21 @@ def _drafts(option, scope_ref, scope, path, found):
             found.add(path, "scope", "claim subject outside supplied scope")
         if claim["scope_ref"] != scope_ref and claim["scope_ref"] not in scope.event_photos:
             found.add(path, "scope", "claim scope outside supplied scope")
-        if claim["scope_ref"] in scope.event_photos and claim["subject_ref"] == scope_ref:
-            found.add(path, "scope", "general claim must not be assigned to one photograph")
+        subject = claim["subject_ref"]
+        photo = scope.owners.get(subject, subject)
+        if claim["scope_ref"] in scope.event_photos and photo != claim["scope_ref"]:
+            found.add(path, "scope", "claim subject must belong to its photo scope")
+        if photo in scope.context_photos and photo not in scope.event_photos:
+            found.add(path, "scope", "context-only photograph is not event evidence")
     for request in requests:
         kind = request["type"]
         payload = request["payload"]
         if kind not in ALLOWED_COMPONENTS or not registry.allows(kind, request["role"]):
             found.add(path, "type", "unsupported L3 component type or role")
-        found.extend(payload_problems(kind, payload, path=path + ".payload"))
+        errors = payload_problems(kind, payload, path=path + ".payload")
+        found.extend(errors)
+        if errors:
+            continue
         for key, value, where, _, _ in members(request, path):
             if key not in REF_KEYS or value is None:
                 continue
@@ -83,6 +91,10 @@ def _drafts(option, scope_ref, scope, path, found):
                     found.add(where, "scope", "request reference outside supplied scope")
         if request["scope_ref"] != scope_ref and request["scope_ref"] not in scope.event_photos:
             found.add(path, "scope", "request scope outside supplied scope")
+        if request["scope_ref"] in scope.event_photos and scope.owners.get(
+            request["subject_ref"], request["subject_ref"]
+        ) != request["scope_ref"]:
+            found.add(path, "scope", "request subject must belong to its photo scope")
         # Check typed values against the same option's declarative claim.
         rows = payload.get("items", []) if kind in {"I07", "I09"} else [payload]
         if isinstance(rows, list) and kind in {"I01", "I04", "I07", "I09"}:
@@ -170,7 +182,9 @@ def problems(context, response):
                     found.add(here, "transition", "next stage must be strictly forward")
                 photos = set(variant["photo_ids"])
                 if kind == "photo":
-                    available = scope.context_photos if variant["photo_context_only"] else scope.event_photos
+                    available = (
+                        scope.context_photos if variant["photo_context_only"] else scope.event_photos
+                    )
                     if stage != 3 or not photos or not photos <= available or variant["options"]:
                         found.add(here, "photo", "photo stage must offer real allowed photo IDs")
                 elif photos or variant["photo_context_only"]:

@@ -6,3 +6,10 @@ class InterviewConfig(AppConfig):
 
     name = "travelbook.interview"
     label = "interview"
+
+
+    def ready(self):
+        from travelbook.interview import planner
+        from travelbook.jobs import services as jobs
+
+        jobs.register_handler("l3", planner.worker_prepare)

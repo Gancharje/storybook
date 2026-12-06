@@ -28,6 +28,9 @@ class FunnelPlan(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"Funnel plan {self.pk} v{self.version}"
+
 
 class Funnel(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -45,6 +48,9 @@ class Funnel(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return self.title
+
 
 class Stage(models.Model):
     funnel = models.ForeignKey(Funnel, on_delete=models.CASCADE, related_name="stages")
@@ -58,6 +64,9 @@ class Stage(models.Model):
                 condition=models.Q(number__gte=1, number__lte=4), name="interview_stage_bounds"
             ),
         ]
+
+    def __str__(self):
+        return f"Stage {self.number}"
 
 
 class Variant(models.Model):
@@ -73,3 +82,6 @@ class Variant(models.Model):
             models.UniqueConstraint(fields=["stage", "local_id"], name="interview_variant_local"),
             models.UniqueConstraint(fields=["stage", "position"], name="interview_variant_order"),
         ]
+
+    def __str__(self):
+        return self.local_id

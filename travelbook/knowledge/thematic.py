@@ -12,12 +12,13 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.loader import payload_problems, schema
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError, conflict
-from travelbook.core.refs import LocalIds, Ref
+from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import accepted_provenance
 from travelbook.jobs.interface import JobFailure
 from travelbook.knowledge import refs, services
 from travelbook.knowledge.models import (
+    Claim,
     ObjectCandidate,
     Observation,
     PhotoAnalysis,
@@ -429,3 +430,62 @@ def preview(trip):
         topic["member_count"] = len(members)
         topic["preview_photos"] = [photos[ref] for ref in members[:6] if ref in photos]
     return result
+
+
+@transaction.atomic
+def initial_interview_source(trip, *, revision):
+    """Read the exact accepted corpus and its current L2 topic snapshot."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    corpus = assemble(trip, revision=revision)
+    snapshot = TopicSnapshot.objects.filter(trip=trip, revision=stamp).first()
+    if snapshot is None or snapshot.corpus_hash != corpus.digest:
+        raise JobFailure("invalid_contract")
+    public = public_topics(trip)
+    if not public["coverage"]["ready"]:
+        raise JobFailure("invalid_contract")
+    claims = [
+        {
+            "claim_ref": str(refs.claim_ref(row)),
+            "subject_ref": row.subject_ref,
+            "scope_ref": row.scope_ref,
+            "predicate": row.predicate,
+            "value": row.value,
+            "status": row.status,
+        }
+        for row in Claim.objects.filter(trip=trip, revision=stamp)
+        .exclude(status=Claim.Status.RETRACTED)
+        .order_by("pk")
+    ]
+    requested = set(snapshot.request_refs)
+    for row in PhotoAnalysis.objects.filter(trip=trip, revision=stamp):
+        requested.update(row.request_refs)
+    requests = []
+    for value in sorted(requested):
+        outcome = resolve(trip.pk, Ref.parse(value), revision=revision)
+        if not outcome.ok or outcome.record is None:
+            raise JobFailure("invalid_contract")
+        item = outcome.record
+        requests.append(
+            {
+                "request_ref": value,
+                "type": item.type,
+                "role": item.role,
+                "subject_ref": item.subject_ref,
+                "scope_ref": item.scope_ref,
+                "source_refs": item.source_refs,
+                "description": item.description,
+            }
+        )
+    return {
+        "snapshot_id": str(snapshot.pk),
+        "language": corpus.language,
+        "topics": public["topics"],
+        "photos": list(corpus.photos),
+        "known_claims": claims,
+        "available_requests": requests,
+        "limits": stamp.limits,
+    }
+
+
+def interview_source_hash(source):
+    return _digest(source)
