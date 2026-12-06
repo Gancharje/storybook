@@ -11,6 +11,7 @@ from travelbook.catalog import registry
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.loader import payload_problems, schema
 from travelbook.contracts.problems import Problem
+from travelbook.core.errors import conflict
 from travelbook.core.refs import LocalIds, Ref
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import accepted_provenance
@@ -64,9 +65,7 @@ def assemble(trip, *, revision):
         str(Ref("asset", str(row.pk)))
         for row in assets.active_assets_for_revision(trip, revision=revision)
     }
-    analyses = list(
-        PhotoAnalysis.objects.filter(trip=trip, revision=stamp).order_by("asset_ref")
-    )
+    analyses = list(PhotoAnalysis.objects.filter(trip=trip, revision=stamp).order_by("asset_ref"))
     if not active or {row.asset_ref for row in analyses} != active:
         raise JobFailure("invalid_contract")
     observations = {}
@@ -130,6 +129,25 @@ def request_for(corpus, *, selector="global", reconciliation=None):
         ],
     }
     if reconciliation is not None:
+        context["photos"] = [
+            {
+                "asset_id": photo["asset_id"],
+                "description": photo["description"],
+                "observations": [
+                    {"observation_ref": item["observation_ref"]}
+                    for item in photo["observations"]
+                ],
+                "objects": [
+                    {
+                        "object_ref": item["object_ref"],
+                        "label": item["label"],
+                        "certainty": item["certainty"],
+                    }
+                    for item in photo["objects"]
+                ],
+            }
+            for photo in corpus.photos
+        ]
         context["chunk_reconciliation"] = reconciliation
     return build_prompt("l2", context, selector=selector)
 
@@ -147,8 +165,12 @@ def problems(corpus, response):
     owners = {}
     for photo in corpus.photos:
         for item in photo["objects"]:
+            if item["object_ref"] in owners:
+                return [Problem("$", "coverage", "input has duplicate object IDs")]
             owners[item["object_ref"]] = photo["asset_id"]
         for item in photo["observations"]:
+            if item["observation_ref"] in owners:
+                return [Problem("$", "coverage", "input has duplicate observation IDs")]
             owners[item["observation_ref"]] = photo["asset_id"]
     topics = {}
     covered = set()
@@ -171,8 +193,7 @@ def problems(corpus, response):
 
     def supports(sources, allowed):
         return all(
-            (ref in asset_ids or ref.startswith("observation:"))
-            and source_photo(ref) in allowed
+            (ref in asset_ids or ref.startswith("observation:")) and source_photo(ref) in allowed
             for ref in sources
         )
 
@@ -207,9 +228,7 @@ def problems(corpus, response):
             or not set(payload["asset_ids"]) <= members
             or len(set(payload["asset_ids"])) != len(payload["asset_ids"])
             or not supports(item["source_refs"], members)
-            or not set(payload["asset_ids"]) <= {
-                source_photo(ref) for ref in item["source_refs"]
-            }
+            or not set(payload["asset_ids"]) <= {source_photo(ref) for ref in item["source_refs"]}
         ):
             found.append(Problem(path, "scope", "V06 must cite its own topic and source photos"))
     return found
@@ -219,7 +238,12 @@ def problems(corpus, response):
 def accept(trip, *, revision, corpus, answer, job):
     """Canonicalize local topics and persist the accepted snapshot atomically."""
     stamp = trips.revision_in_force(trip, expected_revision=revision)
-    if assemble(trip, revision=revision).digest != corpus.digest:
+    if (
+        job.trip_id != trip.pk
+        or job.revision != revision
+        or job.operation != "l2"
+        or assemble(trip, revision=revision).digest != corpus.digest
+    ):
         raise JobFailure("invalid_contract")
     if problems(corpus, answer.data):
         raise JobFailure("invalid_contract")
@@ -279,3 +303,110 @@ def accept(trip, *, revision, corpus, answer, job):
     snapshot.local_refs = local.mapping()
     snapshot.save(update_fields=["relation_ids", "request_refs", "local_refs"])
     return snapshot
+
+
+class ContextLimit(Exception):
+    """No complete request fits the configured bound. Never drop a photo."""
+
+
+def context_size(request):
+    """Conservative serialized text size, not a measured provider token count."""
+    return len(request.system.encode("utf-8")) + len(request.user.encode("utf-8")) + 512
+
+
+def partition(corpus, *, max_bytes):
+    """Partition only at whole-photo boundaries; preserve every analysis ID."""
+    if type(max_bytes) is not int or max_bytes < 1:
+        raise ValueError("Invalid context limit.")
+    if not corpus.photos or len(corpus.photos) != len(corpus.analysis_ids):
+        raise ContextLimit("invalid_corpus")
+    if len(set(corpus.asset_refs)) != len(corpus.photos):
+        raise ContextLimit("duplicate_asset")
+    if len(set(corpus.analysis_ids)) != len(corpus.photos):
+        raise ContextLimit("duplicate_analysis")
+    if context_size(request_for(corpus)) <= max_bytes:
+        return (corpus,)
+    parts = []
+    photos, ids = [], []
+    for photo, analysis_id in zip(corpus.photos, corpus.analysis_ids, strict=True):
+        candidate = Corpus(corpus.language, (*photos, photo), (*ids, analysis_id))
+        if context_size(request_for(candidate)) > max_bytes:
+            if not photos:
+                raise ContextLimit("single_photo_exceeds_context")
+            parts.append(Corpus(corpus.language, tuple(photos), tuple(ids)))
+            candidate = Corpus(corpus.language, (photo,), (analysis_id,))
+            if context_size(request_for(candidate)) > max_bytes:
+                raise ContextLimit("single_photo_exceeds_context")
+            photos, ids = [], []
+        photos.append(photo)
+        ids.append(analysis_id)
+    parts.append(Corpus(corpus.language, tuple(photos), tuple(ids)))
+    return tuple(parts)
+
+
+def reconciliation_request(corpus, parts, responses, *, max_bytes):
+    """Final L2 role with all canonical IDs and every validated chunk proposal.
+
+    Local topic IDs remain namespaced by their chunk. Do not join titles or
+    deduce cross-chunk semantics in Python. If the compact index cannot fit,
+    refuse explicitly rather than truncate it.
+    """
+    if not parts or len(parts) != len(responses):
+        raise ContextLimit("missing_chunk_response")
+    merged_photos = tuple(photo for part in parts for photo in part.photos)
+    merged_ids = tuple(ref for part in parts for ref in part.analysis_ids)
+    if (
+        merged_photos != corpus.photos
+        or merged_ids != corpus.analysis_ids
+        or any(part.language != corpus.language for part in parts)
+    ):
+        raise ContextLimit("chunk_manifest_mismatch")
+    manifest = []
+    for index, (part, response) in enumerate(zip(parts, responses, strict=True)):
+        if problems(part, response):
+            raise ContextLimit("invalid_chunk_response")
+        manifest.append(
+            {
+                "chunk_index": index,
+                "asset_ids": list(part.asset_refs),
+                "topics": response["topics"],
+                "relations": response["relations"],
+            }
+        )
+    request = request_for(corpus, selector="reconcile", reconciliation=manifest)
+    if context_size(request) > max_bytes:
+        raise ContextLimit("reconciliation_exceeds_context")
+    return request
+
+
+@transaction.atomic
+def public_topics(trip):
+    """Read only the current accepted snapshot; no raw output or provider IDs."""
+    stamp = trips.revision_in_force(trip, expected_revision=trip.current_revision)
+    snapshot = TopicSnapshot.objects.filter(trip=trip, revision=stamp).first()
+    if snapshot is None:
+        raise conflict("Thematic grouping is not complete.")
+    topics = []
+    covered = set()
+    for topic in snapshot.topics.filter(active=True).prefetch_related("members"):
+        members = sorted(row.member_ref for row in topic.members.all())
+        photos = [ref for ref in members if ref.startswith("asset:")]
+        covered.update(photos)
+        topics.append(
+            {
+                "topic_ref": str(refs.topic_ref(topic)),
+                "title": topic.title,
+                "summary": topic.summary,
+                "asset_ids": photos,
+                "object_ids": [ref for ref in members if ref.startswith("object:")],
+            }
+        )
+    return {
+        "revision": stamp.number,
+        "topics": topics,
+        "coverage": {
+            "total": len(snapshot.asset_refs),
+            "covered": len(covered),
+            "ready": covered == set(snapshot.asset_refs),
+        },
+    }

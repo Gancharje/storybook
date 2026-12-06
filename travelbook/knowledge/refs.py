@@ -70,12 +70,14 @@ def register_resolvers() -> None:
 
 def topic(trip_id, ref_id: str) -> Target | None:
     try:
-        row = Topic.objects.select_related("snapshot").get(
+        row = Topic.objects.select_related("snapshot__revision", "snapshot__trip").get(
             pk=ref_id, snapshot__trip_id=trip_id
         )
     except (ValidationError, ValueError, TypeError, Topic.DoesNotExist):
         return None
-    return Target(row, row.snapshot.revision.number, row.active)
+    revision = row.snapshot.revision.number
+    active = row.active and row.snapshot.trip.active
+    return Target(row, revision, active and row.snapshot.trip.current_revision == revision)
 
 
 def topic_ref(row: Topic) -> Ref:

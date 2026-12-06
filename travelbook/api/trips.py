@@ -9,7 +9,7 @@ from django.http import JsonResponse
 from travelbook.api.http import ApiView, json_object
 from travelbook.core.errors import invalid
 from travelbook.jobs import services as jobs
-from travelbook.knowledge import visual
+from travelbook.knowledge import thematic, visual
 from travelbook.trips import services
 
 
@@ -88,3 +88,9 @@ class AnalyzeView(ApiView):
             ),
             status=202,
         )
+
+
+class TopicsView(ApiView):
+    def get(self, request, trip_id, *args, **kwargs):
+        trip = services.get_trip(request.user, trip_id)
+        return JsonResponse(thematic.public_topics(trip))

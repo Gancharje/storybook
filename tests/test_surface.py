@@ -38,6 +38,8 @@ THE_TABLE = [
     "/api/v1/trips/<uuid:trip_id>/",
     "/api/v1/trips/<uuid:trip_id>/analyze",
     "/api/v1/trips/<uuid:trip_id>/analyze/",
+    "/api/v1/trips/<uuid:trip_id>/topics",
+    "/api/v1/trips/<uuid:trip_id>/topics/",
     "/api/v1/trips/<uuid:trip_id>/retry",
     "/api/v1/trips/<uuid:trip_id>/retry/",
     "/api/v1/trips/<uuid:trip_id>/assets",
