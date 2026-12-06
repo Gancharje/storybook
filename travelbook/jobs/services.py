@@ -13,9 +13,10 @@ from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 
+from travelbook.core.clock import iso
 from travelbook.core.errors import conflict, invalid, not_found
 from travelbook.jobs.interface import Handler, JobFailure, PreparedResult
-from travelbook.jobs.models import Job, State
+from travelbook.jobs.models import Job, RetryReceipt, State
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ MAX_JSON_BYTES = 64 * 1024
 _HANDLERS: dict[str, Handler] = {}
 HEX = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[A-Za-z0-9_.:@-]{1,100}")
+RETRY_KEY = re.compile(r"[A-Za-z0-9_-]{1,100}")
 
 
 def register_handler(operation: str, handler: Handler) -> None:
@@ -159,14 +161,15 @@ def enqueue(
         return job
 
 
-def _locked(job_id):
+def _locked(job_id, *, trip_id=None):
     """Always lock the trip before the job, matching domain service order."""
-    related = Job.objects.select_related("trip").select_for_update(of=("trip",))
-    if related.filter(pk=job_id).first() is None:
+    rows = Job.objects.filter(pk=job_id)
+    if trip_id is not None:
+        rows = rows.filter(trip_id=trip_id)
+    related = rows.select_related("trip")
+    if related.select_for_update(of=("trip",)).first() is None:
         return None
-    return (
-        Job.objects.select_related("trip").select_for_update(of=("self",)).filter(pk=job_id).first()
-    )
+    return related.select_for_update(of=("self",)).first()
 
 
 def _end(job, state, *, code="", retryable=False, retry_after=None):
@@ -277,8 +280,8 @@ def fail(job_id, token, failure: JobFailure) -> bool:
 def retry(trip, job_id, *, revision):
     """Explicit retry, scoped to the already-authorized trip and safe outcome."""
     with transaction.atomic():
-        job = _locked(job_id)
-        if job is None or job.trip_id != trip.pk:
+        job = _locked(job_id, trip_id=trip.pk)
+        if job is None:
             raise not_found()
         if job.revision != revision or not _eligible(job.trip, revision, job.operation):
             raise conflict("The trip changed.")
@@ -298,10 +301,40 @@ def retry(trip, job_id, *, revision):
         return job
 
 
+def retry_request(trip, job_id, *, revision, key):
+    """Accept an exact retry once even if the response is lost by the client."""
+    if not isinstance(key, str) or not RETRY_KEY.fullmatch(key):
+        raise invalid("Provide a valid Idempotency-Key.")
+    if type(revision) is not int or not 1 <= revision <= 32767:
+        raise invalid("Provide expected_revision.")
+    try:
+        job_id = uuid.UUID(str(job_id))
+    except (ValueError, TypeError):
+        raise invalid("Provide a valid job_id.") from None
+    with transaction.atomic():
+        trip.refresh_from_db(
+            fields=["current_revision", "active"],
+            from_queryset=type(trip).objects.select_for_update(),
+        )
+        if not trip.active:
+            raise not_found()
+        prior = RetryReceipt.objects.filter(trip=trip, key=key).first()
+        if prior is not None:
+            if prior.job_id != job_id or prior.revision != revision:
+                raise conflict("Idempotency key was already used for a different request.")
+            return prior.response
+        job = retry(trip, job_id, revision=revision)
+        response = public_job(job)
+        RetryReceipt.objects.create(
+            trip=trip, key=key, job_id=job_id, revision=revision, response=response
+        )
+        return response
+
+
 def cancel(trip, job_id):
     with transaction.atomic():
-        job = _locked(job_id)
-        if job is None or job.trip_id != trip.pk:
+        job = _locked(job_id, trip_id=trip.pk)
+        if job is None:
             raise not_found()
         if job.status not in {State.SUCCEEDED, State.STALE, State.CANCELED}:
             job.cancel_requested = True
@@ -383,6 +416,7 @@ def public_job(job):
         "status": job.status,
         "attempts": job.attempts,
         "retryable": job.retryable,
+        "retry_after": iso(job.retry_after) if job.retry_after else None,
         "error": job.error_code or None,
     }
 
@@ -410,9 +444,16 @@ def progress(trip):
                     "count": number,
                 }
             )
+    retryable = list(
+        rows.filter(retryable=True, status__in=[State.FAILED, State.PAUSED]).order_by(
+            "created_at", "pk"
+        )[:201]
+    )
     return {
         "revision": trip.current_revision,
         "counts": counts,
         "stages": stages,
         "errors": errors,
+        "retryable_jobs": [public_job(job) for job in retryable[:200]],
+        "retryable_jobs_truncated": len(retryable) > 200,
     }

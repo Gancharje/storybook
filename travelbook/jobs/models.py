@@ -87,3 +87,19 @@ class Job(models.Model):
 
     def __str__(self) -> str:
         return f"Job {self.id}: {self.operation}"
+
+
+class RetryReceipt(models.Model):
+    """Persist the accepted response, not the current mutable job state."""
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    key = models.CharField(max_length=100)
+    job_id = models.UUIDField()
+    revision = models.PositiveSmallIntegerField()
+    response = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="jobs_retry_key"),
+            models.CheckConstraint(condition=models.Q(revision__gte=1), name="jobs_retry_revision"),
+        ]

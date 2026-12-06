@@ -12,7 +12,7 @@ from django.utils import timezone
 from travelbook.core.errors import ApiError
 from travelbook.jobs import services
 from travelbook.jobs.interface import JobFailure, PreparedResult
-from travelbook.jobs.models import Job, State
+from travelbook.jobs.models import Job, RetryReceipt, State
 
 pytestmark = pytest.mark.django_db
 
@@ -197,6 +197,7 @@ def test_progress_api_is_current_revision_and_owner_scoped(trip, client, django_
     assert progress["stages"]["l1"]["failed"] == 1
     assert progress["stages"]["l2"]["queued"] == 1
     assert progress["errors"] == [{"operation": "l1", "code": "not_dispatched", "count": 1}]
+    assert [job["job_id"] for job in progress["retryable_jobs"]] == [str(first.pk)]
     assert b"never sent" not in response.content
     trip.current_revision = 2
     trip.save(update_fields=["current_revision"])
@@ -239,3 +240,52 @@ def test_concurrent_enqueue_and_claim_have_one_winner(trip, monkeypatch):
         first, second = [pool.submit(claim) for _ in range(2)]
         assert sorted([first.result(timeout=15), second.result(timeout=15)]) == [False, True]
     assert Job.objects.get(pk=job_id).attempts == 1
+
+
+def test_retry_api_receipt_survives_lost_response_and_second_failure(trip, client):
+    job = enqueue(trip)
+    claimed = services.claim(job.pk)
+    services.fail(job.pk, claimed.lease_token, JobFailure("not_dispatched", safe_to_retry=True))
+    client.force_login(trip.owner)
+    url = f"/api/v1/trips/{trip.pk}/retry"
+    data = {"job_id": str(job.pk), "expected_revision": 1}
+
+    def request(payload, key):
+        return client.post(url, payload, content_type="application/json", HTTP_IDEMPOTENCY_KEY=key)
+
+    accepted = request(data, "first")
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "queued"
+    assert accepted["Cache-Control"] == "private, no-store"
+    second = services.claim(job.pk)
+    assert second.attempts == 2
+    services.fail(job.pk, second.lease_token, JobFailure("unknown_outcome"))
+    replay = request(data, "first")
+    assert replay.status_code == 202
+    assert replay.json() == accepted.json()
+    assert request(data, "another").status_code == 409
+    assert request({**data, "expected_revision": 2}, "first").status_code == 409
+    assert request(data, "").status_code == 400
+    assert RetryReceipt.objects.count() == 1
+    job.refresh_from_db()
+    assert job.attempts == 2
+    assert job.status == State.FAILED
+
+
+def test_retry_api_checks_owner_and_does_not_lock_foreign_trip(trip, client, django_user_model):
+    from travelbook.trips.services import create_trip
+
+    stranger = django_user_model.objects.create_user("other")
+    foreign = create_trip(stranger, language="en", consent=True)
+    job = enqueue(trip)
+    data = {"job_id": str(job.pk), "expected_revision": 1}
+    client.force_login(stranger)
+    for project in (trip, foreign):
+        response = client.post(
+            f"/api/v1/trips/{project.pk}/retry",
+            data,
+            content_type="application/json",
+            HTTP_IDEMPOTENCY_KEY="foreign",
+        )
+        assert response.status_code == 404
+    assert RetryReceipt.objects.count() == 0
