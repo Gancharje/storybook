@@ -1,5 +1,6 @@
 """PE-07/08/09 and AC07: initial L3 plans, not an interview runner."""
 
+import json
 from copy import deepcopy
 
 import pytest
@@ -14,8 +15,9 @@ from travelbook.gateway.services import FixtureCompleter
 from travelbook.interview import planner, validation
 from travelbook.interview.models import Funnel, FunnelPlan, Stage, Variant
 from travelbook.jobs import services as jobs
+from travelbook.jobs.interface import JobFailure
 from travelbook.jobs.models import Job, State
-from travelbook.knowledge.models import Claim, Evidence, TopicSnapshot
+from travelbook.knowledge.models import Claim, Evidence, Memory, TopicSnapshot
 
 pytestmark = pytest.mark.django_db
 
@@ -180,5 +182,64 @@ def test_default_l3_worker_pauses_without_fixture(trip, monkeypatch):
     jobs.run(job.pk)
     job.refresh_from_db()
     assert job.status == State.PAUSED
+    assert not FunnelPlan.objects.exists()
+    assert not ModelCall.objects.filter(operation="l3").exists()
+
+
+def test_targeted_context_has_no_event_photos(trip, monkeypatch):
+    _, snapshot, corpus = initial_job(trip, monkeypatch)
+    # Synthetic memory row only; production originals are recorded by PR-11/13.
+    memory = Memory.objects.create(
+        trip=trip,
+        revision=snapshot.revision,
+        summary="A synthetic recollection without an event photo",
+        original_answer_refs=["answer:synthetic"],
+        topic_refs=[snapshot.local_refs["topic:food"]],
+        event_asset_ids=[],
+        context_asset_ids=[corpus.asset_refs[0]],
+        visual_constraints=["No representation of an unobserved event"],
+        priority="normal",
+    )
+    ref = f"memory:{memory.pk}"
+    context, request = planner.targeted_request(
+        trip, revision=1, memory_ref=ref, remaining_steps=4, depth=1
+    )
+    body = json.loads(request.user)
+    assert request.selector == "targeted"
+    assert body["scope"] == {"kind": "memory", "ref": ref}
+    assert body["target_memory"]["event_asset_ids"] == []
+    assert body["target_memory"]["context_asset_ids"] == [corpus.asset_refs[0]]
+    assert [row["asset_id"] for row in body["related_observations"]] == [corpus.asset_refs[0]]
+    response = substitute(example("l3"), {"topic:food": ref})
+    funnel = response["funnels"][0]
+    funnel["scope_kind"] = "memory"
+    choice = funnel["steps"][2]["variants"][0]
+    choice.update(photo_ids=[corpus.asset_refs[0]], photo_context_only=True)
+    assert not planner.problems(trip, 1, context, response)
+    choice["photo_context_only"] = False
+    assert planner.problems(trip, 1, context, response)
+    with pytest.raises(JobFailure, match="invalid_contract"):
+        planner.targeted_request(trip, revision=1, memory_ref=ref, remaining_steps=4, depth=3)
+    with pytest.raises(JobFailure, match="invalid_contract"):
+        planner.targeted_request(
+            trip, revision=1, memory_ref="memory:unknown", remaining_steps=4, depth=1
+        )
+    assert not FunnelPlan.objects.exists()
+    assert not ModelCall.objects.filter(operation="l3").exists()
+
+
+def test_oversized_initial_context_fails_before_call(trip, monkeypatch):
+    job, _, _ = initial_job(trip, monkeypatch)
+    monkeypatch.setattr(planner, "text_context_limit", lambda *_args: 1)
+    adapter = FixtureCompleter(trip.pk, {})
+
+    def handler(row):
+        return planner.prepare(row, completer=adapter)
+
+    monkeypatch.setitem(jobs._HANDLERS, "l3", handler)
+    jobs.run(job.pk)
+    job.refresh_from_db()
+    assert job.status == State.FAILED
+    assert job.error_code == "invalid_contract"
     assert not FunnelPlan.objects.exists()
     assert not ModelCall.objects.filter(operation="l3").exists()

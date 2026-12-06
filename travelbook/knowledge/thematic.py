@@ -19,6 +19,7 @@ from travelbook.jobs.interface import JobFailure
 from travelbook.knowledge import refs, services
 from travelbook.knowledge.models import (
     Claim,
+    Memory,
     ObjectCandidate,
     Observation,
     PhotoAnalysis,
@@ -489,3 +490,54 @@ def initial_interview_source(trip, *, revision):
 
 def interview_source_hash(source):
     return _digest(source)
+
+
+@transaction.atomic
+def memory_interview_source(trip, *, revision, memory_ref):
+    """The targeted L3 input, with event/context membership kept separate."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    try:
+        ref = Ref.parse(memory_ref)
+    except ValueError:
+        raise JobFailure("invalid_contract") from None
+    outcome = resolve(trip.pk, ref, revision=revision)
+    memory = outcome.record
+    if (
+        ref.kind != "memory"
+        or not outcome.ok
+        or not isinstance(memory, Memory)
+        or memory.revision_id != stamp.pk
+        or str(ref) != memory_ref
+    ):
+        raise JobFailure("invalid_contract")
+    source = initial_interview_source(trip, revision=revision)
+    events = set(memory.event_asset_ids)
+    contexts = set(memory.context_asset_ids)
+    photos = {photo["asset_id"] for photo in source["photos"]}
+    if events & contexts or not (events | contexts) <= photos:
+        raise JobFailure("invalid_contract")
+    topics = set(memory.topic_refs)
+    if not topics <= {topic["topic_ref"] for topic in source["topics"]}:
+        raise JobFailure("invalid_contract")
+    linked_claims = {str(refs.claim_ref(row)) for row in memory.claims.all()}
+    source["topics"] = [topic for topic in source["topics"] if topic["topic_ref"] in topics]
+    source["photos"] = [
+        photo for photo in source["photos"] if photo["asset_id"] in events | contexts
+    ]
+    source["known_claims"] = [
+        row
+        for row in source["known_claims"]
+        if row["scope_ref"] in {memory_ref, *events} or row["claim_ref"] in linked_claims
+    ]
+    source["available_requests"] = [
+        row for row in source["available_requests"] if row["scope_ref"] in {memory_ref, *events}
+    ]
+    source["memory"] = {
+        "ref": memory_ref,
+        "summary": memory.summary,
+        "event_asset_ids": sorted(events),
+        "context_asset_ids": sorted(contexts),
+        "original_answer_refs": memory.original_answer_refs,
+        "visual_constraints": memory.visual_constraints,
+    }
+    return source

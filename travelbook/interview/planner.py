@@ -68,7 +68,12 @@ def request_for(source, context):
         "l3",
         {
             "language": source["language"],
-            "scope": {"kind": "trip", "ref": str(TRIP_CONTEXT)},
+            "scope": (
+                {"kind": "memory", "ref": context.target}
+                if context.target is not None
+                else {"kind": "trip", "ref": str(TRIP_CONTEXT)}
+            ),
+            "target_memory": source.get("memory"),
             "topics": source["topics"],
             "related_observations": source["photos"],
             "known_claims": source["known_claims"],
@@ -91,8 +96,48 @@ def request_for(source, context):
             },
             "user_preferences": {},
         },
-        selector="initial",
+        selector="initial" if context.target is None else "targeted",
     )
+
+
+def targeted_request(trip, *, revision, memory_ref, remaining_steps, depth):
+    """Prepare a bounded memory branch contract, without dispatch or reservation.
+
+    The caller in the adaptive interview PR will supply the remaining ledger
+    allowance and depth under the session lock. This does not execute a branch.
+    """
+    source = thematic.memory_interview_source(trip, revision=revision, memory_ref=memory_ref)
+    budget = limits.load(source["limits"])
+    if (
+        type(remaining_steps) is not int
+        or not 0 <= remaining_steps <= min(budget.max_extra_steps, budget.max_system_steps)
+        or type(depth) is not int
+        or not 1 <= depth <= budget.max_branch_depth
+    ):
+        raise JobFailure("invalid_contract")
+    memory = source["memory"]
+    events = frozenset(memory["event_asset_ids"])
+    contexts = frozenset(memory["context_asset_ids"])
+    owners = {}
+    for photo in source["photos"]:
+        for item in photo["observations"]:
+            owners[item["observation_ref"]] = photo["asset_id"]
+        for item in photo["objects"]:
+            owners[item["object_ref"]] = photo["asset_id"]
+    known = {memory_ref, *events, *contexts, *owners}
+    known.update(
+        item["claim_ref"]
+        for item in source["known_claims"]
+        if item["scope_ref"] in {memory_ref, *events} and item["subject_ref"] in known
+    )
+    known.update(
+        item["request_ref"]
+        for item in source["available_requests"]
+        if item["scope_ref"] in {memory_ref, *events} and item["subject_ref"] in known
+    )
+    scope = validation.Scope("memory", events, contexts, frozenset(known), owners)
+    context = validation.PlanContext({memory_ref: scope}, remaining_steps, 1, target=memory_ref)
+    return context, request_for(source, context)
 
 
 def problems(trip, revision, context, response):

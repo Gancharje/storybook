@@ -142,3 +142,5 @@ Prior integration regression CI 47686124082: 1004 passed, 3 skipped, 88% coverag
 Ruff E501 in resolver expectation fixed; subsequent CI pending. Do not merge until all gates pass.
 
 PR-10 CI 47686521345: 1018 passed, 3 skipped, 92% coverage, all 14 new cases passed; 5/6 jobs green, exact remaining Ruff formatter diff applied. Final CI pending. Test command: coverage run -m pytest; Ruff check and format. No live calls. Targeted source contract review follows before acceptance.
+
+PR-10 target memory input and bounded context contract added after rereading original PR-10/spec/03. Event and contextual photos separated; current revision and ownership, depth/remaining step ceilings validated. No branch execution. Added targeted actual DB synthetic memory and oversized initial context rejection tests; CI pending. Optional per-topic L3 fallback not implemented; refuses oversized initial prompt. Previous verified result 1018 passed, 3 skipped, 92%. No live calls.
