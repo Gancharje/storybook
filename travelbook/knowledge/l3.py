@@ -238,9 +238,10 @@ class Input:
     current_plan: Mapping | None = None
 
     def context(self) -> dict[str, Any]:
-        """The input under the keys the specification names, then the allowed
-        components, the budget, what the host enforces and the contract the
-        answer has to satisfy. One JSON object is made of it, nothing else."""
+        """The input under the keys the specification names -- ``current_plan``
+        only for a call about a branch --, then what the host enforces and the
+        contract the answer has to satisfy. One JSON object is made of it,
+        nothing else."""
         _language(self.language)
         context: dict[str, Any] = {
             "language": self.language,
@@ -252,11 +253,11 @@ class Input:
             "available_requests": [dict(asked) for asked in self.available_requests],
             "allowed_components": offered(),
             "budget": self.budget.data(),
-            "constraints": constraints(),
-            "output_schema": output_contract(),
         }
         if self.current_plan is not None:
             context["current_plan"] = dict(self.current_plan)
+        context["constraints"] = constraints()
+        context["output_schema"] = output_contract()
         return context
 
 
@@ -483,20 +484,26 @@ def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
     are context and not identity: they may change while the grouping stands,
     and a plan is used again for as long as its grouping and its versions are
     in force (spec/01, as an analysis of L1 counts for a later revision).
+
+    Sorted by their identifiers: the same grouping is the same input in
+    whatever order it is read.
     """
     return {
         "language": context["language"],
         "scope": dict(context["scope"]),
-        "topics": [
-            {
-                "id": topic["id"],
-                "asset_ids": [photo["asset_id"] for photo in topic["photos"]],
-                "object_ids": [
-                    found["id"] for photo in topic["photos"] for found in photo["objects"]
-                ],
-            }
-            for topic in context["topics"]
-        ],
+        "topics": sorted(
+            (
+                {
+                    "id": topic["id"],
+                    "asset_ids": sorted(photo["asset_id"] for photo in topic["photos"]),
+                    "object_ids": sorted(
+                        found["id"] for photo in topic["photos"] for found in photo["objects"]
+                    ),
+                }
+                for topic in context["topics"]
+            ),
+            key=lambda topic: topic["id"],
+        ),
     }
 
 
