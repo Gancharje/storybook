@@ -487,3 +487,28 @@ def progress(trip):
         "retryable_jobs": [public_job(job) for job in retryable[:200]],
         "retryable_jobs_truncated": len(retryable) > 200,
     }
+
+
+def check_external_dispatch(job, trip, operation):
+    """Called under the gateway's committed dispatch transaction.
+
+    Lock in the normal trip -> job order. No I/O while either row is locked.
+    A concurrent delete/cancel can still arrive after dispatch commits; the
+    final CAS refuses its result, while the financial attempt survives.
+    """
+    if job is None or job.trip_id != trip.pk:
+        raise JobFailure("invalid_contract")
+    current = _locked(job.id, trip_id=trip.pk)
+    if (
+        current is None
+        or current.status != State.RUNNING
+        or current.lease_token != job.lease_token
+        or current.lease_until <= timezone.now()
+        or current.cancel_requested
+        or not current.trip.active
+        or not current.trip.consent_at
+        or current.trip.current_revision != job.revision
+        or current.revision != job.revision
+        or current.operation != operation
+    ):
+        raise JobFailure("not_dispatched")
