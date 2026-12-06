@@ -1,0 +1,82 @@
+"""What a layer asks of the model gateway.
+
+A layer builds a prompt, names the schema its answer must satisfy and reads
+the validated answer. Everything that costs or can fail outside the process --
+reserving the money, the transport, storing the raw answer, the single repair
+-- belongs to the gateway (PR-06, PR-07). A layer never imports an adapter,
+never sees a provider address and never holds a key.
+
+A layer takes the completer as an argument: its tests pass a stand-in that
+returns a fixture, production passes ``gateway.complete``. A layer is written
+and tested before the gateway exists; it is integrated, not finished, until
+the real gateway has run through it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Protocol
+from uuid import UUID
+
+from travelbook.contracts.problems import Problem
+
+if TYPE_CHECKING:
+    from travelbook.trips.models import Trip
+
+
+@dataclass(frozen=True, slots=True)
+class Image:
+    """A picture sent to the model: the re-encoded proxy -- oriented, stripped
+    of its metadata -- as bytes. Never an original, never an address."""
+
+    data: bytes
+    media_type: str  # "image/jpeg", "image/png" or "image/webp"
+
+
+@dataclass(frozen=True, slots=True)
+class Prompt:
+    """One request. ``operation`` names the runtime prompt and its price row;
+    ``prompt_version`` is the version of the prompt text; ``selector`` says
+    shortly what the request is about (the reference of a photo, of a topic),
+    which the offline adapter uses to choose its fixture."""
+
+    operation: str
+    prompt_version: str
+    system: str
+    user: str
+    images: tuple[Image, ...] = ()
+    selector: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """What came back: the JSON object as the schema and the layer's own
+    validator accepted it, and the call that asked for it."""
+
+    data: Mapping[str, Any]
+    model_call_id: UUID
+    usage: Mapping[str, int]  # the tokens and images as the provider counted them
+    cost_usd: Decimal | None  # None when the cost is not known yet; never a guess
+
+
+# What a layer adds to the schema: its service validators, as problems.
+Validator = Callable[[Mapping[str, Any]], Iterable[Problem]]
+
+
+class Completer(Protocol):
+    """``gateway.complete``: it returns only an answer that satisfies the
+    schema and ``validate``, after at most one repair, and it raises otherwise.
+    What a failure means for a job -- paused, failed, terminal -- is decided by
+    the job runner, not by the layer."""
+
+    def __call__(
+        self,
+        prompt: Prompt,
+        *,
+        trip: Trip,
+        job: Any = None,
+        schema: str,
+        validate: Validator | None = None,
+    ) -> Answer: ...
