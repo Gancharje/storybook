@@ -60,6 +60,7 @@ def kinds_resolved_by_this_pull_request():
         "memory",
         "request",
         "component",
+        "unit",
     )
 
 
