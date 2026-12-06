@@ -134,7 +134,7 @@
                   "status": "answered",
                   "claim_drafts": [
                     {
-                      "subject_ref": "topic:street",
+                      "subject_ref": "topic:food",
                       "scope_ref": "topic:food",
                       "predicate": "sight",
                       "value": "street"
