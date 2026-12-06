@@ -11,8 +11,8 @@ backend is constructed is decided by the service that opens or writes the
 file (``trips.services.open_private_file`` today); a second backend, S3 or
 another, is a change there and wherever a later module writes. The local
 backend keeps every file below one root, in directories readable by the owner
-only, and refuses a path that leaves the root or passes through a symbolic
-link.
+only, and refuses a path that is a symbolic link or that resolves outside
+the root (a link on the way that leads inside the root is followed).
 
 Reading settings is not this module's work: a service constructs the backend
 with the configured root.

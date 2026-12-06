@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {# No session block here: this page must render when the database is down. #}
 {% block session %}{% endblock %}
+{% block stylesheet %}{% include "web/error_style.html" %}{% endblock %}
 {% block title %}Server error · TravelBook{% endblock %}
 {% block content %}
 <h1>The server could not complete the request</h1>

@@ -467,11 +467,18 @@ def test_the_production_profile_keeps_the_invitation_gate_whatever_the_environme
     assert last_line(result) == "invite"
 
 
-def test_the_development_profile_reads_the_mode_from_the_environment():
-    """Where a person works on their own machine, the variable is read."""
+def test_the_development_profile_reads_the_mode_from_the_environment(tmp_path):
+    """Where a person works on their own machine, the variable is read. The
+    process is pointed away from the developer's own files: at an ``.env``
+    file that does not exist, and at a key file in the temporary directory."""
     result = run_process(
         "travelbook.settings.local",
-        {"SIGNUP_MODE": "invite", "INVITE_VALID_DAYS": "3"},
+        {
+            "SIGNUP_MODE": "invite",
+            "INVITE_VALID_DAYS": "3",
+            "TRAVELBOOK_ENV_FILE": str(tmp_path / "none.env"),
+            "TRAVELBOOK_LOCAL_KEY_FILE": str(tmp_path / "key"),
+        },
         "-c",
         "import travelbook.settings.local as m; print(m.SIGNUP_MODE, m.INVITE_VALID_DAYS)",
     )

@@ -4,11 +4,14 @@ Authentication is the Django session, and a state change needs the CSRF token
 of that session: the middleware refuses the request before this code runs. A
 request without a session gets 401 in the error shape of the API, never a
 redirect to a page. Every refusal leaves through that one shape
-(``travelbook.core.errors``): the ones a service raises, what Django raises
-inside an endpoint (``Http404``, ``PermissionDenied``), and a body over the
-limit of the server. Anything else is a 500 with its traceback in the log: a
-mistake of the server is not dressed up as a refusal of the request. No
-answer is kept by a cache.
+(``travelbook.core.errors``): the ones a service raises, and what Django
+raises inside an endpoint (``Http404``, ``PermissionDenied``). What the
+server itself refuses — a body over its limit, a request it would not read,
+a host that is not allowed — is answered by the handlers of the root
+configuration (``travelbook.web.errors``), in the same shape from ``/api``
+on, and is written to the log as one line. Anything else that leaves an
+endpoint is a 500 with its traceback in the log: a mistake of the server is
+not dressed up as a refusal of the request. No answer is kept by a cache.
 
 The first answer also sets the CSRF cookie, so that a script of the page has
 the token it must send with a state change.
@@ -20,7 +23,6 @@ import json
 
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
-from django.http.request import RequestDataTooBig
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -32,7 +34,6 @@ from travelbook.core.errors import (
     invalid,
     method_not_allowed,
     not_found,
-    too_large,
     unauthenticated,
 )
 
@@ -50,12 +51,18 @@ def unexpected_response() -> JsonResponse:
 
 
 def json_object(request) -> dict:
-    """The body of the request as a JSON object, or 400."""
+    """The body of the request as a JSON object, or 400.
+
+    A body over the limit of the server is not read here: Django refuses it
+    on the way to ``request.body`` and the handler of the 400 answers 413.
+    """
     if request.content_type != "application/json":
         raise invalid("Send a JSON object with Content-Type: application/json.")
     try:
         data = json.loads(request.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except ValueError:
+        # Not JSON, not UTF-8 — or an integer with more digits than the
+        # decoder reads, which is well-formed and still not read.
         raise invalid("The request body is not valid JSON.") from None
     except RecursionError:
         # Nested deeper than the decoder goes: well-formed, and still not read.
@@ -80,11 +87,6 @@ class ApiView(View):
             return error_response(not_found())
         except PermissionDenied:
             return error_response(forbidden())
-        except RequestDataTooBig:
-            # Over ``DATA_UPLOAD_MAX_MEMORY_SIZE``. A JSON body is read by the
-            # view, so the refusal surfaces here; a form body is read earlier,
-            # by the CSRF middleware, and ``handler400`` answers then.
-            return error_response(too_large())
         if not getattr(response, "streaming", False):
             response["Cache-Control"] = NO_STORE
         return response

@@ -35,7 +35,10 @@ def trips(request):
         trip = form.create(request.user)
         if trip is not None:
             return redirect("trip", trip_id=trip.id)
-    own_trips = services.trips_of(request.user)
+    try:
+        own_trips = services.trips_of(request.user)
+    except ApiError as error:
+        raise _missing(error) from None
     return render(request, "web/trips.html", {"form": form, "trips": own_trips})
 
 

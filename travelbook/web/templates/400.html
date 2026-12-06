@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {# No session block here: the page is the same for everybody. #}
 {% block session %}{% endblock %}
+{% block stylesheet %}{% include "web/error_style.html" %}{% endblock %}
 {% block title %}Bad request · TravelBook{% endblock %}
 {% block content %}
 <h1>The request could not be read</h1>

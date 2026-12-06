@@ -15,12 +15,15 @@ from travelbook.trips.rules import NAME_MAX_LENGTH
 
 
 def _show_refusal(form, error: ApiError) -> None:
-    """Put what a service refused on the fields it named; what it named no
-    field for is said above the form, never dropped."""
-    details = error.details or {}
-    for field, messages in details.items():
+    """Put what a service refused on the fields it named; what it said
+    nothing for on a field is said above the form, never dropped."""
+    said_on_a_field = False
+    for field, messages in (error.details or {}).items():
+        if not messages:
+            continue
         form.add_error(field if field in form.fields else None, messages)
-    if not details:
+        said_on_a_field = True
+    if not said_on_a_field:
         form.add_error(None, error.message)
 
 
@@ -30,7 +33,11 @@ class SignUpForm(forms.Form):
     the account before anything is made."""
 
     username = forms.CharField(min_length=accounts.MIN_USERNAME_LENGTH, max_length=150)
-    email = forms.EmailField(required=False, help_text="Optional.")
+    email = forms.EmailField(
+        required=False,
+        max_length=accounts.EMAIL_MAX_LENGTH,
+        help_text="Optional.",
+    )
     # Not stripped: spaces belong to a passphrase as much as any other character.
     password = forms.CharField(
         widget=forms.PasswordInput,

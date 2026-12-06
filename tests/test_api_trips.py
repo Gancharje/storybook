@@ -19,7 +19,7 @@ from django.core.exceptions import PermissionDenied, SuspiciousOperation
 from django.http import Http404
 from django.http.request import RawPostDataException
 from django.test import Client, RequestFactory, override_settings
-from django.utils.log import configure_logging
+from django.utils.log import DEFAULT_LOGGING, configure_logging
 
 from travelbook.api.trips import TripsView
 from travelbook.core.errors import ApiError
@@ -234,12 +234,18 @@ def test_an_unknown_api_path_is_404_in_the_error_shape(people):
             assert response.json()["code"] == "not_found", path
 
 
-def test_a_body_over_the_limit_of_the_server_is_413_in_the_error_shape(people):
-    """A JSON body is read by the view: the base class of the views answers."""
+def test_a_body_over_the_limit_of_the_server_is_413_in_the_error_shape(people, caplog):
+    """A JSON body is read by the view. The endpoint does not answer it
+    itself: what the server refuses is answered by the handler of the 400, in
+    the shape — and written to the log as one line, like every body over the
+    limit."""
     maria, _peter = people
     client = api(maria)
     csrf = token(client)
-    with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024):
+    with (
+        override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024),
+        caplog.at_level(logging.ERROR, logger="django.security"),
+    ):
         response = post(
             client,
             "/api/v1/trips",
@@ -254,6 +260,30 @@ def test_a_body_over_the_limit_of_the_server_is_413_in_the_error_shape(people):
         "retryable": False,
     }
     assert response["Cache-Control"] == "private, no-store"
+    assert Trip.objects.count() == 0
+    (written,) = [entry for entry in caplog.records if entry.name.startswith("django.security")]
+    assert written.name == "django.security.RequestDataTooBig"
+
+
+def test_an_integer_with_more_digits_than_the_decoder_reads_is_400(people):
+    """Well-formed JSON, and still not read: the decoder of Python limits how
+    many digits an integer may have, and says so with a ``ValueError`` that is
+    neither a ``JSONDecodeError`` nor an encoding error."""
+    maria, _peter = people
+    client = api(maria)
+    response = post(
+        client,
+        "/api/v1/trips",
+        '{"language": "en", "consent": true, "count": ' + "1" * 5000 + "}",
+        csrf=token(client),
+    )
+    assert response.status_code == 400
+    assert response.json() == {
+        "code": "invalid",
+        "message": "The request body is not valid JSON.",
+        "details": None,
+        "retryable": False,
+    }
     assert Trip.objects.count() == 0
 
 
@@ -375,41 +405,107 @@ def test_the_log_configuration_of_the_settings_writes_a_failure_to_the_console(p
 
         # What Django reports as a security event is written: a host that is
         # not allowed, as an error; a state change without the token, as a
-        # warning; a body over the limit of the server, as an error. One line
-        # each: what Django refused before any view ran carries the stack of
-        # its own middleware, which says no more than the line. The lines of
-        # the request log for those refusals are not written.
+        # warning; a body over the limit of the server, as an error — read by
+        # the CSRF middleware or by the view alike. One line each: what
+        # Django refused in one of its own middlewares carries the stack of
+        # that middleware, which says no more than the line. The lines of the
+        # request log for those refusals are not written.
         refused_host = client.get("/api/v1/trips", HTTP_HOST="elsewhere.example")
         without_token = client.post("/api/v1/trips", content_type=JSON)
         with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024):
-            too_big = client.post(
+            too_big_form = client.post(
                 "/api/v1/trips",
                 data="name=" + "x" * 2000,
                 content_type="application/x-www-form-urlencoded",
             )
+            too_big_json = post(
+                client, "/api/v1/trips", json.dumps({"name": "x" * 2000}), csrf=token(client)
+            )
         assert (refused_host.status_code, without_token.status_code) == (400, 403)
-        assert too_big.status_code == 413
+        assert (too_big_form.status_code, too_big_json.status_code) == (413, 413)
         security = written.getvalue()[len(probe) :]
+        limit = (
+            "ERROR django.security.RequestDataTooBig: Request body exceeded "
+            "settings.DATA_UPLOAD_MAX_MEMORY_SIZE."
+        )
         # The timestamp is cut off each line.
         assert [line.split(" ", 2)[2] for line in security.splitlines()] == [
             "ERROR django.security.DisallowedHost: Invalid HTTP_HOST header: "
             "'elsewhere.example'. You may need to add 'elsewhere.example' to ALLOWED_HOSTS.",
             "WARNING django.security.csrf: Forbidden (CSRF token missing.): /api/v1/trips",
-            "ERROR django.security.RequestDataTooBig: Request body exceeded "
-            "settings.DATA_UPLOAD_MAX_MEMORY_SIZE.",
+            limit,
+            limit,
         ]
 
         monkeypatch.setattr(services, "trips_of", fail)
         assert client.get("/api/v1/trips").status_code == 500
-        text = written.getvalue()[len(probe) + len(security) :]
-        assert "ERROR django.request: Internal Server Error: /api/v1/trips" in text
-        assert "Traceback (most recent call last)" in text
-        assert "RuntimeError: a deliberate failure for the test" in text
+        failure = written.getvalue()[len(probe) + len(security) :]
+        assert "ERROR django.request: Internal Server Error: /api/v1/trips" in failure
+        assert "Traceback (most recent call last)" in failure
+        assert "RuntimeError: a deliberate failure for the test" in failure
+
+        # A security event raised in the code of the application keeps its
+        # traceback: that is what says where it happened. Only the four
+        # refusals Django makes in its own middlewares lose theirs.
+        monkeypatch.setattr(
+            services,
+            "trips_of",
+            raising(SuspiciousOperation("a request the server would not read")),
+        )
+        assert client.get("/api/v1/trips").status_code == 400
+        event = written.getvalue()[len(probe) + len(security) + len(failure) :]
+        assert (
+            "ERROR django.security.SuspiciousOperation: a request the server would not read"
+            in event
+        )
+        assert "Traceback (most recent call last)" in event
+        assert event.rstrip().endswith(
+            "django.core.exceptions.SuspiciousOperation: a request the server would not read"
+        )
     finally:
         for handler, stream in streams:
             handler.stream = stream
         root.handlers[:] = handlers
         root.setLevel(level)
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_a_record_of_django_is_written_once_by_the_one_handler_in_debug_mode_too(
+    monkeypatch, debug
+):
+    """At start-up Django applies its own default before the configuration of
+    the project. That default puts a console handler on the ``django`` logger,
+    which writes wherever debug mode is on — without the filters of the
+    project. The project takes it away: one handler, the one of the project,
+    in the local profile as well."""
+    monkeypatch.setattr(settings, "DEBUG", debug)
+    root = logging.getLogger()
+    django_logger = logging.getLogger("django")
+    keep = (root.handlers[:], root.level, django_logger.handlers[:])
+    try:
+        configure_logging(settings.LOGGING_CONFIG, DEFAULT_LOGGING)
+        configure_logging(settings.LOGGING_CONFIG, settings.LOGGING)
+        written = io.StringIO()
+        replaced = []
+        for holder in (root, django_logger):
+            for handler in holder.handlers:
+                if isinstance(handler, logging.StreamHandler):
+                    replaced.append((handler, handler.stream))
+                    handler.stream = written
+        logging.getLogger("django.security.Probe").error("one event")
+        logging.getLogger("django").error("another event")
+        assert written.getvalue().count("one event") == 1
+        assert written.getvalue().count("another event") == 1
+        (the_handler,) = [h for h in root.handlers if isinstance(h, logging.StreamHandler)]
+        assert [type(f).__name__ for f in the_handler.filters] == [
+            "NoTracebackOfAMiddlewareRefusal"
+        ]
+    finally:
+        for handler, stream in replaced:
+            handler.stream = stream
+        root.handlers[:] = keep[0]
+        root.setLevel(keep[1])
+        django_logger.handlers[:] = keep[2]
 
 
 def test_an_unexpected_failure_on_a_page_is_500_in_html(people, monkeypatch):
@@ -530,6 +626,16 @@ def test_the_page_of_a_403_is_not_the_page_of_a_failed_csrf_check(people, monkey
     assert response["Cache-Control"] == "no-store"
     assert b"You are not allowed to do that." in response.content
     assert b"could not be verified" not in response.content
+
+
+def test_under_a_script_name_the_api_still_gets_the_shape():
+    """Mounted under a script name, ``path`` carries it and ``path_info``
+    does not. The router matches ``path_info``; the handlers read the same,
+    so a path of the API is never answered with a page."""
+    response = Client(raise_request_exception=False).get("/api/v1/nowhere", SCRIPT_NAME="/mounted")
+    assert response.wsgi_request.path == "/mounted/api/v1/nowhere"
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
 
 
 def test_the_handler_of_a_403_answers_in_the_shape_from_the_prefix_of_the_api_on():

@@ -19,8 +19,12 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _api(request) -> bool:
-    """Under the prefix of the API, versioned or not: no HTML from there."""
-    return request.path == "/api" or request.path.startswith("/api/")
+    """Under the prefix of the API, versioned or not: no HTML from there.
+
+    ``path_info`` is what the router matches: it leaves a script name prefix
+    out, which ``path`` would include.
+    """
+    return request.path_info == "/api" or request.path_info.startswith("/api/")
 
 
 def not_found(request, exception=None) -> JsonResponse | TemplateResponse:
@@ -36,8 +40,9 @@ def permission_denied(request, exception=None) -> JsonResponse | TemplateRespons
 
 
 def bad_request(request, exception=None) -> JsonResponse | TemplateResponse:
-    """What the server itself refused before any view ran: a body over its
-    limit, a host that is not allowed, a request it could not parse."""
+    """What the server itself refused, before or inside a view: a body over
+    its limit, a host that is not allowed, a request it could not parse.
+    Django reports each as a security event: one line in the log."""
     if _api(request):
         if isinstance(exception, RequestDataTooBig):
             return error_response(errors.too_large())

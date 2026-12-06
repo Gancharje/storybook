@@ -191,9 +191,9 @@ CSRF_FAILURE_VIEW = "travelbook.web.errors.csrf_failure"
 # their paths hold what was typed, and the reverse proxy keeps the access log.
 # What Django reports as a security event is written at warning and above (it
 # chooses: a host that is not allowed and a body over the limit of the server
-# are errors, a failed CSRF check a warning) — as one line, because the
-# traceback is that of Django's own middleware. A failed readiness probe has
-# written its reason already (travelbook.core.log).
+# are errors, a failed CSRF check a warning) — as one line, without the
+# traceback of Django's own middleware. A failed readiness probe has written
+# its reason already (travelbook.core.log).
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -213,6 +213,11 @@ LOGGING = {
     },
     "root": {"handlers": ["console"], "level": "WARNING"},
     "loggers": {
+        # Django applies its own default first, which puts a console handler
+        # on this logger: wherever debug mode is on it would write every
+        # record of Django a second time, without the filters above. The
+        # records reach the one handler by propagation instead.
+        "django": {"handlers": []},
         "django.request": {"level": "ERROR", "filters": ["not_the_probe"]},
         # Named so that it does not depend on Django's own default: a refused
         # host, a failed CSRF check, a body over the limit of the server.

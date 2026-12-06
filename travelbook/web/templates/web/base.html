@@ -1,14 +1,16 @@
 {% load static %}{% comment %}
 The session block reads the signed-in person. An error page leaves it out
-(``403.html``, ``404.html``, ``500.html``): it must render when the database
-itself is the failure, and it is the same for everybody.
+(``400.html``, ``403.html``, ``404.html``, ``500.html``): it must render when
+the database itself is the failure, and it is the same for everybody. An
+error page brings its own style as well (``error_style.html``): it must
+render when the stylesheet cannot be looked up.
 {% endcomment %}<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}TravelBook{% endblock %}</title>
-  <link rel="stylesheet" href="{% static 'web/screen.css' %}">
+  {% block stylesheet %}<link rel="stylesheet" href="{% static 'web/screen.css' %}">{% endblock %}
 </head>
 <body>
 <header class="bar">

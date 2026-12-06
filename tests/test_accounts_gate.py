@@ -108,6 +108,35 @@ def test_a_malformed_address_is_refused_and_a_blank_one_accepted():
     assert services.sign_up(username="maria", email="  ", password=PHRASE).email == ""
 
 
+def long_address(length):
+    """An address of exactly ``length`` characters, valid but for its length."""
+    head = "a" * 64 + "@"
+    left = length - len(head) - len("com")
+    labels = []
+    while left > 0:
+        take = min(30, left - 1)
+        if left - take - 1 == 1:  # one character cannot be a label and its dot
+            take -= 1
+        labels.append("b" * take)
+        left -= take + 1
+    return head + ".".join([*labels, "com"])
+
+
+def test_an_address_longer_than_the_record_holds_is_refused_not_a_failure():
+    """The validator of Django takes up to 320 characters; the record holds
+    254. What does not fit is refused on the field, before any insert."""
+    too_long = long_address(services.EMAIL_MAX_LENGTH + 1)
+    assert len(too_long) == 255
+    assert refused(username="maria", email=too_long, password=PHRASE)["email"] == [
+        "Enter a valid address of at most 254 characters, or leave the field empty."
+    ]
+    assert User.objects.count() == 0
+    # The longest that fits is kept.
+    fits = long_address(services.EMAIL_MAX_LENGTH)
+    assert len(fits) == 254
+    assert services.sign_up(username="maria", email=fits, password=PHRASE).email == fits
+
+
 def test_every_problem_is_named_in_one_answer():
     details = refused(username="x", email="nope", password="short")
     assert set(details) == {"username", "email", "password"}

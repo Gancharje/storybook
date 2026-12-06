@@ -1,6 +1,7 @@
 {% extends "web/base.html" %}
 {# No session block here: the page is the same for everybody. #}
 {% block session %}{% endblock %}
+{% block stylesheet %}{% include "web/error_style.html" %}{% endblock %}
 {% block title %}Not allowed · TravelBook{% endblock %}
 {% block content %}
 <h1>Not allowed</h1>

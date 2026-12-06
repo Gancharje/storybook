@@ -669,8 +669,11 @@ digits). The likeness is judged against the name and the address of the
 account being made: the rule needs them, and a passphrase that repeats either
 is refused. There is no default account and no generated passphrase shown to
 anybody. The session cookie is `HttpOnly`; both cookies are `SameSite=Lax`
-and, in production, `Secure`; the production profile refuses to start without
-those three flags. Signing in and signing up give the session a new key;
+and, in production, `Secure`; the production profile refuses to start unless
+`SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE` and `SESSION_COOKIE_HTTPONLY`
+are set. An address is refused when it is longer than 254 characters, what
+the record holds — the validator of Django alone would take 320. Signing in
+and signing up give the session a new key;
 signing out is a POST that flushes the session; a `next` address of another
 site is never followed. On the sign-up page the account is made only after
 the form was found valid — a field the browser got wrong stops it before
@@ -779,7 +782,9 @@ system has file modes. A file is written under a temporary name in its final
 directory, flushed to disk and moved into place with `os.replace`, so a
 reader never sees a half-written file and a failed write leaves nothing under
 the final name. A path that is a symbolic link, or that resolves outside the
-root, is refused before anything is opened. The interface keeps the backend
+root, is refused before anything is opened (a link on the way that leads
+inside the root is followed: it takes write access to the storage to put one
+there). The interface keeps the backend
 out of the rules that use a stored file; which backend is constructed is
 decided by the service that opens or writes one — `open_private_file` today.
 
@@ -833,22 +838,29 @@ without a token is 403 `csrf_failed`, through the configured failure view.
 The first answer sets the CSRF cookie, which the script of a page sends back
 with a state change. A body must be a JSON object sent as
 `application/json`; anything else is 400 — a body nested deeper than the
-decoder goes included. What the server itself refuses is in the shape as
-well: a body over `DATA_UPLOAD_MAX_MEMORY_SIZE` is 413 `too_large`, whether
-the view reads it or the CSRF middleware does, and a request Django would not
-read is 400. A created trip is answered with 201 and its `Location`. The
-endpoint catches nothing else: a mistake of the server's own is a 500 whose
-traceback the log has, not a 400 that would hide it, and a security event
-Django reports from inside an endpoint (`SuspiciousOperation`) is left to
-Django — 400 through the handler, and a line in the log that names where it
-happened.
+decoder goes included, and an integer with more digits than it reads. What
+the server itself refuses is answered by the handlers of the root
+configuration, in the same shape: a body over `DATA_UPLOAD_MAX_MEMORY_SIZE`
+is 413 `too_large`, whether the view or the CSRF middleware reads it, and a
+request Django would not read is 400; each is one line in the log. A created
+trip is answered with 201 and its `Location`. The endpoint catches nothing
+else: a mistake of the server's own is a 500 whose traceback the log has, not
+a 400 that would hide it, and a security event Django reports from inside an
+endpoint (`SuspiciousOperation`) is left to Django — 400 through the handler,
+and a line in the log that names where it happened.
 
 The root URL configuration names the handlers for 400, 403, 404 and 500
 (`web.errors`): the error shape under the prefix of the API — from `/api` on,
-with a version or without — and an HTML page elsewhere. The
+with a version or without — and an HTML page elsewhere. The prefix is read
+from `path_info`, which leaves a script name out as the router does. The
 pages say the same to everybody, and they read neither the session nor the
 database (they leave out the session block of the common layout): the page of
-a 500 still renders when the database is the failure. An unexpected failure is
+a 500 still renders when the database is the failure. They look up no
+stylesheet either and carry a small style of their own: in production the
+stylesheet is found through a manifest that a broken release can leave
+stale, and an error page has to render then as well. The pages of the trips
+turn what the trip service refuses as "not for you" into one 404 page, the
+list like the others. An unexpected failure is
 500 `internal_error`, `retryable`, with a message that names nothing.
 
 `LOGGING` in the settings puts one handler on the standard error stream of
@@ -861,18 +873,25 @@ worker replaces the handlers of that logger with its own: one line per event
 in both processes. The 4xx lines of `django.request` are not written: their
 paths hold what was typed, and the reverse proxy keeps the access log — which
 comes with the deployment (PR-35); until then a 404 or a 405 leaves no line.
-Django reports what it refused in one of its own middlewares with the whole
-stack of that middleware, which says no more than the line; the handler
-leaves that traceback out for those four loggers (`core.log`), and for
-nothing else. The line of a failed readiness probe is left out as well: the
-probe has written its reason itself. Two tests read the whole route table:
-every route that exists is named in one list, so that a route is added on
-purpose; and a visitor without a session, with every method, gets a
-successful answer from the account pages and the probes alone.
+Two lines do carry a path, in Django's own wording: the line of a failed
+CSRF check names the path of the request (never its query string), and the
+line of a 500 names the URL — on the file route that includes the key, an
+opaque name that opens nothing without the session of the owner. Django
+reports what it refused in one of its own middlewares with the whole stack of
+that middleware, which says no more than the line; the handler leaves that
+traceback out for those four loggers, wherever the exception was raised, and
+for no other (`core.log`). The `django` logger is named with no handler of
+its own: Django applies its own default first, whose console handler would
+write every record of Django a second time wherever debug mode is on, without
+the filters of this configuration. The line of a failed readiness probe is
+left out as well: the probe has written its reason itself. Two tests read the
+whole route table: every route that exists is named in one list, so that a
+route is added on purpose; and a visitor without a session, with every
+method, gets a successful answer from the account pages and the probes alone.
 
 A form of a page checks what the browser sent and hands the rest to the
 service. What the service refuses is shown on the fields it named and above
-the form when it named none — never dropped (`web.forms`).
+the form when it said nothing for a field — never dropped (`web.forms`).
 
 **Consequences.** The interface of this pull request is in English, and its
 strings are plain template text: the specification names no language of the

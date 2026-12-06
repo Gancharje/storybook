@@ -5,6 +5,7 @@ page it belongs to, as a browser sends it.
 """
 
 import logging
+import os
 import re
 import uuid
 from importlib import import_module
@@ -13,6 +14,7 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
+from django.contrib.staticfiles.storage import staticfiles_storage
 from django.test import Client, override_settings
 
 from travelbook.accounts import services as accounts
@@ -290,29 +292,79 @@ def raising(error):
     return refuse
 
 
-@pytest.mark.parametrize("with_a_field", [True, False])
-def test_what_the_trip_service_refuses_comes_back_where_it_said(monkeypatch, with_a_field):
+@pytest.mark.parametrize(
+    ("refusal", "shown"),
+    [
+        (
+            ApiError(
+                "invalid",
+                "The trip could not be created.",
+                400,
+                {"name": ["This name cannot be used."]},
+            ),
+            {"name": ["This name cannot be used."]},
+        ),
+        (
+            ApiError("forbidden", "This request is not allowed.", 403),
+            {"__all__": ["This request is not allowed."]},
+        ),
+        (
+            # A field it named without saying anything: nothing to show for it there.
+            ApiError("invalid", "The trip could not be created.", 400, {"name": []}),
+            {"__all__": ["The trip could not be created."]},
+        ),
+    ],
+    ids=["on a field", "above the form", "a field named with nothing to say"],
+)
+def test_what_the_trip_service_refuses_comes_back_where_it_said(monkeypatch, refusal, shown):
     """The form checks what the browser sent and the service decides. What
     the service refuses is shown on the field it named, or above the form
-    when it named none; no trip is made."""
-    refusal = (
-        ApiError(
-            "invalid",
-            "The trip could not be created.",
-            400,
-            {"name": ["This name cannot be used."]},
-        )
-        if with_a_field
-        else ApiError("forbidden", "This request is not allowed.", 403)
-    )
+    when it said nothing for a field; no trip is made."""
     monkeypatch.setattr(services, "create_trip", raising(refusal))
     maria = User.objects.create_user("maria", password=PHRASE)
     form = TripForm({"name": "Shanghai", "language": "en", "consent": "on"})
     assert form.is_valid(), form.errors
     assert form.create(maria) is None
-    expected = ["This name cannot be used."] if with_a_field else ["This request is not allowed."]
-    assert form.errors == ({"name": expected} if with_a_field else {"__all__": expected})
+    assert form.errors == shown
     assert Trip.objects.count() == 0
+
+
+def test_an_address_longer_than_the_record_holds_is_refused_before_anything_is_made():
+    """Valid for the validator of Django (it takes up to 320 characters), too
+    long for the record: refused on the page, and not a 500 at the insert."""
+    address = "a" * 64 + "@" + ("b" * 30 + ".") * 7 + "com"  # 285 characters
+    response = submit(
+        page_client(), "/accounts/signup/", {**sign_up_fields("maria"), "email": address}
+    )
+    assert response.status_code == 200 and User.objects.count() == 0
+    assert b"at most 254 characters (it has 285)" in response.content
+
+
+def test_a_refusal_of_the_trips_service_on_the_list_page_is_a_404_page(monkeypatch):
+    """The list page answers like the other pages: what the service refuses
+    as "not for you" is one 404 page, never a 500."""
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client(maria)
+    client.raise_request_exception = False
+    monkeypatch.setattr(
+        services, "trips_of", raising(ApiError("forbidden", "This account is not active.", 403))
+    )
+    response = client.get("/trips/")
+    assert response.status_code == 404
+    assert b"could not complete the request" not in response.content
+
+
+def test_an_account_switched_off_loses_what_its_session_gave_at_once():
+    """The operator switches an account off while it has a session: at the
+    next request the session is nobody's, and the page of the trips asks to
+    sign in."""
+    maria = User.objects.create_user("maria", password=PHRASE)
+    client = page_client(maria)
+    assert client.get("/trips/").status_code == 200
+    maria.is_active = False
+    maria.save(update_fields=["is_active"])
+    response = client.get("/trips/")
+    assert response.status_code == 302 and response.url.startswith("/accounts/login/")
 
 
 def test_the_trips_page_cannot_be_posted_to_without_the_csrf_token():
@@ -456,6 +508,49 @@ def test_a_file_that_cannot_be_sent_is_closed_and_the_failure_is_a_500(proof, mo
     assert response.status_code == 500
     assert b"deliberate" not in response.content
     assert opened.handle.closed
+
+
+def test_a_file_that_is_a_link_out_of_the_storage_is_404_through_the_route(
+    proof, private_media, tmp_path
+):
+    """A link put where a stored file should be, pointing out of the storage:
+    the service refuses it before anything is opened, and the route answers
+    404 as for an absent file."""
+    maria, _peter, trip, key, url = proof
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    target = elsewhere / "not-for-the-application.pdf"
+    target.write_bytes(b"behind a link")
+    real = private_media / key
+    real.unlink()
+    try:
+        os.symlink(os.fspath(target), os.fspath(real))
+    except (NotImplementedError, OSError) as error:
+        pytest.skip(f"symbolic links cannot be made here: {type(error).__name__}")
+
+    with pytest.raises(ApiError) as caught:
+        services.open_private_file(maria, trip.id, key)
+    assert caught.value.status == 404
+    response = page_client(maria).get(url)
+    assert response.status_code == 404
+    assert b"behind a link" not in response.content
+
+
+def test_an_error_page_renders_when_the_stylesheet_cannot_be_looked_up(monkeypatch):
+    """In production the stylesheet is found through a manifest that a broken
+    release can leave stale. An error page brings its own style and asks for
+    nothing; an ordinary page depends on the manifest."""
+
+    def no_manifest(name, *_args, **_kwargs):
+        raise ValueError(f"Missing staticfiles manifest entry for '{name}'")
+
+    monkeypatch.setattr(staticfiles_storage, "url", no_manifest)
+    visitor = Client()
+    page = visitor.get("/nowhere")
+    assert page.status_code == 404 and b"Not found" in page.content
+    assert b"screen.css" not in page.content and b"<style>" in page.content
+    with pytest.raises(ValueError):
+        visitor.get("/accounts/login/")
 
 
 def fail(*_args, **_kwargs):

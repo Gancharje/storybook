@@ -113,6 +113,25 @@ def test_broker_client_is_closed_after_the_check():
     assert client.closed is True
 
 
+@pytest.mark.parametrize(
+    "execute_raises", [False, True], ids=["the check passes", "the check fails"]
+)
+def test_the_database_connection_of_the_probe_is_closed(execute_raises):
+    """Closed after the check and closed when the check fails: the context
+    manager of a psycopg connection ends a transaction, it closes nothing."""
+
+    def execute(_sql):
+        if execute_raises:
+            raise OperationalError("server closed the connection unexpectedly")
+        return SimpleNamespace(fetchone=lambda: None)
+
+    db = SimpleNamespace(closed=False, execute=execute)
+    db.close = lambda: setattr(db, "closed", True)
+    with patch.object(health.psycopg, "connect", lambda **_parameters: db):
+        assert health._database() == ("error" if execute_raises else "ok")
+    assert db.closed is True
+
+
 def test_the_broker_is_asked_once_without_retries():
     with patch.object(health, "Redis") as redis:
         assert health._broker() == "ok"

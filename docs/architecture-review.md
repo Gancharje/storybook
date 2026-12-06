@@ -357,12 +357,14 @@ HTML page. Ownership is applied inside the trip services, never by an entry
 point. Registration is by invitation in production (`SIGNUP_MODE`). The
 exception behind a 500, and what Django reports as a security event (a host
 that is not allowed, a failed CSRF check, a body over the limit of the
-server), are written to the error stream in every profile; the 4xx lines of
-the request log are not. What Django refuses in its own middleware is one line
-without a traceback (`core.log`); what leaves an endpoint uncaught is a 500
-with its traceback, except a security event, which is 400 and one line with
-the place it happened. Every
-route of the root configuration is named in one test (`tests/test_surface.py`).
+server), are written to the error stream in every profile, once each; the 4xx
+lines of the request log are not. What Django refuses in its own middleware
+is one line without a traceback (`core.log`); what leaves an endpoint
+uncaught is a 500 with its traceback, except a security event, which is 400
+and one line with the place it happened. The error pages read nothing — no
+session, no database, no stylesheet — and carry a small style of their own.
+Every route of the root configuration is named in one test
+(`tests/test_surface.py`).
 
 ## 11. Failure and recovery matrix
 
@@ -516,7 +518,7 @@ For the named PR:
 | PR-15 | Invalidation granularity between L4-derived data and the plan |
 | PR-21 | Period grounding for I04 and I09 (contract gap, flagged to the owner) |
 | PR-22 | Reference-image constraints per art model (dimensions versus reference images) |
-| PR-35 | Reverse proxy, backup target and restore drill; DNS for the hostname. Seen in PR-02, to settle there: a `Content-Security-Policy` for the HTML pages; a download that lasts longer than the worker's 30 seconds (the proxy buffers, or the route streams differently); the access log that keeps the 4xx answers the application does not write (ADR-0030) |
+| PR-35 | Reverse proxy, backup target and restore drill; DNS for the hostname. Seen in PR-02, to settle there: a `Content-Security-Policy` for the HTML pages, which must let the small inline style of the error pages through (by hash) — they carry their own style because the manifest of a broken release must not stop an error page; a download that lasts longer than the worker's 30 seconds (the proxy buffers, or the route streams differently); the access log that keeps the 4xx answers the application does not write (ADR-0030) |
 
 For the owner:
 

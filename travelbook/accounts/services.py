@@ -36,12 +36,17 @@ from travelbook.core.errors import invalid
 INVITE_CODE_BYTES = 32
 MIN_USERNAME_LENGTH = 3
 MAX_USERNAME_LENGTH = 150
+# What the record holds. The validator of Django alone would take up to 320
+# characters, and the insert would then fail.
+EMAIL_MAX_LENGTH = 254
 SIGNUP_MESSAGE = "The account could not be created."
 _INVITE_REQUIRED = "An invitation is required to create an account."
 # One sentence for an unknown, a used and an expired code alike.
 _INVITE_REFUSED = "This invitation is not valid."
 _USERNAME_HELP = f"Use {MIN_USERNAME_LENGTH} to {MAX_USERNAME_LENGTH} letters, digits or @/./+/-/_."
-_EMAIL_HELP = "Enter a valid address, or leave the field empty."
+_EMAIL_HELP = (
+    f"Enter a valid address of at most {EMAIL_MAX_LENGTH} characters, or leave the field empty."
+)
 
 _USERNAME = UnicodeUsernameValidator()
 _EMAIL = EmailValidator()
@@ -106,6 +111,8 @@ def sign_up(*, username: str, email: str = "", password=None, invite_code=None):
     email = email.strip().lower() if isinstance(email, str) else ""
     if email:
         try:
+            if len(email) > EMAIL_MAX_LENGTH:
+                raise ValidationError("longer than the record holds")
             _EMAIL(email)
         except ValidationError:
             problems["email"] = [_EMAIL_HELP]
