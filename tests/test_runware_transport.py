@@ -87,9 +87,7 @@ def test_exactly_one_photo_for_l1_only(operation, images):
         payload(request(operation, images), route(operation))
 
 
-@pytest.mark.parametrize(
-    "image", [Image(b"not a photo", "image/jpeg"), photo(orientation=6)]
-)
+@pytest.mark.parametrize("image", [Image(b"not a photo", "image/jpeg"), photo(orientation=6)])
 def test_reject_corrupt_or_unoriented_proxy(image):
     with pytest.raises(TransportError, match="invalid_proxy"):
         payload(request("l1", (image,)), route("l1"))
