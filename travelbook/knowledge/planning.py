@@ -320,8 +320,17 @@ def output_problems(trip, revision: int, response: object, found: Snapshot) -> l
     a scope that exist, a payload that agrees with the evidence. Read-only: a
     repair gets the chance to fix what would have been refused only after the
     call was paid for."""
+    return validate(trip, revision, response, found.shown)
+
+
+def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Problem]:
+    """What is wrong with an output of L3 for the trip at the revision, for
+    what the call was shown (``shown``): every rule of ``knowledge.l3``, and
+    then -- only when those pass, so that the paths name what is there -- the
+    references of every draft against the records of the trip. The service
+    validators of the job are this (``knowledge.l3_job.make_validator``)."""
     problems = Problems()
-    problems.extend(l3.output_problems(response, shown=found.shown))
+    problems.extend(l3.output_problems(response, shown=shown))
     if problems or not isinstance(response, dict):
         return problems.items
     for f, funnel in enumerate(response["funnels"]):
@@ -738,6 +747,7 @@ __all__ = [
     "request_input",
     "snapshot",
     "stage_data",
+    "validate",
     "variant_data",
     "variant_for",
     "versions_in_force",
