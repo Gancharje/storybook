@@ -1,0 +1,106 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "note": "Hand-authored writing outputs for rich_plan.json, by the local ID of the unit of the plan. They exercise the input, the validators, the services and the preview of PR-17. They are not the output of a live model, they are not anybody's memories, and they are not a model of literary quality: each text says only what its sources say, and is kept inside the word band of its text spec.",
+  "writes": {
+    "opening": {
+      "unit_ref": "unit:opening",
+      "blocks": [
+        {
+          "spec_local_id": "book_title",
+          "text": "Кофе, рынок и один неверный поворот",
+          "source_refs": ["answer:t01"],
+          "visual_links": [],
+          "exact_quote": false
+        }
+      ]
+    },
+    "food": {
+      "unit_ref": "unit:food",
+      "blocks": [
+        {
+          "spec_local_id": "food_title",
+          "text": "Кофе и рынок",
+          "source_refs": ["asset:p01", "asset:p04"],
+          "visual_links": ["request:header_food"],
+          "exact_quote": false
+        },
+        {
+          "spec_local_id": "food_intro",
+          "text": "Впечатления от этой части поездки остались смешанными: что-то запомнилось сильнее, что-то слабее, и я не стал бы сводить их к одному выводу.",
+          "source_refs": ["answer:a01"],
+          "visual_links": [],
+          "exact_quote": false
+        },
+        {
+          "spec_local_id": "food_note",
+          "text": "Не все блюда пришлись по вкусу: некоторые показались слишком острыми.",
+          "source_refs": ["answer:a02"],
+          "visual_links": [],
+          "exact_quote": false
+        }
+      ]
+    },
+    "turn": {
+      "unit_ref": "unit:turn",
+      "blocks": [
+        {
+          "spec_local_id": "turn_story",
+          "text": "По дороге на рынок мы свернули не туда и спросили дорогу у прохожего. Больше об этом случае рассказать нечего — зато у него нет фотографии. Такие моменты остаются только в словах: их не разглядеть на странице, их можно только пересказать.",
+          "source_refs": ["answer:a06"],
+          "visual_links": [],
+          "exact_quote": false
+        }
+      ]
+    },
+    "streets": {
+      "unit_ref": "unit:streets",
+      "blocks": [
+        {
+          "spec_local_id": "streets_title",
+          "text": "Вечерняя улица",
+          "source_refs": ["asset:p03"],
+          "visual_links": [],
+          "exact_quote": false
+        },
+        {
+          "spec_local_id": "hero_caption",
+          "text": "Вечерняя улица, которую мы выбрали для книги: фонарь на первом плане и мокрая мостовая, отражающая его свет.",
+          "source_refs": ["asset:p03", "answer:a03"],
+          "visual_links": ["request:hero_streets"],
+          "exact_quote": false
+        }
+      ]
+    },
+    "vendor": {
+      "unit_ref": "unit:vendor",
+      "blocks": [
+        {
+          "spec_local_id": "vendor_title",
+          "text": "У жаровни",
+          "source_refs": ["answer:a05"],
+          "visual_links": [],
+          "exact_quote": false
+        },
+        {
+          "spec_local_id": "vendor_story",
+          "text": "Продавец предложил приготовить блинчик самому — так звучит всё, что об этом эпизоде известно. Было предложение; согласился ли с ним путешественник, в рассказе не говорится, и книга не станет договаривать за него. У такого фрагмента нет развязки, и в этом его честность: он остаётся ровно тем, чем был, — коротким предложением у жаровни. Рассказывать его длиннее значило бы выдумать то, чего в нём нет: диалог, который не записан, вкус, который не описан, и поступок, о котором ничего не сказано. Поэтому эпизод стоит здесь таким, каким его сохранила память: одна фраза, один человек за жаровней и предложение, повисшее в воздухе.",
+          "source_refs": ["answer:a05"],
+          "visual_links": ["request:scene"],
+          "exact_quote": false
+        }
+      ]
+    },
+    "closing": {
+      "unit_ref": "unit:closing",
+      "blocks": [
+        {
+          "spec_local_id": "closing_line",
+          "text": "Смешанные впечатления — такими они и остались",
+          "source_refs": ["answer:a01"],
+          "visual_links": [],
+          "exact_quote": false
+        }
+      ]
+    }
+  }
+}
