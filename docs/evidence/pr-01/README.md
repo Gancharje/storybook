@@ -159,6 +159,19 @@ the `dev` group, connected a prefork worker to the Redis service and received
 its answer. `docker`: the image installs 52 packages including `packaging`
 26.3; the web and the worker containers became healthy.
 
+**The failure paths, seen on purpose (47606172399).** The two failure
+branches had not run in CI since they were written, so they were exercised
+once by a manual run (`workflow_dispatch`) on a branch that was deleted right
+afterwards: the declaration of the first commit, Celery without the extra, on
+top of the final workflow. `test` installed 51 packages without the `dev`
+group, stopped the smoke at the death of the worker, printed its traceback
+(`kombu/transport/redis.py`, `No module named 'packaging'`) and failed with
+exit code 1. `docker` reported the worker container as unhealthy, printed the
+table of containers and the logs of the migration, web and worker services
+with the worker's traceback, showed both secret values as `***`, and stopped
+and removed the whole stack ("Stop the stack": success). `security` failed
+there as expected: the licence record no longer matched the changed lock.
+
 A further look for the same kind of defect, with a throw-away scan that is
 not part of the repository and whose counts are therefore not evidence. The
 packages of the runtime closure import names that only development packages
@@ -222,6 +235,21 @@ Application and infrastructure — verdict "ready after fixes":
 | F9 `/readyz` answered 503 out of the box | seen | `make_env.py` creates the private storage directory |
 | F10 `PROGRESS.md` described PR-00 | — | rewritten |
 | F11 readiness tests reached the network | — | the test profile names no broker |
+
+**Third pass**, after the second CI run, on the change that followed the first
+one (read-only, same definition): verdict "ready after fixes"; no high or
+medium finding.
+
+| Finding | Fix |
+|---|---|
+| The evidence named Bandit as a package that brings `packaging` | pytest, pip-audit and pip-requirements-parser bring it; corrected |
+| "Stop the stack" failed for a job that had died before its secrets step | the step stops a stack only when there is one |
+| The wait on the smoke worker had no bound | the worker runs under `timeout`: ten minutes of life, and a worker that ignores the term signal is killed thirty seconds after it. The form first suggested, `wait -t`, does not exist in bash 5.3 |
+| Two sentences of ADR-0023 said more than the workflow does | reworded |
+| The version kombu pins behind the downgrade of `packaging` was not recorded | ADR-0018 names it |
+| Numbers of a scan nobody can rerun | kept as narrative, without the counts |
+| Stale lines of `PROGRESS.md`; `make up` without the wait limit of CI | rewritten; `--wait-timeout 240` |
+| The failure paths of the two jobs had never run | run on purpose (section 5) |
 
 Found while reproducing L3, and fixed with it: on this Windows machine
 (code page 1251) PostgreSQL 16 created a differently spelled directory for a

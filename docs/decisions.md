@@ -520,8 +520,10 @@ stops the stack (a job that failed before the secrets step has none to stop).
 The PostgreSQL service
 container uses trust authentication and is published on the runner's loopback
 interface only: it lives for one job and has no credential to leak. uv uses the
-interpreter that `setup-python` provides. All six are required by the ruleset on
-`main`. Image digests and action commits are recorded in
+interpreter that `setup-python` provides. The workflow can also be started by
+hand on any branch (`workflow_dispatch`): that is how a failure path is seen
+on purpose, on a branch that is not merged. All six are required by the
+ruleset on `main`. Image digests and action commits are recorded in
 `docs/image-pins.json` by `tools/check_pins.py --update` and compared offline on
 every run: each image reference in `Dockerfile` and `compose.yaml` (`FROM`,
 `COPY --from`, `RUN --mount=from=` and `image:`) must carry exactly the recorded
