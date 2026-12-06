@@ -157,6 +157,9 @@ def test_real_accepted_corpus_and_topic_snapshot(trip, client, monkeypatch, djan
         claimed = jobs.claim(job.pk)
         prepared = visual.prepare(claimed, completer=fixture)
         assert jobs.complete(job.pk, claimed.lease_token, prepared)
+    client.force_login(trip.owner)
+    url = f"/api/v1/trips/{trip.pk}/topics"
+    assert client.get(url).status_code == 409
     corpus = thematic.assemble(trip, revision=1)
     assert set(corpus.asset_refs) == {photo_ref(photo) for photo in photos}
     assert len(corpus.analysis_ids) == 2
@@ -189,7 +192,10 @@ def test_real_accepted_corpus_and_topic_snapshot(trip, client, monkeypatch, djan
     claimed = jobs.claim(job.pk)
     fixture = FixtureCompleter(trip.pk, {("l2", "global"): response})
     answer = fixture(
-        request, trip=trip, job=claimed, schema="l2",
+        request,
+        trip=trip,
+        job=claimed,
+        schema="l2",
         validate=lambda data: thematic.problems(corpus, data),
     )
     snapshot = thematic.accept(trip, revision=1, corpus=corpus, answer=answer, job=claimed)
@@ -203,9 +209,10 @@ def test_real_accepted_corpus_and_topic_snapshot(trip, client, monkeypatch, djan
     assert relation.right_ref == snapshot.local_refs["topic:singleton"]
     assert ComponentRequest.objects.get(type="V06").scope_ref == relation.left_ref
     assert TopicSnapshot.objects.count() == 1
-    assert thematic.accept(
-        trip, revision=1, corpus=corpus, answer=answer, job=claimed
-    ).pk == snapshot.pk
+    assert (
+        thematic.accept(trip, revision=1, corpus=corpus, answer=answer, job=claimed).pk
+        == snapshot.pk
+    )
     ref = Ref.parse(relation.left_ref)
     assert resolve(trip.pk, ref, revision=1).ok
     client.force_login(trip.owner)
@@ -214,6 +221,10 @@ def test_real_accepted_corpus_and_topic_snapshot(trip, client, monkeypatch, djan
     assert result.status_code == 200 and result["Cache-Control"] == "private, no-store"
     assert result.json()["coverage"] == {"total": 2, "covered": 2, "ready": True}
     assert len(result.json()["topics"]) == 2
+    page = client.get(f"/trips/{trip.pk}/")
+    assert page.status_code == 200 and b"Thematic groups" in page.content
+    assert b"Synthetic singleton" in page.content
+    assert b"1 / 1 photos shown" in page.content
     stranger = django_user_model.objects.create_user("other")
     client.force_login(stranger)
     assert client.get(url).status_code == 404

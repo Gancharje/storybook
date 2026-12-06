@@ -92,5 +92,26 @@
   </ul>
   {% if next %}<p><a href="?after={{ next|urlencode }}">More photographs</a></p>{% endif %}
 </section>
+{% if topic_preview %}
+<section class="panel" aria-labelledby="topics-title">
+  <h2 id="topics-title">Thematic groups</h2>
+  <p>{{ topic_preview.coverage.covered }} / {{ topic_preview.coverage.total }} photos covered.</p>
+  <p class="help">Provisional themes, not a timeline. A photo may belong to more than one group.</p>
+  {% for topic in topic_preview.topics %}
+  <section class="topic-preview">
+    <h3>{{ topic.title }}</h3>
+    <p>{{ topic.summary }}</p>
+    <p class="help">{{ topic.preview_photos|length }} / {{ topic.member_count }} photos shown</p>
+    <ul class="photo-grid">
+      {% for photo in topic.preview_photos %}
+      <li><img src="{{ photo.thumbnail_url }}" alt="{{ photo.name }}" loading="lazy"
+          width="160" height="120"><span class="photo-name">{{ photo.name }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  <p><a href="/api/v1/trips/{{ trip.id }}/topics">Complete topic membership (JSON)</a></p>
+</section>
+{% endif %}
 <p><a href="{% url 'trips' %}">Back to your trips</a></p>
 {% endblock %}

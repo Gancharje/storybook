@@ -11,7 +11,7 @@ from travelbook.catalog import registry
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.loader import payload_problems, schema
 from travelbook.contracts.problems import Problem
-from travelbook.core.errors import conflict
+from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import LocalIds, Ref
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import accepted_provenance
@@ -134,8 +134,7 @@ def request_for(corpus, *, selector="global", reconciliation=None):
                 "asset_id": photo["asset_id"],
                 "description": photo["description"],
                 "observations": [
-                    {"observation_ref": item["observation_ref"]}
-                    for item in photo["observations"]
+                    {"observation_ref": item["observation_ref"]} for item in photo["observations"]
                 ],
                 "objects": [
                     {
@@ -410,3 +409,23 @@ def public_topics(trip):
             "ready": covered == set(snapshot.asset_refs),
         },
     }
+
+
+@transaction.atomic
+def preview(trip):
+    """Bounded display only; the API keeps complete memberships."""
+    try:
+        result = public_topics(trip)
+    except ApiError as error:
+        if error.status != 409:
+            raise
+        return None
+    photos = {
+        str(Ref("asset", str(row.pk))): assets.asset_payload(row)
+        for row in assets.active_assets_for_revision(trip, revision=trip.current_revision)
+    }
+    for topic in result["topics"]:
+        members = topic["asset_ids"]
+        topic["member_count"] = len(members)
+        topic["preview_photos"] = [photos[ref] for ref in members[:6] if ref in photos]
+    return result
