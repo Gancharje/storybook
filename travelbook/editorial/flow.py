@@ -96,6 +96,9 @@ NO_PLAN = "The trip has no literary plan in the revision of this job."
 NO_UNIT = "The job names no unit of the plan in force that has a text to write."
 BLOCKED = "review_blocked"
 BLOCKED_MESSAGE = "A critical issue of the review remains that no bounded repair can cure."
+# The failures of a review job that nothing changes: the review is kept, and the
+# step run again reads it and fails the same way without a question to the model.
+SETTLED = (BLOCKED, MISSING_PROTECTED)
 NOTHING_TO_RETRY = "The flow of this trip has no failed step to try again."
 
 # The settings that bound the flow, and the values of the specification.
