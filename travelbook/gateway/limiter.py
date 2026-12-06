@@ -44,9 +44,9 @@ BUSY_MESSAGE = (
     "The model gateway is running as many calls as it may at once; the call was not made. "
     "Try again shortly."
 )
-# What a refused call is asked to wait: a place is held for one attempt, which
-# ends in seconds. A fixed second keeps the calls that were refused together
-# from all returning at one moment only by their own timing.
+# What a refused call is asked to wait: one second. A place is held for one
+# attempt, which ends in seconds; the limiter knows no better number, and the
+# job runner may add its own jitter to it.
 BUSY_RETRY_AFTER_SECONDS = 1.0
 
 
