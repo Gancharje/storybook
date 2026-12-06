@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from django.db import transaction
 from django.test import override_settings
 
 from tests import handoff
@@ -50,6 +51,9 @@ from travelbook.knowledge.models import (
     Stage,
     Variant,
 )
+from travelbook.trips import services as trips_services
+from travelbook.trips.limits import as_json, current
+from travelbook.trips.models import Revision, Trip
 
 FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l3"
 # The model the tests say L3 runs under; no model is called.
@@ -146,11 +150,18 @@ def problems_of(response: object, shown: l3.Shown | None = None) -> list[Problem
 
 
 def option(
-    ident: str, label: str, status: str = "answered", *, predicate: str = "impression", value="yes"
+    ident: str,
+    label: str,
+    status: str = "answered",
+    *,
+    scope: str = TOPIC,
+    predicate: str = "impression",
+    value="yes",
 ) -> dict:
-    """An option of an output built here: one that states something, or one of
-    the statuses that state nothing (and then without a draft)."""
-    draft = {"subject_ref": TOPIC, "scope_ref": TOPIC, "predicate": predicate, "value": value}
+    """An option of an output built here: one that states something about
+    ``scope`` -- its subject and its scope --, or one of the statuses that
+    state nothing (and then without a draft)."""
+    draft = {"subject_ref": scope, "scope_ref": scope, "predicate": predicate, "value": value}
     return {
         "id": ident,
         "label": label,
@@ -181,7 +192,7 @@ def visual(local: str, scope: str, photos: Sequence[str], *, kind: str | None = 
                         "kind": "single",
                         "question": "Что запомнилось?",
                         "options": [
-                            option(f"{ident}yes", "Да"),
+                            option(f"{ident}yes", "Да", scope=scope),
                             option(f"{ident}no", "Не пробовал", "not_tried"),
                         ],
                         "photo_ids": [],
@@ -199,7 +210,9 @@ def visual(local: str, scope: str, photos: Sequence[str], *, kind: str | None = 
                         "kind": "single",
                         "question": "Что именно?",
                         "options": [
-                            option(f"{ident}detail", "Подробности", predicate="detail"),
+                            option(
+                                f"{ident}detail", "Подробности", scope=scope, predicate="detail"
+                            ),
                             option(f"{ident}none", "Ничего", "none"),
                         ],
                         "photo_ids": [],
@@ -390,9 +403,40 @@ class Grouped:
         return l3.Versions.current(MODEL)
 
 
+def move_on(trip) -> int:
+    """Move a trip to its next revision, with the limits in force as its
+    revision keeps them (``tests.l1.move_on`` predates the limits of PR-04,
+    and a plan reads the ``max_system_steps`` of the revision)."""
+    with transaction.atomic():
+        number = trip.current_revision + 1
+        Revision.objects.create(
+            trip=trip, number=number, reason=Revision.Reason.CREATED, limits=as_json(current())
+        )
+        Trip.objects.filter(pk=trip.pk).update(current_revision=number)
+    return trips_services.revision_in_force(trip).number
+
+
 def shown_of_example() -> l3.Shown:
     """The default of ``problems_of``: what a call on the example is shown."""
     return shown()
+
+
+def about(prompt, *, active: int | None = None) -> dict:
+    """What a model that answers about what it was given says for the plan of
+    a trip: the trip context and one visual funnel for each topic it was
+    shown, with the photos of that topic. The first topic funnel is active and
+    the others wait in the backlog -- or the first ``active`` of them are."""
+    context = json.loads(prompt.user)
+    listed = [
+        context_funnel(),
+        *(
+            visual(f"t{number}", topic["id"], [photo["asset_id"] for photo in topic["photos"]])
+            for number, topic in enumerate(context["topics"])
+        ),
+    ]
+    shown = [funnel["local_id"] for funnel in listed[1:]]
+    first = shown[:active] if active is not None else shown[:1]
+    return answer(listed, active=first, backlog=[local for local in shown if local not in first])
 
 
 def run(trip, gateway, **job) -> dict:
@@ -476,6 +520,7 @@ __all__ = [
     "Grouped",
     "Job",
     "Repairing",
+    "about",
     "answer",
     "case",
     "cases",
@@ -485,6 +530,7 @@ __all__ = [
     "cue",
     "kept_plan",
     "models_in_settings",
+    "move_on",
     "mutated",
     "not_applicable",
     "option",
