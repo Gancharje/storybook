@@ -6,11 +6,10 @@ import pytest
 
 from tests.handoff import example
 from travelbook.contracts.problems import Problem
-from travelbook.gateway import complete
 from travelbook.gateway.model_policy import candidate
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.prompts import build_prompt, input_digest
-from travelbook.gateway.services import FixtureCompleter
+from travelbook.gateway.services import FixtureCompleter, complete
 from travelbook.jobs.interface import JobFailure
 
 
