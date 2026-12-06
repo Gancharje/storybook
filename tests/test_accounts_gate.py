@@ -7,14 +7,16 @@ an invitation in production. Both are exercised here against PostgreSQL.
 import contextlib
 import hashlib
 import io
+import re
 import threading
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import psycopg
 import pytest
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
@@ -75,6 +77,32 @@ def test_a_taken_name_is_refused_without_a_second_account():
     assert User.objects.count() == 1
 
 
+@pytest.mark.parametrize(
+    ("username", "email", "phrase"),
+    [
+        # The name and the address are what a person is most likely to reuse.
+        ("lisbontraveller", "", "lisbontraveller"),
+        ("lisbontraveller", "", "LisbonTraveller!"),
+        ("maria", "maria@example.test", "maria@example.test"),
+        ("maria", "maria@example.test", "Maria@Example.test!"),
+    ],
+)
+def test_a_passphrase_that_repeats_the_name_or_the_address_is_refused(username, email, phrase):
+    """Django's fourth rule compares with the account itself: it needs the
+    name and the address of the account being made, not only the passphrase.
+
+    Each phrase here passes the three other rules (length, common, digits)."""
+    assert refused(username=username, email=email, password=phrase)["password"]
+    assert User.objects.count() == 0
+
+
+def test_a_passphrase_that_merely_contains_a_short_name_is_accepted():
+    # Five letters of the name inside a longer, different passphrase is no likeness.
+    assert services.sign_up(username="maria", password=f"around-{PHRASE}").check_password(
+        f"around-{PHRASE}"
+    )
+
+
 def test_a_malformed_address_is_refused_and_a_blank_one_accepted():
     assert refused(username="maria", email="not-an-address", password=PHRASE)["email"]
     assert services.sign_up(username="maria", email="  ", password=PHRASE).email == ""
@@ -98,6 +126,21 @@ def test_an_unknown_invitation_is_refused():
     details = refused(username="maria", password=PHRASE, invite_code="not-a-real-code")
     assert details["invite_code"] == ["This invitation is not valid."]
     assert User.objects.count() == 0
+
+
+def test_nothing_in_the_application_makes_an_account_outside_the_sign_up():
+    """The gate holds because no request can reach another way to an account:
+    the sign-up service is the only code of the application that asks the
+    user model for one. Django's own management commands are not code of the
+    application; they run on the server."""
+    package = Path(__file__).resolve().parents[1] / "travelbook"
+    asking = re.compile(r"\.(create_user|create_superuser)\(")
+    callers = [
+        path.relative_to(package).as_posix()
+        for path in sorted(package.rglob("*.py"))
+        if asking.search(path.read_text(encoding="utf-8"))
+    ]
+    assert callers == ["accounts/services.py"]
 
 
 @override_settings(**INVITE)
@@ -136,10 +179,44 @@ def test_an_expired_invitation_is_refused():
     assert User.objects.count() == 0
 
 
+@override_settings(**INVITE)
+def test_an_invitation_is_not_spent_by_a_sign_up_that_is_refused_after_taking_it():
+    """The invitation is locked first, then the account is made. When that
+    fails — a name that is taken — the invitation is still unused."""
+    User.objects.create_user("maria", password=PHRASE)
+    code = services.issue_invite()
+    details = refused(username="maria", password=PHRASE, invite_code=code)
+    assert details["username"] == ["This name is already taken."]
+    invite = Invite.objects.get()
+    assert invite.used_at is None and invite.used_by is None
+
+    # The same code still makes the account it was meant for.
+    peter = services.sign_up(username="peter", password=PHRASE, invite_code=code)
+    invite.refresh_from_db()
+    assert invite.used_by == peter and User.objects.count() == 2
+
+
+@override_settings(**INVITE)
+def test_a_code_that_cannot_be_encoded_is_refused_like_any_other_unknown_code():
+    """A lone surrogate passes JSON decoding; it cannot be hashed as UTF-8."""
+    for code in ("x\ud800y", "\udfff"):
+        assert refused(username="maria", password=PHRASE, invite_code=code)["invite_code"] == [
+            "This invitation is not valid."
+        ]
+    assert User.objects.count() == 0
+
+
 def test_an_invitation_needs_a_positive_number_of_days():
     for days in (0, -1):
         with pytest.raises(ValueError):
             services.issue_invite(days=days)
+    assert Invite.objects.count() == 0
+
+
+def test_the_command_refuses_a_number_of_days_that_is_not_positive():
+    with pytest.raises(CommandError) as caught:
+        call_command("createinvite", days=0, stdout=io.StringIO(), stderr=io.StringIO())
+    assert "a positive number of days" in str(caught.value)
     assert Invite.objects.count() == 0
 
 
@@ -152,6 +229,8 @@ def test_the_command_prints_a_code_once_and_stores_only_its_hash():
     assert invite.code_hash == hashlib.sha256(code.encode()).hexdigest()
     assert invite.created_by is None
     assert invite.expires_at > timezone.now() + timedelta(days=13)
+    # The record of the invitation, as Django shows it, holds no code either.
+    assert str(invite) == f"Invite {invite.id} (unused)"
 
 
 @pytest.mark.django_db(transaction=True)

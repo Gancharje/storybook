@@ -86,15 +86,19 @@ registers a resolver for its kinds at start-up; resolution always checks that
 the target belongs to the same trip and is active. `core` imports no domain
 module.
 
-`core` also does no input or output, with one exception that is fixed here so
-that it does not grow: the readiness probe (`core.health`, behind `/readyz`).
-"Can this process serve" belongs to no domain module, so the probe opens a
-database connection of its own and runs one query, checks that the private
-storage directory exists and is writable, and asks the broker once. Each step
-is bounded in time, and the probe answers within ten seconds whatever the
-services do (ADR-0020); it holds no connection afterwards and contains no
-business logic. `core.config` judges the settings object it is given and touches
-nothing else.
+`core` also does no input or output, with the exceptions that are fixed here
+so that they do not grow. The readiness probe (`core.health`, behind
+`/readyz`): "Can this process serve" belongs to no domain module, so the probe
+opens a database connection of its own and runs one query, checks that the
+private storage directory exists and is writable, and asks the broker once.
+Each step is bounded in time, and the probe answers within ten seconds
+whatever the services do (ADR-0020); it closes its connection afterwards and
+contains no business logic. The private file back end (`core.storage`, since
+PR-02, ADR-0029): it is the one place that turns a key into a path, and it is
+constructed by the service that opens or writes a file, never by a rule. The
+log filter of the probe's own line (`core.log`, ADR-0030). `core.config`
+judges the settings object it is given and touches nothing else; `core.clock`
+reads the clock; `core.errors` is a type.
 
 A module reads another module's data only through that module's service or
 query functions and never writes it. Since PR-01 a test (`tests/test_architecture.py`,
@@ -346,12 +350,19 @@ Health and readiness endpoints disclose nothing about users or configuration.
 
 Since PR-02 (ADR-0027 … ADR-0030): the error is raised by a service as
 `core.errors.ApiError` and rendered by `api.http.ApiView` in that one shape;
-a request without a session is 401 and never a redirect; under `/api/` the
-403, 404 and 500 handlers answer in the shape as well, elsewhere with an HTML
-page; the CSRF failure view does the same. Ownership is applied inside the
-trip services, never by an entry point. Registration is by invitation in
-production (`SIGNUP_MODE`). The exception behind a 500 is written to the
-error stream in every profile; 4xx answers are not.
+a request without a session is 401 and never a redirect; from `/api` on, the
+handlers of 400, 403, 404 and 500 answer in the shape — the CSRF failure view
+included, and a body over the limit of the server as 413 — elsewhere with an
+HTML page. Ownership is applied inside the trip services, never by an entry
+point. Registration is by invitation in production (`SIGNUP_MODE`). The
+exception behind a 500, and what Django reports as a security event (a host
+that is not allowed, a failed CSRF check, a body over the limit of the
+server), are written to the error stream in every profile; the 4xx lines of
+the request log are not. What Django refuses in its own middleware is one line
+without a traceback (`core.log`); what leaves an endpoint uncaught is a 500
+with its traceback, except a security event, which is 400 and one line with
+the place it happened. Every
+route of the root configuration is named in one test (`tests/test_surface.py`).
 
 ## 11. Failure and recovery matrix
 
@@ -498,13 +509,14 @@ For the named PR:
 |---|---|
 | PR-01 | Resolved: stack locked (ADR-0018), image and Compose layout (ADR-0022). The reconciler schedule moves to PR-05, where the reconciler exists |
 | PR-02 | Resolved: accounts, trips, storage and the error shape (ADR-0027 … ADR-0030). Abuse protection and the invitation throttle move to PR-30, where the handoff names them; `Idempotency-Key` and `expected_revision` come with PR-05 |
+| PR-05 | The revision a result is stamped with is guarded against a stale writer; until then `Trip.current_revision` and the `Revision` rows are tied together by the services alone |
 | PR-03 | Hash-checked import of schemas and catalogs; validator interface |
 | PR-07 | Price snapshot format, conservative estimation formula, reconciliation of unknown outcomes |
 | PR-11, PR-14 | Exact counters and release rules of the step budget under races |
 | PR-15 | Invalidation granularity between L4-derived data and the plan |
 | PR-21 | Period grounding for I04 and I09 (contract gap, flagged to the owner) |
 | PR-22 | Reference-image constraints per art model (dimensions versus reference images) |
-| PR-35 | Reverse proxy, backup target and restore drill; DNS for the hostname |
+| PR-35 | Reverse proxy, backup target and restore drill; DNS for the hostname. Seen in PR-02, to settle there: a `Content-Security-Policy` for the HTML pages; a download that lasts longer than the worker's 30 seconds (the proxy buffers, or the route streams differently); the access log that keeps the 4xx answers the application does not write (ADR-0030) |
 
 For the owner:
 

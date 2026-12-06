@@ -43,10 +43,11 @@ class StageStatus(models.TextChoices):
 class Trip(models.Model):
     """One travel book project: everything in it belongs to its owner.
 
-    ``current_revision`` names the revision in force; a ``Revision`` row
-    exists for every number. ``active`` and ``deleted_at`` change together:
-    a trip that was deleted is at once out of every answer, even for its
-    owner.
+    ``current_revision`` names the revision in force. A service writes the
+    trip and the ``Revision`` of its number in one transaction
+    (``trips.services.create_trip``); nothing in the database ties the two
+    together yet. ``active`` and ``deleted_at`` change together: a trip that
+    was deleted is at once out of every answer, even for its owner.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -90,11 +91,12 @@ class Trip(models.Model):
 
 
 class Revision(models.Model):
-    """One number of a trip, written once and never changed.
+    """One number of a trip, written when it comes into being and not after.
 
     It records why it came into being and the limits in force at that moment.
-    Later pull requests add the asset count and the prompt, model and
-    configuration versions to it.
+    Saving a row that exists is refused. A bulk update of the table is not
+    stopped by that, and no code of this project makes one. Later pull requests
+    add the asset count and the prompt, model and configuration versions.
     """
 
     class Reason(models.TextChoices):
@@ -117,3 +119,8 @@ class Revision(models.Model):
 
     def __str__(self) -> str:
         return f"Revision {self.number} of {self.trip}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A revision is not changed once it is written.")
+        super().save(*args, **kwargs)

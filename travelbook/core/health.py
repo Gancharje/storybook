@@ -13,6 +13,7 @@ most ten seconds with the defaults. A health check that calls it must wait
 longer than that (``worst_case_seconds``).
 """
 
+import contextlib
 import logging
 import os
 
@@ -62,8 +63,10 @@ def connection_parameters() -> dict:
 
 def _database() -> str:
     try:
-        with psycopg.connect(**connection_parameters(), autocommit=True) as connection:
-            connection.execute("SELECT 1").fetchone()
+        # Closed here, and not left to the garbage collector: the context
+        # manager of psycopg ends a transaction, it closes no connection.
+        with contextlib.closing(psycopg.connect(**connection_parameters(), autocommit=True)) as db:
+            db.execute("SELECT 1").fetchone()
     except Exception as exc:
         logger.warning("readiness: database unavailable (%s)", type(exc).__name__)
         return "error"

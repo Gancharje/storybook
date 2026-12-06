@@ -9,15 +9,21 @@ from django.conf import settings
 from django.contrib.auth import login
 from django.contrib.auth.views import LoginView, LogoutView
 from django.shortcuts import redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 
 from travelbook.web.forms import LoginForm, SignUpForm
 
 
+@sensitive_post_parameters()
+@never_cache
 def signup(request):
     """Create an account with a passphrase the person chose, then sign them in.
 
     Whether an invitation is needed is read from the profile, here and in the
-    service: the page only decides whether to show the field as required.
+    service: the page only decides whether the browser asks for the field.
+    The account is made once the form is valid — as on the sign-in page, the
+    passphrase is never shown back and the page is not kept by a cache.
     """
     if request.user.is_authenticated:
         return redirect("trips")
@@ -26,8 +32,10 @@ def signup(request):
     if request.method == "POST":
         form = SignUpForm(request.POST, invite_required=invite_required)
         if form.is_valid():
-            login(request, form.user)
-            return redirect("trips")
+            user = form.create_account()
+            if user is not None:
+                login(request, user)
+                return redirect("trips")
     return render(request, "web/signup.html", {"form": form, "invite_required": invite_required})
 
 

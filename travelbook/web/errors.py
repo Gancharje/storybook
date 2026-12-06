@@ -1,11 +1,14 @@
 """Error pages: HTML for a page, the API's one error shape under ``/api/``.
 
-Nothing here names the cause of a 500: the log has it. The 404 and 403 pages
-say the same to everyone, so that a page about somebody else's trip cannot be
-told from one about a trip that does not exist.
+Nothing here names the cause of a 500: the log has it. The error pages say
+the same to everyone, so that a page about somebody else's trip cannot be
+told from one about a trip that does not exist; and they read neither the
+session nor the database (they leave out the session block of the layout), so
+that the page of a 500 still renders when the database is the failure.
 """
 
 from django.http import JsonResponse
+from django.http.request import RequestDataTooBig
 from django.template.response import TemplateResponse
 from django.views.decorators.csrf import requires_csrf_token
 
@@ -16,7 +19,8 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 def _api(request) -> bool:
-    return request.path.startswith("/api/")
+    """Under the prefix of the API, versioned or not: no HTML from there."""
+    return request.path == "/api" or request.path.startswith("/api/")
 
 
 def not_found(request, exception=None) -> JsonResponse | TemplateResponse:
@@ -31,6 +35,16 @@ def permission_denied(request, exception=None) -> JsonResponse | TemplateRespons
     return TemplateResponse(request, "403.html", status=403, headers=NO_STORE)
 
 
+def bad_request(request, exception=None) -> JsonResponse | TemplateResponse:
+    """What the server itself refused before any view ran: a body over its
+    limit, a host that is not allowed, a request it could not parse."""
+    if _api(request):
+        if isinstance(exception, RequestDataTooBig):
+            return error_response(errors.too_large())
+        return error_response(errors.unreadable())
+    return TemplateResponse(request, "400.html", status=400, headers=NO_STORE)
+
+
 def server_error(request) -> JsonResponse | TemplateResponse:
     if _api(request):
         return unexpected_response()
@@ -42,4 +56,6 @@ def csrf_failure(request, reason="") -> JsonResponse | TemplateResponse:
     """What the CSRF middleware calls when a state change has no valid token."""
     if _api(request):
         return error_response(errors.csrf_failed())
-    return TemplateResponse(request, "403.html", {"csrf_failure": True}, status=403)
+    return TemplateResponse(
+        request, "403.html", {"csrf_failure": True}, status=403, headers=NO_STORE
+    )

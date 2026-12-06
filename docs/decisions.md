@@ -664,35 +664,46 @@ reach a paid function.
 
 **Decision.** The Django session is the only way to be authenticated: a name
 and a passphrase of the person's own choice, checked against Django's four
-standard rules (length, similarity to the account, common passphrases, only
-digits). There is no default account and no generated passphrase shown to
+standard rules (length, likeness to the account, common passphrases, only
+digits). The likeness is judged against the name and the address of the
+account being made: the rule needs them, and a passphrase that repeats either
+is refused. There is no default account and no generated passphrase shown to
 anybody. The session cookie is `HttpOnly`; both cookies are `SameSite=Lax`
-and, in production, `Secure`. Signing in gives the session a new key; signing
-out is a POST that flushes the session; a `next` address of another site is
-never followed.
+and, in production, `Secure`; the production profile refuses to start without
+those three flags. Signing in and signing up give the session a new key;
+signing out is a POST that flushes the session; a `next` address of another
+site is never followed. On the sign-up page the account is made only after
+the form was found valid — a field the browser got wrong stops it before
+anything exists — the page is never kept by a cache, and spaces belong to the
+passphrase as it was typed.
 
 `SIGNUP_MODE` is a property of the settings profile and is checked at
 start-up: `open` in local development and in tests, `invite` in production,
 where the profile fixes the value and reads nothing from the environment. A
 production profile with any other mode refuses to start. Every way of making
-an account — the sign-up page now, a command or an endpoint later — calls
-`accounts.services.sign_up`; the gate is in that function and nowhere else.
+an account that a request can reach — the sign-up page now, an endpoint
+later — calls `accounts.services.sign_up`; the gate is in that function and
+nowhere else. Django's own management commands (`createsuperuser`,
+`changepassword`) stay what they are in every Django project: the operator's,
+on the server, and reachable by no request.
 
 An invitation is a 256-bit random code. `python manage.py createinvite` prints
 it once; the database keeps its SHA-256, the moment it expires
 (`INVITE_VALID_DAYS`, 14 by default) and, after use, the moment and the
 account. The code is redeemed inside the sign-up transaction under a row lock
 (`select_for_update`), so two sign-ups presenting one code at the same moment
-give one account; a test with two threads shows it. An unknown, a used and an
-expired code give one sentence.
+give one account, and a sign-up that is refused after taking the code — a
+name that is taken — leaves it unused. An unknown, a used and an expired code
+give one sentence.
 
 **Consequences.** Nothing limits how often the sign-in and sign-up forms can
 be posted yet: the abuse protection and the invitation throttle of the
 handoff (PR-30) add it, and the deployment does not pass without it (AC34).
-There is no passphrase recovery: the specification names none and there is no
-mail transport. An email address is optional and nothing in this pull request
-uses it. The owner issues invitations on the server, through the command, one
-per person.
+Nothing in the application recovers a passphrase: the specification names
+none and there is no mail transport. A person who loses one asks the owner,
+who resets it on the server with `changepassword`. An email address is
+optional and nothing in this pull request uses it. The owner issues
+invitations on the server, through the command, one per person.
 
 ## ADR-0028 — The trip and its revisions; ownership is applied in the services
 
@@ -706,14 +717,20 @@ architecture review, sections 3 and 5).
 
 **Decision.** `Trip` has a UUID primary key, the owner (protected: an account
 with trips is not deleted by a cascade), an optional name of at most 120
-characters without control characters, the language (`en` or `ru`), the
-phase, the stage status, `current_revision`, `consent_at`, and `active`
-together with `deleted_at` under a check constraint that makes "active" mean
-exactly "not deleted". `Revision` is written once: its number is unique per
-trip and at least 1, it names its reason, and it holds a snapshot of every
-limit in force when it was made (`trips.limits`, schema 1). The asset count
-and the prompt, model and configuration versions are added to it by the pull
-requests that introduce them.
+characters without control characters and without anything that cannot be
+stored as UTF-8, the language (`en` or `ru`), the phase, the stage status,
+`current_revision`, `consent_at`, and `active` together with `deleted_at`
+under a check constraint that makes "active" mean exactly "not deleted".
+`Revision` is written when it comes into being and not after: its number is
+unique per trip and at least 1, it names its reason, and it holds a snapshot
+of every limit of a trip in force when it was made (`trips.limits`, schema 1;
+the attempt, concurrency and call caps of the worker are not part of it).
+Saving a revision that exists is refused by the model; a bulk update of the
+table is not stopped by that, and no code of this project makes one. A service
+writes the trip and the revision of its number in one transaction; nothing in
+the database ties `current_revision` to a row. The asset count and the prompt,
+model and configuration versions are added to it by the pull requests that
+introduce them.
 
 A trip comes into being only with consent given as the JSON value `true`;
 `consent_at` records the moment. Without consent there is no row to attach
@@ -724,17 +741,19 @@ every function takes the user and filters by owner and `active` itself; no
 entry point filters or passes a queryset along. A trip that is foreign,
 deleted or unknown is one answer, 404. A caller without a session is 401
 where the API answers, and 404 where a link must tell nothing (the file
-route). The list of a person's trips costs one query, on an index over the
-owner, `active` and the moment of the last change, newest first.
+route). The list of a person's trips costs one query and is ordered by the
+query itself — by the moment of the last change, newest first, then by the
+id — on an index over the owner, `active` and that moment.
 
 **Consequences.** Nothing moves a trip between phases yet: the transition
 table of the architecture review (section 4) is implemented by the services
 that first move a trip (PR-04, PR-05). Deletion comes with PR-30; the model
 and the queries already keep a deleted trip out of every answer. Results are
 stamped with a revision, and a revision is guarded against a stale writer,
-from PR-05 on. A constant that an entry point needs (the name limit) lives in
-`trips.rules`, apart from the models, because the import rules forbid an
-entry point to read another module's `models` (ADR-0024).
+from PR-05 on. Nothing caps the number of trips of an account: abuse
+protection comes with PR-30. A constant that an entry point needs (the name
+limit) lives in `trips.rules`, apart from the models, because the import
+rules forbid an entry point to read another module's `models` (ADR-0024).
 
 ## ADR-0029 — Private storage and the owner-checked file route
 
@@ -749,9 +768,9 @@ server, never by a client or a model.
 `<trip id>/<category>/<uuid>.<suffix>`, with the categories `original`,
 `proxy`, `derivative`, `thumbnail`, `art` and `pdf`, and the suffixes `jpg`,
 `jpeg`, `png`, `webp` and `pdf`, each with one fixed content type. One
-regular expression admits no dot, no doubled slash and no other shape; a
-category or a suffix outside the lists is refused. No function of the module
-returns a URL.
+regular expression is matched over the whole key and admits no dot, no doubled
+slash and no other shape — not a final newline either; a category or a suffix
+outside the lists is refused. No function of the module returns a URL.
 
 `PrivateStorage` is the interface (`save`, `open`, `delete`, `exists`);
 `LocalStorage` is the first backend: below one root (the private directory of
@@ -760,14 +779,17 @@ system has file modes. A file is written under a temporary name in its final
 directory, flushed to disk and moved into place with `os.replace`, so a
 reader never sees a half-written file and a failed write leaves nothing under
 the final name. A path that is a symbolic link, or that resolves outside the
-root, is refused before anything is opened.
+root, is refused before anything is opened. The interface keeps the backend
+out of the rules that use a stored file; which backend is constructed is
+decided by the service that opens or writes one — `open_private_file` today.
 
 A file is reached only through `trips.services.open_private_file`: it finds
 the caller's active trip (404 otherwise), requires the key to lie in the
 namespace of that trip, and only then opens it. The page route
-`/trips/<uuid>/files/<path:key>` answers as an attachment, with
-`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src
-'none'` and `Cache-Control: private, no-store`. A visitor without a session
+`/trips/<uuid>/files/<path:key>` answers `GET` and `HEAD` only, as an
+attachment, with `X-Content-Type-Options: nosniff`,
+`Content-Security-Policy: default-src 'none'` and `Cache-Control: private,
+no-store`. A visitor without a session
 gets 404, not a redirect to the sign-in page, so that a link to a private
 file tells nothing to anybody. The route goes by key on purpose: the routes
 of later pull requests (the PDF of a publication, a page thumbnail) name
@@ -803,16 +825,27 @@ not render it.
 
 `api.http.ApiView` is the base of every JSON endpoint. A request without a
 session is 401 in that shape, never a redirect. Every `ApiError`, `Http404`
-and `PermissionDenied` that leaves a view becomes that shape, and every
-answer carries `Cache-Control: private, no-store`. A method the view does not
-have is 405 with `Allow`. The CSRF middleware runs before the view, so a
-state change without a token is 403 `csrf_failed`, through the configured
-failure view. The first answer sets the CSRF cookie, which the script of a
-page sends back with a state change. A body must be a JSON object sent as
-`application/json`; anything else is 400.
+and `PermissionDenied` that leaves a view becomes that shape — by the base
+class itself, wherever an endpoint is mounted — and every answer carries
+`Cache-Control: private, no-store`. A method the view does not have is 405
+with `Allow`. The CSRF middleware runs before the view, so a state change
+without a token is 403 `csrf_failed`, through the configured failure view.
+The first answer sets the CSRF cookie, which the script of a page sends back
+with a state change. A body must be a JSON object sent as
+`application/json`; anything else is 400 — a body nested deeper than the
+decoder goes included. What the server itself refuses is in the shape as
+well: a body over `DATA_UPLOAD_MAX_MEMORY_SIZE` is 413 `too_large`, whether
+the view reads it or the CSRF middleware does, and a request Django would not
+read is 400. A created trip is answered with 201 and its `Location`. The
+endpoint catches nothing else: a mistake of the server's own is a 500 whose
+traceback the log has, not a 400 that would hide it, and a security event
+Django reports from inside an endpoint (`SuspiciousOperation`) is left to
+Django — 400 through the handler, and a line in the log that names where it
+happened.
 
-The root URL configuration names the handlers for 403, 404 and 500
-(`web.errors`): the error shape under `/api/`, an HTML page elsewhere. The
+The root URL configuration names the handlers for 400, 403, 404 and 500
+(`web.errors`): the error shape under the prefix of the API — from `/api` on,
+with a version or without — and an HTML page elsewhere. The
 pages say the same to everybody, and they read neither the session nor the
 database (they leave out the session block of the common layout): the page of
 a 500 still renders when the database is the failure. An unexpected failure is
@@ -820,15 +853,26 @@ a 500 still renders when the database is the failure. An unexpected failure is
 
 `LOGGING` in the settings puts one handler on the standard error stream of
 every profile: `django.request` at `ERROR` — the exception of a failed
-request, with its traceback — and `travelbook` at `INFO`, on a root logger
-at `WARNING`. The handler sits on the root logger because the worker
-replaces the handlers of that logger with its own: one line per event in
-both processes. Refusals the person asked for (4xx) are not written: their
-paths hold what was typed, and the reverse proxy keeps the access log. The
-line of a failed readiness probe is left out as well (`core.log`): the probe
-has written its reason itself. A test walks the whole route table with every
-method, as a visitor without a session: a successful answer comes from the
-account pages and the probes alone, whatever routes later pull requests add.
+request, with its traceback — `django.security` at `WARNING` (what Django
+reports as a security event: a host that is not allowed, a failed CSRF check
+and a body over the limit of the server) — and `travelbook` at `INFO`, on a
+root logger at `WARNING`. The handler sits on the root logger because the
+worker replaces the handlers of that logger with its own: one line per event
+in both processes. The 4xx lines of `django.request` are not written: their
+paths hold what was typed, and the reverse proxy keeps the access log — which
+comes with the deployment (PR-35); until then a 404 or a 405 leaves no line.
+Django reports what it refused in one of its own middlewares with the whole
+stack of that middleware, which says no more than the line; the handler
+leaves that traceback out for those four loggers (`core.log`), and for
+nothing else. The line of a failed readiness probe is left out as well: the
+probe has written its reason itself. Two tests read the whole route table:
+every route that exists is named in one list, so that a route is added on
+purpose; and a visitor without a session, with every method, gets a
+successful answer from the account pages and the probes alone.
+
+A form of a page checks what the browser sent and hands the rest to the
+service. What the service refuses is shown on the fields it named and above
+the form when it named none — never dropped (`web.forms`).
 
 **Consequences.** The interface of this pull request is in English, and its
 strings are plain template text: the specification names no language of the

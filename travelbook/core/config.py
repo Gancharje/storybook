@@ -223,7 +223,9 @@ def validate_settings(settings) -> list[str]:
             problems.append("CSRF_TRUSTED_ORIGINS: every origin must be https in production")
         if not getattr(settings, "SECURE_PROXY_SSL_HEADER", None):
             problems.append("SECURE_PROXY_SSL_HEADER: required in the production profile")
-        if not getattr(settings, "SESSION_COOKIE_SECURE", False):
-            problems.append("SESSION_COOKIE_SECURE: required in the production profile")
+        # Both cookies over TLS only, and the session cookie out of reach of scripts.
+        for name in ("SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE", "SESSION_COOKIE_HTTPONLY"):
+            if not getattr(settings, name, False):
+                problems.append(f"{name}: required in the production profile")
 
     return problems

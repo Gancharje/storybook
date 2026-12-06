@@ -15,18 +15,26 @@ from travelbook.trips.rules import NAME_MAX_LENGTH
 
 
 def _show_refusal(form, error: ApiError) -> None:
-    """Put what a service refused on the fields it named."""
-    for field, messages in (error.details or {}).items():
+    """Put what a service refused on the fields it named; what it named no
+    field for is said above the form, never dropped."""
+    details = error.details or {}
+    for field, messages in details.items():
         form.add_error(field if field in form.fields else None, messages)
+    if not details:
+        form.add_error(None, error.message)
 
 
 class SignUpForm(forms.Form):
-    """The fields of an account. ``user`` is set when the service created one."""
+    """The fields of an account. The account is made by ``create_account``,
+    after the form was found valid: a field the browser got wrong must stop
+    the account before anything is made."""
 
     username = forms.CharField(min_length=accounts.MIN_USERNAME_LENGTH, max_length=150)
     email = forms.EmailField(required=False, help_text="Optional.")
+    # Not stripped: spaces belong to a passphrase as much as any other character.
     password = forms.CharField(
         widget=forms.PasswordInput,
+        strip=False,
         help_text="At least 8 characters, not a common one, not only digits.",
     )
     invite_code = forms.CharField(required=False, max_length=64, label="Invitation code")
@@ -34,21 +42,22 @@ class SignUpForm(forms.Form):
     def __init__(self, *args, invite_required=False, **kwargs):
         super().__init__(*args, **kwargs)
         if invite_required:
-            self.fields["invite_code"].required = True
+            # The browser asks for the field; whether it is needed, and what
+            # is said when it is missing or wrong, is the service's word alone.
+            self.fields["invite_code"].widget.attrs["required"] = True
 
-    def clean(self):
-        cleaned = super().clean()
+    def create_account(self):
+        """The account, or ``None`` when the service refused and said why."""
         try:
-            self.user = accounts.sign_up(
-                username=cleaned.get("username", ""),
-                email=cleaned.get("email", ""),
-                password=cleaned.get("password", ""),
-                invite_code=cleaned.get("invite_code") or None,
+            return accounts.sign_up(
+                username=self.cleaned_data["username"],
+                email=self.cleaned_data.get("email", ""),
+                password=self.cleaned_data["password"],
+                invite_code=self.cleaned_data.get("invite_code") or None,
             )
         except ApiError as error:
             _show_refusal(self, error)
-            raise forms.ValidationError(accounts.SIGNUP_MESSAGE, code="refused") from None
-        return cleaned
+            return None
 
 
 class LoginForm(AuthenticationForm):
@@ -56,7 +65,7 @@ class LoginForm(AuthenticationForm):
     passphrase alike."""
 
     username = forms.CharField(max_length=150)
-    password = forms.CharField(widget=forms.PasswordInput)
+    password = forms.CharField(widget=forms.PasswordInput, strip=False)
 
 
 class TripForm(forms.Form):

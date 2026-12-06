@@ -187,20 +187,36 @@ CSRF_FAILURE_VIEW = "travelbook.web.errors.csrf_failure"
 # nothing would tell the operator nothing either. The console is the standard
 # error stream, which the container logs collect. The handler sits on the root
 # logger, where the worker replaces the handlers with its own (one line per
-# event there as well). Refusals the person asked for (4xx) are not written:
+# event there as well). The 4xx lines of the request log are not written:
 # their paths hold what was typed, and the reverse proxy keeps the access log.
-# A failed readiness probe has written its reason already (travelbook.core.log).
+# What Django reports as a security event is written at warning and above (it
+# chooses: a host that is not allowed and a body over the limit of the server
+# are errors, a failed CSRF check a warning) — as one line, because the
+# traceback is that of Django's own middleware. A failed readiness probe has
+# written its reason already (travelbook.core.log).
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "filters": {"not_the_probe": {"()": "travelbook.core.log.NotTheReadinessProbe"}},
+    "filters": {
+        "not_the_probe": {"()": "travelbook.core.log.NotTheReadinessProbe"},
+        "no_middleware_traceback": {"()": "travelbook.core.log.NoTracebackOfAMiddlewareRefusal"},
+    },
     "formatters": {
         "plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
     },
-    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "plain",
+            "filters": ["no_middleware_traceback"],
+        },
+    },
     "root": {"handlers": ["console"], "level": "WARNING"},
     "loggers": {
         "django.request": {"level": "ERROR", "filters": ["not_the_probe"]},
+        # Named so that it does not depend on Django's own default: a refused
+        # host, a failed CSRF check, a body over the limit of the server.
+        "django.security": {"level": "WARNING"},
         "travelbook": {"level": "INFO"},
     },
 }

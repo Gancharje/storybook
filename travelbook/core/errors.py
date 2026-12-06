@@ -10,8 +10,8 @@ A message is written for the caller and names nothing internal: no path, no
 secret, no exception. A service raises ``ApiError`` with what the caller may
 read; anything else that escapes becomes a 500 without detail.
 
-This module defines types only. Rendering is the entry point's work
-(``travelbook.api.http``); the shared kernel does no input or output.
+This module defines types only: no input or output. Rendering is the entry
+point's work (``travelbook.api.http``).
 """
 
 from __future__ import annotations
@@ -71,6 +71,11 @@ def invalid(message: str, details: dict[str, Any] | None = None) -> ApiError:
     return ApiError("invalid", message, INVALID, details)
 
 
+def unreadable(message: str = "The request could not be read.") -> ApiError:
+    """400: a request the server itself refused to read, before any view."""
+    return ApiError("invalid", message, INVALID)
+
+
 def unauthenticated(message: str = "Sign in to use the API.") -> ApiError:
     """401: no session."""
     return ApiError("unauthenticated", message, UNAUTHENTICATED)
@@ -106,7 +111,7 @@ def conflict(message: str, details: dict[str, Any] | None = None) -> ApiError:
     return ApiError("conflict", message, CONFLICT, details)
 
 
-def too_large(message: str) -> ApiError:
+def too_large(message: str = "The request body is larger than the server reads.") -> ApiError:
     """413: above an upload limit."""
     return ApiError("too_large", message, TOO_LARGE)
 

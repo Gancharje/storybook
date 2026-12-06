@@ -9,6 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
@@ -69,7 +70,18 @@ def test_the_language_must_be_one_of_the_two_of_the_product(language):
     assert Trip.objects.count() == 0
 
 
-@pytest.mark.parametrize("name", ["x" * 121, "line\nbreak", "tab\there", 7, ["a"]])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "x" * 121,
+        "line\nbreak",
+        "tab\there",
+        7,
+        ["a"],
+        # Passes JSON decoding as an escape, and cannot be stored as UTF-8.
+        "x\ud800y",
+    ],
+)
 def test_a_name_must_be_short_and_without_control_characters(name):
     maria = person("maria")
     assert refused(services.create_trip, maria, language="en", name=name, consent=True)["name"]
@@ -143,14 +155,41 @@ def test_the_list_holds_the_callers_trips_that_are_not_deleted_newest_first():
     maria, peter = person("maria"), person("peter")
     first = services.create_trip(maria, language="en", name="first", consent=True)
     second = services.create_trip(maria, language="ru", name="second", consent=True)
-    services.create_trip(peter, language="en", name="peters", consent=True)
-    Trip.objects.filter(pk=first.pk).update(active=False, deleted_at=timezone.now())
+    third = services.create_trip(maria, language="en", name="third", consent=True)
+    services.create_trip(peter, language="en", name="a trip of peter", consent=True)
+    day = timedelta(days=1)
+    now = timezone.now()
+    Trip.objects.filter(pk=first.pk).update(updated_at=now - 3 * day)
+    Trip.objects.filter(pk=second.pk).update(updated_at=now - day)
+    Trip.objects.filter(pk=third.pk).update(updated_at=now - 2 * day)
 
-    assert [trip.pk for trip in services.trips_of(maria)] == [second.pk]
+    # By the last change: neither the order in which they were made nor its reverse.
+    assert [trip.name for trip in services.trips_of(maria)] == ["second", "third", "first"]
 
-    oldest = services.create_trip(maria, language="en", name="third", consent=True)
-    Trip.objects.filter(pk=oldest.pk).update(updated_at=timezone.now() - timedelta(days=1))
-    assert [trip.name for trip in services.trips_of(maria)] == ["second", "third"]
+    # Deleted: out of the list at once.
+    Trip.objects.filter(pk=second.pk).update(active=False, deleted_at=now)
+    assert [trip.name for trip in services.trips_of(maria)] == ["third", "first"]
+
+
+def test_the_list_is_told_its_order_by_the_query_itself():
+    """The order is the database's to keep, on the index of the list."""
+    query = str(services.trips_of(person("maria")).query)
+    assert 'ORDER BY "trips_trip"."updated_at" DESC, "trips_trip"."id" ASC' in query
+
+
+def test_a_revision_is_written_with_the_trip_and_is_not_changed_afterwards():
+    maria = person("maria")
+    trip = services.create_trip(maria, language="en", consent=True)
+
+    # The number in force names the revision that was written with it.
+    assert trip.revisions.filter(number=trip.current_revision).get() == trip.revisions.get()
+
+    revision = trip.revisions.get()
+    revision.reason = "changed"
+    with pytest.raises(RuntimeError, match="not changed"):
+        revision.save()
+    revision.refresh_from_db()
+    assert revision.reason == Revision.Reason.CREATED
 
 
 def test_the_list_costs_one_query_and_the_detail_one(django_assert_num_queries):
@@ -199,13 +238,31 @@ def test_a_revision_keeps_the_limits_in_force_when_it_was_made():
     assert limits(after)["max_photos"] == 200
 
 
-def test_the_snapshot_names_every_limit_and_its_schema():
+def test_the_snapshot_names_every_limit_of_a_trip_and_its_schema():
     snapshot = as_json(current())
     assert set(snapshot) == {"schema", *(name.lower() for name in SETTINGS_NAMES)}
     assert snapshot["schema"] == LIMITS_SCHEMA
     assert load(snapshot) == current()
     # The trip limit the owner approved is the one in force.
     assert snapshot["max_photos"] == 200
+
+
+def test_what_is_not_part_of_a_revision_is_named_here():
+    """Every cap the settings know is in the snapshot, or is one of these:
+    the attempt and concurrency caps bound how a worker runs a call, and the
+    call and token counters bound the whole project. None of them says what a
+    trip may contain, so a revision does not inherit them."""
+    every_cap = {name for name in dir(settings) if name.startswith("MAX_")}
+    assert set(SETTINGS_NAMES) <= every_cap
+    assert every_cap - set(SETTINGS_NAMES) == {
+        "MAX_ART_ATTEMPTS",
+        "MAX_ART_CONCURRENCY",
+        "MAX_LLM_ATTEMPTS",
+        "MAX_LLM_CALLS",
+        "MAX_PROJECT_TOKENS",
+        "MAX_TEXT_CONCURRENCY",
+        "MAX_VISION_CONCURRENCY",
+    }
 
 
 @pytest.mark.parametrize(

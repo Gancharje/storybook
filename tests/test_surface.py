@@ -1,9 +1,11 @@
 """What a visitor without a session can reach: the whole route table.
 
-The routes are read from the root URL configuration, so that a route added
-later is checked without being listed here. A visitor gets a successful
-answer from the account pages and the probes alone; everything else sends
-them to the sign-in page, refuses them, or says nothing (404).
+The routes are read from the root URL configuration. Every route that exists
+is named in ``THE_TABLE``: one added later is listed there on purpose, and the
+other test of this module then says what a visitor without a session gets
+from it. A visitor gets a successful answer from the account pages and the
+probes alone; everything else sends them to the sign-in page, refuses them,
+or says nothing (404).
 """
 
 import re
@@ -14,6 +16,26 @@ from django.urls import get_resolver
 
 STAND_IN = str(uuid.UUID(int=42))
 FILE = f"{STAND_IN}/pdf/{STAND_IN}.pdf"
+
+# Every route of the root configuration, as it is written. Pages and probes,
+# one route for a stored file, the API. No route serves a directory.
+THE_TABLE = [
+    "/",
+    "/healthz",
+    "/healthz/",
+    "/readyz",
+    "/readyz/",
+    "/accounts/signup/",
+    "/accounts/login/",
+    "/accounts/logout/",
+    "/trips/",
+    "/trips/<uuid:trip_id>/",
+    "/trips/<uuid:trip_id>/files/<path:key>",
+    "/api/v1/trips",
+    "/api/v1/trips/",
+    "/api/v1/trips/<uuid:trip_id>",
+    "/api/v1/trips/<uuid:trip_id>/",
+]
 
 # Readable without a session: making and entering an account, and the probes.
 PUBLIC = {
@@ -28,24 +50,35 @@ PUBLIC = {
 METHODS = ("get", "head", "post", "put", "patch", "delete", "options")
 
 
-def every_route(prefix="/", patterns=None) -> list[str]:
-    """Every path of the root configuration, with a stand-in for a parameter."""
+def every_pattern(prefix="/", patterns=None) -> list[str]:
+    """Every route of the root configuration, as it is written."""
     routes = []
     for item in get_resolver().url_patterns if patterns is None else patterns:
         route = prefix + str(item.pattern)
         if hasattr(item, "url_patterns"):
-            routes += every_route(route, item.url_patterns)
+            routes += every_pattern(route, item.url_patterns)
         else:
-            route = re.sub(r"<path:[^>]+>", FILE, route)
-            routes.append(re.sub(r"<[^>]+>", STAND_IN, route))
+            routes.append(route)
     return routes
+
+
+def every_route() -> list[str]:
+    """The same, with a stand-in for a parameter."""
+    routes = []
+    for route in every_pattern():
+        route = re.sub(r"<path:[^>]+>", FILE, route)
+        routes.append(re.sub(r"<[^>]+>", STAND_IN, route))
+    return routes
+
+
+def test_the_route_table_is_exactly_this_one():
+    assert sorted(every_pattern()) == sorted(THE_TABLE)
 
 
 @pytest.mark.django_db
 def test_a_visitor_gets_a_successful_answer_from_the_account_pages_and_the_probes_alone(client):
     routes = every_route()
-    # The table was really read, and the list of public routes has no stale entry.
-    assert PUBLIC | {"/trips/", f"/trips/{STAND_IN}/files/{FILE}", "/api/v1/trips"} <= set(routes)
+    assert len(routes) == len(THE_TABLE)
 
     for route in PUBLIC:
         if route == "/":

@@ -7,7 +7,9 @@ somebody else's trip exists.
 
 Private files are reached only through ``open_private_file``: it checks the
 owner, then that the key lies in the namespace of that trip, and only then
-opens it. There is no public media path.
+opens it. There is no public media path. The backend that opens the file is
+chosen here, in this one function; a second backend (ADR-0029) is a change of
+this line and of the lines that write, not of any rule above them.
 """
 
 from __future__ import annotations
@@ -68,7 +70,12 @@ def _name(value) -> str:
     if not isinstance(value, str):
         raise invalid(TRIP_MESSAGE, {"name": [NAME_MESSAGE]})
     name = value.strip()
-    if len(name) > NAME_MAX_LENGTH or any(unicodedata.category(char) == "Cc" for char in name):
+    # No control character, and nothing that cannot be stored as UTF-8: a
+    # lone surrogate (the category ``Cs``) passes JSON decoding and would fail
+    # on the way to the database.
+    if len(name) > NAME_MAX_LENGTH or any(
+        unicodedata.category(char) in ("Cc", "Cs") for char in name
+    ):
         raise invalid(TRIP_MESSAGE, {"name": [NAME_MESSAGE]})
     return name
 
@@ -106,9 +113,14 @@ def create_trip(user, *, language, name="", consent=False) -> Trip:
 
 
 def trips_of(user):
-    """The caller's trips that are not deleted, most recently changed first."""
+    """The caller's trips that are not deleted, most recently changed first.
+
+    The database is told the order: without it the order is whatever the
+    query plan gives. The index ``trips_trip_owner_list`` covers the three
+    columns; the id only decides between two trips changed in the same moment.
+    """
     _require_user(user)
-    return Trip.objects.filter(owner=user, active=True)
+    return Trip.objects.filter(owner=user, active=True).order_by("-updated_at", "pk")
 
 
 def get_trip(user, trip_id) -> Trip:

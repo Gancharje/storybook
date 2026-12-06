@@ -6,10 +6,13 @@ A key is made here and nowhere else — ``<trip id>/<category>/<uuid>.<suffix>``
 No directory of the storage is served by a web server: a file is reached only
 through a service that has checked the owner (``trips.services``).
 
-The interface hides the backend, so that an S3-compatible one can be added
-later without touching domain code. The local backend keeps every file below
-one root, in directories readable by the owner only, and refuses a path that
-leaves the root or passes through a symbolic link.
+The interface keeps the backend out of the rules that use a stored file. Which
+backend is constructed is decided by the service that opens or writes the
+file (``trips.services.open_private_file`` today); a second backend, S3 or
+another, is a change there and wherever a later module writes. The local
+backend keeps every file below one root, in directories readable by the owner
+only, and refuses a path that leaves the root or passes through a symbolic
+link.
 
 Reading settings is not this module's work: a service constructs the backend
 with the configured root.
@@ -41,7 +44,8 @@ SUFFIX_TYPES = {
 
 _HEX = r"[0-9a-f]"
 _UUID = rf"{_HEX}{{8}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{12}}"
-_KEY = re.compile(rf"^({_UUID})/([a-z]+)/({_UUID})\.([a-z0-9]+)$")
+# Matched over the whole key, and not with ``$``: that accepts a final newline.
+_KEY = re.compile(rf"({_UUID})/([a-z]+)/({_UUID})\.([a-z0-9]+)")
 
 
 class InvalidKey(ValueError):
@@ -69,7 +73,7 @@ def parse_key(key: str) -> tuple[str, str, str, str]:
     """
     if not isinstance(key, str):
         raise InvalidKey("a key is a string")
-    match = _KEY.match(key)
+    match = _KEY.fullmatch(key)
     if match is None:
         raise InvalidKey("not a key of the private storage")
     trip_id, category, stem, suffix = match.groups()

@@ -20,6 +20,8 @@ from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
 from travelbook.trips import services
 from travelbook.trips.models import Trip
+from travelbook.web import trips as trip_pages
+from travelbook.web.forms import TripForm
 
 pytestmark = pytest.mark.django_db
 
@@ -88,6 +90,56 @@ def test_a_weak_passphrase_is_refused_and_no_account_is_made():
     assert 'value="short"' not in page
 
 
+def test_a_field_the_browser_got_wrong_stops_the_account_before_anything_is_made():
+    """The form is found valid first; only then is the account made. A code
+    too long for its field is refused by the form, and no half-made account
+    is left behind for the next attempt."""
+    response = submit(page_client(), "/accounts/signup/", sign_up_fields("maria", code="x" * 65))
+    assert response.status_code == 200 and User.objects.count() == 0
+    assert b"at most 64 characters (it has 65)" in response.content
+    assert submit(page_client(), "/accounts/signup/", sign_up_fields("maria")).status_code == 302
+
+
+def test_spaces_belong_to_the_passphrase_as_it_was_typed():
+    phrase = "  a passphrase with spaces around  "
+    client = page_client()
+    assert submit(client, "/accounts/signup/", sign_up_fields("maria", phrase)).status_code == 302
+    user = User.objects.get()
+    assert user.check_password(phrase)
+    assert not user.check_password(phrase.strip())
+
+
+def test_the_sign_up_page_is_not_kept_by_a_cache_and_shows_no_passphrase_back():
+    client = page_client()
+    page = client.get("/accounts/signup/")
+    assert page["Cache-Control"] == "max-age=0, no-cache, no-store, must-revalidate, private"
+    User.objects.create_user("maria", password=PHRASE)
+    phrase = "another passphrase of the same person"
+    refused = submit(client, "/accounts/signup/", sign_up_fields("maria", phrase))
+    assert refused.status_code == 200 and User.objects.count() == 1
+    assert b"already taken" in refused.content
+    assert phrase.encode() not in refused.content
+    assert refused["Cache-Control"] == page["Cache-Control"]
+
+
+def test_signing_up_gives_the_visitor_a_new_session_key():
+    """Session fixation: the key a visitor arrived with does not survive sign-up."""
+    client = page_client()
+    arrival = SessionStore()
+    arrival["something"] = "kept across the sign-up"
+    arrival.create()
+    before = arrival.session_key
+    client.cookies[settings.SESSION_COOKIE_NAME] = before
+
+    response = submit(client, "/accounts/signup/", sign_up_fields("maria"))
+    assert response.status_code == 302
+    after = client.cookies[settings.SESSION_COOKIE_NAME].value
+    assert after and after != before
+    assert client.session["_auth_user_id"] == str(User.objects.get().id)
+    assert client.session["something"] == "kept across the sign-up"
+    assert not Session.objects.filter(session_key=before).exists()
+
+
 def test_sign_up_without_the_csrf_token_is_refused():
     client = page_client()
     response = client.post("/accounts/signup/", sign_up_fields("maria"))
@@ -103,6 +155,14 @@ def test_with_the_gate_closed_the_sign_up_page_asks_for_an_invitation():
     refused = submit(client, "/accounts/signup/", sign_up_fields("maria"))
     assert refused.status_code == 200 and User.objects.count() == 0
     assert "An invitation is required" in refused.content.decode("utf-8")
+
+    # A code the service does not know: refused by the service, after the form
+    # was found valid, and said on the field.
+    unknown = submit(
+        client, "/accounts/signup/", sign_up_fields("maria", code="not-an-issued-code")
+    )
+    assert unknown.status_code == 200 and User.objects.count() == 0
+    assert b"This invitation is not valid." in unknown.content
 
     accepted = submit(
         client, "/accounts/signup/", sign_up_fields("maria", code=accounts.issue_invite())
@@ -221,6 +281,40 @@ def test_the_consent_box_is_required_to_create_a_trip_from_the_page():
     assert response.status_code == 200 and Trip.objects.count() == 0
 
 
+def raising(error):
+    """A service that raises ``error`` instead of answering."""
+
+    def refuse(*_args, **_kwargs):
+        raise error
+
+    return refuse
+
+
+@pytest.mark.parametrize("with_a_field", [True, False])
+def test_what_the_trip_service_refuses_comes_back_where_it_said(monkeypatch, with_a_field):
+    """The form checks what the browser sent and the service decides. What
+    the service refuses is shown on the field it named, or above the form
+    when it named none; no trip is made."""
+    refusal = (
+        ApiError(
+            "invalid",
+            "The trip could not be created.",
+            400,
+            {"name": ["This name cannot be used."]},
+        )
+        if with_a_field
+        else ApiError("forbidden", "This request is not allowed.", 403)
+    )
+    monkeypatch.setattr(services, "create_trip", raising(refusal))
+    maria = User.objects.create_user("maria", password=PHRASE)
+    form = TripForm({"name": "Shanghai", "language": "en", "consent": "on"})
+    assert form.is_valid(), form.errors
+    assert form.create(maria) is None
+    expected = ["This name cannot be used."] if with_a_field else ["This request is not allowed."]
+    assert form.errors == ({"name": expected} if with_a_field else {"__all__": expected})
+    assert Trip.objects.count() == 0
+
+
 def test_the_trips_page_cannot_be_posted_to_without_the_csrf_token():
     maria = User.objects.create_user("maria", password=PHRASE)
     response = page_client(maria).post(
@@ -286,10 +380,24 @@ def test_nobody_else_gets_the_file_and_the_answers_are_indistinguishable(proof):
     visitor = Client().get(url)
     absent = page_client(maria).get(f"/trips/{trip.id}/files/{trip.id}/pdf/{uuid.uuid4()}.pdf")
     assert page_client(maria).get(url).status_code == 200
+    # One answer for the three, down to the bytes: no redirect either.
+    assert stranger.content == visitor.content == absent.content
     for response in (stranger, visitor, absent):
-        # No redirect to the sign-in page either: a link tells nothing.
         assert response.status_code == 404
         assert b"%PDF" not in response.content
+
+
+def test_a_stored_file_is_read_through_the_route_and_never_written(proof):
+    maria, _peter, _trip, _key, url = proof
+    client = page_client(maria)
+    csrf = form_of(client, "/trips/")["csrfmiddlewaretoken"]
+    for method in ("post", "put", "patch", "delete"):
+        response = getattr(client, method)(url, **{"HTTP_X_CSRFTOKEN": csrf})
+        assert response.status_code == 405, method
+        assert response["Allow"] == "GET, HEAD"
+    # Read, with or without a body asked for; and the file is still there.
+    assert client.head(url).status_code == 200
+    assert client.get(url).status_code == 200
 
 
 def test_a_key_of_another_trip_or_a_path_outside_the_storage_is_404(private_media):
@@ -329,6 +437,25 @@ def test_a_file_that_cannot_be_read_is_logged_by_the_kind_of_failure_alone(
     # The class name and nothing else: no path, no key.
     assert record.getMessage() == "A private file could not be opened (FileNotFoundError)."
     assert key not in record.getMessage()
+
+
+def test_a_file_that_cannot_be_sent_is_closed_and_the_failure_is_a_500(proof, monkeypatch):
+    """If the answer itself cannot be built, the file that was opened for it
+    is not left open; the failure is a 500 like any other."""
+    maria, _peter, trip, key, _url = proof
+    opened = services.open_private_file(maria, trip.id, key)
+    monkeypatch.setattr(services, "open_private_file", lambda *_args, **_kwargs: opened)
+
+    def cannot_send(*_args, **_kwargs):
+        raise OSError("a deliberate failure for the test")
+
+    monkeypatch.setattr(trip_pages, "FileResponse", cannot_send)
+    client = page_client(maria)
+    client.raise_request_exception = False
+    response = client.get(f"/trips/{trip.id}/files/{key}")
+    assert response.status_code == 500
+    assert b"deliberate" not in response.content
+    assert opened.handle.closed
 
 
 def fail(*_args, **_kwargs):

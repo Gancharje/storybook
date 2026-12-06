@@ -74,6 +74,10 @@ def test_a_key_refuses_a_trip_id_that_is_not_a_uuid():
         f"{OWNER}/original/{STEM}.JPG",
         f"{OWNER}/original/{STEM}.tar.gz",
         f"{OWNER}//{STEM}.jpg",
+        f"{OWNER}/original/{STEM}.jpg\n",  # ``$`` alone would accept a final newline
+        f"{OWNER}/original/{STEM}.jpg\r\n",
+        f"\n{OWNER}/original/{STEM}.jpg",
+        f" {OWNER}/original/{STEM}.jpg",
         None,
         42,
         b"bytes",
@@ -181,7 +185,8 @@ def test_the_root_itself_may_be_reached_through_a_link(local, tmp_path):
     through = storage.LocalStorage(link)
     key = through.save(OWNER, "original", CONTENT, "jpg")
     assert through.exists(key)
-    assert real_root in (real_root / key).parents
+    assert (real_root / key).is_file()
+    assert (real_root / key).read_bytes() == CONTENT
 
 
 def test_the_content_type_comes_from_the_suffix():

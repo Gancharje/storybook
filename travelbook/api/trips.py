@@ -25,7 +25,12 @@ class TripsView(ApiView):
             name=data.get("name", ""),
             consent=data.get("consent"),
         )
-        return JsonResponse(services.trip_payload(trip), status=201)
+        # Created: the answer names where the trip is read from now on.
+        return JsonResponse(
+            services.trip_payload(trip),
+            status=201,
+            headers={"Location": f"/api/v1/trips/{trip.id}"},
+        )
 
 
 class TripView(ApiView):

@@ -15,12 +15,17 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
-from django.test import Client
+from django.core.exceptions import PermissionDenied, SuspiciousOperation
+from django.http import Http404
+from django.http.request import RawPostDataException
+from django.test import Client, RequestFactory, override_settings
 from django.utils.log import configure_logging
 
+from travelbook.api.trips import TripsView
 from travelbook.core.errors import ApiError
 from travelbook.trips import services
 from travelbook.trips.models import Trip
+from travelbook.web.errors import permission_denied
 
 pytestmark = pytest.mark.django_db
 
@@ -31,6 +36,12 @@ User = get_user_model()
 UNAUTHENTICATED = {
     "code": "unauthenticated",
     "message": "Sign in to use the API.",
+    "details": None,
+    "retryable": False,
+}
+NOT_READ = {
+    "code": "invalid",
+    "message": "The request could not be read.",
     "details": None,
     "retryable": False,
 }
@@ -109,6 +120,7 @@ def test_a_trip_is_created_and_answered_with_its_id_and_revision(people):
     assert (body["name"], body["language"]) == ("Shanghai", "en")
     assert body["consent_at"].endswith("Z")
     assert response["Cache-Control"] == "private, no-store"
+    assert response["Location"] == f"/api/v1/trips/{trip.id}"
     # The other person has gained nothing.
     with pytest.raises(ApiError) as caught:
         services.get_trip(peter, trip.id)
@@ -155,13 +167,30 @@ def test_a_body_that_is_not_json_is_refused(people, content_type):
     assert response.json()["code"] == "invalid"
 
 
-@pytest.mark.parametrize("body", ["{not json", "", "[1, 2]", '"a string"', "null"])
+@pytest.mark.parametrize(
+    "body", ["{not json", "", "[1, 2]", '"a string"', "null", "[" * 5000 + "]" * 5000]
+)
 def test_a_body_that_is_not_a_json_object_is_refused(people, body):
     maria, _peter = people
     client = api(maria)
     response = post(client, "/api/v1/trips", body, csrf=token(client))
     assert response.status_code == 400
     assert response.json()["code"] == "invalid"
+
+
+def test_a_name_that_cannot_be_stored_is_refused_not_a_failure(people):
+    """The JSON escape of a lone surrogate decodes; it cannot go to the database."""
+    maria, _peter = people
+    client = api(maria)
+    response = post(
+        client,
+        "/api/v1/trips",
+        '{"language": "en", "consent": true, "name": "x\\ud800y"}',
+        csrf=token(client),
+    )
+    assert response.status_code == 400
+    assert list(response.json()["details"]) == ["name"]
+    assert Trip.objects.count() == 0
 
 
 def test_the_list_holds_the_callers_trips_alone(people):
@@ -197,10 +226,71 @@ def test_a_trip_is_read_by_its_owner_and_is_404_for_anybody_else(people):
 
 def test_an_unknown_api_path_is_404_in_the_error_shape(people):
     maria, _peter = people
-    for client in (api(maria), api()):
-        response = client.get("/api/v1/nothing-here")
-        assert response.status_code == 404
-        assert response.json()["code"] == "not_found"
+    # From the prefix of the API on, with a version or without: never HTML.
+    for path in ("/api/v1/nothing-here", "/api/v9/trips", "/api", "/api/"):
+        for client in (api(maria), api()):
+            response = client.get(path)
+            assert response.status_code == 404, path
+            assert response.json()["code"] == "not_found", path
+
+
+def test_a_body_over_the_limit_of_the_server_is_413_in_the_error_shape(people):
+    """A JSON body is read by the view: the base class of the views answers."""
+    maria, _peter = people
+    client = api(maria)
+    csrf = token(client)
+    with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024):
+        response = post(
+            client,
+            "/api/v1/trips",
+            json.dumps({"language": "en", "consent": True, "name": "x" * 2000}),
+            csrf=csrf,
+        )
+    assert response.status_code == 413
+    assert response.json() == {
+        "code": "too_large",
+        "message": "The request body is larger than the server reads.",
+        "details": None,
+        "retryable": False,
+    }
+    assert response["Cache-Control"] == "private, no-store"
+    assert Trip.objects.count() == 0
+
+
+def test_a_form_body_over_the_limit_is_413_in_the_error_shape_as_well(people):
+    """A form body is read by the CSRF middleware — it looks for its token
+    there — before any view runs: the handler of the 400 answers, in the same
+    shape."""
+    maria, _peter = people
+    client = api(maria)
+    token(client)  # the cookie; the form itself carries no token yet
+    with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024):
+        response = client.post(
+            "/api/v1/trips",
+            data="name=" + "x" * 2000,
+            content_type="application/x-www-form-urlencoded",
+        )
+    assert response.status_code == 413
+    assert response.json()["code"] == "too_large"
+    assert response["Cache-Control"] == "private, no-store"
+
+
+def test_a_host_that_is_not_allowed_is_400_in_the_error_shape_under_the_api(people):
+    maria, _peter = people
+    response = api(maria).get("/api/v1/trips", HTTP_HOST="elsewhere.example")
+    assert response.status_code == 400
+    assert response.json() == {
+        "code": "invalid",
+        "message": "The request could not be read.",
+        "details": None,
+        "retryable": False,
+    }
+    assert response["Cache-Control"] == "private, no-store"
+    # Outside the API, the same refusal is a page.
+    page = api(maria).get("/trips/", HTTP_HOST="elsewhere.example")
+    assert page.status_code == 400
+    assert page["Content-Type"].startswith("text/html") and page["Cache-Control"] == "no-store"
+    assert b"elsewhere.example" not in page.content
 
 
 def test_a_method_the_route_does_not_have_is_405_and_names_the_allowed_ones(people):
@@ -270,8 +360,10 @@ def test_the_log_configuration_of_the_settings_writes_a_failure_to_the_console(p
         maria, _peter = people
         client = api(maria)
         client.raise_request_exception = False
-        # A refusal the person asked for is not written.
+        # A refusal the person asked for is not written: a 404, a 401, a 405.
         assert client.get("/api/v1/nowhere").status_code == 404
+        assert api().get("/api/v1/trips").status_code == 401
+        assert client.delete("/api/v1/trips", HTTP_X_CSRFTOKEN=token(client)).status_code == 405
         assert written.getvalue() == ""
 
         # A failed readiness probe (a test run has no broker) has written its
@@ -281,9 +373,35 @@ def test_the_log_configuration_of_the_settings_writes_a_failure_to_the_console(p
         assert "readiness: broker unavailable" in probe
         assert "Service Unavailable" not in probe
 
+        # What Django reports as a security event is written: a host that is
+        # not allowed, as an error; a state change without the token, as a
+        # warning; a body over the limit of the server, as an error. One line
+        # each: what Django refused before any view ran carries the stack of
+        # its own middleware, which says no more than the line. The lines of
+        # the request log for those refusals are not written.
+        refused_host = client.get("/api/v1/trips", HTTP_HOST="elsewhere.example")
+        without_token = client.post("/api/v1/trips", content_type=JSON)
+        with override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=1024):
+            too_big = client.post(
+                "/api/v1/trips",
+                data="name=" + "x" * 2000,
+                content_type="application/x-www-form-urlencoded",
+            )
+        assert (refused_host.status_code, without_token.status_code) == (400, 403)
+        assert too_big.status_code == 413
+        security = written.getvalue()[len(probe) :]
+        # The timestamp is cut off each line.
+        assert [line.split(" ", 2)[2] for line in security.splitlines()] == [
+            "ERROR django.security.DisallowedHost: Invalid HTTP_HOST header: "
+            "'elsewhere.example'. You may need to add 'elsewhere.example' to ALLOWED_HOSTS.",
+            "WARNING django.security.csrf: Forbidden (CSRF token missing.): /api/v1/trips",
+            "ERROR django.security.RequestDataTooBig: Request body exceeded "
+            "settings.DATA_UPLOAD_MAX_MEMORY_SIZE.",
+        ]
+
         monkeypatch.setattr(services, "trips_of", fail)
         assert client.get("/api/v1/trips").status_code == 500
-        text = written.getvalue()[len(probe) :]
+        text = written.getvalue()[len(probe) + len(security) :]
         assert "ERROR django.request: Internal Server Error: /api/v1/trips" in text
         assert "Traceback (most recent call last)" in text
         assert "RuntimeError: a deliberate failure for the test" in text
@@ -308,9 +426,125 @@ def test_an_unexpected_failure_on_a_page_is_500_in_html(people, monkeypatch):
 def test_the_root_configuration_names_the_error_handlers():
     from travelbook import urls as root
 
+    assert root.handler400 == "travelbook.web.errors.bad_request"
     assert root.handler403 == "travelbook.web.errors.permission_denied"
     assert root.handler404 == "travelbook.web.errors.not_found"
     assert root.handler500 == "travelbook.web.errors.server_error"
+
+
+def raising(error):
+    """A service that raises ``error`` instead of answering."""
+
+    def refuse(*_args, **_kwargs):
+        raise error
+
+    return refuse
+
+
+@pytest.mark.parametrize(
+    ("raised", "status", "body"),
+    [
+        (
+            Http404(),
+            404,
+            {"code": "not_found", "message": "Not found.", "details": None, "retryable": False},
+        ),
+        (
+            PermissionDenied(),
+            403,
+            {
+                "code": "forbidden",
+                "message": "This request is not allowed.",
+                "details": None,
+                "retryable": False,
+            },
+        ),
+    ],
+    ids=["Http404", "PermissionDenied"],
+)
+def test_what_an_endpoint_lets_escape_of_djangos_refusals_is_the_shape_wherever_it_is(
+    people, monkeypatch, raised, status, body
+):
+    """The base class of the endpoints, called at a path outside the prefix of
+    the API with no handler of the root configuration in between: the shape
+    is the endpoint's own, not a page of Django's."""
+    maria, _peter = people
+    monkeypatch.setattr(services, "trips_of", raising(raised))
+    request = RequestFactory().get("/beside/")
+    request.user = maria
+    response = TripsView.as_view()(request)
+    assert response.status_code == status
+    assert json.loads(response.content) == body
+    assert response["Content-Type"].startswith("application/json")
+    assert response["Cache-Control"] == "private, no-store"
+
+
+def test_a_security_event_raised_inside_an_endpoint_is_400_in_the_shape_and_is_written(
+    people, monkeypatch, caplog
+):
+    """Not caught by the endpoint: Django answers it with the handler of the
+    400 and reports it, with the place in the code where it happened."""
+    maria, _peter = people
+    monkeypatch.setattr(
+        services, "trips_of", raising(SuspiciousOperation("a request the server would not read"))
+    )
+    client = api(maria)
+    client.raise_request_exception = False
+    with caplog.at_level(logging.ERROR, logger="django.security"):
+        response = client.get("/api/v1/trips")
+    assert response.status_code == 400
+    assert response.json() == NOT_READ
+    (record,) = [entry for entry in caplog.records if entry.name.startswith("django.security")]
+    assert record.name == "django.security.SuspiciousOperation"
+    assert isinstance(record.exc_info[1], SuspiciousOperation)
+
+
+def test_a_mistake_of_the_server_inside_an_endpoint_is_500_and_tells_the_operator(
+    people, monkeypatch, caplog
+):
+    """A body read after its stream was read is the server's own mistake: a
+    500 with the traceback, not a 400 that would hide it."""
+    maria, _peter = people
+    monkeypatch.setattr(
+        services, "trips_of", raising(RawPostDataException("read after the stream"))
+    )
+    client = api(maria)
+    client.raise_request_exception = False
+    with caplog.at_level(logging.ERROR, logger="django.request"):
+        response = client.get("/api/v1/trips")
+    assert response.status_code == 500
+    assert response.json()["code"] == "internal_error"
+    (record,) = [entry for entry in caplog.records if entry.name == "django.request"]
+    assert isinstance(record.exc_info[1], RawPostDataException)
+
+
+def test_the_page_of_a_403_is_not_the_page_of_a_failed_csrf_check(people, monkeypatch):
+    """Through the real route and the real handler for a 403."""
+    maria, _peter = people
+    monkeypatch.setattr(services, "trips_of", raising(PermissionDenied()))
+    client = api(maria)
+    client.raise_request_exception = False
+    response = client.get("/trips/")
+    assert response.status_code == 403
+    assert response["Content-Type"].startswith("text/html")
+    assert response["Cache-Control"] == "no-store"
+    assert b"You are not allowed to do that." in response.content
+    assert b"could not be verified" not in response.content
+
+
+def test_the_handler_of_a_403_answers_in_the_shape_from_the_prefix_of_the_api_on():
+    """No route outside the base class of the endpoints raises ``PermissionDenied``
+    today; the handler is ready for one that does."""
+    for path in ("/api", "/api/", "/api/v1/nowhere", "/api/nowhere"):
+        response = permission_denied(RequestFactory().get(path))
+        assert response.status_code == 403, path
+        assert json.loads(response.content) == {
+            "code": "forbidden",
+            "message": "This request is not allowed.",
+            "details": None,
+            "retryable": False,
+        }
+        assert response["Cache-Control"] == "private, no-store"
 
 
 def test_the_stylesheet_is_found_by_the_static_files_application():

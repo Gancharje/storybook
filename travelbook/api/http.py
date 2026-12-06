@@ -4,7 +4,11 @@ Authentication is the Django session, and a state change needs the CSRF token
 of that session: the middleware refuses the request before this code runs. A
 request without a session gets 401 in the error shape of the API, never a
 redirect to a page. Every refusal leaves through that one shape
-(``travelbook.core.errors``), and no answer is kept by a cache.
+(``travelbook.core.errors``): the ones a service raises, what Django raises
+inside an endpoint (``Http404``, ``PermissionDenied``), and a body over the
+limit of the server. Anything else is a 500 with its traceback in the log: a
+mistake of the server is not dressed up as a refusal of the request. No
+answer is kept by a cache.
 
 The first answer also sets the CSRF cookie, so that a script of the page has
 the token it must send with a state change.
@@ -16,6 +20,7 @@ import json
 
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, JsonResponse
+from django.http.request import RequestDataTooBig
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -27,6 +32,7 @@ from travelbook.core.errors import (
     invalid,
     method_not_allowed,
     not_found,
+    too_large,
     unauthenticated,
 )
 
@@ -51,6 +57,9 @@ def json_object(request) -> dict:
         data = json.loads(request.body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise invalid("The request body is not valid JSON.") from None
+    except RecursionError:
+        # Nested deeper than the decoder goes: well-formed, and still not read.
+        raise invalid("The request body is nested too deeply.") from None
     if not isinstance(data, dict):
         raise invalid("The JSON body must be an object.")
     return data
@@ -71,6 +80,11 @@ class ApiView(View):
             return error_response(not_found())
         except PermissionDenied:
             return error_response(forbidden())
+        except RequestDataTooBig:
+            # Over ``DATA_UPLOAD_MAX_MEMORY_SIZE``. A JSON body is read by the
+            # view, so the refusal surfaces here; a form body is read earlier,
+            # by the CSRF middleware, and ``handler400`` answers then.
+            return error_response(too_large())
         if not getattr(response, "streaming", False):
             response["Cache-Control"] = NO_STORE
         return response

@@ -1,0 +1,9 @@
+{% extends "web/base.html" %}
+{# No session block here: the page is the same for everybody. #}
+{% block session %}{% endblock %}
+{% block title %}Bad request · TravelBook{% endblock %}
+{% block content %}
+<h1>The request could not be read</h1>
+<p>Check the address you opened and the size of what you sent, then try again.</p>
+<p><a href="{% url 'trips' %}">Go to your trips</a></p>
+{% endblock %}

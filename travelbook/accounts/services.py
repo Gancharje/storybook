@@ -3,8 +3,11 @@
 The gate is a property of the profile, not of a request: ``SIGNUP_MODE`` is
 ``open`` where a person works on their own machine and ``invite`` in
 production, where hosted processing is for invited testers only (spec/06,
-spec/08). Every entry point — the sign-up page, a command, a later API — goes
-through ``sign_up``; none can go around the gate.
+spec/08). Every entry point a request can reach — the sign-up page now, an
+endpoint later — goes through ``sign_up``; none can go around the gate. The
+management commands of Django itself (``createsuperuser``,
+``changepassword``) remain what they are in every Django project: the
+operator's, on the server, and reachable by no request.
 
 An invitation is a random code shown once and stored only as its hash. It is
 redeemed under a row lock, so two sign-ups presenting the same code at the
@@ -67,10 +70,16 @@ def _take_invite(code) -> Invite:
     """Lock the invitation a code names, or refuse it. Not yet marked as used."""
     if not isinstance(code, str) or not code.strip():
         raise invalid(SIGNUP_MESSAGE, {"invite_code": [_INVITE_REQUIRED]})
+    try:
+        code_hash = _hash(code.strip())
+    except UnicodeEncodeError:
+        # Text that cannot exist in UTF-8 (a lone surrogate that came through
+        # a JSON escape): no invitation was ever issued for it.
+        raise invalid(SIGNUP_MESSAGE, {"invite_code": [_INVITE_REFUSED]}) from None
     # Looked up by hash, so that nothing depends on the code's characters, and
     # under a lock, so that the second of two simultaneous sign-ups waits and
     # then finds the invitation used.
-    invite = Invite.objects.select_for_update().filter(code_hash=_hash(code.strip())).first()
+    invite = Invite.objects.select_for_update().filter(code_hash=code_hash).first()
     expired = invite is not None and invite.expires_at <= timezone.now()
     if invite is None or invite.used_at is not None or expired:
         raise invalid(SIGNUP_MESSAGE, {"invite_code": [_INVITE_REFUSED]})
@@ -105,7 +114,9 @@ def sign_up(*, username: str, email: str = "", password=None, invite_code=None):
         problems["password"] = ["Enter a passphrase."]
     else:
         try:
-            validate_password(password)
+            # Judged against the account being made: whether the passphrase
+            # looks like its name or its address is one of the rules.
+            validate_password(password, user=get_user_model()(username=username, email=email))
         except ValidationError as error:
             problems["password"] = list(error.messages)
 

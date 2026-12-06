@@ -9,6 +9,7 @@ file tells nothing to anybody.
 from django.contrib.auth.decorators import login_required
 from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
+from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import ApiError
 from travelbook.trips import services
@@ -47,8 +48,9 @@ def trip(request, trip_id):
     return render(request, "web/trip.html", {"trip": owned})
 
 
+@require_http_methods(["GET", "HEAD"])
 def trip_file(request, trip_id, key):
-    """A stored file, as an attachment. The owner gets it; anyone else a 404."""
+    """A stored file, read as an attachment. The owner gets it; anyone else a 404."""
     try:
         stored = services.open_private_file(request.user, trip_id, key)
     except ApiError as error:
