@@ -1,4 +1,4 @@
-"""Durable L4 story/funnel-boundary jobs, without adaptive execution."""
+"""Durable L4 story/funnel-boundary jobs and bounded host dispatch."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import complete, text_context_limit
-from travelbook.interview import extraction
+from travelbook.interview import adaptive, extraction
 from travelbook.interview.models import Answer, Funnel, InterviewSession
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
@@ -45,7 +45,9 @@ def _answer_row(row):
 
 
 def _event(session, payload):
-    if set(payload) != {"session_id", "trigger", "ref"}:
+    if set(payload) not in (
+        {"session_id", "trigger", "ref"}, {"session_id", "trigger", "ref", "action_epoch"}
+    ):
         raise JobFailure("invalid_contract")
     ref = Ref.parse(payload["ref"])
     if payload["trigger"] == "story" and ref.kind == "answer":
@@ -66,8 +68,10 @@ def _event(session, payload):
     return result
 
 
-def _schedule(trip, session, trigger, ref):
+def _schedule(trip, session, trigger, ref, *, allow_adaptation=True):
     payload = {"session_id": str(session.pk), "trigger": trigger, "ref": ref}
+    if allow_adaptation:
+        payload["action_epoch"] = session.action_epoch
     originals = _event(session, payload)
     return jobs.enqueue(
         trip,
@@ -216,7 +220,8 @@ def _load(job):
             "available_requests": source["available_requests"],
             "plan": {
                 "funnels": funnels,
-                "active_order": session.plan.active_order,
+                "active_order": adaptive.order_for(session),
+                "closed_funnels": session.closed_funnels,
                 "backlog_order": session.plan.backlog_order,
                 "completed_funnels": session.completed_funnels,
                 "root_index": session.root_index,
@@ -294,7 +299,11 @@ def prepare(job, *, completer=complete):
             if error.code == "invalid_contract":
                 raise JobFailure("invalid_contract") from None
             raise
-        return {**result, "trigger": job.payload["trigger"], "ref": job.payload["ref"]}
+        decision = adaptive.dispatch(job, result)
+        return {
+            **result, "trigger": job.payload["trigger"], "ref": job.payload["ref"],
+            "decision": decision,
+        }
 
     return PreparedResult(apply)
 
@@ -338,6 +347,8 @@ def backfill_originals(trip, *, revision):
         .order_by("created_at", "pk")
     ):
         if f"answer:{row.pk}" not in known:
-            job = schedule_story(trip, row.story_session, row)
+            job = _schedule(
+                trip, row.story_session, "story", f"answer:{row.pk}", allow_adaptation=False
+            )
             created.append(str(job.pk))
     return created

@@ -1067,3 +1067,8 @@ PR-13 durable L4: enqueue exactly one logical job per saved original or complete
 
 
 PR-13 PE-11: frozen L4 schema has no supersedes. Rather than misuse evidence source_refs or guess conflicts, add optional host-side corrects_claim_ref to voluntary original. Exact selected active claim is authorized by user; one stated replacement with same canonical subject/scope/predicate and exact new original required, and all affected memories updated. Retract old claim without deleting evidence; supersedes points to it; direct dependent requests/components excluded. Explicit selection is required; ordinary unmarked contradiction remains unresolved, not silently replaced. Additive migration; preserve originals if rolling back. L4 job claim serializes per trip/revision under existing trip lock; queued deferral relies on durable reconcile. No baseline edit, no extra model role or paid call. Offline CI pending.
+
+
+## Independent PR-14 initial host actions
+
+Retain original L3 plan immutable; separate session execution order and closed funnel list. Epoch changes on first display, accepted answer/cursor advance, story, stop/resume and applied cursor mutation. Job records epoch at trigger; legacy/backfill actions fail closed. Existing knowledge extraction commits independently of a refused action under final job CAS. One trace per job, ordered fallbacks, no action may alter already displayed question; stop or epoch mismatch refuses entire list. Root switch restricted to unstarted reserved roots; skip/close release only undisplayed slots. Finish closes phase without refunding spent. Branch/invite/clarify explicitly unavailable until full bounded executors, no fake interactions. This is a draft with incomplete AC11; no independent review or live calls.

@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from travelbook.core.errors import conflict, invalid
 from travelbook.core.refs import Ref, resolve, valid_id
-from travelbook.interview import effects, interpretation, validation
+from travelbook.interview import adaptive, effects, interpretation, validation
 from travelbook.interview.models import (
     Answer,
     BudgetLedger,
@@ -73,7 +73,8 @@ def _state(session, ledger):
         "held_steps": session.held_steps,
         "finished": session.finished,
         "completed_funnels": len(session.completed_funnels),
-        "total_funnels": len(session.plan.active_order),
+        "total_funnels": len(adaptive.order_for(session)),
+        "closed_funnels": len(session.closed_funnels),
         "budget": {
             "max_steps": ledger.max_steps,
             "reserved_steps": ledger.reserved_steps,
@@ -84,7 +85,7 @@ def _state(session, ledger):
 
 def _funnel(session):
     try:
-        ref = Ref.parse(session.plan.active_order[session.root_index])
+        ref = Ref.parse(adaptive.order_for(session)[session.root_index])
         if ref.kind != "funnel":
             raise ValueError
         return Funnel.objects.get(pk=ref.id, plan=session.plan)
@@ -126,13 +127,16 @@ def _advance(session, ledger, interaction):
         session.completed_funnels.append(f"funnel:{interaction.funnel_id}")
         session.root_index += 1
         session.stage_number = 1
-        session.finished = session.root_index == len(session.plan.active_order)
+        session.finished = session.root_index == len(adaptive.order_for(session))
     elif current < target <= 4:
         _release(ledger, target - current - 1)
         session.stage_number = target
     else:
         raise conflict("The planned transition is invalid.")
-    session.save(update_fields=["root_index", "stage_number", "finished", "completed_funnels"])
+    session.action_epoch += 1
+    session.save(update_fields=[
+        "root_index", "stage_number", "finished", "completed_funnels", "action_epoch",
+    ])
     ledger.save(update_fields=["reserved_steps", "spent_steps"])
     if target is None:
         interpretation.schedule_boundary(
@@ -196,6 +200,8 @@ def current(user, trip_id, *, revision):
         row.displayed_at = timezone.now()
         row.save()
         ledger.spent_steps += 1
+        session.action_epoch += 1
+        session.save(update_fields=["action_epoch"])
         ledger.save(update_fields=["reserved_steps", "spent_steps"])
         return {**_state(session, ledger), "interaction": _public(row)}
     return {**_state(session, ledger), "interaction": None}
@@ -348,7 +354,8 @@ def stop(user, trip_id, *, revision, key):
         ledger.reserved_steps = 0
         ledger.save(update_fields=["reserved_steps"])
         session.stopped = True
-        session.save(update_fields=["stopped", "held_steps"])
+        session.action_epoch += 1
+        session.save(update_fields=["stopped", "held_steps", "action_epoch"])
         trips.hold_interview(trip, revision=revision)
     return _receipt(session, key, digest, _state(session, ledger))
 
@@ -370,7 +377,8 @@ def resume(user, trip_id, *, revision, key):
     ledger.save(update_fields=["reserved_steps"])
     session.held_steps = 0
     session.stopped = False
-    session.save(update_fields=["stopped", "held_steps"])
+    session.action_epoch += 1
+    session.save(update_fields=["stopped", "held_steps", "action_epoch"])
     trips.resume_interview(trip, revision=revision)
     return _receipt(session, key, digest, _state(session, ledger))
 
@@ -420,6 +428,8 @@ def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_re
         status="answered",
         text=text,
     )
+    session.action_epoch += 1
+    session.save(update_fields=["action_epoch"])
     interpretation.schedule_story(trip, session, record)
     return _receipt(
         session,

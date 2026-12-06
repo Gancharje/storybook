@@ -96,6 +96,9 @@ class InterviewSession(models.Model):
     finished = models.BooleanField(default=False)
     held_steps = models.PositiveSmallIntegerField(default=0)
     completed_funnels = models.JSONField(default=list)
+    execution_order = models.JSONField(null=True, default=None)
+    closed_funnels = models.JSONField(default=list)
+    action_epoch = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -234,3 +237,16 @@ class InterviewReceipt(models.Model):
 
     def __str__(self):
         return f"Interview receipt {self.pk}"
+
+
+class AdaptiveDecision(models.Model):
+    """One durable host decision for one accepted interpretation job."""
+
+    session = models.ForeignKey(InterviewSession, on_delete=models.CASCADE)
+    job_id = models.UUIDField(unique=True)
+    epoch = models.PositiveIntegerField(null=True)
+    result = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Adaptive decision {self.job_id}"
