@@ -241,9 +241,7 @@ def worker_prepare(job):
 
 def story_counts(trip, session):
     status = {}
-    for row in jobs.operation_records(
-        trip, revision=session.plan.revision.number, operation="l4"
-    ):
+    for row in jobs.operation_records(trip, revision=session.plan.revision.number, operation="l4"):
         payload = row["payload"]
         if payload.get("session_id") == str(session.pk) and payload.get("trigger") == "story":
             status[payload["ref"]] = row["status"]

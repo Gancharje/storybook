@@ -22,7 +22,7 @@ class ExtractionContext:
     allowed_refs: frozenset[str]
     event_eligible: frozenset[str] = field(default_factory=frozenset)
     existing_event_assets: dict[str, frozenset[str]] = field(default_factory=dict)
-    trigger_originals: frozenset[str] = field(default_factory=frozenset)
+    trigger_originals: frozenset[str] | None = None
 
 
 def problems(context, response):
@@ -63,12 +63,10 @@ def problems(context, response):
         if not set(item["original_answer_refs"]) <= set(context.originals):
             found.add("$.memories", "source", "memory needs supplied original answers")
         existing = item["existing_ref"]
-        eligible = context.event_eligible | context.existing_event_assets.get(
-            existing, frozenset()
-        )
+        eligible = context.event_eligible | context.existing_event_assets.get(existing, frozenset())
         if not set(item["event_asset_ids"]) <= eligible:
             found.add("$.memories", "photo", "context-only photos cannot become event evidence")
-        if context.trigger_originals and not (
+        if context.trigger_originals is not None and not (
             set(item["original_answer_refs"]) & context.trigger_originals
         ):
             found.add("$.memories", "source", "memory must cite an original from this trigger")

@@ -554,6 +554,7 @@ def operation_records(trip, *, revision, operation):
             "status": row.status,
             "retryable": row.retryable,
         }
-        for row in Job.objects.filter(trip=trip, revision=revision, operation=operation)
-        .order_by("created_at", "pk")
+        for row in Job.objects.filter(trip=trip, revision=revision, operation=operation).order_by(
+            "created_at", "pk"
+        )
     ]

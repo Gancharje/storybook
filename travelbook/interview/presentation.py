@@ -4,6 +4,7 @@ from django.db import transaction
 
 from travelbook.core.errors import conflict
 from travelbook.interview import session
+from travelbook.knowledge import services as knowledge
 from travelbook.trips import assets, services
 
 
@@ -32,4 +33,5 @@ def current(user, trip_id, *, revision=None):
     return {
         **result,
         "stories": session.story_status(user, trip_id, revision=revision),
+        "memory_review": knowledge.extraction_memories(trip, revision=revision),
     }

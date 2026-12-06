@@ -106,6 +106,17 @@
     {% if state.stories.failed %}<p role="status" class="help">{{ labels.story_failed }}: {{ state.stories.failed }}</p>{% endif %}
     {% if state.stories.paused %}<p role="status" class="help">{{ labels.story_paused }}: {{ state.stories.paused }}</p>{% endif %}
   </section>
+  {% if state.memory_review %}
+  <section class="story-panel" aria-labelledby="memory-review-title">
+    <h2 id="memory-review-title">{{ labels.memory_review }}</h2>
+    {% for memory in state.memory_review %}
+    <article class="note">
+      <p>{{ memory.summary }}</p>
+      <p class="help">{{ labels.event_photos }}: {{ memory.event_asset_ids|length }} · {{ labels.context_photos }}: {{ memory.context_asset_ids|length }}</p>
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% elif story_text %}
   <div class="story-form"><label for="unsaved-story">{{ labels.story_copy }}</label><textarea id="unsaved-story" rows="5" readonly>{{ story_text }}</textarea></div>
   {% endif %}
