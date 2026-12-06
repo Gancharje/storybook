@@ -46,24 +46,31 @@ class Job(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=[
-                    "trip", "revision", "operation", "input_hash",
-                    "prompt_version", "config_version",
+                    "trip",
+                    "revision",
+                    "operation",
+                    "input_hash",
+                    "prompt_version",
+                    "config_version",
                 ],
                 name="jobs_logical_key",
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    revision__gte=1, max_attempts__gte=1, max_attempts__lte=3,
+                    revision__gte=1,
+                    max_attempts__gte=1,
+                    max_attempts__lte=3,
                     attempts__lte=models.F("max_attempts"),
                 ),
                 name="jobs_attempt_bounds",
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(status="running", lease_token__isnull=False,
-                             lease_until__isnull=False)
-                    | (~models.Q(status="running")
-                       & models.Q(lease_token__isnull=True, lease_until__isnull=True))
+                    models.Q(status="running", lease_token__isnull=False, lease_until__isnull=False)
+                    | (
+                        ~models.Q(status="running")
+                        & models.Q(lease_token__isnull=True, lease_until__isnull=True)
+                    )
                 ),
                 name="jobs_lease_iff_running",
             ),

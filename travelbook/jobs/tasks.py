@@ -6,7 +6,6 @@ from travelbook.jobs import services
 
 
 @shared_task(
-    name="travelbook.jobs.run_job",
     acks_late=True,
     reject_on_worker_lost=True,
     ignore_result=True,
@@ -17,6 +16,6 @@ def run_job(job_id: str):
     services.run(job_id)
 
 
-@shared_task(name="travelbook.jobs.reconcile", ignore_result=True)
+@shared_task(ignore_result=True)
 def reconcile_jobs():
     services.reconcile()

@@ -19,15 +19,37 @@ from travelbook.jobs.models import Job, State
 
 logger = logging.getLogger(__name__)
 
-OPERATIONS = frozenset({
-    "normalize_asset", "l1", "barrier_l1", "l2", "l3", "l4",
-    "l5_plan", "l5_write", "l5_review", "prepare_layout", "produce_component",
-    "finalize_plan", "render", "export", "cleanup",
-})
-SAFE_CODES = frozenset({
-    "budget_paused", "rate_limited", "not_dispatched", "invalid_contract",
-    "missing_handler", "lease_expired", "unknown_outcome", "internal_error",
-})
+OPERATIONS = frozenset(
+    {
+        "normalize_asset",
+        "l1",
+        "barrier_l1",
+        "l2",
+        "l3",
+        "l4",
+        "l5_plan",
+        "l5_write",
+        "l5_review",
+        "prepare_layout",
+        "produce_component",
+        "finalize_plan",
+        "render",
+        "export",
+        "cleanup",
+    }
+)
+SAFE_CODES = frozenset(
+    {
+        "budget_paused",
+        "rate_limited",
+        "not_dispatched",
+        "invalid_contract",
+        "missing_handler",
+        "lease_expired",
+        "unknown_outcome",
+        "internal_error",
+    }
+)
 LEASE = timedelta(seconds=180)
 DISPATCH_WINDOW = timedelta(seconds=60)
 MAX_JSON_BYTES = 64 * 1024
@@ -60,8 +82,7 @@ def _json(value):
 
 def _eligible(trip, revision, operation):
     return trip.current_revision == revision and (
-        (operation == "cleanup" and not trip.active)
-        or (operation != "cleanup" and trip.active)
+        (operation == "cleanup" and not trip.active) or (operation != "cleanup" and trip.active)
     )
 
 
@@ -81,8 +102,15 @@ def _schedule(job):
 
 
 def enqueue(
-    trip, *, revision, operation, input_hash, prompt_version,
-    config_version, payload, max_attempts=2,
+    trip,
+    *,
+    revision,
+    operation,
+    input_hash,
+    prompt_version,
+    config_version,
+    payload,
+    max_attempts=2,
 ):
     """Internal service. Caller has authenticated and authorized the trip.
 
@@ -91,11 +119,16 @@ def enqueue(
     """
     if (
         operation not in OPERATIONS
-        or type(revision) is not int or revision < 1
-        or type(max_attempts) is not int or not 1 <= max_attempts <= 3
-        or not isinstance(input_hash, str) or not HEX.fullmatch(input_hash)
-        or not isinstance(prompt_version, str) or not VERSION.fullmatch(prompt_version)
-        or not isinstance(config_version, str) or not VERSION.fullmatch(config_version)
+        or type(revision) is not int
+        or revision < 1
+        or type(max_attempts) is not int
+        or not 1 <= max_attempts <= 3
+        or not isinstance(input_hash, str)
+        or not HEX.fullmatch(input_hash)
+        or not isinstance(prompt_version, str)
+        or not VERSION.fullmatch(prompt_version)
+        or not isinstance(config_version, str)
+        or not VERSION.fullmatch(config_version)
     ):
         raise invalid("Invalid logical job key.")
     payload = _json(payload)
@@ -104,11 +137,15 @@ def enqueue(
         if not _eligible(trip, revision, operation):
             raise conflict("The trip changed.")
         job, created = Job.objects.get_or_create(
-            trip=trip, revision=revision, operation=operation,
-            input_hash=input_hash, prompt_version=prompt_version,
+            trip=trip,
+            revision=revision,
+            operation=operation,
+            input_hash=input_hash,
+            prompt_version=prompt_version,
             config_version=config_version,
             defaults={
-                "payload": payload, "max_attempts": max_attempts,
+                "payload": payload,
+                "max_attempts": max_attempts,
                 "dispatch_after": timezone.now() + DISPATCH_WINDOW,
             },
         )
@@ -124,9 +161,9 @@ def _locked(job_id):
     related = Job.objects.select_related("trip").select_for_update(of=("trip",))
     if related.filter(pk=job_id).first() is None:
         return None
-    return Job.objects.select_related("trip").select_for_update(of=("self",)).filter(
-        pk=job_id
-    ).first()
+    return (
+        Job.objects.select_related("trip").select_for_update(of=("self",)).filter(pk=job_id).first()
+    )
 
 
 def _end(job, state, *, code="", retryable=False, retry_after=None):
@@ -218,14 +255,17 @@ def fail(job_id, token, failure: JobFailure) -> bool:
             return False
         code = failure.code if failure.code in SAFE_CODES else "internal_error"
         retryable = (
-            failure.safe_to_retry and code in {"budget_paused", "rate_limited", "not_dispatched"}
+            failure.safe_to_retry
+            and code in {"budget_paused", "rate_limited", "not_dispatched"}
             and job.attempts < job.max_attempts
         )
         delay = failure.retry_after_seconds
         delay = max(0, min(delay, 3600)) if type(delay) is int else 0
         _end(
-            job, State.PAUSED if failure.paused and retryable else State.FAILED,
-            code=code, retryable=retryable,
+            job,
+            State.PAUSED if failure.paused and retryable else State.FAILED,
+            code=code,
+            retryable=retryable,
             retry_after=timezone.now() + timedelta(seconds=delay) if retryable else None,
         )
         return True
@@ -243,7 +283,8 @@ def retry(trip, job_id, *, revision):
             return job
         if (
             job.status not in {State.FAILED, State.PAUSED}
-            or not job.retryable or job.attempts >= job.max_attempts
+            or not job.retryable
+            or job.attempts >= job.max_attempts
         ):
             raise conflict("This job cannot be retried safely.")
         if job.retry_after and job.retry_after > timezone.now():
@@ -274,9 +315,14 @@ def reconcile(*, limit=100):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Invalid reconciliation batch.")
     now = timezone.now()
-    expired = list(Job.objects.filter(
-        status=State.RUNNING, lease_until__lte=now,
-    ).order_by("lease_until").values_list("pk", flat=True)[:limit])
+    expired = list(
+        Job.objects.filter(
+            status=State.RUNNING,
+            lease_until__lte=now,
+        )
+        .order_by("lease_until")
+        .values_list("pk", flat=True)[:limit]
+    )
     failed = 0
     for job_id in expired:
         with transaction.atomic():
@@ -287,9 +333,14 @@ def reconcile(*, limit=100):
                 failed += 1
 
     with transaction.atomic():
-        queued = list(Job.objects.select_for_update(skip_locked=True).filter(
-            status=State.QUEUED, dispatch_after__lte=now,
-        ).order_by("dispatch_after")[:limit])
+        queued = list(
+            Job.objects.select_for_update(skip_locked=True)
+            .filter(
+                status=State.QUEUED,
+                dispatch_after__lte=now,
+            )
+            .order_by("dispatch_after")[:limit]
+        )
         for job in queued:
             job.dispatch_after = now + DISPATCH_WINDOW
             job.save(update_fields=["dispatch_after", "updated_at"])
@@ -336,6 +387,7 @@ def public_job(job):
 def progress(trip):
     rows = Job.objects.filter(trip=trip, revision=trip.current_revision)
     counts = dict(rows.values("status").annotate(n=Count("pk")).values_list("status", "n"))
-    return {"revision": trip.current_revision, "counts": {
-        state: counts.get(state, 0) for state in State.values
-    }}
+    return {
+        "revision": trip.current_revision,
+        "counts": {state: counts.get(state, 0) for state in State.values},
+    }

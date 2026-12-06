@@ -69,4 +69,4 @@ def test_only_durable_queue_tasks_are_registered():
     import travelbook.jobs.tasks
 
     names = {name for name in travelbook.celery_app.tasks if name.startswith("travelbook.")}
-    assert names == {"travelbook.jobs.run_job", "travelbook.jobs.reconcile"}
+    assert names == {"travelbook.jobs.tasks.run_job", "travelbook.jobs.tasks.reconcile_jobs"}

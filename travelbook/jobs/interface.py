@@ -40,7 +40,11 @@ class JobFailure(Exception):
     """
 
     def __init__(
-        self, code: str, *, safe_to_retry: bool = False, paused: bool = False,
+        self,
+        code: str,
+        *,
+        safe_to_retry: bool = False,
+        paused: bool = False,
         retry_after_seconds: int = 0,
     ):
         super().__init__(code)

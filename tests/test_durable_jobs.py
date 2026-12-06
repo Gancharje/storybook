@@ -86,7 +86,9 @@ def test_revision_change_prevents_domain_commit(trip):
     trip.save(update_fields=["current_revision"])
     writes = []
     assert not services.complete(
-        job.pk, claimed.lease_token, PreparedResult(lambda: writes.append("forbidden") or {}),
+        job.pk,
+        claimed.lease_token,
+        PreparedResult(lambda: writes.append("forbidden") or {}),
     )
     job.refresh_from_db()
     assert job.status == State.STALE
@@ -137,9 +139,12 @@ def test_reconcile_orphan_and_expired_worker(trip, monkeypatch, django_capture_o
 
 def test_registered_worker_prepares_then_commits_once(trip):
     writes = []
-    services.register_handler("l1", lambda job: PreparedResult(
-        lambda: writes.append(job.pk) or {"reference": "synthetic"},
-    ))
+    services.register_handler(
+        "l1",
+        lambda job: PreparedResult(
+            lambda: writes.append(job.pk) or {"reference": "synthetic"},
+        ),
+    )
     job = enqueue(trip)
     services.run(str(job.pk))
     services.run(str(job.pk))
@@ -161,7 +166,9 @@ def test_foreign_retry_and_cancel_refused(trip, django_user_model):
     from travelbook.trips.services import create_trip
 
     another = create_trip(
-        django_user_model.objects.create_user("other"), language="en", consent=True,
+        django_user_model.objects.create_user("other"),
+        language="en",
+        consent=True,
     )
     job = enqueue(trip)
     with pytest.raises(ApiError) as error:
