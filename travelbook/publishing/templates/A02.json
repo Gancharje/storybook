@@ -1,0 +1,242 @@
+{
+  "version": "1",
+  "id": "A02",
+  "family": "topic",
+  "description": "Тот же состав: фото слева, рисунки справа, впечатление внизу",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "high",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "header",
+          "rect_mm": [
+            30,
+            50,
+            120,
+            31
+          ],
+          "accepted_pairs": [
+            [
+              "V06",
+              "header_art"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            88,
+            91,
+            107
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "d1",
+          "rect_mm": [
+            111,
+            91,
+            55,
+            34
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "d1_caption",
+          "rect_mm": [
+            111,
+            127,
+            55,
+            15
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "d1"
+        },
+        {
+          "id": "d2",
+          "rect_mm": [
+            111,
+            146,
+            55,
+            34
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "d2_caption",
+          "rect_mm": [
+            111,
+            182,
+            55,
+            15
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "d2"
+        },
+        {
+          "id": "impression",
+          "rect_mm": [
+            14,
+            201,
+            152,
+            21
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            84,
+            166,
+            84
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

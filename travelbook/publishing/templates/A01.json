@@ -1,0 +1,242 @@
+{
+  "version": "1",
+  "id": "A01",
+  "family": "topic",
+  "description": "Тема: заглавная графика, выбранное фото, впечатление, 2 детали",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "high",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "header",
+          "rect_mm": [
+            20,
+            49,
+            140,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "V06",
+              "header_art"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            90,
+            152,
+            67
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "impression",
+          "rect_mm": [
+            14,
+            161,
+            152,
+            19
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        },
+        {
+          "id": "d1",
+          "rect_mm": [
+            15,
+            182,
+            70,
+            26
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "d1_caption",
+          "rect_mm": [
+            15,
+            210,
+            70,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "d1"
+        },
+        {
+          "id": "d2",
+          "rect_mm": [
+            95,
+            182,
+            70,
+            26
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "d2_caption",
+          "rect_mm": [
+            95,
+            210,
+            70,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "d2"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            87,
+            166,
+            87
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

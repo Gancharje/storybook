@@ -1,0 +1,206 @@
+{
+  "version": "1",
+  "id": "S05",
+  "family": "comic",
+  "description": "Три известных действия; подписи, не вымышленные реплики",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "high",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "panel1",
+          "rect_mm": [
+            14,
+            58,
+            87,
+            48
+          ],
+          "accepted_pairs": [
+            [
+              "V09",
+              "panel_1"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "beat1",
+          "rect_mm": [
+            108,
+            63,
+            58,
+            40
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "panel1"
+        },
+        {
+          "id": "panel2",
+          "rect_mm": [
+            14,
+            111,
+            87,
+            48
+          ],
+          "accepted_pairs": [
+            [
+              "V09",
+              "panel_2"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "beat2",
+          "rect_mm": [
+            108,
+            116,
+            58,
+            40
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "panel2"
+        },
+        {
+          "id": "panel3",
+          "rect_mm": [
+            14,
+            164,
+            87,
+            48
+          ],
+          "accepted_pairs": [
+            [
+              "V09",
+              "panel_3"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "beat3",
+          "rect_mm": [
+            108,
+            169,
+            58,
+            40
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "panel3"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            54,
+            166,
+            54
+          ],
+          "z_index": 5
+        },
+        {
+          "id": "rule_2",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            108,
+            166,
+            108
+          ],
+          "z_index": 5
+        },
+        {
+          "id": "rule_3",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            161,
+            166,
+            161
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

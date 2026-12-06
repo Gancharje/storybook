@@ -1,0 +1,134 @@
+{
+  "version": "1",
+  "id": "S06",
+  "family": "two_stories",
+  "description": "Два связанных коротких воспоминания на одной странице",
+  "kinds": [
+    "episode_group"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "h1",
+          "rect_mm": [
+            14,
+            62,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title_small",
+          "same_memory_as": "story"
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            14,
+            86,
+            152,
+            49
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "episode",
+          "same_subject_as": "h1"
+        },
+        {
+          "id": "h2",
+          "rect_mm": [
+            14,
+            146,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title_small",
+          "same_memory_as": "story2"
+        },
+        {
+          "id": "story2",
+          "rect_mm": [
+            14,
+            170,
+            152,
+            52
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story_2"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "episode",
+          "same_subject_as": "h2"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            139,
+            166,
+            139
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:travelbook:template:v1",
+  "title": "One fixed template of the production library",
+  "description": "Shape of one template document. The closed vocabularies (unit kinds, page side, density, fit, style tokens) are enforced by the validator in travelbook/publishing/library.py, which names each refusal with its own stable code; this schema pins the shape, the members and the identifiers.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "family",
+    "kinds",
+    "page_side",
+    "page_count",
+    "density",
+    "style_version",
+    "pages"
+  ],
+  "properties": {
+    "version": {"const": "1"},
+    "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9]{2,3}$"},
+    "family": {"type": "string", "pattern": "^[a-z][a-z_]{2,29}$"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 300},
+    "kinds": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z][a-z_]{1,29}$"},
+      "minItems": 1,
+      "maxItems": 5,
+      "uniqueItems": true
+    },
+    "page_side": {"type": "string"},
+    "page_count": {"type": "integer", "minimum": 1, "maximum": 400},
+    "density": {"type": "string"},
+    "style_version": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,20}$"},
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "style"],
+      "properties": {
+        "token": {"type": "string", "pattern": "^[a-z][a-z_]{1,29}$"},
+        "style": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"}
+      }
+    },
+    "margins_mm": {
+      "type": "array",
+      "items": {"type": "number"},
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {"$ref": "#/$defs/page"}
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {"$ref": "#/$defs/variant"}
+    }
+  },
+  "$defs": {
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slots"],
+      "properties": {
+        "slots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {"$ref": "#/$defs/slot"}
+        },
+        "decorations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {"$ref": "#/$defs/decoration"}
+        }
+      }
+    },
+    "slot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "rect_mm",
+        "accepted_pairs",
+        "required",
+        "z_index"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "rect_mm": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "accepted_pairs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "string", "minLength": 1, "maxLength": 40}
+          }
+        },
+        "required": {"type": "boolean"},
+        "fit": {"type": "string"},
+        "style": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
+        "min_dpi": {"type": "number", "exclusiveMinimum": 0, "maximum": 4800},
+        "same_subject_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "same_scope_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "same_memory_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "z_index": {"type": "integer", "minimum": 0, "maximum": 100},
+        "permits_overlap_with": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+          "uniqueItems": true,
+          "maxItems": 20
+        }
+      }
+    },
+    "decoration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "rect_mm", "z_index"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "kind": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
+        "rect_mm": {
+          "description": "The two corners [x1, y1, x2, y2] in millimetres; a rule is a line and one extent may be zero.",
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "z_index": {"type": "integer", "minimum": 0, "maximum": 100}
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "slots"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+        "slots": {
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 80
+        }
+      }
+    }
+  }
+}

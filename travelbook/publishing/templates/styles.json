@@ -1,0 +1,68 @@
+{
+  "version": "1",
+  "styles": {
+    "title": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 30,
+      "leading": 34,
+      "color": "#263f35"
+    },
+    "title_small": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 24,
+      "leading": 29,
+      "color": "#263f35"
+    },
+    "body": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 11,
+      "leading": 16,
+      "color": "#383e36"
+    },
+    "intro": {
+      "font": "SerifI",
+      "file": "noto/NotoSerif-Italic.ttf",
+      "pt": 13,
+      "leading": 18,
+      "color": "#69573e"
+    },
+    "caption": {
+      "font": "Sans",
+      "file": "lato/Lato-Regular.ttf",
+      "pt": 9.5,
+      "leading": 13,
+      "color": "#4b5549"
+    },
+    "quote": {
+      "font": "SerifI",
+      "file": "noto/NotoSerif-Italic.ttf",
+      "pt": 23,
+      "leading": 29,
+      "color": "#965e42"
+    },
+    "literary": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 15,
+      "leading": 23,
+      "color": "#383e36"
+    },
+    "episode": {
+      "font": "Serif",
+      "file": "noto/NotoSerif-Regular.ttf",
+      "pt": 13,
+      "leading": 19,
+      "color": "#383e36"
+    },
+    "small": {
+      "font": "Sans",
+      "file": "lato/Lato-Regular.ttf",
+      "pt": 8.5,
+      "leading": 11,
+      "color": "#756a58"
+    }
+  }
+}
