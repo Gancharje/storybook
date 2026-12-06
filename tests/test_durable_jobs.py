@@ -33,7 +33,9 @@ def enqueue(trip, **changes):
     return services.enqueue(trip, **values)
 
 
-def test_one_key_one_notification_after_commit(trip, monkeypatch, django_capture_on_commit_callbacks):
+def test_one_key_one_notification_after_commit(
+    trip, monkeypatch, django_capture_on_commit_callbacks
+):
     sent = []
     monkeypatch.setattr(services, "_dispatch", sent.append)
     with django_capture_on_commit_callbacks(execute=True):
@@ -51,10 +53,13 @@ def test_one_key_one_notification_after_commit(trip, monkeypatch, django_capture
 def test_rollback_does_not_dispatch(trip, monkeypatch, django_capture_on_commit_callbacks):
     sent = []
     monkeypatch.setattr(services, "_dispatch", sent.append)
-    with django_capture_on_commit_callbacks(execute=True):
-        with pytest.raises(RuntimeError), transaction.atomic():
-            enqueue(trip)
-            raise RuntimeError("rollback")
+    with (
+        django_capture_on_commit_callbacks(execute=True),
+        pytest.raises(RuntimeError),
+        transaction.atomic(),
+    ):
+        enqueue(trip)
+        raise RuntimeError("rollback")
     assert sent == []
     assert Job.objects.count() == 0
 

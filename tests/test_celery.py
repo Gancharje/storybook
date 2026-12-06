@@ -66,7 +66,7 @@ def test_a_task_round_trip_through_delay():
 
 
 def test_only_durable_queue_tasks_are_registered():
-    import travelbook.jobs.tasks  # noqa: F401
+    import travelbook.jobs.tasks
 
     names = {name for name in travelbook.celery_app.tasks if name.startswith("travelbook.")}
     assert names == {"travelbook.jobs.run_job", "travelbook.jobs.reconcile"}
