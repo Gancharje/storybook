@@ -149,12 +149,16 @@ def test_http_failures_do_not_retry(status, code):
         seen.append(req)
         return httpx.Response(status, json={"error": "private"})
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        with pytest.raises(TransportError, match=code) as error:
-            dispatch(
-                request(), route(verified=True),
-                authorize=lambda *_: None, send=http_sender(client, "synthetic-fixture"),
-            )
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(TransportError, match=code) as error,
+    ):
+        dispatch(
+            request(),
+            route(verified=True),
+            authorize=lambda *_: None,
+            send=http_sender(client, "synthetic-fixture"),
+        )
     assert len(seen) == 1
     assert error.value.uncertain
     assert "private" not in str(error.value)
@@ -181,12 +185,16 @@ def test_no_redirect_followed():
         seen.append(req)
         return httpx.Response(302, headers={"Location": "https://example.invalid/"})
 
-    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
-        with pytest.raises(TransportError, match="unknown_outcome"):
-            dispatch(
-                request(), route(verified=True),
-                authorize=lambda *_: None, send=http_sender(client, "synthetic-fixture"),
-            )
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client,
+        pytest.raises(TransportError, match="unknown_outcome"),
+    ):
+        dispatch(
+            request(),
+            route(verified=True),
+            authorize=lambda *_: None,
+            send=http_sender(client, "synthetic-fixture"),
+        )
     assert len(seen) == 1
 
 
