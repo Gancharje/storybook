@@ -31,6 +31,17 @@ ACCENT = "#a4553c"
 # falls back to its own default; the vector text stays vector text.
 FONT = "Lato, Noto Serif, sans-serif"
 
+# The smallest type the fixed roles of spec/04 ever use: 8.5 pt, the meta
+# role. A renderer refuses (``does_not_fit``) rather than draw a text below
+# it, and never shrinks a role below it to make a label fit.
+MIN_TYPE_MM = 8.5 * 25.4 / 72
+
+# The measure of a letter, as a share of its size: the estimate the package
+# wraps lines and measures text boxes with. It reads no meaning and measures
+# no font file; a renderer that cannot fit a label under this estimate
+# refuses instead of guessing smaller.
+LETTER = 0.52
+
 
 @dataclass(frozen=True, slots=True)
 class Slot:
@@ -47,23 +58,53 @@ class Slot:
 
 
 @dataclass(frozen=True, slots=True)
+class Text:
+    """One text node of a drawing, with the box it was drawn in.
+
+    ``x`` and ``y`` are the left and the top of the box, in millimetres; the
+    box is the one the estimate of ``LETTER`` measures, not the ink of a
+    font. The page pull requests read these to place the drawing and to
+    detect an overflow; nothing here decides for them.
+    """
+
+    content: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass(frozen=True, slots=True)
 class Graphic:
     """What a renderer or a decoration placement made.
 
-    ``texts`` holds the strings exactly as they were written into text nodes,
-    in draw order. ``sources`` holds the references of the payload the drawing
-    rests on (claims, assets, the sources of nodes and edges); a decoration
-    draws from the template alone and names none. ``decor`` and ``z`` are set
-    only for a decoration placement: the id and the z-order it was placed at.
+    ``texts`` holds every text node with its box, in draw order
+    (``contents`` is what they say). ``min_font_mm`` is the smallest type the
+    drawing used; ``overflow`` names the texts whose box leaves the slot. A
+    renderer refuses (``does_not_fit``) instead of returning a drawing whose
+    smallest type is below ``MIN_TYPE_MM`` or whose overflow is not empty, so
+    a ``Graphic`` that comes back always fits; the fields are what the page
+    pull requests read. ``sources`` holds the references of the payload the
+    drawing rests on (claims, assets, the sources of nodes and edges); a
+    decoration draws from the template alone and names none. ``decor`` and
+    ``z`` are set only for a decoration placement: the id and the z-order it
+    was placed at.
     """
 
     svg: str
     width_mm: float
     height_mm: float
-    texts: tuple[str, ...] = ()
+    texts: tuple[Text, ...] = ()
     sources: tuple[str, ...] = ()
     decor: str | None = None
     z: int | None = None
+    min_font_mm: float | None = None
+    overflow: tuple[str, ...] = ()
+
+    @property
+    def contents(self) -> tuple[str, ...]:
+        """What the text nodes say, in draw order."""
+        return tuple(text.content for text in self.texts)
 
 
 class Refusal(ValueError):
@@ -90,6 +131,8 @@ class Refusal(ValueError):
     for;
     ``unreadable_source`` the bytes of a source are no image this build can
     decode;
+    ``does_not_fit`` the drawing does not fit its slot: a text would be drawn
+    below the minimum type of spec/04 or past the slot;
     ``unknown_type`` no renderer of this package draws that type;
     ``unknown_decor`` no decoration of this package carries that id;
     ``unknown_style`` a decoration is asked for a style this build does not
