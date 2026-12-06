@@ -7,9 +7,11 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import timedelta
+from threading import Event, Thread
 
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Count
 from django.utils import timezone
 
@@ -52,6 +54,7 @@ SAFE_CODES = frozenset(
     }
 )
 LEASE = timedelta(seconds=180)
+HEARTBEAT_SECONDS = 60
 DISPATCH_WINDOW = timedelta(seconds=60)
 MAX_JSON_BYTES = 64 * 1024
 _HANDLERS: dict[str, Handler] = {}
@@ -384,6 +387,32 @@ def reconcile(*, limit=100):
     return {"expired": failed, "renotified": len(queued)}
 
 
+@contextmanager
+def _heartbeat_while(job_id, token):
+    """Renew a running lease during slow I/O, on a separate DB connection."""
+    stopped = Event()
+
+    def renew():
+        try:
+            while not stopped.wait(HEARTBEAT_SECONDS):
+                try:
+                    if not heartbeat(job_id, token):
+                        break
+                except Exception as error:
+                    # Fail closed if the lease cannot be renewed in time.
+                    logger.warning("Job heartbeat deferred (%s).", type(error).__name__)
+        finally:
+            connections.close_all()
+
+    thread = Thread(target=renew, name="job-heartbeat", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join(timeout=5)
+
+
 def run(job_id):
     """No network or semantic work in the runner itself."""
     try:
@@ -399,7 +428,8 @@ def run(job_id):
         fail(job.id, token, JobFailure("missing_handler"))
         return
     try:
-        prepared = handler(job)
+        with _heartbeat_while(job.id, token):
+            prepared = handler(job)
         complete(job.id, token, prepared)
     except JobFailure as failure:
         fail(job.id, token, failure)

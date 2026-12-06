@@ -3,7 +3,7 @@
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from django.db import connections, transaction
@@ -289,3 +289,23 @@ def test_retry_api_checks_owner_and_does_not_lock_foreign_trip(trip, client, dja
         )
         assert response.status_code == 404
     assert RetryReceipt.objects.count() == 0
+
+
+def test_slow_handler_renews_lease(trip, monkeypatch):
+    renewed = Event()
+    monkeypatch.setattr(services, "HEARTBEAT_SECONDS", 0.01)
+
+    def heartbeat(_job_id, _token):
+        renewed.set()
+        return True
+
+    def slow_handler(_job):
+        assert renewed.wait(timeout=2)
+        return {"ref": "synthetic"}
+
+    monkeypatch.setattr(services, "heartbeat", heartbeat)
+    services.register_handler("l1", slow_handler)
+    job = enqueue(trip)
+    services.run(str(job.pk))
+    job.refresh_from_db()
+    assert job.status == State.SUCCEEDED

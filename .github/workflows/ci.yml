@@ -286,6 +286,98 @@ jobs:
           assert account.check_password(PHRASE)
           print("no account without an invitation; one with it")
           '
+      - name: Photo files and rows survive web and worker restart
+        run: |
+          docker compose exec --no-TTY web python manage.py shell --command '
+          import importlib
+          import io
+          users = importlib.import_module("django.contrib.auth").get_user_model()
+          trips = importlib.import_module("travelbook.trips.services")
+          assets = importlib.import_module("travelbook.trips.assets")
+          uploaded = importlib.import_module("django.core.files.uploadedfile")
+          image = importlib.import_module("PIL.Image")
+          exif = image.Exif()
+          exif[274] = 6
+          buf = io.BytesIO()
+          image.new("RGB", (40, 30), "blue").save(buf, "JPEG", exif=exif)
+          owner = users.objects.get(username="invited")
+          trip = trips.create_trip(owner, language="en", consent=True)
+          result = assets.upload_batch(owner, trip.id, [uploaded.SimpleUploadedFile("synthetic.jpg", buf.getvalue(), content_type="image/jpeg")], key="ci-storage-restart", revision=1)
+          assert result["active_count"] == 1, result
+          assert result["items"][0]["asset"]["width"] == 30
+          assert result["items"][0]["asset"]["height"] == 40
+          print("Synthetic EXIF-oriented photo persisted by web")
+          '
+          docker compose restart web worker
+          docker compose up --detach --no-build --wait --wait-timeout 240
+          docker compose exec --no-TTY worker python manage.py shell --command '
+          import hashlib
+          import importlib
+          models = importlib.import_module("travelbook.trips.models")
+          trips = importlib.import_module("travelbook.trips.services")
+          image = importlib.import_module("PIL.Image")
+          row = models.Asset.objects.get(trip__owner__username="invited", name="synthetic.jpg")
+          assert row.active and (row.width, row.height) == (30, 40)
+          owner = row.trip.owner
+          for key, expected, original in ((row.original_key, row.sha256, True), (row.proxy_key, row.proxy_sha256, False), (row.thumbnail_key, None, False)):
+              with trips.open_private_file(owner, row.trip_id, key).handle as handle:
+                  if expected:
+                      assert hashlib.sha256(handle.read()).hexdigest() == expected
+                      handle.seek(0)
+                  with image.open(handle) as photo:
+                      assert photo.size == ((40, 30) if original else (30, 40))
+                      assert photo.getexif().get(274) == (6 if original else None)
+          print("Worker after restart: all three private files readable, hashes and orientation intact")
+          '
+      - name: Durable queue survives worker and broker restart and recovers lost notification
+        run: |
+          docker compose stop worker scheduler
+          docker compose exec --no-TTY web python manage.py shell --command '
+          import importlib
+          dt = importlib.import_module("datetime")
+          timezone = importlib.import_module("django.utils.timezone")
+          users = importlib.import_module("django.contrib.auth").get_user_model()
+          trips = importlib.import_module("travelbook.trips.services")
+          jobs = importlib.import_module("travelbook.jobs.services")
+          models = importlib.import_module("travelbook.jobs.models")
+          tasks = importlib.import_module("travelbook.jobs.tasks")
+          owner = users.objects.get(username="invited")
+          trip = trips.create_trip(owner, name="queue-restart-smoke", language="en", consent=True)
+          def queue(key):
+              return jobs.enqueue(trip, revision=1, operation="l1", input_hash=key * 64, prompt_version="synthetic", config_version="synthetic", payload={"fixture": True})
+          normal = queue("a")
+          tasks.run_job.delay(str(normal.pk))
+          dispatch = jobs._dispatch
+          jobs._dispatch = lambda job_id: None
+          try:
+              orphan = queue("b")
+              expired = queue("c")
+          finally:
+              jobs._dispatch = dispatch
+          assert jobs.claim(expired.pk)
+          past = timezone.now() - dt.timedelta(seconds=1)
+          models.Job.objects.filter(pk=orphan.pk).update(dispatch_after=past)
+          models.Job.objects.filter(pk=expired.pk).update(lease_until=past)
+          print("Queued twice, missing broker notification, and expired running lease prepared")
+          '
+          docker compose restart redis
+          docker compose up --detach --no-build --wait --wait-timeout 240 worker scheduler
+          docker compose exec --no-TTY worker python manage.py shell --command '
+          import importlib
+          import time
+          models = importlib.import_module("travelbook.jobs.models")
+          rows = models.Job.objects.filter(trip__name="queue-restart-smoke", trip__owner__username="invited")
+          deadline = time.monotonic() + 150
+          expected = {"a": ("failed", "missing_handler", 1, False), "b": ("failed", "missing_handler", 1, False), "c": ("failed", "lease_expired", 1, False)}
+          while time.monotonic() < deadline:
+              actual = {j.input_hash[0]: (j.status, j.error_code, j.attempts, j.retryable) for j in rows.all()}
+              if actual == expected:
+                  break
+              time.sleep(2)
+          else:
+              raise SystemExit(f"Queue recovery failed: {actual}")
+          print("Queue recovery passed: real broker/worker restart, duplicate claim once, orphan recovered, uncertain running job failed closed")
+          '
       - name: Stack logs on failure
         if: failure()
         run: |

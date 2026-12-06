@@ -103,3 +103,6 @@ class RetryReceipt(models.Model):
             models.UniqueConstraint(fields=["trip", "key"], name="jobs_retry_key"),
             models.CheckConstraint(condition=models.Q(revision__gte=1), name="jobs_retry_revision"),
         ]
+
+    def __str__(self) -> str:
+        return f"Retry receipt {self.pk}"
