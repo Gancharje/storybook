@@ -12,7 +12,10 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="BudgetAccount",
             fields=[
-                ("id", models.PositiveSmallIntegerField(default=1, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.PositiveSmallIntegerField(default=1, primary_key=True, serialize=False),
+                ),
                 ("cap_usd", models.DecimalField(decimal_places=12, max_digits=20)),
                 ("external_by_stage", models.JSONField(default=dict)),
                 ("enabled", models.BooleanField(default=False)),
@@ -118,9 +121,7 @@ class Migration(migrations.Migration):
                         name="budget_attempt_valid",
                     ),
                 ],
-                "indexes": [
-                    models.Index(fields=["stage", "state"], name="budget_stage_state")
-                ],
+                "indexes": [models.Index(fields=["stage", "state"], name="budget_stage_state")],
             },
         ),
     ]

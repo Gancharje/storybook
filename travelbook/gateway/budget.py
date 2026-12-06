@@ -137,8 +137,10 @@ def _quote(quote):
 @transaction.atomic(durable=True)
 def reserve(project_id, stage, logical_key, quote):
     """All scopes share one row lock, including graphic and text attempts."""
-    if stage not in STAGES or not isinstance(logical_key, str) or not fullmatch(
-        r"[a-f0-9]{64}", logical_key
+    if (
+        stage not in STAGES
+        or not isinstance(logical_key, str)
+        or not fullmatch(r"[a-f0-9]{64}", logical_key)
     ):
         raise BudgetDenied("invalid_scope")
     amount, tokens = _quote(quote)

@@ -170,9 +170,9 @@ def _attempt(request, *, trip, job, schema, validate, plan, send, allow_repair):
                 allow_repair=repair,
             )
         elif usage is not None:
-            estimate = (
-                usage[0] * plan.input_price + usage[1] * plan.output_price
-            ) / Decimal("1000000")
+            estimate = (usage[0] * plan.input_price + usage[1] * plan.output_price) / Decimal(
+                "1000000"
+            )
             budget.settle_estimate(attempt.pk, estimate)
         else:
             budget.mark_unknown(attempt.pk)
