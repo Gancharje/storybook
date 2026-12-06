@@ -191,3 +191,64 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* The manuscript page (PR-18): where the flow stands, the findings of the
+   review, and the forms by which the person decides. One column first. */
+.flow {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 0.25rem solid var(--ink);
+}
+
+.flow p,
+.action p,
+.warning p {
+  margin: 0.375rem 0;
+}
+
+.action {
+  margin: 1.25rem 0;
+  padding: 0 0.25rem;
+}
+
+.action button {
+  margin-top: 0.625rem;
+}
+
+.warnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.warning {
+  padding: 0.625rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.warning:first-child {
+  border-top: 0;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.badge-checked {
+  color: var(--ink-soft);
+}
+
+.badge-remark {
+  color: var(--ink-soft);
+  border-style: dashed;
+}
+
+@media (max-width: 30rem) {
+  .action button {
+    width: 100%;
+  }
+}

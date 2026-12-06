@@ -517,7 +517,7 @@ def approve(trip, *, idempotency_key, expected_revision: int | None = None) -> d
     alone. One revision is approved once (409 ``already_approved``). A
     request sent again under its key gets the answer that was kept.
     """
-    _flow, manuscript, reviewing = _flow()
+    reviewing = _flow()[2]
     user = trip.owner
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
@@ -574,6 +574,18 @@ def approve(trip, *, idempotency_key, expected_revision: int | None = None) -> d
     return answer
 
 
+def retry_failed(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
+    """Try the step of the flow that failed again, for the revision in force
+    (409 when that is not the revision the caller saw). It goes through the
+    retry of the job runner: the step that failed is the step that runs
+    again, and the plan, the units and the reviews that were made stay. A
+    blind restart is never what this does.
+    """
+    flow, _manuscript, _reviewing = _flow()
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    return flow.retry_failed(trip, revision=revision.number)
+
+
 __all__ = [
     "apply_plan",
     "approve",
@@ -585,4 +597,5 @@ __all__ = [
     "plan_for_job",
     "plan_in_force",
     "plan_result",
+    "retry_failed",
 ]
