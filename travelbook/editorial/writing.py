@@ -1,0 +1,489 @@
+"""The input of the writing: the prompt the model is given for one unit.
+
+Two messages, as for the plan (``assembly``). The system message is trusted:
+the common part of the runtime prompts, the part of the writing, and what the
+contract asks to supply with them (spec/03) -- the output schema, the text
+types with the roles each may take, and the version of the prompt. The prompt
+files are read as they were copied and nothing is added to them. The user
+message is data only.
+
+The data is what the prompt of the writing names as its input: the plan in
+force (its title, motif, voice and concept); one unit with the text specs
+expected of it; the exact originals the unit may cite; the visual requests of
+the unit with their descriptions; the intents of the two neighbouring units;
+and what was written before, in the order of the plan. The exact allowed
+identifiers and the word range of every text are in the data too. Nothing
+else of the trip is sent: not the snapshot, not the other units.
+
+One call writes one unit: the output schema names exactly one ``unit_ref``.
+A book of one unit is one call; any other book is one call per unit, in the
+order of the plan.
+
+Nothing is cut. An input that does not fit the bound is refused before
+anything is paid for (422 ``invalid_input``), and the refusal says how large
+it is: a truncation is never silent (spec/01, spec/03).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from functools import cache
+from typing import Any
+
+from travelbook.catalog import registry
+from travelbook.contracts.checks import EVIDENCE_KINDS
+from travelbook.contracts.loader import component_types, digest, prompt, roles, schema
+from travelbook.contracts.problems import Problem
+from travelbook.core.errors import unprocessable
+from travelbook.core.refs import Ref
+from travelbook.editorial.snapshot import BANDS, Snapshot, supplied_in
+from travelbook.editorial.write_validation import write_problems
+from travelbook.gateway.interface import Prompt
+
+OPERATION = "l5_write"
+COMMON = "common"
+SCHEMA = "l5_write"
+# Characters of the user message a write is sent within, at most. The gateway
+# holds the true bound in tokens once the context of the model is verified
+# (PR-07); until then this one keeps a runaway input from being sent.
+INPUT_CHAR_BUDGET = 300_000
+MESSAGE = "The unit cannot be the input of a write."
+
+# The kinds a block may link its text to visually (the contract of the writing).
+LINK_KINDS = ("request", "component", "asset")
+# The protected kinds a unit carries by being cited (``validation``); a memory
+# is carried by the scope of a unit as well.
+CITED_KINDS = ("answer", "observation", "claim")
+# Under which name the original of each citable kind is sent.
+_ORIGINALS = {
+    "answer": "answers",
+    "memory": "memories",
+    "claim": "claims",
+    "asset": "photos",
+    "observation": "observations",
+}
+_TYPE_AND_ROLE = ("type", "role")
+_TYPES_AND_ROLES = frozenset((*component_types(), *roles()))
+
+
+@cache
+def prompt_version() -> str:
+    """The versions of the two prompt files of the writing, joined: the SHA-256
+    of ``common.md`` and that of ``l5_write.md``."""
+    return f"{prompt(COMMON)[1]}+{prompt(OPERATION)[1]}"
+
+
+@cache
+def _supplied() -> str:
+    """What the contract asks to supply with the prompt: the output schema,
+    the text types with their roles, and the version of the prompt. The text
+    types are those a plan may specify."""
+    contract = schema(SCHEMA)
+    output = json.dumps(contract, ensure_ascii=False, separators=(",", ":"), default=dict)
+    types = schema("l5_plan")["properties"]["units"]["items"]["properties"]["texts"]["items"]
+    roles_of = {
+        entry.id: list(entry.slot_roles)
+        for entry in registry.entries().values()
+        if entry.id in types["properties"]["type"]["enum"]
+    }
+    return (
+        f"Output schema ({contract['$id']}):\n{output}\n\n"
+        "Text types and the roles each may take:\n"
+        + json.dumps(roles_of, ensure_ascii=False, separators=(",", ":"))
+        + f"\n\nPrompt version: {prompt_version()}"
+    )
+
+
+@cache
+def system_text() -> str:
+    """The trusted message: the common part, then the writing, then what is
+    supplied with them."""
+    return "\n\n".join((prompt(COMMON)[0], prompt(OPERATION)[0], _supplied()))
+
+
+@dataclass(frozen=True, slots=True)
+class TextToWrite:
+    """One text spec of the unit as the plan stored it: its references are
+    canonical."""
+
+    local_id: str
+    type: str
+    role: str
+    subject: Ref
+    scope: Ref
+    sources: tuple[Ref, ...]
+    word_band: str
+    purpose: str
+
+
+@dataclass(frozen=True, slots=True)
+class Neighbour:
+    """The unit before or after the one being written, as far as the writing
+    needs to know it."""
+
+    ref: Ref
+    kind: str
+    scope: Ref
+    intent: str
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenText:
+    type: str
+    role: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class WrittenUnit:
+    """A unit written before, in this pass or an earlier one: what lets the
+    model see which motifs and turns of phrase were already used."""
+
+    ref: Ref
+    kind: str
+    texts: tuple[WrittenText, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Brief:
+    """What the writing of one unit needs of its plan: plain data, no record.
+
+    ``others_cite`` is what the other units of the plan cite, so that a
+    protected source only this unit cites is known here. ``written_before`` is
+    in the order of the plan.
+    """
+
+    title: str
+    motif: str | None
+    voice: str
+    concept: str
+    ref: Ref
+    kind: str
+    scope: Ref
+    sources: tuple[Ref, ...]
+    intent: str
+    representation: str
+    visuals: tuple[Ref, ...]
+    texts: tuple[TextToWrite, ...]
+    previous: Neighbour | None
+    following: Neighbour | None
+    others_cite: frozenset[Ref]
+    written_before: tuple[WrittenUnit, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Expected:
+    """What a block has to be to fill one text spec: the type (a quote and a
+    speech are exact quotes) and the words the text may have."""
+
+    local_id: str
+    type: str
+    role: str
+    band: str
+    words: tuple[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class WriteInput:
+    """What one call of the writing is given, and what identifies it."""
+
+    system: str
+    user: str
+    brief: Brief
+    # What a block may cite and link, and what only this unit can carry.
+    citable: frozenset[Ref]
+    visuals: frozenset[Ref]
+    sole: tuple[Ref, ...]
+    # The original text of each citable answer that has one.
+    originals: Mapping[Ref, str]
+    expected: tuple[Expected, ...]
+    view: Snapshot
+    prompt_version: str
+    schema_digest: str
+    # SHA-256 of the user message: of what was sent as data.
+    input_hash: str
+
+    @property
+    def ref(self) -> Ref:
+        return self.brief.ref
+
+    def prompt(self) -> Prompt:
+        return Prompt(
+            operation=OPERATION,
+            prompt_version=self.prompt_version,
+            system=self.system,
+            user=self.user,
+            selector=str(self.brief.ref),
+        )
+
+    def problems(self, response: Mapping) -> list[Problem]:
+        """The validator the gateway calls: the writing against this input."""
+        return write_problems(response, self)
+
+
+def _dumps(value: Any) -> str:
+    """One JSON object, as compact as it goes, with its keys in order: the
+    same input is always the same text, and so the same hash."""
+    return json.dumps(
+        value, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True
+    )
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# --- The word range of a capacity band -------------------------------------------
+
+
+def _selectors(key: object) -> frozenset[str]:
+    """The type or role a key names (``T05``, ``impression``); nothing for any
+    other key."""
+    return frozenset({key}) if isinstance(key, str) and key in _TYPES_AND_ROLES else frozenset()
+
+
+def _range(holder: object) -> tuple[int, int] | None:
+    """``(at least, at most)`` words, read where a band states it: a pair of
+    its own, or under ``words`` as a pair or as ``min`` and ``max``."""
+    words = holder
+    if isinstance(holder, Mapping):
+        words = holder.get("words")
+        if isinstance(words, Mapping):
+            words = [words.get("min"), words.get("max")]
+    if (
+        isinstance(words, list | tuple)
+        and len(words) == 2
+        and all(isinstance(count, int) and not isinstance(count, bool) for count in words)
+        and 1 <= words[0] <= words[1]
+    ):
+        return (words[0], words[1])
+    return None
+
+
+def _offered(node: object, labels: frozenset[str] = frozenset()) -> Iterable:
+    """``(what a band is filed under, the band, where its range is written)``
+    for every capacity band named anywhere in ``text_capacity_bands``, whatever
+    its shape -- read as ``Snapshot`` reads it to say which bands exist."""
+    if isinstance(node, Mapping):
+        row = frozenset(
+            value
+            for key, value in node.items()
+            if key in _TYPE_AND_ROLE and isinstance(value, str) and value in _TYPES_AND_ROLES
+        )
+        for key, value in node.items():
+            if key in BANDS:
+                yield labels | row, key, value if _range(value) else node
+            elif isinstance(value, str) and value in BANDS:
+                yield labels | row, value, node
+            else:
+                yield from _offered(value, labels | row | _selectors(key))
+    elif isinstance(node, list | tuple):
+        for item in node:
+            yield from _offered(item, labels)
+
+
+def band_range(view: Snapshot, component_type: str, role: str, band: str) -> tuple[int, int] | None:
+    """The words a text of this type in this role may have in this band: what
+    every place that offers the band says, intersected. None when the band is
+    offered without a word range, or is not offered at all."""
+    wanted = {component_type, role}
+    spans = [
+        span
+        for labels, name, holder in _offered(view.data["text_capacity_bands"])
+        if name == band and labels <= wanted and (span := _range(holder)) is not None
+    ]
+    if not spans:
+        return None
+    low, high = max(span[0] for span in spans), min(span[1] for span in spans)
+    return (low, high) if low <= high else None
+
+
+# --- What the unit may cite ------------------------------------------------------
+
+
+def _observation_record(view: Snapshot, ref: Ref) -> dict | None:
+    """The record of an observation: it is supplied inside a photo."""
+    for photo in view.collections["photo_descriptions"]:
+        for value in photo.values() if isinstance(photo, dict) else ():
+            if isinstance(value, list):
+                for item in value:
+                    if isinstance(item, dict) and ref in supplied_in(item):
+                        return item
+    return None
+
+
+def _refused(details: dict) -> Exception:
+    return unprocessable("invalid_input", MESSAGE, details)
+
+
+def build_write_input(
+    brief: Brief, snapshot: Snapshot | Mapping, *, budget: int = INPUT_CHAR_BUDGET
+) -> WriteInput:
+    """The input of the writing for one unit of a plan.
+
+    Raises 422 ``invalid_input`` for a unit no write can be made for, before
+    anything is paid for: the plan cites a source or a visual request the
+    snapshot does not supply, a capacity band names no word range, or the
+    input does not fit ``budget`` characters.
+    """
+    if not isinstance(budget, int) or budget <= 0:
+        raise ValueError("the input bound is a positive number of characters")
+    if not brief.texts:
+        raise ValueError("the unit has no text spec to write")
+    view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
+
+    citable = {
+        ref
+        for ref in (
+            *brief.sources,
+            *(ref for text in brief.texts for ref in text.sources),
+            brief.scope,
+            *(text.subject for text in brief.texts),
+        )
+        if ref.kind in EVIDENCE_KINDS
+    }
+    gone = sorted(str(ref) for ref in citable if ref not in view.usable)
+    if gone:
+        raise _refused({"unit_ref": str(brief.ref), "not_supplied": gone})
+
+    links: set[Ref] = set()
+    for ref in brief.visuals:
+        if ref not in view.requests:
+            raise _refused({"unit_ref": str(brief.ref), "not_available": [str(ref)]})
+        links |= {ref} | {shown for shown in view.shows[ref] if shown.kind in LINK_KINDS}
+    links &= view.usable
+
+    expected = []
+    for text in brief.texts:
+        words = band_range(view, text.type, text.role, text.word_band)
+        if words is None:
+            raise _refused(
+                {
+                    "unit_ref": str(brief.ref),
+                    "text_spec": text.local_id,
+                    "word_band": text.word_band,
+                    "type": text.type,
+                    "role": text.role,
+                }
+            )
+        expected.append(Expected(text.local_id, text.type, text.role, text.word_band, words))
+
+    originals: dict[Ref, str] = {}
+    evidence: dict[str, list] = {name: [] for name in _ORIGINALS.values()}
+    for ref in sorted(citable, key=str):
+        record = (
+            _observation_record(view, ref) if ref.kind == "observation" else view.records.get(ref)
+        )
+        if not isinstance(record, dict):
+            continue
+        evidence[_ORIGINALS[ref.kind]].append(record)
+        if ref.kind == "answer" and isinstance(record.get("text"), str) and record["text"]:
+            originals[ref] = record["text"]
+
+    sole = tuple(
+        ref
+        for ref in view.protected
+        if ref.kind in CITED_KINDS and ref in citable and ref not in brief.others_cite
+    )
+
+    def neighbour(unit: Neighbour | None) -> dict | None:
+        if unit is None:
+            return None
+        return {
+            "unit_ref": str(unit.ref),
+            "kind": unit.kind,
+            "scope_ref": str(unit.scope),
+            "intent": unit.intent,
+        }
+
+    data = {
+        "language": view.language,
+        "plan": {
+            "title": brief.title,
+            "motif": brief.motif,
+            "voice": brief.voice,
+            "concept": brief.concept,
+        },
+        "unit": {
+            "unit_ref": str(brief.ref),
+            "kind": brief.kind,
+            "scope_ref": str(brief.scope),
+            "source_refs": [str(ref) for ref in brief.sources],
+            "intent": brief.intent,
+            "representation_preference": brief.representation,
+            "text_specs": [
+                {
+                    "spec_local_id": text.local_id,
+                    "type": text.type,
+                    "role": text.role,
+                    "subject_ref": str(text.subject),
+                    "scope_ref": str(text.scope),
+                    "source_refs": [str(ref) for ref in text.sources],
+                    "word_band": text.word_band,
+                    "words": list(asked.words),
+                    "purpose": text.purpose,
+                }
+                for text, asked in zip(brief.texts, expected, strict=True)
+            ],
+            "visual_requests": [view.records[ref] for ref in brief.visuals],
+            "may_cite": [str(ref) for ref in sorted(citable, key=str)],
+            "may_link": [str(ref) for ref in sorted(links, key=str)],
+        },
+        "neighbours": {
+            "previous": neighbour(brief.previous),
+            "next": neighbour(brief.following),
+        },
+        "evidence": evidence,
+        "must_cite": [str(ref) for ref in sole],
+        "written_before": [
+            {
+                "unit_ref": str(unit.ref),
+                "kind": unit.kind,
+                "texts": [
+                    {"type": text.type, "role": text.role, "text": text.text} for text in unit.texts
+                ],
+            }
+            for unit in brief.written_before
+        ],
+    }
+    user = _dumps(data)
+    if len(user) > budget:
+        raise _refused({"unit_ref": str(brief.ref), "characters": len(user), "bound": budget})
+    return WriteInput(
+        system=system_text(),
+        user=user,
+        brief=brief,
+        citable=frozenset(citable),
+        visuals=frozenset(links),
+        sole=sole,
+        originals=originals,
+        expected=tuple(expected),
+        view=view,
+        prompt_version=prompt_version(),
+        schema_digest=digest(SCHEMA),
+        input_hash=_sha256(user),
+    )
+
+
+__all__ = [
+    "CITED_KINDS",
+    "INPUT_CHAR_BUDGET",
+    "LINK_KINDS",
+    "MESSAGE",
+    "OPERATION",
+    "SCHEMA",
+    "Brief",
+    "Expected",
+    "Neighbour",
+    "TextToWrite",
+    "WriteInput",
+    "WrittenText",
+    "WrittenUnit",
+    "band_range",
+    "build_write_input",
+    "prompt_version",
+    "system_text",
+]

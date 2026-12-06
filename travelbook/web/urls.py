@@ -7,7 +7,7 @@ shows from a service that checks the owner.
 
 from django.urls import path
 
-from . import accounts, trips, views
+from . import accounts, manuscript, trips, views
 
 urlpatterns = [
     path("", views.home, name="home"),
@@ -24,4 +24,6 @@ urlpatterns = [
     path("trips/", trips.trips, name="trips"),
     path("trips/<uuid:trip_id>/", trips.trip, name="trip"),
     path("trips/<uuid:trip_id>/files/<path:key>", trips.trip_file, name="trip_file"),
+    # Lane C — PR-17: the manuscript of a trip, in the order of its units.
+    path("trips/<uuid:trip_id>/manuscript/", manuscript.manuscript_page, name="manuscript"),
 ]

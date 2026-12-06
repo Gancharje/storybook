@@ -35,6 +35,10 @@ THE_TABLE = [
     "/api/v1/trips/",
     "/api/v1/trips/<uuid:trip_id>",
     "/api/v1/trips/<uuid:trip_id>/",
+    # Lane C — PR-17: the manuscript of a trip (page, and API in both forms).
+    "/trips/<uuid:trip_id>/manuscript/",
+    "/api/v1/trips/<uuid:trip_id>/manuscript",
+    "/api/v1/trips/<uuid:trip_id>/manuscript/",
 ]
 
 # Readable without a session: making and entering an account, and the probes.
