@@ -16,7 +16,7 @@ def _data(request, required, optional=()):
 
 class InterviewView(ApiView):
     # HEAD must not mark an unseen question displayed.
-    http_method_names = ["get", "options"]
+    http_method_names = ("get", "options")
 
     def get(self, request, trip_id):
         return JsonResponse(presentation.current(request.user, trip_id))

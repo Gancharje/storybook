@@ -7,7 +7,7 @@
   <nav class="interview-nav"><a href="{% url 'trip' trip_id=trip.pk %}">{{ labels.back }}</a></nav>
   <h1 class="interview-heading">{{ labels.title }}</h1>
   {% if error_message %}<p role="alert" class="errors">{{ error_message }}</p>{% endif %}
-  {% if saved_story %}<p role="status" class="note">{{ labels.story_saved }}</p>{% endif %}
+  {% for message in messages %}<p role="status" class="note">{{ message }}</p>{% endfor %}
   {% if state %}
   <div class="interview-progress">
     <span>{{ labels.completed }}: {{ state.completed_funnels }} {{ labels.of }} {{ state.total_funnels }}</span>

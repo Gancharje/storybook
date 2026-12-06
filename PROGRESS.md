@@ -160,3 +160,5 @@ PR-11 CI 47688691377: 1030 passed, 3 skipped, 92%, all 10 new tests passed. Exac
 ### Independent PR-11 accepted / PR-12 draft
 
 PR-11 [#24](https://github.com/Gancharje/storybook/pull/24) squash `cccecddd5cbe75d0cac54f07284491de0b618dc2`; [CI 47688984979](https://github.com/Gancharje/storybook/actions/runs/47688984979): 1033 passed, 3 skipped, 92%, all six green. PR-12 initial slice: authenticated API and real server-rendered RU/EN interview, native choices/private thumbnails, skip/stop/resume, voluntary original Answer storage and explicit pending state. No L4, no paid requests, no GLM/main/VPS changes. Tests, browser evidence and CI pending, no merge. See docs/chatgpt-pr12.md.
+
+PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) initial head 95d592b. Added five HTTP/template scenarios and fixed RUF012 in method names, real server-generated saved-story message. No live calls. Browser test/evidence and final full CI pending. No merge.

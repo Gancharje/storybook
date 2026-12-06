@@ -2,6 +2,7 @@
 
 import uuid
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
 from django.shortcuts import redirect, render
@@ -138,10 +139,9 @@ def interview(request, trip_id):
                 retained_scope = request.POST.get("scope_ref", "")
                 # A declined write has no committed receipt; let the user edit and retry.
         else:
-            response = redirect("interview", trip_id=trip_id)
             if action == "story":
-                response["Location"] += "?saved=story"
-            return response
+                messages.success(request, labels["story_saved"])
+            return redirect("interview", trip_id=trip_id)
     try:
         state = presentation.current(request.user, trip_id)
     except ApiError as error:
@@ -165,7 +165,6 @@ def interview(request, trip_id):
             "state": state,
             "question": question,
             "error_message": error_message,
-            "saved_story": request.GET.get("saved") == "story" and not error_message,
             "story_text": retained_story,
             "story_scope": scope,
             "story_key": story_key,
