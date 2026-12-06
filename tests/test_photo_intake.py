@@ -6,7 +6,9 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
+from travelbook.core import refs
 from travelbook.core.errors import ApiError
+from travelbook.core.refs import Ref, Verdict
 from travelbook.core.storage import LocalStorage
 from travelbook.trips import assets, services
 from travelbook.trips.models import Asset, UploadBatch
@@ -87,10 +89,70 @@ def test_owner_scope_and_cursor(trip, django_user_model):
 def test_remove_bumps_revision(trip):
     result = submit(trip, [upload()])
     asset_id = result["items"][0]["asset"]["asset_id"]
-    removed = assets.remove_asset(trip.owner, trip.id, asset_id, revision=1)
+    removed = assets.remove_asset(trip.owner, trip.id, asset_id, revision=1, key="remove-1")
     assert removed["revision"] == 2
     assert not Asset.objects.get(pk=asset_id).active
     assert assets.list_assets(trip.owner, trip.id)["assets"] == []
     with pytest.raises(ApiError) as error:
         submit(trip, [upload()], key="new")
     assert error.value.status == 409
+
+
+
+def test_removed_file_denied_and_reference_inactive(trip):
+    result = submit(trip, [upload()])
+    asset_id = result["items"][0]["asset"]["asset_id"]
+    row = Asset.objects.get(pk=asset_id)
+    reference = Ref("asset", asset_id)
+    assert refs.resolve(trip.id, reference, revision=1).verdict == Verdict.RESOLVED
+    first = assets.remove_asset(trip.owner, trip.id, asset_id, revision=1, key="remove-1")
+    assert assets.remove_asset(
+        trip.owner, trip.id, asset_id, revision=1, key="remove-1"
+    ) == first
+    assert refs.resolve(trip.id, reference, revision=2).verdict == Verdict.INACTIVE
+    for key in (row.original_key, row.proxy_key, row.thumbnail_key):
+        with pytest.raises(ApiError) as error:
+            services.open_private_file(trip.owner, trip.id, key)
+        assert error.value.status == 404
+
+
+@pytest.mark.parametrize("number", [18, 200])
+def test_every_input_has_its_own_id(trip, number):
+    for start in range(0, number, 8):
+        submit(trip, [upload() for _ in range(min(8, number - start))], key=f"b-{start}")
+    assert Asset.objects.filter(trip=trip, active=True).count() == number
+    snapshot = assets.active_assets_for_revision(trip, revision=1)
+    assert len({row.pk for row in snapshot}) == number
+    if number == 200:
+        result = submit(trip, [upload()], key="overflow")
+        assert result["items"][0]["code"] == "photo_limit"
+
+
+def test_api_and_web_upload_thumbnail_are_private(trip, client, django_user_model):
+    client.force_login(trip.owner)
+    url = f"/api/v1/trips/{trip.id}/assets"
+    result = client.post(
+        url, {"files": [upload()], "expected_revision": "1"}, HTTP_IDEMPOTENCY_KEY="api-1"
+    )
+    assert result.status_code == 200
+    photo = result.json()["items"][0]["asset"]
+    thumbnail = photo["thumbnail_url"]
+    response = client.get(thumbnail)
+    assert response.status_code == 200
+    assert response["Content-Type"] == "image/jpeg"
+    assert response["Cache-Control"] == "private, no-store"
+    response.close()
+    page = f"/trips/{trip.id}/"
+    assert client.get(page).status_code == 200
+    assert client.post(page, {
+        "action": "upload", "files": [upload("web.jpg")],
+        "expected_revision": "1", "batch_key": "web-1",
+    }).status_code == 200
+    assert Asset.objects.filter(trip=trip).count() == 2
+    stranger = django_user_model.objects.create_user("other")
+    client.force_login(stranger)
+    assert client.get(thumbnail).status_code == 404
+    assert client.get(url).status_code == 404
+    assert client.post(url, {
+        "files": [upload()], "expected_revision": "1",
+    }, HTTP_IDEMPOTENCY_KEY="foreign").status_code == 404

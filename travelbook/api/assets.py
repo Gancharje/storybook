@@ -39,4 +39,5 @@ class AssetView(ApiView):
         return JsonResponse(assets.remove_asset(
             request.user, trip_id, asset_id,
             revision=integer(data.get("expected_revision"), "expected_revision"),
+            key=request.headers.get("Idempotency-Key"),
         ))

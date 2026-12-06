@@ -31,6 +31,7 @@ THE_TABLE = [
     "/trips/",
     "/trips/<uuid:trip_id>/",
     "/trips/<uuid:trip_id>/files/<path:key>",
+    "/trips/<uuid:trip_id>/assets/<uuid:asset_id>/thumbnail/",
     "/api/v1/trips",
     "/api/v1/trips/",
     "/api/v1/trips/<uuid:trip_id>",

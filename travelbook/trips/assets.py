@@ -68,7 +68,7 @@ def asset_payload(asset):
         "bytes": asset.byte_count,
         "revision": asset.revision,
         "status": "normalized",
-        "thumbnail_url": f"/trips/{asset.trip_id}/files/{asset.thumbnail_key}",
+        "thumbnail_url": f"/trips/{asset.trip_id}/assets/{asset.id}/thumbnail/",
     }
 
 
@@ -113,11 +113,14 @@ def upload_batch(user, trip_id, files, *, key, revision):
             items = []
             for index, upload in enumerate(files):
                 try:
-                    photo = normalize_photo(
-                        upload, name=upload.name, max_bytes=max_bytes, max_pixels=max_pixels,
-                    )
                     if count >= photo_cap:
                         raise PhotoError("photo_limit")
+                    photo = normalize_photo(
+                        upload,
+                        name=upload.name,
+                        max_bytes=max_bytes,
+                        max_pixels=max_pixels,
+                    )
                     if used + photo.storage_bytes > project_bytes:
                         raise PhotoError("project_byte_limit")
                 except PhotoError as error:
@@ -173,14 +176,24 @@ def list_assets(user, trip_id, *, after=None, limit=50):
     }
 
 
-def remove_asset(user, trip_id, asset_id, *, revision):
-    """Before analysis only. Later correction/invalidation belongs to PR-15.
-
-    Tombstone the asset and bump the revision. Retained bytes still count
-    against the project quota; PR-30 will reconcile physical deletion.
-    """
+def remove_asset(user, trip_id, asset_id, *, revision, key):
+    """Idempotent removal before analysis; later corrections belong to PR-15."""
+    if not isinstance(key, str) or not KEY.fullmatch(key):
+        raise invalid("Provide a valid Idempotency-Key.")
+    if type(revision) is not int or revision < 1:
+        raise invalid("Provide expected_revision.")
+    try:
+        asset_id = uuid.UUID(str(asset_id))
+    except (ValueError, TypeError):
+        raise not_found() from None
+    fingerprint = hashlib.sha256(f"remove:{asset_id}:{revision}".encode()).hexdigest()
     with transaction.atomic():
         trip = _owned_locked(user, trip_id)
+        prior = UploadBatch.objects.filter(trip=trip, key=key).first()
+        if prior is not None:
+            if prior.fingerprint != fingerprint:
+                raise conflict("Idempotency key was already used for a different request.")
+            return prior.result
         snapshot = _current(trip, revision)
         try:
             asset = Asset.objects.get(trip=trip, pk=asset_id, active=True)
@@ -190,8 +203,36 @@ def remove_asset(user, trip_id, asset_id, *, revision):
         asset.save(update_fields=["active"])
         trip.current_revision += 1
         Revision.objects.create(
-            trip=trip, number=trip.current_revision,
-            reason=Revision.Reason.ASSET_REMOVED, limits=snapshot.limits,
+            trip=trip,
+            number=trip.current_revision,
+            reason=Revision.Reason.ASSET_REMOVED,
+            limits=snapshot.limits,
         )
         trip.save(update_fields=["current_revision", "updated_at"])
-        return {"revision": trip.current_revision, "removed": str(asset.id)}
+        result = {"revision": trip.current_revision, "removed": str(asset.id)}
+        UploadBatch.objects.create(
+            trip=trip, key=key, fingerprint=fingerprint, result=result
+        )
+        return result
+
+
+def open_thumbnail(user, trip_id, asset_id):
+    """Only active, generated JPEG thumbnails; not arbitrary file keys."""
+    trip = services.get_trip(user, trip_id)
+    try:
+        asset = Asset.objects.get(trip=trip, pk=asset_id, active=True)
+    except Asset.DoesNotExist:
+        raise not_found() from None
+    return services.open_private_file(user, trip_id, asset.thumbnail_key)
+
+
+def active_assets_for_revision(trip, *, revision):
+    """Worker service: retain every active asset ID in the current snapshot.
+
+    Caller owns the transaction; revision_in_force locks the trip while the
+    snapshot is read. No image bytes or semantic selection here.
+    """
+    services.revision_in_force(trip, expected_revision=revision)
+    return list(
+        Asset.objects.filter(trip=trip, active=True, revision__lte=revision).order_by("id")
+    )
