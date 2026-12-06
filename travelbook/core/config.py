@@ -41,6 +41,12 @@ _POSITIVE_CAPS = (
     "MAX_CLARIFICATIONS",
     "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
+    # Jobs (PR-05): a lease, the attempts of a job, its waits — whole seconds.
+    "JOBS_LEASE_SECONDS",
+    "JOBS_MAX_ATTEMPTS",
+    "JOBS_RETRY_BASE_SECONDS",
+    "JOBS_RETRY_MAX_SECONDS",
+    "JOBS_RESEND_AFTER",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's
@@ -70,6 +76,11 @@ def _is_well_formed_host(host: str) -> bool:
     bracketed, as in ``[::1]``, or Django cannot split host and port.
     """
     return "]" in host if host.startswith("[") else ":" not in host
+
+
+def _is_whole(value) -> bool:
+    """A whole number, and not the boolean that is one in disguise."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def validate_settings(settings) -> list[str]:
@@ -200,6 +211,17 @@ def validate_settings(settings) -> list[str]:
     pages = getattr(settings, "MAX_BOOK_PAGES", None)
     if not isinstance(pages, int) or isinstance(pages, bool) or not 2 <= pages <= BOOK_PAGE_CAP:
         problems.append(f"MAX_BOOK_PAGES: must be between 2 and {BOOK_PAGE_CAP}, got {pages!r}")
+    # Jobs: a wait before a retry starts at its base and never passes the
+    # retry cap, so the cap is not below the base. A handler that hangs is
+    # stopped at the soft limit and its worker process at the hard one.
+    retry_base = getattr(settings, "JOBS_RETRY_BASE_SECONDS", None)
+    retry_cap = getattr(settings, "JOBS_RETRY_MAX_SECONDS", None)
+    if _is_whole(retry_base) and _is_whole(retry_cap) and retry_cap < retry_base:
+        problems.append("JOBS_RETRY_MAX_SECONDS: must not be below JOBS_RETRY_BASE_SECONDS")
+    soft = getattr(settings, "CELERY_TASK_SOFT_TIME_LIMIT", None)
+    hard = getattr(settings, "CELERY_TASK_TIME_LIMIT", None)
+    if _is_whole(soft) and _is_whole(hard) and soft >= hard:
+        problems.append("CELERY_TASK_TIME_LIMIT: must be longer than CELERY_TASK_SOFT_TIME_LIMIT")
 
     # Private storage: absolute, and never inside a directory that is served.
     private_root = getattr(settings, "MEDIA_ROOT_PRIVATE", None)

@@ -1,0 +1,766 @@
+"""The worker's sequence — claim, heartbeat, handler, finish — and the
+reconciler, against PostgreSQL (PR-05).
+
+What is proved here, in the order of the brief: redelivery (the same job id
+delivered twice, to two workers at once, runs the handler once) and the fence
+(a worker whose lease was replaced can finish nothing, keep nothing, extend
+nothing); crash and restart (a worker that dies is replaced by the reconciler,
+a job out of attempts ends failed where the person sees it, a message that
+never came is handed over again); the stale job (a job of revision 2 that
+finishes after the trip moved to 3 ends stale and keeps no result); retry
+(a handler that fails three times and then works succeeds at its fourth
+attempt; the backoff grows and is capped); cancel while a job runs.
+
+No test waits more than a second of real time: the clock of the jobs is
+``frozen`` where time matters.
+"""
+
+import logging
+import threading
+import time
+import uuid
+from collections import Counter
+from datetime import timedelta
+
+import pytest
+from django.conf import settings
+from django.core.management import call_command
+from django.db import connection, transaction
+from django.utils import timezone
+
+import travelbook
+from tests import test_jobs_support as support
+from travelbook.core.errors import ApiError, conflict, throttled
+from travelbook.jobs import clock, reconcile, runner, services, tasks
+from travelbook.jobs.models import Job, Status
+
+# The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
+# in the namespace of this module; the rest is reached through ``support``.
+broker, frozen, handlers = support.broker, support.frozen, support.handlers
+pytestmark = support.TRANSACTIONAL
+
+QUEUED, RUNNING, SUCCEEDED, FAILED = Status.QUEUED, Status.RUNNING, Status.SUCCEEDED, Status.FAILED
+NOTHING = {"requeued": 0, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
+
+
+def no_job() -> str:
+    """The id of a job that does not exist."""
+    return str(uuid.uuid4())
+
+
+def the_task():
+    """The task of the runner as the broker and the worker know it."""
+    return travelbook.celery_app.tasks[support.TASK]
+
+
+def refuse_to_write(job):
+    """A handler that raises a 409."""
+    raise conflict("The trip changed since this result was made.")
+
+
+def the_provider_is_busy(job):
+    """A handler that raises a 429: asked again later."""
+    raise throttled("The provider is busy.")
+
+
+def losing_a_key(job):
+    """A handler with a mistake: a LookupError, as an unregistered operation is."""
+    raise KeyError("asset_ref")
+
+
+def returning_text(job):
+    """A handler that returns what a job cannot keep."""
+    return "a text, not a mapping"
+
+
+# --- Claim and run -----------------------------------------------------------------
+
+
+def test_the_first_attempt_is_numbered_one_and_the_handler_runs_outside_any_transaction(
+    trip, broker, frozen, handlers
+):
+    seen = {}
+
+    def handler(job):
+        seen["inside_a_transaction"] = connection.in_atomic_block
+        seen["job"] = job
+        return {"answer": 42}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation, {"photo": "asset:1"})
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.result) == (SUCCEEDED, 1, {"answer": 42})
+    assert (row.lease_owner, row.lease_expires_at) == ("", None)
+    assert (row.finished_at, row.error, row.retryable) == (frozen.at, "", False)
+    assert seen["inside_a_transaction"] is False
+    given = seen["job"]
+    assert given.id == job.pk
+    assert (given.revision, given.payload, given.attempts) == (1, {"photo": "asset:1"}, 1)
+    assert given.result == {}  # empty on the first run
+    assert given.trip_id == trip.pk and given.trip.pk == trip.pk  # job.trip is the trip
+
+
+def test_the_lease_lasts_as_long_as_the_setting_says_and_the_token_is_never_reused(
+    trip, broker, frozen, handlers, settings
+):
+    settings.JOBS_LEASE_SECONDS = 90
+    operation = handlers(support.ok)
+    first = runner.claim(support.queued(trip, operation).pk, "worker-7")
+    assert first.lease_expires_at - first.started_at == timedelta(seconds=90)
+    assert (first.status, first.lease_owner, first.attempts) == (RUNNING, "worker-7", 1)
+    second = runner.claim(support.queued(trip, operation, {"s": 2}).pk)
+    third = runner.claim(support.queued(trip, operation, {"s": 3}).pk)
+    assert second.lease_owner != third.lease_owner != "worker-7"
+    assert all(0 < len(record.lease_owner) <= 128 for record in (second, third))
+
+
+def test_the_message_carries_the_id_of_the_job_and_nothing_else(trip, broker, handlers):
+    job = support.queued(trip, handlers(support.ok), {"photo": "asset:1"}, prompt_version="p1")
+    assert broker == [str(job.pk)]
+
+
+def test_a_job_is_not_claimed_before_its_run_after(trip, broker, frozen, handlers):
+    job = support.queued(trip, handlers(support.ok), run_after=frozen.at + timedelta(seconds=30))
+    assert tasks.run(str(job.pk)) is None
+    assert (support.fresh(job).status, support.fresh(job).attempts) == (QUEUED, 0)
+    frozen.advance(30)
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+
+
+def test_a_message_that_names_no_job_does_nothing(broker):
+    assert tasks.run(no_job()) is None
+
+
+def test_a_handler_that_returns_what_cannot_be_kept_costs_one_attempt(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(returning_text))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.attempts, row.error_code, row.retryable) == (1, runner.FAILED_CODE, True)
+
+
+# --- Redelivery and the fence ------------------------------------------------------
+
+
+def test_the_same_job_delivered_twice_to_two_workers_at_once_runs_the_handler_once(
+    trip, broker, frozen, handlers
+):
+    ran = []
+
+    def handler(job):
+        ran.append(job.attempts)
+        time.sleep(0.2)  # the other message arrives while this worker holds the job
+        return {"runs": len(ran)}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    assert broker == [str(job.pk)]
+    broker.append(str(job.pk))  # the same message, delivered a second time
+    outcome = support.at_once(lambda: tasks.run(str(job.pk)), lambda: tasks.run(str(job.pk)))
+    # One of the two ran it; which one is not decided. The other had nothing
+    # to claim: for it the message delivered nothing.
+    assert sorted(str(answer) for answer in outcome) == sorted([str(SUCCEEDED), "None"])
+    assert ran == [1]
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.result) == (SUCCEEDED, 1, {"runs": 1})
+    # Delivered once more after it ended: nothing.
+    assert tasks.run(str(job.pk)) is None
+    assert ran == [1]
+
+
+def test_a_worker_whose_lease_was_replaced_can_neither_finish_nor_keep_nor_extend(
+    trip, broker, frozen, handlers
+):
+    """Worker A claims and falls silent; its lease runs out and the reconciler
+    gives the job to worker B, which is running the handler when A comes back."""
+    started = threading.Event()
+    proceed = threading.Event()
+
+    def handler(job):
+        started.set()
+        assert proceed.wait(30)
+        return {"by": "second"}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    first = runner.claim(str(job.pk), "first")
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    assert reconcile.reconcile(now=frozen.at)["requeued"] == 1
+    second = support.in_background(lambda: tasks.run(str(job.pk)))
+    assert started.wait(30)
+    try:
+        # A comes back while B holds the job: every write of A is refused.
+        assert runner.extend(str(job.pk), "first") is False
+        for kept in ({"paid": "A"}, {"more": "A"}):
+            with pytest.raises(ApiError) as caught:
+                services.checkpoint(first, kept)
+            assert caught.value.status == 409
+        for outcome in ({"by": "A"}, conflict("stale"), RuntimeError("A failed too")):
+            assert runner.finish(first, outcome) == runner.FENCED
+        assert support.fresh(job).result == {}
+    finally:
+        proceed.set()
+        second.join(30)
+    assert second.outcome == SUCCEEDED, second.outcome
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.result, row.finished_at) == (
+        SUCCEEDED,
+        2,
+        {"by": "second"},
+        frozen.at,
+    )
+    assert row.lease_owner == ""
+
+
+@pytest.mark.parametrize("stop", ["cancel", "pause"])
+def test_a_job_stopped_while_its_worker_runs_keeps_nothing_and_ends_as_stopped(
+    trip, broker, frozen, handlers, stop
+):
+    started = threading.Event()
+    proceed = threading.Event()
+    seen = {}
+
+    def handler(job):
+        started.set()
+        assert proceed.wait(30)
+        try:
+            services.checkpoint(job, {"paid": "call"})
+            seen["kept"] = True
+        except ApiError as error:
+            seen["kept"] = error.status
+        return {"answer": 1}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    assert started.wait(30)
+    if stop == "cancel":
+        stopped = services.cancel(trip, job.pk)
+        expected = Status.CANCELED
+    else:
+        stopped = services.pause(trip, job.pk, "no budget")
+        expected = Status.PAUSED
+    proceed.set()
+    worker.join(30)
+    assert (seen["kept"], worker.outcome) == (409, runner.FENCED)
+    row = support.fresh(job)
+    assert (row.status, row.result) == (expected, {})
+    if stop == "cancel":
+        assert row.finished_at == stopped.finished_at
+
+
+def test_a_later_attempt_reads_what_the_earlier_one_kept_of_its_paid_call(
+    trip, broker, frozen, handlers
+):
+    paid = []
+
+    def handler(job):
+        if "output" not in job.result:
+            paid.append(job.attempts)
+            services.checkpoint(job, {"output": "the answer of the model"})
+            raise RuntimeError("the worker died after the paid call, before it committed")
+        return {"written": job.result["output"], "attempt": job.attempts}
+
+    job = support.queued(trip, handlers(handler))
+    assert tasks.run(str(job.pk)) == FAILED
+    frozen.advance(5)  # the first wait
+    assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    assert paid == [1]  # paid for once
+    assert support.fresh(job).result == {"written": "the answer of the model", "attempt": 2}
+
+
+# --- Crash and restart -------------------------------------------------------------
+
+
+def test_after_a_worker_died_the_reconciler_queues_the_job_again_and_the_next_run_works(
+    trip, broker, frozen, handlers
+):
+    operation = handlers(support.ok)
+    job = support.queued(trip, operation)
+    runner.claim(job.pk, "the-worker-that-dies")  # claimed; it dies before it finishes
+    assert support.fresh(job).status == RUNNING
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # its lease still holds
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    assert reconcile.reconcile(now=frozen.at)["requeued"] == 1
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.lease_owner, row.lease_expires_at) == (
+        QUEUED,
+        1,
+        "",
+        None,
+    )
+    assert broker == [str(job.pk), str(job.pk)]
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    row = support.fresh(job)
+    assert (row.status, row.attempts) == (SUCCEEDED, 2)
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+
+
+def test_a_job_whose_attempts_are_used_up_ends_failed_visibly_and_is_never_lost(
+    trip, broker, frozen, handlers, settings
+):
+    settings.JOBS_MAX_ATTEMPTS = 2
+    operation = handlers(support.ok)
+    job = support.queued(trip, operation)
+    for attempt in (1, 2):
+        runner.claim(job.pk, f"worker-{attempt}")
+        frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+        counts = reconcile.reconcile(now=frozen.at)
+        assert (counts["requeued"], counts["failed"]) == ((1, 0) if attempt == 1 else (0, 1))
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.retryable, row.retry_after) == (FAILED, 2, True, None)
+    assert (row.error, row.error_code) == (runner.STOPPED_MESSAGE, runner.STOPPED_CODE)
+    assert "Traceback" not in row.error and "/" not in row.error
+    assert broker.count(str(job.pk)) == 2  # the first message, and one for the second attempt
+    assert tasks.run(str(job.pk)) is None  # nothing is handed over for it any more
+    assert [item["id"] for item in services.progress(trip)["failed"]] == [str(job.pk)]
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+    # A person may ask for one attempt more: it is queued again, attempts kept.
+    assert services.retry(trip, job.pk).attempts == 2
+
+
+def test_a_queued_job_whose_message_never_came_is_handed_over_again_after_the_resend_age(
+    trip, broker, frozen, handlers, monkeypatch, settings
+):
+    settings.JOBS_RESEND_AFTER = 120
+    real = tasks.deliver
+    reached = {"broker": False}
+
+    def deliver(job_id):
+        return real(job_id) if reached["broker"] else False  # the broker was down
+
+    monkeypatch.setattr(tasks, "deliver", deliver)
+    operation = handlers(support.ok)
+    job = support.queued(trip, operation)
+    assert support.fresh(job).sent_at == frozen.at
+    reached["broker"] = True
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=119))["resent"] == 0
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=120))["resent"] == 1
+    assert broker == [str(job.pk)]
+    # Handed over again, it is left alone for another age.
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=121))["resent"] == 0
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=240))["resent"] == 1
+    assert broker == [str(job.pk)] * 2
+
+
+def test_a_failed_job_whose_retry_after_has_passed_is_queued_and_handed_over_again(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(support.boom))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.retry_after) == (True, frozen.at + timedelta(seconds=5))
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=4))["resumed"] == 0
+    assert support.fresh(job).status == FAILED
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=5))["resumed"] == 1
+    row = support.fresh(job)
+    assert (row.status, row.error, row.retry_after, row.sent_at) == (
+        QUEUED,
+        "",
+        None,
+        frozen.at + timedelta(seconds=5),
+    )
+    assert broker == [str(job.pk)] * 2
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=6)) == NOTHING
+
+
+def test_the_reconciler_is_safe_to_run_twice_at_the_same_moment(trip, broker, frozen, handlers):
+    operation = handlers(support.boom)
+    lost = support.queued(trip, operation, {"s": "lost"})
+    runner.claim(lost.pk, "dead")
+    waiting = support.queued(trip, operation, {"s": "waiting"})
+    assert tasks.run(str(waiting.pk)) == FAILED
+    silent = support.queued(trip, operation, {"s": "silent"})
+    frozen.advance(1000)  # every wait is over: the lease, the retry, the resend age
+    passes = support.at_once(
+        lambda: reconcile.reconcile(now=frozen.at), lambda: reconcile.reconcile(now=frozen.at)
+    )
+    assert all(isinstance(counts, dict) for counts in passes), passes
+    merged = {name: sum(counts[name] for counts in passes) for name in NOTHING}
+    assert merged == {"requeued": 1, "failed": 0, "resumed": 1, "resent": 1, "stale": 0}
+    assert Counter(broker) == Counter({str(job.pk): 2 for job in (lost, waiting, silent)})
+    assert [support.fresh(job).status for job in (lost, waiting, silent)] == [QUEUED] * 3
+
+
+def test_the_reconciler_looks_at_a_bounded_number_of_jobs_in_one_pass(
+    trip, broker, frozen, handlers
+):
+    operation = handlers(support.boom)
+    lost = [support.queued(trip, operation, {"s": number}) for number in range(3)]
+    for job in lost:
+        runner.claim(job.pk, "dead")
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    assert reconcile.reconcile(now=frozen.at, batch=2)["requeued"] == 2
+    assert reconcile.reconcile(now=frozen.at, batch=2)["requeued"] == 1
+
+
+def test_a_queued_job_of_a_revision_the_trip_left_is_made_stale_by_the_reconciler(
+    trip, broker, frozen, handlers
+):
+    """No service leaves such a job — ``revision_advanced`` marks it with the
+    revision change. Should one exist, the reconciler never hands it over."""
+    job = support.queued(trip, handlers(support.ok))
+    Trip = type(trip)  # the test sets the state directly; no service does this
+    Trip.objects.filter(pk=trip.pk).update(current_revision=4)
+    frozen.advance(settings.JOBS_RESEND_AFTER)
+    broker.clear()
+    assert reconcile.reconcile(now=frozen.at)["stale"] == 1
+    row = support.fresh(job)
+    assert (row.status, row.finished_at) == (Status.STALE, frozen.at)
+    assert broker == []
+
+
+def test_the_command_runs_one_pass_of_the_reconciler(trip, broker, frozen, handlers, capsys):
+    lost = support.queued(trip, handlers(support.ok))
+    runner.claim(lost.pk, "dead")
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    call_command("reconcile_jobs")
+    assert support.fresh(lost).status == QUEUED
+    assert "1 requeued" in capsys.readouterr().out
+
+
+def test_the_reconciler_is_scheduled_every_minute_under_the_name_of_its_task():
+    entry = settings.CELERY_BEAT_SCHEDULE["travelbook.jobs.reconcile"]
+    assert entry["task"] == tasks.reconcile.name == "travelbook.jobs.tasks.reconcile"
+    assert entry["schedule"] == 60
+    assert travelbook.celery_app.tasks[entry["task"]] is not None
+
+
+# --- The trip moves on -------------------------------------------------------------
+
+
+def test_a_job_of_revision_2_finishing_after_the_trip_moved_to_revision_3_is_stale(
+    trip, broker, frozen, handlers
+):
+    operation = handlers(support.ok)
+    support.moved_on(trip, 2)
+    old = support.queued(trip, operation, {"for": "revision 2"})
+    record = runner.claim(old.pk, "worker")
+    assert record.revision == 2
+    support.moved_on(trip, 3)
+    assert support.fresh(old).status == RUNNING  # a running job is not touched
+    newest = support.queued(trip, operation, {"for": "revision 3"})
+    assert tasks.run(str(newest.pk)) == SUCCEEDED
+    assert runner.finish(record, {"late": "the result of revision 2"}) == Status.STALE
+    row = support.fresh(old)
+    assert (row.status, row.result, row.lease_owner) == (Status.STALE, {}, "")
+    assert row.finished_at == frozen.at
+    # Nothing of revision 3 was overwritten.
+    assert support.fresh(newest).result == {"ok": True, "for": "revision 3"}
+    assert services.progress(trip)["counts"] == support.counts(succeeded=1, stale=0)
+
+
+def test_a_handler_that_cannot_write_what_it_made_ends_the_job_as_stale(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(support.stale))
+    assert tasks.run(str(job.pk)) == Status.STALE
+    row = support.fresh(job)
+    assert (row.result, row.attempts, row.retry_after) == ({}, 1, None)
+    assert (row.error, row.error_code, row.retryable) == ("", "", False)
+    assert broker.count(str(job.pk)) == 1  # never asked again by itself
+
+
+def test_the_job_of_a_trip_deleted_while_it_ran_ends_stale(trip, broker, frozen, handlers):
+    job = support.queued(trip, handlers(support.ok))
+    record = runner.claim(job.pk, "worker")
+    type(trip).objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    assert runner.finish(record, {"late": 1}) == Status.STALE
+    assert support.fresh(job).result == {}
+
+
+def test_the_finish_of_a_worker_that_lost_the_lease_changes_nothing_even_when_the_trip_moved(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(support.ok))
+    first = runner.claim(job.pk, "first")
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    reconcile.reconcile(now=frozen.at)
+    support.moved_on(trip, 2)
+    before = support.fresh(job)
+    assert before.status == Status.STALE  # of revision 1, queued when the trip moved on
+    assert runner.finish(first, {"by": "first"}) == runner.FENCED
+    assert support.fresh(job).status == before.status  # its worker changed nothing
+    assert support.fresh(job).result == {}
+
+
+def test_the_handler_holds_no_row_lock_while_it_runs(trip, broker, frozen, handlers):
+    """The handler makes its paid calls between its own short transactions: no
+    row of the trip or of the job stays locked while it runs. Another
+    connection locks both at once while the handler is busy, without waiting."""
+
+    def handler(job):
+        seen.append(support.at_once(lock_both_nowait))
+        return {"ok": True}
+
+    def lock_both_nowait():
+        # NOWAIT: the statement fails at once instead of waiting for a lock.
+        with transaction.atomic():
+            Job.objects.filter(pk=job.pk).select_for_update(
+                of=("trip",), nowait=True
+            ).select_related("trip").only("trip__active").first()
+            Job.objects.select_for_update(nowait=True).get(pk=job.pk)
+        return "locked"
+
+    seen = []
+    job = support.queued(trip, handlers(handler))
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    assert seen == [["locked"]], seen
+    # With the job done, the same statement waits for nobody either: the
+    # worker left no lock behind.
+    assert support.at_once(lock_both_nowait) == ["locked"]
+
+
+# --- Retry -------------------------------------------------------------------------
+
+
+def test_a_handler_that_fails_three_times_then_works_succeeds_at_its_fourth_attempt(
+    trip, broker, frozen, handlers, settings
+):
+    settings.JOBS_MAX_ATTEMPTS = 4
+
+    def handler(job):
+        if job.attempts < 4:
+            raise RuntimeError("the provider did not answer")
+        return {"attempt": job.attempts}
+
+    job = support.queued(trip, handlers(handler))
+    waits = []
+    for attempt in (1, 2, 3):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        assert (row.retryable, row.attempts, row.error_code) == (True, attempt, runner.FAILED_CODE)
+        waits.append((row.retry_after - frozen.at).total_seconds())
+        frozen.advance(waits[-1])
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    assert waits == [5, 10, 20]  # the base, then doubled
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.result, row.error, row.retry_after) == (
+        SUCCEEDED,
+        4,
+        {"attempt": 4},
+        "",
+        None,
+    )
+    assert broker.count(str(job.pk)) == 4  # one message per attempt
+
+
+def test_under_two_attempts_the_job_ends_failed_retryable_with_a_text_safe_for_the_interface(
+    trip, broker, frozen, handlers, settings, caplog
+):
+    settings.JOBS_MAX_ATTEMPTS = 2
+
+    def handler(job):
+        raise RuntimeError(
+            "key sk-live-0123456789 at C:/Users/someone/private/photo.jpg — Traceback follows"
+        )
+
+    job = support.queued(trip, handlers(handler))
+    with caplog.at_level(logging.ERROR, logger="travelbook.jobs.runner"):
+        assert tasks.run(str(job.pk)) == FAILED
+        frozen.advance(5)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+        assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.retryable, row.retry_after) == (FAILED, 2, True, None)
+    text = row.error
+    for secret in ("sk-live", "C:/", "Users", "Traceback", "RuntimeError", "photo.jpg"):
+        assert secret not in text, secret
+    assert (text, row.error_code) == (runner.FAILED_MESSAGE, runner.FAILED_CODE)
+    assert broker.count(str(job.pk)) == 2
+    assert tasks.run(str(job.pk)) is None
+    assert services.progress(trip)["failed"][0]["error"] == text
+    # The traceback is in the log, for whoever looks after the deployment.
+    lines = [line for line in caplog.text.splitlines() if "travelbook.jobs.runner" in line]
+    assert lines and any("RuntimeError" in line for line in caplog.text.splitlines())
+    assert str(job.pk) in caplog.text
+
+
+def test_an_invalid_contract_fails_the_job_once_and_it_is_never_asked_again(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(support.refuse))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.retry_after, row.attempts) == (False, None, 1)
+    assert (row.error, row.error_code) == (
+        "The output does not fit the contract.",
+        "invalid_contract",
+    )
+    frozen.advance(10000)
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+    assert broker.count(str(job.pk)) == 1
+    assert tasks.run(str(job.pk)) is None
+
+
+def test_an_operation_with_no_handler_fails_the_job_once_and_names_the_operation(
+    trip, broker, frozen
+):
+    job = support.queued(trip, "test_nobody_registered_this")
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.attempts) == (False, 1)
+    assert row.error_code == "not_registered"
+    assert "test_nobody_registered_this" in row.error
+    assert broker.count(str(job.pk)) == 1
+
+
+def test_a_lookup_error_a_handler_raises_is_not_read_as_an_unregistered_operation(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(losing_a_key))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.error_code) == (True, runner.FAILED_CODE)
+
+
+def test_another_refusal_of_a_handler_keeps_its_message_and_code_and_is_asked_again(
+    trip, broker, frozen, handlers
+):
+    job = support.queued(trip, handlers(the_provider_is_busy))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.retryable, row.error, row.error_code) == (
+        True,
+        "The provider is busy.",
+        "throttled",
+    )
+    assert row.retry_after is not None
+
+
+def test_the_backoff_doubles_is_jittered_by_a_third_and_is_capped(monkeypatch):
+    attempts = (1, 2, 3, 4, 5, 6, 7, 12)
+    monkeypatch.setattr(clock, "uniform", lambda low, high: low)  # a third down
+    down = [runner.backoff(attempt).total_seconds() for attempt in attempts]
+    monkeypatch.setattr(clock, "uniform", lambda low, high: high)  # a third up
+    up = [runner.backoff(attempt).total_seconds() for attempt in attempts]
+    nominal = [5, 10, 20, 40, 80, 160, 300, 300]  # 640 and more are capped
+    # The cap is a ceiling: the wait that doubles stops at it, the jitter
+    # moves it by a third at most, and it never goes past the cap.
+    assert down == pytest.approx([seconds * 2 / 3 for seconds in nominal])
+    assert up == pytest.approx([min(seconds * 4 / 3, 300) for seconds in nominal])
+    # With the real draw, every wait stays between the two thirds and the cap.
+    monkeypatch.undo()
+    for attempt in (1, 4, 9):
+        waits = [runner.backoff(attempt).total_seconds() for _ in range(300)]
+        base = min(5 * 2 ** (attempt - 1), 300)
+        assert min(waits) >= base * 2 / 3 - 1e-6 and max(waits) <= min(base * 4 / 3, 300) + 1e-6
+
+
+def test_the_settings_of_the_waits_are_whole_positive_seconds():
+    assert settings.JOBS_RETRY_BASE_SECONDS == 5 and settings.JOBS_RETRY_MAX_SECONDS == 300
+    assert settings.JOBS_MAX_ATTEMPTS == 4 and settings.JOBS_LEASE_SECONDS == 60
+    assert settings.JOBS_RESEND_AFTER == 120
+
+
+def test_the_backoff_uses_the_settings(monkeypatch, settings):
+    settings.JOBS_RETRY_BASE_SECONDS = 2
+    settings.JOBS_RETRY_MAX_SECONDS = 7
+    monkeypatch.setattr(clock, "uniform", lambda low, high: high)
+    assert [runner.backoff(attempt).total_seconds() for attempt in (1, 2, 3)] == pytest.approx(
+        [2 * 4 / 3, 4 * 4 / 3, 7]
+    )
+
+
+# --- The heartbeat -----------------------------------------------------------------
+
+
+def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(trip, broker, handlers, monkeypatch):
+    """With the real clock, for less than a second: the lease lasts 0.3 s and
+    the handler runs for 0.6 s. Without a heartbeat the reconciler would take
+    the job back at 0.4 s; with it there is nothing to take."""
+    monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
+    seen = {}
+
+    def handler(job):
+        seen["first"] = Job.objects.get(pk=job.pk).lease_expires_at
+        time.sleep(0.6)
+        seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+        return {"ok": True}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    try:
+        time.sleep(0.4)
+        seen["reconciled"] = reconcile.reconcile()
+    finally:
+        worker.join(10)
+    assert worker.outcome == SUCCEEDED, worker.outcome
+    assert seen["reconciled"] == NOTHING
+    assert seen["last"] > seen["first"] + timedelta(seconds=0.25)
+
+
+def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
+    trip, broker, handlers, monkeypatch
+):
+    monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.06))
+    job = support.queued(trip, handlers(support.ok))
+    with runner.Heartbeat(job.pk, "nobody-holds-this") as beat:
+        assert beat.lost.wait(5) is True
+    assert runner.extend(job.pk, "nobody-holds-this") is False
+
+
+# --- The test adapter --------------------------------------------------------------
+
+
+def test_under_the_eager_setting_a_job_runs_in_the_process_at_the_commit_through_the_same_sequence(
+    trip, handlers, monkeypatch
+):
+    assert settings.JOBS_EAGER is True  # the test profile
+    calls = []
+    reals = {name: getattr(runner, name) for name in ("claim", "finish", "extend")}
+
+    def spied(name):
+        def call(*args, **options):
+            calls.append(name)
+            return reals[name](*args, **options)
+
+        return call
+
+    for name in reals:
+        monkeypatch.setattr(runner, name, spied(name))
+
+    class Beating(runner.Heartbeat):
+        def __enter__(self):
+            calls.append("heartbeat")
+            return super().__enter__()
+
+    monkeypatch.setattr(runner, "Heartbeat", Beating)
+    operation = handlers(support.ok)
+    with transaction.atomic():
+        job, made = services.enqueue(trip, operation=operation, payload={"a": 1})
+        assert made and calls == []  # nothing runs inside the transaction
+        assert support.fresh(job).status == QUEUED
+    assert calls[0] == "claim" and "heartbeat" in calls and calls[-1] == "finish"
+    assert support.fresh(job).status == SUCCEEDED
+
+
+def test_under_the_eager_setting_a_rolled_back_transaction_runs_nothing(trip, handlers):
+    operation = handlers(support.ok)
+    with pytest.raises(RuntimeError), transaction.atomic():
+        services.enqueue(trip, operation=operation)
+        raise RuntimeError("rolled back")
+    assert not Job.objects.exists()
+
+
+def test_when_the_broker_cannot_be_reached_the_job_stays_queued_and_is_handed_over_again(
+    trip, broker, frozen, handlers, monkeypatch, settings
+):
+    def unreachable(*args, **options):
+        raise OSError("the broker is down")
+
+    monkeypatch.setattr(the_task(), "apply_async", unreachable)
+    job = support.queued(trip, handlers(support.ok))
+    assert support.fresh(job).status == QUEUED
+    assert support.fresh(job).sent_at == frozen.at
+    monkeypatch.setattr(
+        the_task(), "apply_async", lambda args, kwargs=None, **options: broker.append(args[0])
+    )
+    frozen.advance(settings.JOBS_RESEND_AFTER)
+    assert reconcile.reconcile(now=frozen.at)["resent"] == 1
+    assert broker == [str(job.pk)]
