@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Mapping
+from re import fullmatch
 
 from django.db import transaction
 
@@ -10,14 +11,15 @@ from travelbook.catalog import registry
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, members
 from travelbook.contracts.loader import payload_problems, schema
 from travelbook.contracts.problems import Problem
+from travelbook.core.errors import ApiError, conflict, invalid
 from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.interface import Image
 from travelbook.gateway.prompts import build_prompt
-from travelbook.gateway.services import accepted_provenance, complete
+from travelbook.gateway.services import accepted_provenance, complete, visual_config_version
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
 from travelbook.knowledge import refs, services
-from travelbook.knowledge.models import PhotoAnalysis
+from travelbook.knowledge.models import AnalysisStart, PhotoAnalysis
 from travelbook.trips import assets
 from travelbook.trips import services as trips
 
@@ -194,6 +196,7 @@ def prepare(job, *, completer=complete):
         result = accept(
             trip, revision=job.revision, asset_ref=asset_ref, answer=answer, job_id=job.id
         )
+        schedule_barrier(trip, revision=job.revision)
         return {"analysis_id": str(result.pk), "asset_ref": asset_ref}
 
     return PreparedResult(apply)
@@ -247,3 +250,133 @@ def enqueue_all(trip, *, revision, config_version):
             )
         )
     return queued
+
+
+@transaction.atomic
+def start(user, trip_id, *, revision, key):
+    """Seal the current input set and enqueue it exactly once.
+
+    An alias key for the same revision returns the first receipt, not a second
+    round of paid work. A key replay on a different revision is refused.
+    """
+    if type(revision) is not int or revision < 1:
+        raise invalid("Provide expected_revision.")
+    if not isinstance(key, str) or not fullmatch(r"[A-Za-z0-9_-]{1,100}", key):
+        raise invalid("Provide a valid Idempotency-Key.")
+    trip = trips.get_trip(user, trip_id)
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    prior = AnalysisStart.objects.filter(trip=trip, key=key).select_related("revision").first()
+    if prior is not None:
+        if prior.revision_id != stamp.pk:
+            raise conflict("Idempotency key was already used for a different revision.")
+        return prior.response
+    original = AnalysisStart.objects.filter(trip=trip, revision=stamp).order_by("created_at").first()
+    if original is not None:
+        response = original.response
+    else:
+        config_version = visual_config_version()
+        if not assets.active_assets_for_revision(trip, revision=revision):
+            raise conflict("Upload at least one photograph before analysis.")
+        trips.seal_for_analysis(trip, revision=revision)
+        queued = enqueue_all(trip, revision=revision, config_version=config_version)
+        response = {
+            "revision": revision,
+            "job_ids": [str(job.pk) for job in queued],
+            "asset_refs": [job.payload["asset_ref"] for job in queued],
+            "config_version": config_version,
+            "phase": "analyzing",
+        }
+    AnalysisStart.objects.create(trip=trip, revision=stamp, key=key, response=response)
+    return response
+
+
+def _sealed(trip, revision):
+    return AnalysisStart.objects.filter(
+        trip=trip, revision__number=revision
+    ).order_by("created_at").first()
+
+
+@transaction.atomic
+def schedule_barrier(trip, *, revision):
+    """No polling job can consume attempts while photos are still processing."""
+    run = _sealed(trip, revision)
+    if run is None:
+        return None  # Explicit offline service replays do not advance a trip.
+    result = coverage(trip, revision=revision)
+    if not result["ready"] or result["total"] != len(run.response["asset_refs"]):
+        return None
+    manifest = run.response
+    return jobs.enqueue(
+        trip,
+        revision=revision,
+        operation="barrier_l1",
+        input_hash=hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest(),
+        prompt_version="barrier-l1-v1",
+        config_version=manifest["config_version"],
+        payload={"start_id": str(run.pk)},
+        max_attempts=1,
+    )
+
+
+def prepare_barrier(job):
+    """Recheck coverage and successful manifest jobs under the final CAS."""
+    trip = job.trip
+
+    def apply():
+        run = _sealed(trip, job.revision)
+        if run is None or str(run.pk) != job.payload.get("start_id"):
+            raise JobFailure("invalid_contract")
+        manifest = run.response
+        result = coverage(trip, revision=job.revision)
+        current = sorted(
+            str(Ref("asset", str(asset.pk)))
+            for asset in assets.active_assets_for_revision(trip, revision=job.revision)
+        )
+        if (
+            not result["ready"]
+            or current != sorted(manifest["asset_refs"])
+            or not jobs.all_photo_jobs_succeeded(trip, manifest["job_ids"])
+        ):
+            raise JobFailure("invalid_contract")
+        trips.advance_after_analysis(trip, revision=job.revision)
+        # PR-09 attaches L2 here. Never report that grouping has already run.
+        return {"coverage": result["accepted"], "next": "l2_pending"}
+
+    return PreparedResult(apply)
+
+
+def worker_prepare(job):
+    """Registered worker path. Never synthesize fixtures for user uploads."""
+    try:
+        version = visual_config_version()
+    except ApiError:
+        raise JobFailure("budget_paused", safe_to_retry=True, paused=True) from None
+    if version != job.config_version or version == "offline-fixture-v1":
+        raise JobFailure("budget_paused", safe_to_retry=True, paused=True)
+    return prepare(job)
+
+
+@transaction.atomic
+def status(trip):
+    """Current revision progress with a bounded per-photo retry target."""
+    revision = trip.current_revision
+    result = coverage(trip, revision=revision)
+    active = [
+        str(Ref("asset", str(asset.pk)))
+        for asset in assets.active_assets_for_revision(trip, revision=revision)
+    ]
+    records = jobs.photo_jobs(trip, active)
+    missing = set(result["missing"])
+    photos = []
+    for ref in active:
+        job = records.get(ref, {})
+        photos.append(
+            {
+                **job,
+                "asset_ref": ref,
+                "analysis_status": "accepted" if ref not in missing else job.get(
+                    "status", "not_started"
+                ),
+            }
+        )
+    return {**result, "photos": photos}

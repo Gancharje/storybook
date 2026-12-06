@@ -50,9 +50,7 @@ def render(proxy, response):
         x2 = max(x1, math.ceil(box[2] * width) - 1)
         y2 = max(y1, math.ceil(box[3] * height) - 1)
         color = (220, 40, 40) if item["certainty"] == "visible" else (255, 180, 0)
-        draw.rectangle(
-            (x1, y1, x2, y2), outline=color, width=max(1, min(width, height) // 200)
-        )
+        draw.rectangle((x1, y1, x2, y2), outline=color, width=max(1, min(width, height) // 200))
         draw.text((x1, max(0, y1 - 12)), str(index), fill=color)
     return output
 

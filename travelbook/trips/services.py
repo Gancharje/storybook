@@ -35,7 +35,7 @@ from travelbook.core.storage import (
     parse_key,
 )
 from travelbook.trips.limits import as_json, current
-from travelbook.trips.models import Asset, Language, Revision, Trip
+from travelbook.trips.models import Asset, Language, Phase, Revision, StageStatus, Trip
 from travelbook.trips.rules import NAME_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -230,3 +230,28 @@ __all__ = [
     "trip_payload",
     "trips_of",
 ]
+
+
+@transaction.atomic
+def seal_for_analysis(trip, *, revision):
+    """Transition once under the same row lock as photo upload/removal."""
+    stamp = revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase", "stage_status", "consent_at"])
+    if trip.phase not in {Phase.DRAFT, Phase.INGESTING} or not trip.consent_at:
+        raise conflict("The photo snapshot is not open for analysis.")
+    trip.phase = Phase.ANALYZING
+    trip.stage_status = StageStatus.OK
+    trip.save(update_fields=["phase", "stage_status", "updated_at"])
+    return stamp
+
+
+@transaction.atomic
+def advance_after_analysis(trip, *, revision):
+    """Only the L1 barrier calls this after proving exact coverage."""
+    revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase != Phase.ANALYZING:
+        raise conflict("The trip is not analyzing.")
+    trip.phase = Phase.GROUPING
+    trip.stage_status = StageStatus.OK
+    trip.save(update_fields=["phase", "stage_status", "updated_at"])

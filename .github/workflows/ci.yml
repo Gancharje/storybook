@@ -344,7 +344,7 @@ jobs:
           owner = users.objects.get(username="invited")
           trip = trips.create_trip(owner, name="queue-restart-smoke", language="en", consent=True)
           def queue(key):
-              return jobs.enqueue(trip, revision=1, operation="l1", input_hash=key * 64, prompt_version="synthetic", config_version="synthetic", payload={"fixture": True})
+              return jobs.enqueue(trip, revision=1, operation="l4", input_hash=key * 64, prompt_version="synthetic", config_version="synthetic", payload={"fixture": True})
           normal = queue("a")
           tasks.run_job.delay(str(normal.pk))
           dispatch = jobs._dispatch

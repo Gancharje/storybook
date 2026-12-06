@@ -426,3 +426,18 @@ class PhotoAnalysis(Stamped):
 
     def __str__(self):
         return f"Analysis {self.asset_ref}"
+
+
+class AnalysisStart(Stamped):
+    """Immutable response to an explicit analyze request, including the sealed job list."""
+
+    key = models.CharField(max_length=100)
+    response = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="knowledge_analysis_key"),
+        ]
+
+    def __str__(self):
+        return f"Analysis start {self.pk}"
