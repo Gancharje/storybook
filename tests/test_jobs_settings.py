@@ -33,13 +33,22 @@ def test_the_eager_adapter_is_on_in_the_test_profile_alone():
         "import travelbook.settings.base as b; print(b.JOBS_EAGER)",
     )
     assert process.last_line(result) == "False"
+    # In production the environment cannot turn it on: the profile fixes it.
     result = process.run_process(
         "travelbook.settings.production",
-        {"DJANGO_SECRET_KEY": "k" * 60, "ALLOWED_HOSTS": "localhost"},
+        {"DJANGO_SECRET_KEY": "k" * 60, "ALLOWED_HOSTS": "localhost", "JOBS_EAGER": "true"},
         "-c",
         "import travelbook.settings.production as p; print(p.JOBS_EAGER)",
     )
     assert process.last_line(result) == "False"
+    # Elsewhere a true in the environment is read.
+    result = process.run_process(
+        "travelbook.settings.base",
+        {"JOBS_EAGER": "true"},
+        "-c",
+        "import travelbook.settings.base as b; print(b.JOBS_EAGER)",
+    )
+    assert process.last_line(result) == "True"
 
 
 def test_the_environment_sets_the_jobs_settings():
