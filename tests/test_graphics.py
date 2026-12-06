@@ -15,13 +15,13 @@ and slot draw the same bytes twice.
 import io
 import re
 import struct
-import xml.etree.ElementTree as ET
 import zlib
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
+from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
 from travelbook.artwork.graphics.base import Graphic
@@ -580,7 +580,7 @@ def _oversized_header() -> bytes:
 
 
 def _text_nodes(graphic: Graphic) -> list[str]:
-    root = ET.fromstring(graphic.svg.encode("utf-8"))
+    root = strict.parse(graphic.svg)
     return [element.text or "" for element in root.iter("{http://www.w3.org/2000/svg}text")]
 
 

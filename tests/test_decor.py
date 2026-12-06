@@ -11,11 +11,11 @@ foreignObject, no external reference, unique ids.
 
 import io
 import re
-import xml.etree.ElementTree as ET
 
 import pytest
 from PIL import Image
 
+from tests import svg as strict
 from travelbook.artwork.decor import Decor, decor, placement
 from travelbook.artwork.decor.texture import grain_png_bytes
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
@@ -95,21 +95,22 @@ def test_a_slot_rule_defaults_the_clip_to_the_slot():
 
 
 def test_a_decoration_draws_no_text():
-    # No text anywhere: in particular the seal (D05) imitates no official
-    # stamp, which would need a lettering, a date ring or a notched border.
+    # No text anywhere: in particular the stamp (D05) carries decorative
+    # lettering that is not lettering of any language, so it imitates no
+    # official inscription and no fake document mark.
     for decor_id in IDS:
         made = placement(decor(decor_id), SLOT, decor(decor_id).z_order, None)
         assert made.texts == ()
-        root = ET.fromstring(made.svg.encode("utf-8"))
-        assert root.iterfind(".//{http://www.w3.org/2000/svg}text") is not None
+        root = strict.parse(made.svg)
         assert list(root.iter("{http://www.w3.org/2000/svg}text")) == []
+        assert list(root.iter("{http://www.w3.org/2000/svg}tspan")) == []
 
 
 def test_the_seal_is_no_document_mark():
     made = placement(decor("D05"), SLOT, decor("D05").z_order, None)
     # circles and a scalloped outline only: no rect of a border, no dashes of
     # a perforated ticket edge, no machine zone
-    root = ET.fromstring(made.svg.encode("utf-8"))
+    root = strict.parse(made.svg)
     tags = {element.tag.split("}")[-1] for element in root.iter()}
     assert tags <= {"svg", "defs", "polygon", "circle"}
 
@@ -159,7 +160,7 @@ ALLOWED_TAGS = frozenset(
 
 def assert_safe(graphic: Graphic) -> None:
     """The drawing parses as XML and holds nothing it must not hold."""
-    root = ET.fromstring(graphic.svg.encode("utf-8"))
+    root = strict.parse(graphic.svg)
     assert root.tag == f"{SVG_NS}svg"
     problems: list[str] = []
     ids: list[str] = []
