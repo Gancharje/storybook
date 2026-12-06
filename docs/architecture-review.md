@@ -83,8 +83,9 @@ registers its handlers in the task registry at start-up. That keeps
 
 Reference resolution: `core.refs` parses the syntax only. Each owning module
 registers a resolver for its kinds at start-up; resolution always checks that
-the target belongs to the same trip and is active. `core` imports no domain
-module.
+the target belongs to the same trip and is active, and answers with a verdict
+(`RESOLVED`, `RESERVED`, `DANGLING`, `INACTIVE`, `STALE`, `UNOWNED`) instead of
+a bare `None` (PR-03, ADR-0032). `core` imports no domain module.
 
 `core` also does no input or output, with the exceptions that are fixed here
 so that they do not grow. The readiness probe (`core.health`, behind
@@ -511,8 +512,8 @@ For the named PR:
 |---|---|
 | PR-01 | Resolved: stack locked (ADR-0018), image and Compose layout (ADR-0022). The reconciler schedule moves to PR-05, where the reconciler exists |
 | PR-02 | Resolved: accounts, trips, storage and the error shape (ADR-0027 … ADR-0030). Abuse protection and the invitation throttle move to PR-30, where the handoff names them; `Idempotency-Key` and `expected_revision` come with PR-05 |
-| PR-05 | The revision a result is stamped with is guarded against a stale writer; until then `Trip.current_revision` and the `Revision` rows are tied together by the services alone |
-| PR-03 | Hash-checked import of schemas and catalogs; validator interface |
+| PR-05 | The compare-and-set of a worker's commit. Since PR-03 a stale writer is refused with 409 by `trips.services.revision_in_force` (ADR-0032) |
+| PR-03 | Resolved: contracts, prompts and registry imported and hash-checked; references resolved by their owners; evidence written once down to a trigger (ADR-0032). The resolvers of the kinds without a model come with their pull requests |
 | PR-07 | Price snapshot format, conservative estimation formula, reconciliation of unknown outcomes |
 | PR-11, PR-14 | Exact counters and release rules of the step budget under races |
 | PR-15 | Invalidation granularity between L4-derived data and the plan |
