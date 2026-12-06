@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import logging
 import math
-import random
 import re
 import traceback
 from collections.abc import Iterator, Mapping, Sequence
@@ -88,6 +87,7 @@ from travelbook.gateway.transport import (
     fingerprint,
     messages,
 )
+from travelbook.jobs import clock
 
 logger = logging.getLogger(__name__)
 
@@ -289,8 +289,10 @@ def api_error(
         if retry_after is not None:
             # (PR-07) What the job runner waits: the provider's delay and a
             # jitter of at most a third of it, so that what was refused
-            # together does not ask again all at one moment.
-            details["retry_after_seconds"] = retry_after + random.uniform(0, retry_after / 3)
+            # together does not ask again all at one moment. The draw comes
+            # from the jobs clock: the system's source, so that workers that
+            # start together do not draw one sequence.
+            details["retry_after_seconds"] = retry_after + clock.uniform(0, retry_after / 3)
     return ApiError(code, message, status, details, retryable=retryable, job_id=job_id)
 
 

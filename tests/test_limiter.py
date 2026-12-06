@@ -267,9 +267,9 @@ def test_a_provider_rate_limit_carries_the_wait_with_a_jitter_of_at_most_a_third
         assert (error.code, error.status, error.retryable) == ("rate_limited", 429, True)
         return error.details
 
-    monkeypatch.setattr(completer.random, "uniform", lambda low, high: 0.0)
+    monkeypatch.setattr(completer.clock, "uniform", lambda low, high: 0.0)
     assert refused()["retry_after_seconds"] == retry_after  # never below Retry-After
-    monkeypatch.setattr(completer.random, "uniform", lambda low, high: third)
+    monkeypatch.setattr(completer.clock, "uniform", lambda low, high: third)
     assert refused()["retry_after_seconds"] == pytest.approx(retry_after + third)  # at most
     monkeypatch.undo()
     for _ in range(20):  # and any jitter the gateway draws stays between the two
