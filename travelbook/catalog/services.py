@@ -36,7 +36,7 @@ from travelbook.contracts.loader import VERSION, payload_problems, request_item_
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
-from travelbook.core.refs import KINDS, LocalIds, Ref
+from travelbook.core.refs import KINDS, LocalIds, Ref, valid_id
 from travelbook.trips import services as trips
 
 # The reference members of a payload, and the kind each one must have. The id
@@ -230,6 +230,18 @@ def create_checked_request(
             dependencies=dependencies,
             path=path,
         )
+        # A request of a model response names its local ID; one the host
+        # makes has none. The contract of the output asks for it there.
+        if producer != Producer.HOST and (
+            not isinstance(item, dict) or not valid_id(item.get("local_id"))
+        ):
+            problems.append(
+                Problem(
+                    f"{path}.local_id",
+                    "local_id",
+                    "a request made by a model response names its local ID",
+                )
+            )
         if activation is not None and not isinstance(activation, dict):
             problems.append(Problem("$", "activation", "activation is an object, or nothing"))
         representation = allowed_representation

@@ -1533,6 +1533,14 @@ def test_a_request_made_by_the_host_meets_the_contract_of_its_item(world, trip):
     # ``activation`` is not on the wire: the problem names the request itself.
     assert (refused_activation[0]["path"], refused_activation[0]["code"]) == ("$", "activation")
     assert catalog.create_request(trip, picture, producer="host").status == RequestStatus.CANDIDATE
+    # A request the host makes is not part of a model response: it has no
+    # local ID, and that is not a missing member.
+    del picture["local_id"]
+    made = catalog.create_request(trip, picture, producer="host")
+    assert made.status == RequestStatus.CANDIDATE and made.subject_ref == "asset:p01"
+    # A request of a model response without its local ID is still refused.
+    problem = refused(catalog.create_request, trip, picture, producer="L1")[0]
+    assert (problem["path"], problem["code"]) == ("$.local_id", "local_id")
 
 
 def test_a_text_asked_for_by_l1_to_l4_is_stored_only_through_knowledge(world, trip):

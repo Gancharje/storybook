@@ -993,9 +993,10 @@ runner and the gateway.
    still be removed; no service deletes a claim or evidence on its own.
 10. A text asked for by L1–L4 is stored only through `knowledge.services`,
     which applies the rule of the text; a request the host makes is checked
-    against the contract of a request item; an id written as a UUID has one
-    spelling; one output is read up to 32 MiB, more than the schemas allow
-    for a trip of 200 photos.
+    against the contract of a request item, except its local ID — only a
+    request of a model response has one, and the catalog asks for it there;
+    an id written as a UUID has one spelling; one output is read up to
+    32 MiB, more than the schemas allow for a trip of 200 photos.
 
 **Consequences.** A dangling, inactive, stale or unconfirmed reference is
 told apart at every layer and reported with its reason. A kind without a

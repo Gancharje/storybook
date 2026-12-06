@@ -265,8 +265,18 @@ def payload_problems(
 # What the catalog reads itself in a request item: the typed payload, the
 # references and the type with its role. Every other member is checked here
 # against the contract of the output, so that a request made by the host --
-# which no layer schema has seen -- meets the same limits.
-_READ_BY_CATALOG = ("payload", "subject_ref", "scope_ref", "source_refs", "type", "role")
+# which no layer schema has seen -- meets the same limits. The local ID is
+# not required: it names an item of a model response, and a request the host
+# makes is not part of one (the contract of an output asks for it there).
+_READ_BY_CATALOG = (
+    "payload",
+    "subject_ref",
+    "scope_ref",
+    "source_refs",
+    "type",
+    "role",
+    "local_id",
+)
 
 
 @cache
