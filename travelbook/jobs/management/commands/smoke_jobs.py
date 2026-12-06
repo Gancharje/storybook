@@ -11,14 +11,17 @@ the product is asked: no model, no photo.
 * ``start --seconds N`` — queue a job that runs for ``N`` seconds and wait
   until the worker holds it. Its id is on the last line.
 * ``await --job ID --expect succeeded | recovered | stale`` — wait until the
-  job ended and say what ended it. ``recovered``: the worker that held it was
-  killed, its lease ran out, the reconciler queued the job again and another
-  worker finished it — two attempts. ``stale``: the trip moved on to its next
-  revision while it ran.
+  job ended and say what ended it. ``succeeded`` (the default): the worker
+  finished it in one attempt — a job that was run again is not that.
+  ``recovered``: the worker that held it was killed, its lease ran out, the
+  reconciler queued the job again and another worker finished it — two
+  attempts. ``stale``: the trip moved on to its next revision while it ran.
 
-While ``await`` waits it runs the pass of the reconciler every second — the
-same one the periodic task makes every minute — so that a job whose worker
-died is not kept waiting for the minute.
+While ``await`` waits the command does nothing but look: it runs no pass of
+the reconciler by hand. The pass that queues a job whose worker died is the
+one beat schedules inside the worker, every minute (``CELERY_BEAT_SCHEDULE``)
+— so the step that calls this proves that beat, and not a pass of its own.
+The wait (150 s) covers the lease (60 s) and the minute of beat after it.
 
 The command reaches the trip only through its jobs (``jobs`` imports nothing
 of ``trips`` or of the accounts): the trip is made, advanced and removed by
@@ -35,7 +38,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
-from travelbook.jobs import reconcile, services, smoke
+from travelbook.jobs import services, smoke
 from travelbook.jobs.models import ENDED, Job, Status
 
 PHASES = ("once", "start", "await")
@@ -55,7 +58,13 @@ class Command(BaseCommand):
             help="The revision the trip is in (its first job).",
         )
         parser.add_argument("--job", default=None, help="The job to wait for (await).")
-        parser.add_argument("--expect", default="succeeded", choices=EXPECTATIONS)
+        parser.add_argument(
+            "--expect",
+            default="succeeded",
+            choices=EXPECTATIONS,
+            help="succeeded: ended so in one attempt; recovered: run again by another "
+            "worker after the lease of the first ran out; stale: of a revision left.",
+        )
         parser.add_argument(
             "--seconds", type=int, default=20, help="How long the job runs (start)."
         )
@@ -170,8 +179,10 @@ class Command(BaseCommand):
                 f"the job is {job.status} after {job.attempts} attempt(s) and keeps {job.result}",
             )
         else:
+            # One attempt, and no other: a job that was lost on the way and
+            # run again ended succeeded too, and that is not what was asked.
             self.expect(
-                job.status == Status.SUCCEEDED,
+                job.status == Status.SUCCEEDED and job.attempts == 1,
                 f"the job is {job.status} after {job.attempts} attempt(s): {job.error}",
             )
         self.stdout.write(f"await: job {job.id} ended {job.status} after {job.attempts} attempt(s)")
@@ -181,7 +192,8 @@ class Command(BaseCommand):
     def wait(self, job_id, statuses, limit: int) -> Job:
         """The job as soon as it is in one of ``statuses``; an error when it is
         not within ``limit`` seconds. Nothing is ever lost silently: the state
-        of the job is said when the wait ends."""
+        of the job is said when the wait ends. Nothing is done for the job
+        here: the worker and the reconciler that beat schedules move it."""
         deadline = time.monotonic() + limit
         while True:
             try:
@@ -195,7 +207,6 @@ class Command(BaseCommand):
                     f"Job {job_id} is still {job.status} after {limit} s "
                     f"({job.attempts} attempt(s), error: {job.error or 'none'})."
                 )
-            reconcile.reconcile()
             time.sleep(1)
 
     def expect(self, condition, message: str) -> None:

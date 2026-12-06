@@ -23,8 +23,10 @@ from travelbook.jobs import registry, services
 from travelbook.jobs.interface import Job
 
 OPERATION = "smoke"
-# A smoke job never waits longer than this, whatever its payload says.
-MAX_SECONDS = 30
+# A smoke job never waits longer than this, whatever its payload says. Longer
+# than the lease of a job (60 s): the step of the CI runs one that outlives
+# its lease, to see the heartbeat of its worker keep it.
+MAX_SECONDS = 90
 
 
 def handler(job: Job) -> dict:

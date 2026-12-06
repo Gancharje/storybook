@@ -20,7 +20,7 @@ from django.core.management.base import CommandError
 from django.db import connection, transaction
 
 from tests import test_jobs_support as support
-from travelbook.jobs import registry, runner, services, smoke, tasks
+from travelbook.jobs import reconcile, registry, runner, services, smoke, tasks
 from travelbook.jobs.models import Job, Status
 from travelbook.trips import services as trips
 from travelbook.trips.models import Revision, Trip
@@ -98,6 +98,45 @@ def workers(broker):
     for worker in started:
         worker.join(10)
     assert not any(worker.is_alive() for worker in started)
+
+
+class Beat(threading.Thread):
+    """Beat as the worker runs it: a pass of the reconciler now and then, in a
+    thread of its own, until ``stop`` is set. The worker makes one a minute;
+    the test one every few hundredths of a second, for no test waits."""
+
+    def __init__(self, every: float):
+        self.every = every
+        self.stop = threading.Event()
+        self.passes = 0
+        super().__init__(daemon=True)
+
+    def run(self):
+        try:
+            while not self.stop.is_set():
+                reconcile.reconcile()
+                self.passes += 1
+                self.stop.wait(self.every)
+        finally:
+            connection.close()
+
+
+@pytest.fixture
+def beat():
+    """Start beat of the test and stop it when the test ends."""
+    started = []
+
+    def start(every: float = 0.02) -> Beat:
+        started.append(Beat(every))
+        started[-1].start()
+        return started[-1]
+
+    yield start
+    for thread in started:
+        thread.stop.set()
+    for thread in started:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in started)
 
 
 def command(*arguments) -> str:
@@ -259,12 +298,12 @@ def job_id(held: dict) -> str:
 
 
 def test_await_says_a_job_whose_worker_died_was_finished_by_another(
-    trip, broker, frozen, workers, gate, monkeypatch, settings
+    trip, broker, frozen, workers, beat, gate, monkeypatch, settings
 ):
     """The worker that held the job is killed: its lease runs out, the pass of
-    the reconciler that the command makes queues the job again, and a second
-    worker finishes it — two attempts in all. The clock of the command is the
-    frozen one: every second it would sleep, it advances the clock instead."""
+    the reconciler that beat makes queues the job again, and a second worker
+    finishes it — two attempts in all. The command only looks. The clock is
+    the frozen one: every second the command would sleep, the test moves it."""
     settings.JOBS_LEASE_SECONDS = 5
     # The worker that took the job died with it: nobody started the handler.
     thread, held = in_a_thread(
@@ -280,10 +319,11 @@ def test_await_says_a_job_whose_worker_died_was_finished_by_another(
     job = Job.objects.get(pk=job_id(held))
     assert job.status == Status.RUNNING
 
-    # A new worker process, as the restart policy starts one. Every second the
-    # command would sleep it moves the frozen clock instead: the lease runs out
-    # in no real time, and the pass of the reconciler the command makes queues
-    # the job again.
+    # A new worker process, as the restart policy starts one, and beat with
+    # it: a pass of the reconciler now and then, as the worker makes one every
+    # minute. Every second the command would sleep the test moves the frozen
+    # clock instead: the lease runs out in no real time, and the pass of beat
+    # queues the job again.
     def a_second(seconds: float) -> None:
         # The clock moves only while the dead worker holds the job. The attempt
         # that comes after holds a lease of its own and works in real time: a
@@ -303,12 +343,47 @@ def test_await_says_a_job_whose_worker_died_was_finished_by_another(
     worker = workers(1)[0]
     until(lambda: len(worker.answered) == len(broker))
     assert worker.answered == [None]
+    ticking = beat()
     gate.open.set()
     last = command("--trip", str(trip.id), "await", "--job", str(job.pk), "--expect", "recovered")
     assert last == f"await: job {job.pk} ended succeeded after 2 attempt(s)"
+    assert ticking.passes > 0
     row = Job.objects.get(pk=job.pk)
     assert row.result == {"runs": 2, "slept": 20}
     assert broker.count(str(job.pk)) == 2  # the lost message, and the one after the lease ran out
+
+
+def test_the_command_runs_no_pass_of_the_reconciler_by_hand(
+    trip, broker, frozen, workers, gate, monkeypatch
+):
+    """What queues a job whose worker died is the pass that beat schedules, in
+    the worker. The command only looks: the step of the CI proves beat, and
+    not a pass the command made on its own."""
+
+    def by_hand(**options):
+        raise AssertionError("the command ran the reconciler by hand")
+
+    monkeypatch.setattr(reconcile, "reconcile", by_hand)
+    gate.open.set()
+    workers()
+    job, _made = services.enqueue(trip, operation=smoke.OPERATION, payload={"seconds": 2})
+    last = command("--trip", str(trip.id), "await", "--job", str(job.id))
+    assert last == f"await: job {job.id} ended succeeded after 1 attempt(s)"
+
+
+def test_await_refuses_a_job_that_ran_again_where_one_attempt_was_expected(
+    trip, broker, frozen, workers, gate
+):
+    """A restart that lost the job and needed a second attempt is not the warm
+    shutdown the step asks about: ``succeeded`` means one attempt."""
+    gate.open.set()
+    workers()
+    job, _made = services.enqueue(trip, operation=smoke.OPERATION, payload={"seconds": 2})
+    until(lambda: Job.objects.get(pk=job.pk).status == Status.SUCCEEDED)
+    Job.objects.filter(pk=job.pk).update(attempts=2)
+    for arguments in ((), ("--expect", "succeeded")):
+        with pytest.raises(CommandError, match="succeeded after 2 attempt"):
+            command("--trip", str(trip.id), "await", "--job", str(job.pk), *arguments)
 
 
 def test_await_needs_a_job_that_exists(trip, broker, frozen):
