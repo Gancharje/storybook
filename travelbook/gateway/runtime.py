@@ -2,16 +2,18 @@
 
 Offline (the default) a completer answers from recorded fixtures and nothing
 of the live transport is made: no client, no socket, no key. Live, a
-completer needs the key and a budget guard: until PR-07 gives one, live mode
-has no completer -- asking for one raises an ``ApiError`` that says so, and
-that happens before any transport exists, so that no paid call can be made
-before the budget stands in front of it.
+completer needs the key and stands behind the budget guard of PR-07
+(``gateway.budget.BudgetGuard`` -- the one given, or the guard of the
+settings, made here) and the limiter: no paid call is made unguarded, and a
+cap that cannot be read stops the completer before a transport exists.
 
 There is no third mode and no way from one to the other at run time: a mode
 is a setting, read when a completer is asked for.
 
-``probe`` is the capability probe of PR-07. It makes paid calls. Nothing
-calls it on its own: it is run live only by the PR-07 smoke, under its cap.
+``probe`` is the scripted capability check of PR-07: it makes three calls to
+a transport it is given and asks no guard. Nothing calls it on its own. The
+live gate is the command ``gateway_probe --live --stage <stage>``, which
+runs through the guarded completer.
 """
 
 from __future__ import annotations
@@ -23,8 +25,7 @@ from typing import Any
 from django.conf import settings
 
 from travelbook.contracts.parsing import NotAnObject, parse_output
-from travelbook.core.errors import ApiError
-from travelbook.gateway import config
+from travelbook.gateway import budget, config, limiter
 from travelbook.gateway.interface import Completer, Guard, Image
 from travelbook.gateway.transport import (
     Fixture,
@@ -36,10 +37,6 @@ from travelbook.gateway.transport import (
 )
 
 MODES = ("offline", "live")
-
-# The status of a service that is not there yet (``core.errors`` names no
-# constant for it).
-SERVICE_UNAVAILABLE = 503
 
 # What the probe asks for: synthetic text and one synthetic picture, never
 # anything of a person. The names of the parameters are those of the OpenAI
@@ -70,9 +67,9 @@ def default_completer(
 
     Offline: over the fixture transport -- ``fixtures`` is an iterable of
     fixtures or a directory of fixture files; without it every call ends
-    ``no_fixture``. Live: over the live transport, behind ``guard``. Without
-    a guard there is no live completer (PR-07), and that is an ``ApiError``
-    raised before a transport is made."""
+    ``no_fixture``. Live: over the live transport, behind ``guard`` -- the one
+    given, or the budget guard of PR-07 made from the settings -- and with a
+    place taken from the limiter around every attempt."""
     from travelbook.gateway.completer import make_completer
     from travelbook.gateway.transport import FixtureTransport
 
@@ -86,17 +83,12 @@ def default_completer(
     if not getattr(settings, "RUNWARE_API_KEY", ""):
         raise config.ConfigError("RUNWARE_API_KEY is not set: LLM_MODE is live")
     if guard is None:
-        raise ApiError(
-            "budget_guard_missing",
-            "Live model calls wait for the budget guard (PR-07). None was given, "
-            "so no call was made.",
-            SERVICE_UNAVAILABLE,
-            {"mode": "live"},
-            retryable=False,
-        )
+        # (PR-07) Before a transport exists: a cap that cannot be read stops
+        # the completer here, with nothing made that could ask the provider.
+        guard = budget.BudgetGuard()
     from travelbook.gateway.transport import RunwareTransport
 
-    return make_completer(transport=RunwareTransport(), guard=guard)
+    return make_completer(transport=RunwareTransport(), guard=guard, limiter=limiter.default())
 
 
 # --- The probe (PR-07) ---------------------------------------------------------------------
@@ -146,11 +138,11 @@ def _ask(transport: Transport, request: Request, expected: Mapping[str, Any]) ->
 
 
 def probe(transport: Transport, image: Image) -> dict[str, Any]:
-    """The capability probe of PR-07: three calls to the given transport,
-    under the cap of the caller -- text, vision and a JSON mode check -- on
-    synthetic input only. It writes no ``ModelCall`` row and asks no guard:
-    PR-07's smoke runs it, reserves for it and keeps its result.
-
+    """The scripted capability check of PR-07: three calls to the given
+    transport -- text, vision and a JSON mode check -- on synthetic input
+    only. It writes no ``ModelCall`` row and asks no guard: it is the offline
+    check, over a scripted transport. The live gate, which reserves and
+    settles every call, is ``gateway_probe --live``.
     What it reports, per call: whether an answer was accepted, else its
     category; the usage the provider reported (each count possibly None),
     a cost the provider returned, its request id, how long it took. And which

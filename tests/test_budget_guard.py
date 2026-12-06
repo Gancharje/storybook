@@ -36,15 +36,23 @@ CENTS = D("0.00000001")
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture
-def caps(settings):
-    """A priced snapshot and a project budget; no development caps, no counters."""
+def configure(settings, **changes) -> None:
+    """The settings of a priced, capped run: the synthetic snapshot, a project
+    budget, and no development caps and no counters unless a test sets them."""
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.PROJECT_BUDGET_USD = D("1.00")
     settings.DEV_TOTAL_BUDGET_USD = None
     settings.DEV_STAGE_BUDGETS_PATH = None
     settings.MAX_LLM_CALLS = None
     settings.MAX_PROJECT_TOKENS = None
+    for name, value in changes.items():
+        setattr(settings, name, value)
+
+
+@pytest.fixture
+def caps(settings):
+    """A priced snapshot and a project budget; no development caps, no counters."""
+    configure(settings)
     return settings
 
 

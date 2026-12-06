@@ -24,6 +24,11 @@ an answer that satisfies all three -- or an ``ApiError``. In order:
    told (``guard.settle``).
 6. The answer of the accepted attempt goes back to the layer.
 
+Before 2, an attempt takes a place among the calls in flight (``limiter``,
+PR-07): a call that cannot get one at once is refused ``busy`` and has
+written and reserved nothing. The place is held until the attempt is
+settled.
+
 An estimate is an upper bound and never an actual. Actual usage is only what
 the provider reported; an actual cost comes from that usage and the price
 snapshot, or from a cost the provider returned. Where nothing was reported
@@ -39,9 +44,12 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 import re
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
@@ -152,6 +160,27 @@ def attempts_allowed() -> int:
     return max(1, min(2, wanted))
 
 
+# --- The parameter of the probe (PR-07) ----------------------------------------------------
+
+# The response format one logical call is asked with, for the block: the
+# probe of PR-07 uses it to find out whether a model honours JSON mode. No
+# layer names a format -- the snapshot documents none for a model -- and the
+# answer of such a call is judged by the same local validation as any other.
+_RESPONSE_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "travelbook_gateway_response_format", default=None
+)
+
+
+@contextmanager
+def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
+    """Ask the logical calls of the block with this ``response_format``."""
+    token = _RESPONSE_FORMAT.set(value)
+    try:
+        yield
+    finally:
+        _RESPONSE_FORMAT.reset(token)
+
+
 def ended(category: str) -> tuple[str, Decimal | None]:
     """``(status, actual cost)`` of an attempt that gave no answer for
     ``category``. Refused before it ran: ``failed`` and nothing owed. Of
@@ -257,6 +286,11 @@ def api_error(
     if category == RATE_LIMITED:
         # Whole seconds, never rounded down; None when the provider gave none.
         details["retry_after"] = None if retry_after is None else math.ceil(retry_after)
+        if retry_after is not None:
+            # (PR-07) What the job runner waits: the provider's delay and a
+            # jitter of at most a third of it, so that what was refused
+            # together does not ask again all at one moment.
+            details["retry_after_seconds"] = retry_after + random.uniform(0, retry_after / 3)
     return ApiError(code, message, status, details, retryable=retryable, job_id=job_id)
 
 
@@ -315,12 +349,28 @@ def judge(
 
 
 class _Completer:
-    """``make_completer`` makes one. It holds the transport and the guard and
-    nothing else: no state between calls."""
+    """``make_completer`` makes one. It holds the transport, the guard and the
+    limiter and nothing else: no state between calls."""
 
-    def __init__(self, *, transport: Transport, guard: Guard | None):
+    def __init__(
+        self,
+        *,
+        transport: Transport,
+        guard: Guard | None,
+        limiter: Any = None,
+    ):
         self.transport = transport
         self.guard = guard
+        self.limiter = limiter
+
+    def _held(self, prompt: Prompt, job_id: str | None):
+        """A place among the calls in flight for this attempt (PR-07): of the
+        vision kind when the prompt carries a picture, else of the text kind.
+        Without a limiter -- a scripted test, the offline adapter -- nothing
+        is held."""
+        if self.limiter is None:
+            return nullcontext()
+        return self.limiter.place("vision" if prompt.images else "text", job_id=job_id)
 
     def __call__(
         self,
@@ -372,71 +422,76 @@ class _Completer:
         note = ""
         call: ModelCall | None = None
         for attempt in range(1, attempts_allowed() + 1):
-            if attempt > 1:
-                # 4. The one repair: the same request with the problems added.
-                note = repair_note(problems)
-                built = messages(prompt.system, prompt.user, prompt.images, repair=note)
-            input_tokens, output_tokens = estimate(prompt, repair=note)
-            # 2. The row, prepared, with the estimate.
-            call = ModelCall.objects.create(
-                job_id=job_pk,
-                operation=operation,
-                attempt=attempt,
-                model=model,
-                request_fingerprint=digest,
-                prompt_version=version,
-                config_version=price.version,
-                price_snapshot=snapshots,
-                estimated_cost_usd=price.cost(
-                    input_tokens=input_tokens, output_tokens=output_tokens
-                ),
-            )
-            # 3. The guard reserves, in its own transaction.
-            if self.guard is not None:
-                try:
-                    self.guard.reserve(call)
-                except ApiError:
-                    # Over before anything was asked: the record says so. The
-                    # guard refused it and needs no settlement.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.BUDGET,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                    )
-                    raise
-                except Exception as error:
-                    # A fault of the guard: nothing was asked. The record says
-                    # so, and the fault is not hidden.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.INTERNAL,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                    )
-                    self._fault(call, error)
-                    raise
-            request = Request(
-                model=model,
-                messages=tuple(built),
-                max_output_tokens=bound,
-                response_format=None,  # nothing the snapshot documents for the model
-                operation=operation,
-                fingerprint=digest,
-                selector=prompt.selector,
-            )
-            answer, problems = self._attempt(request, call, price, schema, validate, job_id)
-            # 6. The answer of the accepted attempt.
-            if answer is not None:
-                return answer
+            # A place among the calls in flight, before anything is written or
+            # reserved (PR-07): a refusal here leaves no row and holds no money.
+            with self._held(prompt, job_id):
+                if attempt > 1:
+                    # 4. The one repair: the same request with the problems added.
+                    note = repair_note(problems)
+                    built = messages(prompt.system, prompt.user, prompt.images, repair=note)
+                input_tokens, output_tokens = estimate(prompt, repair=note)
+                # 2. The row, prepared, with the estimate.
+                call = ModelCall.objects.create(
+                    job_id=job_pk,
+                    operation=operation,
+                    attempt=attempt,
+                    model=model,
+                    request_fingerprint=digest,
+                    prompt_version=version,
+                    config_version=price.version,
+                    price_snapshot=snapshots,
+                    estimated_cost_usd=price.cost(
+                        input_tokens=input_tokens, output_tokens=output_tokens
+                    ),
+                )
+                # 3. The guard reserves, in its own transaction.
+                if self.guard is not None:
+                    try:
+                        self.guard.reserve(call)
+                    except ApiError:
+                        # Over before anything was asked: the record says so. The
+                        # guard refused it and needs no settlement.
+                        self._end(
+                            call,
+                            None,
+                            Status.FAILED,
+                            ErrorCategory.BUDGET,
+                            Usage(),
+                            Decimal(0),
+                            "",
+                            tell=False,
+                        )
+                        raise
+                    except Exception as error:
+                        # A fault of the guard: nothing was asked. The record says
+                        # so, and the fault is not hidden.
+                        self._end(
+                            call,
+                            None,
+                            Status.FAILED,
+                            ErrorCategory.INTERNAL,
+                            Usage(),
+                            Decimal(0),
+                            "",
+                            tell=False,
+                        )
+                        self._fault(call, error)
+                        raise
+                request = Request(
+                    model=model,
+                    messages=tuple(built),
+                    max_output_tokens=bound,
+                    # Nothing the snapshot documents for the model; only the
+                    # probe of PR-07 names a format, to find out about it.
+                    response_format=_RESPONSE_FORMAT.get(),
+                    operation=operation,
+                    fingerprint=digest,
+                    selector=prompt.selector,
+                )
+                answer, problems = self._attempt(request, call, price, schema, validate, job_id)
+                # 6. The answer of the accepted attempt.
+                if answer is not None:
+                    return answer
         # The output stayed invalid: what the caller sees is the contract.
         assert call is not None  # the loop ran at least once
         error = refusal(problems)
@@ -626,15 +681,22 @@ def request_images(request: Request) -> int:
     )
 
 
-def make_completer(*, transport: Transport | None = None, guard: Guard | None = None) -> Completer:
+def make_completer(
+    *,
+    transport: Transport | None = None,
+    guard: Guard | None = None,
+    limiter: Any = None,
+) -> Completer:
     """The completer over ``transport``, with ``guard`` standing in front of
-    every paid attempt (PR-07). Without a transport it is the offline adapter
-    with no fixtures: every call ends ``no_fixture``. The live transport is
-    never taken by default -- ``gateway.runtime.default_completer`` is where a
-    mode chooses it."""
+    every paid attempt (PR-07) and ``limiter`` (``gateway.limiter``) holding a
+    place around each attempt while it is written, reserved, made and
+    settled. Without a transport it is the offline adapter with no fixtures:
+    every call ends ``no_fixture``. The live transport is never taken by
+    default -- ``gateway.runtime.default_completer`` is where a mode chooses
+    it."""
     if transport is None:
         transport = FixtureTransport()
-    return _Completer(transport=transport, guard=guard)
+    return _Completer(transport=transport, guard=guard, limiter=limiter)
 
 
 __all__ = [
@@ -661,5 +723,6 @@ __all__ = [
     "make_completer",
     "outcome_of",
     "repair_note",
+    "response_format",
     "text_tokens",
 ]
