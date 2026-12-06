@@ -142,6 +142,16 @@ def test_the_packaged_library_loads_with_no_problems():
     assert library.problems() == ()
 
 
+def test_the_library_is_validated_when_the_application_starts(monkeypatch):
+    from django.apps import apps
+
+    calls = []
+    monkeypatch.setattr(library, "load", lambda *a, **k: calls.append(1) or library._packaged())
+    apps.get_app_config("publishing").ready()
+    assert calls == [1]
+    assert library.template("V00") is not None
+
+
 def test_the_library_holds_exactly_the_ten_golden_templates():
     assert library.templates().keys() == set(ALL_IDS)
     assert len(library.load()) == 10
