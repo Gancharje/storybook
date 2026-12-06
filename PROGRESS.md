@@ -140,3 +140,5 @@ PR-10 [#20](https://github.com/Gancharje/storybook/pull/20) draft. First models/
 
 Prior integration regression CI 47686124082: 1004 passed, 3 skipped, 88% coverage (before L3 acceptance tests). Latest 47686346663: Latest PE-07–09 and AC07 test run still in progress at review time.
 Ruff E501 in resolver expectation fixed; subsequent CI pending. Do not merge until all gates pass.
+
+PR-10 CI 47686521345: 1018 passed, 3 skipped, 92% coverage, all 14 new cases passed; 5/6 jobs green, exact remaining Ruff formatter diff applied. Final CI pending. Test command: coverage run -m pytest; Ruff check and format. No live calls. Targeted source contract review follows before acceptance.

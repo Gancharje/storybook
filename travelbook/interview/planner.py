@@ -31,11 +31,13 @@ def _context(source):
         known = {ref, *assets}
         known.update(key for key, asset in owners.items() if asset in assets)
         known.update(
-            item["claim_ref"] for item in source["known_claims"]
+            item["claim_ref"]
+            for item in source["known_claims"]
             if item["scope_ref"] in {ref, *assets} and item["subject_ref"] in known
         )
         known.update(
-            item["request_ref"] for item in source["available_requests"]
+            item["request_ref"]
+            for item in source["available_requests"]
             if item["scope_ref"] in {ref, *assets} and item["subject_ref"] in known
         )
         return validation.Scope(kind, frozenset(assets), frozenset(), frozenset(known), owners)
@@ -122,10 +124,9 @@ def _load(job):
         raise JobFailure("invalid_contract")
     context = _context(source)
     request = request_for(source, context)
-    if (
-        request.prompt_version != job.prompt_version
-        or thematic.context_size(request) > text_context_limit("l3", job.config_version)
-    ):
+    if request.prompt_version != job.prompt_version or thematic.context_size(
+        request
+    ) > text_context_limit("l3", job.config_version):
         raise JobFailure("invalid_contract")
     return context, request
 

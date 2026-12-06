@@ -7,7 +7,6 @@ class InterviewConfig(AppConfig):
     name = "travelbook.interview"
     label = "interview"
 
-
     def ready(self):
         from travelbook.interview import planner, refs
         from travelbook.jobs import services as jobs

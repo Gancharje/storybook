@@ -43,9 +43,7 @@ class Funnel(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(
-                fields=["plan", "local_id"], name="interview_funnel_local"
-            ),
+            models.UniqueConstraint(fields=["plan", "local_id"], name="interview_funnel_local"),
         ]
 
     def __str__(self):

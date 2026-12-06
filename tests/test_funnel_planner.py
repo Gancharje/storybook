@@ -38,17 +38,20 @@ def test_pe07_example_real_hero_and_exact_stages():
     assert any(p.code == "photo" for p in validation.problems(visual_context(), response))
 
 
-@pytest.mark.parametrize("damage,code", [
-    ("loop", "transition"),
-    ("duplicate", "duplicate"),
-    ("future_guard", "guard"),
-    ("default", "guard"),
-    ("overlap", "guard"),
-    ("effects", "effects"),
-    ("placeholder", "placeholder"),
-    ("scope", "scope"),
-    ("budget", "budget"),
-])
+@pytest.mark.parametrize(
+    "damage,code",
+    [
+        ("loop", "transition"),
+        ("duplicate", "duplicate"),
+        ("future_guard", "guard"),
+        ("default", "guard"),
+        ("overlap", "guard"),
+        ("effects", "effects"),
+        ("placeholder", "placeholder"),
+        ("scope", "scope"),
+        ("budget", "budget"),
+    ],
+)
 def test_pe08_structural_negative_cases(damage, code):
     response = example("l3")
     context = visual_context()
@@ -88,9 +91,7 @@ def test_pe08_mutually_exclusive_guards_allowed():
     step = response["funnels"][0]["steps"][1]
     for key in ("mixed", "no"):
         alternate = deepcopy(step["variants"][0])
-        alternate.update(
-            id="cue_" + key, guard_option_ids=[key], kind="cue", options=[]
-        )
+        alternate.update(id="cue_" + key, guard_option_ids=[key], kind="cue", options=[])
         step["variants"].append(alternate)
     assert not validation.problems(visual_context(), response)
 
@@ -102,7 +103,9 @@ def test_pe09_no_photo_memory_not_applicable_or_context_only():
     choice = funnel["steps"][2]["variants"][0]
     choice.update(kind="not_applicable", question=None, photo_ids=[])
     scope = validation.Scope(
-        "memory", frozenset(), frozenset({"asset:p01"}),
+        "memory",
+        frozenset(),
+        frozenset({"asset:p01"}),
         frozenset({"memory:m1", "asset:p01"}),
     )
     context = validation.PlanContext({"memory:m1": scope}, 4, 1, target="memory:m1")
@@ -120,7 +123,9 @@ def initial_job(trip, monkeypatch):
     jobs.run(plan.pk)
     final = Job.objects.get(operation="l2", payload__mode="global")
     run_with_fixtures(
-        final.pk, trip, {("l2", "global"): output(topic("food", corpus.asset_refs))},
+        final.pk,
+        trip,
+        {("l2", "global"): output(topic("food", corpus.asset_refs))},
         monkeypatch,
     )
     snapshot = TopicSnapshot.objects.get()

@@ -8,10 +8,25 @@ from travelbook.contracts.loader import payload_problems
 from travelbook.contracts.problems import Problems
 from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
 
-ALLOWED_COMPONENTS = frozenset({
-    "V02", "V03", "V11", "V12", "I01", "I02", "I03", "I04", "I05", "I06", "I07", "I09",
-    "T04", "T05", "T09",
-})
+ALLOWED_COMPONENTS = frozenset(
+    {
+        "V02",
+        "V03",
+        "V11",
+        "V12",
+        "I01",
+        "I02",
+        "I03",
+        "I04",
+        "I05",
+        "I06",
+        "I07",
+        "I09",
+        "T04",
+        "T05",
+        "T09",
+    }
+)
 # All exceptional options carry no positive or other claim effects.
 SPECIAL = frozenset({"unknown", "declined", "not_tried", "none"})
 
@@ -45,7 +60,8 @@ def _exclusive(left, right):
 def _disjoint(a, b, prior):
     return any(
         x != y and x in prior and y in prior and _exclusive(prior[x], prior[y])
-        for x in a for y in b
+        for x in a
+        for y in b
     )
 
 
@@ -91,9 +107,11 @@ def _drafts(option, scope_ref, scope, path, found):
                     found.add(where, "scope", "request reference outside supplied scope")
         if request["scope_ref"] != scope_ref and request["scope_ref"] not in scope.event_photos:
             found.add(path, "scope", "request scope outside supplied scope")
-        if request["scope_ref"] in scope.event_photos and scope.owners.get(
-            request["subject_ref"], request["subject_ref"]
-        ) != request["scope_ref"]:
+        if (
+            request["scope_ref"] in scope.event_photos
+            and scope.owners.get(request["subject_ref"], request["subject_ref"])
+            != request["scope_ref"]
+        ):
             found.add(path, "scope", "request subject must belong to its photo scope")
         # Check typed values against the same option's declarative claim.
         rows = payload.get("items", []) if kind in {"I07", "I09"} else [payload]
@@ -141,7 +159,8 @@ def problems(context, response):
         scope_ref = funnel["scope_ref"]
         scope = context.scopes.get(scope_ref)
         if (
-            scope is None or scope.kind != funnel["scope_kind"]
+            scope is None
+            or scope.kind != funnel["scope_kind"]
             or (context.target is not None and scope_ref != context.target)
         ):
             found.add(path, "scope", "unknown or inappropriate supplied scope")
@@ -165,7 +184,9 @@ def problems(context, response):
                         found.add(path, "guard", "ambiguous overlapping guards")
                 for index, key in enumerate(guard):
                     if any(
-                        key != prev and key in prior and prev in prior
+                        key != prev
+                        and key in prior
+                        and prev in prior
                         and _exclusive(prior[key], prior[prev])
                         for prev in guard[:index]
                     ):
