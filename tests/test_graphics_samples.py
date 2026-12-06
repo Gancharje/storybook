@@ -1,0 +1,242 @@
+"""Rendered samples of every family, for the visual review (AC16).
+
+One sample per family is drawn into ``var/samples/`` (git-ignored), turned
+into PDF by svglib and reportlab -- the two of the lock -- and rasterized to
+PNG by pypdfium2 (also of the lock; ``renderPM`` needs the ``rlPyCairo``
+backend, which the lock does not carry). The test asserts each sample
+produced a nonempty PNG; a person reads the pictures and judges them.
+
+For the raster only, a system font is registered under the style's family
+names so the sample shows text, not boxes; the SVG itself always carries the
+family names as text and never embeds or fetches a font.
+"""
+
+import glob
+from pathlib import Path
+
+import pytest
+
+from tests.test_graphics import req
+from travelbook.artwork.decor import decor, placement
+from travelbook.artwork.graphics import Slot, render
+
+SAMPLES = Path(__file__).resolve().parents[1] / "var" / "samples"
+
+# The rasterizer's candidates for the two families of the v0.3 style; the
+# runtime never reads any of these -- the vector text keeps its family names.
+FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+)
+
+
+def _register_raster_font() -> str | None:
+    from svglib.svglib import register_font
+
+    for candidate in FONT_CANDIDATES:
+        found = glob.glob(candidate)
+        if found:
+            for family in ("Lato", "Noto Serif", "sans-serif", "serif"):
+                for weight in ("normal", "bold"):
+                    try:
+                        register_font(family, found[0], weight=weight)
+                    except Exception:
+                        return None
+            return found[0]
+    return None
+
+
+def _rasterize(name: str, svg: str) -> Path:
+    from reportlab.graphics import renderPDF
+    from svglib.svglib import svg2rlg
+
+    SAMPLES.mkdir(parents=True, exist_ok=True)
+    svg_path = SAMPLES / f"{name}.svg"
+    svg_path.write_text(svg, encoding="utf-8")
+    drawing = svg2rlg(str(svg_path))
+    assert drawing is not None, f"{name}: svglib made no drawing"
+    pdf_path = SAMPLES / f"{name}.pdf"
+    renderPDF.drawToFile(drawing, str(pdf_path))
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    png_path = SAMPLES / f"{name}.png"
+    pdf[0].render(scale=6).to_pil().save(png_path)
+    assert png_path.stat().st_size > 0
+    return png_path
+
+
+@pytest.fixture(scope="module", autouse=True)
+def raster_font():
+    return _register_raster_font()
+
+
+def test_samples_of_every_family_are_rasterized():
+    made = {}
+    made["i01-rating-scale"] = render(
+        req(
+            "I01",
+            {
+                "claim_ref": "claim:c1",
+                "label": "Оценка дороги",
+                "numeric_value": 8,
+                "scale_min": 1,
+                "scale_max": 10,
+                "unit": "из 10",
+            },
+        ),
+        Slot(70, 26, "claim:c1"),
+    )
+    made["i01-rating-category"] = render(
+        req(
+            "I01",
+            {
+                "claim_ref": "claim:c1",
+                "label": "Впечатление: тихо и тепло",
+                "numeric_value": None,
+                "scale_min": None,
+                "scale_max": None,
+                "unit": None,
+            },
+        ),
+        Slot(70, 26, "claim:c1"),
+    )
+    made["i02-pictogram"] = render(
+        req(
+            "I02",
+            {
+                "claim_ref": "claim:c1",
+                "icon_key": "mountain",
+                "label": "Горы",
+            },
+        ),
+        Slot(70, 26, "claim:c1"),
+    )
+    made["i03-favorite"] = render(
+        req(
+            "I03",
+            {
+                "claim_ref": "claim:c1",
+                "label": "Любимое место!",
+            },
+        ),
+        Slot(70, 18, "claim:c1"),
+    )
+    made["i04-number"] = render(
+        req(
+            "I04",
+            {
+                "claim_ref": "claim:c2",
+                "value": 412,
+                "unit": "km",
+                "label": "Дорога",
+            },
+            producer="L1",
+        ),
+        Slot(60, 40, "claim:c2"),
+    )
+    made["i05-callout"] = render(
+        req(
+            "I05",
+            {
+                "subject_ref": "asset:a1",
+                "claim_ref": "claim:c3",
+                "text": "Наш костёр у реки",
+            },
+            subject="asset:a1",
+        ),
+        Slot(55, 40, "asset:a1"),
+    )
+    made["i07-chart"] = render(
+        req(
+            "I07",
+            {
+                "unit": "km",
+                "period": "Дни 1–7",
+                "items": [
+                    {"label": "Пешком", "value": 42, "claim_ref": "claim:c4a"},
+                    {"label": "Машиной", "value": 210, "claim_ref": "claim:c4b"},
+                    {"label": "Поездом", "value": 160, "claim_ref": "claim:c4c"},
+                ],
+            },
+        ),
+        Slot(80, 50, "claim:c4"),
+    )
+    made["i08-process"] = render(
+        req(
+            "I08",
+            {
+                "steps": [
+                    {"label": "Собрали рюкзак", "claim_ref": "claim:s1"},
+                    {"label": "Пришли к реке", "claim_ref": "claim:s2"},
+                    {"label": "Поставили палатку", "claim_ref": "claim:s3"},
+                ],
+            },
+            producer="L4",
+        ),
+        Slot(80, 30, "memory:m1"),
+    )
+    made["i09-comparison"] = render(
+        req(
+            "I09",
+            {
+                "basis": "Цена за ночь",
+                "unit": "EUR",
+                "items": [
+                    {"label": "Хостел", "value": 18, "claim_ref": "claim:c5a"},
+                    {"label": "Гестхаус", "value": 34, "claim_ref": "claim:c5b"},
+                    {"label": "Отель", "value": 76, "claim_ref": "claim:c5c"},
+                ],
+            },
+        ),
+        Slot(70, 45, "claim:c5"),
+    )
+    made["v11-map"] = render(
+        req(
+            "V11",
+            {
+                "nodes": [
+                    {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
+                    {"id": "n2", "label": "Вена", "source_refs": ["claim:n2"]},
+                    {"id": "n3", "label": "Будапешт", "source_refs": ["claim:n3"]},
+                    {"id": "n4", "label": "Любляна", "source_refs": ["claim:n4"]},
+                ],
+                "edges": [
+                    {"a": "n1", "b": "n2", "relation": "поезд", "source_refs": ["claim:e1"]},
+                    {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e2"]},
+                    {"a": "n3", "b": "n4", "relation": "машина", "source_refs": ["claim:e3"]},
+                ],
+                "schematic": True,
+            },
+        ),
+        Slot(80, 55, "topic:t1"),
+    )
+    item = decor("D03")
+    made["d03-frame"] = placement(item, Slot(60, 40, "topic:t1"), item.z_order, None)
+    item = decor("D07")
+    made["d07-texture"] = placement(item, Slot(60, 40, "topic:t1"), item.z_order, None)
+
+    # the palette sample: pixels of a real image, measured
+    import io as _io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGB", (60, 40), (196, 118, 66))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, 30, 40], fill=(42, 84, 110))
+    draw.rectangle([0, 20, 60, 40], fill=(226, 202, 158))
+    buffer = _io.BytesIO()
+    image.save(buffer, format="PNG")
+    made["i06-palette"] = render(
+        req("I06", {"asset_ids": ["asset:a1"], "count": 4}, producer="L1"),
+        Slot(60, 18, "asset:a1"),
+        sources={"asset:a1": buffer.getvalue()},
+    )
+
+    assert len(made) == 13
+    for name, graphic in made.items():
+        png = _rasterize(name, graphic.svg)
+        assert png.name == f"{name}.png"
