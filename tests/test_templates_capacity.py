@@ -152,6 +152,31 @@ def test_a_caption_slot_is_measured_in_the_pinned_lato():
     assert capacity.capacity(spec).lines == 3
 
 
+def test_paragraph_breaks_cost_the_lines_they_will_cost_in_print():
+    three = "Первый абзац с несколькими словами стоит здесь.\nВторой.\nТретий."
+    assert capacity.wrap(SPEC, three) == (
+        "Первый абзац с несколькими",
+        "словами стоит здесь.",
+        "Второй.",
+        "Третий.",
+    )
+    assert capacity.fits(SPEC, three) == (True, None)
+    # the same words without the breaks fill fewer lines
+    assert len(capacity.wrap(SPEC, three.replace("\n", " "))) == 3
+
+
+def test_blank_lines_stay_lines():
+    assert capacity.wrap(SPEC, "x\n\ny") == ("x", "", "y")
+    assert capacity.wrap(SPEC, "x y") == ("x y",)
+    assert capacity.wrap(SPEC, "Второй.\n") == ("Второй.", "")
+    text = "\n".join(
+        ["Первый абзац с несколькими словами стоит здесь."]
+        + ["Ещё один абзац с некоторым числом слов."] * 7
+    )
+    assert len(capacity.wrap(SPEC, text)) == 16
+    assert capacity.fits(SPEC, text) == (False, "too_many_lines")
+
+
 def test_the_measurer_reports_millimetres_from_points():
     assert round(capacity.MM_PER_PT, 6) == round(25.4 / 72, 6)
     widest = capacity.capacity(SPEC).longest_line_mm

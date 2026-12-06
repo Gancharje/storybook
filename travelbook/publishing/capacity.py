@@ -26,8 +26,9 @@ The interface, in millimetres throughout:
 
 ``alignment`` is carried (left, center, right, justify) and kept out of the
 numbers: the width budget of a line is the slot's width under every one of
-them. Explicit line breaks inside a text are the renderer's business, not the
- measurer's; whitespace runs as one space.
+them. Paragraphs are measured as they will print: a newline starts a new
+line and a blank line stays a line, so an ``l5_write`` text of paragraphs
+costs what it costs. Other whitespace runs as one space.
 """
 
 from __future__ import annotations
@@ -115,20 +116,26 @@ def _width_mm(text: str, font_file: str, size_pt: float) -> float:
 
 
 def wrap(spec: TextSpec, text: str) -> tuple[str, ...]:
-    """The lines the greedy wrapper makes: whole words, filled in order."""
-    words = text.split()
+    """The lines the greedy wrapper makes: whole words, filled in order, per
+    paragraph. A newline starts a new line and a blank line stays a line, so
+    a text of paragraphs costs what it will cost in print. A word wider than
+    any line is emitted alone: ``fits`` is the gate, this is the layout."""
     lines: list[str] = []
-    current = ""
-    for word in words:
-        candidate = word if not current else f"{current} {word}"
-        if _width_mm(candidate, spec.font_file, spec.size_pt) <= spec.width_mm + 1e-9:
-            current = candidate
+    for paragraph in text.split("\n"):
+        if not paragraph.strip():
+            lines.append("")
             continue
+        current = ""
+        for word in paragraph.split():
+            candidate = word if not current else f"{current} {word}"
+            if _width_mm(candidate, spec.font_file, spec.size_pt) <= spec.width_mm + 1e-9:
+                current = candidate
+                continue
+            if current:
+                lines.append(current)
+            current = word
         if current:
             lines.append(current)
-        current = word
-    if current:
-        lines.append(current)
     return tuple(lines)
 
 
