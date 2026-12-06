@@ -250,13 +250,15 @@ CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 # reconciler gives the job to another worker.
 CELERY_TASK_SOFT_TIME_LIMIT = env.int("CELERY_TASK_SOFT_TIME_LIMIT", default=1200)
 CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=1260)
-# The reconciler runs every minute. It is a task of ``travelbook.jobs.tasks``;
-# a beat that waited too long in the broker is dropped, not run late.
+# The reconciler runs every minute. It is a task of ``travelbook.jobs.tasks``,
+# in the queue the worker shares with the jobs, and its message never
+# expires: one that waited behind a long backlog runs late — a pass reads what
+# is there and changes only what needs changing — instead of never running
+# while the backlog is longer than its message lived.
 CELERY_BEAT_SCHEDULE = {
     "travelbook.jobs.reconcile": {
         "task": "travelbook.jobs.tasks.reconcile",
         "schedule": 60.0,
-        "options": {"expires": 50},
     }
 }
 # The schedule is kept in memory: with the worker's embedded beat there is no

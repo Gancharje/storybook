@@ -24,6 +24,16 @@ def test_the_defaults_of_the_jobs():
     assert settings.CELERY_BEAT_SCHEDULER == "celery.beat.Scheduler"
 
 
+def test_the_message_of_the_reconciler_never_expires():
+    """The pass shares the queue of the jobs. A message that expired — after
+    fifty seconds — never ran behind a backlog longer than that: the jobs
+    lost their reconciler exactly when workers were busy. It runs late now,
+    and every pass costs a few queries."""
+    assert settings.CELERY_BEAT_SCHEDULE == {
+        "travelbook.jobs.reconcile": {"task": "travelbook.jobs.tasks.reconcile", "schedule": 60.0}
+    }
+
+
 def test_the_eager_adapter_is_on_in_the_test_profile_alone():
     assert settings.JOBS_EAGER is True
     result = process.run_process(
