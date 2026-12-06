@@ -7,12 +7,10 @@ from django.db import transaction
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, local_ids, members
 from travelbook.contracts.loader import payload_problems
 from travelbook.contracts.problems import Problems, refusal
-from travelbook.contracts.status import claim_status
 from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.services import accepted_provenance
 from travelbook.knowledge import refs
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Claim
 from travelbook.trips import services as trips
 
 
@@ -140,32 +138,19 @@ def accept(job, context, answer):
         subject = _canonical(local, item["subject_ref"])
         scope = _canonical(local, item["scope_ref"])
         sources = [_canonical(local, ref) for ref in item["source_refs"]]
-        # Only exact duplicate facts with identical sources are reused.
-        # Conflicting meaning is not resolved by a Python similarity rule.
-        claim = Claim.objects.filter(
-            trip=trip,
-            revision__number=revision,
+        claim = knowledge.record_claim(
+            trip,
             subject_ref=subject,
             scope_ref=scope,
             predicate=item["predicate"],
             value=item["value"],
-            status=claim_status(item["certainty"]),
+            certainty=item["certainty"],
             source_refs=sources,
-            excerpt=item["exact_excerpt"] or "",
-        ).exclude(status=Claim.Status.RETRACTED).first()
-        if claim is None:
-            claim = knowledge.record_claim(
-                trip,
-                subject_ref=subject,
-                scope_ref=scope,
-                predicate=item["predicate"],
-                value=item["value"],
-                certainty=item["certainty"],
-                source_refs=sources,
-                excerpt=item["exact_excerpt"],
-                provenance_value=provenance,
-                expected_revision=revision,
-            )
+            excerpt=item["exact_excerpt"],
+            provenance_value=provenance,
+            expected_revision=revision,
+            deduplicate=True,
+        )
         local.declare("claim", item["local_id"], refs.claim_ref(claim))
     for memory, claim_refs in memories:
         linked = [_resolve(trip, revision, _canonical(local, ref), "claim") for ref in claim_refs]

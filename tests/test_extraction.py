@@ -42,9 +42,7 @@ def test_unknown_reference_rejected_even_with_valid_syntax():
 
 
 def _original(trip, key, text, scope):
-    result = session.story(
-        trip.owner, trip.pk, revision=1, key=key, text=text, scope_ref=scope
-    )
+    result = session.story(trip.owner, trip.pk, revision=1, key=key, text=text, scope_ref=scope)
     return "answer:" + result["answer_id"]
 
 
@@ -88,9 +86,7 @@ def test_canonical_memory_keeps_two_originals_without_reopening(trip, monkeypatc
             "asset:p02": photo,
         },
     )
-    context = extraction.ExtractionContext(
-        {first: original}, frozenset({first, topic, photo})
-    )
+    context = extraction.ExtractionContext({first: original}, frozenset({first, topic, photo}))
     job, answer = _fixture_call(trip, response, context, "first")
     assert jobs.complete(
         job.pk,
@@ -143,7 +139,8 @@ def test_canonical_memory_keeps_two_originals_without_reopening(trip, monkeypatc
     assert memory.original_answer_refs == [first, second]
     assert memory.claims.count() == 2
     assert list(
-        Evidence.objects.filter(target_ref=prior_ref).order_by("created_at")
+        Evidence.objects.filter(target_ref=prior_ref)
+        .order_by("created_at")
         .values_list("original_text", flat=True)
     ) == [original, second_text]
     trip.refresh_from_db()
@@ -169,9 +166,7 @@ def test_bad_excerpt_preserves_original_without_memory(trip, monkeypatch):
         },
     )
     response["claims"][0]["exact_excerpt"] = "Я приготовил блинчик."
-    context = extraction.ExtractionContext(
-        {source: original}, frozenset({source, topic, photo})
-    )
+    context = extraction.ExtractionContext({source: original}, frozenset({source, topic, photo}))
     with pytest.raises(JobFailure, match="invalid_contract"):
         _fixture_call(trip, response, context, "bad")
     assert not Memory.objects.exists()

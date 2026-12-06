@@ -175,3 +175,5 @@ PR-12 [#25](https://github.com/Gancharje/storybook/pull/25) squash `73ca1ca465d0
 PR-13 [#26](https://github.com/Gancharje/storybook/pull/26), initial head 08198a6. Added actual DB fixture scenarios for canonical memory extension and invalid quote preservation, 5 total new authored tests. CI pending. No worker/automatic interpretation yet, no provider calls.
 
 First PR-13 CI 47691475261: security, secret scan and engineering-kit passed; lint found unsorted import and two long lines (fixed). Functional result not yet available. Latest integration fixture tests not yet verified. No paid calls.
+
+PR-13 CI 47691657759: 1043 passed, 1 failed, 4 skipped; all five new tests passed. Architecture failure corrected in code (deduplication inside knowledge service, not cross-domain ORM import), exact Ruff format diff applied. New CI pending. No live calls.

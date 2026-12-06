@@ -423,6 +423,7 @@ def record_claim(
     original_text: Expected | None = None,
     supersedes: Claim | None = None,
     expected_revision: int | None = None,
+    deduplicate: bool = False,
 ) -> Claim:
     """A claim extracted from an answer or an analysis.
 
@@ -475,6 +476,23 @@ def record_claim(
             problems.add("$.supersedes", "ref", "the claim replaced belongs to another trip")
         if problems:
             raise refusal(problems)
+
+        if deduplicate and supersedes is None:
+            # Validate the new evidence before reuse. No semantic matching:
+            # exact scope, value, status, sources and excerpt only.
+            prior = Claim.objects.filter(
+                trip=trip,
+                revision=revision,
+                subject_ref=str(subject),
+                scope_ref=str(scope),
+                predicate=predicate,
+                value=value,
+                status=status,
+                source_refs=[str(ref) for ref in sources],
+                excerpt=excerpt or "",
+            ).first()
+            if prior is not None:
+                return prior
 
         claim = Claim.objects.create(
             trip=trip,
