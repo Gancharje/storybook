@@ -596,8 +596,8 @@ def add_assets(user, trip_id, uploads, *, idempotency_key, expected_revision=Non
 
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     written: list[str] = []
-    try:
-        with transaction.atomic():
+    with transaction.atomic():
+        try:
             trip = _locked_trip(user, trip.id)
             earlier = _answered(user, trip, key)  # answered while this one read its files
             if earlier is not None:
@@ -688,10 +688,18 @@ def add_assets(user, trip_id, uploads, *, idempotency_key, expected_revision=Non
                     "progress": progress_of(trip),
                 },
             )
-            _remember(user, trip, key, fingerprint, answer)
-    except BaseException:
-        _discard(storage, written)
-        raise
+            # An answer that stored nothing and refused every file for a reason
+            # that may pass another time is not kept: the same key then asks
+            # again for real instead of replaying the refusal (found by the
+            # review of this change).
+            if accepted or not all(item["retryable"] for item in rejected):
+                _remember(user, trip, key, fingerprint, answer)
+        except BaseException:
+            # The transaction is rolled back with its rows, so what was written
+            # goes again. A failure of the commit itself is outside this: the
+            # rows may exist then, and the files stay with them.
+            _discard(storage, written)
+            raise
     return answer
 
 

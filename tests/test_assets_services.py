@@ -748,6 +748,105 @@ def test_a_request_that_fails_whole_leaves_neither_rows_nor_files_behind(
     assert trip.current_revision == 1
 
 
+def test_the_same_key_after_a_refusal_that_may_pass_asks_again_for_real(
+    trip, private_media, monkeypatch
+):
+    """Found by the review of this change: the refusal was kept under the key
+    of the request, and asking again under that key replayed it for ever."""
+    real_save = LocalStorage.save
+    failing = {"left": 1}
+
+    def save(self, trip_id, category, data, suffix):
+        if category == "proxy" and failing["left"]:
+            failing["left"] -= 1
+            raise OSError("disk full")
+        return real_save(self, trip_id, category, data, suffix)
+
+    monkeypatch.setattr(LocalStorage, "save", save)
+    same = key()
+    data = m.photo(1)[1]
+    refused = add(trip.owner, trip, upload("one.jpg", data), idempotency_key=same)
+    assert refused.status == 200 and refused.replayed is False
+    assert [item["code"] for item in refused.body["rejected"]] == ["not_stored"]
+    assert ApiRequest.objects.count() == 0
+    again = add(trip.owner, trip, upload("one.jpg", data), idempotency_key=same)
+    assert again.status == 201 and again.replayed is False
+    assert len(again.body["accepted"]) == 1 and Asset.objects.count() == 1
+
+
+def test_an_answer_that_stored_a_photo_is_kept_with_its_retryable_refusal(
+    trip, private_media, monkeypatch
+):
+    """A batch with one photo taken and one refused for a reason that may pass:
+    the photo is stored, so the answer is kept and the same key replays it."""
+    real_save = LocalStorage.save
+    failing = {"left": 1}
+
+    def save(self, trip_id, category, data, suffix):
+        if category == "proxy" and failing["left"]:
+            failing["left"] -= 1
+            raise OSError("disk full")
+        return real_save(self, trip_id, category, data, suffix)
+
+    monkeypatch.setattr(LocalStorage, "save", save)
+    same = key()
+    first, second = m.photo(1)[1], m.photo(2)[1]
+    answer = add(
+        trip.owner,
+        trip,
+        upload("one.jpg", first),
+        upload("two.jpg", second),
+        idempotency_key=same,
+    )
+    assert answer.status == 201
+    assert [item["name"] for item in answer.body["accepted"]] == ["two.jpg"]
+    assert [item["code"] for item in answer.body["rejected"]] == ["not_stored"]
+    replayed = add(
+        trip.owner,
+        trip,
+        upload("one.jpg", first),
+        upload("two.jpg", second),
+        idempotency_key=same,
+    )
+    assert replayed.replayed is True and replayed.body == answer.body
+    assert Asset.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_failure_at_the_commit_itself_keeps_the_files_with_their_rows(
+    trip, private_media, monkeypatch
+):
+    """Found by the review of this change: when the database had committed and
+    only its answer was lost, the files were taken away while the rows stayed."""
+    real_atomic = transaction.atomic
+
+    class LostAnswer:
+        def __init__(self, context):
+            self.context = context
+
+        def __enter__(self):
+            return self.context.__enter__()
+
+        def __exit__(self, *exc_info):
+            kept = self.context.__exit__(*exc_info)  # committed here
+            if exc_info[0] is None:
+                raise RuntimeError("the answer of the commit was lost")
+            return kept
+
+    def atomic(*args, **kwargs):
+        context = real_atomic(*args, **kwargs)
+        # Only the transaction of the service itself: the ones inside it are savepoints.
+        return context if connection.in_atomic_block else LostAnswer(context)
+
+    monkeypatch.setattr(transaction, "atomic", atomic)
+    with pytest.raises(RuntimeError, match="answer of the commit was lost"):
+        add(trip.owner, trip, upload("landscape.jpg"))
+    assert Asset.objects.count() == 1 and ApiRequest.objects.count() == 1
+    assert len(stored(private_media)) == 3
+    trip.refresh_from_db()
+    assert trip.current_revision == 2
+
+
 # --- A request sent again ------------------------------------------------------------
 
 

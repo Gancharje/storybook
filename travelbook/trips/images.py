@@ -185,13 +185,14 @@ def normalize(data: bytes, *, max_pixels: int) -> Photo:
         # encoder writes whatever it finds there. The copies made here start
         # from the pixels alone; what the file carried stays with the original.
         plain.info.clear()
-        return Photo(
-            kind,
-            oriented.width,
-            oriented.height,
-            _jpeg(_shrunk(plain, PROXY_MAX_EDGE)),
-            _jpeg(_shrunk(plain, THUMBNAIL_MAX_EDGE)),
-        )
+        # At the pixel limit a full-size picture is hundreds of megabytes in a
+        # worker: it is let go as soon as the next one exists.
+        width, height = oriented.size
+        oriented.close()
+        proxy = _jpeg(_shrunk(plain, PROXY_MAX_EDGE))
+        thumbnail = _jpeg(_shrunk(plain, THUMBNAIL_MAX_EDGE))
+        plain.close()
+        return Photo(kind, width, height, proxy, thumbnail)
 
 
 __all__ = [

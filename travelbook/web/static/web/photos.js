@@ -132,12 +132,15 @@
       verdict.textContent = text;
       verdict.classList.toggle("errors", Boolean(failed));
     };
-    const again = () => {
+    /* ``again`` offers another attempt. The key is kept only where the fate of
+     * the request is unknown (the connection was lost): an answered refusal
+     * was kept under its key, and asking again under that key replays it. */
+    const again = (answered) => {
       const button = made("button", "retry", "Try again");
       button.type = "button";
       button.addEventListener("click", () => {
         line.remove();
-        enqueue(file, used);
+        enqueue(file, answered ? "" : used);
       });
       line.append(button);
     };
@@ -151,7 +154,9 @@
         tell(attempt ? "asking again…" : "sending…");
         const answer = await send(file, used, (percent) => tell(`${percent}% sent`));
         if (answer.status === 409 || answer.status === 404) {
-          // The trip changed or is gone: the page shows it as it is.
+          // The trip changed or is gone: the page shows it as it is, and
+          // nothing more of the queue leaves meanwhile.
+          stopped = true;
           window.location.reload();
           return;
         }
@@ -162,7 +167,7 @@
         }
         if (answer.status < 200 || answer.status >= 300 || !answer.body || !answer.body.progress) {
           tell(message(answer, "The photo could not be sent. Try again."), true);
-          if (answer.status >= 500) again();
+          if (answer.status >= 500) again(true);
           return;
         }
         setRevision(answer.body.revision);
@@ -175,7 +180,7 @@
         } else {
           tell(refused ? refused.message : "The photo was not added.", true);
           // Answered, and it may go differently another time: a new request.
-          if (refused && refused.retryable) again();
+          if (refused && refused.retryable) again(true);
         }
         return;
       } catch (error) {
@@ -185,7 +190,7 @@
       }
     }
     tell("The photo could not be sent. Try again.", true);
-    again();
+    again(false);
   }
 
   function enqueue(file, idempotencyKey) {
@@ -250,7 +255,9 @@
       return;
     }
     if (answer.status === 404 || answer.status === 409 || answer.status === 401) {
-      // Gone already, changed meanwhile, or the session ended: the page says which.
+      // Gone already, changed meanwhile, or the session ended: the page says
+      // which; nothing more of the queue leaves while it loads.
+      stopped = true;
       window.location.reload();
       return;
     }
