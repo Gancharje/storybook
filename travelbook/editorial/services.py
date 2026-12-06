@@ -1,0 +1,221 @@
+"""The plan of a trip: the only code that writes it.
+
+``apply_plan`` stores a plan the validators accepted, in the revision in
+force: a result that was made for another revision gets 409 and nothing is
+stored. A later plan supersedes an earlier one and changes nothing of it: the
+units of the earlier plan stay, and stop being in force. Every reference to a
+unit of the plan itself is replaced here by the reference the unit received.
+
+``make_plan`` is what one job of the plan does: it asks the model through the
+completer the gateway provides, and stores what came back. The caller is
+responsible for the right to the trip: a job reaches it through its trip.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from django.db import IntegrityError, transaction
+
+from travelbook.contracts.problems import refusal
+from travelbook.core.refs import Ref
+from travelbook.editorial.assembly import PlanInput
+from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import thaw
+from travelbook.editorial.validation import MESSAGE, SCHEMA, read_plan
+from travelbook.gateway.interface import Completer
+from travelbook.trips import services as trips
+
+
+def _again(earlier: EditorialPlan, trip, source: PlanInput) -> EditorialPlan:
+    """The plan this model call already made: the same answer delivered twice
+    is one plan. A call belongs to one trip and one input."""
+    if (
+        earlier.trip_id != trip.pk
+        or earlier.input_hash != source.input_hash
+        or earlier.prompt_version != source.prompt_version
+    ):
+        raise ValueError("this model call already made a plan for another trip or input")
+    return earlier
+
+
+def _rows(plan: EditorialPlan, read, canonical: Mapping[str, Ref]) -> tuple[list, list]:
+    """The units of the plan in its order, and their text specs. A unit is
+    known by the reference ``canonical`` gave it."""
+    rows: list[NarrativeUnit] = []
+    texts: list[NarrativeText] = []
+    for unit in read.units:
+        rows.append(
+            NarrativeUnit(
+                id=canonical[unit.local_id].id,
+                plan=plan,
+                order=len(rows),
+                kind=unit.kind,
+                scope_ref=str(unit.scope),
+                source_refs=[str(ref) for ref in unit.sources],
+                visual_request_refs=[str(ref) for ref in unit.visuals],
+                protected_refs=[str(ref) for ref in unit.must],
+                representation_preference=unit.representation,
+                intent=unit.intent,
+            )
+        )
+        for order, spec in enumerate(unit.texts):
+            texts.append(
+                NarrativeText(
+                    unit=rows[-1],
+                    order=order,
+                    local_id=spec.local_id,
+                    type=spec.type,
+                    role=spec.role,
+                    subject_ref=str(spec.subject),
+                    scope_ref=str(spec.scope),
+                    source_refs=[str(ref) for ref in spec.sources],
+                    word_band=spec.word_band,
+                    purpose=spec.purpose,
+                )
+            )
+    return rows, texts
+
+
+def apply_plan(
+    trip,
+    response: Mapping,
+    *,
+    source: PlanInput,
+    model_call_id,
+    expected_revision: int | None = None,
+) -> EditorialPlan:
+    """Store the plan ``response`` in the revision in force.
+
+    The plan is checked again here, against the snapshot it was made from:
+    nothing is stored that the validators refuse (422 ``invalid_contract``).
+    A result made for another revision, or a deleted trip, gets 409 and
+    nothing is stored. A model call makes one plan: called again with the
+    same call, this returns that plan.
+    """
+    try:
+        with transaction.atomic():
+            earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+            if earlier is not None:
+                return _again(earlier, trip, source)
+            revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+            plain = thaw(response)
+            units = plain.get("units") if isinstance(plain, Mapping) else None
+            canonical = {
+                unit["local_id"]: Ref("unit", str(uuid.uuid4()))
+                for unit in units or []
+                if isinstance(unit, Mapping) and isinstance(unit.get("local_id"), str)
+            }
+            problems, read = read_plan(response, source.snapshot, canonical=canonical)
+            if problems:
+                raise refusal(problems, message=MESSAGE)
+            # The plans of the revision form a line; the last one is locked
+            # while the next is appended to it.
+            latest = (
+                EditorialPlan.objects.select_for_update()
+                .filter(trip_id=trip.pk, revision=revision)
+                .order_by("-number")
+                .first()
+            )
+            plan = EditorialPlan.objects.create(
+                trip=trip,
+                revision=revision,
+                number=1 if latest is None else latest.number + 1,
+                model_call_id=model_call_id,
+                title=read.title,
+                motif=read.motif or "",
+                voice=read.voice,
+                concept=read.concept,
+                exclusions=[
+                    {"ref": str(exclusion.ref), "reason": exclusion.reason}
+                    for exclusion in read.exclusions
+                ],
+                input_mode=source.input_mode,
+                compaction=source.compaction,
+                input_hash=source.input_hash,
+                prompt_version=source.prompt_version,
+                schema_digest=source.schema_digest,
+                supersedes=latest,
+            )
+            rows, texts = _rows(plan, read, canonical)
+            NarrativeUnit.objects.bulk_create(rows)
+            NarrativeText.objects.bulk_create(texts)
+            return plan
+    except IntegrityError:
+        # Two deliveries of one call raced: one of them stored the plan.
+        earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+        if earlier is None:
+            raise
+        return _again(earlier, trip, source)
+
+
+def make_plan(
+    trip,
+    source: PlanInput,
+    complete: Completer,
+    *,
+    job=None,
+    expected_revision: int | None = None,
+) -> EditorialPlan:
+    """Ask the model for the plan of a snapshot and store it. The completer
+    is the gateway's: it returns only an answer that satisfied the schema and
+    the validator of the plan, after at most one repair, and raises otherwise."""
+    answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
+    return apply_plan(
+        trip,
+        answer.data,
+        source=source,
+        model_call_id=answer.model_call_id,
+        expected_revision=expected_revision,
+    )
+
+
+def current_plan(trip, *, revision: int | None = None) -> EditorialPlan | None:
+    """The plan no later plan supersedes: in the revision in force, or in the
+    one named."""
+    number = trip.current_revision if revision is None else revision
+    return (
+        EditorialPlan.objects.select_related("revision")
+        .filter(trip_id=trip.pk, revision__number=number)
+        .order_by("-number")
+        .first()
+    )
+
+
+def ordered_units(plan: EditorialPlan) -> list[NarrativeUnit]:
+    """The units of a plan in the order the model fixed, each with its text
+    specs in theirs. Nothing sorts them after that."""
+    return list(plan.units.prefetch_related("texts"))
+
+
+def plan_result(plan: EditorialPlan) -> dict[str, Any]:
+    """What a job of the plan keeps as its result: the plan, and its units in
+    their order with the text specs the writing of L5 will name."""
+    return {
+        "plan_id": str(plan.id),
+        "revision": plan.revision.number,
+        "number": plan.number,
+        "units": [
+            {
+                "unit_ref": str(unit_ref(unit)),
+                "kind": unit.kind,
+                "scope_ref": unit.scope_ref,
+                "text_specs": [spec.local_id for spec in unit.texts.all()],
+            }
+            for unit in ordered_units(plan)
+        ],
+        "input_hash": plan.input_hash,
+        "prompt_version": plan.prompt_version,
+    }
+
+
+__all__ = [
+    "apply_plan",
+    "current_plan",
+    "make_plan",
+    "ordered_units",
+    "plan_result",
+]
