@@ -243,6 +243,9 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_BEAT_SCHEDULE = {
+    "reconcile-durable-jobs": {"task": "travelbook.jobs.tasks.reconcile_jobs", "schedule": 60.0},
+}
 
 # Provider and models: offline by default. A live call needs a key, a budget and
 # a verified model configuration (checked at start-up, enforced by the gateway).
@@ -278,6 +281,7 @@ MAX_LLM_ATTEMPTS = env.int("MAX_LLM_ATTEMPTS", default=2)
 MAX_VISION_CONCURRENCY = env.int("MAX_VISION_CONCURRENCY", default=2)
 MAX_TEXT_CONCURRENCY = env.int("MAX_TEXT_CONCURRENCY", default=2)
 MAX_PHOTOS = env.int("MAX_PHOTOS", default=200)
+MAX_PROJECT_BYTES = env.int("MAX_PROJECT_BYTES", default=2 * 1024**3)
 MAX_IMAGE_BYTES = env.int("MAX_IMAGE_BYTES", default=20971520)
 MAX_IMAGE_PIXELS = env.int("MAX_IMAGE_PIXELS", default=50000000)
 MAX_STORY_CHARS = env.int("MAX_STORY_CHARS", default=12000)

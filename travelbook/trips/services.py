@@ -22,6 +22,7 @@ from typing import BinaryIO
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from travelbook.core.clock import iso
@@ -34,7 +35,7 @@ from travelbook.core.storage import (
     parse_key,
 )
 from travelbook.trips.limits import as_json, current
-from travelbook.trips.models import Language, Revision, Trip
+from travelbook.trips.models import Asset, Language, Revision, Trip
 from travelbook.trips.rules import NAME_MAX_LENGTH
 
 logger = logging.getLogger(__name__)
@@ -195,6 +196,12 @@ def open_private_file(user, trip_id, key: str) -> PrivateFile:
     """
     trip = get_trip(user, trip_id)
     if not key_belongs_to(key, trip.id):
+        raise not_found()
+    if (
+        Asset.objects.filter(trip=trip, active=False)
+        .filter(Q(original_key=key) | Q(proxy_key=key) | Q(thumbnail_key=key))
+        .exists()
+    ):
         raise not_found()
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     try:

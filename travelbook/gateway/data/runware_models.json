@@ -1,0 +1,20 @@
+{
+  "version": "1.1-candidate-2026-12-05",
+  "provider": "runware",
+  "verified_live": false,
+  "api_base": "https://api.runware.ai/v1",
+  "secret_env": "RUNWARE_API_KEY",
+  "llm_default_by_role": {"L1":"google:gemma@4-31b","L2":"deepseek:v4@flash","L3":"deepseek:v4@flash","L4":"deepseek:v4@flash","L5":"deepseek:v4@flash"},
+  "models": {
+    "google:gemma@4-31b": {"kind":"chat","modalities":["text","image"],"context_tokens_candidate":262144,"input_per_million_usd":"0.102","output_per_million_usd":"0.297","source":"https://runware.ai/docs/models/google-gemma-4-31b"},
+    "deepseek:v4@flash": {"kind":"chat","modalities":["text"],"context_tokens_candidate":1000000,"input_per_million_usd":"0.076","output_per_million_usd":"0.153","source":"https://runware.ai/models/deepseek-v4-flash"},
+    "deepseek:v4.1@flash": {"kind":"chat","modalities":["text","image"],"candidate_only":true,"source":"https://runware.ai/llm-api"},
+    "openai:gpt-oss@120b": {"kind":"chat","modalities":["text"],"candidate_only":true,"source":"https://runware.ai/models/openai-gpt-oss-120b"},
+    "runware:400@4": {"kind":"image","billing":"compute","text_to_image":true,"reference_edit":true,"max_refs":4,"steps":4,"default_width":1024,"default_height":1024,"measured_usd":{"text_1024":"0.0011","edit_1024":"0.0021","text_2048":"0.0033"},"source":"https://runware.ai/docs/models/bfl-flux-2-klein-4b"},
+    "alibaba:qwen-image@2.1-turbo": {"kind":"image","billing":"fixed_candidate","text_to_image":true,"reference_edit":true,"max_refs":10,"output_usd":"0.014133","source":"https://runware.ai/docs/models/alibaba-qwen-image-2-1-turbo"}
+  },
+  "art_default_by_profile":{"simple":"runware:400@4","complex":"alibaba:qwen-image@2.1-turbo"},
+  "defaults":{"numberResults":1,"atlas_enabled":false,"max_attempts":2,"vision_concurrency":2,"text_concurrency":2,"art_concurrency":2},
+  "budget_policy":{"authorized_by_default":false,"account_funding_reported_usd":"20.00","proposed_dev_total_usd":"5.00","stage_caps_usd":{"PR-07":"0.25","PR-22":"0.50","PR-32":"1.50","PR-33":"2.00","documented_fix_reserve":"0.75"}},
+  "note":"Published candidate values, not verified account limits or cost ceilings. No unpriced candidate or unverified capability may be used live before approval and calibration. No automatic router."
+}

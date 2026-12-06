@@ -7,6 +7,7 @@ service's (``travelbook.trips.services``): nothing here looks at a model.
 from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
+from travelbook.jobs import services as jobs
 from travelbook.trips import services
 
 
@@ -37,4 +38,22 @@ class TripView(ApiView):
     """``GET``: one trip of the caller."""
 
     def get(self, request, trip_id, *args, **kwargs):
-        return JsonResponse(services.trip_payload(services.get_trip(request.user, trip_id)))
+        trip = services.get_trip(request.user, trip_id)
+        return JsonResponse({**services.trip_payload(trip), "progress": jobs.progress(trip)})
+
+
+class RetryView(ApiView):
+    """Queue an eligible failed job; never restart the whole trip."""
+
+    def post(self, request, trip_id, *args, **kwargs):
+        trip = services.get_trip(request.user, trip_id)
+        data = json_object(request)
+        return JsonResponse(
+            jobs.retry_request(
+                trip,
+                data.get("job_id"),
+                revision=data.get("expected_revision"),
+                key=request.headers.get("Idempotency-Key"),
+            ),
+            status=202,
+        )

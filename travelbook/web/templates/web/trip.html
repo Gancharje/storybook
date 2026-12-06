@@ -8,5 +8,52 @@
   <dt>Revision</dt><dd>{{ trip.current_revision }}</dd>
   <dt>Created</dt><dd><time datetime="{{ trip.created_at|date:'Y-m-d\TH:i:sO' }}">{{ trip.created_at|date:"Y-m-d H:i" }}</time></dd>
 </dl>
+<section class="panel" aria-labelledby="photo-title">
+  <h2 id="photo-title">Your photographs</h2>
+  {% if trip.phase == "draft" or trip.phase == "ingesting" %}
+  <p class="help">Choose up to eight photographs at a time (200 per trip).
+    JPEG, PNG or WebP. Originals stay private. Runware receives clean analysis copies only after
+    you start analysis. Location and camera metadata are not sent.</p>
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="upload">
+    <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+    <input type="hidden" name="batch_key" value="{{ batch_key }}">
+    <div class="field"><label for="files">Choose photographs</label>
+      <input id="files" name="files" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+    </div>
+    <button type="submit">Upload</button>
+  </form>
+  {% endif %}
+  {% if upload_error %}<p role="alert" class="errors">{{ upload_error }}</p>{% endif %}
+  {% if upload_result %}
+  <div role="status" class="note">
+    {{ upload_result.active_count }} photos accepted in this trip.
+    <ul>{% for item in upload_result.items %}
+      <li>File {{ item.index|add:1 }}: {% if item.status == "accepted" %}accepted
+        ({{ item.asset.name }}){% else %}rejected — {{ item.code }}. Choose again to retry.{% endif %}</li>
+    {% endfor %}</ul>
+  </div>
+  {% endif %}
+  <ul class="photo-grid">
+    {% for photo in photos %}
+    <li><img src="{{ photo.thumbnail_url }}" alt="{{ photo.name }}" loading="lazy"
+        width="160" height="120">
+      <span class="photo-name">{{ photo.name }}</span>
+      {% if trip.phase == "draft" or trip.phase == "ingesting" %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="remove">
+        <input type="hidden" name="asset_id" value="{{ photo.asset_id }}">
+        <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+        <input type="hidden" name="batch_key" value="{{ batch_key }}_{{ forloop.counter }}">
+        <button type="submit">Remove</button>
+      </form>
+      {% endif %}
+    </li>
+    {% empty %}<li>No photographs yet.</li>{% endfor %}
+  </ul>
+  {% if next %}<p><a href="?after={{ next|urlencode }}">More photographs</a></p>{% endif %}
+</section>
 <p><a href="{% url 'trips' %}">Back to your trips</a></p>
 {% endblock %}
