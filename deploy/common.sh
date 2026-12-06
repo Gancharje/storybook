@@ -331,8 +331,8 @@ media_container() {
         --mount "type=volume,source=$(private_volume),target=/restore"
     )
     if [ "$mode" = ro ]; then
-        options+=(--read-only)
         options[-1]="${options[-1]},readonly"
+        options+=(--read-only)
     fi
     docker run "${options[@]}" --entrypoint "$1" "$image" "${@:2}"
 }

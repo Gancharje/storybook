@@ -797,6 +797,59 @@ bash deploy/watchdog.sh
     assert "did not succeed" not in result.stderr
 
 
+CONTAINER_ARGUMENTS = """
+source deploy/common.sh
+docker() { printf '%s\\n' "$@"; }
+private_volume() { printf 'travelbook_private-media\\n'; }
+media_container sha256:abc "$1" sh -c 'true' sh
+"""
+# What the throwaway container of the private files is given, in order: the
+# volume of the private files and nothing else of the deployment.
+WITHOUT_THE_MODE = [
+    "run",
+    "--rm",
+    "--interactive",
+    "--network",
+    "none",
+    "--user",
+    "10001:10001",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--mount",
+    "type=volume,source=travelbook_private-media,target=/restore",
+]
+
+
+def container_arguments(mode: str) -> list[str]:
+    result = run_bash("-c", CONTAINER_ARGUMENTS, "x", mode)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
+
+
+def test_the_files_are_read_from_a_container_that_writes_nowhere():
+    # Found by the first run of the smoke job: the volume was made read-only by
+    # appending to the option added just before, which gave ``--read-only,readonly``.
+    assert container_arguments("ro") == [
+        *WITHOUT_THE_MODE[:-1],
+        "type=volume,source=travelbook_private-media,target=/restore,readonly",
+        "--read-only",
+        "--entrypoint",
+        "sh",
+        "sha256:abc",
+        "-c",
+        "true",
+        "sh",
+    ]
+
+
+def test_a_container_that_brings_files_in_may_write_to_the_volume_only():
+    arguments = container_arguments("rw")
+    assert arguments == [*WITHOUT_THE_MODE, "--entrypoint", "sh", "sha256:abc", "-c", "true", "sh"]
+    assert "--read-only" not in arguments
+
+
 # ---- Nothing secret-shaped in the repository ----------------------------------
 
 
