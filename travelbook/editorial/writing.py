@@ -418,6 +418,9 @@ def build_write_input(
         for ref in view.protected
         if ref.kind in CITED_KINDS and ref in citable and ref not in brief.others_cite
     )
+    # A protected source a repair has to cite is one the write has to cite,
+    # as a source only this unit carries is.
+    sole = (*sole, *(ref for ref in required if ref not in sole))
 
     def neighbour(unit: Neighbour | None) -> dict | None:
         if unit is None:
@@ -490,7 +493,7 @@ def build_write_input(
         brief=brief,
         citable=frozenset(citable),
         visuals=frozenset(links),
-        sole=(*sole, *(ref for ref in required if ref not in sole)),
+        sole=sole,
         originals=originals,
         expected=tuple(expected),
         view=view,
