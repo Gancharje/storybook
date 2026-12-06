@@ -79,3 +79,23 @@ class FixtureCompleter:
         finally:
             row.latency_ms = int((monotonic() - started) * 1000)
             row.save(update_fields=["status", "error_code", "latency_ms"])
+
+
+def accepted_provenance(trip, call_id, *, revision, operation):
+    """Only accepted calls in this exact scope can support domain evidence."""
+    row = ModelCall.objects.filter(
+        pk=call_id,
+        trip=trip,
+        revision=revision,
+        operation=operation,
+        status="accepted",
+    ).first()
+    if row is None:
+        raise JobFailure("invalid_contract")
+    return {
+        "producer": operation.upper(),
+        "model_call": str(row.pk),
+        "input_hash": row.input_hash,
+        "prompt_version": row.prompt_version,
+        "model_id": row.model,
+    }

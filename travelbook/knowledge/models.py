@@ -401,3 +401,28 @@ class Memory(Stamped):
 
     def __str__(self) -> str:
         return self.summary
+
+
+class PhotoAnalysis(Stamped):
+    """Accepted L1 result for exactly one asset and current snapshot."""
+
+    asset_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    description = models.TextField()
+    model_call_id = models.UUIDField(unique=True)
+    input_hash = models.CharField(max_length=64)
+    local_refs = models.JSONField()
+    request_refs = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "revision", "asset_ref"], name="knowledge_analysis_once"
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("asset_ref", kinds=("asset",)),
+                name="knowledge_analysis_asset",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Analysis {self.asset_ref}"
