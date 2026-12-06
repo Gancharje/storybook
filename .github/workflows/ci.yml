@@ -312,18 +312,24 @@ jobs:
     timeout-minutes: 45
     env:
       SITE: travelbook.localhost
-      # Where the scripts of deploy/ keep things on this runner, instead of the
-      # directories of a server (/etc/travelbook and the like).
-      TRAVELBOOK_ENV_FILE: ${{ runner.temp }}/travelbook/travelbook.env
-      TRAVELBOOK_STATE_DIR: ${{ runner.temp }}/travelbook/state
-      TRAVELBOOK_BACKUP_DIR: ${{ runner.temp }}/travelbook/backups
-      TRAVELBOOK_BACKUP_PASSPHRASE_FILE: ${{ runner.temp }}/travelbook/backup-passphrase
-      TRAVELBOOK_BACKUP_TARGET: ${{ runner.temp }}/travelbook/off-host
-      TRAVELBOOK_CURL_CACERT: ${{ runner.temp }}/travelbook/caddy-root.crt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Where the scripts of deploy/ keep things on this runner
+        # Instead of the directories of a server (/etc/travelbook and the
+        # like). Set here, once: a job may not name the runner in the
+        # environment it declares.
+        run: |
+          root="$RUNNER_TEMP/travelbook"
+          {
+            printf 'TRAVELBOOK_ENV_FILE=%s\n' "$root/travelbook.env"
+            printf 'TRAVELBOOK_STATE_DIR=%s\n' "$root/state"
+            printf 'TRAVELBOOK_BACKUP_DIR=%s\n' "$root/backups"
+            printf 'TRAVELBOOK_BACKUP_PASSPHRASE_FILE=%s\n' "$root/backup-passphrase"
+            printf 'TRAVELBOOK_BACKUP_TARGET=%s\n' "$root/off-host"
+            printf 'TRAVELBOOK_CURL_CACERT=%s\n' "$root/caddy-root.crt"
+          } >> "$GITHUB_ENV"
       - name: Build the image, and a second one to roll back from
         # The second has the same layers and one label changed: another image,
         # so that a rollback can be seen by the image that runs afterwards.
