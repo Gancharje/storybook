@@ -6,3 +6,8 @@ class TripsConfig(AppConfig):
 
     name = "travelbook.trips"
     label = "trips"
+
+    def ready(self):
+        from travelbook.trips import refs
+
+        refs.register_resolvers()

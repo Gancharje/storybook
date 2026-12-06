@@ -191,3 +191,30 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-grid li {
+  min-width: 0;
+}
+
+.photo-grid img {
+  display: block;
+  width: 100%;
+  height: 8rem;
+  object-fit: contain;
+  background: var(--paper);
+  border-radius: 4px;
+}
+
+.photo-name {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 0.4rem 0;
+}
