@@ -1,0 +1,610 @@
+"""The flow of a generation: plan, write, review -- and nothing more than once.
+
+Three handlers, one per operation of the job runner (PR-05). Each takes the
+completer of the gateway and the builder of the snapshot of a revision as
+arguments, as the handlers of the plan and of the writing do (PR-16, PR-17),
+and each is registered with the job registry where that registry exists
+(``register_handlers``). A handler reads the trip, the revision and the
+payload of its job, asks the model through the completer and stores through
+the services of this module, with the revision in force.
+
+* ``l5_plan`` makes the plan in force for the revision of the job and enqueues
+  one ``l5_write`` for every unit that has a text.
+* ``l5_write`` writes one unit. When every unit of the plan has its text, it
+  enqueues ``l5_review``.
+* ``l5_review`` runs the review (``reviewing``) and follows it:
+
+  - a unit with an issue a rewrite can cure, and repairs left, is written
+    again: one repair job for it, whose payload carries the issues. The writer
+    gets them as facts to observe (``writing``), never as text to repeat.
+    Then the review runs again.
+  - a protected source that no unit can cite with a repair is cured only by a
+    new plan: with replans left, a new ``l5_plan`` is enqueued for the same
+    revision, and its plan supersedes the earlier one.
+  - otherwise, when a critical issue remains that no bounded step can cure,
+    or protected content still is missing, the job fails (422) with the issues
+    named: the user sees them. An issue that is not critical remains what it
+    is, a warning for the human gate.
+
+The bounds are the settings ``L5_MAX_REPAIRS_PER_UNIT`` and ``L5_MAX_REPLANS``
+(spec/01: at most one repair round per unit and one global replan per
+revision, configurable), and what was used of them is read from the rows: a
+manuscript that names a review is a repair, a plan that supersedes another is
+a replan.
+
+A job delivered again asks nothing twice. The plan and the write of one model
+call are made once (PR-16, PR-17), one text is reviewed once, and every job
+this flow enqueues is keyed by what it is about: the same step enqueued twice
+is one job. A job is also done when its effect is there: a unit that has its
+text is not asked for again, whatever the text of the units before it is now.
+
+One unit whose repair fails does not block the others: each repair is a job
+of its own, and the next review waits until each repair of the round has its
+text. A missing text or protected content does block.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from django.conf import settings
+from django.db.models import Count
+
+from travelbook.core.errors import conflict, unprocessable
+from travelbook.core.refs import Ref
+from travelbook.editorial.assembly import INPUT_CHAR_BUDGET as PLAN_CHAR_BUDGET
+from travelbook.editorial.assembly import build_input
+from travelbook.editorial.handlers import SnapshotSource
+from travelbook.editorial.manuscript import (
+    PLANNED,
+    PROTECTED_MESSAGE,
+    brief_of,
+    manuscript_result,
+    manuscripts_in_force,
+    with_blocks,
+    write_unit,
+    written_before,
+)
+from travelbook.editorial.models import EditorialPlan, Manuscript, NarrativeUnit, Review
+from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.reviewing import (
+    CODE,
+    CRITICAL,
+    MISSING_PROTECTED,
+    MODEL,
+    REWRITE_CODES,
+    build_review_input,
+    latest_review,
+    review_manuscript,
+    review_result,
+)
+from travelbook.editorial.services import current_plan, make_plan, ordered_units, plan_result
+from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input, citable_of
+from travelbook.gateway.interface import Completer
+from travelbook.jobs.interface import Handler, Job
+from travelbook.trips import services as trips
+
+PLAN = "l5_plan"
+WRITE = "l5_write"
+REVIEW = "l5_review"
+OPERATIONS = (PLAN, WRITE, REVIEW)
+
+NO_PLAN = "The trip has no literary plan in the revision of this job."
+NO_UNIT = "The job names no unit of the plan in force that has a text to write."
+BLOCKED = "review_blocked"
+BLOCKED_MESSAGE = "A critical issue of the review remains that no bounded repair can cure."
+NOTHING_TO_RETRY = "The flow of this trip has no failed step to try again."
+
+# The settings that bound the flow, and the values of the specification.
+REPAIRS_SETTING = "L5_MAX_REPAIRS_PER_UNIT"
+REPLANS_SETTING = "L5_MAX_REPLANS"
+SPEC_REPAIRS_PER_UNIT = 1
+SPEC_REPLANS = 1
+
+# What the job runner reports of the status of a job (PR-05).
+QUEUED, RUNNING, DONE, FAILED, STALE, CANCELLED = (
+    "queued",
+    "running",
+    "done",
+    "failed",
+    "stale",
+    "cancelled",
+)
+ACTIVE = (QUEUED, RUNNING)
+STOPPED = (STALE, CANCELLED)
+
+
+def jobs():
+    """The services of the job runner (PR-05). Read when they are used and not
+    when this module is imported: a test puts a stand-in in their place."""
+    from travelbook.jobs import services
+
+    return services
+
+
+# --- The bounds and what was used of them ------------------------------------------------
+
+
+def _limit(name: str, default: int) -> int:
+    value = getattr(settings, name, None)
+    return default if value is None else int(value)
+
+
+def repair_limit() -> int:
+    """How many times a unit may be written again after a review."""
+    return _limit(REPAIRS_SETTING, SPEC_REPAIRS_PER_UNIT)
+
+
+def replan_limit() -> int:
+    """How many times a revision may get a new plan after a review."""
+    return _limit(REPLANS_SETTING, SPEC_REPLANS)
+
+
+def repairs_used(units) -> dict[UUID, int]:
+    """``{id of the unit: the repairs it had}``: its writes that name a
+    review, counted from the rows."""
+    counted = (
+        Manuscript.objects.filter(unit__in=units, answers__isnull=False)
+        .values_list("unit_id")
+        .annotate(repairs=Count("id"))
+    )
+    return dict(counted)
+
+
+def replans_used(trip, revision: int) -> int:
+    """The plans a revision had beyond its first, counted from the rows."""
+    return EditorialPlan.objects.filter(
+        trip_id=trip.pk, revision__number=revision, supersedes__isnull=False
+    ).count()
+
+
+# --- What follows a review -----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Repair:
+    """One unit to write again: the issues of the review it answers, and the
+    protected sources this write has to cite."""
+
+    unit: NarrativeUnit
+    issues: tuple[dict, ...]
+    must_cite: tuple[Ref, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """What the flow does with a review. ``blocked`` is the code the review
+    job fails with when no bounded step can cure what it found."""
+
+    repairs: tuple[Repair, ...] = ()
+    replan: bool = False
+    blocked: str | None = None
+    blocked_issues: tuple[dict, ...] = ()
+
+
+def _missing_issues(issues: list[dict], refs) -> list[dict]:
+    """The issues the code made about the protected sources named."""
+    wanted = {str(ref) for ref in refs}
+    return [
+        issue
+        for issue in issues
+        if issue.get("origin") == CODE and wanted & set(issue.get("source_refs") or ())
+    ]
+
+
+def decide(
+    plan: EditorialPlan,
+    review: Review,
+    *,
+    units,
+    repairs: Mapping[UUID, int],
+    replans: int,
+    repair_limit: int,
+    replan_limit: int,
+) -> Decision:
+    """What follows a review, from its issues and what was used of the bounds.
+
+    A unit with an issue a rewrite can cure is written again while it has
+    repairs left; the repair carries every issue of that unit. A protected
+    source no text cites goes to the first unit in the order of the plan that
+    can cite it and has a repair left, and that write has to cite it. Such a
+    source that no unit can cite is cured only by a new plan. What is left
+    when nothing can be done is a failure when it is critical, and a warning
+    for the human gate when it is not.
+    """
+    issues: list[dict] = list(review.issues)
+    mine: dict[str, list[dict]] = {}
+    for issue in issues:
+        if issue.get("unit_ref"):
+            mine.setdefault(str(issue["unit_ref"])).append(issue)
+    ordered = list(units)
+    can_cite = {unit.pk: citable_of(brief_of(plan, unit, units=ordered)) for unit in ordered}
+    chosen: dict[UUID, dict] = {}
+
+    def has_room(unit) -> bool:
+        return unit.pk in chosen or repairs.get(unit.pk, 0) < repair_limit
+
+    uncited = []
+    for ref in review.missing:
+        wanted = Ref.parse(ref)
+        found = next(
+            (unit for unit in ordered if wanted in can_cite[unit.pk] and has_room(unit)), None
+        )
+        if found is None:
+            uncited.append(wanted)
+        else:
+            chosen.setdefault(found.pk, {"unit": found, "carry": []})["carry"].append(wanted)
+    for unit in ordered:
+        own = mine.get(str(unit_ref(unit)), [])
+        if unit.pk not in chosen:
+            if repairs.get(unit.pk, 0) >= repair_limit or not any(
+                issue["code"] in REWRITE_CODES for issue in own
+            ):
+                continue  # nothing a rewrite cures, or written again as often as it may be
+            chosen[unit.pk] = {"unit": unit, "carry": []}
+        chosen[unit.pk]["issues"] = [*own, *_missing_issues(issues, chosen[unit.pk]["carry"])]
+    if uncited:
+        if replans < replan_limit:
+            return Decision(replan=True)
+        return Decision(
+            blocked=MISSING_PROTECTED, blocked_issues=tuple(_missing_issues(issues, uncited))
+        )
+    repairs_out = tuple(
+        Repair(entry["unit"], tuple(entry["issues"]), tuple(entry["carry"]))
+        for entry in sorted(chosen.values(), key=lambda entry: entry["unit"].order)
+    )
+    if repairs_out:
+        return Decision(repairs=repairs_out)
+    left = tuple(
+        issue
+        for issue in issues
+        if issue.get("severity") == CRITICAL and issue.get("origin") == MODEL
+    )
+    return Decision(blocked=BLOCKED, blocked_issues=left) if left else Decision()
+
+
+# --- The handlers ------------------------------------------------------------------------------
+
+
+def _revision_in_force(job: Job):
+    """The revision of the job is the one in force, or 409 before anything is
+    asked of the model: a job of an earlier revision ends stale and costs
+    nothing."""
+    return trips.revision_in_force(job.trip, expected_revision=job.revision)
+
+
+def _payload(job: Job) -> Mapping:
+    return job.payload if isinstance(job.payload, Mapping) else {}
+
+
+def _plan_in_force(job: Job) -> EditorialPlan:
+    plan = current_plan(job.trip, revision=job.revision)
+    if plan is None:
+        raise unprocessable("invalid_input", NO_PLAN, {"revision": job.revision})
+    return plan
+
+
+def _enqueue(trip, operation: str, payload: Mapping, revision: int):
+    job, _created = jobs().enqueue(trip, operation=operation, payload=payload, revision=revision)
+    return job
+
+
+def _is_complete(units, in_force: Mapping) -> bool:
+    return all(unit.pk in in_force for unit in units if unit.texts.all())
+
+
+def _enqueue_review(trip, plan: EditorialPlan, written: Manuscript):
+    """The review of the text in force. Keyed by the write that completed the
+    manuscript: a later round, after a repair, is another job."""
+    return _enqueue(
+        trip,
+        REVIEW,
+        {"plan_id": str(plan.id), "after": str(written.id)},
+        plan.revision.number,
+    )
+
+
+def plan_flow_handler(
+    complete: Completer, build_snapshot: SnapshotSource, *, input_budget: int = PLAN_CHAR_BUDGET
+) -> Handler:
+    """The handler of the plan job of the flow. The plan is the one of PR-16,
+    made in the revision of the job; what this adds is the writing of it.
+
+    A snapshot no plan can be made from raises 422 ``invalid_input`` before
+    anything is asked of the model. Delivered again, the plan is the one the
+    call already made and the jobs of the units are the ones already queued.
+    """
+
+    def handle(job: Job) -> Mapping[str, Any]:
+        _revision_in_force(job)
+        source = build_input(build_snapshot(job.trip, job.revision), budget=input_budget)
+        plan = make_plan(job.trip, source, complete, job=job, expected_revision=job.revision)
+        writes = [
+            _enqueue(job.trip, WRITE, {"unit_ref": str(unit_ref(unit))}, plan.revision.number)
+            for unit in ordered_units(plan)
+            if unit.texts.all()
+        ]
+        return plan_result(plan) | {
+            "replan_of": _payload(job).get("replan_of"),
+            "writes": [str(queued.id) for queued in writes],
+        }
+
+    return handle
+
+
+def _unit_named(plan: EditorialPlan, named) -> NarrativeUnit:
+    """The unit of the plan in force the job names, if it has a text."""
+    if named is not None:
+        for unit in ordered_units(plan):
+            if str(unit_ref(unit)) == named and unit.texts.all():
+                return unit
+    raise unprocessable("invalid_input", NO_UNIT, {"unit_ref": named})
+
+
+def _review_answered(plan: EditorialPlan, named) -> Review | None:
+    """The review a repair answers: a review of this plan, or None for a first
+    write. A review of another plan is not this job's to answer (409)."""
+    if named is None:
+        return None
+    try:
+        review = Review.objects.get(pk=named, plan=plan)
+    except (Review.DoesNotExist, ValueError, TypeError):
+        raise conflict(PLANNED, {"plan_id": str(plan.id)}) from None
+    return review
+
+
+def unit_flow_handler(
+    complete: Completer, build_snapshot: SnapshotSource, *, budget: int = INPUT_CHAR_BUDGET
+) -> Handler:
+    """The handler that writes one unit of the plan in force.
+
+    The payload names the unit (``unit_ref``). A repair also names the review
+    it answers (``repair_of``) and carries its issues (``issues``) and the
+    protected sources the write has to cite (``must_cite``). The job is done
+    when the unit has its text -- its write in force answers the review, for a
+    repair -- and then nothing is asked. When the last unit of the plan gets
+    its text, the review is enqueued.
+    """
+
+    def handle(job: Job) -> Mapping[str, Any]:
+        _revision_in_force(job)
+        plan = _plan_in_force(job)
+        payload = _payload(job)
+        unit = _unit_named(plan, payload.get("unit_ref"))
+        review = _review_answered(plan, payload.get("repair_of"))
+        units = ordered_units(plan)
+        in_force = manuscripts_in_force(plan)
+        stored = in_force.get(unit.pk)
+        answered = review.id if review is not None else None
+        if stored is None or stored.answers_id != answered:
+            snapshot = build_snapshot(job.trip, job.revision)
+            source = build_write_input(
+                brief_of(
+                    plan,
+                    unit,
+                    units=units,
+                    written_before=written_before(units, unit, in_force),
+                ),
+                snapshot,
+                budget=budget,
+                issues=payload.get("issues") or (),
+                must_cite=[Ref.parse(ref) for ref in payload.get("must_cite") or ()],
+            )
+            stored = in_force[unit.pk] = with_blocks(
+                write_unit(
+                    job.trip,
+                    source,
+                    complete,
+                    job=job,
+                    expected_revision=job.revision,
+                    answers=review,
+                )
+            )
+        result = manuscript_result(plan, [unit], {unit.pk: stored}) | {
+            "repair": review is not None,
+            "complete": _is_complete(units, in_force),
+        }
+        if result["complete"]:
+            result["review_job_id"] = str(_enqueue_review(job.trip, plan, stored).id)
+        return result
+
+    return handle
+
+
+def _pending(decision: Decision, review: Review, in_force: Mapping) -> list[str]:
+    """The repairs a review decided that have no text yet: the round is not
+    over while one of them is still queued, running or failed."""
+    return [
+        str(unit_ref(repair.unit))
+        for repair in decision.repairs
+        if (written := in_force.get(repair.unit.pk)) is None or written.answers_id != review.id
+    ]
+
+
+def review_flow_handler(
+    complete: Completer, build_snapshot: SnapshotSource, *, budget: int = INPUT_CHAR_BUDGET
+) -> Handler:
+    """The handler of the review job: the review of ``reviewing``, and what
+    follows it.
+
+    The review runs only when every unit has its text and every repair of the
+    previous round has its text; until then the job says so and asks nothing.
+    A text that was reviewed already is not reviewed again: the decision is
+    made again from that review, and the jobs it enqueues are the ones it
+    enqueued. When no bounded step can cure what the review found, the job
+    fails with 422 and the issues named.
+    """
+
+    def handle(job: Job) -> Mapping[str, Any]:
+        _revision_in_force(job)
+        plan = _plan_in_force(job)
+        named = _payload(job).get("plan_id")
+        if named is not None and str(plan.id) != named:
+            raise conflict(PLANNED, {"plan_id": str(plan.id)})
+        units = ordered_units(plan)
+        in_force = manuscripts_in_force(plan)
+        waiting = {"plan_id": str(plan.id)}
+        if not _is_complete(units, in_force):
+            return waiting | {"state": "waiting", "reason": "writes"}
+        last = latest_review(plan)
+        bounds = {
+            "units": units,
+            "replans": replans_used(job.trip, job.revision),
+            "repair_limit": repair_limit(),
+            "replan_limit": replan_limit(),
+        }
+        if last is not None:
+            earlier = decide(plan, last, repairs=repairs_used(units), **bounds)
+            pending = _pending(earlier, last, in_force)
+            if pending:
+                return waiting | {"state": "waiting", "reason": "repairs", "units": pending}
+        snapshot = build_snapshot(job.trip, job.revision)
+        source = build_review_input(plan, snapshot, in_force=in_force, budget=budget)
+        if last is not None and last.manuscript_hash == source.manuscript_hash:
+            review = last  # this very text was reviewed: nothing is asked again
+        else:
+            review = review_manuscript(
+                job.trip, source, complete, job=job, expected_revision=job.revision
+            )
+        decision = decide(plan, review, repairs=repairs_used(units), **bounds)
+        return _follow(job.trip, plan, review, decision)
+
+    return handle
+
+
+def _follow(trip, plan: EditorialPlan, review: Review, decision: Decision) -> dict[str, Any]:
+    """Do what the decision says: enqueue the repairs or the replan, or fail
+    with the issues named."""
+    result = review_result(review)
+    if decision.blocked is not None:
+        raise unprocessable(
+            decision.blocked,
+            PROTECTED_MESSAGE if decision.blocked == MISSING_PROTECTED else BLOCKED_MESSAGE,
+            {"review_id": str(review.id), "issues": list(decision.blocked_issues)},
+        )
+    if decision.replan:
+        queued = _enqueue(trip, PLAN, {"replan_of": str(review.id)}, plan.revision.number)
+        return result | {"state": "replanning", "plan_job_id": str(queued.id)}
+    repairs = []
+    for repair in decision.repairs:
+        queued = _enqueue(
+            trip,
+            WRITE,
+            {
+                "unit_ref": str(unit_ref(repair.unit)),
+                "repair_of": str(review.id),
+                "issues": list(repair.issues),
+                "must_cite": [str(ref) for ref in repair.must_cite],
+            },
+            plan.revision.number,
+        )
+        repairs.append(str(queued.id))
+    return result | {"state": "repairing" if repairs else "ready", "repair_jobs": repairs}
+
+
+def register_handlers(complete: Completer, build_snapshot: SnapshotSource, registry=None) -> None:
+    """Register the three handlers with the registry of the jobs (PR-05). Who
+    runs the workers calls this once, with the gateway's completer and the
+    snapshot builder of PR-15; nothing else registers an L5 operation."""
+    if registry is None:
+        from travelbook.jobs import registry as module
+
+        registry = module
+    registry.register(PLAN, plan_flow_handler(complete, build_snapshot))
+    registry.register(WRITE, unit_flow_handler(complete, build_snapshot))
+    registry.register(REVIEW, review_flow_handler(complete, build_snapshot))
+
+
+# --- What the jobs of a revision say -----------------------------------------------------
+
+
+def _jobs_of(trip, revision: int) -> list[Mapping]:
+    """What the runner reports (``progress``) of the jobs of L5 in a revision.
+    The report is read in the two shapes a runner may give: a list, or an
+    object that keeps it under ``jobs``."""
+    reported = jobs().progress(trip)
+    rows = (
+        reported.get("jobs") if isinstance(reported, Mapping) and "jobs" in reported else reported
+    )
+    return [
+        row
+        for row in rows or ()
+        if isinstance(row, Mapping)
+        and row.get("operation") in OPERATIONS
+        and row.get("revision") == revision
+    ]
+
+
+def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
+    """Where the flow of a revision stands, from what the job runner reports
+    and from nothing else. ``failed`` names the step that failed and what it
+    said, for the one action that helps: trying that step again."""
+    number = trip.current_revision if revision is None else revision
+    rows = _jobs_of(trip, number)
+    active = [row for row in rows if row.get("status") in ACTIVE]
+    failed = next((row for row in reversed(rows) if row.get("status") == FAILED), None)
+    if failed is not None:
+        state = FAILED
+    elif active:
+        state = RUNNING
+    elif not rows:
+        state = "idle"
+    elif any(row.get("status") in STOPPED for row in rows):
+        state = "stopped"
+    else:
+        state = "done"
+    return {
+        "status": state,
+        "step": active[0].get("operation") if active else None,
+        "pending": len(active),
+        "failed": None
+        if failed is None
+        else {
+            "job_id": str(failed["id"]),
+            "operation": failed.get("operation"),
+            "attempts": failed.get("attempts"),
+            "error": failed.get("error"),
+        },
+    }
+
+
+def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
+    """Try the failed step of a revision again, through the retry of the job
+    runner: never a blind restart, and nothing when nothing failed (409)."""
+    state = flow_status(trip, revision=revision)
+    if state["failed"] is None:
+        raise conflict(NOTHING_TO_RETRY)
+    jobs().retry(state["failed"]["job_id"])
+    return {"job_id": state["failed"]["job_id"], "operation": state["failed"]["operation"]}
+
+
+__all__ = [
+    "ACTIVE",
+    "BLOCKED",
+    "BLOCKED_MESSAGE",
+    "NOTHING_TO_RETRY",
+    "OPERATIONS",
+    "PLAN",
+    "REPAIRS_SETTING",
+    "REPLANS_SETTING",
+    "REVIEW",
+    "STOPPED",
+    "WRITE",
+    "Decision",
+    "Repair",
+    "decide",
+    "flow_status",
+    "jobs",
+    "plan_flow_handler",
+    "register_handlers",
+    "repair_limit",
+    "repairs_used",
+    "replan_limit",
+    "replans_used",
+    "retry_failed",
+    "review_flow_handler",
+    "unit_flow_handler",
+]
