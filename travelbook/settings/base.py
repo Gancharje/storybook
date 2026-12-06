@@ -291,3 +291,20 @@ MAX_CLARIFICATIONS = env.int("MAX_CLARIFICATIONS", default=2)
 MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
 MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
 MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)
+
+# Lane A — PR-04
+# The bytes of originals a trip may hold in all: its storage quota, checked by
+# the upload service inside the transaction that adds photos (PR-04). Unset, it
+# is what the photo cap and the file cap already allow together (200 photos of
+# at most 20 MiB), so that it never refuses a photo they admit; set, it is a
+# lower bound of the operator's. A bound of the whole project like the call and
+# token counters above: it is not part of the snapshot of a revision.
+MAX_PROJECT_BYTES = _optional_int("MAX_PROJECT_BYTES", MAX_PHOTOS * MAX_IMAGE_BYTES)
+if (
+    isinstance(MAX_PROJECT_BYTES, bool)
+    or not isinstance(MAX_PROJECT_BYTES, int)
+    or MAX_PROJECT_BYTES < 1
+):
+    raise ImproperlyConfigured(
+        f"MAX_PROJECT_BYTES must be a positive integer, got {MAX_PROJECT_BYTES!r}"
+    )

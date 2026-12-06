@@ -259,6 +259,8 @@ def test_what_is_not_part_of_a_revision_is_named_here():
         "MAX_ART_CONCURRENCY",
         "MAX_LLM_ATTEMPTS",
         "MAX_LLM_CALLS",
+        # Lane A — PR-04
+        "MAX_PROJECT_BYTES",
         "MAX_PROJECT_TOKENS",
         "MAX_TEXT_CONCURRENCY",
         "MAX_VISION_CONCURRENCY",
