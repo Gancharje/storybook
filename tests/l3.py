@@ -360,7 +360,7 @@ class Grouped:
     aliases for the canonical ones."""
 
     def __init__(self, world, trip, photos, *, total: int = 2, groups=None):
-        self.world, self.trip = world, trip
+        self.world, self.trip, self.photos = world, trip, photos
         self.corpus = Corpus(world, trip, photos, total)
         every = self.corpus.refs
         if groups is None:
