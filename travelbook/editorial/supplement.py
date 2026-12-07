@@ -257,7 +257,7 @@ def _merge(candidate, key, field, rows, made):
     candidate[key].sort(key=lambda row: row[field])
 
 
-def _replace_fact(data, plan, ref, made):
+def _replace_fact(data, plan, made):
     """Retire a fact in this view, never rewrite the historical domain row."""
     target = plan["claim_ref"]
     replacements = [
@@ -331,7 +331,7 @@ def prepare(job, *, completer=complete):
         _merge(candidate, "available_component_requests", "request_ref", requests, made)
         ref = ticket.answer_ref
         if context.correction:
-            _replace_fact(candidate, context.correction, ref, made)
+            _replace_fact(candidate, context.correction, made)
         for row in candidate["raw_answers"]:
             if row["answer_ref"] == ref:
                 row["interpretation_status"] = "succeeded"

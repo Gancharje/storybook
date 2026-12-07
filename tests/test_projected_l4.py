@@ -14,7 +14,7 @@ from travelbook.core.refs import Ref, resolve
 from travelbook.editorial import snapshot, supplement
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.services import FixtureCompleter
-from travelbook.interview import session
+from travelbook.interview import interpretation, session
 from travelbook.interview.models import BudgetLedger
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, State
@@ -105,10 +105,13 @@ def test_projected_story_rejects_excluded_reference_and_keeps_original(trip, mon
 
 def test_offline_worker_pauses_without_spend(trip, monkeypatch):
     _, job, _, _ = queued(trip, monkeypatch)
+    # The acquisition fixture replaced the L4 handler during preparation.
+    # Restore the registered production dispatcher for this offline test.
+    monkeypatch.setitem(jobs._HANDLERS, "l4", interpretation.worker_prepare)
     calls = ModelCall.objects.count()
     jobs.run(job.pk)
     job.refresh_from_db()
-    assert job.status == State.PAUSED and job.retryable
+    assert job.status == State.PAUSED and job.retryable, job.error_code
     assert ModelCall.objects.count() == calls
     with pytest.raises(ApiError) as duplicate:
         supplement.enqueue(trip.owner, trip.pk, revision=3, ref=job.payload["ref"], key="other")
