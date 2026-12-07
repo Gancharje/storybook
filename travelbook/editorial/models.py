@@ -1,0 +1,96 @@
+"""Immutable editorial input snapshots; never a replacement for domain records."""
+
+import uuid
+
+from django.db import models
+
+
+class KnowledgeSnapshot(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE)
+    schema_version = models.PositiveSmallIntegerField()
+    content_hash = models.CharField(max_length=64)
+    data = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "revision", "content_hash"], name="editorial_snapshot_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_snapshot_hash",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Knowledge snapshot {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial snapshot is not changed.")
+        super().save(*args, **kwargs)
+
+
+class EditorialEdit(models.Model):
+    """Append-only receipt linking the exact source and resulting snapshot."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    source = models.ForeignKey(
+        KnowledgeSnapshot, on_delete=models.CASCADE, related_name="outgoing_edits"
+    )
+    result = models.OneToOneField(
+        KnowledgeSnapshot, on_delete=models.CASCADE, related_name="incoming_edit"
+    )
+    key = models.CharField(max_length=100)
+    body_hash = models.CharField(max_length=64)
+    changes = models.JSONField()
+    response = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="editorial_edit_key"),
+            models.CheckConstraint(
+                condition=models.Q(body_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_edit_hash",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Editorial edit {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial edit is not changed.")
+        super().save(*args, **kwargs)
+
+
+class SupplementInterpretation(models.Model):
+    """One explicit, snapshot-bound L4 request and its accepted successor."""
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    source = models.ForeignKey(KnowledgeSnapshot, on_delete=models.CASCADE, related_name="+")
+    result = models.OneToOneField(
+        KnowledgeSnapshot, on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    job_id = models.UUIDField(unique=True)
+    key = models.CharField(max_length=100)
+    answer_ref = models.CharField(max_length=112)
+    body_hash = models.CharField(max_length=64)
+    response = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="editorial_supplement_key"),
+            models.UniqueConstraint(
+                fields=["source", "answer_ref"], name="editorial_supplement_source"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Supplement interpretation {self.pk}"

@@ -31,6 +31,8 @@ THE_TABLE = [
     "/trips/",
     "/trips/<uuid:trip_id>/",
     "/trips/<uuid:trip_id>/interview/",
+    "/api/v1/trips/<uuid:trip_id>/corrections",
+    "/api/v1/trips/<uuid:trip_id>/corrections/",
     "/api/v1/trips/<uuid:trip_id>/interview",
     "/api/v1/trips/<uuid:trip_id>/interview/",
     "/api/v1/trips/<uuid:trip_id>/interview/answer",

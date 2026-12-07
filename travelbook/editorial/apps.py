@@ -6,3 +6,9 @@ class EditorialConfig(AppConfig):
 
     name = "travelbook.editorial"
     label = "editorial"
+
+    def ready(self):
+        from travelbook.editorial import supplement
+        from travelbook.interview import interpretation
+
+        interpretation.register_supplement_handler(supplement.worker_prepare)

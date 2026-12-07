@@ -7,7 +7,7 @@ from django.db import transaction
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, local_ids, members
 from travelbook.contracts.loader import payload_problems
 from travelbook.contracts.problems import Problems, refusal
-from travelbook.core.refs import LocalIds, Ref, resolve
+from travelbook.core.refs import LocalIds, Ref, projected_source_allowed, resolve
 from travelbook.gateway.services import accepted_provenance
 from travelbook.knowledge import refs
 from travelbook.knowledge import services as knowledge
@@ -139,7 +139,7 @@ def _resolve(trip, revision, text, kind):
 
 
 @transaction.atomic
-def accept(job, context, answer):
+def accept(job, context, answer, *, preserve_prior_claim=False):
     """Apply one accepted call under the worker's final revision/lease CAS.
 
     Existing memories retain their identity and originals. No action is
@@ -161,6 +161,21 @@ def accept(job, context, answer):
             if item["existing_ref"] is not None
             else None
         )
+        if preserve_prior_claim and existing is not None:
+            # Editorial reconciliation has a separate validated, immutable
+            # snapshot materialization. Bind the stable memory identity here;
+            # never mutate the acquisition row or its historical claim links.
+            ref = item["existing_ref"]
+            if (
+                context.correction is None
+                or ref not in context.correction["memory_refs"]
+                or not projected_source_allowed(trip.pk, revision, ref)
+            ):
+                found = Problems()
+                found.add("$.memories", "correction", "invalid projected memory update")
+                raise refusal(found)
+            local.declare("memory", item["local_id"], refs.memory_ref(existing))
+            continue
         memory = knowledge.record_memory(
             trip,
             summary=item["summary"],
@@ -196,7 +211,10 @@ def accept(job, context, answer):
         }
         if item["local_id"] == corrected:
             claim = knowledge.correct_claim(
-                trip, target_ref=context.correction["claim_ref"], **fields
+                trip,
+                target_ref=context.correction["claim_ref"],
+                preserve_prior=preserve_prior_claim,
+                **fields,
             )
         else:
             claim = knowledge.record_claim(trip, deduplicate=True, **fields)

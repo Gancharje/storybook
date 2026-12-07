@@ -458,9 +458,7 @@ def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_re
     budget = limits.load(session.plan.revision.limits)
     if len(text) > budget.max_story_chars:
         raise invalid("The story exceeds the configured character limit.")
-    body = ["story", text, scope_ref]
-    if corrects_claim_ref:
-        body.append(corrects_claim_ref)
+    body = _story_body(text, scope_ref, corrects_claim_ref)
     digest, prior = _replay(session, key, body)
     if prior:
         return prior.response
@@ -515,3 +513,104 @@ def story_status(user, trip_id, *, revision):
         "remaining": max(0, budget.max_story_submissions - count),
         "max_chars": budget.max_story_chars,
     }
+
+
+def _story_body(text, scope_ref, corrects_claim_ref):
+    body = ["story", text, scope_ref]
+    if corrects_claim_ref:
+        body.append(corrects_claim_ref)
+    return body
+
+
+@transaction.atomic
+def replay_story(user, trip_id, *, revision, key, text, scope_ref, corrects_claim_ref):
+    """Read an existing receipt even after its acquisition revision was sealed."""
+    if type(revision) is not int or revision < 1 or not valid_id(key):
+        raise invalid("Provide a revision and a valid Idempotency-Key.")
+    if not all(isinstance(value, str) for value in (text, scope_ref, corrects_claim_ref)):
+        raise invalid("Provide valid story fields.")
+    trip = trips.get_trip(user, trip_id)
+    trips.revision_in_force(trip)
+    prior = (
+        InterviewReceipt.objects.filter(
+            session__plan__trip=trip,
+            session__plan__revision__number=revision,
+            key=key,
+        )
+        .order_by("-session__plan__version")
+        .first()
+    )
+    if prior is None:
+        return None
+    if prior.body_hash != _digest(_story_body(text, scope_ref, corrects_claim_ref)):
+        raise conflict("This idempotency key was already used for a different action.")
+    return prior.response
+
+
+@transaction.atomic
+def append_editorial_original(
+    user, trip_id, *, revision, source_revision, plan_id, text, scope_ref, corrects_claim_ref
+):
+    """Persist an original against the sealed session without reviving that plan.
+
+    The editorial caller has already checked all referenced sources against
+    the current snapshot and opened the matching revision in its transaction.
+    This service owns the Answer and the original session's submission limit.
+    It does not enqueue a model with the old acquisition context.
+    """
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or not isinstance(scope_ref, str)
+        or not isinstance(corrects_claim_ref, str)
+        or any(unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t" for char in text)
+    ):
+        raise invalid("Provide a non-empty story as text.")
+    trip = trips.get_trip(user, trip_id)
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if (
+        trip.phase != "editing"
+        or stamp.reason != "editorial_edit"
+        or type(source_revision) is not int
+        or not 1 <= source_revision < revision
+    ):
+        raise conflict("The editorial source lineage is unavailable.")
+    session = (
+        InterviewSession.objects.select_for_update()
+        .filter(plan_id=plan_id, plan__trip=trip, plan__revision__number=source_revision)
+        .select_related("plan__revision")
+        .first()
+    )
+    if session is None or not (session.stopped or session.finished):
+        raise conflict("The original interview is not closed.")
+    budget = limits.load(session.plan.revision.limits)
+    if len(text) > budget.max_story_chars:
+        raise invalid("The story exceeds the configured character limit.")
+    if session.stories.count() >= budget.max_story_submissions:
+        raise conflict("The story submission limit is reached.")
+    record = Answer.objects.create(
+        story_session=session,
+        editorial_revision=stamp,
+        story_scope_ref=scope_ref,
+        corrects_claim_ref=corrects_claim_ref,
+        status="answered",
+        text=text,
+    )
+    item = {
+        "answer_ref": f"answer:{record.pk}",
+        "kind": "story",
+        "scope_ref": scope_ref,
+        "question": None,
+        "question_version": None,
+        "status": "answered",
+        "text": record.text,
+        "option_ids": [],
+        "asset_ref": None,
+        "photo_context_only": False,
+        "editorial_revision": revision,
+        "interpretation_status": "unprocessed",
+    }
+    if corrects_claim_ref:
+        item["corrects_claim_ref"] = corrects_claim_ref
+    return item

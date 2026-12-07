@@ -39,7 +39,7 @@ from travelbook.contracts.quotes import excerpt_problem, holding, is_exact
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import claim_status
 from travelbook.core import provenance
-from travelbook.core.refs import KINDS, LocalIds, Ref, resolve
+from travelbook.core.refs import KINDS, LocalIds, Ref, projected_source_allowed, resolve
 from travelbook.knowledge import refs
 from travelbook.knowledge.models import (
     ATTRIBUTE_MAX_LENGTH,
@@ -940,7 +940,7 @@ def correction_targets(trip, *, revision):
 
 
 @transaction.atomic
-def correct_claim(trip, *, target_ref, expected_revision, **new):
+def correct_claim(trip, *, target_ref, expected_revision, preserve_prior=False, **new):
     """A user explicitly selected the target. No semantic matching heuristic."""
     stamp = trips.revision_in_force(trip, expected_revision=expected_revision)
     target = resolve(trip.pk, Ref.parse(target_ref), revision=expected_revision)
@@ -949,7 +949,8 @@ def correct_claim(trip, *, target_ref, expected_revision, **new):
     if (
         not target.ok
         or not isinstance(prior, Claim)
-        or prior.revision_id != stamp.pk
+        or (preserve_prior and not projected_source_allowed(trip.pk, expected_revision, target_ref))
+        or (not preserve_prior and prior.revision_id != stamp.pk)
         or prior.status != Claim.Status.USER_CONFIRMED
     ):
         problems.add("$.corrects_claim_ref", "ref", "correction target is no longer active")
@@ -965,7 +966,8 @@ def correct_claim(trip, *, target_ref, expected_revision, **new):
     if problems:
         raise refusal(problems)
     claim = record_claim(trip, expected_revision=expected_revision, supersedes=prior, **new)
-    prior.status = Claim.Status.RETRACTED
-    prior.save(update_fields=["status", "updated_at"])
-    catalog.exclude_claim_requests(trip, revision=expected_revision, claim_ref=target_ref)
+    if not preserve_prior:
+        prior.status = Claim.Status.RETRACTED
+        prior.save(update_fields=["status", "updated_at"])
+        catalog.exclude_claim_requests(trip, revision=expected_revision, claim_ref=target_ref)
     return claim
