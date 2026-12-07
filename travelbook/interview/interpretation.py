@@ -4,10 +4,11 @@ import hashlib
 import json
 
 from django.db import transaction
+from django.db.models import Q
 
 from travelbook.catalog import registry
 from travelbook.contracts.loader import request_types, schema
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import complete, text_context_limit
@@ -398,3 +399,57 @@ def backfill_originals(trip, *, revision):
             )
             created.append(str(job.pk))
     return created
+
+
+@transaction.atomic
+def editorial_source(trip, *, revision):
+    """Owner-approved answers, never planned options or invented memories."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    session = (
+        InterviewSession.objects.filter(plan__trip=trip, plan__revision=stamp)
+        .select_related("plan")
+        .order_by("-plan__version")
+        .first()
+    )
+    if session is None:
+        raise conflict("No interview session exists for the current revision.")
+    rows = (
+        Answer.objects.filter(Q(story_session=session) | Q(interaction__session=session))
+        .select_related("interaction__funnel", "adaptive_prompt")
+        .order_by("created_at", "pk")
+    )
+    status = {}
+    for job in jobs.operation_records(trip, revision=revision, operation="l4"):
+        payload = job["payload"]
+        if payload.get("session_id") == str(session.pk) and payload.get("trigger") == "story":
+            status[payload["ref"]] = job["status"]
+    raw = []
+    pending = []
+    protected = set()
+    for row in rows:
+        item = _answer_row(row)
+        item["question_version"] = (
+            row.interaction.question_version
+            if row.interaction_id
+            else getattr(getattr(row, "adaptive_prompt", None), "question_version", None)
+        )
+        if row.story_session_id:
+            state = status.get(item["answer_ref"], "unprocessed")
+            item["interpretation_status"] = state
+            if state != "succeeded":
+                pending.append({"ref": item["answer_ref"], "status": state})
+        if row.status == "answered" and row.asset_ref and not row.photo_context_only:
+            protected.add(row.asset_ref)
+        raw.append(item)
+    return {
+        "raw_answers": raw,
+        "pending_originals": pending,
+        "protected_refs": sorted(protected),
+        "funnels": [
+            {"funnel_ref": f"funnel:{row.pk}", "scope_ref": row.scope_ref, "title": row.title}
+            for row in session.plan.funnels.order_by("pk")
+        ],
+        "interview_plan_id": str(session.plan_id),
+        "interview_config_version": session.plan.config_version,
+        "interview_prompt_version": session.plan.prompt_version,
+    }

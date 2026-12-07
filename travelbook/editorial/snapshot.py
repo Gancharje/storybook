@@ -1,0 +1,141 @@
+"""Build the complete source slice of L5 input under the existing trip lock.
+
+No model calls, no editorial decisions, no production or publication.
+Corrections, preferences and capacity bands are separate remaining PR-15 work.
+"""
+
+import hashlib
+import json
+
+from django.db import transaction
+
+from travelbook.catalog import registry
+from travelbook.catalog import services as catalog
+from travelbook.core.errors import conflict, invalid
+from travelbook.core.refs import TRIP_CONTEXT
+from travelbook.editorial.models import KnowledgeSnapshot
+from travelbook.interview import interpretation
+from travelbook.knowledge import thematic
+from travelbook.trips import services as trips
+
+SCHEMA_VERSION = 1
+
+
+def digest(data):
+    return hashlib.sha256(
+        json.dumps(data, ensure_ascii=True, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+
+
+def source_index(data):
+    """A stable reference -> path index; excluded sources have no content path."""
+    index = {str(TRIP_CONTEXT): {"path": ["trip_context"], "state": "available"}}
+
+    def add(ref, path):
+        if ref in index:
+            raise conflict("The source index contains duplicate IDs.", {"ref": ref})
+        index[ref] = {"path": path, "state": "available"}
+
+    for n, photo in enumerate(data["photo_descriptions"]):
+        path = ["photo_descriptions", n]
+        add(photo["asset_id"], path)
+        for key, name in (("observations", "observation_ref"), ("objects", "object_ref")):
+            for j, item in enumerate(photo[key]):
+                add(item[name], [*path, key, j])
+    for key, field in (
+        ("topics", "topic_ref"),
+        ("raw_answers", "answer_ref"),
+        ("memories", "memory_ref"),
+        ("claims", "claim_ref"),
+        ("funnels", "funnel_ref"),
+        ("available_component_requests", "request_ref"),
+    ):
+        for n, item in enumerate(data[key]):
+            add(item[field], [key, n])
+    for ref in data["excluded_refs"]:
+        if ref in index:
+            raise conflict("An excluded source is also available.", {"ref": ref})
+        index[ref] = {"path": None, "state": "excluded"}
+    return index
+
+
+def diagnostics(data, index):
+    """Check links in the complete corpus rather than truncating missing input."""
+    issues = [{"code": "unprocessed_original", **row} for row in data["pending_originals"]]
+
+    def check(owner, refs):
+        for ref in sorted(set(refs) - {None, ""}):
+            if index.get(ref, {}).get("state") != "available":
+                issues.append({"code": "unavailable_source", "owner_ref": owner, "ref": ref})
+
+    for row in data["topics"]:
+        check(row["topic_ref"], [*row["asset_ids"], *row["object_ids"]])
+    for row in data["relations"]:
+        check(row["relation_id"], [row["left_ref"], row["right_ref"], *row["source_refs"]])
+    for row in data["raw_answers"]:
+        check(row["answer_ref"], [row["scope_ref"], row["asset_ref"]])
+    for row in data["memories"]:
+        check(
+            row["memory_ref"],
+            [
+                *row["original_answer_refs"],
+                *row["claim_refs"],
+                *row["topic_refs"],
+                *row["event_asset_ids"],
+                *row["context_asset_ids"],
+            ],
+        )
+    for row in data["claims"]:
+        check(row["claim_ref"], [row["subject_ref"], row["scope_ref"], *row["source_refs"]])
+    for row in data["available_component_requests"]:
+        check(
+            row["request_ref"],
+            [
+                row["subject_ref"],
+                row["scope_ref"],
+                *row["source_refs"],
+                *row["dependencies"],
+                *row["payload_refs"],
+            ],
+        )
+    check("protected_refs", data["protected_refs"])
+    return issues
+
+
+@transaction.atomic
+def capture(user, trip_id, *, revision):
+    """Owner-only, stable source capture. Replay unchanged input returns one row."""
+    if type(revision) is not int or revision < 1:
+        raise invalid("Provide expected_revision.")
+    trip = trips.get_trip(user, trip_id)
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase", "language", "name"])
+    if trip.phase not in {"interviewing", "interview_closed"}:
+        raise conflict("The trip has not reached the interview.")
+    visual = thematic.editorial_source(trip, revision=revision)
+    interview = interpretation.editorial_source(trip, revision=revision)
+    requests, excluded = catalog.editorial_requests(trip, revision=revision)
+    data = {
+        **visual,
+        **interview,
+        "schema_version": SCHEMA_VERSION,
+        "revision": revision,
+        "language": trip.language,
+        "trip_context": {"name": trip.name} if trip.name else None,
+        "available_component_requests": requests,
+        "excluded_refs": sorted(set(visual["excluded_refs"]) | set(excluded)),
+        "component_capabilities": [
+            {"type": entry.id, "roles": list(entry.slot_roles), "production": entry.production}
+            for entry in registry.entries().values()
+        ],
+    }
+    data["source_index"] = source_index(data)
+    data["diagnostics"] = diagnostics(data, data["source_index"])
+    data["source_complete"] = not data["diagnostics"]
+    row, _ = KnowledgeSnapshot.objects.get_or_create(
+        trip=trip,
+        revision=stamp,
+        content_hash=digest(data),
+        defaults={"schema_version": SCHEMA_VERSION, "data": data},
+    )
+    return row

@@ -356,3 +356,47 @@ def exclude_claim_requests(trip, *, revision, claim_ref):
             excluded.append(row.pk)
     ComponentRequest.objects.filter(pk__in=excluded).update(status=RequestStatus.EXCLUDED)
     Component.objects.filter(request_id__in=excluded).update(active=False)
+
+
+@transaction.atomic
+def editorial_requests(trip, *, revision):
+    """Return all current L1–L4/host requests, not only those from L1/L2."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    available = []
+    excluded = []
+    for row in ComponentRequest.objects.filter(trip=trip, revision=stamp).order_by("pk"):
+        ref = f"request:{row.pk}"
+        if row.status == RequestStatus.EXCLUDED:
+            excluded.append(ref)
+            continue
+        if row.producer == Producer.L5:
+            continue
+        payload_refs = {
+            item
+            for key, value, _, _, _ in members(row.payload)
+            if key in PAYLOAD_REFS
+            for item in (value if isinstance(value, list) else [value])
+            if isinstance(item, str)
+        }
+        available.append(
+            {
+                "request_ref": ref,
+                "producer": row.producer,
+                "type": row.type,
+                "role": row.role,
+                "subject_ref": row.subject_ref,
+                "scope_ref": row.scope_ref,
+                "source_refs": row.source_refs,
+                "dependencies": row.dependencies,
+                "payload_refs": sorted(payload_refs),
+                "description": row.description,
+                "payload": row.payload,
+                "visual_constraints": row.visual_constraints,
+                "priority": row.priority,
+                "activation": row.activation,
+                "allowed_representation": row.allowed_representation or None,
+                "status": row.status,
+                "spec_version": row.spec_version,
+            }
+        )
+    return available, excluded

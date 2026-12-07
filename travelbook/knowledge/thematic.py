@@ -23,6 +23,7 @@ from travelbook.knowledge.models import (
     ObjectCandidate,
     Observation,
     PhotoAnalysis,
+    Relation,
     Topic,
     TopicMembership,
     TopicSnapshot,
@@ -541,3 +542,71 @@ def memory_interview_source(trip, *, revision, memory_ref):
         "visual_constraints": memory.visual_constraints,
     }
     return source
+
+
+@transaction.atomic
+def editorial_source(trip, *, revision):
+    """Complete current L1/L2 corpus and L3/L4 knowledge, without inactive facts."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    active = {f"asset:{row.pk}" for row in assets.active_assets_for_revision(trip, revision=revision)}
+    accepted = set(
+        PhotoAnalysis.objects.filter(trip=trip, revision=stamp).values_list("asset_ref", flat=True)
+    )
+    if not active or active != accepted:
+        raise conflict(
+            "The photo corpus is incomplete.",
+            {
+                "missing_asset_refs": sorted(active - accepted),
+                "unexpected_asset_refs": sorted(accepted - active),
+            },
+        )
+    try:
+        corpus = assemble(trip, revision=revision)
+    except JobFailure:
+        raise conflict("The accepted photo descriptions are inconsistent.") from None
+    snapshot = TopicSnapshot.objects.filter(trip=trip, revision=stamp).first()
+    if snapshot is None or snapshot.corpus_hash != corpus.digest:
+        raise conflict("Thematic grouping does not match the current photo corpus.")
+    public = public_topics(trip)
+    if not public["coverage"]["ready"] or set(snapshot.asset_refs) != active:
+        raise conflict("Thematic coverage is incomplete.")
+    claims = []
+    excluded = []
+    for row in Claim.objects.filter(trip=trip, revision=stamp).order_by("pk"):
+        ref = str(refs.claim_ref(row))
+        if row.status == Claim.Status.RETRACTED:
+            excluded.append(ref)
+            continue
+        claims.append(
+            {
+                "claim_ref": ref,
+                "subject_ref": row.subject_ref,
+                "scope_ref": row.scope_ref,
+                "predicate": row.predicate,
+                "value": row.value,
+                "status": row.status,
+                "source_refs": row.source_refs,
+                "excerpt": row.excerpt,
+                "supersedes_ref": f"claim:{row.supersedes_id}" if row.supersedes_id else None,
+            }
+        )
+    return {
+        "photo_descriptions": list(corpus.photos),
+        "topics": public["topics"],
+        "relations": [
+            {
+                "relation_id": str(row.pk),
+                "kind": row.kind,
+                "left_ref": row.left_ref,
+                "right_ref": row.right_ref,
+                "source_refs": row.source_refs,
+                "description": row.description,
+            }
+            for row in Relation.objects.filter(trip=trip, revision=stamp, active=True).order_by("pk")
+        ],
+        "claims": claims,
+        "memories": services.extraction_memories(trip, revision=revision),
+        "excluded_refs": excluded,
+        "corpus_hash": corpus.digest,
+        "topic_snapshot_id": str(snapshot.pk),
+    }

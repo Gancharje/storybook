@@ -1,0 +1,34 @@
+"""Immutable editorial input snapshots; never a replacement for domain records."""
+
+import uuid
+
+from django.db import models
+
+
+class KnowledgeSnapshot(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE)
+    schema_version = models.PositiveSmallIntegerField()
+    content_hash = models.CharField(max_length=64)
+    data = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "revision", "content_hash"], name="editorial_snapshot_once"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_snapshot_hash",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Knowledge snapshot {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial snapshot is not changed.")
+        super().save(*args, **kwargs)
