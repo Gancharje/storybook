@@ -113,7 +113,8 @@ def reserve(trip, session, ledger, action, job):
         return "branch_pending"
     budget = limits.load(session.plan.revision.limits)
     parent_ref = (
-        job.payload["ref"] if job.payload.get("trigger") == "boundary"
+        job.payload["ref"]
+        if job.payload.get("trigger") == "boundary"
         else job.payload.get("execution_parent_ref", execution_parent(session))
     )
     ancestor = _branch_for(session, parent_ref)
@@ -218,7 +219,8 @@ def _load(job):
         or session.stopped
         or trip.phase != "interviewing"
         or job.config_version != session.plan.config_version
-        or ledger.reserved_branches < 1 or ledger.reserved_extra_steps < 4
+        or ledger.reserved_branches < 1
+        or ledger.reserved_extra_steps < 4
         or ledger.reserved_steps < branch.global_reserved
         or (branch.replacement_ref and not _replacement(session, branch.replacement_ref))
     ):

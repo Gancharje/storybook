@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from django.db import connections
@@ -385,7 +385,9 @@ def test_branch_replacement_transfers_only_unshown_root_slots(trip, monkeypatch)
     _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
     response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
     response["action"] = action(
-        "create_funnel", parent_memory_ref="memory:m01", new_goal="Explore recollection",
+        "create_funnel",
+        parent_memory_ref="memory:m01",
+        new_goal="Explore recollection",
         replace_unstarted_funnel_ref=original_order[0],
     )
     run_fixture(trip, job, response, monkeypatch)
@@ -523,3 +525,99 @@ def test_boundary_wait_before_next_root(trip, monkeypatch):
     assert job.status == State.SUCCEEDED, job.error_code
     state = current(trip)
     assert state["finished"] and not state.get("adaptation_pending")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_wins_against_targeted_worker_after_model_response(trip, monkeypatch):
+    branch = start_branch(trip, monkeypatch)
+    response = substitute(example("l3"), {"topic:food": branch.parent_memory_ref})
+    funnel = response["funnels"][0]
+    funnel["scope_kind"] = "memory"
+    choice = funnel["steps"][2]["variants"][0]
+    choice.update(kind="not_applicable", question=None, photo_ids=[])
+    adapter = FixtureCompleter(trip.pk, {("l3", "targeted"): response})
+    ready = Event()
+    release = Event()
+
+    def handler(row):
+        result = planner.prepare(row, completer=adapter)
+        ready.set()
+        assert release.wait(timeout=15)
+        return result
+
+    def execute():
+        try:
+            jobs.run(branch.job_id)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setitem(jobs._HANDLERS, "l3", handler)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(execute)
+        try:
+            assert ready.wait(timeout=15)
+            stopped = session.stop(trip.owner, trip.pk, revision=1, key="race-stop")
+            assert stopped["stopped"]
+        finally:
+            release.set()
+        future.result(timeout=15)
+    branch.refresh_from_db()
+    job = Job.objects.get(pk=branch.job_id)
+    ledger = BudgetLedger.objects.get()
+    assert job.status == State.FAILED
+    assert branch.state == "canceled" and branch.funnel_id is None
+    assert ledger.reserved_branches == ledger.reserved_extra_steps == ledger.reserved_steps == 0
+    assert ledger.spent_steps == 0
+    assert current(trip)["stopped"] and current(trip)["interaction"] is None
+    assert Memory.objects.count() == 1
+    assert InterviewSession.objects.get().held_steps == 4
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_first_branch_display_charges_once(trip, monkeypatch):
+    branch = start_branch(trip, monkeypatch)
+    run_target(trip, branch, monkeypatch)
+    branch.refresh_from_db()
+    ready = Barrier(2)
+
+    def display():
+        try:
+            ready.wait(timeout=10)
+            return current(trip)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(display) for _ in range(2)]
+        one, two = [future.result(timeout=15) for future in futures]
+    assert one == two
+    assert one["interaction"]["funnel_ref"] == f"funnel:{branch.funnel_id}"
+    ledger = BudgetLedger.objects.get()
+    assert ledger.started_branches == 1 and ledger.reserved_branches == 0
+    assert ledger.spent_steps == ledger.spent_extra_steps == 1
+    assert ledger.reserved_steps == 7 and ledger.reserved_extra_steps == 3
+
+
+@pytest.mark.parametrize(
+    "spent,extra,reason",
+    [(36, 0, "system_step_limit"), (7, 7, "extra_step_limit")],
+)
+def test_branch_budget_refusal_preserves_memory(trip, monkeypatch, spent, extra, reason):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
+    ledger = BudgetLedger.objects.get()
+    ledger.spent_steps = spent
+    ledger.spent_extra_steps = extra
+    ledger.save(update_fields=["spent_steps", "spent_extra_steps"])
+    response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
+    response["action"] = action(
+        "create_funnel", parent_memory_ref="memory:m01", new_goal="Explore recollection"
+    )
+    response["fallback_actions"] = [action("continue_funnel")]
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["attempts"][0]["outcome"] == reason
+    assert job.result["decision"]["outcome"] == "applied"
+    assert Memory.objects.count() == 1 and not AdaptiveBranch.objects.exists()
+    ledger.refresh_from_db()
+    assert ledger.reserved_steps == 4 and ledger.reserved_extra_steps == 0
