@@ -180,8 +180,7 @@ def accept(session, row, *, interaction_id, question_version, status, option_ids
             not text.strip()
             or len(text) > budget.max_story_chars
             or any(
-                unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t"
-                for char in text
+                unicodedata.category(char) in {"Cc", "Cs"} and char not in "\r\n\t" for char in text
             )
         ):
             raise invalid("Provide a non-empty story as text.")

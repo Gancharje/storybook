@@ -207,9 +207,7 @@ def test_invitation_display_once_exact_answer_and_replay(trip, monkeypatch):
 def test_stop_cancels_unshown_invitation_without_spending(trip, monkeypatch):
     prepared(trip, monkeypatch)
     _, job = submitted(trip)
-    run_fixture(
-        trip, job, output(action("invite_story", question="Anything else?")), monkeypatch
-    )
+    run_fixture(trip, job, output(action("invite_story", question="Anything else?")), monkeypatch)
     assert job.status == State.SUCCEEDED, job.error_code
     session.stop(trip.owner, trip.pk, revision=1, key="stop")
     ledger = BudgetLedger.objects.get()
@@ -224,9 +222,7 @@ def test_clarification_resolves_new_memory_and_counts_on_display(trip, monkeypat
     snapshot, corpus = prepared(trip, monkeypatch)
     _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
     response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
-    response["action"] = action(
-        "clarify_memory", "memory:m01", question="What happened next?"
-    )
+    response["action"] = action("clarify_memory", "memory:m01", question="What happened next?")
     run_fixture(trip, job, response, monkeypatch)
     assert job.status == State.SUCCEEDED, job.error_code
     assert job.result["decision"]["outcome"] == "applied"
