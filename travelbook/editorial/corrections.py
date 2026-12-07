@@ -47,6 +47,8 @@ def _request(revision, exclude, protect, preview_hash, key, correction_answer_re
 
 
 def _confirmed_replacement(data, ref):
+    if not ref.startswith("answer:"):
+        raise invalid("Choose a correction answer.")
     original = snapshot.read_ref(data, ref)
     target = original.get("corrects_claim_ref")
     if not target or original.get("interpretation_status") != "succeeded":
@@ -174,22 +176,24 @@ def submit_text(user, trip_id, *, revision, key, text, corrects_claim_ref, scope
     if not isinstance(corrects_claim_ref, str) or not corrects_claim_ref.startswith("claim:"):
         raise invalid("Choose a fact to correct.")
     trip = trips.get_trip(user, trip_id)
-    stamp = trips.revision_in_force(trip, expected_revision=revision)
-    trip.refresh_from_db(fields=["phase"])
-    if trip.phase != "interview_closed":
-        raise conflict("Text corrections currently require the closed source interview.")
-    base = snapshot.capture(user, trip_id, revision=stamp.number)
-    # Retain the pre-correction snapshot for audit even if interpretation later
-    # retracts a fact in the acquisition records.
-    receipt = session.story(
-        user,
-        trip_id,
-        revision=revision,
-        key=key,
-        text=text,
-        scope_ref=scope_ref,
-        corrects_claim_ref=corrects_claim_ref,
-    )
+    stamp = trips.revision_in_force(trip)
+    fields = {
+        "revision": revision,
+        "key": key,
+        "text": text,
+        "scope_ref": scope_ref,
+        "corrects_claim_ref": corrects_claim_ref,
+    }
+    receipt = session.replay_story(user, trip_id, **fields)
+    if receipt is None:
+        if stamp.number != revision:
+            raise conflict("The trip changed.", {"revision": stamp.number})
+        trip.refresh_from_db(fields=["phase"])
+        if trip.phase != "interview_closed":
+            raise conflict("Text corrections currently require the closed source interview.")
+        # Retain the pre-correction snapshot for audit before L4 changes claims.
+        snapshot.capture(user, trip_id, revision=stamp.number)
+        receipt = session.story(user, trip_id, **fields)
     ref = f"answer:{receipt['answer_id']}"
     queued = [
         row
@@ -202,6 +206,4 @@ def submit_text(user, trip_id, *, revision, key, text, corrects_claim_ref, scope
         **receipt,
         "correction_answer_ref": ref,
         "job_id": queued[0]["job_id"],
-        "source_snapshot_hash": base.content_hash,
-        "interpretation_status": queued[0]["status"],
     }

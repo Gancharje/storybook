@@ -290,6 +290,22 @@ def test_text_correction_via_api_and_confirmed_new_revision(trip, monkeypatch):
     before.refresh_from_db()
     assert snapshot.read_ref(before.data, prior_ref)["value"] == "some_dishes_too_spicy"
     assert client.get(url).json()["revision"] == 2
+    replay = client.post(
+        url,
+        payload,
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="text-correction",
+    )
+    assert replay.status_code == 202 and replay.json() == response.json()
+    changed = client.post(
+        url,
+        {**payload, "text": "Other words."},
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="text-correction",
+    )
+    assert changed.status_code == 409
     assert ModelCall.objects.filter(operation="l4").count() == 1
 
 

@@ -458,9 +458,7 @@ def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_re
     budget = limits.load(session.plan.revision.limits)
     if len(text) > budget.max_story_chars:
         raise invalid("The story exceeds the configured character limit.")
-    body = ["story", text, scope_ref]
-    if corrects_claim_ref:
-        body.append(corrects_claim_ref)
+    body = _story_body(text, scope_ref, corrects_claim_ref)
     digest, prior = _replay(session, key, body)
     if prior:
         return prior.response
@@ -515,3 +513,35 @@ def story_status(user, trip_id, *, revision):
         "remaining": max(0, budget.max_story_submissions - count),
         "max_chars": budget.max_story_chars,
     }
+
+
+def _story_body(text, scope_ref, corrects_claim_ref):
+    body = ["story", text, scope_ref]
+    if corrects_claim_ref:
+        body.append(corrects_claim_ref)
+    return body
+
+
+@transaction.atomic
+def replay_story(user, trip_id, *, revision, key, text, scope_ref, corrects_claim_ref):
+    """Read an existing receipt even after its acquisition revision was sealed."""
+    if type(revision) is not int or revision < 1 or not valid_id(key):
+        raise invalid("Provide a revision and a valid Idempotency-Key.")
+    if not all(isinstance(value, str) for value in (text, scope_ref, corrects_claim_ref)):
+        raise invalid("Provide valid story fields.")
+    trip = trips.get_trip(user, trip_id)
+    trips.revision_in_force(trip)
+    prior = (
+        InterviewReceipt.objects.filter(
+            session__plan__trip=trip,
+            session__plan__revision__number=revision,
+            key=key,
+        )
+        .order_by("-session__plan__version")
+        .first()
+    )
+    if prior is None:
+        return None
+    if prior.body_hash != _digest(_story_body(text, scope_ref, corrects_claim_ref)):
+        raise conflict("This idempotency key was already used for a different action.")
+    return prior.response
