@@ -117,3 +117,48 @@ class LiteraryPlan(models.Model):
         if not self._state.adding:
             raise RuntimeError("An accepted literary plan is not changed.")
         super().save(*args, **kwargs)
+
+
+class UnitWriting(models.Model):
+    """Accepted prose and component references for one unit of a sealed plan."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.ForeignKey(LiteraryPlan, on_delete=models.CASCADE, related_name="writings")
+    unit_ref = models.CharField(max_length=112)
+    job_id = models.UUIDField(unique=True)
+    model_call_id = models.UUIDField(unique=True)
+    input_hash = models.CharField(max_length=64)
+    data = models.JSONField()
+    components = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "unit_ref"], name="editorial_unit_written_once")
+        ]
+
+    def __str__(self):
+        return f"Unit writing {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An accepted unit writing is not changed.")
+        super().save(*args, **kwargs)
+
+
+class ManuscriptVersion(models.Model):
+    """Complete, ordered manuscript before literary review (PR-18)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.OneToOneField(LiteraryPlan, on_delete=models.CASCADE)
+    content_hash = models.CharField(max_length=64)
+    data = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Manuscript version {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A manuscript version is not changed.")
+        super().save(*args, **kwargs)
