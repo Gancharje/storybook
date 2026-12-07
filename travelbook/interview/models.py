@@ -250,3 +250,42 @@ class AdaptiveDecision(models.Model):
 
     def __str__(self):
         return f"Adaptive decision {self.job_id}"
+
+
+class AdaptivePrompt(models.Model):
+    """One optional L4 question, distinct from the immutable L3 plan."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="adaptive_prompts"
+    )
+    job_id = models.UUIDField(unique=True)
+    kind = models.CharField(max_length=20)
+    scope_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    question = models.TextField()
+    question_version = models.CharField(max_length=64)
+    state = models.CharField(max_length=12, default="reserved")
+    displayed_at = models.DateTimeField(null=True)
+    answer = models.OneToOneField(
+        Answer, on_delete=models.SET_NULL, null=True, blank=True, related_name="adaptive_prompt"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session"],
+                condition=models.Q(state__in=["reserved", "displayed"]),
+                name="interview_one_active_adaptive_prompt",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["invite_story", "clarify_memory"]),
+                name="interview_adaptive_prompt_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=["reserved", "displayed", "answered", "skipped", "canceled"]
+                ),
+                name="interview_adaptive_prompt_state",
+            ),
+        ]

@@ -5,9 +5,16 @@ from copy import deepcopy
 import pytest
 
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
-from tests.test_interview_session import current, prepared
+from tests.test_interview_session import answer, current, prepared
 from travelbook.interview import session
-from travelbook.interview.models import AdaptiveDecision, BudgetLedger, FunnelPlan, InterviewSession
+from travelbook.interview.models import (
+    AdaptiveDecision,
+    AdaptivePrompt,
+    Answer,
+    BudgetLedger,
+    FunnelPlan,
+    InterviewSession,
+)
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import State
 from travelbook.knowledge.models import Memory
@@ -70,7 +77,8 @@ def test_pending_question_immutable_and_ordered_fallback(trip, monkeypatch):
     decision = job.result["decision"]
     assert decision["outcome"] == "applied"
     assert [item["outcome"] for item in decision["attempts"]] == [
-        "question_already_displayed", "applied",
+        "question_already_displayed",
+        "applied",
     ]
     assert current(trip) == first
     assert not InterviewSession.objects.get().stopped
@@ -85,7 +93,9 @@ def test_stop_resume_invalidates_old_action_and_all_fallbacks(trip, monkeypatch)
     run_fixture(trip, job, response, monkeypatch)
     assert job.status == State.SUCCEEDED, job.error_code
     assert job.result["decision"] == {
-        "outcome": "refused", "reason": "stale_action", "attempts": [],
+        "outcome": "refused",
+        "reason": "stale_action",
+        "attempts": [],
     }
     state = current(trip)
     assert state["interaction"]["stage"] == 1 and not state["stopped"]
@@ -162,3 +172,89 @@ def test_unsupported_branch_still_persists_memory(trip, monkeypatch):
     assert job.result["decision"]["outcome"] == "applied"
     ledger = BudgetLedger.objects.get()
     assert ledger.reserved_branches == ledger.started_branches == ledger.spent_steps == 0
+
+
+def test_invitation_display_once_exact_answer_and_replay(trip, monkeypatch):
+    snapshot, _ = prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    scope = snapshot.local_refs["topic:food"]
+    response = output(action("invite_story", scope, question="What do you remember?"))
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["outcome"] == "applied"
+    ledger = BudgetLedger.objects.get()
+    assert ledger.reserved_steps == 5 and ledger.reserved_extra_steps == 1
+    state = current(trip)
+    assert state["interaction"]["kind"] == "adaptive_text"
+    assert state["interaction"]["scope_ref"] == scope
+    assert current(trip) == state
+    original = "  A memory without a photograph.\nExactly as written.  "
+    accepted = answer(trip, state, key="optional-original", text=original)
+    assert answer(trip, state, key="optional-original", text=original) == accepted
+    record = Answer.objects.get(pk=accepted["answer_id"])
+    assert record.text == original and record.story_scope_ref == scope
+    assert AdaptivePrompt.objects.get().answer_id == record.pk
+    ledger.refresh_from_db()
+    assert ledger.spent_steps == ledger.spent_extra_steps == 1
+    assert ledger.reserved_steps == 4 and ledger.reserved_extra_steps == 0
+    assert current(trip)["interaction"]["stage"] == 1
+
+
+def test_stop_cancels_unshown_invitation_without_spending(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    run_fixture(
+        trip, job, output(action("invite_story", question="Anything else?")), monkeypatch
+    )
+    assert job.status == State.SUCCEEDED, job.error_code
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    ledger = BudgetLedger.objects.get()
+    assert ledger.spent_steps == ledger.reserved_extra_steps == 0
+    assert InterviewSession.objects.get().held_steps == 4
+    assert AdaptivePrompt.objects.get().state == "canceled"
+    session.resume(trip.owner, trip.pk, revision=1, key="resume")
+    assert current(trip)["interaction"]["stage"] == 1
+
+
+def test_clarification_resolves_new_memory_and_counts_on_display(trip, monkeypatch):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
+    response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
+    response["action"] = action(
+        "clarify_memory", "memory:m01", question="What happened next?"
+    )
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["outcome"] == "applied"
+    ledger = BudgetLedger.objects.get()
+    assert ledger.reserved_clarifications == 1 and ledger.spent_clarifications == 0
+    state = current(trip)
+    assert state["interaction"]["scope_ref"] == f"memory:{Memory.objects.get().pk}"
+    result = answer(trip, state, key="skip-clarification", status="skipped")
+    assert result["answer_id"] is None
+    ledger.refresh_from_db()
+    assert ledger.reserved_clarifications == 0 and ledger.spent_clarifications == 1
+    assert ledger.spent_steps == ledger.spent_extra_steps == 1
+    assert AdaptivePrompt.objects.get().state == "skipped"
+
+
+@pytest.mark.parametrize("counter", ["spent_extra_steps", "spent_steps"])
+def test_invitation_budget_refusal_uses_fallback(trip, monkeypatch, counter):
+    prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    ledger = BudgetLedger.objects.get()
+    setattr(ledger, counter, 10 if counter == "spent_extra_steps" else 36)
+    ledger.save(update_fields=[counter])
+    run_fixture(
+        trip,
+        job,
+        output(action("invite_story", question="Anything else?"), action("continue_funnel")),
+        monkeypatch,
+    )
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["attempts"][0]["outcome"] in {
+        "extra_step_limit",
+        "system_step_limit",
+    }
+    assert job.result["decision"]["outcome"] == "applied"
+    assert not AdaptivePrompt.objects.exists()

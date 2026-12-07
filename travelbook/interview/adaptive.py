@@ -6,13 +6,21 @@ CAS after extracting knowledge. A refusal never discards valid extraction.
 
 from django.db import transaction
 
+from travelbook.interview import adaptive_prompt
 from travelbook.interview.models import AdaptiveDecision, BudgetLedger, Funnel, InterviewSession
 from travelbook.trips import services as trips
 
-ACTION_FIELDS = frozenset({
-    "type", "target_ref", "parent_memory_ref", "new_goal", "question", "reason",
-    "replace_unstarted_funnel_ref",
-})
+ACTION_FIELDS = frozenset(
+    {
+        "type",
+        "target_ref",
+        "parent_memory_ref",
+        "new_goal",
+        "question",
+        "reason",
+        "replace_unstarted_funnel_ref",
+    }
+)
 
 
 def order_for(session):
@@ -36,10 +44,18 @@ def _has_pending_question(session):
 
 def _save_cursor(session, ledger):
     session.action_epoch += 1
-    session.save(update_fields=[
-        "action_epoch", "execution_order", "root_index", "stage_number",
-        "closed_funnels", "finished", "stopped", "held_steps",
-    ])
+    session.save(
+        update_fields=[
+            "action_epoch",
+            "execution_order",
+            "root_index",
+            "stage_number",
+            "closed_funnels",
+            "finished",
+            "stopped",
+            "held_steps",
+        ]
+    )
     ledger.save(update_fields=["reserved_steps"])
 
 
@@ -55,31 +71,39 @@ def _close_current(session, ledger, root, *, release):
     return "applied"
 
 
-def _attempt(trip, session, ledger, action):
+def _attempt(trip, session, ledger, action, *, job_id):
     if not isinstance(action, dict) or set(action) != ACTION_FIELDS:
         return "invalid_action"
     kind, target = action["type"], action["target_ref"]
-    if kind in {"create_funnel", "invite_story", "clarify_memory"}:
-        # Never charge or display something that lacks an execution path.
+    if kind == "create_funnel":
         return "executor_not_implemented"
+    if kind in {"invite_story", "clarify_memory"}:
+        if _has_pending_question(session) or adaptive_prompt.active_for(session):
+            return "question_already_displayed"
+        return adaptive_prompt.reserve(trip, session, ledger, action, job_id)
     if kind not in {
-        "continue_funnel", "skip_stage", "switch_funnel", "close_topic", "finish_interview"
+        "continue_funnel",
+        "skip_stage",
+        "switch_funnel",
+        "close_topic",
+        "finish_interview",
     }:
         return "invalid_action"
-    if any(action[key] is not None for key in (
-        "parent_memory_ref", "new_goal", "question", "replace_unstarted_funnel_ref"
-    )):
+    if any(
+        action[key] is not None
+        for key in ("parent_memory_ref", "new_goal", "question", "replace_unstarted_funnel_ref")
+    ):
         return "unexpected_action_fields"
     root = _current_root(session)
     current_ref = f"funnel:{root.pk}" if root else None
     if kind == "continue_funnel":
         return "applied" if target in (None, current_ref) else "invalid_target"
-    if _has_pending_question(session):
+    if _has_pending_question(session) or adaptive_prompt.active_for(session):
         return "question_already_displayed"
     if kind == "finish_interview":
         if target is not None:
             return "invalid_target"
-        session.closed_funnels.extend(order_for(session)[session.root_index:])
+        session.closed_funnels.extend(order_for(session)[session.root_index :])
         session.root_index = len(order_for(session))
         session.stage_number = 1
         session.finished = True
@@ -109,7 +133,7 @@ def _attempt(trip, session, ledger, action):
     # First slice: switch only between unstarted active roots. Never abandon
     # an in-progress funnel, or activate a backlog root without reservation.
     order = order_for(session)
-    if target not in order[session.root_index:]:
+    if target not in order[session.root_index :]:
         return "invalid_target"
     if session.stage_number != 1 or session.interactions.filter(funnel=root).exists():
         return "current_funnel_started"
@@ -130,9 +154,11 @@ def dispatch(job, proposals):
     prior = AdaptiveDecision.objects.filter(job_id=job.pk).first()
     if prior is not None:
         return prior.result
-    session = InterviewSession.objects.select_for_update().filter(
-        pk=job.payload.get("session_id"), plan__trip=trip, plan__revision=stamp
-    ).first()
+    session = (
+        InterviewSession.objects.select_for_update()
+        .filter(pk=job.payload.get("session_id"), plan__trip=trip, plan__revision=stamp)
+        .first()
+    )
     if session is None:
         return {"outcome": "refused", "reason": "session_unavailable", "attempts": []}
     ledger = BudgetLedger.objects.select_for_update().get(session=session)
@@ -147,12 +173,14 @@ def dispatch(job, proposals):
         result["reason"] = "invalid_job"
     else:
         for index, action in enumerate([proposals["action"], *proposals["fallback_actions"]]):
-            outcome = _attempt(trip, session, ledger, action)
-            result["attempts"].append({
-                "index": index,
-                "type": action.get("type") if isinstance(action, dict) else None,
-                "outcome": outcome,
-            })
+            outcome = _attempt(trip, session, ledger, action, job_id=job.pk)
+            result["attempts"].append(
+                {
+                    "index": index,
+                    "type": action.get("type") if isinstance(action, dict) else None,
+                    "outcome": outcome,
+                }
+            )
             if outcome == "applied":
                 result["outcome"] = "applied"
                 result["reason"] = ""

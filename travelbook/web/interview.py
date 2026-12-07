@@ -116,6 +116,7 @@ def _submit(request, trip_id):
             status=status,
             option_ids=form.getlist("option_ids") if status == "answered" else [],
             asset_id=form.get("asset_id", "") if status == "answered" else "",
+            text=form.get("text", "") if status == "answered" else "",
         )
     elif action == "story":
         session.story(

@@ -27,7 +27,7 @@ class AnswerView(ApiView):
         data = _data(
             request,
             ("expected_revision", "interaction_id", "question_version"),
-            ("status", "option_ids", "asset_id"),
+            ("status", "option_ids", "asset_id", "text"),
         )
         return JsonResponse(
             session.answer(

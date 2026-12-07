@@ -39,6 +39,10 @@ def _answer_row(row):
         "asset_ref": row.asset_ref or None,
         "photo_context_only": row.photo_context_only,
     }
+    prompt = getattr(row, "adaptive_prompt", None)
+    if prompt is not None:
+        result["question"] = prompt.question
+        result["adaptive_kind"] = prompt.kind
     if row.corrects_claim_ref:
         result["corrects_claim_ref"] = row.corrects_claim_ref
     return result
@@ -46,7 +50,8 @@ def _answer_row(row):
 
 def _event(session, payload):
     if set(payload) not in (
-        {"session_id", "trigger", "ref"}, {"session_id", "trigger", "ref", "action_epoch"}
+        {"session_id", "trigger", "ref"},
+        {"session_id", "trigger", "ref", "action_epoch"},
     ):
         raise JobFailure("invalid_contract")
     ref = Ref.parse(payload["ref"])
@@ -301,7 +306,9 @@ def prepare(job, *, completer=complete):
             raise
         decision = adaptive.dispatch(job, result)
         return {
-            **result, "trigger": job.payload["trigger"], "ref": job.payload["ref"],
+            **result,
+            "trigger": job.payload["trigger"],
+            "ref": job.payload["ref"],
             "decision": decision,
         }
 

@@ -37,7 +37,7 @@
   </div>
   {% if question %}
   <section class="interview-question" aria-labelledby="question-title">
-    <p class="interview-eyebrow">{{ labels.topic }}: {{ question.funnel_title }} · {{ labels.stage }} {{ question.stage }} {{ labels.of }} 4</p>
+    <p class="interview-eyebrow">{% if question.kind == "adaptive_text" %}{{ labels.story_help }}{% else %}{{ labels.topic }}: {{ question.funnel_title }} · {{ labels.stage }} {{ question.stage }} {{ labels.of }} 4{% endif %}</p>
     <h2 id="question-title" tabindex="-1">{{ question.question }}</h2>
     <form method="post" class="interview-form" data-submit-once>
       {% csrf_token %}
@@ -46,7 +46,10 @@
       <input type="hidden" name="key" value="{{ action_key }}_answer">
       <input type="hidden" name="interaction_id" value="{{ question.interaction_id }}">
       <input type="hidden" name="question_version" value="{{ question.question_version }}">
-      {% if question.kind == "single" or question.kind == "multiple" %}
+      {% if question.kind == "adaptive_text" %}
+      <label for="adaptive-text">{{ labels.story_label }}</label>
+      <textarea id="adaptive-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required></textarea>
+      {% elif question.kind == "single" or question.kind == "multiple" %}
       <fieldset class="interview-options" aria-labelledby="question-title">
         <legend class="help">{% if question.kind == "multiple" %}{{ labels.multi }}{% else %}{{ labels.single }}{% endif %}</legend>
         {% for option in question.options %}
