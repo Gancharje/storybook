@@ -949,10 +949,7 @@ def correct_claim(trip, *, target_ref, expected_revision, preserve_prior=False, 
     if (
         not target.ok
         or not isinstance(prior, Claim)
-        or (
-            preserve_prior
-            and not projected_source_allowed(trip.pk, expected_revision, target_ref)
-        )
+        or (preserve_prior and not projected_source_allowed(trip.pk, expected_revision, target_ref))
         or (not preserve_prior and prior.revision_id != stamp.pk)
         or prior.status != Claim.Status.USER_CONFIRMED
     ):

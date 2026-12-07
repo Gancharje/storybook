@@ -170,18 +170,73 @@ def test_isolated_historical_fact_replaced_without_mutating_previous_record(trip
     assert snapshot.read_ref(base.data, target)["value"] == prior.value
 
 
-def test_interconnected_fact_requires_reconciliation_before_queue(trip, monkeypatch):
+@pytest.mark.parametrize("drop_original", [False, True])
+def test_linked_fact_reconciles_memory_in_snapshot_only(trip, monkeypatch, drop_original):
     _, base = seal(trip, monkeypatch)
-    target = base.data["claims"][0]["claim_ref"]
-    saved = append(trip, corrects=target, text="That was not what happened.")
-    calls = ModelCall.objects.count()
-    count = Job.objects.count()
-    with pytest.raises(ApiError) as refused:
-        supplement.enqueue(
-            trip.owner, trip.pk, revision=3, ref=saved["answer_ref"], key="interpret"
-        )
-    assert refused.value.status == 409
-    assert ModelCall.objects.count() == calls and Job.objects.count() == count
+    target = base.data["claims"][0]
+    memory = base.data["memories"][0]
+    memory_ref = memory["memory_ref"]
+    original = "Продавец не предлагал готовить блинчик."
+    saved = append(trip, corrects=target["claim_ref"], text=original)
+    ref = saved["answer_ref"]
+    result = supplement.enqueue(trip.owner, trip.pk, revision=3, ref=ref, key="interpret")
+    job = Job.objects.get(pk=result["job_id"])
+    output = example("l4")
+    output["claims"][0].update(
+        subject_ref=target["subject_ref"],
+        scope_ref=target["scope_ref"],
+        predicate=target["predicate"],
+        value=False,
+        source_refs=[ref],
+        exact_excerpt=original,
+    )
+    output["memories"][0].update(
+        existing_ref=memory_ref,
+        original_answer_refs=[*memory["original_answer_refs"], ref],
+        summary=original,
+        claim_refs=["claim:k01"],
+        topic_refs=memory["topic_refs"],
+        event_asset_ids=memory["event_asset_ids"],
+        context_asset_ids=memory["context_asset_ids"],
+        visual_constraints=memory["visual_constraints"],
+        priority=memory["priority"],
+    )
+    output["requests"] = []
+    if drop_original:
+        output["memories"][0]["original_answer_refs"] = [ref]
+    before = snapshot.capture(trip.owner, trip.pk, revision=3)
+
+    def inspect(body):
+        assert body["explicit_correction_target"]["memory_refs"] == [memory_ref]
+        assert set(body["previous_original_texts"]) == {*memory["original_answer_refs"], ref}
+
+    run(trip, job, output, monkeypatch, inspect)
     latest = snapshot.capture(trip.owner, trip.pk, revision=3)
-    assert latest.data["pending_originals"]
-    assert snapshot.read_ref(latest.data, target)["status"] == "user_confirmed"
+    historical = Memory.objects.get(pk=Ref.parse(memory_ref).id)
+    assert historical.summary == memory["summary"]
+    assert historical.original_answer_refs == memory["original_answer_refs"]
+    assert historical.claims.count() == 1
+    if drop_original:
+        assert job.status == State.FAILED
+        assert latest.pk == before.pk
+        assert latest.data["pending_originals"]
+        assert Claim.objects.count() == 1
+        return
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert latest.pk != before.pk
+    updated = snapshot.read_ref(latest.data, memory_ref)
+    assert updated["summary"] == original
+    assert updated["original_answer_refs"] == [*memory["original_answer_refs"], ref]
+    assert updated["event_asset_ids"] == memory["event_asset_ids"]
+    assert updated["context_asset_ids"] == memory["context_asset_ids"]
+    assert len(latest.data["memories"]) == 1
+    new_claim = snapshot.read_ref(latest.data, updated["claim_refs"][0])
+    assert new_claim["supersedes_ref"] == target["claim_ref"]
+    assert new_claim["value"] is False
+    assert latest.data["source_index"][target["claim_ref"]]["state"] == "excluded"
+    assert not latest.data["pending_originals"]
+    assert not latest.data["available_component_requests"] or all(
+        memory_ref not in {row["subject_ref"], row["scope_ref"]}
+        for row in latest.data["available_component_requests"]
+    )
+    assert snapshot.read_ref(base.data, memory_ref)["summary"] == memory["summary"]

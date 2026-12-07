@@ -1,6 +1,7 @@
-"""L4 for new stories and isolated fact corrections on the editorial projection.
+"""L4 for new stories and grounded fact corrections on the editorial projection.
 
-Historical memory updates and corrections of interconnected facts are refused.
+Correction-specific memory summaries are versioned in the source snapshot.
+The historical acquisition rows remain unchanged.
 """
 
 from copy import deepcopy
@@ -36,8 +37,8 @@ def _original(data, ref):
 def _correction_plan(data, original):
     """Find only structurally affected evidence, before any provider call.
 
-    A correction to an isolated fact can replace that fact and retire old
-    requests. Interconnected knowledge needs explicit memory reconciliation.
+    A correction to a fact can replace it and reconcile affected memories.
+    Other dependent facts must not be silently rewritten.
     """
     target = original.get("corrects_claim_ref")
     if not target:
@@ -48,22 +49,22 @@ def _correction_plan(data, original):
     sources = set(prior["source_refs"])
     affected = {target}
     links = projection._links(data)
+    memory_rows = {}
     for row in data["memories"]:
-        if (
-            {target, *sources} & {*row["claim_refs"], *row["original_answer_refs"]}
-            or row["memory_ref"] in {prior["subject_ref"], prior["scope_ref"]}
-        ):
-            raise conflict("This fact requires reconciliation of an existing memory.")
-    # Requests activated by the old answer can contain its old value even
-    # without directly naming the claim.
+        tied = {target, *sources} & {*row["claim_refs"], *row["original_answer_refs"]}
+        if tied or row["memory_ref"] in {prior["subject_ref"], prior["scope_ref"]}:
+            memory_rows[row["memory_ref"]] = row
+    if len(memory_rows) > 1:
+        raise conflict("This fact requires reconciliation of multiple memories.")
+    # Retire requests derived from the old value or affected summary.
     requests = {row["request_ref"] for row in data["available_component_requests"]}
     for ref, refs in links.items():
-        if ref in requests and refs & sources:
+        if ref in requests and refs & (sources | memory_rows.keys()):
             affected.add(ref)
     while True:
         before = len(affected)
         for ref, refs in links.items():
-            if ref != target and refs & affected:
+            if ref != target and ref not in memory_rows and refs & affected:
                 if ref not in requests:
                     raise conflict("This fact has other knowledge dependencies.")
                 affected.add(ref)
@@ -77,7 +78,8 @@ def _correction_plan(data, original):
         "scope_ref": prior["scope_ref"],
         "predicate": prior["predicate"],
         "value": prior["value"],
-        "memory_refs": [],
+        "memory_refs": sorted(memory_rows),
+        "memory_rows": memory_rows,
         "retire_refs": sorted(affected - {target}),
         "original_refs": sorted(sources),
     }
@@ -143,14 +145,25 @@ def _context(data, ref, limits):
         {
             key: value
             for key, value in correction.items()
-            if key not in {"retire_refs", "original_refs"}
+            if key not in {"retire_refs", "original_refs", "memory_rows"}
         }
         if correction
         else None
     )
+    originals = {ref: original["text"]}
+    existing_events = {}
+    if correction:
+        for memory_ref, memory in correction["memory_rows"].items():
+            for old_ref in memory["original_answer_refs"]:
+                old = snapshot.read_ref(data, old_ref)
+                if not old.get("text"):
+                    raise conflict("An original of the affected memory is unavailable.")
+                originals[old_ref] = old["text"]
+            existing_events[memory_ref] = frozenset(memory["event_asset_ids"])
     context = extraction.ExtractionContext(
-        {ref: original["text"]},
+        originals,
         available,
+        existing_event_assets=existing_events,
         trigger_originals=frozenset({ref}),
         correction=correction,
         correction_answer_ref=ref if correction else "",
@@ -186,11 +199,19 @@ def _context(data, ref, limits):
             "constraints": [
                 "Interpret only the new supplied original. Do not recover omitted information.",
                 (
-                    "Return only one grounded replacement claim, no memories or requests."
+                    "Return one grounded replacement claim and reconcile the named memories."
                     if correction
                     else "Create new memories only; existing_ref must be null."
                 ),
                 "Every new claim must cite the trigger original. Never invent event photos.",
+                (
+                    "For correction, preserve every original, topic, photo, constraint and "
+                    "priority of each affected memory. Add the correcting original and replace "
+                    "the retired claim reference. Correct the summary, not the historical text. "
+                    "Do not return requests. Earlier originals may contain the corrected error."
+                    if correction
+                    else "Use the supplied evidence only."
+                ),
                 "The interview is closed. No action will be executed.",
             ],
         },
@@ -208,19 +229,51 @@ def problems(context, output, excluded):
         if f"{row.kind}:{row.token}" in context.allowed_refs | excluded:
             found.add("$", "ref", "local ID conflicts with a source ID")
     if context.correction:
-        if len(output["claims"]) != 1 or output["memories"] or output["requests"]:
-            found.add("$", "correction", "return only one grounded replacement claim")
-        elif set(output["claims"][0]["source_refs"]) != context.trigger_originals:
-            found.add("$.claims", "source", "cite only the correcting original")
-    elif not output["memories"]:
-        found.add("$.memories", "source", "retain the new original in a memory")
-    for row in output["memories"]:
-        if row["existing_ref"] is not None:
-            found.add("$.memories", "ref", "historical memory updates are not enabled")
+        _reconciliation_problems(context, output, found)
+    else:
+        if not output["memories"]:
+            found.add("$.memories", "source", "retain the new original in a memory")
+        for row in output["memories"]:
+            if row["existing_ref"] is not None:
+                found.add("$.memories", "ref", "unrequested memory update")
     for row in output["claims"]:
         if not context.trigger_originals.intersection(row["source_refs"]):
             found.add("$.claims", "source", "cite the new original")
     return found.items
+
+
+def _reconciliation_problems(context, output, found):
+    plan = context.correction
+    if len(output["claims"]) != 1 or output["requests"]:
+        found.add("$", "correction", "return one replacement claim and no requests")
+        return
+    claim = output["claims"][0]
+    if set(claim["source_refs"]) != context.trigger_originals:
+        found.add("$.claims", "source", "cite only the correcting original")
+    expected = plan["memory_rows"]
+    actual = [row["existing_ref"] for row in output["memories"]]
+    if len(actual) != len(expected) or set(actual) != set(expected):
+        found.add("$.memories", "correction", "reconcile exactly the affected memories")
+        return
+    replacement = "claim:" + claim["local_id"]
+    for row in output["memories"]:
+        old = expected[row["existing_ref"]]
+        originals = set(old["original_answer_refs"]) | context.trigger_originals
+        claims = (set(old["claim_refs"]) - {plan["claim_ref"]}) | {replacement}
+        for field, values in (
+            ("original_answer_refs", originals),
+            ("claim_refs", claims),
+            ("topic_refs", set(old["topic_refs"])),
+            ("event_asset_ids", set(old["event_asset_ids"])),
+            ("context_asset_ids", set(old["context_asset_ids"])),
+            ("visual_constraints", set(old["visual_constraints"])),
+        ):
+            if set(row[field]) != values or len(row[field]) != len(values):
+                found.add("$.memories." + field, "correction", "retain existing evidence")
+        if row["priority"] != old["priority"]:
+            found.add("$.memories.priority", "correction", "retain priority")
+        if row["summary"] == old["summary"]:
+            found.add("$.memories.summary", "correction", "reconcile the earlier summary")
 
 
 @transaction.atomic
@@ -257,7 +310,7 @@ def _merge(candidate, key, field, rows, made):
     candidate[key].sort(key=lambda row: row[field])
 
 
-def _replace_fact(data, plan, made):
+def _replace_fact(data, plan, made, output, model_call_id):
     """Retire a fact in this view, never rewrite the historical domain row."""
     target = plan["claim_ref"]
     replacements = [
@@ -268,6 +321,19 @@ def _replace_fact(data, plan, made):
     if len(replacements) != 1:
         raise JobFailure("invalid_contract")
     removed = {target, *plan["retire_refs"]}
+    replacement = replacements[0]["claim_ref"]
+    memory_updates = {row["existing_ref"]: row for row in output["memories"]}
+    for row in data["memories"]:
+        update = memory_updates.get(row["memory_ref"])
+        if update is None:
+            continue
+        row["summary"] = update["summary"]
+        row["original_answer_refs"] = list(update["original_answer_refs"])
+        row["claim_refs"] = sorted((set(row["claim_refs"]) - {target}) | {replacement})
+        row["reconciliation"] = {
+            "supersedes_claim_ref": target,
+            "model_call_id": str(model_call_id),
+        }
     data["claims"] = [row for row in data["claims"] if row["claim_ref"] != target]
     data["available_component_requests"] = [
         row for row in data["available_component_requests"] if row["request_ref"] not in removed
@@ -275,7 +341,9 @@ def _replace_fact(data, plan, made):
     relations = []
     dropped = set(data.get("omitted_relation_ids", []))
     for row in data["relations"]:
-        if {row["left_ref"], row["right_ref"], *row["source_refs"]} & removed:
+        if {row["left_ref"], row["right_ref"], *row["source_refs"]} & (
+            removed | plan["memory_rows"].keys()
+        ):
             dropped.add(row["relation_id"])
         else:
             relations.append(row)
@@ -327,11 +395,14 @@ def prepare(job, *, completer=complete):
         requests, _ = catalog.editorial_requests(trip, revision=job.revision)
         memories = knowledge.extraction_memories(trip, revision=job.revision)
         _merge(candidate, "claims", "claim_ref", claims, made)
-        _merge(candidate, "memories", "memory_ref", memories, made)
+        updated = set(context.correction["memory_refs"]) if context.correction else set()
+        _merge(candidate, "memories", "memory_ref", memories, made - updated)
         _merge(candidate, "available_component_requests", "request_ref", requests, made)
         ref = ticket.answer_ref
         if context.correction:
-            _replace_fact(candidate, context.correction, made)
+            _replace_fact(
+                candidate, context.correction, made, answer.data, answer.model_call_id
+            )
         for row in candidate["raw_answers"]:
             if row["answer_ref"] == ref:
                 row["interpretation_status"] = "succeeded"
