@@ -7,11 +7,14 @@ from threading import Barrier
 import pytest
 from django.db import connections
 
+from tests.handoff import example, substitute
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
-from travelbook.interview import session
+from travelbook.gateway.services import FixtureCompleter
+from travelbook.interview import planner, session
 from travelbook.interview.models import (
+    AdaptiveBranch,
     AdaptiveDecision,
     AdaptivePrompt,
     Answer,
@@ -20,7 +23,7 @@ from travelbook.interview.models import (
     InterviewSession,
 )
 from travelbook.jobs import services as jobs
-from travelbook.jobs.models import State
+from travelbook.jobs.models import Job, State
 from travelbook.knowledge.models import Memory
 
 pytestmark = pytest.mark.django_db
@@ -161,7 +164,7 @@ def test_switch_only_unstarted_active_roots_without_mutating_plan(trip, monkeypa
     assert state["budget"]["reserved_steps"] == 7
 
 
-def test_unsupported_branch_still_persists_memory(trip, monkeypatch):
+def test_branch_reserves_and_preserves_memory(trip, monkeypatch):
     snapshot, corpus = prepared(trip, monkeypatch)
     _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
     response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
@@ -172,10 +175,25 @@ def test_unsupported_branch_still_persists_memory(trip, monkeypatch):
     run_fixture(trip, job, response, monkeypatch)
     assert job.status == State.SUCCEEDED, job.error_code
     assert Memory.objects.count() == 1
-    assert job.result["decision"]["attempts"][0]["outcome"] == "executor_not_implemented"
-    assert job.result["decision"]["outcome"] == "applied"
+    assert job.result["decision"]["attempts"][0]["outcome"] == "applied"
+    branch = AdaptiveBranch.objects.get()
+    assert branch.depth == 1 and branch.state == "pending"
+    assert branch.parent_memory_ref == f"memory:{Memory.objects.get().pk}"
     ledger = BudgetLedger.objects.get()
-    assert ledger.reserved_branches == ledger.started_branches == ledger.spent_steps == 0
+    assert ledger.reserved_branches == 1
+    assert ledger.started_branches == ledger.spent_steps == 0
+    assert ledger.reserved_steps == 8 and ledger.reserved_extra_steps == 4
+    assert current(trip)["adaptation_pending"]
+    run_target(trip, branch, monkeypatch)
+    branch.refresh_from_db()
+    assert branch.state == "ready"
+    state = current(trip)
+    assert state["interaction"]["funnel_ref"] == f"funnel:{branch.funnel_id}"
+    assert current(trip) == state
+    ledger.refresh_from_db()
+    assert ledger.started_branches == 1 and ledger.reserved_branches == 0
+    assert ledger.spent_extra_steps == ledger.spent_steps == 1
+    assert FunnelPlan.objects.get().reserved_steps == 4
 
 
 def test_invitation_display_once_exact_answer_and_replay(trip, monkeypatch):
@@ -318,3 +336,68 @@ def test_concurrent_adaptive_display_is_charged_once(trip, monkeypatch):
     ledger = BudgetLedger.objects.get()
     assert ledger.spent_steps == ledger.spent_extra_steps == 1
     assert ledger.reserved_steps == 4 and ledger.reserved_extra_steps == 0
+
+
+def run_target(trip, branch, monkeypatch):
+    response = substitute(example("l3"), {"topic:food": branch.parent_memory_ref})
+    funnel = response["funnels"][0]
+    funnel["scope_kind"] = "memory"
+    choice = funnel["steps"][2]["variants"][0]
+    choice.update(kind="not_applicable", question=None, photo_ids=[])
+    adapter = FixtureCompleter(trip.pk, {("l3", "targeted"): response})
+
+    def handler(row):
+        return planner.prepare(row, completer=adapter)
+
+    monkeypatch.setitem(jobs._HANDLERS, "l3", handler)
+    jobs.run(branch.job_id)
+    row = Job.objects.get(pk=branch.job_id)
+    assert row.status == State.SUCCEEDED, row.error_code
+    jobs.run(row.pk)
+    return row
+
+
+def test_branch_stop_releases_pending(trip, monkeypatch):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
+    response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
+    response["action"] = action(
+        "create_funnel", parent_memory_ref="memory:m01", new_goal="Explore recollection"
+    )
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    branch = AdaptiveBranch.objects.get()
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    branch.refresh_from_db()
+    ledger = BudgetLedger.objects.get()
+    assert branch.state == "canceled"
+    assert ledger.reserved_branches == ledger.reserved_extra_steps == 0
+    assert InterviewSession.objects.get().held_steps == 4
+    session.resume(trip.owner, trip.pk, revision=1, key="resume")
+    assert current(trip)["interaction"]["stage"] == 1
+    assert Memory.objects.count() == 1
+
+
+def test_branch_replacement_transfers_only_unshown_root_slots(trip, monkeypatch):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    plan = FunnelPlan.objects.get()
+    original_order = list(plan.active_order)
+    _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
+    response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
+    response["action"] = action(
+        "create_funnel", parent_memory_ref="memory:m01", new_goal="Explore recollection",
+        replace_unstarted_funnel_ref=original_order[0],
+    )
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    branch = AdaptiveBranch.objects.get()
+    ledger = BudgetLedger.objects.get()
+    assert ledger.reserved_steps == 4 and ledger.reserved_extra_steps == 4
+    run_target(trip, branch, monkeypatch)
+    branch.refresh_from_db()
+    ledger.refresh_from_db()
+    plan.refresh_from_db()
+    assert plan.active_order == original_order
+    assert ledger.reserved_steps == 4
+    assert InterviewSession.objects.get().closed_funnels == original_order
+    assert current(trip)["interaction"]["funnel_ref"] == f"funnel:{branch.funnel_id}"

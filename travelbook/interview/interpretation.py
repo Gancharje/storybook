@@ -11,7 +11,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import complete, text_context_limit
-from travelbook.interview import adaptive, extraction
+from travelbook.interview import adaptive, branches, extraction
 from travelbook.interview.models import Answer, Funnel, InterviewSession
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
@@ -52,6 +52,7 @@ def _event(session, payload):
     if set(payload) not in (
         {"session_id", "trigger", "ref"},
         {"session_id", "trigger", "ref", "action_epoch"},
+        {"session_id", "trigger", "ref", "action_epoch", "execution_parent_ref"},
     ):
         raise JobFailure("invalid_contract")
     ref = Ref.parse(payload["ref"])
@@ -77,6 +78,7 @@ def _schedule(trip, session, trigger, ref, *, allow_adaptation=True):
     payload = {"session_id": str(session.pk), "trigger": trigger, "ref": ref}
     if allow_adaptation:
         payload["action_epoch"] = session.action_epoch
+        payload["execution_parent_ref"] = branches.execution_parent(session)
     originals = _event(session, payload)
     return jobs.enqueue(
         trip,
@@ -170,8 +172,13 @@ def _load(job):
         for photo in source["photos"]
     ]
     funnels = [
-        {"funnel_ref": f"funnel:{row.pk}", "scope_ref": row.scope_ref, "title": row.title}
-        for row in Funnel.objects.filter(plan=session.plan).order_by("pk")
+        {
+            "funnel_ref": f"funnel:{row.pk}",
+            "scope_ref": row.scope_ref,
+            "title": row.title,
+            "branch_depth": getattr(getattr(row, "adaptive_branch", None), "depth", 0),
+        }
+        for row in Funnel.objects.filter(plan=session.plan).select_related("adaptive_branch").order_by("pk")
     ]
     allowed = {str(TRIP_CONTEXT), *originals}
     allowed.update(row["answer_ref"] for row in event)
@@ -231,6 +238,7 @@ def _load(job):
                 "completed_funnels": session.completed_funnels,
                 "root_index": session.root_index,
                 "stage": session.stage_number,
+                "execution_parent_ref": job.payload.get("execution_parent_ref"),
                 "stopped": session.stopped,
                 "finished": session.finished,
             },

@@ -10,7 +10,14 @@ from django.utils import timezone
 
 from travelbook.core.errors import conflict, invalid
 from travelbook.core.refs import Ref, resolve, valid_id
-from travelbook.interview import adaptive, adaptive_prompt, effects, interpretation, validation
+from travelbook.interview import (
+    adaptive,
+    adaptive_prompt,
+    branches,
+    effects,
+    interpretation,
+    validation,
+)
 from travelbook.interview.models import (
     Answer,
     BudgetLedger,
@@ -124,12 +131,15 @@ def _advance(session, ledger, interaction):
     target = interaction.draft["next_stage"]
     if target is None:
         _release(ledger, 4 - current)
+        branches.consume(session, ledger, interaction.funnel, 4 - current)
+        branches.complete_branch(session, ledger, interaction.funnel)
         session.completed_funnels.append(f"funnel:{interaction.funnel_id}")
         session.root_index += 1
         session.stage_number = 1
         session.finished = session.root_index == len(adaptive.order_for(session))
     elif current < target <= 4:
         _release(ledger, target - current - 1)
+        branches.consume(session, ledger, interaction.funnel, target - current - 1)
         session.stage_number = target
     else:
         raise conflict("The planned transition is invalid.")
@@ -175,6 +185,8 @@ def current(user, trip_id, *, revision):
     """Charge only the first display of a real question, never a reload."""
     trip, session, ledger = _locked(user, trip_id, revision)
     if not session.stopped and trip.phase == "interviewing":
+        if branches.waiting(trip, session, ledger):
+            return {**_state(session, ledger), "interaction": None, "adaptation_pending": True}
         extra = adaptive_prompt.display(session, ledger)
         if extra is not None:
             return {**_state(session, ledger), "interaction": extra}
@@ -203,6 +215,7 @@ def current(user, trip_id, *, revision):
         )
         row.question_version = _digest([str(row.pk), session.plan.version, draft])
         if draft["kind"] == "not_applicable":
+            branches.consume(session, ledger, funnel, 1)
             row.save()
             Answer.objects.create(interaction=row, status="not_applicable")
             _advance(session, ledger, row)
@@ -210,6 +223,7 @@ def current(user, trip_id, *, revision):
         row.displayed_at = timezone.now()
         row.save()
         ledger.spent_steps += 1
+        branches.consume(session, ledger, funnel, 1, spend=True)
         session.action_epoch += 1
         session.save(update_fields=["action_epoch"])
         ledger.save(update_fields=["reserved_steps", "spent_steps"])
@@ -391,6 +405,7 @@ def stop(user, trip_id, *, revision, key):
         if trip.phase != "interviewing":
             raise conflict("The interview is closed.")
         adaptive_prompt.cancel(session, ledger)
+        branches.cancel_unstarted(session, ledger)
         session.held_steps = ledger.reserved_steps
         ledger.reserved_steps = 0
         ledger.save(update_fields=["reserved_steps"])

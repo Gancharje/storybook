@@ -300,3 +300,49 @@ class AdaptivePrompt(models.Model):
 
     def __str__(self):
         return f"Adaptive prompt {self.pk}"
+
+
+class AdaptiveBranch(models.Model):
+    """Durable targeted L3 reservation and execution lineage."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="adaptive_branches"
+    )
+    source_job_id = models.UUIDField(unique=True)
+    job_id = models.UUIDField(null=True, unique=True)
+    parent_memory_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    parent_funnel_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    replacement_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    goal = models.CharField(max_length=500)
+    depth = models.PositiveSmallIntegerField()
+    epoch = models.PositiveIntegerField()
+    remaining_slots = models.PositiveSmallIntegerField(default=4)
+    global_reserved = models.PositiveSmallIntegerField()
+    state = models.CharField(max_length=12, default="pending")
+    funnel = models.OneToOneField(
+        Funnel, null=True, blank=True, on_delete=models.CASCADE, related_name="adaptive_branch"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session"],
+                condition=models.Q(state="pending"),
+                name="interview_one_pending_branch",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(depth__gte=1, remaining_slots__lte=4, global_reserved__lte=4),
+                name="interview_branch_bounds",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=["pending", "ready", "started", "completed", "canceled"]
+                ),
+                name="interview_branch_state",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Adaptive branch {self.pk}"

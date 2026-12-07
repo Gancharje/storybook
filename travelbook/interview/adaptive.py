@@ -6,7 +6,7 @@ CAS after extracting knowledge. A refusal never discards valid extraction.
 
 from django.db import transaction
 
-from travelbook.interview import adaptive_prompt
+from travelbook.interview import adaptive_prompt, branches
 from travelbook.interview.models import AdaptiveDecision, BudgetLedger, Funnel, InterviewSession
 from travelbook.trips import services as trips
 
@@ -63,6 +63,8 @@ def _close_current(session, ledger, root, *, release):
     if not 0 <= release <= ledger.reserved_steps:
         return "reservation_unavailable"
     ledger.reserved_steps -= release
+    branches.consume(session, ledger, root, release)
+    branches.complete_branch(session, ledger, root)
     session.closed_funnels.append(f"funnel:{root.pk}")
     session.root_index += 1
     session.stage_number = 1
@@ -71,16 +73,20 @@ def _close_current(session, ledger, root, *, release):
     return "applied"
 
 
-def _attempt(trip, session, ledger, action, *, job_id):
+def _attempt(trip, session, ledger, action, *, job):
     if not isinstance(action, dict) or set(action) != ACTION_FIELDS:
         return "invalid_action"
     kind, target = action["type"], action["target_ref"]
+    if branches.pending_for(session) and kind != "continue_funnel":
+        return "branch_pending"
     if kind == "create_funnel":
-        return "executor_not_implemented"
+        if _has_pending_question(session) or adaptive_prompt.active_for(session):
+            return "question_already_displayed"
+        return branches.reserve(trip, session, ledger, action, job)
     if kind in {"invite_story", "clarify_memory"}:
         if _has_pending_question(session) or adaptive_prompt.active_for(session):
             return "question_already_displayed"
-        return adaptive_prompt.reserve(trip, session, ledger, action, job_id)
+        return adaptive_prompt.reserve(trip, session, ledger, action, job.pk)
     if kind not in {
         "continue_funnel",
         "skip_stage",
@@ -103,6 +109,7 @@ def _attempt(trip, session, ledger, action, *, job_id):
     if kind == "finish_interview":
         if target is not None:
             return "invalid_target"
+        branches.finish_all(session, ledger)
         session.closed_funnels.extend(order_for(session)[session.root_index :])
         session.root_index = len(order_for(session))
         session.stage_number = 1
@@ -123,6 +130,7 @@ def _attempt(trip, session, ledger, action, *, job_id):
         if session.stage_number == 4:
             return _close_current(session, ledger, root, release=1)
         ledger.reserved_steps -= 1
+        branches.consume(session, ledger, root, 1)
         session.stage_number += 1
         _save_cursor(session, ledger)
         return "applied"
@@ -172,8 +180,9 @@ def dispatch(job, proposals):
     elif job.operation != "l4" or job.config_version != session.plan.config_version:
         result["reason"] = "invalid_job"
     else:
+        branches.waiting(trip, session, ledger)
         for index, action in enumerate([proposals["action"], *proposals["fallback_actions"]]):
-            outcome = _attempt(trip, session, ledger, action, job_id=job.pk)
+            outcome = _attempt(trip, session, ledger, action, job=job)
             result["attempts"].append(
                 {
                     "index": index,

@@ -82,7 +82,8 @@
   </section>
   {% else %}
   <section class="interview-question">
-    <h2>{% if state.finished %}{{ labels.finished }}{% else %}{{ labels.stopped }}{% endif %}</h2>
+    <h2>{% if state.adaptation_pending %}{{ labels.adaptation_pending }}{% elif state.finished %}{{ labels.finished }}{% else %}{{ labels.stopped }}{% endif %}</h2>
+    {% if state.adaptation_pending %}<a href="{% url 'interview' trip_id=trip.pk %}">{{ labels.refresh }}</a>{% endif %}
     <p>{{ labels.preserved }}</p>
   </section>
   {% endif %}

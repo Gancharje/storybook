@@ -1075,3 +1075,6 @@ Retain original L3 plan immutable; separate session execution order and closed f
 
 
 PR-14 optional L4 prompt: additive AdaptivePrompt migration, separate from immutable four-stage L3 plan. Single active prompt enforced by conditional uniqueness; global/extra/clarification reservation under existing trip/session/ledger locks. Display once, skip without fabricated knowledge, exact text stored in existing voluntary Answer with link to prompt for L4 evidence. Stop cancels and only releases unshown reservations; pending prompt never changes an existing displayed stage. Text optional through existing answer endpoint, no baseline prompt/schema change. CI pending; do not mark AC11 complete.
+
+
+PR-14 targeted branches: additive AdaptiveBranch table tracks source L4 and target L3 jobs, lineage, epoch and remaining reservation. Existing L3 schema/role and gateway, no new LLM operation. Reserve four slots conservatively, replacement transfers exactly four unshown slots on acceptance; no model call under DB lock. Record separate branch origin and use session execution order; release unused extra slots on skip/close/stop, never refund displayed. Pending canceled/failed result cannot apply or reopen; state read reconciles terminal pending reservations. No semantic ranking by host. Offline fixture tests pending; live gate remains blocked.
