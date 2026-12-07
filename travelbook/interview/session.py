@@ -185,7 +185,9 @@ def current(user, trip_id, *, revision):
     """Charge only the first display of a real question, never a reload."""
     trip, session, ledger = _locked(user, trip_id, revision)
     if not session.stopped and trip.phase == "interviewing":
-        if branches.waiting(trip, session, ledger):
+        if branches.waiting(trip, session, ledger) or interpretation.waiting_for_decision(
+            trip, session
+        ):
             return {**_state(session, ledger), "interaction": None, "adaptation_pending": True}
         extra = adaptive_prompt.display(session, ledger)
         if extra is not None:
@@ -219,6 +221,8 @@ def current(user, trip_id, *, revision):
             row.save()
             Answer.objects.create(interaction=row, status="not_applicable")
             _advance(session, ledger, row)
+            if interpretation.waiting_for_decision(trip, session):
+                return {**_state(session, ledger), "interaction": None, "adaptation_pending": True}
             continue
         row.displayed_at = timezone.now()
         row.save()

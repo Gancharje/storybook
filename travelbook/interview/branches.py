@@ -26,8 +26,11 @@ from travelbook.trips import limits
 from travelbook.trips import services as trips
 
 _COUNTERS = [
-    "reserved_steps", "reserved_extra_steps", "spent_extra_steps",
-    "reserved_branches", "started_branches",
+    "reserved_steps",
+    "reserved_extra_steps",
+    "spent_extra_steps",
+    "reserved_branches",
+    "started_branches",
 ]
 
 
@@ -65,7 +68,7 @@ def _replacement(session, ref):
     order = order_for(session)
     return (
         ref in session.plan.active_order
-        and ref in order[session.root_index:]
+        and ref in order[session.root_index :]
         and ref not in session.closed_funnels
         and (ref != order[session.root_index] or session.stage_number == 1)
         and not session.interactions.filter(funnel_id=Ref.parse(ref).id).exists()
@@ -74,10 +77,16 @@ def _replacement(session, ref):
 
 def _request(trip, branch):
     context, request = planner.targeted_request(
-        trip, revision=branch.session.plan.revision.number,
-        memory_ref=branch.parent_memory_ref, remaining_steps=4, depth=branch.depth, goal=branch.goal,
+        trip,
+        revision=branch.session.plan.revision.number,
+        memory_ref=branch.parent_memory_ref,
+        remaining_steps=4,
+        depth=branch.depth,
+        goal=branch.goal,
     )
-    if thematic.context_size(request) > text_context_limit("l3", branch.session.plan.config_version):
+    if thematic.context_size(request) > text_context_limit(
+        "l3", branch.session.plan.config_version
+    ):
         raise JobFailure("invalid_contract")
     return context, request
 
@@ -91,10 +100,13 @@ def reserve(trip, session, ledger, action, job):
     goal = action["new_goal"]
     replacement = action["replace_unstarted_funnel_ref"] or ""
     if (
-        not isinstance(parent, str) or not isinstance(goal, str)
-        or not goal.strip() or len(goal) > 500
+        not isinstance(parent, str)
+        or not isinstance(goal, str)
+        or not goal.strip()
+        or len(goal) > 500
         or any(unicodedata.category(char) in {"Cc", "Cs"} for char in goal)
-        or action["target_ref"] not in (None, parent) or action["question"] is not None
+        or action["target_ref"] not in (None, parent)
+        or action["question"] is not None
     ):
         return "invalid_branch"
     if pending_for(session):
@@ -118,9 +130,15 @@ def reserve(trip, session, ledger, action, job):
     if ledger.spent_extra_steps + ledger.reserved_extra_steps + 4 > budget.max_extra_steps:
         return "extra_step_limit"
     branch = AdaptiveBranch(
-        session=session, source_job_id=job.pk, parent_memory_ref=parent,
-        parent_funnel_ref=parent_ref, replacement_ref=replacement, goal=goal,
-        depth=depth, epoch=session.action_epoch + 1, global_reserved=global_slots,
+        session=session,
+        source_job_id=job.pk,
+        parent_memory_ref=parent,
+        parent_funnel_ref=parent_ref,
+        replacement_ref=replacement,
+        goal=goal,
+        depth=depth,
+        epoch=session.action_epoch + 1,
+        global_reserved=global_slots,
     )
     try:
         _, request = _request(trip, branch)
@@ -128,8 +146,11 @@ def reserve(trip, session, ledger, action, job):
         return "invalid_branch_context"
     branch.save()
     queued = jobs.enqueue(
-        trip, revision=session.plan.revision.number, operation="l3",
-        input_hash=_key(branch, request), prompt_version=request.prompt_version,
+        trip,
+        revision=session.plan.revision.number,
+        operation="l3",
+        input_hash=_key(branch, request),
+        prompt_version=request.prompt_version,
         config_version=session.plan.config_version,
         payload={"session_id": str(session.pk), "branch_id": str(branch.pk)},
     )
@@ -178,9 +199,11 @@ def waiting(trip, session, ledger):
 def _load(job):
     trip = job.trip
     stamp = trips.revision_in_force(trip, expected_revision=job.revision)
-    session = InterviewSession.objects.select_for_update().filter(
-        pk=job.payload.get("session_id"), plan__trip=trip, plan__revision=stamp
-    ).first()
+    session = (
+        InterviewSession.objects.select_for_update()
+        .filter(pk=job.payload.get("session_id"), plan__trip=trip, plan__revision=stamp)
+        .first()
+    )
     if session is None:
         raise JobFailure("invalid_contract")
     ledger = BudgetLedger.objects.select_for_update().get(session=session)
@@ -189,8 +212,11 @@ def _load(job):
     ).first()
     trip.refresh_from_db(fields=["phase"])
     if (
-        branch is None or branch.state != "pending" or branch.epoch != session.action_epoch
-        or session.stopped or trip.phase != "interviewing"
+        branch is None
+        or branch.state != "pending"
+        or branch.epoch != session.action_epoch
+        or session.stopped
+        or trip.phase != "interviewing"
         or job.config_version != session.plan.config_version
         or ledger.reserved_branches < 1 or ledger.reserved_extra_steps < 4
         or ledger.reserved_steps < branch.global_reserved
@@ -217,7 +243,10 @@ def _problems(job, context, output):
 def prepare(job, *, completer):
     _, _, _, context, request = _load(job)
     answer = completer(
-        request, trip=job.trip, job=job, schema="l3",
+        request,
+        trip=job.trip,
+        job=job,
+        schema="l3",
         validate=lambda output: _problems(job, context, output),
     )
 
@@ -232,8 +261,11 @@ def prepare(job, *, completer):
         )
         item = answer.data["funnels"][0]
         funnel = Funnel.objects.create(
-            plan=session.plan, local_id=f"branch_{branch.pk.hex}", scope_kind="memory",
-            scope_ref=branch.parent_memory_ref, title=item["title"],
+            plan=session.plan,
+            local_id=f"branch_{branch.pk.hex}",
+            scope_kind="memory",
+            scope_ref=branch.parent_memory_ref,
+            title=item["title"],
             information_goal=item["information_goal"],
         )
         for step in item["steps"]:
@@ -261,7 +293,9 @@ def prepare(job, *, completer):
         session.execution_order = order
         session.finished = False
         session.action_epoch += 1
-        session.save(update_fields=["execution_order", "closed_funnels", "finished", "action_epoch"])
+        session.save(
+            update_fields=["execution_order", "closed_funnels", "finished", "action_epoch"]
+        )
         branch.funnel = funnel
         branch.state = "ready"
         branch.global_reserved = 4

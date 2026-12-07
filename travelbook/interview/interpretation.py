@@ -178,7 +178,11 @@ def _load(job):
             "title": row.title,
             "branch_depth": getattr(getattr(row, "adaptive_branch", None), "depth", 0),
         }
-        for row in Funnel.objects.filter(plan=session.plan).select_related("adaptive_branch").order_by("pk")
+        for row in (
+            Funnel.objects.filter(plan=session.plan)
+            .select_related("adaptive_branch")
+            .order_by("pk")
+        )
     ]
     allowed = {str(TRIP_CONTEXT), *originals}
     allowed.update(row["answer_ref"] for row in event)
@@ -321,6 +325,33 @@ def prepare(job, *, completer=complete):
         }
 
     return PreparedResult(apply)
+
+
+def automatic_adaptation(session):
+    """The explicit offline replay profile has no automatic model worker."""
+    return session.plan.config_version != "offline-fixture-v1"
+
+
+def waiting_for_decision(trip, session):
+    """Avoid displaying a new question before a still-current live L4 decision.
+
+    Terminal, paused and older-epoch jobs never block navigation. Existing
+    displayed questions remain immutable and usable during extraction.
+    """
+    if not automatic_adaptation(session):
+        return False
+    if session.interactions.filter(displayed_at__isnull=False, answer__isnull=True).exists():
+        return False
+    if session.adaptive_prompts.filter(state__in=["reserved", "displayed"]).exists():
+        return False
+    return any(
+        row["status"] in {"queued", "running"}
+        and row["payload"].get("session_id") == str(session.pk)
+        and row["payload"].get("action_epoch") == session.action_epoch
+        for row in jobs.operation_records(
+            trip, revision=session.plan.revision.number, operation="l4"
+        )
+    )
 
 
 def worker_prepare(job):

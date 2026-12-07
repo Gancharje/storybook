@@ -1,4 +1,4 @@
-"""Bounded host actions: first slice, existing root execution only.
+"""Bounded host actions for the immutable plan and adaptive execution.
 
 Model proposals are data. The accepted L4 job calls dispatch under its final
 CAS after extracting knowledge. A refusal never discards valid extraction.

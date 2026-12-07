@@ -12,7 +12,7 @@ from tests.test_interpretation_flow import response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
 from travelbook.gateway.services import FixtureCompleter
-from travelbook.interview import planner, session
+from travelbook.interview import interpretation, planner, session
 from travelbook.interview.models import (
     AdaptiveBranch,
     AdaptiveDecision,
@@ -401,3 +401,125 @@ def test_branch_replacement_transfers_only_unshown_root_slots(trip, monkeypatch)
     assert ledger.reserved_steps == 4
     assert InterviewSession.objects.get().closed_funnels == original_order
     assert current(trip)["interaction"]["funnel_ref"] == f"funnel:{branch.funnel_id}"
+
+
+def start_branch(trip, monkeypatch, *, no_photos=False):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    topic = snapshot.local_refs["topic:food"]
+    _, job = submitted(trip, scope=topic)
+    response = response_for(job, topic, corpus.asset_refs[0])
+    if no_photos:
+        response["memories"][0]["context_asset_ids"] = []
+    response["action"] = action(
+        "create_funnel", parent_memory_ref="memory:m01", new_goal="Explore recollection"
+    )
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["outcome"] == "applied"
+    return AdaptiveBranch.objects.get()
+
+
+def finish_branch(trip, branch):
+    for stage in (1, 2, 4):
+        state = current(trip)
+        assert state["interaction"]["funnel_ref"] == f"funnel:{branch.funnel_id}"
+        assert state["interaction"]["stage"] == stage
+        answer(trip, state, key=f"branch-{branch.pk}-{stage}", status="skipped")
+    branch.refresh_from_db()
+    assert branch.state == "completed" and branch.remaining_slots == 0
+    return Job.objects.get(operation="l4", payload__ref=f"funnel:{branch.funnel_id}")
+
+
+def test_two_nested_branches_no_photos_third_depth_and_count_refused(trip, monkeypatch):
+    first = start_branch(trip, monkeypatch, no_photos=True)
+    memory = Memory.objects.get()
+    assert memory.event_asset_ids == memory.context_asset_ids == []
+    run_target(trip, first, monkeypatch)
+    first.refresh_from_db()
+    boundary = finish_branch(trip, first)
+    proposal = action(
+        "create_funnel", parent_memory_ref=f"memory:{memory.pk}", new_goal="Independent detail"
+    )
+    run_fixture(trip, boundary, output(proposal), monkeypatch)
+    assert boundary.status == State.SUCCEEDED, boundary.error_code
+    assert boundary.result["decision"]["outcome"] == "applied"
+    second = AdaptiveBranch.objects.exclude(pk=first.pk).get()
+    assert second.depth == 2 and second.parent_funnel_ref == f"funnel:{first.funnel_id}"
+    run_target(trip, second, monkeypatch)
+    second.refresh_from_db()
+    boundary = finish_branch(trip, second)
+    run_fixture(trip, boundary, output(proposal, action("continue_funnel")), monkeypatch)
+    assert boundary.status == State.SUCCEEDED, boundary.error_code
+    assert boundary.result["decision"]["attempts"][0]["outcome"] == "branch_depth_limit"
+    assert AdaptiveBranch.objects.count() == 2
+    ledger = BudgetLedger.objects.get()
+    assert ledger.started_branches == 2 and ledger.reserved_branches == 0
+    assert ledger.spent_extra_steps == 6 and ledger.reserved_extra_steps == 0
+    assert ledger.spent_steps == 6 and ledger.reserved_steps == 4
+    root = FunnelPlan.objects.get().active_order[0]
+    for stage in (1, 2, 3, 4):
+        state = current(trip)
+        assert state["interaction"]["funnel_ref"] == root
+        answer(trip, state, key=f"root-{stage}", status="skipped")
+    root_boundary = Job.objects.get(operation="l4", payload__ref=root)
+    run_fixture(trip, root_boundary, output(proposal, action("continue_funnel")), monkeypatch)
+    assert root_boundary.status == State.SUCCEEDED, root_boundary.error_code
+    assert root_boundary.result["decision"]["attempts"][0]["outcome"] == "branch_limit"
+    assert AdaptiveBranch.objects.count() == 2
+    assert current(trip)["finished"]
+
+
+def test_failed_target_releases_reservation_and_keeps_original(trip, monkeypatch):
+    branch = start_branch(trip, monkeypatch)
+    adapter = FixtureCompleter(trip.pk, {("l3", "targeted"): {}})
+
+    def handler(row):
+        return planner.prepare(row, completer=adapter)
+
+    monkeypatch.setitem(jobs._HANDLERS, "l3", handler)
+    jobs.run(branch.job_id)
+    row = Job.objects.get(pk=branch.job_id)
+    assert row.status == State.FAILED
+    state = current(trip)
+    branch.refresh_from_db()
+    assert branch.state == "canceled"
+    assert state["interaction"]["funnel_ref"] == FunnelPlan.objects.get().active_order[0]
+    ledger = BudgetLedger.objects.get()
+    assert ledger.reserved_branches == ledger.reserved_extra_steps == 0
+    assert ledger.reserved_steps == 3 and ledger.spent_steps == 1
+    assert Memory.objects.count() == 1
+
+
+def test_semantic_wait_does_not_consume_or_replace_displayed_question(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    monkeypatch.setattr(interpretation, "automatic_adaptation", lambda _session: True)
+    _, job = submitted(trip)
+    waiting = current(trip)
+    assert waiting["adaptation_pending"] and waiting["interaction"] is None
+    assert waiting["budget"]["spent_steps"] == 0
+    assert current(trip) == waiting
+    run_fixture(trip, job, output(action("skip_stage")), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    displayed = current(trip)
+    assert displayed["interaction"]["stage"] == 2
+    _, late = submitted(trip, key="while-shown")
+    assert current(trip) == displayed
+    run_fixture(trip, late, output(action("finish_interview")), monkeypatch)
+    assert late.status == State.SUCCEEDED, late.error_code
+    assert late.result["decision"]["attempts"][0]["outcome"] == "question_already_displayed"
+    assert current(trip) == displayed
+
+
+def test_boundary_wait_before_next_root(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    monkeypatch.setattr(interpretation, "automatic_adaptation", lambda _session: True)
+    for stage in (1, 2, 3, 4):
+        answer(trip, current(trip), key=f"root-{stage}", status="skipped")
+    job = Job.objects.get(operation="l4")
+    waiting = current(trip)
+    assert waiting["adaptation_pending"] and waiting["interaction"] is None
+    assert waiting["budget"]["spent_steps"] == 4
+    run_fixture(trip, job, output(action("continue_funnel")), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    state = current(trip)
+    assert state["finished"] and not state.get("adaptation_pending")
