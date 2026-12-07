@@ -8,3 +8,5 @@ Base: accepted PR-14 squash 9e7d222. Normative source: external v1.4 handoff PR-
 - Integration tests authored in tests/test_editorial_snapshot.py; normal CI to run migrations and regression.
 
 Remaining: user correction/exclusion/protection API, historical source carry-forward and stale dependency invalidation, explicit preferences/optional Trip Context and capacity bands, complete reference/quote/coverage acceptance including larger collection. No narrative or layout in PR-15. No external API costs or independent reviewer. CI pending.
+
+Initial CI 47881830089 confirmed migrations and engineering/security/secret gates. Ruff rejected two long lines; corrected. Functional and Docker results were not yet confirmed at the time of this patch. Do not mark accepted.

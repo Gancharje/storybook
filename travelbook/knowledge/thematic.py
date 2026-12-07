@@ -548,7 +548,9 @@ def memory_interview_source(trip, *, revision, memory_ref):
 def editorial_source(trip, *, revision):
     """Complete current L1/L2 corpus and L3/L4 knowledge, without inactive facts."""
     stamp = trips.revision_in_force(trip, expected_revision=revision)
-    active = {f"asset:{row.pk}" for row in assets.active_assets_for_revision(trip, revision=revision)}
+    active = {
+        f"asset:{row.pk}" for row in assets.active_assets_for_revision(trip, revision=revision)
+    }
     accepted = set(
         PhotoAnalysis.objects.filter(trip=trip, revision=stamp).values_list("asset_ref", flat=True)
     )
@@ -602,7 +604,9 @@ def editorial_source(trip, *, revision):
                 "source_refs": row.source_refs,
                 "description": row.description,
             }
-            for row in Relation.objects.filter(trip=trip, revision=stamp, active=True).order_by("pk")
+            for row in Relation.objects.filter(trip=trip, revision=stamp, active=True).order_by(
+                "pk"
+            )
         ],
         "claims": claims,
         "memories": services.extraction_memories(trip, revision=revision),
