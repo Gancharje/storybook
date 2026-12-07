@@ -355,7 +355,22 @@ def waiting_for_decision(trip, session):
     )
 
 
+_supplement_handler = None
+
+
+def register_supplement_handler(handler):
+    """Register editorial dispatch without reversing application imports."""
+    global _supplement_handler
+    if _supplement_handler is not None and _supplement_handler is not handler:
+        raise ValueError("Supplement handler is already registered.")
+    _supplement_handler = handler
+
+
 def worker_prepare(job):
+    if job.payload.get("trigger") == "editorial_story":
+        if _supplement_handler is None:
+            raise JobFailure("missing_handler")
+        return _supplement_handler(job)
     if job.config_version == "offline-fixture-v1":
         raise JobFailure("budget_paused", safe_to_retry=True, paused=True)
     return prepare(job)

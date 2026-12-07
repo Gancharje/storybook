@@ -23,6 +23,8 @@ import enum
 import re
 import uuid
 from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 # The kinds of the convention, in the order in which spec/02 lists them.
@@ -121,6 +123,7 @@ class Target:
     record: object
     revision: int
     active: bool
+    historical: bool = False
 
 
 Resolver = Callable[[uuid.UUID, str], "Target | None"]
@@ -139,6 +142,17 @@ class Resolution:
 
 
 _resolvers: dict[str, Resolver] = {}
+_projection = ContextVar("source_projection", default=None)
+
+
+@contextmanager
+def projected_sources(trip_id, revision, available, excluded):
+    """Resolve retained historical evidence only during a domain commit."""
+    token = _projection.set((trip_id, revision, frozenset(available), frozenset(excluded)))
+    try:
+        yield
+    finally:
+        _projection.reset(token)
 
 
 def register(kind: str, resolver: Resolver) -> None:
@@ -177,6 +191,13 @@ def resolve(trip_id: uuid.UUID, ref: Ref, *, revision: int) -> Resolution:
         return Resolution(ref, Verdict.DANGLING)
     if target.revision > revision:
         return Resolution(ref, Verdict.STALE)
+    projection = _projection.get()
+    if projection is not None and projection[:2] == (trip_id, revision):
+        _, _, available, excluded = projection
+        if str(ref) in excluded or (target.revision < revision and str(ref) not in available):
+            return Resolution(ref, Verdict.INACTIVE)
+        if str(ref) in available and target.historical:
+            return Resolution(ref, Verdict.RESOLVED, target.record)
     if not target.active:
         return Resolution(ref, Verdict.INACTIVE)
     return Resolution(ref, Verdict.RESOLVED, target.record)

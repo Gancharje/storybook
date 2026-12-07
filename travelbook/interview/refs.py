@@ -17,7 +17,7 @@ def funnel(trip_id, ref_id):
         return None
     revision = row.plan.revision.number
     active = row.plan.trip.active and row.plan.trip.current_revision == revision
-    return Target(row, revision, active)
+    return Target(row, revision, active, historical=row.plan.trip.active)
 
 
 def register_resolvers():
@@ -32,6 +32,7 @@ def answer(trip_id, ref_id):
             "interaction__session__plan__trip",
             "story_session__plan__revision",
             "story_session__plan__trip",
+            "editorial_revision",
         ).get(
             Q(interaction__session__plan__trip_id=trip_id)
             | Q(story_session__plan__trip_id=trip_id),
@@ -40,5 +41,10 @@ def answer(trip_id, ref_id):
     except (ValidationError, ValueError, TypeError, Answer.DoesNotExist):
         return None
     plan = row.story_session.plan if row.story_session_id else row.interaction.session.plan
-    revision = plan.revision.number
-    return Target(row, revision, plan.trip.active and plan.trip.current_revision == revision)
+    revision = row.editorial_revision.number if row.editorial_revision_id else plan.revision.number
+    return Target(
+        row,
+        revision,
+        plan.trip.active and plan.trip.current_revision == revision,
+        historical=plan.trip.active,
+    )

@@ -71,9 +71,7 @@ def _preview(base, *, exclude, protect, correction_answer_ref=""):
         # bypass outstanding acquisition jobs or lose a pending original
         # through collateral exclusion.
         supplemental = {
-            row["answer_ref"]
-            for row in base.data["raw_answers"]
-            if row.get("editorial_revision")
+            row["answer_ref"] for row in base.data["raw_answers"] if row.get("editorial_revision")
         }
         if any(
             row["status"] != "unprocessed"

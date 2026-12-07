@@ -572,28 +572,7 @@ def editorial_source(trip, *, revision):
     public = public_topics(trip)
     if not public["coverage"]["ready"] or set(snapshot.asset_refs) != active:
         raise conflict("Thematic coverage is incomplete.")
-    claims = []
-    excluded = []
-    retracted = []
-    for row in Claim.objects.filter(trip=trip, revision=stamp).order_by("pk"):
-        ref = str(refs.claim_ref(row))
-        if row.status == Claim.Status.RETRACTED:
-            excluded.append(ref)
-            retracted.append({"claim_ref": ref, "source_refs": row.source_refs})
-            continue
-        claims.append(
-            {
-                "claim_ref": ref,
-                "subject_ref": row.subject_ref,
-                "scope_ref": row.scope_ref,
-                "predicate": row.predicate,
-                "value": row.value,
-                "status": row.status,
-                "source_refs": row.source_refs,
-                "excerpt": row.excerpt,
-                "supersedes_ref": f"claim:{row.supersedes_id}" if row.supersedes_id else None,
-            }
-        )
+    claims, excluded, retracted = editorial_claims(trip, revision=revision)
     return {
         "photo_descriptions": list(corpus.photos),
         "topics": public["topics"],
@@ -617,3 +596,32 @@ def editorial_source(trip, *, revision):
         "corpus_hash": corpus.digest,
         "topic_snapshot_id": str(snapshot.pk),
     }
+
+
+@transaction.atomic
+def editorial_claims(trip, *, revision):
+    """Current-revision claims independent of the historical photo corpus."""
+    stamp = trips.revision_in_force(trip, expected_revision=revision)
+    claims = []
+    excluded = []
+    retracted = []
+    for row in Claim.objects.filter(trip=trip, revision=stamp).order_by("pk"):
+        ref = str(refs.claim_ref(row))
+        if row.status == Claim.Status.RETRACTED:
+            excluded.append(ref)
+            retracted.append({"claim_ref": ref, "source_refs": row.source_refs})
+            continue
+        claims.append(
+            {
+                "claim_ref": ref,
+                "subject_ref": row.subject_ref,
+                "scope_ref": row.scope_ref,
+                "predicate": row.predicate,
+                "value": row.value,
+                "status": row.status,
+                "source_refs": row.source_refs,
+                "excerpt": row.excerpt,
+                "supersedes_ref": f"claim:{row.supersedes_id}" if row.supersedes_id else None,
+            }
+        )
+    return claims, excluded, retracted

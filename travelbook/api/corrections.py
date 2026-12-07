@@ -4,7 +4,7 @@ from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
 from travelbook.core.errors import invalid
-from travelbook.editorial import corrections, snapshot
+from travelbook.editorial import corrections, snapshot, supplement
 
 
 class CorrectionsView(ApiView):
@@ -13,6 +13,19 @@ class CorrectionsView(ApiView):
 
     def post(self, request, trip_id):
         data = json_object(request)
+        if "interpret_answer_ref" in data:
+            if set(data) != {"expected_revision", "interpret_answer_ref"}:
+                raise invalid("Unexpected or missing interpretation fields.")
+            return JsonResponse(
+                supplement.enqueue(
+                    request.user,
+                    trip_id,
+                    revision=data["expected_revision"],
+                    ref=data["interpret_answer_ref"],
+                    key=request.headers.get("Idempotency-Key"),
+                ),
+                status=202,
+            )
         if "text" in data:
             required = {"expected_revision", "text"}
             if not required <= set(data) or not set(data) <= required | {

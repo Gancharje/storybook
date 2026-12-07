@@ -67,3 +67,30 @@ class EditorialEdit(models.Model):
         if not self._state.adding:
             raise RuntimeError("An editorial edit is not changed.")
         super().save(*args, **kwargs)
+
+
+class SupplementInterpretation(models.Model):
+    """One explicit, snapshot-bound L4 request and its accepted successor."""
+
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    source = models.ForeignKey(KnowledgeSnapshot, on_delete=models.CASCADE, related_name="+")
+    result = models.OneToOneField(
+        KnowledgeSnapshot, on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    job_id = models.UUIDField(unique=True)
+    key = models.CharField(max_length=100)
+    answer_ref = models.CharField(max_length=112)
+    body_hash = models.CharField(max_length=64)
+    response = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="editorial_supplement_key"),
+            models.UniqueConstraint(
+                fields=["source", "answer_ref"], name="editorial_supplement_source"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Supplement interpretation {self.pk}"

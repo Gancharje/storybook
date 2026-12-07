@@ -77,7 +77,9 @@ def topic(trip_id, ref_id: str) -> Target | None:
         return None
     revision = row.snapshot.revision.number
     active = row.active and row.snapshot.trip.active
-    return Target(row, revision, active and row.snapshot.trip.current_revision == revision)
+    return Target(
+        row, revision, active and row.snapshot.trip.current_revision == revision, historical=active
+    )
 
 
 def topic_ref(row: Topic) -> Ref:

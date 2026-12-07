@@ -13,7 +13,7 @@ from travelbook.catalog import registry
 from travelbook.catalog import services as catalog
 from travelbook.core.errors import conflict, invalid, not_found
 from travelbook.core.refs import TRIP_CONTEXT, Ref
-from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot
+from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot, SupplementInterpretation
 from travelbook.interview import interpretation
 from travelbook.knowledge import thematic
 from travelbook.trips import services as trips
@@ -141,7 +141,16 @@ def capture(user, trip_id, *, revision):
         )
         if edit is None or digest(edit.result.data) != edit.result.content_hash:
             raise conflict("The editorial revision has no valid source snapshot.")
-        return edit.result
+        accepted = (
+            SupplementInterpretation.objects.filter(trip=trip, result__revision=stamp)
+            .select_related("result")
+            .order_by("-result__created_at", "-pk")
+            .first()
+        )
+        result = accepted.result if accepted else edit.result
+        if digest(result.data) != result.content_hash:
+            raise conflict("The editorial revision has no valid source snapshot.")
+        return result
     if trip.phase not in {"interviewing", "interview_closed"}:
         raise conflict("The trip has not reached the interview.")
     visual = thematic.editorial_source(trip, revision=revision)
