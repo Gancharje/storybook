@@ -1,13 +1,14 @@
 """New ordinary supplemental memories on an actual DB snapshot, synthetic L4."""
 
 import json
+from copy import deepcopy
 
 import pytest
 
 from tests.handoff import example
 from tests.test_editorial_corrections import edit
 from tests.test_editorial_supplement import append, seal
-from tests.test_interpretation_flow import ORIGINAL, response_for
+from tests.test_interpretation_flow import ORIGINAL, response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, resolve
@@ -240,3 +241,81 @@ def test_linked_fact_reconciles_memory_in_snapshot_only(trip, monkeypatch, drop_
         for row in latest.data["available_component_requests"]
     )
     assert snapshot.read_ref(base.data, memory_ref)["summary"] == memory["summary"]
+
+
+@pytest.mark.parametrize("omit_second", [False, True])
+def test_shared_fact_reconciles_every_affected_memory(trip, monkeypatch, omit_second):
+    topics, corpus = prepared(trip, monkeypatch)
+    topic = topics.local_refs["topic:food"]
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    _, job = submitted(trip, scope=topic)
+    initial = response_for(job, topic, corpus.asset_refs[0])
+    second = deepcopy(initial["memories"][0])
+    second.update(local_id="m02", summary="Другой аспект этого воспоминания.")
+    initial["memories"].append(second)
+    run_fixture(trip, job, initial, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    base = snapshot.capture(trip.owner, trip.pk, revision=1)
+    target = base.data["claims"][0]
+    memories = base.data["memories"]
+    assert len(memories) == 2
+    assert all(row["claim_refs"] == [target["claim_ref"]] for row in memories)
+    protected = [row["memory_ref"] for row in memories]
+    preview = edit(trip, protect=protected)
+    edit(trip, protect=protected, preview_hash=preview["preview_hash"], key="seal")
+    original = "Продавец не предлагал готовить блинчик."
+    saved = append(trip, corrects=target["claim_ref"], text=original)
+    ref = saved["answer_ref"]
+    ticket = supplement.enqueue(trip.owner, trip.pk, revision=3, ref=ref, key="interpret")
+    job = Job.objects.get(pk=ticket["job_id"])
+    output = example("l4")
+    output["claims"][0].update(
+        subject_ref=target["subject_ref"],
+        scope_ref=target["scope_ref"],
+        predicate=target["predicate"],
+        value=False,
+        source_refs=[ref],
+        exact_excerpt=original,
+    )
+    output["memories"] = []
+    output["requests"] = []
+    for index, memory in enumerate(memories):
+        row = deepcopy(example("l4")["memories"][0])
+        row.update(
+            local_id=f"update{index}",
+            existing_ref=memory["memory_ref"],
+            original_answer_refs=[*memory["original_answer_refs"], ref],
+            summary=original,
+            claim_refs=["claim:k01"],
+            topic_refs=memory["topic_refs"],
+            event_asset_ids=memory["event_asset_ids"],
+            context_asset_ids=memory["context_asset_ids"],
+            visual_constraints=memory["visual_constraints"],
+            priority=memory["priority"],
+        )
+        output["memories"].append(row)
+    if omit_second:
+        output["memories"].pop()
+    before = snapshot.capture(trip.owner, trip.pk, revision=3)
+    run(trip, job, output, monkeypatch)
+    latest = snapshot.capture(trip.owner, trip.pk, revision=3)
+    if omit_second:
+        assert job.status == State.FAILED
+        assert latest.pk == before.pk
+        assert latest.data["pending_originals"]
+        assert Claim.objects.count() == 1
+        return
+    assert job.status == State.SUCCEEDED, job.error_code
+    replacement = Claim.objects.get(supersedes__pk=Ref.parse(target["claim_ref"]).id)
+    assert latest.data["pending_originals"] == []
+    assert set(protected) <= set(latest.data["protected_refs"])
+    assert latest.data["source_index"][target["claim_ref"]]["state"] == "excluded"
+    for old in memories:
+        current_memory = snapshot.read_ref(latest.data, old["memory_ref"])
+        assert current_memory["summary"] == original
+        assert current_memory["claim_refs"] == [f"claim:{replacement.pk}"]
+        assert current_memory["original_answer_refs"] == [*old["original_answer_refs"], ref]
+        historical = Memory.objects.get(pk=Ref.parse(old["memory_ref"]).id)
+        assert historical.summary == old["summary"]
+        assert historical.claims.count() == 1
+    assert snapshot.require_ready(trip.owner, trip.pk, revision=3).pk == latest.pk

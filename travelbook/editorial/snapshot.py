@@ -1,11 +1,12 @@
 """Build the complete source slice of L5 input under the existing trip lock.
 
 No model calls, no editorial decisions, no production or publication.
-Corrections, preferences and capacity bands are separate remaining PR-15 work.
+The generation boundary checks completeness and the exact source identity.
 """
 
 import hashlib
 import json
+from copy import deepcopy
 
 from django.db import transaction
 
@@ -166,6 +167,7 @@ def capture(user, trip_id, *, revision):
         "language": trip.language,
         "trip_context": trip_context(trip.name, interview["raw_answers"], visual["claims"]),
         "editorial_preferences": {},
+        "source_corpus_refs": sorted(row["asset_id"] for row in visual["photo_descriptions"]),
         "text_capacity_bands": capacity.manifest(),
         "available_component_requests": requests,
         "excluded_refs": sorted(set(visual["excluded_refs"]) | set(excluded)),
@@ -288,5 +290,45 @@ def reindex(data):
     assets = {row["asset_id"] for row in data["photo_descriptions"]}
     covered = {ref for row in data["topics"] for ref in row["asset_ids"]}
     issues.extend({"code": "asset_without_topic", "ref": ref} for ref in sorted(assets - covered))
+    if "source_corpus_refs" in data:
+        manifest = set(data["source_corpus_refs"])
+        excluded = set(data["excluded_refs"])
+        issues.extend(
+            {"code": "missing_corpus_asset", "ref": ref}
+            for ref in sorted(manifest - assets - excluded)
+        )
+        issues.extend(
+            {"code": "unexpected_corpus_asset", "ref": ref} for ref in sorted(assets - manifest)
+        )
     data["diagnostics"] = issues
     data["source_complete"] = not issues
+
+
+@transaction.atomic
+def require_ready(user, trip_id, *, revision, expected_hash=None):
+    """The source boundary for PR-16; never starts generation.
+
+    Callers bind their logical job to this exact revision and content hash.
+    A historical hash is not permission to plan on an obsolete projection.
+    Pending originals and structural diagnostics must be resolved explicitly.
+    """
+    trip = trips.get_trip(user, trip_id)
+    trips.revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase not in {"interview_closed", "editing"}:
+        raise conflict("Close the interview before preparing literary input.")
+    row = capture(user, trip_id, revision=revision)
+    if expected_hash is not None and row.content_hash != expected_hash:
+        raise conflict("The literary source changed.", {"source_snapshot_hash": row.content_hash})
+    data = deepcopy(row.data)
+    if "source_corpus_refs" not in data or "text_capacity_bands" not in data:
+        raise conflict("The literary source manifest is incomplete.")
+    reindex(data)
+    if digest(row.data) != row.content_hash or data != row.data:
+        raise conflict("The literary source failed its integrity check.")
+    if not data["source_complete"] or data["pending_originals"]:
+        raise conflict(
+            "Resolve the outstanding literary sources first.",
+            {"diagnostics": data["diagnostics"], "pending_originals": data["pending_originals"]},
+        )
+    return row

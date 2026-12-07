@@ -11,6 +11,7 @@ from django.db import transaction
 
 from travelbook.catalog import services as catalog
 from travelbook.contracts.checks import local_ids
+from travelbook.contracts.loader import schema
 from travelbook.contracts.problems import Problems
 from travelbook.core.errors import ApiError, conflict, invalid
 from travelbook.core.refs import projected_sources, valid_id
@@ -55,8 +56,11 @@ def _correction_plan(data, original):
         tied = {target, *sources} & {*row["claim_refs"], *row["original_answer_refs"]}
         if tied or row["memory_ref"] in {prior["subject_ref"], prior["scope_ref"]}:
             memory_rows[row["memory_ref"]] = row
-    if len(memory_rows) > 1:
-        raise conflict("This fact requires reconciliation of multiple memories.")
+    memory_limit = schema("l4")["properties"]["memories"]["maxItems"]
+    if len(memory_rows) > memory_limit:
+        raise conflict("The affected memories exceed the correction contract limit.")
+    if any(target not in row["claim_refs"] for row in memory_rows.values()):
+        raise conflict("This correction has ambiguous memory dependencies.")
     # Retire requests derived from the old value or affected summary.
     requests = {row["request_ref"] for row in data["available_component_requests"]}
     for ref, refs in links.items():
