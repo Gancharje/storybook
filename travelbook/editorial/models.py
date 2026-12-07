@@ -32,3 +32,38 @@ class KnowledgeSnapshot(models.Model):
         if not self._state.adding:
             raise RuntimeError("An editorial snapshot is not changed.")
         super().save(*args, **kwargs)
+
+
+class EditorialEdit(models.Model):
+    """Append-only receipt linking the exact source and resulting snapshot."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    source = models.ForeignKey(
+        KnowledgeSnapshot, on_delete=models.CASCADE, related_name="outgoing_edits"
+    )
+    result = models.OneToOneField(
+        KnowledgeSnapshot, on_delete=models.CASCADE, related_name="incoming_edit"
+    )
+    key = models.CharField(max_length=100)
+    body_hash = models.CharField(max_length=64)
+    changes = models.JSONField()
+    response = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "key"], name="editorial_edit_key"),
+            models.CheckConstraint(
+                condition=models.Q(body_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_edit_hash",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Editorial edit {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial edit is not changed.")
+        super().save(*args, **kwargs)

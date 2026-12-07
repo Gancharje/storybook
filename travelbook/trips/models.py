@@ -102,6 +102,7 @@ class Revision(models.Model):
     class Reason(models.TextChoices):
         CREATED = "created", "Trip created"
         ASSET_REMOVED = "asset_removed", "Photo removed"
+        EDITORIAL_EDIT = "editorial_edit", "Editorial edit"
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="revisions")
     number = models.PositiveSmallIntegerField()

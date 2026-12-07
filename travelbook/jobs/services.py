@@ -575,3 +575,31 @@ def operation_records(trip, *, revision, operation):
             "created_at", "pk"
         )
     ]
+
+
+@transaction.atomic
+def invalidate_prior(trip, *, revision):
+    """Retire old waiting/retryable work, without touching provider settlement.
+
+    Running work still owns its lease; the existing claim/finish CAS rejects
+    its obsolete result. Succeeded rows remain available as historical evidence.
+    """
+    trip.refresh_from_db(
+        fields=["current_revision", "active"],
+        from_queryset=type(trip).objects.select_for_update(),
+    )
+    if trip.current_revision != revision or not trip.active:
+        raise conflict("The trip changed.")
+    return (
+        Job.objects.filter(
+            trip=trip,
+            revision__lt=revision,
+            status__in=[State.QUEUED, State.PAUSED, State.FAILED],
+        ).update(
+            status=State.STALE,
+            retryable=False,
+            retry_after=None,
+            error_code="",
+            updated_at=timezone.now(),
+        )
+    )

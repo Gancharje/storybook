@@ -100,7 +100,7 @@ def _closure(data, roots):
         }
     while True:
         before = len(reasons)
-        for ref in sorted(tuple(reasons)):
+        for ref in sorted(reasons):
             for source in sorted(reverse.get(ref, ())):
                 reasons.setdefault(
                     source, {"reason": "source_of_excluded_material", "trigger_ref": ref}

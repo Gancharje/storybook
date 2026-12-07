@@ -6,9 +6,11 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import assets, interview, trips
+from travelbook.api import assets, corrections, interview, trips
 
 urlpatterns = [
+    path("trips/<uuid:trip_id>/corrections", corrections.CorrectionsView.as_view()),
+    path("trips/<uuid:trip_id>/corrections/", corrections.CorrectionsView.as_view()),
     path("trips/<uuid:trip_id>/interview", interview.InterviewView.as_view()),
     path("trips/<uuid:trip_id>/interview/", interview.InterviewView.as_view()),
     path("trips/<uuid:trip_id>/interview/answer", interview.AnswerView.as_view()),

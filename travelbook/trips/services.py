@@ -297,3 +297,29 @@ def resume_interview(trip, *, revision):
         raise conflict("The interview cannot resume in this phase.")
     trip.phase = Phase.INTERVIEWING
     trip.save(update_fields=["phase", "updated_at"])
+
+
+@transaction.atomic
+def advance_for_editorial_edit(trip, *, revision):
+    """Advance the output revision; the editorial owner persists its new snapshot.
+
+    Source acquisition is closed. The caller must persist the matching snapshot
+    and edit receipt in the same outer transaction.
+    """
+    stamp = revision_in_force(trip, expected_revision=revision)
+    trip.refresh_from_db(fields=["phase"])
+    if trip.phase not in {Phase.INTERVIEW_CLOSED, Phase.EDITING}:
+        raise conflict("Close the interview before applying an editorial edit.")
+    if revision >= 32767:
+        raise conflict("The revision limit is reached.")
+    following = Revision.objects.create(
+        trip=trip,
+        number=revision + 1,
+        reason=Revision.Reason.EDITORIAL_EDIT,
+        limits=stamp.limits,
+    )
+    trip.current_revision = following.number
+    trip.phase = Phase.EDITING
+    trip.stage_status = StageStatus.STALE
+    trip.save(update_fields=["current_revision", "phase", "stage_status", "updated_at"])
+    return following
