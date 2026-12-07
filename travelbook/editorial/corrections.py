@@ -12,7 +12,7 @@ from django.db import transaction
 
 from travelbook.core.errors import conflict, invalid
 from travelbook.core.refs import Ref, valid_id
-from travelbook.editorial import projection, snapshot
+from travelbook.editorial import projection, snapshot, supplement
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot
 from travelbook.interview import session
 from travelbook.jobs import services as jobs
@@ -310,6 +310,11 @@ def _append_supplement(
         "source_snapshot_hash": result.content_hash,
         "invalidated_jobs": invalidated,
     }
+    response.update(
+        supplement.schedule_saved(
+            trip, result, ref=ref, previous_pending=base.data["pending_originals"]
+        )
+    )
     # Keep one original, rather than duplicating its text in the edit receipt.
     changes = {name: value for name, value in request.items() if name != "text"}
     changes["answer_ref"] = ref

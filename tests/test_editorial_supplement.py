@@ -10,11 +10,11 @@ from django.db import connections
 from tests.test_api_trips import api, token
 from tests.test_editorial_corrections import edit, ready
 from travelbook.core.errors import ApiError
-from travelbook.editorial import corrections, snapshot
-from travelbook.editorial.models import EditorialEdit
+from travelbook.editorial import corrections, snapshot, supplement
+from travelbook.editorial.models import EditorialEdit, SupplementInterpretation
 from travelbook.gateway.models import ModelCall
 from travelbook.interview.models import Answer, BudgetLedger, InterviewSession
-from travelbook.jobs.models import Job
+from travelbook.jobs.models import Job, State
 from travelbook.trips.models import Revision
 
 pytestmark = pytest.mark.django_db
@@ -185,3 +185,67 @@ def test_concurrent_supplements_one_revision_wins(trip, monkeypatch):
     assert 409 in results
     assert Revision.objects.count() == 3
     assert Answer.objects.count() == 2
+
+
+def test_live_submission_schedules_once_and_reports_current_job(trip, monkeypatch):
+    _, base = seal(trip, monkeypatch, exclude=True)
+    monkeypatch.setattr(supplement, "automatic_enabled", lambda _data: True)
+    calls = ModelCall.objects.count()
+    text = "  Вспомнился ещё один случай.  "
+    response = append(trip, text=text)
+    assert response["interpretation_dispatch"] == "queued"
+    job = Job.objects.get(pk=response["job_id"])
+    current = snapshot.capture(trip.owner, trip.pk, revision=3)
+    assert job.revision == 3 and job.status == State.QUEUED
+    assert job.payload == {
+        "trigger": "editorial_story",
+        "ref": response["answer_ref"],
+        "source_hash": current.content_hash,
+    }
+    assert current.data["excluded_refs"] == base.data["excluded_refs"]
+    assert snapshot.read_ref(current.data, response["answer_ref"])["text"] == text
+    assert append(trip, text=text) == response
+    assert SupplementInterpretation.objects.count() == 1
+    assert ModelCall.objects.count() == calls
+    assert snapshot.review(trip.owner, trip.pk)["interpretation_jobs"] == [
+        {"job_id": str(job.pk), "answer_ref": response["answer_ref"], "status": "queued"}
+    ]
+
+
+def test_live_preflight_refusal_still_saves_original(trip, monkeypatch):
+    seal(trip, monkeypatch)
+    monkeypatch.setattr(supplement, "automatic_enabled", lambda _data: True)
+
+    def refuse(_data, _original):
+        from travelbook.core.errors import conflict
+
+        raise conflict("This correction requires further review.")
+
+    monkeypatch.setattr(supplement, "_correction_plan", refuse)
+    count = Job.objects.count()
+    response = append(trip)
+    assert response["interpretation_dispatch"] == "requires_review"
+    assert "job_id" not in response
+    assert Job.objects.count() == count
+    assert not SupplementInterpretation.objects.exists()
+    assert Answer.objects.get(pk=response["answer_id"]).text == "A new memory."
+    assert snapshot.capture(trip.owner, trip.pk, revision=3).data["pending_originals"]
+
+
+def test_live_new_revision_keeps_prior_pending_without_automatic_resubmission(trip, monkeypatch):
+    seal(trip, monkeypatch)
+    monkeypatch.setattr(supplement, "automatic_enabled", lambda _data: True)
+    first = append(trip, text="First original.")
+    second = append(trip, revision=3, key="second", text="Second original.")
+    assert second["interpretation_dispatch"] == "earlier_original_pending"
+    assert "job_id" not in second
+    assert Job.objects.get(pk=first["job_id"]).status == State.STALE
+    assert SupplementInterpretation.objects.count() == 1
+    current = snapshot.capture(trip.owner, trip.pk, revision=4)
+    assert [row["ref"] for row in current.data["pending_originals"]] == [
+        first["answer_ref"],
+        second["answer_ref"],
+    ]
+    assert snapshot.read_ref(current.data, first["answer_ref"])["text"] == "First original."
+    assert snapshot.read_ref(current.data, second["answer_ref"])["text"] == "Second original."
+    assert not current.data["source_complete"]

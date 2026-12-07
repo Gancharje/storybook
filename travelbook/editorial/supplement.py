@@ -6,6 +6,7 @@ The historical acquisition rows remain unchanged.
 
 from copy import deepcopy
 
+from django.conf import settings
 from django.db import transaction
 
 from travelbook.catalog import services as catalog
@@ -102,6 +103,20 @@ def enqueue(user, trip_id, *, revision, ref, key):
     if stamp.number != revision:
         raise conflict("The trip changed.")
     base = snapshot.capture(user, trip_id, revision=revision)
+    return _enqueue_snapshot(trip, base, ref=ref, key=key)
+
+
+@transaction.atomic
+def _enqueue_snapshot(trip, base, *, ref, key):
+    """Enqueue for a validated snapshot under its current trip revision lock."""
+    revision = base.revision.number
+    trips.revision_in_force(trip, expected_revision=revision)
+    body_hash = snapshot.digest([revision, ref])
+    prior = SupplementInterpretation.objects.filter(trip=trip, key=key).first()
+    if prior:
+        if prior.body_hash != body_hash:
+            raise conflict("This idempotency key was already used.")
+        return prior.response
     original = _original(base.data, ref)
     _correction_plan(base.data, original)
     if SupplementInterpretation.objects.filter(source=base, answer_ref=ref).exists():
@@ -133,6 +148,37 @@ def enqueue(user, trip_id, *, revision, ref, key):
         response=response,
     )
     return response
+
+
+def automatic_enabled(data):
+    """Only configured live projects opt into automatic model scheduling."""
+    return settings.LLM_MODE == "live" and data["interview_config_version"].startswith("live-")
+
+
+def schedule_saved(trip, base, *, ref, previous_pending):
+    """Best-effort scheduling at the original's revision transaction boundary.
+
+    Earlier unresolved originals can include running or uncertain paid calls.
+    Keep them for explicit review/retry instead of silently resubmitting them.
+    A semantic preflight refusal leaves the new original durably pending.
+    """
+    if not automatic_enabled(base.data):
+        return {"interpretation_dispatch": "manual_offline"}
+    if previous_pending:
+        return {"interpretation_dispatch": "earlier_original_pending"}
+    key = "auto-" + snapshot.digest([base.content_hash, ref])
+    try:
+        # The nested atomic helper rolls back a partially created ticket/job
+        # on an expected refusal without undoing the saved original.
+        receipt = _enqueue_snapshot(trip, base, ref=ref, key=key)
+    except ApiError as error:
+        if error.status not in {400, 404, 409, 422}:
+            raise
+        return {"interpretation_dispatch": "requires_review"}
+    return {
+        "job_id": receipt["job_id"],
+        "interpretation_dispatch": "queued",
+    }
 
 
 def _context(data, ref, limits):

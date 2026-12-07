@@ -42,8 +42,8 @@ class CorrectionsView(ApiView):
                 corrects_claim_ref=data.get("corrects_claim_ref", ""),
                 scope_ref=data.get("scope_ref", ""),
             )
-            # 202 only for an actually scheduled job. The supplemental
-            # original is saved, but its projected L4 path is still pending.
+            # 202 only for an actually scheduled job. A saved original
+            # without a job remains explicitly pending (201).
             return JsonResponse(result, status=202 if "job_id" in result else 201)
         allowed = {
             "expected_revision",

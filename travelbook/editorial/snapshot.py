@@ -16,6 +16,7 @@ from travelbook.core.refs import TRIP_CONTEXT, Ref
 from travelbook.editorial import capacity
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot, SupplementInterpretation
 from travelbook.interview import interpretation
+from travelbook.jobs import services as jobs
 from travelbook.knowledge import thematic
 from travelbook.trips import services as trips
 
@@ -238,6 +239,19 @@ def review(user, trip_id, *, ref=None):
             "source": read_ref(row.data, ref),
         }
     data = row.data
+    tickets = {
+        str(ticket.job_id): ticket.answer_ref
+        for ticket in SupplementInterpretation.objects.filter(trip=trip, source__revision=stamp)
+    }
+    interpretation_jobs = [
+        {
+            "job_id": job["job_id"],
+            "answer_ref": tickets[job["job_id"]],
+            "status": job["status"],
+        }
+        for job in jobs.operation_records(trip, revision=stamp.number, operation="l4")
+        if job["job_id"] in tickets
+    ]
     return {
         "revision": stamp.number,
         "source_revision": data.get("source_revision", stamp.number),
@@ -248,6 +262,7 @@ def review(user, trip_id, *, ref=None):
         "excluded_refs": data["excluded_refs"],
         "diagnostics": data["diagnostics"],
         "pending_originals": data["pending_originals"],
+        "interpretation_jobs": interpretation_jobs,
         "text_corrections": [
             {
                 "answer_ref": answer["answer_ref"],
