@@ -6,3 +6,5 @@ Added seven real DB fixture tests through existing L4 worker/CAS for first root 
 
 
 Second slice: optional L4 text prompt is distinct from initial L3 plan. Each accepted invitation/clarification reserves one global and extra step; clarification reserves its own allowance. First display spends, reload does not; stop cancels unshown reservation or displayed prompt without refund. Exact optional response is an Answer original linked to the question; skipped prompt creates no memory. Canonical scope required for clarification, optional for invitation. API/web native form support. Five targeted fixture scenarios authored; CI pending. No new provider calls. Targeted branch executor and boundary waiting still absent.
+
+Review follow-up: preserve text on rejected web submission, distinct exceptional states, use reference resolver for funnel scope rather than raw UUID lookup, no refund after displayed prompt, clarification cap test. No independent reviewer; CI pending.

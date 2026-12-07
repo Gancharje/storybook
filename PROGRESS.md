@@ -199,3 +199,5 @@ PR-14 [#28](https://github.com/Gancharje/storybook/pull/28), initial head 1b9c7c
 
 
 PR-14 resume: inspected actual #28 head 9f558a6 and CI 47698152874; five of six jobs succeeded, Ruff format only failed (four files). Applied exact formatter hunks. Added separate optional invite/clarification prompt, reservation/display accounting, exact answer link, stop cancellation, API/web text input and five synthetic test cases. Targeted L3 branch creation, boundary waiting, concurrency and final AC11 still open. New CI pending; no local clone (DNS unavailable), no live calls or independent reviewer. Original v1.4 PR-14 and AC11/12 rechecked.
+
+PR-14 optional prompt review: first new CI 47867984594 lint failed DJ008 (missing __str__); added method, safe scoped funnel resolution, distinct skipped/declined/unknown states and preservation of unsaved text on web error. Added two synthetic scenarios for stop after first display and exhausted clarification allowance. Test/Docker jobs were still running at review; no assertion of pass. No merge or live calls.

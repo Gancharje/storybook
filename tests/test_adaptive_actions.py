@@ -6,6 +6,7 @@ import pytest
 
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
+from travelbook.core.errors import ApiError
 from travelbook.interview import session
 from travelbook.interview.models import (
     AdaptiveDecision,
@@ -258,3 +259,38 @@ def test_invitation_budget_refusal_uses_fallback(trip, monkeypatch, counter):
     }
     assert job.result["decision"]["outcome"] == "applied"
     assert not AdaptivePrompt.objects.exists()
+
+
+def test_stop_after_display_keeps_charge_and_refuses_old_prompt(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    run_fixture(trip, job, output(action("invite_story", question="Anything else?")), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    state = current(trip)
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    session.resume(trip.owner, trip.pk, revision=1, key="resume")
+    assert AdaptivePrompt.objects.get().state == "canceled"
+    with pytest.raises(ApiError) as error:
+        answer(trip, state, key="old-prompt", text="Must not attach to another question")
+    assert error.value.status == 409
+    ledger = BudgetLedger.objects.get()
+    assert ledger.spent_steps == ledger.spent_extra_steps == 1
+    assert ledger.reserved_steps == 4
+
+
+def test_clarification_limit_refuses_third_prompt(trip, monkeypatch):
+    snapshot, corpus = prepared(trip, monkeypatch)
+    _, job = submitted(trip, scope=snapshot.local_refs["topic:food"])
+    ledger = BudgetLedger.objects.get()
+    ledger.spent_clarifications = 2
+    ledger.spent_extra_steps = 2
+    ledger.spent_steps = 2
+    ledger.save(update_fields=["spent_clarifications", "spent_extra_steps", "spent_steps"])
+    response = response_for(job, snapshot.local_refs["topic:food"], corpus.asset_refs[0])
+    response["action"] = action("clarify_memory", "memory:m01", question="What happened next?")
+    response["fallback_actions"] = [action("continue_funnel")]
+    run_fixture(trip, job, response, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.result["decision"]["attempts"][0]["outcome"] == "clarification_limit"
+    assert job.result["decision"]["outcome"] == "applied"
+    assert Memory.objects.count() == 1 and not AdaptivePrompt.objects.exists()

@@ -58,7 +58,15 @@ class Migration(migrations.Migration):
                     ),
                     models.CheckConstraint(
                         condition=models.Q(
-                            state__in=["reserved", "displayed", "answered", "skipped", "canceled"]
+                            state__in=[
+                        "reserved",
+                        "displayed",
+                        "answered",
+                        "skipped",
+                        "declined",
+                        "unknown",
+                        "canceled",
+                    ]
                         ),
                         name="interview_adaptive_prompt_state",
                     ),

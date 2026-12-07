@@ -6,8 +6,8 @@ import unicodedata
 from django.utils import timezone
 
 from travelbook.core.errors import conflict, invalid
-from travelbook.core.refs import Ref, resolve
-from travelbook.interview.models import AdaptivePrompt, Answer, Funnel
+from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
+from travelbook.interview.models import AdaptivePrompt, Answer
 from travelbook.trips import limits
 
 _COUNTERS = [
@@ -42,8 +42,11 @@ def _scope(trip, session, action):
         if str(parsed) != ref:
             return None
         if parsed.kind == "funnel" and action["type"] == "invite_story":
-            funnel = Funnel.objects.filter(plan=session.plan, pk=parsed.id).first()
-            if funnel is None:
+            if parsed == TRIP_CONTEXT:
+                return ""
+            target = resolve(trip.pk, parsed, revision=session.plan.revision.number)
+            funnel = target.record
+            if not target.ok or funnel is None or funnel.plan_id != session.plan_id:
                 return None
             if funnel.scope_kind == "trip":
                 return ""
@@ -190,7 +193,7 @@ def accept(session, row, *, interaction_id, question_version, status, option_ids
         row.answer = record
     elif text:
         raise invalid("A skipped or exceptional answer has no text.")
-    row.state = "answered" if record else "skipped"
+    row.state = status
     row.save(update_fields=["state", "answer"])
     _epoch(session)
     return record

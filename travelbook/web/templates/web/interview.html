@@ -30,6 +30,7 @@
   <h1 class="interview-heading">{{ labels.title }}</h1>
   {% if error_message %}<p role="alert" class="errors">{{ error_message }}</p>{% endif %}
   {% for message in messages %}<p role="status" class="note">{{ message }}</p>{% endfor %}
+  {% if adaptive_copy %}<div class="story-form"><label for="unsaved-adaptive">{{ labels.story_copy }}</label><textarea id="unsaved-adaptive" rows="5" readonly>{{ adaptive_copy }}</textarea></div>{% endif %}
   {% if state %}
   <div class="interview-progress">
     <span>{{ labels.completed }}: {{ state.completed_funnels }} {{ labels.of }} {{ state.total_funnels }}</span>
@@ -48,7 +49,7 @@
       <input type="hidden" name="question_version" value="{{ question.question_version }}">
       {% if question.kind == "adaptive_text" %}
       <label for="adaptive-text">{{ labels.story_label }}</label>
-      <textarea id="adaptive-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required></textarea>
+      <textarea id="adaptive-text" name="text" rows="5" maxlength="{{ state.stories.max_chars }}" required>{{ adaptive_text }}</textarea>
       {% elif question.kind == "single" or question.kind == "multiple" %}
       <fieldset class="interview-options" aria-labelledby="question-title">
         <legend class="help">{% if question.kind == "multiple" %}{{ labels.multi }}{% else %}{{ labels.single }}{% endif %}</legend>

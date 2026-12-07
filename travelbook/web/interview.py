@@ -149,6 +149,8 @@ def interview(request, trip_id):
     status = 200
     retained_story = ""
     retained_scope = ""
+    retained_adaptive = ""
+    retained_adaptive_id = ""
     story_key = uuid.uuid4().hex
     if request.method == "POST":
         try:
@@ -161,6 +163,9 @@ def interview(request, trip_id):
             if request.POST.get("action") == "story":
                 retained_story = request.POST.get("text", "")
                 retained_scope = request.POST.get("scope_ref", "")
+            elif request.POST.get("action") == "answer":
+                retained_adaptive = request.POST.get("text", "")
+                retained_adaptive_id = request.POST.get("interaction_id", "")
                 # A declined write has no committed receipt; let the user edit and retry.
         else:
             if action == "story":
@@ -179,10 +184,16 @@ def interview(request, trip_id):
                 "labels": labels,
                 "error_message": labels["error"],
                 "story_text": retained_story,
+                "adaptive_copy": retained_adaptive,
             },
             status=error.status,
         )
     question = state["interaction"]
+    same_adaptive = bool(
+        question
+        and question["kind"] == "adaptive_text"
+        and question["interaction_id"] == retained_adaptive_id
+    )
     scope = question["scope_ref"] if question else ""
     if not scope.startswith(("topic:", "memory:")):
         scope = ""
@@ -196,6 +207,8 @@ def interview(request, trip_id):
             "question": question,
             "error_message": error_message,
             "story_text": retained_story,
+            "adaptive_text": retained_adaptive if same_adaptive else "",
+            "adaptive_copy": "" if same_adaptive else retained_adaptive,
             "story_scope": scope,
             "story_link_checked": bool(scope and retained_scope == scope),
             "story_key": story_key,

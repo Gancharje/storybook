@@ -284,8 +284,19 @@ class AdaptivePrompt(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    state__in=["reserved", "displayed", "answered", "skipped", "canceled"]
+                    state__in=[
+                        "reserved",
+                        "displayed",
+                        "answered",
+                        "skipped",
+                        "declined",
+                        "unknown",
+                        "canceled",
+                    ]
                 ),
                 name="interview_adaptive_prompt_state",
             ),
         ]
+
+    def __str__(self):
+        return f"Adaptive prompt {self.pk}"
