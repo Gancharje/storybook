@@ -13,6 +13,7 @@ from travelbook.catalog import registry
 from travelbook.catalog import services as catalog
 from travelbook.core.errors import conflict, invalid, not_found
 from travelbook.core.refs import TRIP_CONTEXT, Ref
+from travelbook.editorial import capacity
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot, SupplementInterpretation
 from travelbook.interview import interpretation
 from travelbook.knowledge import thematic
@@ -164,6 +165,7 @@ def capture(user, trip_id, *, revision):
         "language": trip.language,
         "trip_context": trip_context(trip.name, interview["raw_answers"], visual["claims"]),
         "editorial_preferences": {},
+        "text_capacity_bands": capacity.manifest(),
         "available_component_requests": requests,
         "excluded_refs": sorted(set(visual["excluded_refs"]) | set(excluded)),
         "component_capabilities": [

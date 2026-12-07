@@ -400,9 +400,7 @@ def prepare(job, *, completer=complete):
         _merge(candidate, "available_component_requests", "request_ref", requests, made)
         ref = ticket.answer_ref
         if context.correction:
-            _replace_fact(
-                candidate, context.correction, made, answer.data, answer.model_call_id
-            )
+            _replace_fact(candidate, context.correction, made, answer.data, answer.model_call_id)
         for row in candidate["raw_answers"]:
             if row["answer_ref"] == ref:
                 row["interpretation_status"] = "succeeded"
