@@ -121,9 +121,7 @@ def test_literary_source_gate_retains_protected_and_excluded_ids(trip, monkeypat
     assert hero in row.data["protected_refs"]
     assert row.data["source_index"][memory]["state"] == "excluded"
     assert row.data["source_complete"]
-    replay = snapshot.require_ready(
-        trip.owner, trip.pk, revision=2, expected_hash=row.content_hash
-    )
+    replay = snapshot.require_ready(trip.owner, trip.pk, revision=2, expected_hash=row.content_hash)
     assert replay.pk == row.pk
     with pytest.raises(ApiError) as stale:
         snapshot.require_ready(trip.owner, trip.pk, revision=1)
