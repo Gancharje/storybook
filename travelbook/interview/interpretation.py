@@ -1,4 +1,4 @@
-"""Durable L4 story/funnel-boundary jobs, without adaptive execution."""
+"""Durable L4 story/funnel-boundary jobs and bounded host dispatch."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import complete, text_context_limit
-from travelbook.interview import extraction
+from travelbook.interview import adaptive, branches, extraction
 from travelbook.interview.models import Answer, Funnel, InterviewSession
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import JobFailure, PreparedResult
@@ -39,13 +39,21 @@ def _answer_row(row):
         "asset_ref": row.asset_ref or None,
         "photo_context_only": row.photo_context_only,
     }
+    prompt = getattr(row, "adaptive_prompt", None)
+    if prompt is not None:
+        result["question"] = prompt.question
+        result["adaptive_kind"] = prompt.kind
     if row.corrects_claim_ref:
         result["corrects_claim_ref"] = row.corrects_claim_ref
     return result
 
 
 def _event(session, payload):
-    if set(payload) != {"session_id", "trigger", "ref"}:
+    if set(payload) not in (
+        {"session_id", "trigger", "ref"},
+        {"session_id", "trigger", "ref", "action_epoch"},
+        {"session_id", "trigger", "ref", "action_epoch", "execution_parent_ref"},
+    ):
         raise JobFailure("invalid_contract")
     ref = Ref.parse(payload["ref"])
     if payload["trigger"] == "story" and ref.kind == "answer":
@@ -66,8 +74,11 @@ def _event(session, payload):
     return result
 
 
-def _schedule(trip, session, trigger, ref):
+def _schedule(trip, session, trigger, ref, *, allow_adaptation=True):
     payload = {"session_id": str(session.pk), "trigger": trigger, "ref": ref}
+    if allow_adaptation:
+        payload["action_epoch"] = session.action_epoch
+        payload["execution_parent_ref"] = branches.execution_parent(session)
     originals = _event(session, payload)
     return jobs.enqueue(
         trip,
@@ -161,8 +172,17 @@ def _load(job):
         for photo in source["photos"]
     ]
     funnels = [
-        {"funnel_ref": f"funnel:{row.pk}", "scope_ref": row.scope_ref, "title": row.title}
-        for row in Funnel.objects.filter(plan=session.plan).order_by("pk")
+        {
+            "funnel_ref": f"funnel:{row.pk}",
+            "scope_ref": row.scope_ref,
+            "title": row.title,
+            "branch_depth": getattr(getattr(row, "adaptive_branch", None), "depth", 0),
+        }
+        for row in (
+            Funnel.objects.filter(plan=session.plan)
+            .select_related("adaptive_branch")
+            .order_by("pk")
+        )
     ]
     allowed = {str(TRIP_CONTEXT), *originals}
     allowed.update(row["answer_ref"] for row in event)
@@ -216,11 +236,13 @@ def _load(job):
             "available_requests": source["available_requests"],
             "plan": {
                 "funnels": funnels,
-                "active_order": session.plan.active_order,
+                "active_order": adaptive.order_for(session),
+                "closed_funnels": session.closed_funnels,
                 "backlog_order": session.plan.backlog_order,
                 "completed_funnels": session.completed_funnels,
                 "root_index": session.root_index,
                 "stage": session.stage_number,
+                "execution_parent_ref": job.payload.get("execution_parent_ref"),
                 "stopped": session.stopped,
                 "finished": session.finished,
             },
@@ -294,9 +316,42 @@ def prepare(job, *, completer=complete):
             if error.code == "invalid_contract":
                 raise JobFailure("invalid_contract") from None
             raise
-        return {**result, "trigger": job.payload["trigger"], "ref": job.payload["ref"]}
+        decision = adaptive.dispatch(job, result)
+        return {
+            **result,
+            "trigger": job.payload["trigger"],
+            "ref": job.payload["ref"],
+            "decision": decision,
+        }
 
     return PreparedResult(apply)
+
+
+def automatic_adaptation(session):
+    """The explicit offline replay profile has no automatic model worker."""
+    return session.plan.config_version != "offline-fixture-v1"
+
+
+def waiting_for_decision(trip, session):
+    """Avoid displaying a new question before a still-current live L4 decision.
+
+    Terminal, paused and older-epoch jobs never block navigation. Existing
+    displayed questions remain immutable and usable during extraction.
+    """
+    if not automatic_adaptation(session):
+        return False
+    if session.interactions.filter(displayed_at__isnull=False, answer__isnull=True).exists():
+        return False
+    if session.adaptive_prompts.filter(state__in=["reserved", "displayed"]).exists():
+        return False
+    return any(
+        row["status"] in {"queued", "running"}
+        and row["payload"].get("session_id") == str(session.pk)
+        and row["payload"].get("action_epoch") == session.action_epoch
+        for row in jobs.operation_records(
+            trip, revision=session.plan.revision.number, operation="l4"
+        )
+    )
 
 
 def worker_prepare(job):
@@ -338,6 +393,8 @@ def backfill_originals(trip, *, revision):
         .order_by("created_at", "pk")
     ):
         if f"answer:{row.pk}" not in known:
-            job = schedule_story(trip, row.story_session, row)
+            job = _schedule(
+                trip, row.story_session, "story", f"answer:{row.pk}", allow_adaptation=False
+            )
             created.append(str(job.pk))
     return created

@@ -92,6 +92,7 @@ def test_stopped_story_is_interpreted_once_without_executing_proposal(trip, monk
     assert Claim.objects.get().excerpt == ORIGINAL
     assert ComponentRequest.objects.filter(type="V08").count() == 1
     assert job.result["action"]["parent_memory_ref"] == f"memory:{memory.pk}"
+    assert job.result["decision"]["reason"] == "stopped_or_closed"
     assert FunnelPlan.objects.count() == 1
     state = presentation.current(trip.owner, trip.pk)
     assert state["stopped"] and state["interaction"] is None

@@ -1067,3 +1067,21 @@ PR-13 durable L4: enqueue exactly one logical job per saved original or complete
 
 
 PR-13 PE-11: frozen L4 schema has no supersedes. Rather than misuse evidence source_refs or guess conflicts, add optional host-side corrects_claim_ref to voluntary original. Exact selected active claim is authorized by user; one stated replacement with same canonical subject/scope/predicate and exact new original required, and all affected memories updated. Retract old claim without deleting evidence; supersedes points to it; direct dependent requests/components excluded. Explicit selection is required; ordinary unmarked contradiction remains unresolved, not silently replaced. Additive migration; preserve originals if rolling back. L4 job claim serializes per trip/revision under existing trip lock; queued deferral relies on durable reconcile. No baseline edit, no extra model role or paid call. Offline CI pending.
+
+
+## Independent PR-14 initial host actions
+
+Retain original L3 plan immutable; separate session execution order and closed funnel list. Epoch changes on first display, accepted answer/cursor advance, story, stop/resume and applied cursor mutation. Job records epoch at trigger; legacy/backfill actions fail closed. Existing knowledge extraction commits independently of a refused action under final job CAS. One trace per job, ordered fallbacks, no action may alter already displayed question; stop or epoch mismatch refuses entire list. Root switch restricted to unstarted reserved roots; skip/close release only undisplayed slots. Finish closes phase without refunding spent. Branch/invite/clarify explicitly unavailable until full bounded executors, no fake interactions. This is a draft with incomplete AC11; no independent review or live calls.
+
+
+PR-14 optional L4 prompt: additive AdaptivePrompt migration, separate from immutable four-stage L3 plan. Single active prompt enforced by conditional uniqueness; global/extra/clarification reservation under existing trip/session/ledger locks. Display once, skip without fabricated knowledge, exact text stored in existing voluntary Answer with link to prompt for L4 evidence. Stop cancels and only releases unshown reservations; pending prompt never changes an existing displayed stage. Text optional through existing answer endpoint, no baseline prompt/schema change. CI pending; do not mark AC11 complete.
+
+
+PR-14 targeted branches: additive AdaptiveBranch table tracks source L4 and target L3 jobs, lineage, epoch and remaining reservation. Existing L3 schema/role and gateway, no new LLM operation. Reserve four slots conservatively, replacement transfers exactly four unshown slots on acceptance; no model call under DB lock. Record separate branch origin and use session execution order; release unused extra slots on skip/close/stop, never refund displayed. Pending canceled/failed result cannot apply or reopen; state read reconciles terminal pending reservations. No semantic ranking by host. Offline fixture tests pending; live gate remains blocked.
+
+PR-14 semantic boundary: in automatic mode, the existing owner GET exposes adaptation_pending while a current-epoch L4 decision is queued/running and no immutable question is already displayed. It consumes no prompt slot. Terminal/paused/old-epoch jobs do not block progress. Offline replay remains nonautomatic by design. Existing pending L3 branch barrier is independent; stop still invalidates action epoch and preserves originals. No additional inference, provider or baseline changes.
+
+
+PR-14 race checks: hold targeted PreparedResult outside the DB transaction while Stop commits, then invoke normal job CAS; reject stale branch without losing original. Concurrent first branch display must share one charged interaction. Explicit caps tested separately. Pending live quality gate and dedicated adaptive browser QA remain. Rollback additive branch migration only after safeguarding accepted originals and audit records; prefer reverting feature code over destructive migration.
+
+PR-14 acceptance: adaptive prompt browser regression uses same synthetic fixtures and existing Chromium CI; no new dependencies or provider calls. No changes to product behavior in this evidence slice. Separate self-review rather than independent reviewer; live semantic quality remains blocked pending authorized tests.

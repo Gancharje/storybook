@@ -4,7 +4,7 @@ from django.db import transaction
 
 from travelbook.catalog import registry
 from travelbook.contracts.loader import schema
-from travelbook.core.refs import TRIP_CONTEXT, Ref
+from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
 from travelbook.gateway.prompts import build_prompt, input_digest
 from travelbook.gateway.services import accepted_provenance, complete, text_context_limit
 from travelbook.interview import validation
@@ -100,7 +100,7 @@ def request_for(source, context):
     )
 
 
-def targeted_request(trip, *, revision, memory_ref, remaining_steps, depth):
+def targeted_request(trip, *, revision, memory_ref, remaining_steps, depth, goal=None):
     """Prepare a bounded memory branch contract, without dispatch or reservation.
 
     The caller in the adaptive interview PR will supply the remaining ledger
@@ -116,6 +116,15 @@ def targeted_request(trip, *, revision, memory_ref, remaining_steps, depth):
     ):
         raise JobFailure("invalid_contract")
     memory = source["memory"]
+    if goal is not None:
+        originals = {}
+        for ref in memory["original_answer_refs"]:
+            outcome = resolve(trip.pk, Ref.parse(ref), revision=revision)
+            text = getattr(outcome.record, "text", None)
+            if not outcome.ok or not isinstance(text, str) or not text:
+                raise JobFailure("invalid_contract")
+            originals[ref] = text
+        memory.update(information_goal=goal, branch_depth=depth, originals=originals)
     events = frozenset(memory["event_asset_ids"])
     contexts = frozenset(memory["context_asset_ids"])
     owners = {}
@@ -224,6 +233,10 @@ def accept(job, answer, context):
 
 
 def prepare(job, *, completer=complete):
+    if "branch_id" in job.payload:
+        from travelbook.interview import branches
+
+        return branches.prepare(job, completer=completer)
     context, request = _load(job)
     answer = completer(
         request,

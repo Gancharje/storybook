@@ -96,6 +96,9 @@ class InterviewSession(models.Model):
     finished = models.BooleanField(default=False)
     held_steps = models.PositiveSmallIntegerField(default=0)
     completed_funnels = models.JSONField(default=list)
+    execution_order = models.JSONField(null=True, default=None)
+    closed_funnels = models.JSONField(default=list)
+    action_epoch = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -234,3 +237,112 @@ class InterviewReceipt(models.Model):
 
     def __str__(self):
         return f"Interview receipt {self.pk}"
+
+
+class AdaptiveDecision(models.Model):
+    """One durable host decision for one accepted interpretation job."""
+
+    session = models.ForeignKey(InterviewSession, on_delete=models.CASCADE)
+    job_id = models.UUIDField(unique=True)
+    epoch = models.PositiveIntegerField(null=True)
+    result = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Adaptive decision {self.job_id}"
+
+
+class AdaptivePrompt(models.Model):
+    """One optional L4 question, distinct from the immutable L3 plan."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="adaptive_prompts"
+    )
+    job_id = models.UUIDField(unique=True)
+    kind = models.CharField(max_length=20)
+    scope_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    question = models.TextField()
+    question_version = models.CharField(max_length=64)
+    state = models.CharField(max_length=12, default="reserved")
+    displayed_at = models.DateTimeField(null=True)
+    answer = models.OneToOneField(
+        Answer, on_delete=models.SET_NULL, null=True, blank=True, related_name="adaptive_prompt"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session"],
+                condition=models.Q(state__in=["reserved", "displayed"]),
+                name="interview_one_active_adaptive_prompt",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["invite_story", "clarify_memory"]),
+                name="interview_adaptive_prompt_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=[
+                        "reserved",
+                        "displayed",
+                        "answered",
+                        "skipped",
+                        "declined",
+                        "unknown",
+                        "canceled",
+                    ]
+                ),
+                name="interview_adaptive_prompt_state",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Adaptive prompt {self.pk}"
+
+
+class AdaptiveBranch(models.Model):
+    """Durable targeted L3 reservation and execution lineage."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        InterviewSession, on_delete=models.CASCADE, related_name="adaptive_branches"
+    )
+    source_job_id = models.UUIDField(unique=True)
+    job_id = models.UUIDField(null=True, unique=True)
+    parent_memory_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    parent_funnel_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    replacement_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    goal = models.CharField(max_length=500)
+    depth = models.PositiveSmallIntegerField()
+    epoch = models.PositiveIntegerField()
+    remaining_slots = models.PositiveSmallIntegerField(default=4)
+    global_reserved = models.PositiveSmallIntegerField()
+    state = models.CharField(max_length=12, default="pending")
+    funnel = models.OneToOneField(
+        Funnel, null=True, blank=True, on_delete=models.CASCADE, related_name="adaptive_branch"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session"],
+                condition=models.Q(state="pending"),
+                name="interview_one_pending_branch",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(depth__gte=1, remaining_slots__lte=4, global_reserved__lte=4),
+                name="interview_branch_bounds",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    state__in=["pending", "ready", "started", "completed", "canceled"]
+                ),
+                name="interview_branch_state",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Adaptive branch {self.pk}"

@@ -14,11 +14,14 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image, ImageDraw
 
 from tests import test_grouping_flow
+from tests.test_adaptive_actions import action, output
+from tests.test_interpretation_flow import run_fixture, submitted
 from tests.test_interview_session import prepared
 from tests.test_photo_intake import submit
 from travelbook.catalog.models import ComponentRequest
 from travelbook.gateway.models import ModelCall
-from travelbook.interview.models import Answer, BudgetLedger
+from travelbook.interview.models import AdaptivePrompt, Answer, BudgetLedger
+from travelbook.jobs.models import State
 from travelbook.trips import assets
 
 pytestmark = [
@@ -161,3 +164,51 @@ def test_real_desktop_and_mobile_interview(trip, monkeypatch, live_server, clien
     assert hero.payload["asset_id"] == corpus.asset_refs[1]
     assert BudgetLedger.objects.get().spent_steps == 4
     assert ModelCall.objects.count() == calls
+
+
+def test_real_adaptive_text_prompt_mobile(trip, monkeypatch, live_server, client, settings):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(test_grouping_flow, "setup_photos", synthetic_photos)
+    snapshot, _ = prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    question = "Что ещё ты помнишь об этом случае?"
+    topic = snapshot.local_refs["topic:food"]
+    run_fixture(trip, job, output(action("invite_story", topic, question=question)), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    client.force_login(trip.owner)
+    cookie = {
+        "name": settings.SESSION_COOKIE_NAME,
+        "value": client.cookies[settings.SESSION_COOKIE_NAME].value,
+        "url": live_server.url,
+    }
+    url = f"{live_server.url}/trips/{trip.pk}/interview/"
+    executable = shutil.which("google-chrome") or shutil.which("chromium")
+    original = "Я вспомнил ещё одну деталь.\nФотографии этого момента нет."
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=executable)
+        mobile = browser.new_context(
+            viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+        )
+        mobile.add_cookies([cookie])
+        page = mobile.new_page()
+        assert page.goto(url).status == 200
+        assert page.locator("#question-title").inner_text() == question
+        assert_mobile_fits(page)
+        progress = page.locator(".interview-progress").inner_text()
+        assert page.reload().status == 200
+        assert page.locator("#question-title").inner_text() == question
+        assert page.locator(".interview-progress").inner_text() == progress
+        capture(page, "mobile-adaptive-prompt")
+        page.locator("#adaptive-text").fill(original)
+        page.get_by_role("button", name="Продолжить", exact=True).click()
+        page.wait_for_load_state("networkidle")
+        assert "Шаг 1" in page.locator(".interview-eyebrow").inner_text()
+        assert_mobile_fits(page)
+        mobile.close()
+        browser.close()
+    prompt = AdaptivePrompt.objects.get()
+    assert prompt.state == "answered"
+    assert prompt.answer.text.replace("\r\n", "\n") == original
+    assert prompt.answer.story_scope_ref == topic
+    assert BudgetLedger.objects.get().spent_extra_steps == 1

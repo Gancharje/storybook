@@ -10,7 +10,14 @@ from django.utils import timezone
 
 from travelbook.core.errors import conflict, invalid
 from travelbook.core.refs import Ref, resolve, valid_id
-from travelbook.interview import effects, interpretation, validation
+from travelbook.interview import (
+    adaptive,
+    adaptive_prompt,
+    branches,
+    effects,
+    interpretation,
+    validation,
+)
 from travelbook.interview.models import (
     Answer,
     BudgetLedger,
@@ -73,7 +80,8 @@ def _state(session, ledger):
         "held_steps": session.held_steps,
         "finished": session.finished,
         "completed_funnels": len(session.completed_funnels),
-        "total_funnels": len(session.plan.active_order),
+        "total_funnels": len(adaptive.order_for(session)),
+        "closed_funnels": len(session.closed_funnels),
         "budget": {
             "max_steps": ledger.max_steps,
             "reserved_steps": ledger.reserved_steps,
@@ -84,7 +92,7 @@ def _state(session, ledger):
 
 def _funnel(session):
     try:
-        ref = Ref.parse(session.plan.active_order[session.root_index])
+        ref = Ref.parse(adaptive.order_for(session)[session.root_index])
         if ref.kind != "funnel":
             raise ValueError
         return Funnel.objects.get(pk=ref.id, plan=session.plan)
@@ -123,16 +131,28 @@ def _advance(session, ledger, interaction):
     target = interaction.draft["next_stage"]
     if target is None:
         _release(ledger, 4 - current)
+        branches.consume(session, ledger, interaction.funnel, 4 - current)
+        branches.complete_branch(session, ledger, interaction.funnel)
         session.completed_funnels.append(f"funnel:{interaction.funnel_id}")
         session.root_index += 1
         session.stage_number = 1
-        session.finished = session.root_index == len(session.plan.active_order)
+        session.finished = session.root_index == len(adaptive.order_for(session))
     elif current < target <= 4:
         _release(ledger, target - current - 1)
+        branches.consume(session, ledger, interaction.funnel, target - current - 1)
         session.stage_number = target
     else:
         raise conflict("The planned transition is invalid.")
-    session.save(update_fields=["root_index", "stage_number", "finished", "completed_funnels"])
+    session.action_epoch += 1
+    session.save(
+        update_fields=[
+            "root_index",
+            "stage_number",
+            "finished",
+            "completed_funnels",
+            "action_epoch",
+        ]
+    )
     ledger.save(update_fields=["reserved_steps", "spent_steps"])
     if target is None:
         interpretation.schedule_boundary(
@@ -164,6 +184,14 @@ def _public(interaction):
 def current(user, trip_id, *, revision):
     """Charge only the first display of a real question, never a reload."""
     trip, session, ledger = _locked(user, trip_id, revision)
+    if not session.stopped and trip.phase == "interviewing":
+        if branches.waiting(trip, session, ledger) or interpretation.waiting_for_decision(
+            trip, session
+        ):
+            return {**_state(session, ledger), "interaction": None, "adaptation_pending": True}
+        extra = adaptive_prompt.display(session, ledger)
+        if extra is not None:
+            return {**_state(session, ledger), "interaction": extra}
     while not session.stopped and not session.finished and trip.phase == "interviewing":
         funnel = _funnel(session)
         existing = Interaction.objects.filter(
@@ -189,13 +217,19 @@ def current(user, trip_id, *, revision):
         )
         row.question_version = _digest([str(row.pk), session.plan.version, draft])
         if draft["kind"] == "not_applicable":
+            branches.consume(session, ledger, funnel, 1)
             row.save()
             Answer.objects.create(interaction=row, status="not_applicable")
             _advance(session, ledger, row)
+            if interpretation.waiting_for_decision(trip, session):
+                return {**_state(session, ledger), "interaction": None, "adaptation_pending": True}
             continue
         row.displayed_at = timezone.now()
         row.save()
         ledger.spent_steps += 1
+        branches.consume(session, ledger, funnel, 1, spend=True)
+        session.action_epoch += 1
+        session.save(update_fields=["action_epoch"])
         ledger.save(update_fields=["reserved_steps", "spent_steps"])
         return {**_state(session, ledger), "interaction": _public(row)}
     return {**_state(session, ledger), "interaction": None}
@@ -273,10 +307,11 @@ def answer(
     status="answered",
     option_ids=None,
     asset_id="",
+    text="",
 ):
     """Persist the original selection, its selected effects and the cursor atomically."""
     option_ids = [] if option_ids is None else option_ids
-    if not isinstance(status, str) or not isinstance(option_ids, list):
+    if not isinstance(status, str) or not isinstance(option_ids, list) or not isinstance(text, str):
         raise invalid("Invalid answer.")
     if not isinstance(interaction_id, str) or not isinstance(question_version, str):
         raise invalid("Provide the interaction and its version.")
@@ -293,11 +328,38 @@ def answer(
             status,
             option_ids,
             asset_id,
+            *([text] if text else []),
         ],
     )
     if prior:
         return prior.response
-    if session.stopped or session.finished or trip.phase != "interviewing":
+    if session.stopped or trip.phase != "interviewing":
+        raise conflict("The interview is not accepting answers.")
+    extra = adaptive_prompt.active_for(session)
+    if extra is not None:
+        record = adaptive_prompt.accept(
+            session,
+            extra,
+            interaction_id=interaction_id,
+            question_version=question_version,
+            status=status,
+            option_ids=option_ids,
+            asset_id=asset_id,
+            text=text,
+        )
+        if record:
+            interpretation.schedule_story(trip, session, record)
+        return _receipt(
+            session,
+            key,
+            digest,
+            {
+                **_state(session, ledger),
+                "answer_id": str(record.pk) if record else None,
+                "answer_status": status,
+            },
+        )
+    if session.finished:
         raise conflict("The interview is not accepting answers.")
     funnel = _funnel(session)
     row = Interaction.objects.filter(
@@ -311,6 +373,8 @@ def answer(
         or Answer.objects.filter(interaction=row).exists()
     ):
         raise conflict("The displayed question changed.")
+    if text:
+        raise invalid("This stage does not accept text.")
     status, selected, photo, text = _selection(trip, revision, row, status, option_ids, asset_id)
     record = Answer.objects.create(
         interaction=row,
@@ -344,11 +408,14 @@ def stop(user, trip_id, *, revision, key):
     if not session.stopped:
         if trip.phase != "interviewing":
             raise conflict("The interview is closed.")
+        adaptive_prompt.cancel(session, ledger)
+        branches.cancel_unstarted(session, ledger)
         session.held_steps = ledger.reserved_steps
         ledger.reserved_steps = 0
         ledger.save(update_fields=["reserved_steps"])
         session.stopped = True
-        session.save(update_fields=["stopped", "held_steps"])
+        session.action_epoch += 1
+        session.save(update_fields=["stopped", "held_steps", "action_epoch"])
         trips.hold_interview(trip, revision=revision)
     return _receipt(session, key, digest, _state(session, ledger))
 
@@ -370,7 +437,8 @@ def resume(user, trip_id, *, revision, key):
     ledger.save(update_fields=["reserved_steps"])
     session.held_steps = 0
     session.stopped = False
-    session.save(update_fields=["stopped", "held_steps"])
+    session.action_epoch += 1
+    session.save(update_fields=["stopped", "held_steps", "action_epoch"])
     trips.resume_interview(trip, revision=revision)
     return _receipt(session, key, digest, _state(session, ledger))
 
@@ -420,6 +488,8 @@ def story(user, trip_id, *, revision, key, text, scope_ref="", corrects_claim_re
         status="answered",
         text=text,
     )
+    session.action_epoch += 1
+    session.save(update_fields=["action_epoch"])
     interpretation.schedule_story(trip, session, record)
     return _receipt(
         session,
