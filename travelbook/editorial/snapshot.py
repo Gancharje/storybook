@@ -74,6 +74,8 @@ def diagnostics(data, index):
         check(row["relation_id"], [row["left_ref"], row["right_ref"], *row["source_refs"]])
     for row in data["raw_answers"]:
         check(row["answer_ref"], [row["scope_ref"], row["asset_ref"]])
+    for row in data["funnels"]:
+        check(row["funnel_ref"], [row["scope_ref"]])
     for row in data["memories"]:
         check(
             row["memory_ref"],
@@ -99,7 +101,28 @@ def diagnostics(data, index):
             ],
         )
     check("protected_refs", data["protected_refs"])
+    context = data["trip_context"] or {}
+    check(str(TRIP_CONTEXT), [*context.get("answer_refs", []), *context.get("claim_refs", [])])
     return issues
+
+
+def trip_context(name, raw_answers, claims):
+    """Only supplied project name and evidence in the reserved trip scope."""
+    scope = str(TRIP_CONTEXT)
+    context = {}
+    if name:
+        context["name"] = name
+    answer_refs = [
+        row["answer_ref"]
+        for row in raw_answers
+        if row["scope_ref"] == scope and row["status"] == "answered"
+    ]
+    claim_refs = [row["claim_ref"] for row in claims if row["scope_ref"] == scope]
+    if answer_refs:
+        context["answer_refs"] = sorted(answer_refs)
+    if claim_refs:
+        context["claim_refs"] = sorted(claim_refs)
+    return context or None
 
 
 @transaction.atomic
@@ -121,13 +144,22 @@ def capture(user, trip_id, *, revision):
         "schema_version": SCHEMA_VERSION,
         "revision": revision,
         "language": trip.language,
-        "trip_context": {"name": trip.name} if trip.name else None,
+        "trip_context": trip_context(trip.name, interview["raw_answers"], visual["claims"]),
+        "editorial_preferences": {},
         "available_component_requests": requests,
         "excluded_refs": sorted(set(visual["excluded_refs"]) | set(excluded)),
         "component_capabilities": [
-            {"type": entry.id, "roles": list(entry.slot_roles), "production": entry.production}
+            {
+                "type": entry.id,
+                "roles": list(entry.slot_roles),
+                "name": entry.name,
+                "required_evidence": entry.required_evidence,
+                "production": entry.production,
+                "fallback": entry.fallback,
+            }
             for entry in registry.entries().values()
         ],
+        "component_registry_hash": registry.digest(),
     }
     data["source_index"] = source_index(data)
     data["diagnostics"] = diagnostics(data, data["source_index"])
