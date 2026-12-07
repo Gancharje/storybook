@@ -9,13 +9,14 @@ from tests.test_editorial_corrections import edit, ready
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
-from travelbook.editorial import literary, snapshot
+from travelbook.editorial import literary, literary_context, snapshot
 from travelbook.editorial.models import LiteraryPlan
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.services import FixtureCompleter
 from travelbook.interview import session
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, State
+from travelbook.knowledge import thematic
 
 pytestmark = pytest.mark.django_db
 
@@ -100,6 +101,8 @@ def run_plan(trip, source, output, monkeypatch):
 
     def adapter(prompt, **kwargs):
         context = json.loads(prompt.user)
+        if context.get("context_encoding") == "compact-v1":
+            context = literary_context.expand(context)
         assert context["photo_descriptions"] == source.data["photo_descriptions"]
         assert context["raw_answers"] == source.data["raw_answers"]
         assert context["source_corpus_refs"] == source.data["source_corpus_refs"]
@@ -205,3 +208,82 @@ def test_changed_source_refuses_old_plan_after_model_call(trip, monkeypatch):
     assert not LiteraryPlan.objects.exists()
     with pytest.raises(ApiError):
         literary.current(trip.owner, trip.pk, revision=2)
+
+
+def test_compact_job_binds_exact_encoding_and_preserves_every_original(trip, monkeypatch):
+    source = rich(trip, monkeypatch)
+    full = literary.request_for(source.data)
+    compact = literary.request_for(source.data, mode="compact-v1")
+    assert literary_context.expand(json.loads(compact.user)) == json.loads(full.user)
+    limit = thematic.context_size(compact)
+    assert limit < thematic.context_size(full)
+    monkeypatch.setattr(literary, "text_context_limit", lambda *_args: limit)
+    job = run_plan(trip, source, plan_for(source.data), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    assert job.payload["context_encoding"] == "compact-v1"
+    assert literary.current(trip.owner, trip.pk, revision=2).source_id == source.pk
+
+
+def test_context_overflow_refused_before_any_model_call_or_job(trip, monkeypatch):
+    source = rich(trip, monkeypatch)
+    calls = ModelCall.objects.count()
+    count = Job.objects.count()
+    monkeypatch.setattr(literary, "text_context_limit", lambda *_args: 100)
+    with pytest.raises(ApiError) as refused:
+        literary.enqueue(trip.owner, trip.pk, revision=source.revision.number)
+    assert refused.value.status == 409
+    assert refused.value.details["code"] == "literary_context_too_large"
+    assert ModelCall.objects.count() == calls and Job.objects.count() == count
+
+
+def test_complete_200_photo_compact_manifest(trip, monkeypatch):
+    source = rich(trip, monkeypatch)
+    data = deepcopy(source.data)
+    photos = []
+    for index in range(200):
+        photo = {
+            "asset_id": f"asset:p{index:03d}",
+            "description": ("A synthetic description, not an actual observation. " * 7).strip(),
+            "observations": [
+                {
+                    "observation_ref": f"observation:p{index:03d}",
+                    "text": "The original observation, including uncertain OCR.",
+                    "certainty": "uncertain",
+                }
+            ],
+            "objects": [
+                {
+                    "object_ref": f"object:p{index:03d}",
+                    "label": "Synthetic object",
+                    "bbox_xyxy": None,
+                    "attributes": {"note": "Unknown location"},
+                    "certainty": "uncertain",
+                }
+            ],
+        }
+        photos.append(photo)
+    # This is an encoding stress fixture, not a fabricated accepted snapshot.
+    data["photo_descriptions"] = photos
+    data["source_corpus_refs"] = [row["asset_id"] for row in photos]
+    snapshot.reindex(data)
+    full = literary.request_for(data)
+    compact = literary.request_for(data, mode="compact-v1")
+    restored = literary_context.expand(json.loads(compact.user))
+    assert restored == json.loads(full.user)
+    assert restored["photo_descriptions"] == photos
+    assert set(data["source_corpus_refs"]) <= set(restored["source_manifest"])
+    assert len(restored["source_corpus_refs"]) == 200
+    assert thematic.context_size(compact) < thematic.context_size(full)
+    mode, selected = literary.bounded_request(data, max_bytes=thematic.context_size(compact))
+    assert mode == "compact-v1" and selected == compact
+    with pytest.raises(thematic.ContextLimit):
+        literary.bounded_request(data, max_bytes=thematic.context_size(compact) - 1)
+
+
+def test_compact_retains_unknown_future_photo_fields(trip, monkeypatch):
+    source = rich(trip, monkeypatch)
+    data = deepcopy(source.data)
+    data["photo_descriptions"][0]["future_field"] = {"unknown": "Keep this too."}
+    packed = json.loads(literary.request_for(data, mode="compact-v1").user)
+    restored = literary_context.expand(packed)
+    assert restored == json.loads(literary.request_for(data).user)

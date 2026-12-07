@@ -8,7 +8,7 @@ from travelbook.catalog import registry
 from travelbook.contracts.checks import envelope_problems, local_ids
 from travelbook.contracts.problems import Problems
 from travelbook.core.errors import ApiError, conflict
-from travelbook.editorial import snapshot
+from travelbook.editorial import literary_context, snapshot
 from travelbook.editorial.models import LiteraryPlan
 from travelbook.gateway.prompts import build_prompt, input_digest
 from travelbook.gateway.services import accepted_provenance, complete, text_context_limit
@@ -39,12 +39,8 @@ def _candidates(data):
     }
 
 
-def request_for(data):
-    """Supply complete source content and manifest; no silent truncation.
-
-    The first implementation fails closed if the full serialized prompt does
-    not fit the approved route. A compact/chunk path is subsequent PR-16 work.
-    """
+def request_for(data, *, mode="full"):
+    """Supply complete source content and manifest, in a sealed encoding."""
     context = {
         key: data[key]
         for key in (
@@ -57,6 +53,7 @@ def request_for(data):
             "claims",
             "relations",
             "available_component_requests",
+            "component_capabilities",
             "protected_refs",
             "excluded_refs",
             "text_capacity_bands",
@@ -66,8 +63,7 @@ def request_for(data):
     context["source_manifest"] = sorted(_available(data))
     context["source_corpus_refs"] = data["source_corpus_refs"]
     context["scopes"] = [
-        {"funnel_ref": row["funnel_ref"], "scope_ref": row["scope_ref"]}
-        for row in data["funnels"]
+        {"funnel_ref": row["funnel_ref"], "scope_ref": row["scope_ref"]} for row in data["funnels"]
     ]
     context["allowed_visual_request_refs"] = sorted(_visual_requests(data))
     context["editorial_candidates"] = sorted(_candidates(data))
@@ -81,7 +77,22 @@ def request_for(data):
         "No new visual requests, new facts or physical layout decisions.",
         "Use registered text role and supported word band; motif may be null.",
     ]
-    return build_prompt(OPERATION, context, selector="global")
+    if mode == "full":
+        return build_prompt(OPERATION, context, selector="global")
+    if mode == "compact-v1":
+        return literary_context.compact_prompt(context)
+    raise ValueError("Unknown literary input encoding.")
+
+
+def bounded_request(data, *, max_bytes):
+    """No truncation or model routing; fail if neither complete encoding fits."""
+    if type(max_bytes) is not int or max_bytes < 1:
+        raise ValueError("Invalid literary context limit.")
+    for mode in ("full", "compact-v1"):
+        request = request_for(data, mode=mode)
+        if thematic.context_size(request) <= max_bytes:
+            return mode, request
+    raise thematic.ContextLimit("complete_literary_context_exceeds_bound")
 
 
 def problems(data, response):
@@ -169,7 +180,7 @@ def problems(data, response):
         # A protected original can be represented through a selected memory.
         for ref in unit_used & memories.keys():
             originals = set(memories[ref]["original_answer_refs"])
-            if ref in text_evidence or originals & text_evidence:
+            if ref in text_evidence:
                 protected_covered.update(protected & originals)
         used.update(unit_used)
         selected_visuals.update(selected)
@@ -198,15 +209,32 @@ def problems(data, response):
 def enqueue(user, trip_id, *, revision, expected_hash=None):
     """Owner-scoped logical job; exact same source reuses the same job ID."""
     source = snapshot.require_ready(user, trip_id, revision=revision, expected_hash=expected_hash)
-    request = request_for(source.data)
+    config = source.data["interview_config_version"]
+    try:
+        limit = text_context_limit(OPERATION, config)
+    except JobFailure as error:
+        if not error.paused:
+            raise
+        raise conflict("The literary model configuration is not verified.") from None
+    try:
+        mode, request = bounded_request(source.data, max_bytes=limit)
+    except thematic.ContextLimit:
+        raise conflict(
+            "The complete literary context exceeds the configured model limit.",
+            {"code": "literary_context_too_large", "source_hash": source.content_hash},
+        ) from None
     job = jobs.enqueue(
         source.trip,
         revision=revision,
         operation=OPERATION,
         input_hash=input_digest(request),
         prompt_version=request.prompt_version,
-        config_version=source.data["interview_config_version"],
-        payload={"source_id": str(source.pk), "source_hash": source.content_hash},
+        config_version=config,
+        payload={
+            "source_id": str(source.pk),
+            "source_hash": source.content_hash,
+            "context_encoding": mode,
+        },
     )
     return {"job_id": str(job.pk), "source_hash": source.content_hash, "revision": revision}
 
@@ -221,9 +249,17 @@ def _load(job):
         )
     except ApiError:
         raise JobFailure("invalid_contract") from None
-    request = request_for(source.data)
+    # Already queued full-format jobs from the initial implementation have
+    # no encoding field. Do not silently reinterpret those inputs.
+    mode = job.payload.get("context_encoding", "full")
+    if mode not in {"full", "compact-v1"}:
+        raise JobFailure("invalid_contract")
+    request = request_for(source.data, mode=mode)
+    payload = {"source_id": str(source.pk), "source_hash": source.content_hash}
+    if "context_encoding" in job.payload:
+        payload["context_encoding"] = mode
     if (
-        job.payload != {"source_id": str(source.pk), "source_hash": source.content_hash}
+        job.payload != payload
         or job.operation != OPERATION
         or job.input_hash != input_digest(request)
         or job.prompt_version != request.prompt_version
