@@ -94,3 +94,26 @@ class SupplementInterpretation(models.Model):
 
     def __str__(self):
         return f"Supplement interpretation {self.pk}"
+
+
+class LiteraryPlan(models.Model):
+    """Accepted global L5 plan, scoped to one immutable source snapshot."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.OneToOneField(KnowledgeSnapshot, on_delete=models.CASCADE)
+    job_id = models.UUIDField(unique=True)
+    model_call_id = models.UUIDField(unique=True)
+    input_hash = models.CharField(max_length=64)
+    prompt_version = models.CharField(max_length=100)
+    config_version = models.CharField(max_length=100)
+    data = models.JSONField()
+    unit_refs = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"Literary plan {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An accepted literary plan is not changed.")
+        super().save(*args, **kwargs)
