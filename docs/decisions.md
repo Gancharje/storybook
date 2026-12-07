@@ -1083,3 +1083,5 @@ PR-14 semantic boundary: in automatic mode, the existing owner GET exposes adapt
 
 
 PR-14 race checks: hold targeted PreparedResult outside the DB transaction while Stop commits, then invoke normal job CAS; reject stale branch without losing original. Concurrent first branch display must share one charged interaction. Explicit caps tested separately. Pending live quality gate and dedicated adaptive browser QA remain. Rollback additive branch migration only after safeguarding accepted originals and audit records; prefer reverting feature code over destructive migration.
+
+PR-14 acceptance: adaptive prompt browser regression uses same synthetic fixtures and existing Chromium CI; no new dependencies or provider calls. No changes to product behavior in this evidence slice. Separate self-review rather than independent reviewer; live semantic quality remains blocked pending authorized tests.
