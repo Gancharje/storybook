@@ -4,17 +4,21 @@ import json
 
 import pytest
 
+from tests.handoff import example
+from tests.test_editorial_corrections import edit
 from tests.test_editorial_supplement import append, seal
 from tests.test_interpretation_flow import ORIGINAL, response_for
+from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, resolve
 from travelbook.editorial import snapshot, supplement
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.services import FixtureCompleter
+from travelbook.interview import session
 from travelbook.interview.models import BudgetLedger
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, State
-from travelbook.knowledge.models import Memory
+from travelbook.knowledge.models import Claim, Memory
 
 pytestmark = pytest.mark.django_db
 
@@ -27,9 +31,10 @@ def queued(trip, monkeypatch):
     result = supplement.enqueue(
         trip.owner, trip.pk, revision=3, ref=saved["answer_ref"], key="interpret"
     )
-    assert supplement.enqueue(
+    replay = supplement.enqueue(
         trip.owner, trip.pk, revision=3, ref=saved["answer_ref"], key="interpret"
-    ) == result
+    )
+    assert replay == result
     return base, Job.objects.get(pk=result["job_id"]), topic, photo
 
 
@@ -106,7 +111,74 @@ def test_offline_worker_pauses_without_spend(trip, monkeypatch):
     assert job.status == State.PAUSED and job.retryable
     assert ModelCall.objects.count() == calls
     with pytest.raises(ApiError) as duplicate:
-        supplement.enqueue(
-            trip.owner, trip.pk, revision=3, ref=job.payload["ref"], key="other"
-        )
+        supplement.enqueue(trip.owner, trip.pk, revision=3, ref=job.payload["ref"], key="other")
     assert duplicate.value.status == 409
+
+
+def test_isolated_historical_fact_replaced_without_mutating_previous_record(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    answer(trip, current(trip), option_ids=["mixed"])
+    old_answer = answer(trip, current(trip), option_ids=["spicy"])
+    prior = Claim.objects.get(predicate="sensory")
+    target = f"claim:{prior.pk}"
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    base = snapshot.capture(trip.owner, trip.pk, revision=1)
+    photo = base.data["photo_descriptions"][0]["asset_id"]
+    preview = edit(trip, protect=[photo])
+    edit(trip, protect=[photo], preview_hash=preview["preview_hash"], key="seal")
+    original = "Нет, блюда совсем не были острыми."
+    saved = append(trip, text=original, corrects=target, scope=prior.scope_ref)
+    ref = saved["answer_ref"]
+    result = supplement.enqueue(trip.owner, trip.pk, revision=3, ref=ref, key="interpret")
+    job = Job.objects.get(pk=result["job_id"])
+    output = example("l4")
+    output["claims"][0].update(
+        subject_ref=prior.subject_ref,
+        scope_ref=prior.scope_ref,
+        predicate=prior.predicate,
+        value="not_spicy",
+        source_refs=[ref],
+        exact_excerpt=original,
+    )
+    output["memories"] = []
+    output["requests"] = []
+
+    def inspect(body):
+        assert body["explicit_correction_target"]["claim_ref"] == target
+        assert body["previous_original_texts"] == {ref: original}
+
+    run(trip, job, output, monkeypatch, inspect)
+    assert job.status == State.SUCCEEDED, job.error_code
+    replacement = Claim.objects.get(supersedes=prior)
+    replacement_ref = f"claim:{replacement.pk}"
+    after = snapshot.capture(trip.owner, trip.pk, revision=3)
+    assert after.data["pending_originals"] == []
+    assert after.data["source_index"][target]["state"] == "excluded"
+    assert snapshot.read_ref(after.data, replacement_ref)["value"] == "not_spicy"
+    old_ref = f"answer:{old_answer['answer_id']}"
+    assert snapshot.read_ref(after.data, old_ref)["superseded_claim_refs"] == [target]
+    assert all(
+        target not in {*row["source_refs"], *row["payload_refs"]}
+        for row in after.data["available_component_requests"]
+    )
+    prior.refresh_from_db()
+    assert prior.status == Claim.Status.USER_CONFIRMED
+    assert prior.value == "some_dishes_too_spicy"
+    assert snapshot.read_ref(base.data, target)["value"] == prior.value
+
+
+def test_interconnected_fact_requires_reconciliation_before_queue(trip, monkeypatch):
+    _, base = seal(trip, monkeypatch)
+    target = base.data["claims"][0]["claim_ref"]
+    saved = append(trip, corrects=target, text="That was not what happened.")
+    calls = ModelCall.objects.count()
+    count = Job.objects.count()
+    with pytest.raises(ApiError) as refused:
+        supplement.enqueue(
+            trip.owner, trip.pk, revision=3, ref=saved["answer_ref"], key="interpret"
+        )
+    assert refused.value.status == 409
+    assert ModelCall.objects.count() == calls and Job.objects.count() == count
+    latest = snapshot.capture(trip.owner, trip.pk, revision=3)
+    assert latest.data["pending_originals"]
+    assert snapshot.read_ref(latest.data, target)["status"] == "user_confirmed"

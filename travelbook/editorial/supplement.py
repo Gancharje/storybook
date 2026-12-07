@@ -1,6 +1,6 @@
-"""L4 for an ordinary new story on the current editorial projection.
+"""L4 for new stories and isolated fact corrections on the editorial projection.
 
-Historical memory updates and claim supersession are not yet enabled.
+Historical memory updates and corrections of interconnected facts are refused.
 """
 
 from copy import deepcopy
@@ -12,7 +12,7 @@ from travelbook.contracts.checks import local_ids
 from travelbook.contracts.problems import Problems
 from travelbook.core.errors import ApiError, conflict, invalid
 from travelbook.core.refs import projected_sources, valid_id
-from travelbook.editorial import snapshot
+from travelbook.editorial import projection, snapshot
 from travelbook.editorial.models import KnowledgeSnapshot, SupplementInterpretation
 from travelbook.gateway.prompts import build_prompt
 from travelbook.gateway.services import complete, text_context_limit
@@ -30,9 +30,57 @@ def _original(data, ref):
     row = snapshot.read_ref(data, ref)
     if not row.get("editorial_revision") or row["interpretation_status"] != "unprocessed":
         raise conflict("This original is not awaiting supplemental interpretation.")
-    if row.get("corrects_claim_ref"):
-        raise conflict("Historical claim correction is not yet supported by this worker.")
     return row
+
+
+def _correction_plan(data, original):
+    """Find only structurally affected evidence, before any provider call.
+
+    A correction to an isolated fact can replace that fact and retire old
+    requests. Interconnected knowledge needs explicit memory reconciliation.
+    """
+    target = original.get("corrects_claim_ref")
+    if not target:
+        return None
+    prior = snapshot.read_ref(data, target)
+    if prior["status"] != "user_confirmed":
+        raise conflict("The selected fact is no longer active.")
+    sources = set(prior["source_refs"])
+    affected = {target}
+    links = projection._links(data)
+    for row in data["memories"]:
+        if (
+            {target, *sources} & {*row["claim_refs"], *row["original_answer_refs"]}
+            or row["memory_ref"] in {prior["subject_ref"], prior["scope_ref"]}
+        ):
+            raise conflict("This fact requires reconciliation of an existing memory.")
+    # Requests activated by the old answer can contain its old value even
+    # without directly naming the claim.
+    requests = {row["request_ref"] for row in data["available_component_requests"]}
+    for ref, refs in links.items():
+        if ref in requests and refs & sources:
+            affected.add(ref)
+    while True:
+        before = len(affected)
+        for ref, refs in links.items():
+            if ref != target and refs & affected:
+                if ref not in requests:
+                    raise conflict("This fact has other knowledge dependencies.")
+                affected.add(ref)
+        if len(affected) == before:
+            break
+    if affected & set(data["protected_refs"]):
+        raise conflict("This correction affects protected material.")
+    return {
+        "claim_ref": target,
+        "subject_ref": prior["subject_ref"],
+        "scope_ref": prior["scope_ref"],
+        "predicate": prior["predicate"],
+        "value": prior["value"],
+        "memory_refs": [],
+        "retire_refs": sorted(affected - {target}),
+        "original_refs": sorted(sources),
+    }
 
 
 @transaction.atomic
@@ -52,7 +100,8 @@ def enqueue(user, trip_id, *, revision, ref, key):
     if stamp.number != revision:
         raise conflict("The trip changed.")
     base = snapshot.capture(user, trip_id, revision=revision)
-    _original(base.data, ref)
+    original = _original(base.data, ref)
+    _correction_plan(base.data, original)
     if SupplementInterpretation.objects.filter(source=base, answer_ref=ref).exists():
         raise conflict("This snapshot and story already have an interpretation request.")
     if any(
@@ -89,8 +138,22 @@ def _context(data, ref, limits):
     available = frozenset(
         value for value, item in data["source_index"].items() if item["state"] == "available"
     )
+    correction = _correction_plan(data, original)
+    target = (
+        {
+            key: value
+            for key, value in correction.items()
+            if key not in {"retire_refs", "original_refs"}
+        }
+        if correction
+        else None
+    )
     context = extraction.ExtractionContext(
-        {ref: original["text"]}, available, trigger_originals=frozenset({ref})
+        {ref: original["text"]},
+        available,
+        trigger_originals=frozenset({ref}),
+        correction=correction,
+        correction_answer_ref=ref if correction else "",
     )
     claims = [
         {key: value for key, value in row.items() if key != "supersedes_ref"}
@@ -102,7 +165,7 @@ def _context(data, ref, limits):
             "language": data["language"],
             "trigger": "story",
             "original_answers": [original],
-            "explicit_correction_target": None,
+            "explicit_correction_target": target,
             "previous_original_texts": context.originals,
             "topics": data["topics"],
             "photos": data["photo_descriptions"],
@@ -122,7 +185,11 @@ def _context(data, ref, limits):
             },
             "constraints": [
                 "Interpret only the new supplied original. Do not recover omitted information.",
-                "Create new memories only; existing_ref must be null.",
+                (
+                    "Return only one grounded replacement claim, no memories or requests."
+                    if correction
+                    else "Create new memories only; existing_ref must be null."
+                ),
                 "Every new claim must cite the trigger original. Never invent event photos.",
                 "The interview is closed. No action will be executed.",
             ],
@@ -140,7 +207,12 @@ def problems(context, output, excluded):
     for row in local_ids(output):
         if f"{row.kind}:{row.token}" in context.allowed_refs | excluded:
             found.add("$", "ref", "local ID conflicts with a source ID")
-    if not output["memories"]:
+    if context.correction:
+        if len(output["claims"]) != 1 or output["memories"] or output["requests"]:
+            found.add("$", "correction", "return only one grounded replacement claim")
+        elif set(output["claims"][0]["source_refs"]) != context.trigger_originals:
+            found.add("$.claims", "source", "cite only the correcting original")
+    elif not output["memories"]:
         found.add("$.memories", "source", "retain the new original in a memory")
     for row in output["memories"]:
         if row["existing_ref"] is not None:
@@ -185,6 +257,44 @@ def _merge(candidate, key, field, rows, made):
     candidate[key].sort(key=lambda row: row[field])
 
 
+def _replace_fact(data, plan, ref, made):
+    """Retire a fact in this view, never rewrite the historical domain row."""
+    target = plan["claim_ref"]
+    replacements = [
+        row
+        for row in data["claims"]
+        if row["claim_ref"] in made and row["supersedes_ref"] == target
+    ]
+    if len(replacements) != 1:
+        raise JobFailure("invalid_contract")
+    removed = {target, *plan["retire_refs"]}
+    data["claims"] = [row for row in data["claims"] if row["claim_ref"] != target]
+    data["available_component_requests"] = [
+        row for row in data["available_component_requests"] if row["request_ref"] not in removed
+    ]
+    relations = []
+    dropped = set(data.get("omitted_relation_ids", []))
+    for row in data["relations"]:
+        if {row["left_ref"], row["right_ref"], *row["source_refs"]} & removed:
+            dropped.add(row["relation_id"])
+        else:
+            relations.append(row)
+    data["relations"] = relations
+    data["omitted_relation_ids"] = sorted(dropped)
+    data["excluded_refs"] = sorted(set(data["excluded_refs"]) | removed)
+    data.setdefault("omissions", []).extend(
+        {"ref": value, "reason": "superseded_fact", "trigger_ref": target}
+        for value in sorted(removed)
+    )
+    data["omissions"].sort(key=lambda row: row["ref"])
+    data.setdefault("retracted_claim_sources", []).append(
+        {"claim_ref": target, "source_refs": plan["original_refs"]}
+    )
+    for row in data["raw_answers"]:
+        if row["answer_ref"] in plan["original_refs"]:
+            row["superseded_claim_refs"] = sorted({*row.get("superseded_claim_refs", []), target})
+
+
 def prepare(job, *, completer=complete):
     ticket, base, context, request = _load(job)
     excluded = frozenset(base.data["excluded_refs"])
@@ -204,7 +314,9 @@ def prepare(job, *, completer=complete):
             raise JobFailure("invalid_contract")
         try:
             with projected_sources(trip.pk, job.revision, context.allowed_refs, excluded):
-                accepted = extraction.accept(job, context, answer)
+                accepted = extraction.accept(
+                    job, context, answer, preserve_prior_claim=context.correction is not None
+                )
         except ApiError as error:
             if error.code == "invalid_contract":
                 raise JobFailure("invalid_contract") from None
@@ -218,6 +330,8 @@ def prepare(job, *, completer=complete):
         _merge(candidate, "memories", "memory_ref", memories, made)
         _merge(candidate, "available_component_requests", "request_ref", requests, made)
         ref = ticket.answer_ref
+        if context.correction:
+            _replace_fact(candidate, context.correction, ref, made)
         for row in candidate["raw_answers"]:
             if row["answer_ref"] == ref:
                 row["interpretation_status"] = "succeeded"
@@ -225,6 +339,10 @@ def prepare(job, *, completer=complete):
             row for row in candidate["pending_originals"] if row["ref"] != ref
         ]
         candidate["parent_snapshot_hash"] = base.content_hash
+        old_context = candidate["trip_context"] or {}
+        candidate["trip_context"] = snapshot.trip_context(
+            old_context.get("name", ""), candidate["raw_answers"], candidate["claims"]
+        )
         snapshot.reindex(candidate)
         if any(
             row["code"] == "unavailable_source" and row.get("owner_ref") in made

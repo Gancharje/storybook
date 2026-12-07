@@ -155,6 +155,17 @@ def projected_sources(trip_id, revision, available, excluded):
         _projection.reset(token)
 
 
+def projected_source_allowed(trip_id, revision, ref):
+    """Whether an explicitly retained reference is in the scoped source view."""
+    scope = _projection.get()
+    return bool(
+        scope is not None
+        and scope[:2] == (trip_id, revision)
+        and ref in scope[2]
+        and ref not in scope[3]
+    )
+
+
 def register(kind: str, resolver: Resolver) -> None:
     """Let ``resolver`` answer for ``kind``. Another resolver for a kind that
     has one is refused: one kind, one owner."""

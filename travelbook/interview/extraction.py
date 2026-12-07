@@ -139,7 +139,7 @@ def _resolve(trip, revision, text, kind):
 
 
 @transaction.atomic
-def accept(job, context, answer):
+def accept(job, context, answer, *, preserve_prior_claim=False):
     """Apply one accepted call under the worker's final revision/lease CAS.
 
     Existing memories retain their identity and originals. No action is
@@ -196,7 +196,10 @@ def accept(job, context, answer):
         }
         if item["local_id"] == corrected:
             claim = knowledge.correct_claim(
-                trip, target_ref=context.correction["claim_ref"], **fields
+                trip,
+                target_ref=context.correction["claim_ref"],
+                preserve_prior=preserve_prior_claim,
+                **fields,
             )
         else:
             claim = knowledge.record_claim(trip, deduplicate=True, **fields)

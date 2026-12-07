@@ -47,7 +47,9 @@ class Migration(migrations.Migration):
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(fields=("trip", "key"), name="editorial_supplement_key"),
+                    models.UniqueConstraint(
+                        fields=("trip", "key"), name="editorial_supplement_key"
+                    ),
                     models.UniqueConstraint(
                         fields=("source", "answer_ref"), name="editorial_supplement_source"
                     ),
