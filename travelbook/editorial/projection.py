@@ -179,13 +179,5 @@ def apply(data, *, exclude=(), protect=()):
     result["trip_context"] = snapshot.trip_context(
         context.get("name", ""), result["raw_answers"], result["claims"]
     )
-    result["source_index"] = snapshot.source_index(result)
-    issues = snapshot.diagnostics(result, result["source_index"])
-    # The photograph remains available even if an old topic summary had to
-    # be removed. Explicitly diagnose it; do not silently hide that photo.
-    assets = {row["asset_id"] for row in result["photo_descriptions"]}
-    covered = {ref for row in result["topics"] for ref in row["asset_ids"]}
-    issues.extend({"code": "asset_without_topic", "ref": ref} for ref in sorted(assets - covered))
-    result["diagnostics"] = issues
-    result["source_complete"] = not issues
+    snapshot.reindex(result)
     return result

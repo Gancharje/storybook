@@ -1,16 +1,17 @@
 """Preview and apply explicit source exclusions/protections under one trip lock.
 
-The first version is deliberately a closed-interview editorial boundary.
-Text corrections and adding stories after entering editing remain separate
-work; do not make an old acquisition plan appear current again.
+Closed acquisition remains immutable. Supplemental originals are saved in
+a new revision, pending interpretation against the projected editorial
+sources; do not make an old acquisition plan appear current again.
 """
 
 import re
+from copy import deepcopy
 
 from django.db import transaction
 
 from travelbook.core.errors import conflict, invalid
-from travelbook.core.refs import valid_id
+from travelbook.core.refs import Ref, valid_id
 from travelbook.editorial import projection, snapshot
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot
 from travelbook.interview import session
@@ -64,11 +65,26 @@ def _confirmed_replacement(data, ref):
 
 
 def _preview(base, *, exclude, protect, correction_answer_ref=""):
-    if base.data["pending_originals"]:
-        raise conflict(
-            "Finish interpreting the saved originals before editing.",
-            {"pending_originals": base.data["pending_originals"]},
-        )
+    pending = base.data["pending_originals"]
+    if pending:
+        # A saved supplemental original may be explicitly withdrawn. Never
+        # bypass outstanding acquisition jobs or lose a pending original
+        # through collateral exclusion.
+        supplemental = {
+            row["answer_ref"]
+            for row in base.data["raw_answers"]
+            if row.get("editorial_revision")
+        }
+        if any(
+            row["status"] != "unprocessed"
+            or row["ref"] not in supplemental
+            or row["ref"] not in exclude
+            for row in pending
+        ):
+            raise conflict(
+                "Finish interpreting or explicitly withdraw the saved originals before editing.",
+                {"pending_originals": pending},
+            )
     candidate = projection.apply(base.data, exclude=exclude, protect=protect)
     correction = None
     if correction_answer_ref:
@@ -173,7 +189,9 @@ def submit_text(user, trip_id, *, revision, key, text, corrects_claim_ref, scope
     A completed interpretation can be sealed by the existing preview/confirm
     transaction. Never mark a pending or failed interpretation confirmed.
     """
-    if not isinstance(corrects_claim_ref, str) or not corrects_claim_ref.startswith("claim:"):
+    if not isinstance(corrects_claim_ref, str) or (
+        corrects_claim_ref and not corrects_claim_ref.startswith("claim:")
+    ):
         raise invalid("Choose a fact to correct.")
     trip = trips.get_trip(user, trip_id)
     stamp = trips.revision_in_force(trip)
@@ -186,6 +204,10 @@ def submit_text(user, trip_id, *, revision, key, text, corrects_claim_ref, scope
     }
     receipt = session.replay_story(user, trip_id, **fields)
     if receipt is None:
+        trip.refresh_from_db(fields=["phase"])
+        prior = EditorialEdit.objects.filter(trip=trip, key=key).first()
+        if prior is not None or trip.phase == "editing":
+            return _append_supplement(user, trip, stamp, prior=prior, **fields)
         if stamp.number != revision:
             raise conflict("The trip changed.", {"revision": stamp.number})
         trip.refresh_from_db(fields=["phase"])
@@ -207,3 +229,99 @@ def submit_text(user, trip_id, *, revision, key, text, corrects_claim_ref, scope
         "correction_answer_ref": ref,
         "job_id": queued[0]["job_id"],
     }
+
+
+def _supplement_target(data, value, kinds):
+    try:
+        ref = Ref.parse(value)
+    except ValueError:
+        raise invalid("Choose an available editorial source.") from None
+    if str(ref) != value or ref.kind not in kinds:
+        raise invalid("Choose an available editorial source.")
+    if data["source_index"].get(value, {}).get("state") != "available":
+        raise invalid("Choose an available editorial source.")
+    return snapshot.read_ref(data, value)
+
+
+def _append_supplement(
+    user, trip, stamp, *, prior, revision, key, text, scope_ref, corrects_claim_ref
+):
+    """Save new text in a revision without reintroducing excluded evidence."""
+    request = {
+        "operation": "supplemental_original",
+        "expected_revision": revision,
+        "text": text,
+        "scope_ref": scope_ref,
+        "corrects_claim_ref": corrects_claim_ref,
+    }
+    body_hash = snapshot.digest(request)
+    if prior is not None:
+        if prior.body_hash != body_hash:
+            raise conflict("This idempotency key was already used for a different edit.")
+        return prior.response
+    if stamp.number != revision:
+        raise conflict("The trip changed.", {"revision": stamp.number})
+    if trip.phase != "editing":
+        raise conflict("The editorial source is unavailable.")
+    base = snapshot.capture(user, trip.pk, revision=revision)
+    if scope_ref:
+        _supplement_target(base.data, scope_ref, {"topic", "memory"})
+    if corrects_claim_ref:
+        target = _supplement_target(base.data, corrects_claim_ref, {"claim"})
+        if target["status"] != "user_confirmed":
+            raise invalid("Choose an active user-confirmed fact.")
+        if scope_ref and scope_ref != target["scope_ref"]:
+            raise invalid("The correction scope does not match the selected fact.")
+    following = trips.advance_for_editorial_edit(trip, revision=revision)
+    original = session.append_editorial_original(
+        user,
+        trip.pk,
+        revision=following.number,
+        source_revision=base.data["source_revision"],
+        plan_id=base.data["interview_plan_id"],
+        text=text,
+        scope_ref=scope_ref,
+        corrects_claim_ref=corrects_claim_ref,
+    )
+    candidate = deepcopy(base.data)
+    ref = original["answer_ref"]
+    candidate["raw_answers"].append(original)
+    candidate["pending_originals"].append({"ref": ref, "status": "unprocessed"})
+    # An explicitly volunteered story must not vanish during editorial work.
+    candidate["protected_refs"] = sorted({*candidate["protected_refs"], ref})
+    candidate["revision"] = following.number
+    candidate["parent_snapshot_hash"] = base.content_hash
+    snapshot.reindex(candidate)
+    result = KnowledgeSnapshot.objects.create(
+        trip=trip,
+        revision=following,
+        schema_version=base.schema_version,
+        content_hash=snapshot.digest(candidate),
+        data=candidate,
+    )
+    invalidated = jobs.invalidate_prior(trip, revision=following.number)
+    response = {
+        "applied": True,
+        "revision": following.number,
+        "answer_id": ref.split(":", 1)[1],
+        "answer_ref": ref,
+        "story_status": "pending_interpretation",
+        "interpretation_status": "unprocessed",
+        "source_complete": False,
+        "snapshot_id": str(result.pk),
+        "source_snapshot_hash": result.content_hash,
+        "invalidated_jobs": invalidated,
+    }
+    # Keep one original, rather than duplicating its text in the edit receipt.
+    changes = {name: value for name, value in request.items() if name != "text"}
+    changes["answer_ref"] = ref
+    EditorialEdit.objects.create(
+        trip=trip,
+        source=base,
+        result=result,
+        key=key,
+        body_hash=body_hash,
+        changes=changes,
+        response=response,
+    )
+    return response

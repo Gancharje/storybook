@@ -14,21 +14,24 @@ class CorrectionsView(ApiView):
     def post(self, request, trip_id):
         data = json_object(request)
         if "text" in data:
-            required = {"expected_revision", "text", "corrects_claim_ref"}
-            if not required <= set(data) or not set(data) <= required | {"scope_ref"}:
+            required = {"expected_revision", "text"}
+            if not required <= set(data) or not set(data) <= required | {
+                "scope_ref",
+                "corrects_claim_ref",
+            }:
                 raise invalid("Unexpected or missing text correction fields.")
-            return JsonResponse(
-                corrections.submit_text(
-                    request.user,
-                    trip_id,
-                    revision=data["expected_revision"],
-                    key=request.headers.get("Idempotency-Key"),
-                    text=data["text"],
-                    corrects_claim_ref=data["corrects_claim_ref"],
-                    scope_ref=data.get("scope_ref", ""),
-                ),
-                status=202,
+            result = corrections.submit_text(
+                request.user,
+                trip_id,
+                revision=data["expected_revision"],
+                key=request.headers.get("Idempotency-Key"),
+                text=data["text"],
+                corrects_claim_ref=data.get("corrects_claim_ref", ""),
+                scope_ref=data.get("scope_ref", ""),
             )
+            # 202 only for an actually scheduled job. The supplemental
+            # original is saved, but its projected L4 path is still pending.
+            return JsonResponse(result, status=202 if "job_id" in result else 201)
         allowed = {
             "expected_revision",
             "exclude",

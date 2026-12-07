@@ -171,9 +171,7 @@ def capture(user, trip_id, *, revision):
         "component_registry_hash": registry.digest(),
     }
     mark_superseded_originals(data)
-    data["source_index"] = source_index(data)
-    data["diagnostics"] = diagnostics(data, data["source_index"])
-    data["source_complete"] = not data["diagnostics"]
+    reindex(data)
     row, _ = KnowledgeSnapshot.objects.get_or_create(
         trip=trip,
         revision=stamp,
@@ -255,3 +253,14 @@ def review(user, trip_id, *, ref=None):
             if answer.get("corrects_claim_ref")
         ],
     }
+
+
+def reindex(data):
+    """Rebuild the source index and all structural diagnostics after a projection."""
+    data["source_index"] = source_index(data)
+    issues = diagnostics(data, data["source_index"])
+    assets = {row["asset_id"] for row in data["photo_descriptions"]}
+    covered = {ref for row in data["topics"] for ref in row["asset_ids"]}
+    issues.extend({"code": "asset_without_topic", "ref": ref} for ref in sorted(assets - covered))
+    data["diagnostics"] = issues
+    data["source_complete"] = not issues

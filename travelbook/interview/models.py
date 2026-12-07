@@ -185,6 +185,13 @@ class Answer(models.Model):
     )
     story_scope_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
     corrects_claim_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    editorial_revision = models.ForeignKey(
+        "trips.Revision",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="supplemental_answers",
+    )
     status = models.CharField(max_length=14)
     option_ids = models.JSONField(default=list)
     asset_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
@@ -214,6 +221,13 @@ class Answer(models.Model):
                     | models.Q(interaction__isnull=True, story_session__isnull=False)
                 ),
                 name="interview_answer_origin",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(editorial_revision__isnull=True)
+                    | models.Q(story_session__isnull=False, status="answered")
+                ),
+                name="interview_editorial_answer_origin",
             ),
         ]
 
