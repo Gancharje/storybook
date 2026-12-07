@@ -574,10 +574,12 @@ def editorial_source(trip, *, revision):
         raise conflict("Thematic coverage is incomplete.")
     claims = []
     excluded = []
+    retracted = []
     for row in Claim.objects.filter(trip=trip, revision=stamp).order_by("pk"):
         ref = str(refs.claim_ref(row))
         if row.status == Claim.Status.RETRACTED:
             excluded.append(ref)
+            retracted.append({"claim_ref": ref, "source_refs": row.source_refs})
             continue
         claims.append(
             {
@@ -611,6 +613,7 @@ def editorial_source(trip, *, revision):
         "claims": claims,
         "memories": services.extraction_memories(trip, revision=revision),
         "excluded_refs": excluded,
+        "retracted_claim_sources": retracted,
         "corpus_hash": corpus.digest,
         "topic_snapshot_id": str(snapshot.pk),
     }

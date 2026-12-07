@@ -590,16 +590,14 @@ def invalidate_prior(trip, *, revision):
     )
     if trip.current_revision != revision or not trip.active:
         raise conflict("The trip changed.")
-    return (
-        Job.objects.filter(
-            trip=trip,
-            revision__lt=revision,
-            status__in=[State.QUEUED, State.PAUSED, State.FAILED],
-        ).update(
-            status=State.STALE,
-            retryable=False,
-            retry_after=None,
-            error_code="",
-            updated_at=timezone.now(),
-        )
+    return Job.objects.filter(
+        trip=trip,
+        revision__lt=revision,
+        status__in=[State.QUEUED, State.PAUSED, State.FAILED],
+    ).update(
+        status=State.STALE,
+        retryable=False,
+        retry_after=None,
+        error_code="",
+        updated_at=timezone.now(),
     )

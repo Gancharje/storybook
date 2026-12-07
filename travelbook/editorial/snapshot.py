@@ -11,8 +11,8 @@ from django.db import transaction
 
 from travelbook.catalog import registry
 from travelbook.catalog import services as catalog
-from travelbook.core.errors import conflict, invalid
-from travelbook.core.refs import TRIP_CONTEXT
+from travelbook.core.errors import conflict, invalid, not_found
+from travelbook.core.refs import TRIP_CONTEXT, Ref
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot
 from travelbook.interview import interpretation
 from travelbook.knowledge import thematic
@@ -170,6 +170,7 @@ def capture(user, trip_id, *, revision):
         ],
         "component_registry_hash": registry.digest(),
     }
+    mark_superseded_originals(data)
     data["source_index"] = source_index(data)
     data["diagnostics"] = diagnostics(data, data["source_index"])
     data["source_complete"] = not data["diagnostics"]
@@ -180,3 +181,77 @@ def capture(user, trip_id, *, revision):
         defaults={"schema_version": SCHEMA_VERSION, "data": data},
     )
     return row
+
+
+def mark_superseded_originals(data):
+    """Keep verbatim originals, but explicitly label the retracted assertion.
+
+    An answer can support more than one claim. Do not silently drop the
+    remaining facts or treat the original as current factual truth.
+    """
+    refs = {}
+    for claim in data.get("retracted_claim_sources", []):
+        for ref in claim["source_refs"]:
+            refs.setdefault(ref, []).append(claim["claim_ref"])
+    for row in data["raw_answers"]:
+        if row["answer_ref"] in refs:
+            row["superseded_claim_refs"] = sorted(refs[row["answer_ref"]])
+
+
+def read_ref(data, value):
+    """Resolve current editorial evidence by its frozen index, not old ORM state."""
+    try:
+        ref = Ref.parse(value)
+    except ValueError:
+        raise invalid("Provide a canonical source reference.") from None
+    if str(ref) != value:
+        raise invalid("Provide a canonical source reference.")
+    entry = data["source_index"].get(value)
+    if entry is None or entry["state"] != "available" or entry["path"] is None:
+        raise not_found()
+    result = data
+    for part in entry["path"]:
+        result = result[part]
+    return result
+
+
+@transaction.atomic
+def review(user, trip_id, *, ref=None):
+    """Read the current owner-scoped editorial revision and its evidence."""
+    trip = trips.get_trip(user, trip_id)
+    stamp = trips.revision_in_force(trip)
+    row = capture(user, trip_id, revision=stamp.number)
+    if ref is not None:
+        return {
+            "revision": stamp.number,
+            "source_snapshot_hash": row.content_hash,
+            "source_ref": ref,
+            "source": read_ref(row.data, ref),
+        }
+    data = row.data
+    return {
+        "revision": stamp.number,
+        "source_revision": data.get("source_revision", stamp.number),
+        "source_snapshot_hash": row.content_hash,
+        "source_complete": data["source_complete"],
+        "source_index": data["source_index"],
+        "protected_refs": data["protected_refs"],
+        "excluded_refs": data["excluded_refs"],
+        "diagnostics": data["diagnostics"],
+        "pending_originals": data["pending_originals"],
+        "text_corrections": [
+            {
+                "answer_ref": answer["answer_ref"],
+                "corrects_claim_ref": answer["corrects_claim_ref"],
+                "status": answer.get("interpretation_status", "unprocessed"),
+                "replacement_refs": [
+                    claim["claim_ref"]
+                    for claim in data["claims"]
+                    if claim["supersedes_ref"] == answer["corrects_claim_ref"]
+                    and answer["answer_ref"] in claim["source_refs"]
+                ],
+            }
+            for answer in data["raw_answers"]
+            if answer.get("corrects_claim_ref")
+        ],
+    }

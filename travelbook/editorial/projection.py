@@ -95,9 +95,7 @@ def _closure(data, roots):
     for row in data["memories"]:
         reverse[row["memory_ref"]] = set(row["original_answer_refs"])
     for row in data["claims"]:
-        reverse[row["claim_ref"]] = {
-            ref for ref in row["source_refs"] if ref.startswith("answer:")
-        }
+        reverse[row["claim_ref"]] = {ref for ref in row["source_refs"] if ref.startswith("answer:")}
     while True:
         before = len(reasons)
         for ref in sorted(reasons):

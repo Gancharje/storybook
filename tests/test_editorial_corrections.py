@@ -7,9 +7,10 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.db import connections
 
+from tests.handoff import example
 from tests.test_api_trips import api, token
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
-from tests.test_interview_session import prepared
+from tests.test_interview_session import answer, current, prepared
 from travelbook.core.errors import ApiError
 from travelbook.editorial import corrections, snapshot
 from travelbook.editorial.models import EditorialEdit, KnowledgeSnapshot
@@ -18,7 +19,8 @@ from travelbook.interview import session
 from travelbook.interview.models import Answer
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import PreparedResult
-from travelbook.jobs.models import State
+from travelbook.jobs.models import Job, State
+from travelbook.knowledge.models import Claim
 from travelbook.trips.models import Revision
 
 pytestmark = pytest.mark.django_db
@@ -155,9 +157,7 @@ def test_corrections_api_owner_csrf_and_replay(trip, monkeypatch):
     )
     assert foreign.status_code == 404
     assert client.post(url, payload, content_type="application/json").status_code == 403
-    response = client.post(
-        url, payload, content_type="application/json", HTTP_X_CSRFTOKEN=csrf
-    )
+    response = client.post(url, payload, content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
     assert response.status_code == 200 and not response.json()["applied"]
     payload["preview_hash"] = response.json()["preview_hash"]
     response = client.post(
@@ -202,3 +202,112 @@ def test_concurrent_confirmations_can_advance_only_once(trip, monkeypatch):
     assert 409 in results
     assert EditorialEdit.objects.count() == 1
     assert Revision.objects.count() == 2
+
+
+def test_text_correction_via_api_and_confirmed_new_revision(trip, monkeypatch):
+    topics, _ = prepared(trip, monkeypatch)
+    topic = topics.local_refs["topic:food"]
+    answer(trip, current(trip), option_ids=["mixed"])
+    old_answer = answer(trip, current(trip), option_ids=["spicy"])
+    prior = Claim.objects.get(predicate="sensory")
+    prior_ref = f"claim:{prior.pk}"
+    session.stop(trip.owner, trip.pk, revision=1, key="stop")
+    before = snapshot.capture(trip.owner, trip.pk, revision=1)
+    original = "  Нет, блюда совсем не были острыми.  "
+    url = f"/api/v1/trips/{trip.pk}/corrections"
+    client = api(trip.owner)
+    csrf = token(client)
+    payload = {
+        "expected_revision": 1,
+        "text": original,
+        "corrects_claim_ref": prior_ref,
+        "scope_ref": topic,
+    }
+    response = client.post(
+        url,
+        payload,
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="text-correction",
+    )
+    assert response.status_code == 202
+    ref = response.json()["correction_answer_ref"]
+    job = Job.objects.get(pk=response.json()["job_id"])
+    assert job.payload["ref"] == ref
+    assert Answer.objects.get(pk=response.json()["answer_id"]).text == original
+    with pytest.raises(ApiError) as pending:
+        corrections.edit(
+            trip.owner, trip.pk, revision=1, exclude=[], protect=[], correction_answer_ref=ref
+        )
+    assert pending.value.status == 409
+    output = example("l4")
+    output["claims"][0].update(
+        subject_ref=prior.subject_ref,
+        scope_ref=prior.scope_ref,
+        predicate=prior.predicate,
+        value="not_spicy",
+        source_refs=[ref],
+        exact_excerpt=original.strip(),
+    )
+    output["memories"] = []
+    output["requests"] = []
+    run_fixture(trip, job, output, monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    replacement = Claim.objects.get(supersedes=prior)
+    review = client.get(url).json()
+    assert review["text_corrections"] == [
+        {
+            "answer_ref": ref,
+            "corrects_claim_ref": prior_ref,
+            "status": "succeeded",
+            "replacement_refs": [f"claim:{replacement.pk}"],
+        }
+    ]
+    old_ref = f"answer:{old_answer['answer_id']}"
+    old_review = client.get(url, {"ref": old_ref}).json()
+    assert old_review["source"]["superseded_claim_refs"] == [prior_ref]
+    request = {"expected_revision": 1, "correction_answer_ref": ref}
+    preview = client.post(url, request, content_type="application/json", HTTP_X_CSRFTOKEN=csrf)
+    assert preview.status_code == 200 and not preview.json()["applied"]
+    request["preview_hash"] = preview.json()["preview_hash"]
+    applied = client.post(
+        url,
+        request,
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="confirm-correction",
+    )
+    assert applied.status_code == 200 and applied.json()["revision"] == 2
+    latest = snapshot.capture(trip.owner, trip.pk, revision=2)
+    assert latest.data["confirmed_text_corrections"][0]["replacement_ref"] == (
+        f"claim:{replacement.pk}"
+    )
+    assert snapshot.read_ref(latest.data, ref)["text"] == original
+    assert client.get(url, {"ref": prior_ref}).status_code == 404
+    assert client.get(url, {"ref": f"claim:{replacement.pk}"}).json()["source"]["value"] == (
+        "not_spicy"
+    )
+    before.refresh_from_db()
+    assert snapshot.read_ref(before.data, prior_ref)["value"] == "some_dishes_too_spicy"
+    assert client.get(url).json()["revision"] == 2
+    assert ModelCall.objects.filter(operation="l4").count() == 1
+
+
+def test_current_review_exclusion_and_owner_boundary(trip, monkeypatch):
+    base = ready(trip, monkeypatch)
+    memory = base.data["memories"][0]["memory_ref"]
+    ref = base.data["photo_descriptions"][0]["asset_id"]
+    preview = edit(trip, exclude=[memory])
+    edit(trip, exclude=[memory], preview_hash=preview["preview_hash"], key="exclude")
+    url = f"/api/v1/trips/{trip.pk}/corrections"
+    client = api(trip.owner)
+    current_review = client.get(url)
+    assert current_review.status_code == 200
+    assert current_review["Cache-Control"] == "private, no-store"
+    assert current_review.json()["revision"] == 2
+    assert client.get(url, {"ref": memory}).status_code == 404
+    assert client.get(url, {"ref": ref}).json()["source"]["asset_id"] == ref
+    stranger = api(get_user_model().objects.create_user("review-stranger"))
+    assert stranger.get(url).status_code == 404
+    assert stranger.get(url, {"ref": ref}).status_code == 404
+    assert api().get(url).status_code == 401
