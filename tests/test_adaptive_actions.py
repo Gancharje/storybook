@@ -1,8 +1,11 @@
 """PR-14 first slice: actual L4 job CAS, immutable plan, stale action guards."""
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from threading import Barrier
 
 import pytest
+from django.db import connections
 
 from tests.test_interpretation_flow import response_for, run_fixture, submitted
 from tests.test_interview_session import answer, current, prepared
@@ -294,3 +297,28 @@ def test_clarification_limit_refuses_third_prompt(trip, monkeypatch):
     assert job.result["decision"]["attempts"][0]["outcome"] == "clarification_limit"
     assert job.result["decision"]["outcome"] == "applied"
     assert Memory.objects.count() == 1 and not AdaptivePrompt.objects.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_adaptive_display_is_charged_once(trip, monkeypatch):
+    prepared(trip, monkeypatch)
+    _, job = submitted(trip)
+    run_fixture(trip, job, output(action("invite_story", question="Anything else?")), monkeypatch)
+    assert job.status == State.SUCCEEDED, job.error_code
+    ready = Barrier(2)
+
+    def display():
+        try:
+            ready.wait(timeout=10)
+            return current(trip)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(display) for _ in range(2)]
+        one, two = [future.result(timeout=15) for future in futures]
+    assert one == two
+    assert AdaptivePrompt.objects.count() == 1
+    ledger = BudgetLedger.objects.get()
+    assert ledger.spent_steps == ledger.spent_extra_steps == 1
+    assert ledger.reserved_steps == 4 and ledger.reserved_extra_steps == 0

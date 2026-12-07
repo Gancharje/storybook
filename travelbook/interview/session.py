@@ -293,11 +293,7 @@ def answer(
 ):
     """Persist the original selection, its selected effects and the cursor atomically."""
     option_ids = [] if option_ids is None else option_ids
-    if (
-        not isinstance(status, str)
-        or not isinstance(option_ids, list)
-        or not isinstance(text, str)
-    ):
+    if not isinstance(status, str) or not isinstance(option_ids, list) or not isinstance(text, str):
         raise invalid("Invalid answer.")
     if not isinstance(interaction_id, str) or not isinstance(question_version, str):
         raise invalid("Provide the interaction and its version.")
@@ -345,8 +341,6 @@ def answer(
                 "answer_status": status,
             },
         )
-    if text:
-        raise invalid("This stage does not accept text.")
     if session.finished:
         raise conflict("The interview is not accepting answers.")
     funnel = _funnel(session)
@@ -361,6 +355,8 @@ def answer(
         or Answer.objects.filter(interaction=row).exists()
     ):
         raise conflict("The displayed question changed.")
+    if text:
+        raise invalid("This stage does not accept text.")
     status, selected, photo, text = _selection(trip, revision, row, status, option_ids, asset_id)
     record = Answer.objects.create(
         interaction=row,
