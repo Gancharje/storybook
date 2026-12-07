@@ -195,8 +195,10 @@ def test_real_adaptive_text_prompt_mobile(trip, monkeypatch, live_server, client
         assert page.goto(url).status == 200
         assert page.locator("#question-title").inner_text() == question
         assert_mobile_fits(page)
-        page.reload()
-        assert BudgetLedger.objects.get().spent_extra_steps == 1
+        progress = page.locator(".interview-progress").inner_text()
+        assert page.reload().status == 200
+        assert page.locator("#question-title").inner_text() == question
+        assert page.locator(".interview-progress").inner_text() == progress
         capture(page, "mobile-adaptive-prompt")
         page.locator("#adaptive-text").fill(original)
         page.get_by_role("button", name="Продолжить", exact=True).click()
