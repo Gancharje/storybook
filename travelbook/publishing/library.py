@@ -30,7 +30,7 @@ file and the JSON path. The codes, each with its own test:
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
 ``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
-``empty_variant``,
+``empty_variant``, ``wrong_kind_member``, ``missing_template_file``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -74,6 +74,10 @@ CONTENT_BOX_MM = (14.0, 14.0, 166.0, 222.0)
 EPS = 1e-6
 
 VERSION = "2"
+# The ten golden documents the packaged library must carry: a file missing
+# from it stops the start (L-k of the third review).
+GOLDEN_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+STYLES_VERSION = "1"
 PAGE_SIDES = ("left", "right", "either", "spread")
 DENSITIES = ("low", "medium", "high")
 # The narrative unit kinds of the L5 plan contract.
@@ -935,6 +939,29 @@ def _template_problems(
                         f"{role!r} is no role the slot {slot.id!r} accepts",
                     )
 
+            # A member of a slot names its kind: a style belongs to a text
+            # slot and a dpi to a raster one, and a member of the wrong kind
+            # is a lie the plan would believe (L-k of the third review). A
+            # slot whose kind is not one clean kind is already condemned by
+            # its own code, and is named no further here.
+            if slot.style is not None and not slot.owned and (slot.is_raster or slot.is_vector):
+                refuse(
+                    "wrong_kind_member",
+                    f"{at}.style",
+                    f"the slot {slot.id!r} is no text slot and carries a style",
+                )
+            if (
+                slot.min_dpi is not None
+                and not slot.owned
+                and not slot.is_raster
+                and (slot.is_text or slot.is_vector)
+            ):
+                refuse(
+                    "wrong_kind_member",
+                    f"{at}.min_dpi",
+                    f"the slot {slot.id!r} is no raster slot and carries a min_dpi",
+                )
+
             for bound, code in _TEXT_BOUNDS:
                 if bound == "same_subject_as" and slot.takes_role("caption"):
                     continue  # a caption's dangling subject is the caption check's report
@@ -1095,16 +1122,29 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
             TemplateProblem("bad_style_table", _where(path), "$", "the style table is not a table")
         ]
     problems: list[TemplateProblem] = []
+    if document.get("version") != STYLES_VERSION:
+        # read by nothing until now (L-k of the third review): the table the
+        # documents are set against is of this generation or of none
+        problems.append(
+            TemplateProblem(
+                "bad_style_table",
+                _where(path),
+                "$.version",
+                f"the style table is of version {document.get('version')!r}, "
+                f"not {STYLES_VERSION!r}",
+            )
+        )
     table = document["styles"]
     # The shape of the table -- which tokens and which members of an entry
     # may exist at all -- is the JSON schema's question; the answer is a
     # ``schema_violation``. What the five members carry is this module's
     # question; the answer is one ``bad_style_entry`` per broken entry, and
-    # a broken entry builds no Style.
+    # a broken entry builds no Style. The paths are named from the file, so
+    # an entry is $.styles.<token> (L-g of the third review).
     for error in sorted(
         _styles_shape().iter_errors(table), key=lambda item: list(item.absolute_path)
     ):
-        where = "$" + "".join(
+        where = "$.styles" + "".join(
             f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
         problems.append(TemplateProblem("schema_violation", _where(path), where, error.message))
@@ -1123,14 +1163,17 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
 
 def _well_formed(entry: object) -> bool:
     """Whether an entry of the style table carries a font, a pinned file, a
-    positive size and leading, and a colour."""
+    positive size and leading, and a colour. A boolean is no number here
+    (L-g of the third review): ``pt: true`` is not a size."""
     return (
         isinstance(entry, dict)
         and all(isinstance(entry.get(name), str) for name in ("font", "file"))
         and isinstance(entry.get("color"), str)
         and entry["color"].startswith("#")
         and all(
-            isinstance(entry.get(name), (int, float)) and entry[name] > 0
+            isinstance(entry.get(name), (int, float))
+            and not isinstance(entry.get(name), bool)
+            and entry[name] > 0
             for name in ("pt", "leading")
         )
     )
@@ -1201,6 +1244,21 @@ def problems(
             continue
         seen_ids[template.id] = template
         collected.extend(_template_problems(template, path, table))
+    if paths is None:
+        # the packaged library is the whole book's palette: a file that fell
+        # away stops the start, not a page that plans without it (L-k). A
+        # file that is there but was refused is named by its own refusal.
+        seen_files = {path.stem for path in _template_paths(paths)}
+        for golden_id in GOLDEN_IDS:
+            if golden_id not in seen_ids and golden_id not in seen_files:
+                collected.append(
+                    TemplateProblem(
+                        "missing_template_file",
+                        TEMPLATES.name,
+                        "$",
+                        f"the packaged library carries no file for {golden_id!r}",
+                    )
+                )
     return tuple(collected)
 
 
@@ -1274,11 +1332,14 @@ __all__ = [
     "DENSITIES",
     "DIALECT",
     "FITS",
+    "GOLDEN_IDS",
     "PAGE_MM",
     "PAGE_SIDES",
     "SCHEMA",
     "SECTION_TOKENS",
     "STYLES",
+    "STYLES_SCHEMA",
+    "STYLES_VERSION",
     "TEMPLATES",
     "UNIT_KINDS",
     "VERSION",

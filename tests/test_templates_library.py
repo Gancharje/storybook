@@ -20,6 +20,7 @@ code is isolated.
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -173,13 +174,32 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
     broken library raises there and then."""
     from django.apps import apps
 
-    (tmp_path / "broken.json").write_bytes(b"{ not json")
+    for template_id in library.GOLDEN_IDS:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    (tmp_path / "V00.json").write_bytes(b"{ not json")
     monkeypatch.setattr(library, "TEMPLATES", tmp_path)
     library._packaged.cache_clear()
     try:
         with pytest.raises(LibraryError) as raised:
             apps.get_app_config("publishing").ready()
         assert {problem.code for problem in raised.value.problems} == {"unreadable_json"}
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatch):
+    """L-k: the packaged library is the whole palette. A file that fell away
+    is a refusal at load with its own code, so the start stops."""
+    for template_id in library.GOLDEN_IDS[:-1]:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert found[-1].message.endswith(repr(library.GOLDEN_IDS[-1]))
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError):
+            library.load()
     finally:
         library._packaged.cache_clear()
 
@@ -579,6 +599,8 @@ REFUSED_CASES = (
     ("label_over_photo", "label_not_over_generated"),
     ("label_too_long", "label_does_not_fit"),
     ("empty_variant", "empty_variant"),
+    ("style_on_raster", "wrong_kind_member"),
+    ("dpi_on_text", "wrong_kind_member"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -589,6 +611,7 @@ DEDICATED_CASES = {
     "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
     "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
     "unreadable_json": "test_an_unreadable_file_is_refused",
+    "missing_template_file": "test_a_library_that_lacks_a_golden_file_stops_the_start",
 }
 
 
@@ -658,6 +681,36 @@ def test_a_broken_style_table_is_refused_with_its_own_code():
 def test_a_broken_style_entry_is_refused_with_its_own_code():
     codes = codes_of(FIXTURES / "case_image_only.json", styles=FIXTURES / "bad_styles_entry.json")
     assert codes == ["bad_style_entry"]
+
+
+def test_a_style_table_of_another_generation_is_refused(tmp_path):
+    """L-k: the version of styles.json was read by nothing. The table the
+    documents are set against is of the pinned generation or of none."""
+    table = json.loads(library.STYLES.read_bytes())
+    table["version"] = "2"
+    path = tmp_path / "styles.json"
+    path.write_bytes(json.dumps(table, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_table"]
+
+
+def test_a_boolean_is_no_size_and_an_unknown_member_is_named_where_it_is(tmp_path):
+    """L-g: ``pt: true`` passed as a number (a boolean is an int), and the
+    schema paths of the style table lacked their ``.styles``."""
+    table = json.loads(library.STYLES.read_bytes())
+    body = table["styles"]["body"] | {"pt": True}
+    document = {"version": "1", "styles": table["styles"] | {"body": body}}
+    path = tmp_path / "styles.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_entry"]
+    unknown = {
+        "version": "1",
+        "styles": table["styles"] | {"body": table["styles"]["body"] | {"colour": "#111111"}},
+    }
+    path.write_bytes(json.dumps(unknown, ensure_ascii=False).encode("utf-8"))
+    (problem,) = library.problems([FIXTURES / "case_image_only.json"], styles_path=path)
+    assert problem.code == "schema_violation"
+    assert problem.path == "$.styles.body"
+    assert "'colour'" in problem.message
 
 
 def test_a_style_entry_of_a_wrong_shape_is_named_and_never_raised(tmp_path):
