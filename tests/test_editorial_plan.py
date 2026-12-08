@@ -935,6 +935,38 @@ def test_a_control_character_in_prose_is_refused_with_its_path():
     ]
 
 
+def test_what_the_records_keep_is_prose():
+    """The shared rule of the contracts decides what is refused: the line
+    breaks a record keeps are prose, and so is the zero-width joiner of a
+    family emoji; a lone surrogate and a bidirectional control, which can
+    make text read other than it is, are refused with the path and the code
+    point."""
+
+    def multiline(plan):
+        plan["concept"] = "Первая строка.\nВторая строка."
+
+    assert plan_problems(mutated(rich_plan(), multiline), rich()) == []
+
+    def family(plan):
+        unit(plan, "food")["intent"] = "Семья 👨‍👩‍👧 на рынке"
+
+    assert plan_problems(mutated(rich_plan(), family), rich()) == []
+
+    def surrogate(plan):
+        plan["title"] = "Кофе\ud800вечер"
+
+    problems = plan_problems(mutated(rich_plan(), surrogate), rich())
+    assert codes(problems) == [("$.title", "text")]
+    assert "U+D800" in problems[0].message
+
+    def bidi(plan):
+        plan["motif"] = "дорога \u202eанансированная"
+
+    problems = plan_problems(mutated(rich_plan(), bidi), rich())
+    assert codes(problems) == [("$.motif", "text")]
+    assert "U+202E" in problems[0].message
+
+
 def test_a_word_band_that_is_not_offered_is_refused():
     def long(plan):
         unit(plan, "streets")["texts"][0]["word_band"] = "long"

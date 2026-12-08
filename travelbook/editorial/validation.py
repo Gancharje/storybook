@@ -33,12 +33,11 @@ chronology. That is the review of L5 (PR-18) and the human gate.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from travelbook.catalog import registry
-from travelbook.contracts.checks import EVIDENCE_KINDS, envelope_problems, members
+from travelbook.contracts.checks import EVIDENCE_KINDS, envelope_problems, members, named, unstorable
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.contracts.reading import Reader
 from travelbook.core.refs import KINDS, RESERVED, LocalIds, Ref
@@ -237,23 +236,25 @@ def _layout_in_text(plain: dict) -> list[Problem]:
 
 
 def _control_in_prose(plain: dict) -> list[Problem]:
-    """A control character in a prose field: refused here, with its path,
-    because the database would refuse the insert after the call was paid."""
+    """A character the records cannot keep as it was typed: refused here,
+    with its path, because the database would refuse the insert after the
+    call was paid. The shared rule of the contracts decides what cannot be
+    kept: a line break a record keeps is prose, and so is the zero-width
+    joiner of a family emoji; a lone surrogate and a bidirectional control
+    are not."""
     found = []
     for key, value, where, _container, _draft in members(plain):
         if key not in _PROSE or not isinstance(value, str):
             continue
-        for char in value:
-            if unicodedata.category(char) == "Cc":
-                found.append(
-                    Problem(
-                        where,
-                        "text",
-                        f"the text holds a control character (U+{ord(char):04X}); "
-                        "a plan is written in plain prose",
-                    )
+        if (character := unstorable(value)) is not None:
+            found.append(
+                Problem(
+                    where,
+                    "text",
+                    f"the text holds {named(character)}, which the records cannot keep "
+                    "as it was typed; a plan is written in plain prose",
                 )
-                break  # one problem per field names the first of them
+            )
     return found
 
 
