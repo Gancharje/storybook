@@ -28,7 +28,7 @@ Through the lane wrapper, one pytest process at a time:
 
 - `bash lanes/t.sh B2 --create-db tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py tests/test_l3_architecture.py tests/test_architecture.py tests/test_migrations.py` → 286 passed (after the move; the test database was re-created because migrations were renamed), exit 0.
 - `bash lanes/t.sh B2 tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py tests/test_l3_architecture.py tests/test_architecture.py tests/test_migrations.py tests/test_l3_scale.py tests/test_settings.py` → 434 passed, 1 skipped, exit 0 (the eleven named files, before the records commit).
-- `bash lanes/t.sh B2 -q -p no:cacheprovider` (the full suite, once, before the last commit) → counts recorded in PROGRESS.md, exit 0.
+- The full suite: not run locally, for CI (the rule of 2026-12-08 22:10 — full suites run on GitHub's runner, about three minutes, and the merge requires them there). The targeted files above are the local gate.
 - `python -m ruff check .` → `All checks passed!`, exit 0. `python -m ruff format --check .` → all files formatted, exit 0.
 - `python manage.py makemigrations --check --dry-run` → `No changes detected`, exit 0.
 - `python -I tools/test_check_engineering_kit.py` → `OK` (35 tests), exit 0. `python -I tools/check_engineering_kit.py .` → `PASS`, exit 0.
