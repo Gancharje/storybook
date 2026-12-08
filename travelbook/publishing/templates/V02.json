@@ -1,0 +1,530 @@
+{
+  "version": "2",
+  "id": "V02",
+  "family": "collection",
+  "description": "Визуальная коллекция: два, три или четыре кадра на странице",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "high",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "p1w",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            70
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p1w_cap",
+          "rect_mm": [
+            14,
+            130,
+            152,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p1w"
+        },
+        {
+          "id": "p2w",
+          "rect_mm": [
+            14,
+            148,
+            152,
+            54
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p2w_cap",
+          "rect_mm": [
+            14,
+            204,
+            152,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p2w"
+        },
+        {
+          "id": "p1",
+          "rect_mm": [
+            14,
+            58,
+            75,
+            62
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p1_cap",
+          "rect_mm": [
+            14,
+            122,
+            75,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p1"
+        },
+        {
+          "id": "p2",
+          "rect_mm": [
+            91,
+            58,
+            75,
+            62
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p2_cap",
+          "rect_mm": [
+            91,
+            122,
+            75,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p2"
+        },
+        {
+          "id": "p3_wide",
+          "rect_mm": [
+            14,
+            146,
+            152,
+            58
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p3w_cap",
+          "rect_mm": [
+            14,
+            206,
+            152,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p3_wide"
+        },
+        {
+          "id": "p3",
+          "rect_mm": [
+            14,
+            146,
+            75,
+            58
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p3_cap",
+          "rect_mm": [
+            14,
+            206,
+            75,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p3"
+        },
+        {
+          "id": "p4",
+          "rect_mm": [
+            91,
+            146,
+            75,
+            58
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "p4_cap",
+          "rect_mm": [
+            91,
+            206,
+            75,
+            12
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "p4"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "two",
+      "slots": [
+        "title",
+        "p1w",
+        "p1w_cap",
+        "p2w",
+        "p2w_cap"
+      ]
+    },
+    {
+      "id": "three",
+      "slots": [
+        "title",
+        "p1",
+        "p1_cap",
+        "p2",
+        "p2_cap",
+        "p3_wide",
+        "p3w_cap"
+      ]
+    },
+    {
+      "id": "four",
+      "slots": [
+        "title",
+        "p1",
+        "p1_cap",
+        "p2",
+        "p2_cap",
+        "p3",
+        "p3_cap",
+        "p4",
+        "p4_cap"
+      ]
+    }
+  ]
+}

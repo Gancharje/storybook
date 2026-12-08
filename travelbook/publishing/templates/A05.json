@@ -1,0 +1,99 @@
+{
+  "version": "2",
+  "id": "A05",
+  "family": "topic",
+  "description": "Тема без деталей: один большой кадр и личное впечатление",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            116
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "impression",
+          "rect_mm": [
+            14,
+            182,
+            152,
+            38
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

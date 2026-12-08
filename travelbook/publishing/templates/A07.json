@@ -1,0 +1,145 @@
+{
+  "version": "2",
+  "id": "A07",
+  "family": "visual",
+  "description": "Портретный кадр во всю высоту с подписью, заметкой и местом",
+  "kinds": [
+    "topic",
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            58,
+            96,
+            144
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "cap",
+          "rect_mm": [
+            14,
+            206,
+            96,
+            16
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "hero"
+        },
+        {
+          "id": "note",
+          "rect_mm": [
+            114,
+            58,
+            52,
+            116
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "intro"
+        },
+        {
+          "id": "meta",
+          "rect_mm": [
+            114,
+            182,
+            52,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "small"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

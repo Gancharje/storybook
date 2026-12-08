@@ -1,0 +1,161 @@
+{
+  "version": "2",
+  "id": "A04",
+  "family": "topic",
+  "description": "Тема: впечатление над страницей, выбранный кадр и одна деталь",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "impression",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            34
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "intro"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            96,
+            100,
+            126
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "d1",
+          "rect_mm": [
+            118,
+            96,
+            48,
+            70
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "d1_caption",
+          "rect_mm": [
+            118,
+            168,
+            48,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "d1"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

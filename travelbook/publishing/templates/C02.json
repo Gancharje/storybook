@@ -1,0 +1,306 @@
+{
+  "version": "2",
+  "id": "C02",
+  "family": "collection",
+  "description": "Четыре предмета строками, подпись сбоку от каждого",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "high",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "i1",
+          "rect_mm": [
+            14,
+            58,
+            100,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "c1",
+          "rect_mm": [
+            118,
+            58,
+            48,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "i1"
+        },
+        {
+          "id": "i2",
+          "rect_mm": [
+            14,
+            100,
+            100,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "c2",
+          "rect_mm": [
+            118,
+            100,
+            48,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "i2"
+        },
+        {
+          "id": "i3",
+          "rect_mm": [
+            14,
+            142,
+            100,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "c3",
+          "rect_mm": [
+            118,
+            142,
+            48,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "i3"
+        },
+        {
+          "id": "i4",
+          "rect_mm": [
+            14,
+            184,
+            100,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "c4",
+          "rect_mm": [
+            118,
+            184,
+            48,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "i4"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

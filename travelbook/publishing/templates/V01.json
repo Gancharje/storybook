@@ -1,0 +1,137 @@
+{
+  "version": "2",
+  "id": "V01",
+  "family": "visual",
+  "description": "Один кадр и заглавие: страница темы без известной подписи и с ней",
+  "kinds": [
+    "topic",
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            30
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            61,
+            152,
+            106
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ],
+            [
+              "V07",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "cap",
+          "rect_mm": [
+            14,
+            175,
+            152,
+            40
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ],
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_roles": [
+            "caption"
+          ],
+          "same_subject_as": "hero"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            55,
+            166,
+            55
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "no_caption",
+      "slots": [
+        "title",
+        "hero"
+      ]
+    },
+    {
+      "id": "captioned",
+      "slots": [
+        "title",
+        "hero",
+        "cap"
+      ]
+    }
+  ]
+}

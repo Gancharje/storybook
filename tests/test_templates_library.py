@@ -27,6 +27,9 @@ FIXTURES = Path(__file__).parent / "fixtures" / "templates"
 TEMPLATES_DIR = library.TEMPLATES
 
 ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+# The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
+NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
+LIBRARY_IDS = ALL_IDS + NEW_IDS
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -154,16 +157,17 @@ def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     assert library.template("V00") is not None
 
 
-def test_the_library_holds_exactly_the_ten_golden_templates():
-    assert library.templates().keys() == set(ALL_IDS)
-    assert len(library.load()) == 10
-    assert library.template("A01") is not None
+def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
+    assert library.templates().keys() == set(LIBRARY_IDS)
+    assert len(library.load()) == len(LIBRARY_IDS)
+    for template_id in ALL_IDS:
+        assert library.template(template_id) is not None
     assert library.template("A99") is None
     assert library.template(3) is None
 
 
 def test_the_package_directory_holds_one_file_per_template():
-    expected = {f"{tid}.json" for tid in ALL_IDS} | {"styles.json", "library.schema.json"}
+    expected = {f"{tid}.json" for tid in LIBRARY_IDS} | {"styles.json", "library.schema.json"}
     assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
 
 
@@ -184,6 +188,7 @@ def test_the_golden_rectangles_are_the_v03_millimetres():
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
         for template in library.templates().values()
+        if template.id in ALL_IDS
         for slot in template.page().slots
     }
     assert found == GOLDEN_RECTS
@@ -198,6 +203,7 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             decoration.rect.bottom,
         )
         for template in library.templates().values()
+        if template.id in ALL_IDS
         for decoration in template.page().decorations
     }
     assert found == GOLDEN_DECOR
@@ -208,9 +214,9 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             assert decoration.owner == template.owner
 
 
-def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
-    for template in library.templates().values():
-        for slot in template.page().slots:
+def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
+    for template_id in ALL_IDS:
+        for slot in library.template(template_id).page().slots:
             assert slot.required is True
             assert slot.z_index == 10
             if slot.is_text:
@@ -223,6 +229,26 @@ def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
                 assert slot.min_dpi is None  # a warning target, not demanded of vectors
                 if slot.fit is not None:
                     assert slot.fit in library.FITS
+
+
+def test_a_pr24_slot_is_required_when_every_variant_carries_it():
+    """The variant rule of PR-24: a slot a declared variant omits is optional
+    content that lives in the variants naming it; the loader refuses a slot no
+    variant carries and a variant missing a required slot at load."""
+    for template_id in NEW_IDS:
+        template = library.template(template_id)
+        for slot in template.page().slots:
+            assert slot.z_index == 10
+            if slot.is_text:
+                assert slot.min_dpi is None
+                assert slot.style in library.styles()
+            elif slot.is_raster:
+                assert slot.min_dpi == 300
+                assert slot.fit in library.FITS
+            else:
+                assert slot.is_vector
+            everywhere = all(slot.id in variant.slots for variant in template.variants)
+            assert slot.required is (not template.variants or everywhere)
 
 
 def test_the_style_tokens_of_v03_are_the_shared_table():
@@ -588,7 +614,10 @@ def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
     if not handoff:
         pytest.skip("TRAVELBOOK_HANDOFF_DIR is not set: no handoff to compare against")
     reference = json.loads((Path(handoff) / "contracts" / "templates.json").read_bytes())
-    assert len(reference["templates"]) == len(library.templates())
+    # The reference carries the ten v0.3 pages; the package holds them and the
+    # pages PR-24 added around them.
+    assert {tref["id"] for tref in reference["templates"]} == set(ALL_IDS)
+    assert set(ALL_IDS) <= set(library.templates())
     assert reference["safe_mm"] == [14, 14, 166, 222]
     for tref in reference["templates"]:
         template = library.template(tref["id"])
