@@ -23,9 +23,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("number", models.PositiveSmallIntegerField()),
-                # Nullable, and set by every write: a row stored before the
-                # column existed carries no invented version.
-                ("text_version", models.PositiveSmallIntegerField(blank=True, null=True)),
                 ("model_call_id", models.UUIDField()),
                 ("input_hash", models.CharField(max_length=64)),
                 ("prompt_version", models.CharField(max_length=129)),
@@ -98,13 +95,6 @@ class Migration(migrations.Migration):
             model_name="manuscript",
             constraint=models.CheckConstraint(
                 condition=models.Q(("number__gte", 1)), name="editorial_manuscript_number_gte_1"
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="manuscript",
-            constraint=models.CheckConstraint(
-                condition=models.Q(("text_version__gte", 1)),
-                name="editorial_manuscript_text_version",
             ),
         ),
         migrations.AddConstraint(

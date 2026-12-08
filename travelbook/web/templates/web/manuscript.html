@@ -12,7 +12,7 @@ becomes one on the page. No identifier and no source is shown here.
 {% if manuscript.plan.motif %}<p class="meta">Motif: {{ manuscript.plan.motif }}</p>{% endif %}
 {% for unit in manuscript.units %}
 <section class="panel">
-  <h2>{{ unit.order|add:1 }}. {{ unit.kind }}{% if unit.text_version %} · text version {{ unit.text_version }}{% endif %}</h2>
+  <h2>{{ unit.order|add:1 }}. {{ unit.kind }}{% if unit.number %} · text version {{ unit.number }}{% endif %}</h2>
   {% for block in unit.blocks %}<div class="text text-{{ block.type }}">{{ block.text|linebreaks }}</div>
   {% empty %}{% if unit.text_specs %}<p class="meta">Not written yet.</p>{% endif %}{% endfor %}
 </section>

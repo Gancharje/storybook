@@ -329,16 +329,13 @@ class Manuscript(_PlanRecord):
     names the call the gateway made: one call makes at most one manuscript,
     which is what makes a repeated delivery harmless.
 
-    ``text_version`` is the version of the text of the unit (ADR-0046): the
-    write carries the version of the text it supersedes plus one, and 1 for
-    the first write of the unit. No plan row is ever changed by a write.
+    ``number`` is the version of the text of the unit (ADR-0046): the first
+    write of a unit is 1, and a later write that supersedes it is 2. No plan
+    row is ever changed by a write.
     """
 
     unit = models.ForeignKey(NarrativeUnit, on_delete=models.CASCADE, related_name="manuscripts")
     number = models.PositiveSmallIntegerField()
-    # Nullable, and set by every write: a row stored before the column existed
-    # carries no invented version.
-    text_version = models.PositiveSmallIntegerField(null=True, blank=True)
     model_call_id = models.UUIDField()
     input_hash = models.CharField(max_length=HASH_LENGTH)
     prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
@@ -357,9 +354,6 @@ class Manuscript(_PlanRecord):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(number__gte=1), name="editorial_manuscript_number_gte_1"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(text_version__gte=1), name="editorial_manuscript_text_version"
             ),
             models.CheckConstraint(
                 condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),

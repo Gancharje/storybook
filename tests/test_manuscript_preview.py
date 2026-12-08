@@ -60,7 +60,6 @@ UNIT = {
     "written",
     "manuscript_id",
     "number",
-    "text_version",
     "blocks",
 }
 
@@ -174,11 +173,9 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
         "voice": PLAN["voice"],
         "concept": PLAN["concept"],
     }
-    # Each unit names the version of its text: written once, then once more.
-    assert [unit["text_version"] for unit in body["units"]] == [1, 2]
-    # Every unit of the plan in its order, with the write in force of each.
+    # The number of the write in force is the version of the text of the
+    # unit: written once, then once more.
     units = body["units"]
-    assert [set(unit) for unit in units] == [UNIT, UNIT]
     assert [(unit["order"], unit["kind"], unit["written"], unit["number"]) for unit in units] == [
         (0, "topic", True, 1),
         (1, "episode", True, 2),
@@ -229,18 +226,13 @@ def test_a_unit_that_was_not_written_is_said_so_and_the_book_is_not_complete(spa
     assert body["complete"] is False
     unwritten, written = body["units"]
     assert (unwritten["order"], unwritten["written"], unwritten["blocks"]) == (0, False, [])
-    assert (unwritten["manuscript_id"], unwritten["number"], unwritten["text_version"]) == (
-        None,
-        None,
-        None,
-    )
+    assert (unwritten["manuscript_id"], unwritten["number"]) == (None, None)
     assert unwritten["text_specs"] == ["title", "note"]  # what the unit expects
     assert (
         written["written"],
         written["number"],
-        written["text_version"],
         len(written["blocks"]),
-    ) == (True, 1, 1, 2)
+    ) == (True, 1, 2)
 
 
 def test_after_the_trip_moved_on_the_manuscript_is_read_in_the_revision_in_force(sparse_book):
