@@ -1681,3 +1681,96 @@ contract test on its real output and the owners of `answer`, `topic` and
 `funnel` are PR-15's integration; the reader's move to
 `editorial/reading.py` goes with it. Not in this round, and said so: the
 snapshot conventions of PR-15, PR-17 and PR-24.
+
+## ADR-0046 — The writing of L5 is checked before it is paid for, and the manuscript is versioned as a whole
+
+*Status: accepted (PR-17)*
+
+**Context.** The job that writes the units of a plan asks the model once per
+unit, and every call is paid for. The input of a write is built from the plan
+in force and the snapshot of the revision; the answers the trip itself was
+given live in its context, outside the collections of the snapshot; the word
+bands a snapshot offers are estimates, and the measured bands come with the
+template library (PR-23). What a quote said must be provable from the stored
+rows. The independent review of PR-17 found the paid calls made before the
+job knew the work could not succeed, a citable source sent as nothing, bands
+with zero tolerance, a superseded manuscript reachable through a replayed
+call, and no version of the manuscript as a whole.
+
+**Decision.**
+
+1. Check first, pay second. Before the first call, the handler checks: the
+   trip in force (`trips.services.revision_in_force` outside a transaction;
+   a deleted, removed or moved trip is 409 `conflict`, nothing asked); the
+   cap `WRITE_UNITS_PER_JOB` on the units one job writes (a plan over the
+   cap is written one unit, or one range of units, per job); a dry
+   `build_write_input` for every unit the job wants, so that a unit that
+   makes no input fails the job before a word is paid for; and that every
+   source the user protected can be cited by a unit of the job. What the
+   units may cite and none did is found only after the book is written: the
+   job fails 422 `missing_protected`, what was written stays stored.
+   spec/03:25 also allows a bounded L5 rewrite of a unit that may cite the
+   missing source; that is not done here, and the job dead-ends instead.
+2. Evidence fails closed. One lookup decides whether a citable reference has
+   a record: the collections of the snapshot first, then the answers of the
+   trip's context, looked up where they are, the way an observation is
+   looked up inside its photo. A citable reference without a record refuses
+   the unit (422 `invalid_input`); a reference named in `may_cite` is always
+   sent with its record. A quote or a speech (T06, T08) that can cite no
+   answer with an original text is refused before anything is paid for:
+   every attempt would fail.
+3. The word bands are approximate (spec/03:25). A band admits its range
+   widened on either side by a tenth of the band's width, at least one word
+   (`write_validation.BAND_TOLERANCE`). The band numbers of the synthetic
+   snapshots are the lane's invention; the authoritative bands come with
+   PR-23, and the tolerance and the example texts are re-validated against
+   them at integration.
+4. A passage a block puts in quotes is the words of an answer it cites,
+   whether or not the block says `exact_quote` of itself; a quote (T06) and
+   a speech (T08) are exact quotes always. A verified exact quote stores
+   where its text lies in the original it was compared with — the first
+   place of the normalised text in the normalised original
+   (`contracts.quotes.normalize`), two columns of the block, set at apply
+   time. From the stored rows a later reader can compare the quote with its
+   original again. The quoted passages of a block that is no exact quote are
+   verified, but their places are not stored: a block keeps one place, and
+   its text component keeps the words.
+5. A block of one unit's manuscript never fills the text spec of another
+   unit. The database cannot say this: the unit of a spec lives in another
+   table, and Django's composite foreign keys would need a composite primary
+   key on the plan's text specs, which would remake the models of the plan.
+   The service is the guard (`manuscript.tied_specs`, 422 `invalid_input`)
+   before any block is made.
+6. A call id whose manuscript a later write has superseded is answered 409
+   `conflict`: a replayed call never hands back a write that is not in
+   force.
+7. The version of the manuscript as a whole is `EditorialPlan.text_version`:
+   the number of unit writes stored for the plan, 0 until the first write,
+   one more after each. It is incremented inside the transaction of
+   `apply_write`, it is the one field of a plan that changes after the plan
+   is made, and the preview API and the page state it. A write is one
+   manuscript of one unit; a replan makes a new plan with its own version.
+8. "One writer, written once" holds by the services and the ORM guard: the
+   catalog makes a text component only for a request of the producer L5, the
+   query set of the plan refuses every update except the version counter and
+   every removal, and `apply_write` is the only writer of manuscripts. The
+   manuscript rows have no database trigger — the evidence rows have one
+   (ADR-0032), and the plan rows get one in PR-16's round.
+9. The bands of a snapshot are read once, by one reader:
+   `snapshot.band_range` says what an offered band admits for a type and a
+   role, and `None` when the band is offered without a word range;
+   `bands_for` says which bands are offered, which is what the check of the
+   plan needs. The writing and the plan check no longer read the bands
+   twice, and the writing's validator no longer imports what is private to
+   the plan's.
+
+**Consequences.** A unit is never paid for and then refused for a reason the
+job could have known: the refusals of the input, of the cap, of the stale
+trip and of a protection that cannot be kept all come before the first call,
+and the refusals of what the model wrote come as the gateway's single repair.
+The tolerance is a decision to revisit with the measured bands of PR-23; the
+handoff's own example story, eight words, passes under the lane's band as it
+is. The guard of the unit tie is not reachable on the paths of today — the
+validator refuses a spec the unit does not have — it is what a future path
+meets. The version counts writes, not units, and says nothing of the quality
+of a text: the review of L5 (PR-18) and the human gate decide that.
