@@ -1007,3 +1007,106 @@ reported as waiting for integration. The independent review of PR-03 found
 no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
+
+## ADR-0052 — The fixed template library: one record per template, its variants, and what it refuses
+
+*Status: accepted (PR-23)*
+
+**Context.** PR-23 imports the ten v0.3 geometries as versioned documents
+(`travelbook/publishing/templates`, schema v2) behind a strict validator, and
+the second independent review of the branch found the variants half-defined,
+the character estimate one number for every language, no label for the
+generated scene of S03, and the reference geometry compared only where a
+developer had set `TRAVELBOOK_HANDOFF_DIR`. The lead of the architecture
+review ruled on the disputed points; this record states what was decided and
+what is left to later pull requests.
+
+**Decision.**
+
+1. The record of one template is `TemplateRecord`: one template of the
+   library -- the fixed geometry of its pages. Not `Template`: a security
+   scanner read a constructor of that name, built from a template document,
+   as a template engine. Not `PageTemplate`: it holds one or two pages, and
+   that name is the renderer's own (PR-28).
+2. The document: `version` (`"2"`, named by the schema's `$id`), `id`,
+   `family`, `description` (required: a document without one is a
+   `schema_violation`), `kinds`, `page_side`, `page_count` (one page, or the
+   two of a spread), `density`, `style_version`, `margins`, `section` (a
+   token the plan fills, and the typography it is set in: metadata without a
+   rectangle), `pages` of slots and decorations, `variants`. A slot carries a
+   rect (x, y, width, height in millimetres, top-left origin -- a decoration
+   names two corners), the explicit `accepted_pairs` of (type, role),
+   `required`, `z_index`, `fit`, `style`, `min_dpi`, the `same_subject_as` /
+   `same_scope_as` / `same_memory_as` bindings, `permits_overlap_with`, and
+   -- authored by this pull request -- `label`: words the template itself
+   owns, both languages of them.
+3. What a variant is. Without declared variants a template offers one
+   choice, `default`: every slot of the page. With declared variants
+   `default` does not exist -- it is not in `variant_ids()`, and
+   `variant_slots("default")` raises `UnknownVariant`; the union of the
+   declared variants is the whole slot list, each declared variant is
+   validated as a whole layout, and every slot of a chosen variant is
+   mandatory: `required` reads "in every variant". An empty variant
+   (`slots: []`) is a legal padding choice while the other variants cover
+   every slot; next to a required slot it is refused.
+4. The layout rules: text is never covered and never hidden; two boxes that
+   share area need a permit and distinct z-orders; a decoration lies below
+   every slot it crosses -- a rule that runs strictly inside a slot crosses
+   it, a rule on its border covers nothing. A frame or a mask around a photo
+   is not expressible in schema v2; it is a gap, recorded in 11.
+5. The kind of a slot -- text, raster, vector -- follows the production the
+   catalogue declares for its types (`travelbook/catalog/rules.py`), never
+   the prefix of a type id (V11 is a vector map). A raster slot carries `fit`
+   and `min_dpi`; a fit carried by a slot of any kind must be `contain` or
+   `cover`.
+6. `capacity(spec, script)` estimates, it does not measure: the lines come
+   from the geometry, the characters from one average advance per script
+   (`ADVANCES` in `travelbook/publishing/capacity.py`). Both constants are
+   taken from this suite's own boundary -- the pinned 279 characters of
+   Latin-flavoured prose and the 239 characters of the forty Cyrillic words
+   that fit the eight test lines while the forty-first does not. `fits()`
+   with the real fonts stays what decides what prints, and the renderer of
+   PR-28 replaces the estimate with its own measurement.
+7. The label of a generated scene. The specification says "S03 scene labeled"
+   (AC16: a generated scene is visibly interpretive, never documentary). The
+   label is a slot of the page -- `scene_label`, over the lower edge of the
+   scene under an explicit permit, set in the meta style `small` -- carrying
+   `label` with both languages; `variant_slots` returns it like any other
+   slot, and the renderer of PR-28 draws its words instead of asking for a
+   component.
+8. The reference is compared in CI. `contracts/templates.json` of the handoff
+   is copied byte for byte into the repository, beside the synthetic examples
+   (`tests/fixtures/handoff/templates.json`, registered in
+   `tests/handoff.py` against `docs/handoff-baseline.sha256`), and compared
+   always: geometry, style and mode per slot, and the accepted pairs, with
+   the six migrated slots of `contracts/MIGRATION_NOTES.md` and the added
+   label in explicit tables, and `GOLDEN_PAIRS` / `GOLDEN_BINDINGS` pinning
+   the pairs and the target of every binding.
+9. The refusal codes. A document that breaks a rule is refused at load with
+   a stable code; the codes and their tests live on the module docstring of
+   `library.py`, and a test reads the list back and demands its own test for
+   each. JSON is read strictly: no NaN or Infinity, no member named twice.
+   The file a refusal names is relative to the root of the repository, never
+   absolute.
+10. The validation at start-up. `publishing.ready` reads the library through
+    the cached packaged loader: a broken library stops the start, and the
+    validated copy is the one every later reader gets, not a fresh read of
+    files that could have moved.
+11. Gaps, deliberate, left to their pull requests. To PR-25: a page without
+    slots, an honest kind for the service and padding pages (v0.3 calculated
+    them but carried no kind), and margins of a spread (a verso may want its
+    own, mirrored). To PR-26: no function turns capacity bands into code --
+    the planner measures with `fits()`. Beyond schema v2: a frame or a mask
+    around a photo is not expressible; the renderer owns that question.
+
+**Consequences.** A template engineer adds to this library without touching
+the loader: a new document is one JSON file and one golden-table line, and a
+new optional member of a slot is a schema property and a dataclass field,
+added, never renamed. The six migrated pairs stay explicit in
+`MIGRATED_PAIRS`; the reference comparison treats them and the label as the
+only departures from the handoff geometry. The planner of PR-26 receives
+`TemplateRecord`, `variant_slots` and `fits()`; the renderer of PR-28
+receives `Slot.label` and replaces the capacity estimate with its own
+measurement. The second independent review found no high finding; the five
+medium ones and the fourteen low ones are fixed in the same pull request,
+each with a regression test (`docs/evidence/pr-23/README.md`).
