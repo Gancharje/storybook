@@ -54,7 +54,29 @@
               "title"
             ]
           ],
-          "required": true,
+          "required": false,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "title_high",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            56
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": false,
           "z_index": 10,
           "style": "title"
         },
@@ -64,7 +86,7 @@
             14,
             92,
             152,
-            114
+            130
           ],
           "accepted_pairs": [
             [
@@ -72,7 +94,26 @@
               "hero"
             ]
           ],
-          "required": true,
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "hero_tall",
+          "rect_mm": [
+            14,
+            88,
+            152,
+            134
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": false,
           "z_index": 10,
           "fit": "cover",
           "min_dpi": 300
@@ -105,8 +146,8 @@
     {
       "id": "no_header",
       "slots": [
-        "title",
-        "hero"
+        "title_high",
+        "hero_tall"
       ]
     }
   ]

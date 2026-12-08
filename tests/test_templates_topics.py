@@ -161,7 +161,7 @@ _EXPECTED_PRODUCED = {
     },
     "A08": {
         "with_header": {"header": _EMPTY, "title": _TITLE, "hero": _EMPTY},
-        "no_header": {"title": _TITLE, "hero": _EMPTY},
+        "no_header": {"title_high": _TITLE, "hero_tall": _EMPTY},
     },
     "C01": {
         library.DEFAULT_VARIANT: {
@@ -214,7 +214,7 @@ _EXPECTED_WAITING = {
     "A05": {"hero": ("V01",)},
     "A06": {"hero": ("V01", "V07"), "d1": _WAITING_PHOTOS, "d2": _WAITING_PHOTOS},
     "A07": {"hero": ("V01",)},
-    "A08": {"header": ("V06",), "hero": ("V01",)},
+    "A08": {"header": ("V06",), "hero": ("V01",), "hero_tall": ("V01",)},
     "C01": {"i1": _WAITING_PHOTOS, "i2": _WAITING_PHOTOS},
     "C02": {
         "i1": _WAITING_PHOTOS,
@@ -243,6 +243,7 @@ HERO_FITS = {
     ("A06", "hero"): "cover",
     ("A07", "hero"): "contain",
     ("A08", "hero"): "cover",
+    ("A08", "hero_tall"): "cover",
 }
 
 
@@ -342,6 +343,30 @@ def test_no_choice_of_a_pr24_template_overlaps_or_leaves_a_slot_unfilled(templat
                 )
 
 
+def test_every_choice_spans_its_page_without_a_blank_band():
+    """M1: a chosen variant is a whole page, not a layout with a hole. The
+    slots of every choice of every new page begin at or above the stated
+    top (21mm; the header strip of A08 reaches 14) and run to at least the
+    stated bottom (214mm), and no horizontal band of more than the stated
+    20mm inside that span is left without a slot."""
+    TOP, BOTTOM, LARGEST_BAND = 21.0, 214.0, 20.0
+    for template, variant_id in choices():
+        if template.id not in NEW_IDS:
+            continue
+        intervals = sorted(
+            (slot.rect.y, slot.rect.bottom) for slot in template.variant_slots(variant_id)
+        )
+        merged: list[list[float]] = []
+        for low, high in intervals:
+            if merged and low - merged[-1][1] <= LARGEST_BAND:
+                merged[-1][1] = max(merged[-1][1], high)
+            else:
+                merged.append([low, high])
+        assert len(merged) == 1, (template.id, variant_id, merged)
+        assert merged[0][0] <= TOP, (template.id, variant_id, merged[0][0])
+        assert merged[0][1] >= BOTTOM, (template.id, variant_id, merged[0][1])
+
+
 def test_a_template_id_is_not_a_component_type_and_the_pairs_reach_the_registry():
     """The namespaces are separate tables: ``V01`` names a template here and
     the photo type in the catalogue; the loader checks a slot's pairs against
@@ -429,15 +454,23 @@ def test_v02_carries_the_two_three_and_four_photo_choices():
 def test_a08_gives_the_no_header_choice_so_no_page_forces_a_header_asset():
     template = library.template("A08")
     assert choice_ids(template) == ("with_header", "no_header")
+    # the two choices are two layouts, not one layout and its remainder: the
+    # sparse choice carries its own higher title and its taller hero, the way
+    # V01 carries two heroes
     assert [slot.id for slot in template.variant_slots("with_header")] == [
         "header",
         "title",
         "hero",
     ]
-    assert [slot.id for slot in template.variant_slots("no_header")] == ["title", "hero"]
+    assert [slot.id for slot in template.variant_slots("no_header")] == [
+        "title_high",
+        "hero_tall",
+    ]
     header = template.slot("header")
     assert header.required is False
     assert header.pairs == (("V06", "header_art"),)
+    assert template.slot("hero_tall").rect.overlaps(template.slot("hero").rect)
+    assert template.slot("hero_tall").rect.bottom == template.content_box[3]
 
 
 # -- what fills the slots: the tables ----------------------------------------
