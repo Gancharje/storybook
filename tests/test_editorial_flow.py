@@ -23,6 +23,7 @@ from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
 from travelbook.editorial import flow, manuscript, reviewing, services, writing
+from travelbook.editorial.assembly import build_input
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
@@ -666,7 +667,6 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
             issue("repetition", severity="major"),
         )
     )
-    run.model.feed("l5_review", "global", CLEAN)
     run.write("u01", unfinished)
     run.write("u02", another_title())
     run.drain()
@@ -683,18 +683,14 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
     assert (state["status"], state["ready"]) == ("failed", False)
     assert state["flow"]["failed"]["operation"] == "l5_write"
     assert state["flow"]["failed"]["job_id"] == str(repairs[first].id)
-
-    # The one action that helps: the failed step runs again through the runner.
-    answer = services.retry_failed(run.trip)
-    assert answer == {"job_id": str(repairs[first].id), "operation": "l5_write"}
-    run.write("u01", written.the_first())
-    run.drain()
-    assert repairs[first].status == DONE and repairs[first].attempts == 2
-    assert run.state()["ready"] is True
-    assert run.asked("l5_review") == ["global", "global"]
+    # The one action that would help is not offered: this failure is one no
+    # retry can cure. The answer was refused for what it is -- the words of
+    # the trip unchanged, the step run again would be refused again.
+    assert state["flow"]["failed"]["retryable"] is False
     with pytest.raises(ApiError) as caught:
         services.retry_failed(run.trip)
-    assert (caught.value.status, run.queue.retried) == (409, [repairs[first].id])
+    assert (caught.value.status, run.queue.retried) == (409, [])
+    assert run.state()["ready"] is False
 
 
 def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried_again(runner):
@@ -708,9 +704,44 @@ def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried
     assert len(run.reviews()) == 1  # the round is not over: nothing reviews it
     state = run.state()
     assert (state["status"], state["flow"]["failed"]["job_id"]) == ("failed", str(repair.id))
+    # A call that failed for the moment is one a retry can cure.
+    assert state["flow"]["failed"]["retryable"] is True
     services.retry_failed(run.trip)
     run.drain()
     assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 2, True)
+
+
+def test_a_failed_write_of_a_plan_no_longer_in_force_does_not_mask_the_flow(runner):
+    """The latest job of each logical step decides: a write of a plan that a
+    later plan replaced names a unit of the replaced plan, fails, and stays
+    failed -- and its failure is of an earlier round, so the state the rows
+    hold now stands, and no retry is offered for it."""
+    run = runner
+    run.plan(run.material.plan)
+    run.run(run.start())
+    (write_job,) = [
+        job for job in run.jobs("l5_write") if job.payload["unit_ref"] == run.ref("u01")
+    ]
+    run.write("u01", written.the_first())
+    run.run(write_job)
+    later = services.apply_plan(
+        run.trip,
+        run.material.plan,
+        source=build_input(run.material.snapshot),
+        model_call_id=uuid.uuid4(),
+    )
+    assert later.number == 2
+    run.run(write_job)  # delivered again: it names a unit of the replaced plan
+    assert (write_job.status, write_job.error["code"]) == (FAILED, "invalid_input")
+    state = run.state()
+    # The failure is of an earlier round: the state of the plan in force
+    # stands -- the write of the plan in force is still to come -- and no
+    # retry is offered for a step that is not the one that failed.
+    assert (state["status"], state["ready"]) == ("running", False)
+    assert state["flow"]["failed"] is None
+    with pytest.raises(ApiError) as caught:
+        services.retry_failed(run.trip)
+    assert caught.value.status == 409
 
 
 # --- The bounds are settings --------------------------------------------------------------------

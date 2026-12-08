@@ -76,6 +76,7 @@ class Job:
             "status": self.status,
             "attempts": self.attempts,
             "error": self.error,
+            "payload": dict(self.payload),
         }
 
     def __repr__(self) -> str:  # pragma: no cover - what a failure prints

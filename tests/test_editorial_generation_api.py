@@ -295,6 +295,7 @@ def test_a_failed_review_is_answered_with_its_issues_and_the_step_that_failed(ru
             "operation": "l5_review",
             "attempts": 1,
             "error": last.error,
+            "retryable": False,
         },
     }
     [only] = body["review"]["issues"]

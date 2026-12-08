@@ -396,9 +396,11 @@ def narrate(state: dict, text: dict) -> dict:
         "failed": failed_line,
         "said": said,
         "approved_before": approved_before,
-        # The one action the page offers for a failed step. A failure that is
-        # settled gets no button: trying the step again would change nothing.
-        "retry": bool(failed) and not settled,
+        # The one action the page offers for a failed step, and only when
+        # trying it again can change something: a refusal that says what the
+        # answer was would be refused again, and a kept review would say the
+        # same thing again.
+        "retry": bool(failed) and failed.get("retryable", True),
         "settled": text["settled"] if settled else "",
         "issues": _issues(state, text),
         "generate": status in ("empty", "waiting"),
