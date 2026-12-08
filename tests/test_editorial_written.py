@@ -610,6 +610,24 @@ def test_a_write_the_catalog_refuses_stores_nothing(world, sparse_book):
     assert everything_stored(book.trip) == NOTHING
 
 
+def test_a_quoted_passage_nobody_said_is_refused_before_anything_is_stored(sparse_book):
+    """QUOTE_NOT_SAID, with exact_quote=false: quotation marks say "these are
+    somebody's words", so a passage in quotes is checked as one whatever the
+    block says of itself. The service refuses the writing (422
+    ``invalid_contract``), naming the passage: the gateway's single repair
+    follows, and nothing is stored."""
+    book = sparse_book
+    invented = the_second()
+    invented["blocks"][1]["text"] = "Запомнилось предложение продавца: «блинчик был самым вкусным»."
+    with pytest.raises(ApiError) as caught:
+        book.write(invented, "u02", call=CALL)
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_contract", 422)
+    assert codes(error.details["problems"]) == [("$.blocks[1].text", "quote")]
+    assert "блинчик был самым вкусным" in error.details["problems"][0]["message"]
+    assert everything_stored(book.trip) == NOTHING
+
+
 def test_an_input_that_was_not_built_from_the_text_specs_of_the_unit_is_refused(sparse_book):
     """The text components are bound to the text specs as the plan stored
     them: an input that speaks of other specs makes nothing."""
