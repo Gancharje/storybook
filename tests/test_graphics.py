@@ -40,12 +40,12 @@ def req(component_type: str, payload: dict, *, producer: str = "L3", subject: st
 
 
 # A slot of its own for the families the shared one cannot take: the callout
-# anchors to another subject, the favorite's contract ratio is 3:1 to 5:1,
-# and the process draws its numbered circles at the minimum type of spec/04.
+# anchors to another subject; the favorite's contract ratio is 3:1 to 5:1;
+# the process is drawn at 3:1 or 1:2, the shapes its contract names.
 SLOTS = {
     "I03": Slot(70.0, 14.0, "claim:c1"),  # 5:1
     "I05": Slot(64.0, 30.0, "asset:a1"),
-    "I08": Slot(80.0, 40.0, "topic:t1"),
+    "I08": Slot(60.0, 20.0, "topic:t1"),  # 3:1
 }
 
 
@@ -753,14 +753,24 @@ def test_a_callout_that_cannot_fit_is_refused():
     assert raised.value.code == "does_not_fit"
 
 
-def test_process_digits_below_the_minimum_type_are_refused():
+def test_common_slots_take_the_maximum_of_steps():
+    # The step's number is sized by the step's pitch, so the shapes the
+    # contract names (3:1 and 1:2) take all six steps at or above the minimum
+    # type of spec/04.
     payload = {
         "steps": [
             {"label": f"Шаг {index}", "claim_ref": f"claim:s{index}"} for index in range(1, 7)
         ],
     }
+    wide = render(req("I08", payload), Slot(90.0, 30.0))  # 3:1
+    assert_safe(wide)
+    assert wide.min_font_mm >= MIN_TYPE_MM
+    tall = render(req("I08", payload), Slot(30.0, 60.0))  # 1:2
+    assert_safe(tall)
+    assert tall.min_font_mm >= MIN_TYPE_MM
+    # what even the smallest honest type cannot place is refused
     with pytest.raises(Refusal) as raised:
-        render(req("I08", payload), Slot(30.0, 60.0))  # portrait, one to two
+        render(req("I08", payload), Slot(20.0, 12.0))
     assert raised.value.code == "does_not_fit"
 
 

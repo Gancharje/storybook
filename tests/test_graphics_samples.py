@@ -177,7 +177,7 @@ def test_samples_of_every_family_are_rasterized():
             },
             producer="L4",
         ),
-        Slot(80, 30, "memory:m1"),
+        Slot(90, 30, "memory:m1"),  # 3:1, the shape the contract names
     )
     made["i09-comparison"] = render(
         req(

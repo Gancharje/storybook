@@ -600,9 +600,13 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     _card(doc)
     if slot.width_mm >= slot.height_mm:
         cell = slot.width_mm / len(labels)
-        radius = min(cell * 0.14, slot.height_mm * 0.17, 5.0)
+        # The step's number is sized by the step's pitch, never by the
+        # circle: a common slot takes the full six steps, at or above the
+        # minimum type of spec/04.
+        digit = max(MIN_TYPE_MM, min(3.4, cell * 0.18))
+        radius = max(digit * 0.62, min(cell * 0.14, slot.height_mm * 0.17, 5.0))
         y = slot.height_mm * 0.3
-        size = min(slot.height_mm * 0.1, cell * 0.1 + 1.4, 3.4)
+        size = max(MIN_TYPE_MM, min(slot.height_mm * 0.1, cell * 0.1 + 1.4, 3.4))
         for index, label in enumerate(labels):
             cx = cell * (index + 0.5)
             doc.circle(cx, y, radius, fill="none", stroke=ACCENT, stroke_width="0.5")
@@ -610,7 +614,7 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
                 cx,
                 y + radius * 0.42,
                 str(index + 1),
-                size=radius * 0.95,
+                size=digit,
                 anchor="middle",
                 fill=ACCENT,
                 weight="bold",
@@ -627,9 +631,10 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             _block(doc, cx, y + radius + 1.6, label, size=size, width=cell - 2.4, anchor="middle")
     else:
         row = slot.height_mm / len(labels)
-        radius = min(row * 0.16, slot.width_mm * 0.1, 5.0)
+        digit = max(MIN_TYPE_MM, min(3.4, row * 0.22))
+        radius = max(digit * 0.62, min(row * 0.16, slot.width_mm * 0.1, 5.0))
         x = slot.width_mm * 0.1
-        size = min(row * 0.22, 3.6)
+        size = max(MIN_TYPE_MM, min(row * 0.22, 3.6))
         for index, label in enumerate(labels):
             cy = row * (index + 0.5)
             doc.circle(x, cy, radius, fill="none", stroke=ACCENT, stroke_width="0.5")
@@ -637,7 +642,7 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
                 x,
                 cy + radius * 0.42,
                 str(index + 1),
-                size=radius * 0.95,
+                size=digit,
                 anchor="middle",
                 fill=ACCENT,
                 weight="bold",
