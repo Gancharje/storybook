@@ -158,6 +158,26 @@ class Completer:
         return Answer(data=self.plan, model_call_id=self.call, usage={}, cost_usd=None)
 
 
+class EveryCallNew(Completer):
+    """A gateway that never replays: every call is a new call with a fresh
+    call id and an answer of its own, as a real provider answers. Whatever
+    this stand-in is asked twice, a correct host asks it once."""
+
+    def __init__(self, plan):
+        super().__init__(plan)
+        self.made = 0
+
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+        self.asked.append((prompt, trip, job, schema, validate))
+        self.made += 1
+        plan = copy.deepcopy(self.plan)
+        plan["title"] = f"{plan['title']} (ответ №{self.made})"
+        problems = list(validate(plan)) if validate is not None else []
+        if problems:
+            raise refusal(problems)
+        return Answer(data=plan, model_call_id=uuid.uuid4(), usage={}, cost_usd=None)
+
+
 # --- Stored ------------------------------------------------------------------------
 
 
@@ -454,10 +474,13 @@ def test_one_model_call_makes_one_plan(trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip):
-    """Redelivery under a race: the unique call makes one plan, and the
-    delivery that lost the race gets that plan back."""
+def test_two_deliveries_of_one_job_at_the_same_moment_make_one_plan(trip):
+    """Redelivery under a race: two workers hold the same job and the gateway
+    answers each of their calls with a call id of its own. The job is the
+    identity of the plan: one plan is stored, and the delivery that lost the
+    race gets that plan back."""
     source = build_input(sparse())
+    job = stand_in_job(trip)
     both_here = threading.Barrier(2)
     outcome = {}
 
@@ -465,7 +488,12 @@ def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip)
         try:
             both_here.wait(timeout=30)
             outcome[name] = services.apply_plan(
-                trip, handoff.example("l5_plan"), source=source, model_call_id=CALL
+                trip,
+                handoff.example("l5_plan"),
+                source=source,
+                model_call_id=uuid.uuid4(),  # a fresh call, as a real gateway
+                expected_revision=job.revision,
+                job_id=job.id,
             )
         except Exception as error:  # reported by the assertions below
             outcome[name] = repr(error)
@@ -484,6 +512,7 @@ def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip)
     assert EditorialPlan.objects.count() == 1, outcome
     plans = [value for value in outcome.values() if isinstance(value, EditorialPlan)]
     assert len(plans) == 2 and plans[0].pk == plans[1].pk, outcome
+    assert plans[0].job_id == job.id
     assert NarrativeUnit.objects.count() == 2 and NarrativeText.objects.count() == 4
 
 
@@ -747,13 +776,25 @@ def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
-def test_a_job_delivered_twice_makes_one_plan(trip):
-    completer = Completer(handoff.example("l5_plan"), CALL)
+def test_a_job_delivered_twice_makes_one_plan_and_one_call(trip):
+    """Redelivery: the runner may hand the same job over twice (a worker died
+    after the plan was stored, or two workers held one job). A real gateway
+    answers every call with a fresh call id and an answer of its own, so the
+    second delivery must be answered from the database: the job made its plan,
+    the model is not asked again, and the result is the one plan."""
+    completer = EveryCallNew(handoff.example("l5_plan"))
     handle = plan_handler(completer, lambda *_: sparse())
     job = stand_in_job(trip)
-    assert handle(job) == handle(job)
-    assert EditorialPlan.objects.count() == 1
-    assert NarrativeUnit.objects.count() == 2
+    first = handle(job)
+    second = handle(job)
+    assert len(completer.asked) == 1
+    assert second == first
+    (plan,) = trip.editorial_plans.all()
+    assert plan.job_id == job.id
+    assert first["plan_id"] == second["plan_id"] == str(plan.id)
+    # The plan that is stored is the one of the first call; the second answer
+    # of the stand-in never reached the database.
+    assert plan.title.endswith("(ответ №1)") and not plan.title.endswith("(ответ №2)")
 
 
 def test_the_handler_sends_a_snapshot_within_the_bound_it_is_given(trip):
