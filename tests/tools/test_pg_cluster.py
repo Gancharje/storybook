@@ -581,19 +581,35 @@ class HelperTests(unittest.TestCase):
             os.path.basename(arguments[0]).lower(), os.path.basename(sys.executable).lower()
         )
         program = "import time; time.sleep(30)"
-        child = subprocess.Popen([sys.executable, "-c", program])
-        self.addCleanup(child.wait)
-        self.addCleanup(child.kill)
+        expected = ["-c", program]
         # A process that has just been started is for a moment between its
         # exec and the moment the system shows its arguments (Linux reads
-        # nothing there). What is read is checked once it can be.
-        deadline = time.monotonic() + 10
-        arguments = []
-        while not arguments and time.monotonic() < deadline:
-            arguments = pg_cluster.process_arguments(child.pid) or []
-            if not arguments:
+        # nothing there). What is read is checked once it can be. Once in
+        # about fifty runs of CI the read stayed empty for the whole wait,
+        # and what the system had done was not recorded: a child that has
+        # ended reads empty too. So the wait ends only on the expected
+        # arguments; a child that ended at once is replaced, twice at most,
+        # and named; and the failure says what was read last.
+        ended = []
+        last = None
+        for _ in range(3):
+            child = subprocess.Popen([sys.executable, "-c", program])
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                last = pg_cluster.process_arguments(child.pid)
+                if (last or [])[1:3] == expected or child.poll() is not None:
+                    break
                 time.sleep(0.01)
-        self.assertEqual(arguments[1:3], ["-c", program])
+            if child.poll() is None:
+                break
+            ended.append(child.returncode)
+        self.assertEqual(
+            (last or [])[1:3],
+            expected,
+            f"read last {last!r}; children that ended at once: {ended or 'none'}",
+        )
         child.kill()
         child.wait()
         # The handle of this test is still open, so the number was not reused.
