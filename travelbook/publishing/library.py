@@ -231,8 +231,8 @@ class Section:
 
 
 @dataclass(frozen=True, slots=True)
-class Template:
-    """One template of the library."""
+class PageTemplate:
+    """One template of the library: the fixed geometry of a page."""
 
     version: str
     id: str
@@ -310,7 +310,7 @@ class Library:
     templates: MappingProxyType
     styles: MappingProxyType
 
-    def get(self, template_id: str) -> Template | None:
+    def get(self, template_id: str) -> PageTemplate | None:
         return self.templates.get(template_id)
 
     def ids(self) -> tuple[str, ...]:
@@ -378,7 +378,7 @@ def _slot(slot: dict) -> Slot:
     )
 
 
-def _document(document: dict, path: Path) -> Template:
+def _document(document: dict, path: Path) -> PageTemplate:
     margins = document.get("margins_mm")
     box = tuple(float(value) for value in margins) if margins else CONTENT_BOX_MM
     owner = f"{document['id']}@{document['style_version']}"
@@ -411,7 +411,7 @@ def _document(document: dict, path: Path) -> Template:
         for variant in document.get("variants", ())
     )
     section = document.get("section")
-    return Template(
+    return PageTemplate(
         version=document["version"],
         id=document["id"],
         family=document["family"],
@@ -515,7 +515,7 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
 
 
 def _template_problems(
-    found: Template, path: Path, style_tokens: set[str]
+    found: PageTemplate, path: Path, style_tokens: set[str]
 ) -> list[TemplateProblem]:
     found_problems: list[TemplateProblem] = []
 
@@ -869,7 +869,7 @@ def problems(
             table = _styles_table(styles_document)
 
     collected = list(style_problems)
-    seen_ids: dict[str, Template] = {}
+    seen_ids: dict[str, PageTemplate] = {}
     for path in _template_paths(paths):
         document, error = _read(path)
         if error is not None:
@@ -933,7 +933,7 @@ def templates() -> MappingProxyType:
     return _packaged().templates
 
 
-def template(template_id: object) -> Template | None:
+def template(template_id: object) -> PageTemplate | None:
     """One template of the packaged library, or None when there is none."""
     return _packaged().get(template_id) if isinstance(template_id, str) else None
 
@@ -974,11 +974,11 @@ __all__ = [
     "Library",
     "LibraryError",
     "Page",
+    "PageTemplate",
     "Rect",
     "Section",
     "Slot",
     "Style",
-    "Template",
     "TemplateProblem",
     "UnknownVariant",
     "Variant",
