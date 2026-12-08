@@ -14,6 +14,7 @@ alone, and a test makes sure the registry of the records is never asked.
 
 import copy
 import json
+import uuid
 from types import MappingProxyType
 
 import pytest
@@ -578,6 +579,23 @@ def test_a_local_id_that_is_the_id_of_a_supplied_record_is_refused():
     assert codes(plan_problems(rich_plan(), supplied_unit)) == [("$.units[1].local_id", "local_id")]
 
 
+def test_a_local_id_spelled_as_a_uuid_is_one_unit_in_every_spelling():
+    """An id written as a UUID is read in its canonical spelling wherever it
+    stands: a unit that declares itself in one spelling and is named in
+    another is one unit, not a new fact."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+
+    def spelled(plan):
+        food = unit(plan, "food")
+        food["local_id"] = hex_id
+        food["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+        unit(plan, "closing")["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+
+    problems, read = read_plan(mutated(rich_plan(), spelled), rich())
+    assert problems == []
+    assert str(read.units[5].scope) == f"unit:{uuid.UUID(hex_id)}"
+
+
 # --- No layout --------------------------------------------------------------------
 
 
@@ -696,6 +714,43 @@ def test_a_role_that_does_not_go_with_the_type_is_refused():
     problems = plan_problems(mutated(rich_plan(), wrong), rich())
     assert codes(problems) == [("$.units[3].texts[0].role", "role")]
     assert problems[0].message == "'title' is not a role of T07; it is one of: story, story_2"
+
+
+def test_a_text_type_the_registry_does_not_know_is_refused_with_its_path(monkeypatch):
+    """The registry and the contract can drift apart: a type the contract
+    allows but no entry of the registry answers for is refused as a problem
+    of the plan, with its path -- not with an error of the host."""
+    monkeypatch.setattr(validation.registry, "get", lambda _type: None)
+    problems = plan_problems(rich_plan(), rich())
+    assert [(problem.path, problem.code) for problem in problems][:2] == [
+        ("$.units[0].texts[0].type", "type"),
+        ("$.units[1].texts[0].type", "type"),
+    ]
+    assert all("is not a text type" in problem.message for problem in problems)
+
+
+def test_a_control_character_in_prose_is_refused_with_its_path():
+    """A NUL, or any other control character, would fail at the insert after
+    the call was paid; validation refuses it here, where it was written."""
+
+    def nul_title(plan):
+        plan["title"] = f"{plan['title']}\x00"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_title), rich())) == [("$.title", "text")]
+
+    def nul_intent(plan):
+        unit(plan, "food")["intent"] = "Верно\u0007сказано"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_intent), rich())) == [
+        ("$.units[1].intent", "text")
+    ]
+
+    def nul_reason(plan):
+        plan["exclusions"][0]["reason"] = "Не нужен.\x1f"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_reason), rich())) == [
+        ("$.exclusions[0].reason", "text")
+    ]
 
 
 def test_a_word_band_that_is_not_offered_is_refused():
