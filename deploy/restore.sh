@@ -212,13 +212,7 @@ swap_database() { # $1 = the dump
 }
 
 # The migrations a backup records that the application of an image does not
-# know, one per line. The image must be able to bring the backup forward.
-unknown_migrations() { # $1 = image, $2 = the file of the recorded migrations
-    local recorded
-    recorded="$(cat "$2")"
-    TRAVELBOOK_IMAGE="$1" compose run --rm --no-deps -T --env "BACKUP_MIGRATIONS=$recorded" \
-        --entrypoint python web -c "$(cat "$REPO_ROOT/deploy/known_migrations.py")"
-}
+# know are asked in the image itself: unknown_migrations, in common.sh.
 
 # ---- 1. open and check --------------------------------------------------------
 say "opening $archive"

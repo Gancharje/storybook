@@ -318,6 +318,33 @@ state_record() { # $1 = image reference, $2 = image ID, $3 = commit, $4 = backup
     printf 'IMAGE=%s\nIMAGE_ID=%s\nREVISION=%s\nBACKUP=%s\nMIGRATIONS=%s\n' "$1" "$2" "$3" "$4" "$5"
 }
 
+# The exchange of the records after a release: current becomes previous only
+# when the image really changed. Deploying the current digest again is how the
+# environment file is reloaded (docs/runbook.md, Who may have an account), and
+# that must not erase the way back: the second deploy of one digest used to
+# write the same release into ``previous``, and the rollback then refused
+# (found by the review). $1..$5 = the new record; $6 = the image of the
+# release that runs now; $7 = its record.
+promote_release() {
+    if [ -n "$6" ] && [ "$6" != "$1" ]; then
+        state_write previous "$7"
+    fi
+    state_write current "$(state_record "$1" "$2" "$3" "$4" "$5")"
+}
+
+# The migrations a backup records that the application of an image does not
+# know, one per line, asked in the image itself. restore.sh asks about the
+# migrations of a backup, rollback.sh about the migrations of the database:
+# an image that does not know them cannot run the state (ruling K3 for the
+# restore, H5 for the rollback, where the record of a release said so before
+# and a re-deploy erased it).
+unknown_migrations() { # $1 = image, $2 = the file of the recorded migrations
+    local recorded
+    recorded="$(cat "$2")"
+    TRAVELBOOK_IMAGE="$1" compose run --rm --no-deps -T --env "BACKUP_MIGRATIONS=$recorded" \
+        --entrypoint python web -c "$(cat "$REPO_ROOT/deploy/known_migrations.py")"
+}
+
 # The migrations the database records as applied, one per line. A database
 # error is an error: an empty result would silently switch off the migration
 # guards of restore.sh and of rollback.sh (found by the review). The one

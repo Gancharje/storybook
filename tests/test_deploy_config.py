@@ -1021,6 +1021,103 @@ def test_a_failed_release_names_the_real_next_step(tmp_path):
     assert not [line for line in result.stderr.splitlines() if "restore.sh <archive>" in line]
 
 
+# ---- The records of the releases and the rollback -------------------------------
+
+RELEASE_A = "sha256:" + "a" * 64
+RELEASE_B = "sha256:" + "b" * 64
+
+
+def record_of(image: str) -> str:
+    return f"IMAGE={image}\nIMAGE_ID={image}\nREVISION=none\nBACKUP=none\nMIGRATIONS=none\n"
+
+
+def test_redeploying_the_current_digest_keeps_the_way_back(tmp_path):
+    """Deploying the current digest again is how the environment file is
+    reloaded (docs/runbook.md). A -> B -> B must keep A as ``previous``:
+    the second deploy of B used to write B into ``previous`` and the rollback
+    refused (H5)."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    state = tmp_path / "state"
+    program = """
+source deploy/common.sh
+state_init
+printf '%s\\n' "$1" > "$TRAVELBOOK_STATE_DIR/current"
+promote_release "$1" "$1" none none none "$3" "$(cat "$4")"
+printf 'previous=%s\\ncurrent=%s\\n' "$(state_read previous IMAGE)" "$(state_read current IMAGE)"
+"""
+    # A -> B
+    (state / "current.record").write_text(record_of(RELEASE_A), encoding="utf-8")
+    first = run_bash(
+        "-c",
+        program,
+        "x",
+        RELEASE_B,
+        RELEASE_B,
+        RELEASE_A,
+        msys_path(state / "current.record"),
+        environment=environment,
+    )
+    assert first.returncode == 0, first.stderr
+    assert "previous=sha256:" + "a" * 64 in first.stdout, first.stdout
+    # B -> B: the release is deployed again, the way back stays A
+    (state / "current.record").write_text(record_of(RELEASE_B), encoding="utf-8")
+    second = run_bash(
+        "-c",
+        program,
+        "x",
+        RELEASE_B,
+        RELEASE_B,
+        RELEASE_B,
+        msys_path(state / "current.record"),
+        environment=environment,
+    )
+    assert second.returncode == 0, second.stderr
+    assert "previous=sha256:" + "a" * 64 in second.stdout, second.stdout
+    assert "current=sha256:" + "b" * 64 in second.stdout
+
+
+def rollback_environment(tmp_path: Path, **extra):
+    """The state after A -> B -> B: current is B, previous is A."""
+    environment, calls, _volume = script_environment(tmp_path, **extra)
+    state = tmp_path / "state"
+    (state / "current").write_text(record_of(RELEASE_B), encoding="utf-8")
+    (state / "previous").write_text(record_of(RELEASE_A), encoding="utf-8")
+    return environment, calls, state
+
+
+def test_the_rollback_after_a_redeploy_brings_the_release_before_back(tmp_path):
+    """A -> B -> B, then the rollback without arguments: B goes back to A,
+    from the record that deploy.sh kept (H5)."""
+    environment, _calls, state = rollback_environment(tmp_path)
+    result = run_bash("deploy/rollback.sh", "--skip-https-check", environment=environment)
+    assert result.returncode == 0, result.stderr
+    assert "rollback done" in result.stderr
+    assert (state / "current").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_A}\n")
+    assert (state / "previous").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_B}\n")
+
+
+def test_the_rollback_refuses_an_image_that_misses_a_migration_of_the_database(tmp_path):
+    """The guard of the rollback compares what the database records as applied
+    with the target image in the image itself; the record of a release says
+    nothing any more. The refusal happens before anything is started, and
+    --allow-newer-schema is the one way past it (H5)."""
+    environment, calls, state = rollback_environment(
+        tmp_path, UNKNOWN_MIGRATION="accounts.9999_added_by_a_newer_release"
+    )
+    refused = run_bash("deploy/rollback.sh", "--skip-https-check", environment=environment)
+    assert refused.returncode == 1, refused.stderr
+    assert "rollback refused" in refused.stderr
+    assert "accounts.9999_added_by_a_newer_release" in refused.stderr
+    assert not [line for line in open(calls, encoding="utf-8") if " up " in line]
+    assert (state / "current").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_B}\n")
+    allowed = run_bash(
+        "deploy/rollback.sh", "--allow-newer-schema", "--skip-https-check", environment=environment
+    )
+    assert allowed.returncode == 0, allowed.stderr
+    assert "continuing because --allow-newer-schema was given" in allowed.stderr
+    assert (state / "current").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_A}\n")
+
+
 # ---- The scripts against Docker, stood in ---------------------------------------
 #
 # deploy.sh, backup.sh and restore.sh run through their whole run with one
@@ -1070,7 +1167,8 @@ case "$1" in
             *" stop "*) exit "${STOP_RC:-0}" ;;
             *" exec "*python*) ;;
             *" exec "*celery*) printf -- '-> celery@one: OK\n pong\n' ;;
-            *" run "*--entrypoint*) ;;
+            *" run "*--entrypoint*)
+                if [ -n "${UNKNOWN_MIGRATION:-}" ]; then printf '%s\n' "$UNKNOWN_MIGRATION"; fi ;;
             *" run "*migrate*" migrate --check"*) exit "${MIGRATE_CHECK_RC:-0}" ;;
             *" run "*migrate*) ;;
             *"ps --status running"*)

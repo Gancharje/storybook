@@ -180,8 +180,7 @@ applied="$(migrations_applied)"
 backup_problem=no
 seal_previous_backup || backup_problem=yes
 
-state_write previous "$previous_record"
-state_write current "$(state_record "$image" "$id" "${revision:-none}" "$archive" "$applied")"
+promote_release "$image" "$id" "${revision:-none}" "$archive" "$applied" "$previous_image" "$previous_record"
 
 say "release done: $image"
 say "commit ${revision:-unknown}; migrations applied by this release: ${applied:-none}"
