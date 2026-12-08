@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from tests import handoff
@@ -666,6 +667,22 @@ def test_a_job_that_names_no_photo_is_a_mistake_of_the_caller(two_photos, trip, 
     job = SimpleNamespace(id=uuid.uuid4(), trip=trip, revision=1, payload=payload, attempts=1)
     with pytest.raises(ValueError, match="asset_ref"):
         handler(job)
+    assert PhotoAnalysis.objects.count() == 0
+
+
+@override_settings(RUNWARE_MODEL_L1="  ")
+def test_without_a_model_configured_the_handlers_are_refused_when_they_are_made(trip):
+    """A blank ``RUNWARE_MODEL_L1`` used to be an unhandled ``ValueError`` at
+    the first job, with nothing kept to say why -- and a failed attempt could
+    not honestly name a model that was never configured. The handler makers
+    resolve the setting when they are made, where the runner registers the
+    handlers: the deployment is refused at start, before any job."""
+    gateway = Gateway()
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+        l1_job.make_handler(gateway)
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+        l1_job.make_barrier_handler()
+    assert gateway.calls == 0
     assert PhotoAnalysis.objects.count() == 0
 
 
