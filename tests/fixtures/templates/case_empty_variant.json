@@ -1,0 +1,75 @@
+{
+  "version": "2",
+  "id": "F75",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: an empty variant is a choice that selects nothing, while the others cover every slot.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "a",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            60
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "b",
+          "rect_mm": [
+            14,
+            120,
+            100,
+            60
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "a_only",
+      "slots": [
+        "a"
+      ]
+    },
+    {
+      "id": "b_only",
+      "slots": [
+        "b"
+      ]
+    },
+    {
+      "id": "padding",
+      "slots": []
+    }
+  ]
+}

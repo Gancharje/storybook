@@ -614,6 +614,51 @@ def test_a_permitted_overlap_loads_and_keeps_its_z_order():
     assert hero.rect.overlaps(inset.rect)
 
 
+def test_a_box_decoration_below_a_slot_loads_and_above_it_is_refused():
+    """A decoration lies below every slot it crosses (ruling for L5): the
+    same box below the text slot loads, above it is refused."""
+    below = FIXTURES / "case_decor_box_below.json"
+    assert library.problems([below]) == ()
+    above = FIXTURES / "case_decor_box_above.json"
+    assert codes_of(above) == ["decor_over_text"]
+
+
+def test_a_vertical_rule_through_a_slot_is_refused_and_a_rule_on_a_border_loads():
+    """A rule that runs strictly inside a slot crosses it; a rule on the
+    border of a slot covers nothing and crosses nothing (ruling for L5)."""
+    assert codes_of(FIXTURES / "case_decor_rule_vertical.json") == ["decor_over_subject"]
+    path = FIXTURES / "case_decor_rule_on_border.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F73")
+    rule = template.page().decorations[0]
+    assert rule.rect.y == template.slot("hero").rect.y
+
+
+def test_text_above_a_permitted_image_loads():
+    """The one way a text may share area with an image: a permit, and the
+    text on top (ruling for L5)."""
+    path = FIXTURES / "case_text_over_image.json"
+    assert library.problems([path]) == ()
+    loaded = library.load([path]).get("F74")
+    text, image = loaded.slot("caption"), loaded.slot("hero")
+    assert text.rect.overlaps(image.rect)
+    assert image.permits == ("caption",)
+    assert text.z_index > image.z_index
+
+
+def test_an_empty_variant_is_a_choice_that_selects_nothing():
+    """Found by the second independent review (L9): the schema names
+    ``slots: []`` a padding page, and the loader accepts it while the other
+    variants cover every slot; a required slot is in every variant, so an
+    empty variant alongside required slots is refused."""
+    path = FIXTURES / "case_empty_variant.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F75")
+    assert template.variant_ids() == ("a_only", "b_only", "padding")
+    assert template.variant_slots("padding") == ()
+    assert [slot.id for slot in template.variant_slots("a_only")] == ["a"]
+
+
 def test_a_template_without_variants_keeps_the_one_implicit_default():
     template = library.template("V00")
     assert template.variants == ()

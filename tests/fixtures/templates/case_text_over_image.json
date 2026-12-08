@@ -1,0 +1,60 @@
+{
+  "version": "2",
+  "id": "F74",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a text slot above a permitted image loads, the text on top.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "caption"
+          ]
+        },
+        {
+          "id": "caption",
+          "rect_mm": [
+            60,
+            110,
+            60,
+            30
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 11,
+          "style": "caption",
+          "same_subject_as": "hero"
+        }
+      ]
+    }
+  ]
+}
