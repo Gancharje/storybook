@@ -413,6 +413,10 @@ def produce(
     geometry["assets"] = [
         {"ref": source.photo.ref, "content_hash": source.photo.content_hash} for source in sources
     ]
+    # What the file takes, as the producer measured it. The component has no
+    # byte column of its own (catalog.models): it is stored here, with the
+    # geometry, until one exists.
+    geometry["byte_size"] = rendered.byte_size
     origin = (
         DOCUMENT
         if current.type == "V01" or (current.type in ("V07", "V12") and geometry["crop"] is None)

@@ -300,6 +300,8 @@ def test_every_photo_type_is_made_registered_and_stripped(
     # The catalog measured the file itself; the hash is the hash of its bytes.
     made = read(component.file_key)
     assert component.content_hash == P.sha256(made)
+    # What the file takes is stored with the component (M10).
+    assert component.geometry["byte_size"] == len(made)
     assert component.file_key.startswith(f"{trip.id}/{category}/")
     assert component.file_key.endswith("." + suffix)
     shown = P.opened(made)
