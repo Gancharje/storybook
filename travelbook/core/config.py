@@ -41,6 +41,7 @@ _POSITIVE_CAPS = (
     "MAX_CLARIFICATIONS",
     "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
+    "WRITE_UNITS_PER_JOB",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's
