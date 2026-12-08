@@ -45,7 +45,7 @@ def req(component_type: str, payload: dict, *, producer: str = "L3", subject: st
 SLOTS = {
     "I03": Slot(70.0, 14.0, "claim:c1"),  # 5:1
     "I05": Slot(64.0, 30.0, "asset:a1"),
-    "I08": Slot(60.0, 20.0, "topic:t1"),  # 3:1
+    "I08": Slot(90.0, 30.0, "topic:t1"),  # 3:1
 }
 
 
@@ -432,6 +432,43 @@ def test_an_edge_to_itself_is_refused():
     assert raised.value.code == "self_route"
 
 
+def test_a_node_label_that_cannot_fit_its_box_is_refused():
+    # Twelve nodes in the small schematic leave one node a box 13 mm wide;
+    # 'Братислава' needs more than the minimum type allows for it -- the map
+    # is refused, the word is never drawn over the borders.
+    names = ["Братислава"] + ["Город"] * 11
+    payload = {
+        "nodes": [
+            {"id": f"n{index}", "label": name, "source_refs": [f"claim:n{index}"]}
+            for index, name in enumerate(names)
+        ],
+        "edges": [{"a": "n0", "b": "n1", "relation": "рядом", "source_refs": ["claim:e"]}],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), Slot(80.0, 55.0))
+    assert raised.value.code == "does_not_fit"
+
+
+def test_a_portrait_step_label_that_cannot_fit_is_refused():
+    # Six steps of one to two: a step label too long for its row is refused,
+    # never run into the next label.
+    payload = {
+        "steps": [
+            {
+                "label": (
+                    "Шли лесом к реке и к вечеру дошли до лагеря" if index == 1 else f"Шаг {index}"
+                ),
+                "claim_ref": f"claim:s{index}",
+            }
+            for index in range(1, 7)
+        ],
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I08", payload), Slot(30.0, 60.0))  # 1:2
+    assert raised.value.code == "does_not_fit"
+
+
 def test_the_chart_draws_bars_proportional_to_their_values():
     payload = {
         "unit": "km",
@@ -805,16 +842,18 @@ def test_chart_labels_below_the_minimum_type_are_refused():
 
 
 def test_a_fit_check_measures_wide_letters_at_the_bound():
-    # The fit measure is an upper bound (0.70 em, above the widest letter the
-    # samples showed), not the average the wrapping packs with: a label the
-    # average calls fitting is refused when the bound puts it past the slot.
-    wide = "а" * 14  # the wrap accepts 14; the bound measures them wider
+    # The fit measure is an upper bound (LETTER_MAX em), not the average the
+    # wrapping packs with. A line longer than its box steps the size down
+    # inside the style's range -- and what cannot fit even at the minimum
+    # type is refused, never drawn over its box.
+    impossible = "а" * 17  # wider than the box even at the minimum type
     with pytest.raises(Refusal) as raised:
-        render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": wide}), SLOT)
+        render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": impossible}), SLOT)
     assert raised.value.code == "does_not_fit"
-    fitting = "а" * 11
-    made = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": fitting}), SLOT)
-    assert fitting in made.contents
+    stepped = "а" * 14  # fits only after the size steps down inside the range
+    made = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": stepped}), SLOT)
+    assert stepped in made.contents
+    assert made.min_font_mm < 4.4  # the size stepped down, inside the range
     for text in made.texts:
         assert text.x + text.width <= SLOT.width_mm + 0.2
 

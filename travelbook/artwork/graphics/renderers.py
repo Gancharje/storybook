@@ -142,6 +142,31 @@ def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
     return lines
 
 
+def _fit_lines(
+    content: str,
+    width: float,
+    height: float | None,
+    size: float,
+    leading: float = 1.25,
+) -> tuple[float, list[str]]:
+    """The size and the lines of a label that fits the box it is drawn into:
+    a line wider than the box, or a block taller than it, is never drawn --
+    the size steps down inside the range the style allows for the text
+    (down to the minimum type of spec/04), and a block that does not fit
+    even there is refused."""
+    candidate = size
+    while True:
+        lines = _wrap(content, width, candidate)
+        widest = max((len(line) for line in lines), default=0)
+        if widest * candidate * LETTER_MAX <= width + 1e-9 and (
+            height is None or len(lines) * candidate * leading <= height + 1e-9
+        ):
+            return candidate, lines
+        if candidate <= MIN_TYPE_MM:
+            raise Refusal("does_not_fit", f"the label {content!r} does not fit its box")
+        candidate = max(MIN_TYPE_MM, round(candidate - 0.1, 2))
+
+
 def _block(
     doc: Document,
     x: float,
@@ -150,20 +175,22 @@ def _block(
     *,
     size: float,
     width: float,
+    height: float | None = None,
     anchor: str = "start",
     fill: str = INK,
     weight: str = "normal",
     leading: float = 1.25,
 ) -> None:
-    """A label wrapped over lines, drawn from the top of the block."""
-    lines = _wrap(content, width, size)
-    step = size * leading
+    """A label wrapped over lines, drawn from the top of the block, inside
+    the box ``width`` by ``height`` when a height is given."""
+    candidate, lines = _fit_lines(content, width, height, size, leading)
+    step = candidate * leading
     for index, line in enumerate(lines):
         doc.text(
             x,
             y + step * (index + 0.82),
             line,
-            size=size,
+            size=candidate,
             anchor=anchor,
             fill=fill,
             weight=weight,
@@ -429,7 +456,7 @@ def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     box_x, box_w = slot.width_mm * 0.44, slot.width_mm * 0.54 - margin
     box_y, box_h = slot.height_mm * 0.18, slot.height_mm * 0.64
     size = min(box_h / 3.5, 4.2)
-    lines = _wrap(content, box_w - 3.0, size)
+    size, lines = _fit_lines(content, box_w - 3.0, box_h, size, leading=1.3)
     step = size * 1.3
     # The safe leader: inside the slot, from a dot at the left edge to the
     # box, with a horizontal elbow.
@@ -632,7 +659,16 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
                     stroke=HAIRLINE,
                     stroke_width="0.45",
                 )
-            _block(doc, cx, y + radius + 1.6, label, size=size, width=cell - 2.4, anchor="middle")
+            _block(
+                doc,
+                cx,
+                y + radius + 1.6,
+                label,
+                size=size,
+                width=cell - 2.4,
+                height=slot.height_mm - (y + radius + 1.6),
+                anchor="middle",
+            )
     else:
         row = slot.height_mm / len(labels)
         digit = max(MIN_TYPE_MM, min(3.4, row * 0.22))
@@ -661,8 +697,16 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
                     stroke_width="0.45",
                 )
             width = slot.width_mm - x - radius - 4.0
-            lines = len(_wrap(label, width, size))
-            _block(doc, x + radius + 2.4, cy - size * lines * 0.6, label, size=size, width=width)
+            candidate, lines = _fit_lines(label, width, row, size)
+            _block(
+                doc,
+                x + radius + 2.4,
+                cy - candidate * len(lines) * 0.6,
+                label,
+                size=candidate,
+                width=width,
+                height=row,
+            )
     return _finish(doc, sources=_collected(claims))
 
 
@@ -754,6 +798,7 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
             label,
             size=size,
             width=label_w - 4.0,
+            height=row_h,
             anchor="end",
         )
         _block(
@@ -763,6 +808,7 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
             cell,
             size=size,
             width=slot.width_mm - label_w - 4.0,
+            height=row_h,
         )
     return _finish(doc, sources=_collected(row[2] for row in rows))
 
@@ -1139,6 +1185,7 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             labels[node_id],
             size=label_size,
             width=box_w - 2.0,
+            height=box_h * 0.86,
             anchor="middle",
         )
     return _finish(doc, sources=_collected(node_sources, edge_sources))
