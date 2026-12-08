@@ -192,7 +192,7 @@ def test_stage_3_of_a_visual_funnel_is_of_kind_photo_or_not_applicable():
 
 
 def test_stage_3_of_the_trip_context_may_ask_anything():
-    response = answer([context_funnel()])
+    response = answer([context_funnel(), visual("a", TOPIC, [P01])])
     response["funnels"][0]["steps"][2]["variants"][0].update(
         kind="cue", question="Что было самым неожиданным?"
     )
@@ -290,6 +290,33 @@ def test_a_placeholder_of_another_option_does_not_count():
 
     where = f"{SECOND}.options[1].request_drafts[0].payload.claim_ref"
     assert changed(neighbour) == [(where, "placeholder")]
+
+
+def test_a_placeholder_in_the_subject_of_a_payload_is_ranged_too():
+    """The placeholder is ranged wherever in the payload it is written, not
+    only in the members that name a claim: the subject of a visual draft
+    written as one is refused, though the contract admits the syntax."""
+    v03 = {
+        "local_id": "illustration",
+        "type": "V03",
+        "role": "detail",
+        "subject_ref": TOPIC,
+        "scope_ref": TOPIC,
+        "description": "Иллюстрация чашки",
+        "visual_constraints": [],
+        "priority": "normal",
+        "payload": {
+            "subject_ref": "claim:option7",
+            "reference_asset_ids": [P01],
+            "description": "Иллюстрация чашки",
+        },
+    }
+
+    def seventh(response):
+        response["funnels"][0]["steps"][0]["variants"][0]["options"][0]["request_drafts"] = [v03]
+
+    where = f"{FIRST}.options[0].request_drafts[0].payload.subject_ref"
+    assert changed(seventh) == [(where, "placeholder")]
 
 
 def test_a_placeholder_outside_a_request_draft_is_refused():
@@ -391,10 +418,12 @@ def test_the_trip_context_stands_in_no_order():
     assert codes(problems_of(response)) == [("$.active_order[1]", "ref")]
 
 
-def test_an_answer_without_any_funnel_passes_the_orders():
-    """Nothing displayed stands in an order. Whether an interview may start
-    without a funnel is not for this module to say."""
-    assert problems_of(answer([])) == []
+def test_an_answer_without_a_displayed_funnel_is_refused():
+    """An interview that would ask nothing is not a plan: the empty answer,
+    and one that holds only the trip context, are refused with one fixed
+    code."""
+    assert codes(problems_of(answer([]))) == [("$.funnels", "empty_plan")]
+    assert codes(problems_of(answer([context_funnel()]))) == [("$.funnels", "empty_plan")]
 
 
 # --- The budget ---------------------------------------------------------------
@@ -408,19 +437,31 @@ def many(total: int, *, backlog: bool = False) -> dict:
     return answer(listed, active=[] if backlog else names, backlog=names if backlog else [])
 
 
-def test_ten_visual_funnels_are_active_with_forty_steps_left():
-    assert problems_of(many(10), shown(budget=l3.Budget(40))) == []
+def test_ten_visual_funnels_are_active_when_the_plan_may_hold_ten():
+    assert problems_of(many(10), shown(budget=l3.Budget(40, max_initial_funnels=10))) == []
+
+
+def test_the_default_plan_admits_eight_active_funnels():
+    """spec/00: the base plan holds at most 8 funnels active by default; the
+    rest of the steps does not raise the count."""
+    assert problems_of(many(8)) == []
+    assert codes(problems_of(many(9))) == [("$.active_order", "too_many_funnels")]
+    assert codes(problems_of(many(10))) == [("$.active_order", "too_many_funnels")]
 
 
 def test_eleven_active_funnels_are_refused_and_neither_cut_nor_reordered():
     """The backlog may hold more than the budget admits; the active list may
-    not. The model orders; the code refuses a list that does not fit."""
+    not. The model orders; the code refuses a list that does not fit, and
+    names both the count and the steps when both are over."""
     response = many(11)
     before = copy.deepcopy(response)
-    problems = problems_of(response, shown(budget=l3.Budget(40)))
-    assert codes(problems) == [("$.active_order", "budget_exceeded")]
+    problems = problems_of(response, shown(budget=l3.Budget(40, max_initial_funnels=11)))
+    assert codes(problems) == [
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
     assert (
-        problems[0].message
+        problems[1].message
         == "the active list reserves 44 steps (11 funnels of 4) and 40 of 40 remain"
     )
     # Refused as it is: nothing is cut and nothing is put in another order.
@@ -429,11 +470,23 @@ def test_eleven_active_funnels_are_refused_and_neither_cut_nor_reordered():
 
 
 def test_after_four_steps_were_spent_nine_funnels_are_the_most():
-    spent = l3.Budget(40, 4)
+    spent = l3.Budget(40, 4, max_initial_funnels=12)
     assert (spent.remaining, spent.max_active_funnels) == (36, 9)
     assert problems_of(many(9), shown(budget=spent)) == []
     assert codes(problems_of(many(10), shown(budget=spent))) == [
-        ("$.active_order", "budget_exceeded")
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
+
+
+def test_max_initial_funnels_cap_the_active_list_within_the_steps():
+    """The count is the lesser of what the steps admit and what the plan may
+    hold: after four steps, 36 of them, the default plan still holds 8."""
+    spent = l3.Budget(40, 4)
+    assert (spent.remaining, spent.max_active_funnels) == (36, 8)
+    assert problems_of(many(8), shown(budget=spent)) == []
+    assert codes(problems_of(many(9), shown(budget=spent))) == [
+        ("$.active_order", "too_many_funnels")
     ]
 
 
@@ -443,15 +496,32 @@ def test_the_same_funnels_may_all_sit_in_the_backlog():
     assert len(response["backlog_order"]) == 11
 
 
-def test_the_trip_context_reserves_nothing():
+def test_the_trip_context_costs_the_steps_of_a_funnel():
+    """The trip context stands in no order, and it is not free either: up to
+    4 steps of the same global budget (spec/00)."""
     response = answer([context_funnel(), *many(10)["funnels"]])
-    assert problems_of(response) == []
+    admitted = shown(budget=l3.Budget(40, max_initial_funnels=10))
+    problems = problems_of(response, admitted)
+    assert codes(problems) == [("$.active_order", "budget_exceeded")]
+    assert problems[0].message == (
+        "the active list and the trip context reserve 44 steps "
+        "(10 funnels and the trip context, 4 steps each) and 40 of 40 remain"
+    )
+    # Nine funnels and the trip context fill the forty steps exactly.
+    nine = answer([context_funnel(), *many(9)["funnels"]])
+    assert problems_of(nine, admitted) == []
+    # By default the plan holds 8 funnels active: ten do not fit either way.
+    assert codes(problems_of(response)) == [
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
 
 
 def test_a_budget_that_is_spent_wholly_admits_no_active_funnel():
     spent = l3.Budget(40, 40)
     assert codes(problems_of(many(1), shown(budget=spent))) == [
-        ("$.active_order", "budget_exceeded")
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
     ]
     assert problems_of(many(3, backlog=True), shown(budget=spent)) == []
 
@@ -462,15 +532,18 @@ def test_the_budget_the_model_is_told_is_the_one_that_is_checked():
         "spent_steps": 0,
         "remaining_steps": 40,
         "steps_per_funnel": 4,
-        "max_active_funnels": 10,
+        "max_initial_funnels": 8,
+        "max_active_funnels": 8,
     }
+    assert l3.Budget(40, 4, 10).data()["max_active_funnels"] == 9
     assert l3.Budget(40, 4).data()["remaining_steps"] == 36
     assert l3.DEFAULT_MAX_SYSTEM_STEPS == 40
+    assert l3.DEFAULT_MAX_INITIAL_FUNNELS == 8
 
 
 @pytest.mark.parametrize(
     "given",
-    [(0,), (40, 41), (True,), (-1,), (40, -1), (40, True)],
+    [(0,), (40, 41), (True,), (-1,), (40, -1), (40, True), (40, 0, 0)],
     ids=[
         "no steps at all",
         "more spent than held",
@@ -478,6 +551,7 @@ def test_the_budget_the_model_is_told_is_the_one_that_is_checked():
         "negative",
         "spent negative",
         "a flag spent",
+        "no funnels",
     ],
 )
 def test_a_budget_refuses_what_is_no_whole_number_of_steps(given):

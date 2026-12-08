@@ -839,8 +839,10 @@ def test_the_input_names_the_heroes_chosen_so_far_and_the_budget_that_remains(bo
     assert context["selected_heroes"] == [book.aliases[P02]]
     assert (context["budget"]["remaining_steps"], context["budget"]["max_active_funnels"]) == (
         36,
-        9,
+        8,
     )
+    # The count the steps admit (9) is capped by the plan's own limit (8).
+    assert context["budget"]["max_initial_funnels"] == 8
     assert book.aliases[P02] in found.shown.heroes
     # A hero is an active photo of the trip: nothing else is one.
     with pytest.raises(ValueError, match="active photo"):

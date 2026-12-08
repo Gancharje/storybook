@@ -247,6 +247,38 @@ def test_the_versions_change_with_the_model_and_with_what_a_plan_depends_on():
     assert len(first.config_version) == 64
 
 
+def test_the_config_version_names_the_rules_of_the_host(monkeypatch):
+    """The rules the code proves and the documents that carry them are part
+    of what a plan is made under: bumping the version, or changing any of
+    the three cached documents, makes another configuration."""
+    plain = l3.config_version("m1")
+    with monkeypatch.context() as patch:
+        patch.setattr(l3, "RULES_VERSION", "2")
+        assert l3.config_version("m1") != plain
+    with monkeypatch.context() as patch:
+        rules = {**l3.constraints(), "one_more_rule": True}
+        patch.setattr(l3, "constraints", lambda: rules)
+        assert l3.config_version("m1") != plain
+    with monkeypatch.context() as patch:
+        allowed = [{**entry, "roles": [*entry["roles"], "extra"]} for entry in l3.offered()]
+        patch.setattr(l3, "offered", lambda: allowed)
+        assert l3.config_version("m1") != plain
+
+
+def test_the_cached_documents_are_copied_into_the_context():
+    """A caller that edits its context edits its own: the cached documents
+    the host shares between calls are deep-copied into every message."""
+    first = a_call().context
+    first["allowed_components"].clear()
+    first["constraints"]["stages"] = []
+    first["output_schema"]["properties"] = {}
+    second = a_call().context
+    assert [entry["type"] for entry in second["allowed_components"]] == list(l3.OFFERED_TYPES)
+    assert second["constraints"]["stages"] == [1, 2, 3, 4]
+    assert "properties" in second["output_schema"]
+    assert l3.constraints()["stages"] == [1, 2, 3, 4]
+
+
 def test_the_model_in_force_is_the_one_configured():
     with override_settings(RUNWARE_MODEL_L3="  fixture:l3  "):
         assert l3.configured_model() == "fixture:l3"
@@ -279,11 +311,19 @@ def test_the_input_hash_identifies_the_grouping_the_scope_and_the_language():
     assert l3.input_hash(elsewhere.context()) != l3.input_hash(context)
     smaller = l3.Input(found.language, found.scope, (found.topics[0],))
     assert l3.input_hash(smaller.context()) != l3.input_hash(context)
+    # The memories the answer may stand a funnel on are identity too.
+    remembered = l3.input_hash(context, memories=[MEMORY])
+    assert remembered != l3.input_hash(context)
+    assert remembered == l3.input_hash(found.context(), memories=[MEMORY])
+    assert l3.input_hash(context, memories=["memory:a01", "memory:a02"]) == l3.input_hash(
+        context, memories=["memory:a02", "memory:a01"]
+    )
 
 
 def test_what_the_interview_recorded_since_does_not_change_the_identity():
     """Claims, heroes, requests and the budget are context: a plan is used
-    again while its grouping and its versions are in force."""
+    again while its grouping and its versions are in force. The memories are
+    not context: a funnel may stand on one."""
     found = source()
     changed = l3.Input(
         found.language,
@@ -318,6 +358,7 @@ def test_what_the_interview_recorded_since_does_not_change_the_identity():
     )
     assert l3.input_hash(changed.context()) == l3.input_hash(found.context())
     assert changed.context() != found.context()
+    assert l3.input_hash(found.context(), memories=[MEMORY]) != l3.input_hash(found.context())
 
 
 def test_the_manifest_holds_identifiers_only():
@@ -325,6 +366,7 @@ def test_the_manifest_holds_identifiers_only():
     assert manifest == {
         "language": "ru",
         "scope": {"kind": "trip", "ref": str(TRIP_CONTEXT)},
+        "memories": [],
         "topics": [
             {
                 "id": TOPIC,
@@ -335,6 +377,8 @@ def test_the_manifest_holds_identifiers_only():
         ],
     }
     assert "Чашка" not in json.dumps(manifest, ensure_ascii=False)
+    named = l3.manifest(source().context(), memories=["memory:m02", MEMORY])
+    assert named["memories"] == [MEMORY, "memory:m02"]
 
 
 def test_the_selector_names_the_plan_or_the_branch():

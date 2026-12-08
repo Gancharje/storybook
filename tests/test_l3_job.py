@@ -25,6 +25,7 @@ from tests.l3 import (
     Grouped,
     Repairing,
     about,
+    answer,
     counts,
     kept_plan,
     move_on,
@@ -312,6 +313,25 @@ def test_a_refused_answer_keeps_its_problems_and_nothing_is_stored(book):
     assert counts(trip)[5:] == before[5:]
 
 
+def test_an_answer_without_a_displayed_funnel_is_refused_twice_and_nothing_is_stored(book):
+    """The one repair is spent on the empty answer too, and the refusal is
+    kept: an interview that would ask nothing is not planned, and no barrier
+    passes on an empty plan."""
+    trip = book.trip
+    empty = lambda prompt: answer([])  # noqa: E731 - the stand-in takes the prompt
+    gateway = Repairing(empty, empty)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+
+    assert (caught.value.code, caught.value.status) == ("invalid_contract", UNPROCESSABLE)
+    assert gateway.calls == 2
+    assert codes(caught.value.details["problems"]) == [("$.funnels", "empty_plan")]
+    found = failing(trip)
+    assert [problem["code"] for problem in found.failure["problems"]] == ["empty_plan"]
+    assert (counts(trip)[:2], planning.latest(trip)) == ((0, 1), None)
+
+
 def test_an_answer_that_is_not_one_json_object_is_refused_and_kept(book):
     trip = book.trip
 
@@ -380,15 +400,44 @@ def all_active(prompt) -> dict:
     return about(prompt, active=11)
 
 
-def test_ten_funnels_are_active_and_the_eleventh_waits_in_the_backlog(world, trip, photos):
+def test_eight_funnels_are_active_by_default_and_the_rest_waits_in_the_backlog(world, trip, photos):
+    """spec/00: the base plan holds at most ``MAX_INITIAL_FUNNELS`` (8)
+    funnels active, whatever the steps would still admit."""
     wide(world, trip, photos)
 
-    result = run(trip, Model(lambda prompt: about(prompt, active=10)))
+    result = run(trip, Model(lambda prompt: about(prompt, active=8)))
 
-    assert (result["funnels"], len(result["active_order"])) == (12, 10)
-    assert (result["backlog_order"], counts(trip)[:2]) == (["t10"], (1, 0))
+    assert (result["funnels"], len(result["active_order"])) == (12, 8)
+    assert (result["backlog_order"], counts(trip)[:2]) == (["t8", "t9", "t10"], (1, 0))
     # The result the job keeps names the plan and the orders, and no text.
     assert "Тема" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_more_than_max_initial_funnels_are_refused_and_the_failure_says_why(world, trip, photos):
+    """A trip whose revision keeps ``MAX_INITIAL_FUNNELS=3``: ten active
+    funnels are refused though the forty steps would hold them, and three
+    are accepted."""
+    user = get_user_model().objects.create_user("capped", password="a passphrase for a test")
+    with override_settings(MAX_INITIAL_FUNNELS=3):
+        trip = trips_services.create_trip(user, language="ru", consent=True)
+    wide(world, trip, photos)
+
+    def ten_active(prompt) -> dict:
+        # Ten displayed funnels alone: forty steps, within the budget, over
+        # the count.
+        response = about(prompt, active=10)
+        response["funnels"].pop(0)  # the trip context, which this plan has none of
+        return response
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, Model(ten_active))
+
+    assert codes(caught.value.details["problems"]) == [("$.active_order", "too_many_funnels")]
+    assert counts(trip)[:2] == (0, 1)
+    assert codes(failing(trip).failure["problems"]) == [("$.active_order", "too_many_funnels")]
+    result = run(trip, Model(lambda prompt: about(prompt, active=3)))
+    assert (len(result["active_order"]), len(result["backlog_order"])) == (3, 8)
+    assert counts(trip)[:2] == (1, 1)
 
 
 def test_eleven_active_funnels_are_refused_by_the_job_and_the_failure_says_why(world, trip, photos):
@@ -397,9 +446,15 @@ def test_eleven_active_funnels_are_refused_by_the_job_and_the_failure_says_why(w
     with pytest.raises(ApiError) as caught:
         run(trip, Model(all_active))
 
-    assert codes(caught.value.details["problems"]) == [("$.active_order", "budget_exceeded")]
+    assert codes(caught.value.details["problems"]) == [
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
     assert counts(trip)[:2] == (0, 1)
-    assert codes(failing(trip).failure["problems"]) == [("$.active_order", "budget_exceeded")]
+    assert codes(failing(trip).failure["problems"]) == [
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
     # The same funnels may all wait in the backlog: nothing was reordered to
     # make them fit, and none was cut.
     result = run(trip, Model(lambda prompt: about(prompt, active=0)))
@@ -411,19 +466,25 @@ def test_the_budget_is_the_one_the_revision_of_the_trip_keeps(world, photos):
     """The limits a revision was made under rule the work on that revision,
     not whatever the configuration says by then."""
     user = get_user_model().objects.create_user("owner", password="a passphrase for a test")
-    with override_settings(MAX_SYSTEM_STEPS=36):
+    with override_settings(MAX_SYSTEM_STEPS=36, MAX_INITIAL_FUNNELS=12):
         trip = trips_services.create_trip(user, language="ru", consent=True)
     wide(world, trip, photos)
 
-    with override_settings(MAX_SYSTEM_STEPS=60):
-        # Ten funnels need forty steps: more than the revision holds.
+    with override_settings(MAX_SYSTEM_STEPS=60, MAX_INITIAL_FUNNELS=12):
+        # Ten funnels and the trip context need forty-four steps: more than
+        # the revision holds.
         with pytest.raises(ApiError) as caught:
             run(trip, Model(lambda prompt: about(prompt, active=10)))
-        # Nine are the most this trip may have active.
-        result = run(trip, Model(lambda prompt: about(prompt, active=9)))
+        # Eight funnels and the trip context fill the thirty-six steps.
+        result = run(trip, Model(lambda prompt: about(prompt, active=8)))
 
-    assert codes(caught.value.details["problems"]) == [("$.active_order", "budget_exceeded")]
-    assert (len(result["active_order"]), result["backlog_order"]) == (9, ["t9", "t10"])
+    assert codes(caught.value.details["problems"]) == [
+        ("$.active_order", "too_many_funnels"),
+        ("$.active_order", "budget_exceeded"),
+    ]
+    message = caught.value.details["problems"][1]["message"]
+    assert message.endswith("and 36 of 36 remain")  # the revision's steps, not the settings' 60
+    assert (len(result["active_order"]), result["backlog_order"]) == (8, ["t8", "t9", "t10"])
     assert counts(trip)[:2] == (1, 1)
 
 

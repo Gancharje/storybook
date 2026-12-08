@@ -44,16 +44,19 @@ can prove, each problem with the place in the answer and a stable code:
 * an option with the status ``unknown``, ``not_tried``, ``declined`` or
   ``none`` carries no claim draft and no request draft (``draft``);
 * ``claim:option<N>`` names a claim draft of the same option, zero-based and
-  in range (``placeholder``); a text draft cites existing evidence only
-  (``source``);
+  in range, wherever in the payload of a draft it is written
+  (``placeholder``); a text draft cites existing evidence only (``source``);
 * a request draft asks for a type the call was allowed (``type``), under a
   role that type has, with a payload that passes the payload contract;
 * every displayed funnel stands in exactly one of the two orders, and the
-  trip context in neither (``order``, ``ref``, ``duplicate``);
+  trip context in neither (``order``, ``ref``, ``duplicate``); a plan that
+  displays no funnel is refused (``empty_plan``): it would ask nothing;
 * the active list fits the budget that remains: four steps for each visual
-  funnel (``budget_exceeded``). The backlog may hold more than the budget
-  admits. The model orders; the code refuses a list that does not fit. It
-  never cuts one and never reorders one.
+  funnel and for the trip context (``budget_exceeded``), and no more
+  displayed funnels active than the plan may hold (``too_many_funnels``).
+  The backlog may hold more than the budget admits. The model orders; the
+  code refuses a list that does not fit. It never cuts one and never
+  reorders one.
 
 Whether the references of a draft exist in the trip is checked against the
 database by the service that writes the plan (``knowledge.planning``), as
@@ -69,6 +72,7 @@ to decide what it means.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
@@ -116,9 +120,6 @@ SCHEMA = "l3"
 # from the photo; and every other text type, which is L5's or captions what it
 # hangs on -- a text drafted here cites existing evidence or is left to L5.
 OFFERED_TYPES = ("V03", "V12", "I01", "I02", "I03", "I04", "I07", "I09", "T05")
-# The members of a payload that cite a claim, where the placeholder of a draft
-# may stand.
-CLAIM_KEYS = frozenset({"claim_ref", "action_claim_refs"})
 
 # What selects a call for the gateway: the plan of the whole trip, or a branch
 # about one scope.
@@ -133,6 +134,10 @@ STEPS_PER_FUNNEL = STAGES
 # The global budget of system steps, as the specification gives it by default;
 # the limits of the revision of a trip say what applies to that trip.
 DEFAULT_MAX_SYSTEM_STEPS = 40
+# The most displayed funnels an initial plan holds active, as the
+# specification gives it by default (spec/00: base plan default up to 8
+# funnels); the limits of the revision of a trip say what applies to it.
+DEFAULT_MAX_INITIAL_FUNNELS = 8
 # The statuses that state nothing and ask for nothing (spec/01).
 SPECIAL_STATUSES = ("unknown", "not_tried", "declined", "none")
 # The stages a variant may pass on to: none (the end), or 2 to 4.
@@ -180,10 +185,14 @@ class Scope:
 @dataclass(frozen=True, slots=True)
 class Budget:
     """What the interview may still spend (spec/01): the global limit of
-    system steps, and how many were spent before this call."""
+    system steps, how many were spent before this call, and the most
+    displayed funnels the plan may hold active (spec/00: the base plan is
+    8 funnels by default). The trip context is within the same steps, not
+    within that count."""
 
     max_system_steps: int
     spent_steps: int = 0
+    max_initial_funnels: int = DEFAULT_MAX_INITIAL_FUNNELS
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -192,6 +201,12 @@ class Budget:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} is a whole number of steps, zero or more")
+        if (
+            isinstance(self.max_initial_funnels, bool)
+            or not isinstance(self.max_initial_funnels, int)
+            or self.max_initial_funnels < 1
+        ):
+            raise ValueError("max_initial_funnels is a whole number of funnels, at least 1")
         if self.max_system_steps < 1:
             raise ValueError("max_system_steps is a whole number of steps, at least 1")
         if self.spent_steps > self.max_system_steps:
@@ -204,8 +219,9 @@ class Budget:
 
     @property
     def max_active_funnels(self) -> int:
-        """How many visual funnels the remaining budget reserves."""
-        return self.remaining // STEPS_PER_FUNNEL
+        """How many displayed funnels the budget reserves: as many as fit in
+        the steps that remain, and never more than the plan may hold active."""
+        return min(self.remaining // STEPS_PER_FUNNEL, self.max_initial_funnels)
 
     def data(self) -> dict[str, int]:
         return {
@@ -213,6 +229,7 @@ class Budget:
             "spent_steps": self.spent_steps,
             "remaining_steps": self.remaining,
             "steps_per_funnel": STEPS_PER_FUNNEL,
+            "max_initial_funnels": self.max_initial_funnels,
             "max_active_funnels": self.max_active_funnels,
         }
 
@@ -241,7 +258,8 @@ class Input:
         """The input under the keys the specification names -- ``current_plan``
         only for a call about a branch --, then what the host enforces and the
         contract the answer has to satisfy. One JSON object is made of it,
-        nothing else."""
+        nothing else. The three documents the host keeps cached are copied:
+        one call of a worker edits its context, not the next one's."""
         _language(self.language)
         context: dict[str, Any] = {
             "language": self.language,
@@ -251,13 +269,13 @@ class Input:
             "known_claims": [dict(claim) for claim in self.known_claims],
             "selected_heroes": list(self.selected_heroes),
             "available_requests": [dict(asked) for asked in self.available_requests],
-            "allowed_components": offered(),
+            "allowed_components": copy.deepcopy(offered()),
             "budget": self.budget.data(),
         }
         if self.current_plan is not None:
             context["current_plan"] = dict(self.current_plan)
-        context["constraints"] = constraints()
-        context["output_schema"] = output_contract()
+        context["constraints"] = copy.deepcopy(constraints())
+        context["output_schema"] = copy.deepcopy(output_contract())
         return context
 
 
@@ -335,17 +353,32 @@ def _sha256(data: bytes) -> str:
 # the two copied files one after the other.
 PROMPT_VERSION = _sha256(system_prompt().encode("utf-8"))
 
+# The version of the rules the host proves of an answer and tells the model
+# (the refusals of ``output_problems`` and the entries of ``constraints``).
+# Bumped with every change of a rule; the documents that carry them are
+# hashed with it in ``config_version``, so that a plan names the rules it
+# was accepted under even when no byte of the schema or of the prompt moved.
+RULES_VERSION = "1"
+
 
 def config_version(model_id: str) -> str:
     """The version of everything else a plan depends on: the contract it was
-    validated against, the component registry, what a plan may draft, and the
-    model."""
+    validated against, the component registry, what a plan may draft, the
+    rules of the host and the documents that carry them, and the model."""
+    documents = json.dumps(
+        {"allowed": offered(), "constraints": constraints(), "schema": output_contract()},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
     document = {
         "model": model_id,
         "schema": digest(SCHEMA),
         "registry": registry.digest(),
         "offered": list(OFFERED_TYPES),
         "steps_per_funnel": STEPS_PER_FUNNEL,
+        "rules": RULES_VERSION,
+        "documents": _sha256(documents.encode("utf-8")),
     }
     return _sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
@@ -461,7 +494,10 @@ def constraints() -> dict[str, Any]:
         "claim_placeholder": "claim:option<N> names a claim draft of the same option",
         "text_draft_sources": "existing evidence only",
         "every_displayed_funnel_in_exactly_one_order": True,
+        "at_least_one_displayed_funnel": True,
         "active_funnels_times_steps_per_funnel_within_remaining_steps": True,
+        "active_funnels_at_most_max_initial_funnels": True,
+        "the_trip_context_costs_steps_per_funnel_of_the_same_budget": True,
         "trip_context_scope": str(TRIP_CONTEXT),
         "trip_context_in_no_order": True,
         "funnel_scope_of_a_request": str(TRIP_CONTEXT),
@@ -474,16 +510,20 @@ def serialize(context: Mapping[str, Any]) -> str:
     return json.dumps(context, ensure_ascii=False, separators=(",", ":"))
 
 
-def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
+def manifest(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> dict[str, Any]:
     """What identifies the input of a plan: the grouping in force as the
     model sees it -- each topic with the photos and the objects that are its
-    members --, the language and the scope. Identifiers only, never what was
-    sent and never what came back.
+    members --, the language, the scope and the memories the trip holds
+    active, by their ids. Identifiers only, never what was sent and never
+    what came back.
 
-    The claims, the heroes chosen so far, the existing requests and the budget
+    The memories are identity because a funnel may stand on one: a memory
+    the trip no longer holds active takes the plan out of force with it. The
+    claims, the heroes chosen so far, the existing requests and the budget
     are context and not identity: they may change while the grouping stands,
-    and a plan is used again for as long as its grouping and its versions are
-    in force (spec/01, as an analysis of L1 counts for a later revision).
+    and a plan is used again for as long as its grouping, its memories and
+    its versions are in force (spec/01, as an analysis of L1 counts for a
+    later revision).
 
     Sorted by their identifiers: the same grouping is the same input in
     whatever order it is read.
@@ -491,6 +531,7 @@ def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "language": context["language"],
         "scope": dict(context["scope"]),
+        "memories": sorted(memories),
         "topics": sorted(
             (
                 {
@@ -507,12 +548,15 @@ def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def input_hash(context: Mapping[str, Any]) -> str:
+def input_hash(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> str:
     """SHA-256 of the manifest of the input. What identifies a plan together
-    with its versions: the same grouping under the same scope and language is
-    the same input, whatever the order of the database."""
+    with its versions: the same grouping, memories, scope and language is the
+    same input, whatever the order of the database."""
     document = json.dumps(
-        manifest(context), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        manifest(context, memories=memories),
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
     )
     return _sha256(document.encode("utf-8"))
 
@@ -567,7 +611,7 @@ def shown_of(
 
 
 def _budget_of(value: Mapping) -> Budget:
-    return Budget(value["max_system_steps"], value["spent_steps"])
+    return Budget(value["max_system_steps"], value["spent_steps"], value["max_initial_funnels"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,8 +700,12 @@ def _request_problems(
     )
     if not isinstance(payload, dict):
         return
+    # A placeholder names a claim draft of the same option, wherever in the
+    # payload it is written -- in the members that cite a claim and in every
+    # other member that admits one. (The sources of a text draft are refused
+    # below as evidence, not ranged.)
     for key, value, at, _container, _draft in members(payload, f"{where}.payload"):
-        if key not in CLAIM_KEYS:
+        if key == "source_refs":
             continue
         listed = value if isinstance(value, list) else [value]
         for number, text in enumerate(listed):
@@ -968,8 +1016,18 @@ def _funnels(response: Mapping, shown: Shown, problems: Problems) -> dict[str, t
 def _orders(
     response: Mapping, funnels: Mapping[str, tuple[bool, str]], shown: Shown, problems: Problems
 ) -> None:
-    """Every displayed funnel in exactly one of the two orders, the trip
-    context in neither, and the active list within the budget that remains."""
+    """A plan the interview can walk: at least one displayed funnel, every
+    displayed funnel in exactly one of the two orders, the trip context in
+    neither, and the active list within the budget that remains -- the trip
+    context costs the steps of a funnel too, and no more displayed funnels
+    are active than the plan may hold."""
+    trip = any(is_trip for is_trip, _place in funnels.values())
+    if not any(not is_trip for is_trip, _place in funnels.values()):
+        problems.add(
+            "$.funnels",
+            "empty_plan",
+            "a plan displays no funnel: an interview that asks nothing is not a plan",
+        )
     listed: dict[str, list[str]] = {}
     active = 0
     for name in ("active_order", "backlog_order"):
@@ -1003,13 +1061,26 @@ def _orders(
             )
         for at in places[1:]:
             problems.add(at, "duplicate", f"funnel:{local} is listed more than once")
-    needed = active * STEPS_PER_FUNNEL
+    most = shown.budget.max_active_funnels
+    if active > most:
+        problems.add(
+            "$.active_order",
+            "too_many_funnels",
+            f"{active} funnels are active and the budget admits {most} "
+            f"(max_initial_funnels is {shown.budget.max_initial_funnels})",
+        )
+    needed = (active + trip) * STEPS_PER_FUNNEL
     if needed > shown.budget.remaining:
+        reserves = (
+            f"the active list and the trip context reserve {needed} steps "
+            f"({active} funnels and the trip context, {STEPS_PER_FUNNEL} steps each)"
+            if trip
+            else f"the active list reserves {needed} steps ({active} funnels of {STEPS_PER_FUNNEL})"
+        )
         problems.add(
             "$.active_order",
             "budget_exceeded",
-            f"the active list reserves {needed} steps ({active} funnels of {STEPS_PER_FUNNEL}) "
-            f"and {shown.budget.remaining} of {shown.budget.max_system_steps} remain",
+            f"{reserves} and {shown.budget.remaining} of {shown.budget.max_system_steps} remain",
         )
 
 
@@ -1053,13 +1124,14 @@ def validator(shown: Shown) -> Validator:
 
 __all__ = [
     "BRANCH",
-    "CLAIM_KEYS",
+    "DEFAULT_MAX_INITIAL_FUNNELS",
     "DEFAULT_MAX_SYSTEM_STEPS",
     "MODEL_SETTING",
     "OFFERED_TYPES",
     "OPERATION",
     "PLAN",
     "PROMPT_VERSION",
+    "RULES_VERSION",
     "SCHEMA",
     "SPECIAL_STATUSES",
     "STEPS_PER_FUNNEL",

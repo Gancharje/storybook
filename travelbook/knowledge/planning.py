@@ -208,7 +208,7 @@ def snapshot(
             known_claims=tuple(_claims(trip)),
             selected_heroes=heroes,
             available_requests=tuple(_requests(trip)),
-            budget=l3.Budget(limits.max_system_steps, spent_steps),
+            budget=l3.Budget(limits.max_system_steps, spent_steps, limits.max_initial_funnels),
         ),
         grouping=held,
         assets=frozenset(assets),
