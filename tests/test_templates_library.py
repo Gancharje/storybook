@@ -420,6 +420,24 @@ def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
     assert [slot.id for slot in template.variant_slots("text_only")] == ["title"]
 
 
+def test_the_free_area_of_a_slot_excludes_the_band_of_the_text_over_it():
+    """N5: a text a raster slot permits reserves its rectangle. On S03 the
+    label band is at the bottom, so the scene keeps its upper part; where a
+    band crosses the middle, what is left is above and below it."""
+    template = library.template("S03")
+    upper, sliver = library.free_area(template, "scene")
+    # the label band stops 2 mm short of the scene's lower edge: what is
+    # left is the upper part and that sliver
+    assert (upper.x, upper.y, upper.w, upper.h) == (14.0, 61.0, 152.0, 72.0)
+    assert (sliver.x, sliver.y, sliver.w, sliver.h) == (14.0, 147.0, 152.0, 2.0)
+    (whole,) = library.free_area(template, "story")
+    assert (whole.x, whole.y, whole.w, whole.h) == (14.0, 158.0, 152.0, 64.0)
+    loaded = library.load([FIXTURES / "case_text_over_image.json"])
+    above, below = library.free_area(loaded.get("F74"), "hero")
+    assert (above.x, above.y, above.w, above.h) == (14.0, 50.0, 100.0, 60.0)
+    assert (below.x, below.y, below.w, below.h) == (14.0, 140.0, 100.0, 10.0)
+
+
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
 
 

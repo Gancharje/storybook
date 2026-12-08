@@ -378,6 +378,38 @@ class TemplateRecord:
         return tuple(slot for slot in self.page(page).slots if slot.id in chosen)
 
 
+def free_area(record: TemplateRecord, slot_id: str, page: int = 0) -> tuple[Rect, ...]:
+    """The parts of a slot's rect that no text slot sits over (N5 of the
+    third review): a text a raster slot permits reserves its rectangle, the
+    renderer of PR-28 fits the picture outside the reserved band, and PR-22
+    is asked for the aspect of what is left. The bands are split
+    vertically: what remains above and below them, in the page's order."""
+    the_slot = record.slot(slot_id, page)
+    if the_slot is None:
+        return ()
+    bands = sorted(
+        (
+            other
+            for other in record.page(page).slots
+            if other is not the_slot and other.is_text and other.rect.overlaps(the_slot.rect)
+        ),
+        key=lambda other: other.rect.y,
+    )
+    pieces: list[Rect] = []
+    cursor = the_slot.rect.y
+    for band in bands:
+        top = max(the_slot.rect.y, band.rect.y)
+        bottom = min(the_slot.rect.bottom, band.rect.bottom)
+        if bottom - top <= EPS:
+            continue
+        if top - cursor > EPS:
+            pieces.append(Rect(the_slot.rect.x, cursor, the_slot.rect.w, top - cursor))
+        cursor = max(cursor, bottom)
+    if the_slot.rect.bottom - cursor > EPS:
+        pieces.append(Rect(the_slot.rect.x, cursor, the_slot.rect.w, the_slot.rect.bottom - cursor))
+    return tuple(pieces)
+
+
 @dataclass(frozen=True, slots=True)
 class Style:
     """One typography token of the shared style table."""
@@ -1233,6 +1265,7 @@ __all__ = [
     "TemplateRecord",
     "UnknownVariant",
     "Variant",
+    "free_area",
     "load",
     "problems",
     "styles",
