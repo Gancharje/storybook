@@ -7,9 +7,9 @@ reserving the money, the transport, storing the raw answer, the single repair
 never sees a provider address and never holds a key.
 
 A layer takes the completer as an argument: its tests pass a stand-in that
-returns a fixture, production passes ``gateway.complete``. A layer is written
-and tested before the gateway exists; it is integrated, not finished, until
-the real gateway has run through it.
+returns a fixture, production passes ``gateway.runtime.default_completer()``.
+A layer is written and tested before the gateway exists; it is integrated,
+not finished, until the real gateway has run through it.
 """
 
 from __future__ import annotations
@@ -66,10 +66,11 @@ Validator = Callable[[Mapping[str, Any]], Iterable[Problem]]
 
 
 class Completer(Protocol):
-    """``gateway.complete``: it returns only an answer that satisfies the
-    schema and ``validate``, after at most one repair, and it raises otherwise.
-    What a failure means for a job -- paused, failed, terminal -- is decided by
-    the job runner, not by the layer."""
+    """The completer ``gateway.runtime.default_completer()`` hands out: it
+    returns only an answer that satisfies the schema and ``validate``, after
+    at most one repair, and it raises otherwise. What a failure means for a
+    job -- paused, failed, terminal -- is decided by the job runner, not by
+    the layer."""
 
     def __call__(
         self,

@@ -2,28 +2,27 @@
 
 Nothing here reaches a network. Where the live path is exercised, the real
 SDK client runs over a mock HTTP transport: that shows the wiring, and it is
-not live evidence."""
+not live evidence. The live gate of PR-07 (``gateway_probe``) has its own
+guarded implementation; the gateway hands out no completer that asks the
+provider on its own."""
 
 import functools
 import json
 import socket
-from pathlib import Path
 
 import httpx2
 import openai
 import pytest
 
 from tests.test_gateway_completer import GOOD, SNAPSHOT, Guard, review, rows
-from tests.test_gateway_transport import Provider, Scripted, answer, completion
+from tests.test_gateway_transport import Provider, completion
 from travelbook.core.errors import ApiError
 from travelbook.gateway import config, runtime, transport
-from travelbook.gateway.interface import Image
-from travelbook.gateway.transport import Fixture, FixtureTransport, TransportError, Usage
+from travelbook.gateway.transport import Fixture, FixtureTransport, Usage
 
 # A stand-in for the provider credential in tests: constant, uniform, not a key.
 STAND_IN_KEY = "stand-in-" + "x" * 24
 ANSWERS = SNAPSHOT.parent / "answers"
-PICTURE = Image(data=b"\x89PNG synthetic probe picture", media_type="image/png")
 LIVE = {"LLM_MODE": "live", "RUNWARE_API_KEY": STAND_IN_KEY}
 
 
@@ -186,126 +185,3 @@ def test_live_with_a_guard_that_refuses_asks_nothing(settings, monkeypatch):
     assert provider.asked == []
     (row,) = rows()
     assert (row.status, row.error_category, row.actual_cost_usd) == ("failed", "budget", 0)
-
-
-# --- The probe of PR-07 --------------------------------------------------------------------
-
-
-@pytest.mark.django_db
-def test_the_probe_makes_three_calls_and_reports_facts_only(settings):
-    settings.MODEL_CONFIG_PATH = SNAPSHOT
-    script = Scripted(
-        answer('{"ok": true}', usage=Usage(30, 5), provider_request_id="req_text", duration_ms=310),
-        answer('{"seen": true}', usage=Usage(2400, 6), provider_request_id="req_vision"),
-        answer('{"ok": true}', usage=Usage(31, 5), provider_request_id="req_json"),
-    )
-
-    report = runtime.probe(script, PICTURE)
-
-    text, vision, json_mode = script.requests
-    assert text.model == "deepseek:v4@flash" and not text.has_images
-    assert vision.model == "google:gemma@4-31b" and vision.has_images
-    (picture,) = [part for part in vision.messages[1]["content"] if part["type"] == "image_url"]
-    assert picture["image_url"]["url"].startswith("data:image/png;base64,")
-    assert json_mode.response_format == {"type": "json_object"}  # the documented name
-    assert text.response_format is None and text.max_output_tokens == 64
-    assert [request.body()["stream"] for request in script.requests] == [False, False, False]
-
-    assert report == {
-        "snapshot_version": "synthetic-test-snapshot-1",
-        "models": {"text": "deepseek:v4@flash", "vision": "google:gemma@4-31b"},
-        "parameters": {
-            "output_bound": "max_completion_tokens",
-            "response_format": "response_format.type=json_object",
-            "stream": False,
-        },
-        "text": {
-            "accepted": True,
-            "category": None,
-            "usage": {"input_tokens": 30, "output_tokens": 5, "reasoning_tokens": None},
-            "cost_usd": None,
-            "provider_request_id": "req_text",
-            "duration_ms": 310,
-            "finish_reason": "stop",
-        },
-        "vision": {
-            "accepted": True,
-            "category": None,
-            "usage": {"input_tokens": 2400, "output_tokens": 6, "reasoning_tokens": None},
-            "cost_usd": None,
-            "provider_request_id": "req_vision",
-            "duration_ms": 0,
-            "finish_reason": "stop",
-        },
-        "json_mode": {
-            "accepted": True,
-            "category": None,
-            "usage": {"input_tokens": 31, "output_tokens": 5, "reasoning_tokens": None},
-            "cost_usd": None,
-            "provider_request_id": "req_json",
-            "duration_ms": 0,
-            "finish_reason": "stop",
-        },
-    }
-    # It writes no record: the caller (PR-07's smoke) reserves and keeps.
-    assert rows() == []
-
-
-@pytest.mark.django_db
-def test_the_probe_reports_what_the_provider_did_not_accept(settings):
-    settings.MODEL_CONFIG_PATH = SNAPSHOT
-    script = Scripted(
-        answer('{"ok": true}'),
-        TransportError("refused", provider_request_id="req_1"),
-        TransportError("bad_request"),
-    )
-    report = runtime.probe(script, PICTURE)
-    assert report["text"]["accepted"] is True
-    assert report["vision"] == {
-        "accepted": False,
-        "category": "refused",
-        "usage": None,
-        "cost_usd": None,
-        "provider_request_id": "req_1",
-        "duration_ms": None,
-        "finish_reason": None,
-    }
-    # The JSON mode the provider refuses is reported as refused, never assumed.
-    assert report["json_mode"]["accepted"] is False
-    assert report["json_mode"]["category"] == "bad_request"
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ("reply", "category"),
-    [
-        (answer('{"ok": true}', finish_reason="length"), "truncated"),
-        (answer("not json"), "not_json"),
-        (answer('{"ok": false}'), "other_object"),
-        (answer('{"ok": true}', tool_calls=True), "tool_call"),
-    ],
-)
-def test_the_probe_names_why_an_answer_was_not_accepted(settings, reply, category):
-    settings.MODEL_CONFIG_PATH = SNAPSHOT
-    report = runtime.probe(Scripted(reply, answer("{}"), answer("{}")), PICTURE)
-    assert report["text"]["accepted"] is False and report["text"]["category"] == category
-
-
-@pytest.mark.django_db
-def test_the_probe_reports_no_answer_text(settings):
-    settings.MODEL_CONFIG_PATH = SNAPSHOT
-    marker = "PROBE-ANSWER-MARKER"
-    script = Scripted(answer(f'{{"ok": true, "note": "{marker}"}}'), answer("{}"), answer("{}"))
-    report = runtime.probe(script, PICTURE)
-    assert report["text"]["category"] == "other_object"
-    assert marker not in json.dumps(report)
-
-
-def test_the_probe_is_called_by_nothing_automatically():
-    gateway = Path(runtime.__file__).resolve().parent
-    callers = [
-        path.name
-        for path in gateway.glob("*.py")
-        if path.name != "runtime.py" and "probe(" in path.read_text(encoding="utf-8")
-    ]
-    assert callers == []

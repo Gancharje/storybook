@@ -1,8 +1,9 @@
 """The completer: one logical call, from the configuration to the answer.
 
-This is ``gateway.complete`` (``gateway.interface.Completer``). A layer hands
-over a prompt, the name of its contract and its own validator, and gets back
-an answer that satisfies all three -- or an ``ApiError``. In order:
+This is the completer ``gateway.runtime.default_completer()`` hands out
+(``gateway.interface.Completer``). A layer hands over a prompt, the name of
+its contract and its own validator, and gets back an answer that satisfies
+all three -- or an ``ApiError``. In order:
 
 1. The model is read from the configuration for the operation of the prompt,
    and nothing is written or asked while the call cannot be made: an
@@ -911,9 +912,20 @@ def make_completer(*, transport: Transport | None = None, guard: Guard | None = 
     every paid attempt (PR-07). Without a transport it is the offline adapter
     with no fixtures: every call ends ``no_fixture``. The live transport is
     never taken by default -- ``gateway.runtime.default_completer`` is where a
-    mode chooses it."""
+    mode chooses it.
+
+    A transport that can pay is never wrapped without a guard (ruling D):
+    the guard is the one place that can refuse before anything is asked, so
+    the wrapping is refused -- ``ConfigError``, before any call is made. Only
+    the fixture transport, and the stand-ins of the tests, may go without
+    one."""
     if transport is None:
         transport = FixtureTransport()
+    if guard is None and getattr(transport, "PAID", False):
+        raise config.ConfigError(
+            "a transport that can pay is not wrapped without a budget guard "
+            "(gateway.interface.Guard): no call can be made"
+        )
     return _Completer(transport=transport, guard=guard)
 
 

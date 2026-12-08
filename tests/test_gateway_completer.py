@@ -503,7 +503,7 @@ def test_a_real_503_ends_failed_owing_nothing_and_is_asked_again_after_its_wait(
         max_attempts=3,
     )
     with pytest.raises(ApiError) as caught:
-        asking(RunwareTransport(client=sdk_client(provider)))(
+        asking(RunwareTransport(client=sdk_client(provider)), Guard())(
             review(), trip=trip, schema="l5_review", job=job
         )
     assert len(provider.asked) == 1  # one request: the SDK's retries are off
@@ -533,7 +533,7 @@ def test_a_real_502_is_of_unknown_fate_and_is_never_asked_again(snapshot, trip):
         max_attempts=3,
     )
     with pytest.raises(ApiError) as caught:
-        asking(RunwareTransport(client=sdk_client(provider)))(
+        asking(RunwareTransport(client=sdk_client(provider)), Guard())(
             review(), trip=trip, schema="l5_review", job=job
         )
     assert len(provider.asked) == 1
@@ -561,7 +561,7 @@ def test_a_real_429_carries_the_wait_into_the_row_and_the_verdict(snapshot, trip
         max_attempts=3,
     )
     with pytest.raises(ApiError) as caught:
-        asking(RunwareTransport(client=sdk_client(provider)))(
+        asking(RunwareTransport(client=sdk_client(provider)), Guard())(
             review(), trip=trip, schema="l5_review", job=job
         )
     (row,) = rows()
@@ -1209,3 +1209,13 @@ def test_the_repair_note_is_concise():
         lines[-1] == "- ... and 10 more problems"
         and len(lines) == completer.MAX_REPAIR_PROBLEMS + 2
     )
+
+
+def test_a_paid_transport_without_a_guard_is_not_wrapped():
+    """Ruling D: ``make_completer`` refuses a transport that can pay when no
+    guard is given -- nothing is wrapped and nothing is asked. Only the
+    fixture transport (and the stand-ins of the tests) goes without one."""
+    made = RunwareTransport(client=sdk_client(Provider(refused(503))))
+    with pytest.raises(config.ConfigError, match="guard"):
+        make_completer(transport=made)
+    make_completer()  # the offline adapter may go without a guard

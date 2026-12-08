@@ -433,10 +433,16 @@ class RunwareTransport:
     (``max_retries=0``), the timeout is explicit, nothing streams, and every
     call is one attempt.
 
+    ``PAID`` is what ``gateway.completer.make_completer`` reads: a transport
+    that can pay is never wrapped without a budget guard (ruling D).
+
     ``client`` is the SDK client. Left out, it is made from the settings --
     the key, the base URL -- and that is the only place the key exists. A
     test passes a client that answers without a network.
     """
+
+    # This transport reaches a provider that bills for what it runs.
+    PAID = True
 
     def __init__(
         self,
