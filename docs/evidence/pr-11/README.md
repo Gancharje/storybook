@@ -94,13 +94,56 @@ Six medium and twelve low findings of the review, each fixed or recorded:
   with its first result, marked `"replayed": True` — the header
   `Idempotency-Key-Replayed` of the API comes from this member.
 
-## 5. Limits
+## 5. The second review and its fix round (2026-12-08, third round)
+
+The second independent review (`pr-11-review-v2.md`, outside the repository)
+returned 2 medium and 5 low; W1–W7 were fixed, W8 is PR-12's (ADR-0040 item
+15). One migration added: `0007` (one photo in one answer; `context_ref=""`
+where a story is checked). The review's commands on the final state of the
+round:
+
+```
+bash lanes/t.sh B3 tests/test_interview_records.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_transitions.py \
+  tests/test_interview_effects.py tests/test_interview_budget.py \
+  tests/test_interview_contract.py tests/test_migrations.py tests/test_architecture.py -q
+248 passed in 168.79s                                 exit 0
+python -m ruff check .
+All checks passed!                                    exit 0
+python -m ruff format --check .
+239 files already formatted                           exit 0
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py
+OK                                                    exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS                                 exit 0
+```
+
+Full suite: not run locally, for CI (the rule of the machine since 22:10;
+the Lead runs it on GitHub's runner). The files of the round, each green at
+its commit, one pytest process at a time: after W1, `test_interview_effects`
+31 passed; after W2, 32; after W3, `test_interview_contract` and
+`test_interview_effects` 88; after W4, `test_interview_session` and
+`test_interview_stop` 50; after W5, `test_interview_budget` 12 and
+`test_interview_transitions` with `test_interview_session` 30; after W6,
+`test_interview_records` with `test_interview_stop` 61 and the four files
+session/contract/budget/transitions 98; after W7, `test_interview_stop` 35;
+after the import sort of ruff, `test_interview_budget` with
+`test_interview_effects` 44. The nine files of the review together on the
+final state: 248 passed, exit 0 (234 before the round).
+
+## 6. Limits
 
 - The threaded tests run green under the load of the machine; the heartbeat
   and cluster tests of other lanes were not this round's to run alone.
-- The plan rows are not write-once and `resume` checks no phase and no
-  budget: ADR-0040 item 14 records both for the integration.
+- The plan rows are not write-once, and the phase check of a resume: ADR-0040
+  item 14 records both for the integration. The validation of the plan (a
+  `photo` variant carrying options) is refused at activation here; at the
+  plan itself it is PR-10's, queued for its round.
 - PR-12 (lane E) reads the six names of `travelbook/interview/services.py`
-  with the keyword names it calls; the additions of the round — the
+  with the keyword names it calls; the additions of the rounds — the
   `context_only` member of a prompt, the `replayed` marker, the `none`
-  status — are additive.
+  status — are additive. W8 (the duplicated sentence of the context-only
+  screen, the shared `unstorable()`, the truthful refusal sentences of stop
+  and resume) is PR-12's, queued for its rebase round.

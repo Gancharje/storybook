@@ -43,7 +43,14 @@ from travelbook.interview import services as interview
 from travelbook.interview.models import Answer
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Claim, Evidence, Memory, ObjectCandidate, Observation, TopicMembership
+from travelbook.knowledge.models import (
+    Claim,
+    Evidence,
+    Memory,
+    ObjectCandidate,
+    Observation,
+    TopicMembership,
+)
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db

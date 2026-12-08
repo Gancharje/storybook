@@ -25,7 +25,6 @@ import threading
 import pytest
 from django.db import connection, transaction
 
-from tests.test_interview_kit import book as book
 from tests.test_interview_kit import (
     PHOTOS,
     counts,
@@ -40,6 +39,7 @@ from tests.test_interview_kit import (
     skip,
     walk,
 )
+from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.core.errors import ApiError

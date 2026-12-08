@@ -1432,14 +1432,70 @@ parallel; L4 and the adaptive branches come later.
 14. Not here, and owed by the integration: the rows of a plan -- its
     variants, its stages, its funnels -- are not write-once yet (migration
     `0005` of knowledge covers the plan row alone); they become write-once
-    by the trigger PR-10 gives them. `resume` checks the plan in force but
-    neither the phase of the trip nor the budget a resume would need -- it
-    is checked at the rebase against `trips.move_phase` of `main`, the
-    interview's phase moves being an integration item of the PR-05 runner.
+    by the trigger PR-10 gives them. `resume` checked neither the phase of
+    the trip nor the budget a resume would need: the budget is checked as of
+    item 15, and the phase is checked at the rebase against
+    `trips.move_phase` of `main`, the interview's phase moves being an
+    integration item of the PR-05 runner.
     The one-record idempotency of the project (a stored response answered
     again, `docs/architecture-review.md`) is not built here: the receipt
     lives on the `Answer` row and the response is re-derived -- the one
     record is an integration item.
+15. The fix after the second independent review (2026-12-08), on the
+    rulings of the Lead, binding:
+    -- The scope rule admits what lies inside the funnel: a topic takes
+    itself, its member photos, the objects that lie in them and the
+    observations made on them, and the memories that are about it; a memory
+    takes itself, the photos it stands on with the objects and observations
+    on them, and the topics it is about. Never the whole trip, another topic
+    or another memory. The refusal names what was wrong -- the whole trip,
+    another topic, another memory -- and never says "the whole trip" for
+    another cause.
+    -- A variant that shows photos offers photos alone (N11): the plan may
+    carry options there (the refusal of the plan itself is PR-10's, queued
+    for its round), and an answer that names one is 422 `invalid_contract`
+    with nothing stored and no evidence row.
+    -- One kind in one answer at the API too: options, a photo and words are
+    one at a time, as spec/02 writes the answer; the second kind given is
+    named, in this order. `status` stays exclusive as it was.
+    -- A replay hands back its `next` served under the revision in force
+    while the prompt still waits where the plan is in force, as
+    `interaction` serves it; one answered, or waiting under another plan, is
+    handed back as it was shown. The receipt of a replay is answered without
+    the trip's lock -- its result is stored already and cannot change; the
+    comment at the path says so.
+    -- `funnels_started` counts the funnels of the plan in force: a new plan
+    resets it (`_follow`), the budget of steps stays what bounds the whole
+    interview, and one function (`_funnel_cap_reached`) decides the cap for
+    `admits`, for the walk and for `start_funnel`. The test of the cap walks
+    a real plan that holds more funnels than the budget of the revision
+    keeps; it forges no counter.
+    -- The database keeps one photo in one answer: `hero_ref` and
+    `context_ref` are not both set (migration `0007`), and neither is set on
+    a story or on a way of not answering -- `interview_answer_shape` checks
+    `context_ref=""` where it checks `hero_ref=""`. `resume` refuses,
+    changing nothing, an interview whose walk has nothing left to show: the
+    prompt that waited is stale for good, or the position, the cap of
+    funnels or the budget of the revision leaves nothing. The check reads
+    the session as the walk would find it after following the plan in force;
+    a resume of an interview that is finished is refused as not stopped.
+    -- The `Session` row is protected by the lock of the trip's row and the
+    revision check alone, on purpose: it is the one record here that
+    changes, every change is made inside the transaction that holds that
+    lock, so two requests take turns and the second finds what the first
+    wrote (ADR-0032 item 8), and every value it takes is checked by its own
+    constraints. A trigger like the answers' would be one more place to keep
+    in step with the services for a row whose every writer is in this
+    module; the phase check of a resume stays the integration item of item
+    14.
+    -- Migration `0005` (the key column of an answer, 200 -> 128) needs no
+    data migration, and is safe because no stored key is longer than 128:
+    the ids stored on this branch are short, and a digest is hex of a fixed
+    length.
+    -- `start_funnel` answers two ways, and the caller reads both here:
+    None when the steps of the budget do not admit the funnel -- the caller
+    ends the interview with what it has --, and 422 `invalid_contract`
+    `{"reason": "funnel_limit"}` when the cap of initial funnels is reached.
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge
