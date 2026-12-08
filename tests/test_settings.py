@@ -46,6 +46,7 @@ STABLE_NAMES = (
     "MAX_STORY_SUBMISSIONS",
     "MAX_SYSTEM_STEPS",
     "MAX_INITIAL_FUNNELS",
+    "L3_INPUT_BYTES",
     "MAX_EXTRA_BRANCHES",
     "MAX_BRANCH_DEPTH",
     "MAX_EXTRA_STEPS",
@@ -337,6 +338,10 @@ def test_valid_configuration_has_no_problems():
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):
     rule(needle, **overrides)
+
+
+def test_the_budget_of_one_call_is_a_positive_cap():
+    rule("L3_INPUT_BYTES", **{"L3_INPUT_BYTES": 0})
 
 
 @pytest.mark.parametrize(("mode", "value"), [("LLM_MODE", "live"), ("ART_PROVIDER", "runware")])
