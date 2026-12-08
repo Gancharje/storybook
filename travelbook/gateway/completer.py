@@ -11,7 +11,14 @@ an answer that satisfies all three -- or an ``ApiError``. In order:
 2. A ``ModelCall`` row is written as ``prepared``: the fingerprint of the
    request, the versions, the model, the price snapshot and a conservative
    estimate of the call (an upper bound of its tokens, at the prices of the
-   snapshot).
+   snapshot). The attempts of one logical call -- named by its job, its
+   operation and its fingerprint -- are counted across the re-runs of the
+   job, not only inside one call: the number of a new row is one more than
+   the rows that exist for that key, and when two exist the call is refused
+   (``attempts_exhausted``) before anything is written or asked. A row that
+   a dead worker left ``prepared``, older than the timeout of the transport,
+   is settled ``unknown`` and the new call is refused (``outcome_unknown``):
+   nothing is asked of the provider on that re-run.
 3. The guard reserves the budget (``guard.reserve``, PR-07): the one place
    that can refuse before anything is asked.
 4. One attempt of the transport, with no database lock held. The answer is
@@ -46,6 +53,7 @@ import math
 import re
 import traceback
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
@@ -55,7 +63,7 @@ from django.utils import timezone
 from travelbook.contracts import loader
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
-from travelbook.core.errors import THROTTLED, ApiError
+from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
 from travelbook.gateway import config
 from travelbook.gateway.interface import Answer, Completer, Guard, Prompt, Validator
 from travelbook.gateway.models import (
@@ -75,7 +83,9 @@ from travelbook.gateway.transport import (
     RATE_LIMITED,
     REFUSED,
     SERVER_ERROR,
+    TEXT_TIMEOUT_SECONDS,
     TIMEOUT,
+    VISION_TIMEOUT_SECONDS,
     FixtureTransport,
     Request,
     Response,
@@ -117,6 +127,19 @@ BAD_GATEWAY = 502
 SERVICE_UNAVAILABLE = 503
 GATEWAY_TIMEOUT = 504
 
+# The most paid attempts one logical call may ever have: the call and the
+# one repair. The cap holds across the re-runs of the job, not only inside
+# one call.
+PAID_ATTEMPTS = 2
+
+# What the caller sees when every attempt of a logical call is used: asking
+# again would be a third paid attempt. A person decides, not the worker.
+ATTEMPTS_EXHAUSTED = "attempts_exhausted"
+ATTEMPTS_EXHAUSTED_MESSAGE = (
+    "Every attempt of this call is used (the call and its one repair). "
+    "A person decides whether it is asked again."
+)
+
 
 def text_tokens(text: str) -> int:
     """An upper bound of the tokens of a text: one per character -- a Cyrillic
@@ -135,6 +158,24 @@ def estimate(prompt: Prompt, *, repair: str = "") -> tuple[int, int]:
         used += text_tokens(repair)
     used += PHOTO_TOKENS * len(prompt.images)
     return used, config.output_bound(prompt.operation)
+
+
+def logical_key(prompt: Prompt, *, schema: str, model: str, bound: int) -> str:
+    """The fingerprint that names one logical call: the same value on the row
+    of every attempt of it, whatever re-run of the job made the attempt."""
+    return fingerprint(
+        prompt.operation,
+        model,
+        prompt.system,
+        prompt.user,
+        prompt.images,
+        extra={
+            "schema": schema,
+            "max_output_tokens": bound,
+            "prompt_version": prompt.prompt_version,
+            "selector": prompt.selector,
+        },
+    )
 
 
 def repair_note(problems: Sequence[Problem]) -> str:
@@ -376,27 +417,19 @@ class _Completer:
         # refused now, and nothing was reserved or asked.
         built = messages(prompt.system, prompt.user, prompt.images)
         bound = config.output_bound(operation)
-        digest = fingerprint(
-            operation,
-            model,
-            prompt.system,
-            prompt.user,
-            prompt.images,
-            extra={
-                "schema": schema,
-                "max_output_tokens": bound,
-                "prompt_version": version,
-                "selector": prompt.selector,
-            },
-        )
+        digest = logical_key(prompt, schema=schema, model=model, bound=bound)
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
         snapshots = price.snapshot(model)
+        # The attempts this call may still be paid, counted across the
+        # re-runs of the job (rulings B and C of ADR-0035).
+        first, room = self._counted(operation, digest, job, job_id, bool(prompt.images))
         problems: list[Problem] = []
         note = ""
         call: ModelCall | None = None
-        for attempt in range(1, attempts_allowed() + 1):
-            if attempt > 1:
+        for offset in range(min(attempts_allowed(), room)):
+            attempt = first + offset
+            if offset > 0:
                 # 4. The one repair: the same request with the problems added.
                 note = repair_note(problems)
                 built = messages(prompt.system, prompt.user, prompt.images, repair=note)
@@ -467,6 +500,67 @@ class _Completer:
         error.details["model_call_id"] = str(call.id)
         error.job_id = job_id
         raise error
+
+    def _attempt_timeout(self, images: bool) -> float:
+        """How long the transport may take for one attempt of this call: its
+        own timeout when it names one, else the documented bound."""
+        if images:
+            return float(getattr(self.transport, "vision_timeout", VISION_TIMEOUT_SECONDS))
+        return float(getattr(self.transport, "text_timeout", TEXT_TIMEOUT_SECONDS))
+
+    def _counted(
+        self, operation: str, digest: str, job: Any, job_id: str | None, images: bool
+    ) -> tuple[int, int]:
+        """``(first attempt of this call, how many it may still make)`` for the
+        logical call named by the job, the operation and the fingerprint.
+
+        The attempts of one logical call are counted across the re-runs of
+        its job, and two are the most it may ever be paid (ruling B). A call
+        without a job is not counted: its caller is responsible for it.
+
+        A row of that key that is still ``prepared`` with a ``started_at``
+        older than the timeout of the transport was sent and never answered
+        (ruling C): it is settled ``unknown`` -- its estimate stays charged,
+        the guard is told -- and the new call is refused with
+        ``outcome_unknown``. Nothing is asked of the provider on that re-run.
+        With two rows for the key the call is refused ``attempts_exhausted``
+        before anything is written. Both refusals are not retryable: the job
+        fails once, and a person decides."""
+        if job is None:
+            return 1, PAID_ATTEMPTS
+        previous = list(
+            ModelCall.objects.filter(
+                job_id=job.id, operation=operation, request_fingerprint=digest
+            ).order_by("created_at", "attempt")
+        )
+        limit = timezone.now() - timedelta(seconds=self._attempt_timeout(images))
+        dead = [
+            row
+            for row in previous
+            if row.status == Status.PREPARED
+            and row.started_at is not None
+            and row.started_at < limit
+        ]
+        if dead:
+            for row in dead:
+                self._end(
+                    row, row.started_at, Status.UNKNOWN, ErrorCategory.TIMEOUT, Usage(), None, ""
+                )
+            raise api_error(TIMEOUT, dead[0], job_id=job_id)
+        if len(previous) >= PAID_ATTEMPTS:
+            # 422: the service refuses the call itself, so the runner ends the
+            # job failed once and never asks it again on its own. (Not a 409:
+            # the runner reads a conflict as a stale writer, which this is
+            # not.) A person decides whether the call is asked again.
+            raise ApiError(
+                ATTEMPTS_EXHAUSTED,
+                ATTEMPTS_EXHAUSTED_MESSAGE,
+                UNPROCESSABLE,
+                {"attempt": len(previous), "model_call_id": str(previous[-1].id)},
+                retryable=False,
+                job_id=job_id,
+            )
+        return len(previous) + 1, PAID_ATTEMPTS - len(previous)
 
     def _attempt(
         self,
@@ -662,6 +756,8 @@ def make_completer(*, transport: Transport | None = None, guard: Guard | None = 
 
 
 __all__ = [
+    "ATTEMPTS_EXHAUSTED",
+    "ATTEMPTS_EXHAUSTED_MESSAGE",
     "BAD_GATEWAY",
     "BAD_REQUEST_MESSAGE",
     "GATEWAY_TIMEOUT",
@@ -670,6 +766,7 @@ __all__ = [
     "NOT_UNDERSTOOD_MESSAGE",
     "NO_FIXTURE_MESSAGE",
     "OVERLOADED_MESSAGE",
+    "PAID_ATTEMPTS",
     "PHOTO_TOKENS",
     "RATE_LIMITED_MESSAGE",
     "REFUSED_MESSAGE",
@@ -683,6 +780,7 @@ __all__ = [
     "attempts_allowed",
     "estimate",
     "judge",
+    "logical_key",
     "make_completer",
     "outcome_of",
     "repair_note",
