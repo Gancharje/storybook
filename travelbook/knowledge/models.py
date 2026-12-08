@@ -598,6 +598,11 @@ class Grouping(Stamped):
     model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
     prompt_version = models.CharField(max_length=HASH_MAX_LENGTH)
     config_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    # The attempt of the job that made it, when there was more than one; None
+    # for the first. Not part of what identifies a grouping: the same photos
+    # under the same versions are the same grouping, however many attempts it
+    # took.
+    attempt = models.PositiveSmallIntegerField(null=True, blank=True)
     # None for a failed attempt.
     snapshot = models.JSONField(null=True, blank=True)
     # None for an accepted grouping.

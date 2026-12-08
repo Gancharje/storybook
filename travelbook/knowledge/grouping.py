@@ -446,6 +446,9 @@ def apply(
                     model_id=model_id,
                     prompt_version=prompt_version,
                     config_version=config_version,
+                    # The attempt of the job, kept when there was more than
+                    # one; it is not part of what identifies a grouping.
+                    attempt=attempt if isinstance(attempt, int) and attempt > 1 else None,
                     snapshot=found.manifest(plan.chunks),
                 )
                 local = _write(trip, grouping, response, provenance_value)

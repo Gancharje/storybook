@@ -725,10 +725,13 @@ def test_the_handler_refuses_to_pay_inside_a_transaction(analysed, trip):
     assert Grouping.objects.count() == 0
 
 
-def test_a_second_attempt_is_named_in_the_provenance(analysed, trip, monkeypatch):
+def test_a_second_attempt_is_kept_on_the_grouping(
+    analysed, trip, monkeypatch, photos, world, private_media
+):
     """``attempts > 1``: the attempt of the job is what the service is given,
-    and the provenance of the records names it only when there was more than
-    one (ADR-0038)."""
+    the grouping keeps it on its row when there was more than one -- not as
+    part of what identifies a grouping --, and the first attempt is not kept
+    (ADR-0038)."""
     seen = {}
     real = grouping.apply
 
@@ -737,8 +740,10 @@ def test_a_second_attempt_is_named_in_the_provenance(analysed, trip, monkeypatch
         return real(trip_, response, **given)
 
     monkeypatch.setattr(grouping, "apply", apply_spy)
-    run(trip, Gateway(grouped(analysed)), attempts=3)
+    first = run(trip, Gateway(grouped(analysed)), attempts=3)
     assert seen["attempt"] == 3
+    [kept] = Grouping.objects.filter(trip=trip, status=ACCEPTED)
+    assert (str(kept.id), kept.attempt) == (first["grouping_id"], 3)
     named = grouping._provenance(
         model_call_id=uuid.uuid4(),
         model_id=MODEL,
@@ -754,6 +759,16 @@ def test_a_second_attempt_is_named_in_the_provenance(analysed, trip, monkeypatch
         input_hash="b" * 64,
         attempt=1,
     )
+    # Another input, made in the first attempt: its grouping names no attempt.
+    world.add("asset", "p03", trip)
+    photos.add(trip, "p03", root=private_media)
+    l1_job.make_handler(Gateway(for_photo(handoff.example("l1"), "asset:p03")), model_id=L1_MODEL)(
+        Task(trip, "asset:p03")
+    )
+    second = run(trip, Gateway(cover([P01, P02, "asset:p03"])))
+    assert seen["attempt"] == 1
+    other = Grouping.objects.get(pk=second["grouping_id"])
+    assert other.pk != kept.pk and other.attempt is None
 
 
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
