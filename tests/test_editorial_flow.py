@@ -31,7 +31,7 @@ from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db
 
-DONE, FAILED, QUEUED, STALE = "done", "failed", "queued", "stale"
+DONE, FAILED, QUEUED, STALE = "succeeded", "failed", "queued", "stale"
 
 
 @pytest.fixture(autouse=True)
@@ -601,17 +601,19 @@ def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_te
     assert Review.objects.count() == 2 and EditorialPlan.objects.count() == 2
 
 
-def test_the_second_time_only_a_replan_would_cure_it_the_flow_fails_with_the_source_named(
-    world, trip, stands
-):
+def test_the_second_time_only_a_replan_would_cure_it_the_text_stands_blocked(world, trip, stands):
     run = protected_by_both(world, trip, stands)
     to_the_replan(run)
-    # In the new plan the same thing happens once more, and no replan is left.
+    # In the new plan the same happens once more, and no replan is left: the
+    # repairs are written differently, and leave the protected answer out.
     run.review(
         review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
         CLEAN,
     )
-    both_repaired(run)
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.write("u02", a_third_title())
     run.drain()
     last = run.reviews()[-1]
     # A source the user protected and no text cites is a fact the code
@@ -623,13 +625,10 @@ def test_the_second_time_only_a_replan_would_cure_it_the_flow_fails_with_the_sou
     assert (state["status"], state["ready"]) == ("blocked", False)
     assert state["blocked"]["proven"] is True
     assert [row["source_refs"] for row in state["blocked"]["issues"]] == [["answer:a04"]]
-    # The review's own remarks are the model's word; the block is not theirs,
-    # and no acknowledgement is asked for or carries it.
-    assert [remark["code"] for remark in state["review"]["remarks"]] == [
-        "unsupported_fact",
-        "repetition",
-    ]
-    assert state["blocked"]["issues"] != [] and state["blocked"]["proven"] is True
+    # The review ran and recorded the source as missing: the rows prove the
+    # block, and the state says it without the step that made it.
+    assert state["review"]["missing_protected"] == ["answer:a04"]
+    assert state["review"]["remarks"] == []  # a fault of the code: nothing to acknowledge
     with pytest.raises(ApiError) as caught:
         services.approve(
             run.trip,
@@ -716,14 +715,30 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
     assert (state["status"], state["ready"]) == ("failed", False)
     assert state["flow"]["failed"]["operation"] == "l5_write"
     assert state["flow"]["failed"]["job_id"] == str(repairs[first].id)
-    # The one action that would help is not offered: this failure is one no
-    # retry can cure. The answer was refused for what it is -- the words of
-    # the trip unchanged, the step run again would be refused again.
-    assert state["flow"]["failed"]["retryable"] is False
-    with pytest.raises(ApiError) as caught:
-        services.retry_failed(run.trip)
-    assert (caught.value.status, run.queue.retried) == (409, [])
-    assert run.state()["ready"] is False
+    # The refusal is the person's to answer for: the runner does not ask a
+    # refused output again on its own, and the retry of the trip makes a new
+    # call -- the attempt of a logical call is numbered per run -- whose
+    # words are stored this time.
+    assert state["flow"]["failed"]["retryable"] is True
+    assert state["flow"]["failed"]["error_code"] == "invalid_contract"
+    answer = services.retry_failed(run.trip)
+    assert answer == {"job_id": str(repairs[first].id), "operation": "l5_write"}
+    run.write("u01", written.the_first())
+    run.model.feed("l5_review", "global", CLEAN)  # the round's review, once its repairs stand
+    run.drain()
+    assert repairs[first].status == DONE and repairs[first].attempts == 2
+    # The refused attempt was a call of its own, and the retry asked anew:
+    # the attempt of a logical call is numbered per run (PR-06).
+    assert run.asked("l5_write") == [
+        first,
+        run.ref("u02"),
+        first,  # the refused attempt
+        run.ref("u02"),
+        first,  # the retry: a new call of its own
+    ]
+    assert run.asked("l5_review") == ["global", "global"]
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 2)
 
 
 def test_a_review_delivered_before_its_round_is_over_ends_stale_and_the_round_reaches_it(
@@ -791,6 +806,73 @@ def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried
     services.retry_failed(run.trip)
     run.drain()
     assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 2, True)
+
+
+def test_the_state_reads_a_block_from_the_rows_when_the_runner_reports_as_main_does(
+    world, trip, stands
+):
+    """The runner's report is main's shape -- the counts, the running, the
+    failed, the newest job of each step, and nothing of payloads or results --
+    and the state reads a block from the rows alone: a fault the code checked
+    here, the word of the model there."""
+    run = protected_by_both(world, trip, stands)
+    to_the_replan(run)
+    run.review(
+        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
+        CLEAN,
+    )
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.write("u02", a_third_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["blocked"]["proven"]) == ("blocked", True)
+    report = run.queue.progress(run.trip)
+    assert set(report) == {"revision", "counts", "running", "failed", "latest"}
+    assert report["failed"] == [] and report["running"] == []
+    run.stands.queue.progress = lambda _trip: report
+    state = services.manuscript_state(run.trip)
+    assert (state["status"], state["blocked"]["proven"]) == ("blocked", True)
+    assert [row["source_refs"] for row in state["blocked"]["issues"]] == [["answer:a04"]]
+    # The word of the model alone, read from the same shape of report: the
+    # critical remark no bounded step could cure, and no fault of the code.
+    theirs = written.another_trip()
+    Trip.objects.filter(pk=theirs.pk).update(phase="interview_closed")
+    other = Run(stands, Material(world, theirs))
+    other.to_the_review()
+    other.review(review(issue("unsupported_fact")), review(issue("contradiction")))
+    other.write("u02", another_title())
+    other.drain()
+    assert other.state()["blocked"]["proven"] is False
+    other.stands.queue.progress = lambda _trip: other.queue.progress(other.trip)
+    state = services.manuscript_state(theirs)
+    assert (state["status"], state["blocked"]["proven"]) == ("blocked", False)
+    assert [row["code"] for row in state["blocked"]["issues"]] == ["contradiction"]
+
+
+def test_a_repair_refused_for_its_words_is_the_person_s_to_ask_again(runner):
+    """The output the model brought was refused, and the runner does not ask
+    it again on its own: the answer would be the same. The person can: the
+    attempt of a logical call is numbered per run, so the retry makes a new
+    paid call, and the words of this attempt are stored."""
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    refused = written.the_second()
+    del refused["blocks"][1]  # a text spec nobody fills: refused, not stored
+    run.write("u02", refused, another_title())
+    run.drain()
+    (repair,) = run.repairs()
+    assert (repair.status, repair.error["code"]) == (FAILED, "invalid_contract")
+    assert len(run.reviews()) == 1  # the round is not over: nothing reviews it
+    state = run.state()
+    assert state["flow"]["failed"]["retryable"] is True
+    services.retry_failed(run.trip)
+    run.drain()
+    assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 2, True)
+    # The refused attempt was a call of its own, and the retry asked anew.
+    assert run.asked("l5_write") == [run.ref("u01"), run.ref("u02"), run.ref("u02"), run.ref("u02")]
 
 
 def test_a_failed_write_of_a_plan_no_longer_in_force_does_not_mask_the_flow(runner):

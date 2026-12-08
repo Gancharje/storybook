@@ -400,10 +400,9 @@ def narrate(state: dict, text: dict) -> dict:
     failed = flow.get("failed") or {}
     said = ""
     failed_line = ""
-    error = failed.get("error") or {}
     if failed:
-        said = text["failed_said"].get(error.get("code")) or text["said"].format(
-            message=error.get("message", "")
+        said = text["failed_said"].get(failed.get("error_code")) or text["said"].format(
+            message=failed.get("error", "")
         )
         step_words = text["steps"].get(failed.get("operation"), "")
         failed_line = text["failed_step"].format(step=step_words) if step_words else ""

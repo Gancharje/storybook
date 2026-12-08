@@ -100,7 +100,7 @@ def a_failed_review(run) -> None:
     again["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
     run.write("u02", again)
     run.drain()
-    assert run.reviews()[-1].status == "done"
+    assert run.reviews()[-1].status == "succeeded"
     assert run.state()["blocked"]["proven"] is True
 
 
