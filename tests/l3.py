@@ -29,12 +29,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from django.db import transaction
 from django.test import override_settings
 
 from tests import handoff
 from tests.l1 import MODEL as L1_MODEL
-from tests.l1 import Gateway, codes
+from tests.l1 import Gateway, codes, move_on
 from tests.l2 import MODEL as L2_MODEL
 from tests.l2 import Corpus, Job, Model, cover
 from tests.l2 import run as grouped_by
@@ -51,9 +50,6 @@ from travelbook.knowledge.models import (
     Stage,
     Variant,
 )
-from travelbook.trips import services as trips_services
-from travelbook.trips.limits import as_json, current
-from travelbook.trips.models import Revision, Trip
 
 FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l3"
 # The model the tests say L3 runs under; no model is called.
@@ -401,19 +397,6 @@ class Grouped:
 
     def versions(self) -> l3.Versions:
         return l3.Versions.current(MODEL)
-
-
-def move_on(trip) -> int:
-    """Move a trip to its next revision, with the limits in force as its
-    revision keeps them (``tests.l1.move_on`` predates the limits of PR-04,
-    and a plan reads the ``max_system_steps`` of the revision)."""
-    with transaction.atomic():
-        number = trip.current_revision + 1
-        Revision.objects.create(
-            trip=trip, number=number, reason=Revision.Reason.CREATED, limits=as_json(current())
-        )
-        Trip.objects.filter(pk=trip.pk).update(current_revision=number)
-    return trips_services.revision_in_force(trip).number
 
 
 def shown_of_example() -> l3.Shown:

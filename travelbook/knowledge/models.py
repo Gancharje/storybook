@@ -879,6 +879,10 @@ class Funnel(Stamped):
     context is the one funnel under the reserved scope: it is stored, it is
     not a displayed visual funnel and it stands in no order. A local ID
     (``local_id``) is the model's own name for the funnel inside its plan.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0006``). A funnel leaves with its
+    plan, and with the trip.
     """
 
     plan = models.ForeignKey("knowledge.Plan", on_delete=models.CASCADE, related_name="funnels")
@@ -889,6 +893,8 @@ class Funnel(Stamped):
     information_goal = models.CharField(max_length=INFORMATION_GOAL_MAX_LENGTH)
     # Where the funnel stood in the output: the order it is listed in.
     position = models.PositiveSmallIntegerField()
+
+    objects = _AppendOnly.as_manager()
 
     class Meta:
         constraints = [
@@ -916,16 +922,33 @@ class Funnel(Stamped):
     def __str__(self) -> str:
         return self.title
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A funnel of a plan is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError(
+            "A funnel is not removed on its own: it goes with its plan or a deleted trip."
+        )
+
 
 class Stage(Stamped):
     """One stage of a funnel, 1 to 4, each once. ``question`` is the question
     of the default variant of the stage; empty when the default has none (a
     stage that does not apply asks nothing). The variants of the stage are
-    its ``variants``, in the order of the output."""
+    its ``variants``, in the order of the output.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0006``). A stage leaves with its
+    funnel, and with the trip.
+    """
 
     funnel = models.ForeignKey("knowledge.Funnel", on_delete=models.CASCADE, related_name="stages")
     stage = models.PositiveSmallIntegerField()
     question = models.TextField(blank=True)
+
+    objects = _AppendOnly.as_manager()
 
     class Meta:
         constraints = [
@@ -937,6 +960,16 @@ class Stage(Stamped):
 
     def __str__(self) -> str:
         return f"Stage {self.stage} of {self.funnel}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A stage of a funnel is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError(
+            "A stage is not removed on its own: it goes with its funnel or a deleted trip."
+        )
 
 
 class Variant(Stamped):
@@ -957,6 +990,10 @@ class Variant(Stamped):
     ``question`` is empty when the variant has none. ``next_stage`` is the
     stage that follows when this variant is asked -- a later one, or None for
     the end of the funnel.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0006``). A variant leaves with its
+    funnel, and with the trip.
     """
 
     funnel = models.ForeignKey(
@@ -974,6 +1011,8 @@ class Variant(Stamped):
     photo_ids = models.JSONField()
     photo_context_only = models.BooleanField()
     next_stage = models.PositiveSmallIntegerField(null=True)
+
+    objects = _AppendOnly.as_manager()
 
     class Meta:
         constraints = [
@@ -1001,3 +1040,13 @@ class Variant(Stamped):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.local_id} (stage {self.stage.stage})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A variant of a stage is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError(
+            "A variant is not removed on its own: it goes with its funnel or a deleted trip."
+        )
