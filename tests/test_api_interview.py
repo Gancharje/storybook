@@ -303,6 +303,40 @@ def test_the_members_a_body_leaves_out_reach_the_session_empty(session, en_trip)
     assert not session.stored
 
 
+def test_the_next_screen_of_an_answer_is_the_contract_s_members_alone(
+    monkeypatch, session, en_trip
+):
+    """``next`` of a stored answer is the interaction that follows: what the
+    read of this endpoint gives, the contract's members alone — a replay's
+    ``next`` included."""
+    client = api(en_trip.owner)
+    real = services.answer
+
+    def leaky(trip, **command):
+        result = real(trip, **command)
+        if isinstance(result.get("next"), dict):
+            result["next"] = {**result["next"], "storage_key": "trips/x/originals/y.jpg"}
+        return result
+
+    monkeypatch.setattr(services, "answer", leaky)
+    current = shown(client, en_trip)
+    response = post(
+        client,
+        COMMANDS["answer"][0].format(trip=en_trip.id),
+        {
+            "interaction_id": current["interaction_id"],
+            "question_version": current["question_version"],
+            **a_choice(current),
+        },
+        key="next-key",
+    )
+    assert response.status_code == 201
+    nxt = response.json()["next"]
+    assert nxt is not None
+    assert "storage_key" not in nxt
+    assert nxt["interaction_id"] == standin.SECOND
+
+
 @pytest.mark.parametrize(
     "key",
     [None, "", "x" * 129, "x" * 200, "x" * 201, "a key with spaces", "clé"],

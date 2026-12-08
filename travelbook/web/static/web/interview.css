@@ -209,6 +209,14 @@ html {
   gap: 0.5rem;
 }
 
+/* A stage that is context-only says so next to its photos: a photo there
+   places the part of the trip in its context, and leads no theme. */
+.iv-context {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--ink-soft);
+}
+
 .iv-chip {
   display: flex;
 }
@@ -236,9 +244,14 @@ html {
   border-color: var(--accent);
 }
 
+/* A selected chip is not told by colour alone: its edge thickens and its
+   words go bold, as the selected photo tile carries its border, its word
+   and its mark. The thicker edge grows the chip by a pixel: a tap that
+   lands on the growth lands on the same chip. */
 .iv-chip > .iv-input:checked + label {
   color: var(--iv-surface);
-  border-color: var(--accent);
+  font-weight: 700;
+  border: 2px solid var(--accent);
   background: var(--accent);
 }
 

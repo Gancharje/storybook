@@ -89,7 +89,7 @@ def test_the_barrier_of_the_session_is_the_waiting_screen(en_trip):
     assert response.status_code == 409
     page = Screen(response.content.decode("utf-8"))
     assert page.said(WORDS["en"]["waiting"], "h1")
-    assert page.notices() == [WORDS["en"]["not_ready"]]
+    assert page.notices() == [WORDS["en"]["not_analysed"]]
     assert page.said(WORDS["en"]["again"], "a", href=page_url(en_trip))
     assert page.said(WORDS["en"]["back"], "a", href=f"/trips/{en_trip.id}/")
     assert not page.asking() and not page.has("stop") and not page.has("resume")
@@ -110,7 +110,7 @@ def test_a_story_is_saved_on_a_trip_whose_questions_are_not_ready(en_trip):
     followed = client.get(response.url)
     assert followed.status_code == 409
     page = Screen(followed.content.decode("utf-8"))
-    assert page.notices() == [WORDS["en"]["not_ready"], WORDS["en"]["saved"]]
+    assert page.notices() == [WORDS["en"]["not_analysed"], WORDS["en"]["saved"]]
     assert page.said(WORDS["en"]["waiting"], "h1")
 
 
@@ -132,7 +132,14 @@ def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
                 "option_ids": "light",
             },
         ),
-        ("story", {"text": "A story beside the commands.", "revision": "1", "nonce": "a-nonce-of-this-rendering"}),
+        (
+            "story",
+            {
+                "text": "A story beside the commands.",
+                "revision": "1",
+                "nonce": "a-nonce-of-this-rendering",
+            },
+        ),
         ("stop", {"revision": "1"}),
         ("resume", {"revision": "1"}),
     ):

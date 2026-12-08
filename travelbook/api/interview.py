@@ -91,20 +91,23 @@ class AnswerView(ApiView):
     def post(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
         data = json_object(request)
-        # Created: kept, and known by its ID from now on.
-        return kept(
-            services.answer(
-                trip,
-                interaction_id=data.get("interaction_id"),
-                question_version=data.get("question_version"),
-                option_ids=data.get("option_ids", ()),
-                asset_id=data.get("asset_id"),
-                text=data.get("text"),
-                status=data.get("status"),
-                idempotency_key=idempotency_key(request),
-                expected_revision=data.get("expected_revision"),
-            )
+        result = services.answer(
+            trip,
+            interaction_id=data.get("interaction_id"),
+            question_version=data.get("question_version"),
+            option_ids=data.get("option_ids", ()),
+            asset_id=data.get("asset_id"),
+            text=data.get("text"),
+            status=data.get("status"),
+            idempotency_key=idempotency_key(request),
+            expected_revision=data.get("expected_revision"),
         )
+        if isinstance(result.get("next"), dict):
+            # The screen that follows: the contract's members alone, as the
+            # read of this endpoint gives it — a replay's "next" included.
+            result["next"] = shown(result["next"])
+        # Created: kept, and known by its ID from now on.
+        return kept(result)
 
 
 class StoryView(ApiView):

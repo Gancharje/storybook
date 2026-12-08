@@ -21,6 +21,7 @@ and a refusal is said on the field it named, ADR-0030).
       {% else %}
       <p>{% include "web/interview/_t.html" with ru="История не сохранилась. Текст остался в поле: проверьте его и попробуйте ещё раз." en="The story was not saved. Your text is still in the form: check it and try again." %}</p>
       {% endif %}
+      {% if story_stripped %}<p>{% include "web/interview/_t.html" with ru="Из вашего текста убраны невидимые символы." en="Invisible characters were removed from your text." %}</p>{% endif %}
     </div>
     {% endif %}
     <form method="post" action="{% url 'interview_story' trip_id=trip.id %}" class="iv-form" data-iv-once>

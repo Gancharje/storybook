@@ -23,16 +23,19 @@ carried text, the screen is answered directly — once, with the refusal's
 status — and the text is still in its form; the user sends it again or copies
 it elsewhere. Every other refusal, and every success, is a redirect. A
 refusal that names a field is said on that field, and the length limits of a
-story are on the page: no more than the session would keep.
+story are on the page: those of the revision the trip is in, the same
+snapshot the session checks. Invisible formatting characters — a soft hyphen,
+a zero-width space — a person can neither see nor remove: they go before
+anything is sent, and the screen says so once.
 
 When the session has no question to show and says why — the barriers of the
 plan (analysis, grouping, planning not ready or gone stale), or any other
-4xx that is not the caller's fault — the waiting screen is the answer: what
-the code means, in both languages, a link to the trip and a plain check
-again, and no form of the interview. It is answered 409, once, with no line
-in the log: the session's answer is the truth, and a 4xx is not a server
-fault (ADR-0041). A 401, 403 or 404 is the 404 page, and the server's own
-failure (5xx) is left to the 500.
+4xx that is not the caller's fault — the waiting screen is the answer: its
+own truthful sentence per code, in both languages, a link to the trip and a
+plain check again, and no form of the interview. It is answered 409, once,
+with no line in the log: the session's answer is the truth, and a 4xx is not
+a server fault (ADR-0041). A 401, 403 or 404 is the 404 page, and the
+server's own failure (5xx) is left to the 500.
 
 A duplicate click: the hidden ``nonce`` of a form is the idempotency key of
 its command, so a second identical POST is answered by the session as a replay
@@ -44,9 +47,9 @@ interview stopped, or running, and changes nothing.
 from __future__ import annotations
 
 import secrets
+import unicodedata
 
 from django import forms
-from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import Http404
@@ -65,10 +68,11 @@ TEMPLATE = "web/interview/page.html"
 SKIPS = ("skip", "unknown", "declined", "not_tried", "not_applicable")
 
 # The notices a redirect may bring back, and what the screen says of a
-# refusal of the session, by its code. "Not ready" is the waiting screen of
-# the barriers (ADR-0041); "busy" is the session's own 429. The words are in
-# the template, in both languages.
-NOT_READY = "not_ready"
+# refusal of the session, by its code. Each barrier code has its own truthful
+# sentence — what happened, and what the person can do (the analysis and the
+# grouping are run again from the trip page; the plan is being made again);
+# "busy" is the session's own 429. The words are in the template, in both
+# languages.
 BUSY = "busy"
 MIXED = "mixed"
 NOTICES = {
@@ -76,11 +80,11 @@ NOTICES = {
     "stopped": "stopped",
     "conflict": "conflict",
     "invalid_input": "invalid",
-    "analysis_incomplete": NOT_READY,
-    "not_grouped": NOT_READY,
-    "grouping_stale": NOT_READY,
-    "not_planned": NOT_READY,
-    "plan_stale": NOT_READY,
+    "analysis_incomplete": "not_analysed",
+    "not_grouped": "not_grouped",
+    "grouping_stale": "regrouping",
+    "not_planned": "not_planned",
+    "plan_stale": "replanning",
     "throttled": BUSY,
 }
 REFUSED = "refused"
@@ -95,6 +99,9 @@ EMPTY_STORY = "empty_story"
 STORY_NOT_SAVED = "story_not_saved"
 # Said inside the story form, which stands open to say it.
 STORY_NOTICES = frozenset({SAVED, EMPTY_STORY})
+# Said of text the page cleaned before it was sent: the note in the query
+# string, and nothing else is read from one.
+STRIPPED = "stripped"
 # The notices a redirect may bring back. Anything else in the query string is ignored.
 AFTER = frozenset({*NOTICES.values(), REFUSED, NOT_STOPPED, NOT_RESUMED, MIXED, *STORY_NOTICES})
 
@@ -126,14 +133,28 @@ def _codes(errors) -> list[str | None]:
     return [error.code for error in errors.as_data()]
 
 
+def _visible(text: str) -> str:
+    """The text without its invisible formatting characters (Unicode category
+    ``Cf`` — a soft hyphen, a zero-width space): a person can neither see
+    them nor remove them, so the page removes them before anything is sent,
+    and says so once. The whitespace a text may hold stays. The same
+    characters the session's text rules refuse; at the rebase onto main this
+    local rule is replaced by the shared ``unstorable()``."""
+    return "".join(char for char in text if char in "\n\t\r" or unicodedata.category(char) != "Cf")
+
+
+def _story_limit(trip) -> int:
+    """The limit of one text, as the revision the trip is in was made under:
+    the page shows it and enforces it, and the session checks against the
+    same snapshot — never against whatever the settings say by then."""
+    return trips.limits_of(trip).max_story_chars
+
+
 class AnswerForm(forms.Form):
     """What one answer sends. The form checks the shape of what the browser
-    sent — one kind of answer, and no more words than a story may have;
+    sent — one kind of answer, and no more words than the revision keeps;
     whether the interaction is current and the choice is offered is the
     session's decision (409, 422)."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, auto_id="iv-answer-%s", **kwargs)
 
     interaction_id = forms.CharField(max_length=64, widget=forms.HiddenInput)
     question_version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
@@ -145,19 +166,31 @@ class AnswerForm(forms.Form):
     asset = forms.CharField(
         required=False, strip=False, max_length=ID_MAX_LENGTH, widget=forms.HiddenInput
     )
-    # Not stripped: spaces and line breaks belong to the words as typed. As
-    # long as the longest text the session keeps; the browser may not type past it.
-    text = forms.CharField(
-        required=False,
-        strip=False,
-        max_length=settings.MAX_STORY_CHARS,
-        widget=forms.Textarea(
-            attrs={"rows": 5, "class": "iv-area", "aria-describedby": "iv-answer-hint"}
-        ),
-    )
     status = forms.ChoiceField(
         required=False, choices=[(kind, kind) for kind in SKIPS], widget=forms.HiddenInput
     )
+    # Whether the words the browser sent held invisible formatting characters.
+    removed = False
+
+    def __init__(self, *args, limit, **kwargs):
+        super().__init__(*args, auto_id="iv-answer-%s", **kwargs)
+        # The text: not stripped — spaces and line breaks belong to the words
+        # as typed — and no longer than the revision the trip is in, said by
+        # the browser (maxlength) and checked before the session is asked.
+        self.fields["text"] = forms.CharField(
+            required=False,
+            strip=False,
+            max_length=limit,
+            widget=forms.Textarea(
+                attrs={"rows": 5, "class": "iv-area", "aria-describedby": "iv-answer-hint"}
+            ),
+        )
+
+    def clean_text(self):
+        text = self.cleaned_data["text"]
+        visible = _visible(text)
+        self.removed = visible != text
+        return visible
 
     def clean(self):
         cleaned = super().clean()
@@ -200,27 +233,34 @@ class AnswerForm(forms.Form):
 class StoryForm(forms.Form):
     """What the voluntary story sends. Nothing in it is ever required: an
     empty story is simply no story, and the screen says so. It is no longer
-    than the session keeps, and the browser may not type past that."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, auto_id="iv-story-%s", **kwargs)
+    than the revision keeps, and the browser may not type past that."""
 
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     nonce = forms.CharField(min_length=16, max_length=64, widget=forms.HiddenInput)
-    text = forms.CharField(
-        required=False,
-        strip=False,
-        max_length=settings.MAX_STORY_CHARS,
-        widget=forms.Textarea(
-            attrs={"rows": 7, "class": "iv-area", "aria-describedby": "iv-story-hint"}
-        ),
-    )
+    # Whether the words the browser sent held invisible formatting characters.
+    removed = False
+
+    def __init__(self, *args, limit, **kwargs):
+        super().__init__(*args, auto_id="iv-story-%s", **kwargs)
+        # The text: not stripped, and no longer than the revision the trip is
+        # in, said by the browser and checked before the session is asked.
+        self.fields["text"] = forms.CharField(
+            required=False,
+            strip=False,
+            max_length=limit,
+            widget=forms.Textarea(
+                attrs={"rows": 7, "class": "iv-area", "aria-describedby": "iv-story-hint"}
+            ),
+        )
 
     def clean_text(self):
         text = self.cleaned_data["text"]
-        if not text.strip():
+        visible = _visible(text)
+        self.removed = visible != text
+        if not visible.strip():
+            # Characters nobody can see are no story either.
             raise ValidationError("The story is empty.", code="empty")
-        return text
+        return visible
 
     def notice(self) -> str:
         refused = self.errors.get("text")
@@ -277,9 +317,10 @@ def _nonce() -> str:
     return secrets.token_hex(16)
 
 
-def _limit(lang: str) -> str:
-    """The story limit as the page says it, grouped in the language of the trip."""
-    number = f"{settings.MAX_STORY_CHARS:,}"
+def _limit(trip, lang: str) -> str:
+    """The story limit as the page says it, grouped in the language of the
+    trip: the limit of the revision the trip is in."""
+    number = f"{_story_limit(trip):,}"
     return number.replace(",", " ") if lang == "ru" else number
 
 
@@ -343,11 +384,31 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
         or bool(shown.get("story_open"))
     )
 
+    # The limit of one text on the forms of this screen: the revision's.
+    limit = _story_limit(trip)
+    answer = (
+        AnswerForm(
+            limit=limit,
+            initial={
+                "interaction_id": shown["interaction_id"],
+                "question_version": shown["question_version"],
+                "revision": revision,
+                "nonce": _nonce(),
+                "text": answer_text,
+            },
+        )
+        if shown
+        else None
+    )
+    story = StoryForm(
+        limit=limit, initial={"text": story_text, "revision": revision, "nonce": _nonce()}
+    )
+
     return {
         "trip": trip,
         "lang": lang,
         # The story limit, as the hints and the field notices say it.
-        "limit": _limit(lang),
+        "limit": _limit(trip, lang),
         # The skip statuses the page draws a button for; any other value of
         # the plan is left alone (it is not the page's word to send).
         "skips": SKIPS,
@@ -359,18 +420,8 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
         "field": field,
         "unsent": unsent,
         "story_open": story_open,
-        "answer": AnswerForm(
-            initial={
-                "interaction_id": shown["interaction_id"],
-                "question_version": shown["question_version"],
-                "revision": revision,
-                "nonce": _nonce(),
-                "text": answer_text,
-            }
-        )
-        if shown
-        else None,
-        "story": StoryForm(initial={"text": story_text, "revision": revision, "nonce": _nonce()}),
+        "answer": answer,
+        "story": story,
         "stop": CommandForm(initial={"revision": revision}) if shown else None,
         "resume": CommandForm(initial={"revision": revision})
         if state is not None and state["stopped"] and state["resume_allowed"]
@@ -426,9 +477,13 @@ def _screen(
     )
 
 
-def _back(trip_id, notice: str):
-    """Back to the screen, with the notice to show on it."""
-    return redirect(f"{reverse('interview', args=[trip_id])}?after={notice}")
+def _back(trip_id, notice: str | None = None, note: str | None = None):
+    """Back to the screen, with what the query string says of the last
+    command: the notice to show, and the note of what the page did to the
+    words (``note`` is ``stripped``, or absent)."""
+    query = [f"after={notice}" if notice else "", f"note={note}" if note else ""]
+    suffix = "?" + "&".join(part for part in query if part) if any(query) else ""
+    return redirect(f"{reverse('interview', args=[trip_id])}{suffix}")
 
 
 @login_required
@@ -448,6 +503,13 @@ def page(request, trip_id):
         # A resume that changed nothing, come back to a screen that runs: the
         # truth there is that the interview was already running.
         context["notice"] = RUNNING
+    if request.GET.get("note") == STRIPPED:
+        # What the page did to the words before it sent them — said above the
+        # screen, or inside the story when the story is what was sent.
+        if after in STORY_NOTICES:
+            context["story_stripped"] = True
+        else:
+            context["stripped"] = True
     return render(request, TEMPLATE, context, status=status)
 
 
@@ -479,7 +541,7 @@ def _answer_refused(request, trip, form):
 def answer(request, trip_id):
     """Store one answer and come back to the screen, which shows what is current."""
     trip = _owned(request, trip_id)
-    form = AnswerForm(request.POST)
+    form = AnswerForm(request.POST, limit=_story_limit(trip))
     if not form.is_valid():
         return _answer_refused(request, trip, form)
     try:
@@ -498,6 +560,8 @@ def answer(request, trip_id):
             status=error.status,
         )
         return render(request, TEMPLATE, context, status=status)
+    if form.removed:
+        return _back(trip.id, note=STRIPPED)
     return redirect("interview", trip_id=trip.id)
 
 
@@ -507,7 +571,7 @@ def answer(request, trip_id):
 def story(request, trip_id):
     """Keep a voluntary story and come back to the screen, which says it is saved."""
     trip = _owned(request, trip_id)
-    form = StoryForm(request.POST)
+    form = StoryForm(request.POST, limit=_story_limit(trip))
     if not form.is_valid():
         refused_text = form.errors.get("text")
         if "max_length" in (_codes(refused_text) if refused_text else []) and form.data.get("text"):
@@ -533,7 +597,7 @@ def story(request, trip_id):
             status=error.status,
         )
         return render(request, TEMPLATE, context, status=status)
-    return _back(trip.id, SAVED)
+    return _back(trip.id, SAVED, note=STRIPPED if form.removed else None)
 
 
 def _command(request, trip, command, notice: str):

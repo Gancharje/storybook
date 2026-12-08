@@ -7,7 +7,9 @@ drawn, and the focus ring is drawn on the label. ``photos`` is the list of the
 interaction, in its order; a photo whose thumbnail is a path of this site
 shows that thumbnail with its alt text, and one that is not shows no image at
 all. The reference of the chosen photo is what the form sends, as the plan
-wrote it.
+wrote it. A stage the plan marks as context-only says so next to its
+photos: a photo there places the part of the trip in its context, and is
+no leading photo.
 
 The secondary choice is drawn only when the plan names one of the five skip
 statuses the page knows; any other value of the plan is not drawn and never
@@ -36,6 +38,7 @@ required.
   {% if photos %}
   <fieldset class="iv-group">
     <legend class="iv-vh">{% include "web/interview/_t.html" with ru="Фотографии" en="Photos" %}</legend>
+    {% if interaction.context_only %}<p class="iv-context">{% include "web/interview/_t.html" with ru="Фото для контекста" en="A photo for context" %}</p>{% endif %}
     <div class="iv-photos">
       {% for photo in photos %}
       <div class="iv-photo">
