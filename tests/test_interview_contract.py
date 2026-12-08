@@ -381,9 +381,10 @@ def test_a_story_after_stop_is_kept_and_does_not_resume_the_interview(spicy):
         (None, 400, "invalid"),
         ("", 422, "invalid_input"),
         ("   \n ", 422, "invalid_input"),
+        (chr(0x200B), 422, "invalid_input"),
         (5, 400, "invalid"),
     ],
-    ids=["absent", "empty", "blank", "not a string"],
+    ids=["absent", "empty", "blank", "format characters only", "not a string"],
 )
 def test_a_story_without_words_is_refused(spicy, text, status, code):
     before = counts(spicy.trip)

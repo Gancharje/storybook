@@ -75,9 +75,8 @@ ALONE = "An option that states nothing stands alone: choose it or the others."
 NO_TEXT = "This question does not ask for text."
 EMPTY_TEXT = "The text is empty."
 EMPTY_ANSWER = "The answer holds nothing to store."
-EMPTY_STORY = "The story is empty."
-STORY_TOO_LONG = "The story is longer than this trip keeps: {limit} characters at most."
-STORY_UNSTORABLE = "The story holds a character that cannot be stored."
+TEXT_TOO_LONG = "The text is longer than this trip keeps: {limit} characters at most."
+TEXT_UNSTORABLE = "The text holds a character that cannot be stored."
 STORY_LIMIT = "This trip already keeps its {limit} stories."
 NOT_A_RECORD = "That is not a {kind} of this trip."
 STALE = "The question shown is not the current one. Take the current interaction."
@@ -598,7 +597,7 @@ def _replayed(earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
     }
 
 
-def _choice(shown: dict, options: list[dict], command: dict) -> _Choice:
+def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
     """What the person answered, checked against what the prompt offered
     (``shown``) and against the options of the variant as the plan holds them
     (``options``: their status is not on the screen): 422 ``invalid_input`` for
@@ -638,8 +637,8 @@ def _choice(shown: dict, options: list[dict], command: dict) -> _Choice:
         hero = str(ref)
     if text is not None and not shown["free_text"]:
         raise unprocessable("invalid_input", NO_TEXT, {"text": [NO_TEXT]})
-    if text is not None and not text.strip():
-        raise unprocessable("invalid_input", EMPTY_TEXT, {"text": [EMPTY_TEXT]})
+    if text is not None:
+        _text_problems(text, limits)
     # An option that states nothing makes the answer say so; an option that
     # states something -- or several that do not all say the same -- is
     # answered.
@@ -873,10 +872,9 @@ def answer(
                 STALE,
                 {"interaction_id": str(current.id), "question_version": current.question_version},
             )
-        choice = _choice(current.shown, current.variant.options, command)
-        return _store(
-            trip, revision, trips.limits_of(trip), session, plan, current, choice, key, fingerprint
-        )
+        limits = trips.limits_of(trip)
+        choice = _choice(current.shown, current.variant.options, command, limits)
+        return _store(trip, revision, limits, session, plan, current, choice, key, fingerprint)
 
 
 def _store(
@@ -932,23 +930,27 @@ def _store(
 # --- A story ------------------------------------------------------------------
 
 
-def _story_problems(text: str, limits) -> None:
-    """A story is words that can be stored, and no longer than the revision
-    of the trip keeps: 422 ``invalid_input`` naming the text."""
-    if not text.strip():
-        raise unprocessable("invalid_input", EMPTY_STORY, {"text": [EMPTY_STORY]})
+def _text_problems(text: str, limits) -> None:
+    """One rule for free text, the answer to a cue and a story alike: words
+    that can be stored, and no longer than the revision of the trip keeps. A
+    text of format characters alone -- zero-width, bidi controls, the soft
+    hyphen -- is an empty text: ``str.strip`` does not remove them. 422
+    ``invalid_input`` naming the text."""
+    words = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    if not words.strip():
+        raise unprocessable("invalid_input", EMPTY_TEXT, {"text": [EMPTY_TEXT]})
     if len(text) > limits.max_story_chars:
         raise unprocessable(
             "invalid_input",
-            STORY_TOO_LONG.format(limit=limits.max_story_chars),
-            {"text": [STORY_TOO_LONG.format(limit=limits.max_story_chars)]},
+            TEXT_TOO_LONG.format(limit=limits.max_story_chars),
+            {"text": [TEXT_TOO_LONG.format(limit=limits.max_story_chars)]},
         )
     if any(
-        unicodedata.category(char) == "Cs"
+        unicodedata.category(char) in ("Cs", "Cf")
         or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
         for char in text
     ):
-        raise unprocessable("invalid_input", STORY_UNSTORABLE, {"text": [STORY_UNSTORABLE]})
+        raise unprocessable("invalid_input", TEXT_UNSTORABLE, {"text": [TEXT_UNSTORABLE]})
 
 
 def _about(trip, revision, command: dict) -> None:
@@ -1009,7 +1011,7 @@ def story(
         if earlier is not None:
             return _replayed(earlier, fingerprint, Answer.Kind.STORY)
         limits = trips.limits_of(trip)
-        _story_problems(command["text"], limits)
+        _text_problems(command["text"], limits)
         _about(trip, revision, command)
         kept = Answer.objects.filter(trip_id=trip.pk, kind=Answer.Kind.STORY).count()
         if kept >= limits.max_story_submissions:

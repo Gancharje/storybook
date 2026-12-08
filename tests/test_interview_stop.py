@@ -32,6 +32,7 @@ from tests.test_interview_kit import (
     delta,
     first_option,
     new_key,
+    option,
     refused,
     say,
     session_of,
@@ -347,9 +348,10 @@ def test_a_story_may_say_what_it_is_about_and_nothing_else(book):
         (None, 400, "invalid"),
         ("", 422, "invalid_input"),
         ("   \n ", 422, "invalid_input"),
+        (chr(0x200B), 422, "invalid_input"),
         (5, 400, "invalid"),
     ],
-    ids=["absent", "empty", "blank", "not a string"],
+    ids=["absent", "empty", "blank", "format characters only", "not a string"],
 )
 def test_a_story_without_words_is_refused(book, text, status, code):
     before = counts(book.trip)
@@ -362,7 +364,7 @@ def test_a_story_is_no_longer_than_the_revision_of_the_trip_keeps(book):
     limit = trips.limits_of(book.trip).max_story_chars
     edge = "с" * limit
     services.story(book.trip, text=edge, idempotency_key=new_key())
-    too_long = services.STORY_TOO_LONG.format(limit=limit)
+    too_long = services.TEXT_TOO_LONG.format(limit=limit)
     error = refused(
         services.story, "invalid_input", 422, book.trip, text=f"{edge}с", idempotency_key=new_key()
     )
@@ -371,13 +373,51 @@ def test_a_story_is_no_longer_than_the_revision_of_the_trip_keeps(book):
 
 
 def test_a_story_that_cannot_be_stored_is_refused_and_line_breaks_are_words(book):
-    for bad in ("\ud800", "a\x00b", "a\x07b"):
+    for bad in ("\ud800", "a\x00b", "a\x07b", "a\u202eb"):
         error = refused(
             services.story, "invalid_input", 422, book.trip, text=bad, idempotency_key=new_key()
         )
-        assert error.details == {"text": [services.STORY_UNSTORABLE]}
+        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
     kept = services.story(book.trip, text="Строка\nтаб\tвозврат\r", idempotency_key=new_key())
     assert Answer.objects.get(id=kept["answer_id"]).text == "Строка\nтаб\tвозврат\r"
+
+
+# The cue of the last stage answers with free text too: one rule for both.
+
+
+def to_the_cue(spicy) -> dict:
+    """Answer the three stages before the cue and return the prompt that asks
+    for words."""
+    option(spicy, "s1_taste")
+    option(spicy, "s2_spicy")
+    say(spicy, asset_id=current(spicy)["photos"][0]["ref"])
+    shown = current(spicy)
+    assert (shown["stage"], shown["free_text"]) == (4, True)
+    return shown
+
+
+def test_a_cue_is_no_longer_than_the_revision_of_the_trip_keeps(spicy):
+    shown = to_the_cue(spicy)
+    limit = trips.limits_of(spicy.trip).max_story_chars
+    before = counts(spicy.trip)
+    error = refused(say, "invalid_input", 422, spicy, shown, text="с" * (limit + 1))
+    too_long = services.TEXT_TOO_LONG.format(limit=limit)
+    assert (error.message, error.details) == (too_long, {"text": [too_long]})
+    assert counts(spicy.trip) == before
+    # The prompt still waits: nothing was stored and nothing moved.
+    assert current(spicy) == shown
+
+
+def test_a_cue_that_cannot_be_stored_is_refused(spicy):
+    shown = to_the_cue(spicy)
+    before = counts(spicy.trip)
+    for bad in ("\ud800", "a\x00b", "a\u202eb"):
+        error = refused(say, "invalid_input", 422, spicy, shown, text=bad)
+        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
+    error = refused(say, "invalid_input", 422, spicy, shown, text=chr(0x200B))
+    assert error.details == {"text": [services.EMPTY_TEXT]}
+    assert counts(spicy.trip) == before
+    assert current(spicy) == shown
 
 
 def test_no_more_stories_than_the_revision_of_the_trip_keeps(book):
