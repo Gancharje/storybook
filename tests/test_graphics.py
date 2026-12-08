@@ -466,9 +466,10 @@ def test_an_edge_to_itself_is_refused():
     assert raised.value.code == "self_route"
 
 
-def test_a_relation_with_no_free_band_on_its_ray_is_refused():
-    # A card too small for the relation's halo: both rays of the edge are
-    # occupied or out of the slot within one pitch, and the map is refused.
+def test_the_flattest_contract_shape_without_room_refuses_its_node_labels():
+    # A card at the flattest shape the contract gives V11 (3:2) and too
+    # small for anything: the node labels cannot fit their tight boxes and
+    # refuse the map before any relation is placed (probe6 test 1 pins it).
     payload = {
         "nodes": [
             {"id": "n0", "label": "Прага", "source_refs": ["claim:n0"]},
@@ -480,13 +481,14 @@ def test_a_relation_with_no_free_band_on_its_ray_is_refused():
     with pytest.raises(Refusal) as raised:
         render(req("V11", payload), Slot(30.0, 20.0))
     assert raised.value.code == "does_not_fit"
+    assert "does not fit its box" in raised.value.message
 
 
-def test_a_dense_map_refuses_its_relations_when_no_band_is_free():
-    # Eight nodes in the 2:1 shape of the contract: the node labels fit
-    # their boxes, but the rows sit so tight that the occupied bands of the
-    # relations merge and run past the pitch -- the walk stops with no free
-    # band, and the relations refuse, never landing beside a stranger.
+def test_a_dense_map_outside_the_contract_range_refuses_too_small_type():
+    # The slot is 2:1 -- outside V11's contract range of 1:1 to 3:2 -- and
+    # too tight for the node labels: their type would fall below the
+    # minimum of spec/04, and the drawing refuses (the relations are placed
+    # first, but the type refusal is what names the true reason here).
     payload = {
         "nodes": [
             {"id": f"n{index}", "label": "Город", "source_refs": [f"claim:n{index}"]}
@@ -501,6 +503,37 @@ def test_a_dense_map_refuses_its_relations_when_no_band_is_free():
     with pytest.raises(Refusal) as raised:
         render(req("V11", payload), Slot(80.0, 40.0))
     assert raised.value.code == "does_not_fit"
+    assert "below the minimum" in raised.value.message
+
+
+def test_a_relation_with_no_free_band_at_a_contract_shape():
+    # Ten nodes in the flattest contract shape (3:2): the node labels fit
+    # their boxes, but the long relation of the top row finds no free band
+    # on either ray -- the crossing edges' lines and halos occupy the bands
+    # beside its boxes, and the walk is occupied past the pitch on the way
+    # down. The relation refuses by its own message.
+    names = ["Город"] * 10
+    payload = {
+        "nodes": [
+            {"id": f"n{index}", "label": name, "source_refs": [f"claim:n{index}"]}
+            for index, name in enumerate(names)
+        ],
+        "edges": [
+            {
+                "a": "n0",
+                "b": "n1",
+                "relation": "путешественниками",
+                "source_refs": ["claim:e"],
+            },
+            {"a": "n2", "b": "n9", "relation": "автобус", "source_refs": ["claim:e"]},
+            {"a": "n3", "b": "n8", "relation": "машина", "source_refs": ["claim:e"]},
+        ],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), Slot(80.0, 53.3))
+    assert raised.value.code == "does_not_fit"
+    assert "has no free place" in raised.value.message
 
 
 @pytest.mark.parametrize("height", [40.0, 49.0, 54.0])
