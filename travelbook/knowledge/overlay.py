@@ -77,14 +77,16 @@ def boxes_of(kept: PhotoAnalysis) -> list[Candidate]:
     return found
 
 
-def font() -> ImageFont.ImageFont:
-    """A font that writes the labels of the trip's language. The one of the
-    project's pages when it is there; Pillow's own otherwise."""
+def font() -> ImageFont.FreeTypeFont | None:
+    """The pinned font of the project's pages (``TRAVELBOOK_FONT_ROOT``), with
+    the letters of every language a trip is written in; None when the fonts
+    are not there -- the legend then says so instead of drawing the boxes the
+    fallback writes for what it cannot show."""
     path = settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
     try:
         return ImageFont.truetype(str(path), FONT_SIZE)
     except OSError:
-        return ImageFont.load_default(size=FONT_SIZE)
+        return None
 
 
 def one_line(text: str) -> str:
@@ -159,12 +161,21 @@ def draw(proxy: bytes, boxes: Sequence[Candidate], *, max_side: int = MAX_SIDE) 
     picture.paste(image, (0, band))
     pen = ImageDraw.Draw(picture)
     face = font()
+    if face is None:
+        # The fallback writes a box for every letter it cannot show: the
+        # labels are withheld, and the picture says why.
+        pen.text(
+            (MARGIN, 5),
+            "The pinned fonts are missing: the labels of the boxes are not drawn.",
+            INK,
+        )
     for number, candidate in enumerate(boxes, start=1):
         colour = COLOURS[(number - 1) % len(COLOURS)]
-        label = _fitted(
-            pen, f"{number} {one_line(candidate.label)}", face, image.width - 2 * MARGIN
-        )
-        pen.text((MARGIN, 5 + (number - 1) * LINE_HEIGHT), label, INK, face)
+        if face is not None:
+            label = _fitted(
+                pen, f"{number} {one_line(candidate.label)}", face, image.width - 2 * MARGIN
+            )
+            pen.text((MARGIN, 5 + (number - 1) * LINE_HEIGHT), label, INK, face)
         x0, y0, x1, y1 = pixels(candidate.bbox, image.size)
         top = y0 + band
         box = (x0, top, x1, y1 + band)

@@ -22,7 +22,7 @@ from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, outside, png
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import l1, l1_job, overlay
-from travelbook.knowledge.overlay import COLOURS, PAPER
+from travelbook.knowledge.overlay import COLOURS, MARGIN, PAPER
 
 # The command's setup analyses photos through the handler: outside a
 # transaction, as the handler demands.
@@ -152,6 +152,46 @@ def test_a_label_is_written_on_one_line():
         "1 чашка (visible) 0.1 0.2 0.5 0.8",
         "2 ложка (uncertain) 0.6 0.1 0.9 0.9",
     ]
+
+
+@override_settings(TRAVELBOOK_FONT_ROOT=Path("the-pinned-fonts-are-not-there"))
+def test_without_the_pinned_fonts_the_legend_says_so_instead_of_drawing_boxes():
+    """The fallback of the font writes a box for every letter it cannot show:
+    the labels are withheld instead, the picture says why on the first line,
+    and the boxes and their numbers are drawn as with the fonts."""
+    picture = opened(overlay.draw(png(), [SURE, UNSURE]))
+    band = overlay.band_height(2)
+    # The note is written on the first line of the band.
+    assert any(picture.getpixel((x, 12)) != PAPER for x in range(MARGIN, MARGIN + 300))
+    # No label is written on the second line of the band.
+    assert all(
+        picture.getpixel((x, 5 + overlay.LINE_HEIGHT + 8)) == PAPER
+        for x in range(MARGIN, 639 - MARGIN)
+    )
+    # The boxes and their numbers are drawn as with the fonts: the square of
+    # the first box holds more than its own colour -- the number on it.
+    x0, y0, x1, y1 = overlay.pixels(SURE.bbox, (640, 480))
+    assert picture.getpixel((x0, y0 + band)) == COLOURS[0]
+    square = {
+        picture.getpixel((x, y))
+        for y in range(y0 + band + 3, min(y1 + band, y0 + band + 20))
+        for x in range(x0 + 6, min(x1, x0 + overlay.TAG))
+    }
+    assert square != {COLOURS[0]}
+
+
+def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root():
+    """With the fonts at ``TRAVELBOOK_FONT_ROOT`` -- the default, the lane's
+    ``.fonts`` -- the labels are written in the letters of the trip: every
+    line of the list holds ink, down to the letter that a fallback could not
+    show."""
+    picture = opened(overlay.draw(png(), [SURE, UNSURE]))
+    band = overlay.band_height(2)
+    for line in range(2):
+        assert any(
+            picture.getpixel((x, 5 + line * overlay.LINE_HEIGHT + 8)) != PAPER
+            for x in range(MARGIN, 639 - MARGIN)
+        ), line
 
 
 # --- What the command writes -----------------------------------------------------

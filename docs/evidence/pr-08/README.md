@@ -67,18 +67,23 @@ through the real job with the fixture outputs, and the command wrote the
 overlays into the private storage; one of them is copied here. The picture
 shows the photo with the box of the object candidate the analysis located
 (the cup: 0.2 0.25 0.7 0.8) and the line above it saying what the number
-stands for.
+stands for — written in the pinned font of `TRAVELBOOK_FONT_ROOT` (the
+repository's `.fonts`, fetched by `tools/fetch_fonts.py`); where the fonts
+are missing, the legend says so instead of drawing boxes.
 
-Regenerate it the same way — from the lane root, with the project venv:
+Regenerate it with the command of the repository, on any trip whose photos
+are analysed (a trip is prepared offline the way the tests of
+`tests/test_l1_overlay.py` prepare theirs — drawn photos through
+`trips.services.add_assets`, analysed through the job with the fixture
+outputs). From the lane root, with the project venv:
 
     DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b8 \
     DJANGO_SETTINGS_MODULE=travelbook.settings.test \
-    python -m manage migrate --no-input          # once, if lane_b8 is not migrated
-    python ../../zcode-env/scratch/make_overlay_artifact.py
+    python -m manage l1_overlay <trip id> --model <model id>
 
-The scratch script adds two drawn photos, analyses them through the job with
-the fixture outputs, runs the command, copies the first overlay here, and
-deletes the trip again, so the database keeps nothing.
+The command prints, per photo, the key of its overlay in the private
+storage; the artifact is one of those files, copied here. The full suite:
+in CI on the head the Lead pushes.
 
 ## Not run
 
