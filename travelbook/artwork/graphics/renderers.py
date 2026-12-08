@@ -852,7 +852,7 @@ def _crosses(
     return t0 <= t1
 
 
-def _min_offset(
+def _occupied(
     cx: float,
     cy: float,
     dx: float,
@@ -861,16 +861,16 @@ def _min_offset(
     half_w: float,
     half_h: float,
     clear: float,
-) -> float:
-    """The smallest distance along (dx, dy) from (cx, cy) at which a
-    rectangle of these half sizes, centred there, clears every box. The ray
-    may leave one box and enter another; the walk passes the whole occupied
-    stretch of the ray."""
-    intervals: list[tuple[float, float]] = []
+    limit: float,
+) -> list[tuple[float, float]]:
+    """The merged stretches of the ray from (cx, cy) along (dx, dy) -- within
+    ``limit`` -- on which a rectangle of these half sizes, centred there,
+    meets a box."""
+    intervals: list[list[float]] = []
     for x0, y0, x1, y1 in boxes:
         low_x, high_x = x0 - half_w - clear, x1 + half_w + clear
         low_y, high_y = y0 - half_h - clear, y1 + half_h + clear
-        t0, t1 = 0.0, float("inf")
+        t0, t1 = 0.0, limit
         inside = True
         for delta, start, low, high in ((dx, cx, low_x, high_x), (dy, cy, low_y, high_y)):
             if abs(delta) < 1e-9:
@@ -883,16 +883,15 @@ def _min_offset(
                     first, second = second, first
                 t0, t1 = max(t0, first), min(t1, second)
         if inside and t1 >= t0 and t1 >= 0:
-            intervals.append((max(t0, 0.0), t1))
-    if not intervals:
-        return 0.0
+            intervals.append([max(t0, 0.0), min(t1, limit)])
     intervals.sort()
-    reach = 0.0
+    merged: list[list[float]] = []
     for start, end in intervals:
-        if start > reach:
-            break
-        reach = max(reach, end)
-    return reach
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(start, end) for start, end in merged]
 
 
 def _label_anchor(
@@ -949,21 +948,31 @@ def _label_anchor(
             rect = clear_at(cx, cy)
             if rect is not None:
                 return (cx, cy, rect)
-    # Off the edge: both sides of the midpoint, smallest offset first, a
-    # bounded walk that never strays further than one pitch from the edge.
+    # Off the edge: both sides of the midpoint, at the smallest offset that
+    # clears the boxes. The walk stops where the next occupied band begins
+    # along the ray -- a label never skips an occupied band to land in a
+    # later one, far from its own edge.
     mid_x, mid_y = x1 + 0.5 * dx, y1 + 0.5 * dy
     step = height + 1.6
     for side in (1, -1):
-        base = _min_offset(mid_x, mid_y, px * side, py * side, boxes, half_w, half_h, _EDGE_CLEAR)
-        offset = base
-        hops = 0
-        while offset <= pitch and hops <= 6:
+        occupied = _occupied(
+            mid_x, mid_y, px * side, py * side, boxes, half_w, half_h, _EDGE_CLEAR, pitch
+        )
+        band_start, band_end = 0.0, pitch
+        for start, end in occupied:
+            if start > band_start:
+                band_end = start  # the walk stops where this occupied band begins
+                break
+            band_start = end
+        if band_start >= band_end:
+            continue  # occupied all the way to the limit: no free band
+        offset = band_start
+        while offset < band_end:
             cx, cy = mid_x + px * side * offset, mid_y + py * side * offset
             rect = clear_at(cx, cy)
             if rect is not None:
                 return (cx, cy, rect)
-            offset = base + step * (hops + 1)
-            hops += 1
+            offset += step
     return None
 
 
@@ -1066,7 +1075,10 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         (x1, y1), (x2, y2) = positions[start], positions[end]
         segments[(start, end)] = (x1, y1, x2, y2)
         doc.line(x1, y1, x2, y2, stroke=INK_SOFT, stroke_width="0.4")
+    # Every label is placed before anything of it is drawn: a map on which
+    # one relation finds no place is refused whole, never half drawn.
     placed: list[tuple[float, float, float, float]] = []
+    anchors: list[tuple[float, float, float, float, str]] = []
     for start, end, relation in relations:
         (x1, y1), (x2, y2) = positions[start], positions[end]
         halo_w = max(8.0, len(relation) * relation_size * LETTER_MAX + 2.4)
@@ -1099,6 +1111,8 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             )
         cx, cy, rect = found
         placed.append(rect)
+        anchors.append((cx, cy, halo_w, halo_h, relation))
+    for cx, cy, halo_w, halo_h, relation in anchors:
         doc.rect(cx - halo_w / 2, cy - halo_h / 2, halo_w, halo_h, fill=PAPER, opacity="0.92")
         doc.text(
             cx,

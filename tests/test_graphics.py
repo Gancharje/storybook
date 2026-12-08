@@ -377,9 +377,12 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
             )
 
 
-def test_each_label_of_the_four_node_sample_is_nearer_its_own_edge():
-    # The sample payload of the visual review: 'поезд' belongs to Прага–Вена
-    # and 'машина' to Будапешт–Любляна, and the drawing says so.
+@pytest.mark.parametrize("height", [55.0, 58.0, 60.0, 62.0])
+def test_each_label_of_the_four_node_sample_is_nearer_its_own_edge(height):
+    # The sample payload of the visual review, over the slot heights the
+    # schematic's shapes allow: 'поезд' belongs to Прага–Вена and 'машина'
+    # to Будапешт–Любляна, at every one of them -- the walk of a label stops
+    # where the next occupied band begins, so none lands beside a stranger.
     payload = {
         "nodes": [
             {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
@@ -394,9 +397,11 @@ def test_each_label_of_the_four_node_sample_is_nearer_its_own_edge():
         ],
         "schematic": True,
     }
-    slot = Slot(80.0, 62.0, "topic:t1")
+    slot = Slot(80.0, height, "topic:t1")
     made = render(req("V11", payload), slot)
     assert_safe(made)
+    baseline = next(text.y for text in made.texts if text.content == "поезд")
+    assert baseline < 12  # above its own edge, never down by the bottom row
     relations = ("поезд", "автобус", "машина")
     lines = _edge_lines(made)
     assert len(lines) == 3
