@@ -33,6 +33,8 @@ from PIL import Image, ImageDraw
 
 from tests import handoff
 from tests.test_surface import THE_TABLE
+from travelbook.artwork import capabilities
+from travelbook.artwork import services as artwork
 from travelbook.catalog import files, lifecycle, registry, rules, services
 from travelbook.catalog.models import Component, ComponentRequest, Origin, RequestStatus
 from travelbook.catalog.refs import component_ref
@@ -262,6 +264,15 @@ def sha256(data: bytes) -> str:
 
 
 GEN = {"model_call": "2f0a6a8e-3c6b-4d8e-9f10-112233445566", "model_id": "runware:400@4", "seed": 7}
+
+# The profiles a file is registered under: ready means a producer of the
+# build the profile names stands behind it (ADR-0048). This build's own
+# profile writes text and makes no file.
+PHOTOS = capabilities.Profile({"photo"})
+CUTOUTS = capabilities.Profile({"cutout"})
+VECTORS = capabilities.Profile({"vector"})
+ART = capabilities.Profile({"generated"})
+TEXT_ONLY = capabilities.current()
 
 
 # --- The registry ---------------------------------------------------------------
@@ -724,7 +735,7 @@ def test_a_file_is_measured_not_believed(world, trip):
     key = stored_file(trip, data, "png")
 
     component = lifecycle.register_file(
-        hero, key, origin="document", made_by="photo@1", provenance_value=HOST
+        hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
     )
 
     assert (component.content_hash, component.file_key, component.text) == (sha256(data), key, "")
@@ -742,7 +753,7 @@ def test_a_file_is_measured_not_believed(world, trip):
     # The same file again: nothing is made twice.
     assert (
         lifecycle.register_file(
-            hero, key, origin="document", made_by="photo@1", provenance_value=HOST
+            hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
         ).pk
         == component.pk
     )
@@ -757,6 +768,7 @@ def test_a_file_is_measured_not_believed(world, trip):
         made_by="photo@1",
         provenance_value=HOST,
         geometry={"focal": [0.5, 0.5]},
+        profile=PHOTOS,
     )
     assert made.content_hash == sha256(landscape)
     assert made.geometry == {"focal": [0.5, 0.5], "width": 12, "height": 4, "alpha": False}
@@ -766,7 +778,12 @@ def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
     handoff.context(world, trip)
     hero = services.create_request(trip, item(), producer="host")
     lifecycle.approve(trip, hero)
-    fields = {"origin": "document", "made_by": "photo@1", "provenance_value": HOST}
+    fields = {
+        "origin": "document",
+        "made_by": "photo@1",
+        "provenance_value": HOST,
+        "profile": PHOTOS,
+    }
 
     def register(key, **changes):
         return lifecycle.register_file(hero, key, **(fields | changes))
@@ -822,6 +839,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
         origin="diagram",
         made_by="vector@1",
         provenance_value=HOST,
+        profile=VECTORS,
     )
     assert (made.content_hash, made.geometry, made.origin) == (
         sha256(data),
@@ -836,7 +854,13 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
     photo = services.create_request(trip, item(), producer="host")
     with pytest.raises(ValueError, match="V01 is not made as 'generated'"):
         lifecycle.register_file(
-            photo, "k", origin="generated", made_by="art@1", provenance_value=HOST, generator=GEN
+            photo,
+            "k",
+            origin="generated",
+            made_by="art@1",
+            provenance_value=HOST,
+            generator=GEN,
+            profile=ART,
         )
     inset = services.create_request(
         trip,
@@ -852,12 +876,12 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
     )
     with pytest.raises(ValueError, match="V10 is not made as 'document'"):
         lifecycle.register_file(
-            inset, "k", origin="document", made_by="photo@1", provenance_value=HOST
+            inset, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
         )
     story = text_spec(world, trip)
     with pytest.raises(ValueError, match="only a request for a file takes a file"):
         lifecycle.register_file(
-            story, "k", origin="document", made_by="photo@1", provenance_value=HOST
+            story, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
         )
     with pytest.raises(ValueError, match="only a text request takes a text"):
         services.add_text(photo, "текст", provenance_value=L5)
@@ -869,6 +893,7 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
         made_by="photo@1",
         provenance_value=HOST,
         generator=GEN,
+        profile=PHOTOS,
     ) == [
         {"path": "$.generator", "code": "generator", "message": "is given only for generated art"}
     ]
@@ -888,6 +913,7 @@ def test_a_cutout_needs_real_transparency(world, trip):
             origin="photo_crop",
             made_by="cutout@1",
             provenance_value=HOST,
+            profile=CUTOUTS,
         )
 
     # An opaque PNG, and a PNG whose alpha channel is never used, are not a cutout.
@@ -910,7 +936,13 @@ def test_generated_art_is_registered_only_for_a_scheduled_production(world, trip
 
     def register():
         return lifecycle.register_file(
-            spec, key, origin="generated", made_by="art@1", provenance_value=HOST, generator=GEN
+            spec,
+            key,
+            origin="generated",
+            made_by="art@1",
+            provenance_value=HOST,
+            generator=GEN,
+            profile=ART,
         )
 
     error = conflict(register)
@@ -964,10 +996,42 @@ def test_nothing_is_made_for_a_candidate(world, trip):
         origin="document",
         made_by="photo@1",
         provenance_value=HOST,
+        profile=PHOTOS,
     )
     assert error.details == {"status": "candidate"} and Component.objects.count() == 0
     assert photo.status == "candidate" and lifecycle.component_of(photo) is None
     assert files.measure(trip.id, key, ("png",)).content_hash == sha256(data)
+
+
+def test_a_file_is_registered_only_where_a_producer_stands_behind_it(world, trip):
+    """Ready means a producer of this build stands behind the file: a file
+    for a production with no producer in the profile is refused, whatever
+    the producer that made it says (ADR-0048)."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    key = stored_file(trip, png(), "png")
+
+    error = conflict(
+        lifecycle.register_file,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=TEXT_ONLY,
+    )
+    assert error.details == {"type": "V01", "production": "photo"}
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "approved"
+    assert Component.objects.count() == 0
+
+    made = lifecycle.register_file(
+        hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+    )
+    assert hero.status == "ready" and lifecycle.component_of(hero).pk == made.pk
+    # And "ready" says so only while a producer stands behind the file.
+    assert artwork.availability(trip, hero, profile=TEXT_ONLY).ready is False
+    assert artwork.availability(trip, hero, profile=PHOTOS).ready is True
 
 
 # --- The status machine ---------------------------------------------------------

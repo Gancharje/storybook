@@ -66,6 +66,7 @@ from travelbook.core.refs import KINDS, Ref, resolve
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
+    from travelbook.artwork.capabilities import Profile
     from travelbook.contracts.checks import Expected
     from travelbook.trips.models import Trip
 
@@ -363,6 +364,7 @@ def register_file(
     geometry: dict | None = None,
     generator: dict | None = None,
     expected_revision: int | None = None,
+    profile: Profile,
 ) -> Component:
     """The file component made for a request, and the request is then ready.
 
@@ -376,12 +378,22 @@ def register_file(
     through a provider, never beside one. The request must have been selected
     (approved or queued): nothing is made for a candidate. A cutout (V02)
     must have real transparency with something in front of it.
+
+    ``profile`` is the ways of making a component that have a producer in
+    this build and configuration (``artwork.capabilities``): ready means a
+    producer stands behind the file, and a file for a production with none is
+    refused, whatever the producer that made it says (ADR-0048).
     """
     found_rule = rules.rule(request.type)
     if found_rule is None or found_rule.production == "text":
         raise ValueError("only a request for a file takes a file")
     if origin not in found_rule.origins:
         raise ValueError(f"{request.type} is not made as {origin!r}")
+    if not profile.can(found_rule.production):
+        raise conflict(
+            f"{request.type} is made by {found_rule.production}, which has no producer here",
+            {"type": request.type, "production": found_rule.production},
+        )
     problems = Problems()
     for problem in provenance.problems(provenance_value):
         problems.add("$.provenance", "provenance", problem)
