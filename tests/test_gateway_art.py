@@ -1,0 +1,733 @@
+"""The art road of PR-22: the gates, the UUID on the row before the first
+byte, the outcome table at the ledger, the validation of what was made, the
+private store, and what each refusal means for the job runner.
+
+Nothing here reaches a network: the transports are scripted or the live one
+over an HTTP step the test replaces. A fixture here is never live evidence;
+the live gate is ``manage.py art_probe --live --stage PR-22``, and it is
+blocked in this environment (no key, no authorized session)."""
+
+import base64
+import hashlib
+import io
+import json
+import struct
+import urllib.error
+import zlib
+from decimal import ROUND_CEILING, Decimal
+from pathlib import Path
+
+import pytest
+from django.utils import timezone
+from PIL import Image as PillowImage
+
+from travelbook.core import provenance
+from travelbook.core.errors import UNPROCESSABLE, ApiError
+from travelbook.core.storage import LocalStorage, parse_key
+from travelbook.gateway import art, budget, limiter
+from travelbook.gateway import transport as gateway_transport
+from travelbook.gateway.interface import Image
+from travelbook.gateway.models import BudgetLedger, ModelCall, Status
+from travelbook.gateway.transport import (
+    FLUX_AIR,
+    QWEN_AIR,
+    RunwareTransport,
+    TransportError,
+    Usage,
+)
+from travelbook.jobs.models import Job
+from travelbook.jobs.runner import _verdict
+
+SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "gateway" / "models_synthetic.json"
+FLUX = FLUX_AIR
+QWEN = QWEN_AIR
+FLUX_CEILING = Decimal("0.005")
+QWEN_PRICE = Decimal("0.02")
+D = Decimal
+
+# The requests of this file keep the smallest sizes the profiles admit.
+FLUX_SIZE = (128, 128)
+QWEN_SIZE = (512, 512)
+
+# A stand-in for the provider credential in tests: constant, uniform, not a key.
+SENTINEL = "sentinel-" + "y" * 16
+
+pytestmark = pytest.mark.django_db
+
+
+# --- What the tests hold -------------------------------------------------------------------
+
+
+def png_bytes(width: int, height: int, mode: str = "RGB", transparent: bool = False) -> bytes:
+    """A synthetic picture made here: a plain square of one colour. Nothing
+    of a person, nothing read from a file."""
+    image = PillowImage.new(
+        mode, (width, height), (40, 96, 160, 255) if mode == "RGBA" else (40, 96, 160)
+    )
+    if transparent:
+        image.putpixel((0, 0), (40, 96, 160, 0))
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def huge_declared_png(width: int = 30000, height: int = 30000) -> bytes:
+    """A PNG whose header declares far more pixels than this build reads."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"\x00" * height))
+        + chunk(b"IEND", b"")
+    )
+
+
+def ceilings_document(path: Path, *, with_flux: bool = True) -> Path:
+    """The operator-supplied ceilings document a test writes. The figure is
+    a test constant, and the document names its source, its date and who
+    approved it -- the shape the setting asks for."""
+    models = {}
+    if with_flux:
+        models[FLUX] = {
+            "usd_per_image": str(FLUX_CEILING),
+            "source": "operator of the test",
+            "date": "2026-12-08",
+            "approval": "test approval",
+        }
+    document = {"models": models}
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def stage_caps(path: Path, **caps: str) -> Path:
+    path.write_text(
+        json.dumps({"stage_caps_usd": caps, "authorization": {"authorized_total_usd": "5.00"}}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def configure(settings, tmp_path, **changes) -> None:
+    """A priced, capped run: the synthetic snapshot, a project budget, the
+    operator's ceiling for FLUX, and both art models configured."""
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.PROJECT_BUDGET_USD = D("1.00")
+    settings.DEV_TOTAL_BUDGET_USD = None
+    settings.DEV_STAGE_BUDGETS_PATH = None
+    settings.MAX_LLM_CALLS = None
+    settings.MAX_PROJECT_TOKENS = None
+    settings.MAX_ART_ATTEMPTS = 2
+    settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(tmp_path / "ceilings.json")
+    settings.RUNWARE_ART_SIMPLE_MODEL = FLUX
+    settings.RUNWARE_ART_COMPLEX_MODEL = QWEN
+    settings.RUNWARE_QWEN_ROUTE_CONFIRMED = False
+    for name, value in changes.items():
+        setattr(settings, name, value)
+
+
+class ScriptedImages:
+    """A transport with a script for ``infer_image``; every request it is
+    asked is recorded, and so is what the rows of the road held at that
+    moment -- the UUID must be there before the first byte is sent."""
+
+    def __init__(self, *script):
+        self.script = list(script)
+        self.requests = []
+        self.rows_when_asked = []
+
+    def complete(self, request):
+        raise AssertionError("the art road made no text call")
+
+    def infer_image(self, request):
+        self.requests.append(request)
+        self.rows_when_asked.append(
+            list(
+                ModelCall.objects.filter(operation=request.operation).values("task_uuid", "status")
+            )
+        )
+        step = self.script.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def answer(content: bytes, *, cost="0.00500000", seed=42, request_id="img-synthetic-1"):
+    """One ``Response`` of an image attempt: the base64 payload, the cost as
+    the provider returned it, the seed it used."""
+    return gateway_transport.Response(
+        content=base64.b64encode(content).decode("ascii"),
+        finish_reason="stop",
+        usage=Usage(),
+        provider_request_id=request_id,
+        cost_usd=None
+        if cost is None
+        else D(cost).quantize(D("0.00000001"), rounding=ROUND_CEILING),
+        duration_ms=12,
+        seed=seed,
+    )
+
+
+def refused(category, *, retry_after=None):
+    return TransportError(category, retry_after=retry_after)
+
+
+def road(transport, *, guard=None, limiter_=None):
+    return art.make_art_caller(transport=transport, guard=guard, limiter_=limiter_)
+
+
+def ask(made, *, operation="art_edit", references=(b"one-stripped-proxy",), **changes):
+    """One call of the road, with the smallest request the profile admits."""
+    values = {
+        "trip": changes.pop("trip"),
+        "operation": operation,
+        "positive_prompt": "a synthetic ink study of the supplied object",
+        "width": changes.pop("width", FLUX_SIZE[0]),
+        "height": changes.pop("height", FLUX_SIZE[1]),
+        "references": tuple(Image(data=data, media_type="image/png") for data in references),
+    }
+    values.update(changes)
+    return made(**values)
+
+
+@pytest.fixture
+def guard(settings, tmp_path):
+    configure(settings, tmp_path)
+    return budget.BudgetGuard()
+
+
+# --- The UUID is on the row before the first byte ------------------------------------------
+
+
+def test_the_task_uuid_is_on_the_row_before_the_first_byte(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    (seen,) = scripted.rows_when_asked
+    assert seen == [{"task_uuid": scripted.requests[0].task_uuid, "status": "prepared"}]
+    assert artwork.task_uuid == seen[0]["task_uuid"]
+
+
+def test_one_attempt_writes_one_row_with_one_uuid(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    (call,) = ModelCall.objects.all()
+    assert call.task_uuid == artwork.task_uuid
+    assert call.status == Status.SUCCEEDED
+    # The record of the artwork carries the provenance a component will.
+    assert provenance.problems(artwork.provenance) == []
+    from travelbook.catalog import lifecycle
+
+    assert lifecycle.generator_problems(artwork.generator) == []
+
+
+# --- The outcome table ---------------------------------------------------------------------
+
+
+def test_a_reported_cost_settles_the_call_at_it(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost="0.00400000"))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    row = BudgetLedger.objects.get(singleton=1)
+    assert row.spent_usd == D("0.00400000")
+    assert row.reserved_usd == 0 and row.unknown_usd == 0
+    assert budget.unended() == []
+    assert artwork.cost_usd == D("0.00400000")
+
+
+def test_no_reported_cost_keeps_the_estimate_held(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    row = BudgetLedger.objects.get(singleton=1)
+    assert row.unknown_usd == FLUX_CEILING and row.spent_usd == 0
+    assert artwork.cost_usd is None
+    held = budget.unended()
+    assert [str(call.id) for call in held] == [str(artwork.model_call_id)]
+
+
+def test_a_refusal_before_the_queue_is_failed_at_no_cost(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused("bad_request"))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert error.code == "provider_refused" and error.retryable is False
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.FAILED and D(call.actual_cost_usd) == 0
+    row = BudgetLedger.objects.get(singleton=1)
+    assert row.spent_usd == 0 and row.unknown_usd == 0 and row.reserved_usd == 0
+
+
+def test_an_overload_is_retried_within_the_logical_attempts(
+    settings, tmp_path, trip, guard, monkeypatch
+):
+    configure(settings, tmp_path)
+    waits = []
+    monkeypatch.setattr(art, "_pause", lambda seconds: waits.append(seconds))
+    scripted = ScriptedImages(
+        refused("rate_limited", retry_after=4.0), answer(png_bytes(*FLUX_SIZE))
+    )
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    assert waits and waits[0] >= 4.0  # the provider's wait, with the jitter on top
+    first, second = ModelCall.objects.order_by("attempt")
+    assert first.attempt == 1 and second.attempt == 2
+    assert first.task_uuid != second.task_uuid
+    assert first.status == Status.FAILED and D(first.actual_cost_usd) == 0
+    assert second.status == Status.SUCCEEDED
+    assert BudgetLedger.objects.get(singleton=1).spent_usd == artwork.cost_usd
+
+
+def test_two_overloads_exhaust_the_attempts(settings, tmp_path, trip, guard, monkeypatch):
+    configure(settings, tmp_path)
+    monkeypatch.setattr(art, "_pause", lambda seconds: None)
+    scripted = ScriptedImages(
+        refused("rate_limited", retry_after=4.0), refused("rate_limited", retry_after=8.0)
+    )
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert error.code == "rate_limited" and error.retryable is True
+    assert error.details["retry_after"] == 8
+    assert ModelCall.objects.count() == 2
+    assert BudgetLedger.objects.get(singleton=1).spent_usd == 0
+
+
+def test_an_unknown_fate_is_never_resubmitted(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused("timeout"))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert error.code == "outcome_unknown" and error.retryable is False
+    assert ModelCall.objects.count() == 1  # one attempt, and no second task
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.UNKNOWN and call.actual_cost_usd is None
+    row = BudgetLedger.objects.get(singleton=1)
+    assert row.unknown_usd == FLUX_CEILING  # the reservation stays, held
+
+
+def test_a_connection_lost_on_the_submission_makes_no_second_uuid(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused("connection"))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert raised.value.code == "outcome_unknown"
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.UNKNOWN and call.task_uuid is not None
+    assert ModelCall.objects.count() == 1
+
+
+# --- The one task of one submit, through the native transport ------------------------------
+
+BODY_OK = "the provider answered"
+
+
+def test_the_submit_carries_the_row_s_uuid_and_never_resubmits(
+    settings, tmp_path, trip, guard, monkeypatch
+):
+    """Through the live transport over a replaced HTTP step: the task UUID
+    of the submit is the one the row held before the call; a conflict is
+    answered by polling, and the submit is made exactly once."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+    seen: list = []
+
+    def http(url, headers, body, timeout):
+        task = json.loads(body)[0]
+        seen.append(
+            {
+                "taskType": task["taskType"],
+                "taskUUID": task.get("taskUUID"),
+                "row": [
+                    str(value)
+                    for value in ModelCall.objects.filter(operation="art_edit").values_list(
+                        "task_uuid", flat=True
+                    )
+                ],
+            }
+        )
+        if task["taskType"] == "imageInference":
+            return 200, json.dumps({"data": [], "errors": []}).encode()
+        if len(seen) == 2:  # the first poll: the conflict of an earlier run
+            return 200, json.dumps(
+                {"errors": [{"code": "taskConflict", "conflictTaskUUID": seen[0]["taskUUID"]}]}
+            ).encode()
+        picture = base64.b64encode(png_bytes(*FLUX_SIZE)).decode("ascii")
+        return 200, json.dumps(
+            {
+                "data": [
+                    {
+                        "taskType": "imageInference",
+                        "taskUUID": seen[0]["taskUUID"],
+                        "status": "success",
+                        "imageUUID": "eeeeeeee-2222-4222-8222-222222222222",
+                        "imageBase64Data": picture,
+                        "seed": 5,
+                        "cost": 0.001,
+                    }
+                ]
+            }
+        ).encode()
+
+    made = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        poll_deadline=0.05,
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("travelbook.jobs.clock.uniform", lambda low, high: low)
+    artwork = ask(road(made, guard=guard), trip=trip)
+    submit, first, second = seen
+    assert submit["taskType"] == "imageInference"
+    assert submit["row"] == [submit["taskUUID"]]  # the UUID was on the row already
+    assert first["taskType"] == "getResponse" and first["taskUUID"] == submit["taskUUID"]
+    assert second["taskType"] == "getResponse"
+    assert len(seen) == 3  # one submit, two polls; never a second submit
+    (call,) = ModelCall.objects.all()
+    assert str(call.task_uuid) == submit["taskUUID"]
+    assert artwork.cost_usd == D("0.00100000")
+    assert artwork.seed == 5
+
+
+# --- What was made is validated before anything is stored ----------------------------------
+
+
+def test_a_picture_that_is_not_a_png_is_refused_and_stored_nowhere(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    jpeg = io.BytesIO()
+    PillowImage.new("RGB", FLUX_SIZE).save(jpeg, "JPEG")
+    scripted = ScriptedImages(answer(jpeg.getvalue(), cost="0.00400000"))
+    settings.MEDIA_ROOT_PRIVATE.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert error.code == art.INVALID_OUTPUT and error.status == UNPROCESSABLE
+    assert error.retryable is False
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.SUCCEEDED  # made and billed, refused here
+    assert D(call.actual_cost_usd) == D("0.00400000")
+    stored = [item for item in Path(settings.MEDIA_ROOT_PRIVATE).rglob("*") if item.is_file()]
+    assert stored == []  # the refused picture is stored nowhere
+
+
+def test_a_picture_of_another_size_is_refused(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(256, 128)))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert "not the 128 x 128" in raised.value.message
+
+
+def test_a_picture_larger_than_the_byte_cap_is_refused(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    settings.MAX_IMAGE_BYTES = 64
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert "larger than this build keeps" in raised.value.message
+
+
+def test_a_decompression_bomb_is_refused(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(huge_declared_png()))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert raised.value.code == art.INVALID_OUTPUT
+
+
+@pytest.mark.parametrize(
+    "mode,transparent,expected_alpha,expected_transparent",
+    [
+        ("RGB", False, False, False),
+        ("RGBA", False, True, False),
+        ("RGBA", True, True, True),
+    ],
+)
+def test_the_alpha_of_what_was_made_is_reported_as_it_is(
+    settings, tmp_path, trip, guard, mode, transparent, expected_alpha, expected_transparent
+):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE, mode=mode, transparent=transparent)))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    assert artwork.alpha_channel is expected_alpha
+    assert artwork.transparent_pixels is expected_transparent
+
+
+def test_what_is_stored_is_pixels_without_the_provider_s_metadata(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    trip_id, category, _stem, suffix = parse_key(artwork.key)
+    assert category == "art" and suffix == "png" and trip_id == str(trip.id)
+    with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(artwork.key) as stored:
+        data = stored.read()
+    assert hashlib.sha256(data).hexdigest() == artwork.content_hash
+    with PillowImage.open(io.BytesIO(data)) as read:
+        assert read.format == "PNG" and read.size == FLUX_SIZE
+        assert not read.info  # no comment, no profile, no text chunks
+
+
+def test_the_alpha_is_not_claimed_where_there_is_none(settings, tmp_path, trip):
+    """The road's own reading, without a provider: a plain RGB PNG has no
+    alpha, whatever its format. A cutout stays with PR-20's segmentation."""
+    plain = png_bytes(8, 8, mode="RGB")
+    picture, facts = art.read_output(base64.b64encode(plain).decode("ascii"), width=8, height=8)
+    assert facts == {"alpha_channel": False, "transparent_pixels": False}
+    with PillowImage.open(io.BytesIO(picture)) as read:
+        assert read.format == "PNG" and read.size == (8, 8)
+
+
+# --- The gates of the road -----------------------------------------------------------------
+
+
+def test_the_disabled_mode_makes_no_transport_and_no_socket(settings, tmp_path, monkeypatch):
+    configure(settings, tmp_path)
+    settings.LLM_MODE = "offline"
+    settings.ART_PROVIDER = "local"
+    settings.RUNWARE_API_KEY = ""
+
+    def no_transport(*args, **kwargs):
+        raise AssertionError("a transport was made in the disabled mode")
+
+    def no_socket(*args, **kwargs):
+        raise AssertionError("a socket was opened in the disabled mode")
+
+    monkeypatch.setattr(gateway_transport, "RunwareTransport", no_transport)
+    monkeypatch.setattr(budget, "BudgetGuard", no_transport)
+    monkeypatch.setattr(urllib.request, "urlopen", no_socket)
+    monkeypatch.setattr("socket.socket", no_socket)
+    with pytest.raises(ApiError) as raised:
+        art.make_art_caller()
+    assert raised.value.code == art.ART_DISABLED
+    assert raised.value.retryable is False
+
+
+def test_a_live_mode_without_a_key_is_disabled(settings, tmp_path):
+    configure(settings, tmp_path)
+    settings.LLM_MODE = "live"
+    settings.ART_PROVIDER = "runware"
+    settings.RUNWARE_API_KEY = ""
+    with pytest.raises(ApiError) as raised:
+        art.make_art_caller()
+    assert raised.value.code == art.ART_DISABLED
+
+
+def test_the_qwen_route_is_refused_until_it_is_confirmed(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(
+            road(scripted),
+            trip=trip,
+            operation="art_scene",
+            width=QWEN_SIZE[0],
+            height=QWEN_SIZE[1],
+            references=(),
+        )
+    assert raised.value.code == art.ROUTE_NOT_CONFIRMED
+    assert raised.value.retryable is False
+    assert scripted.requests == []  # the refusal never became a call
+    assert ModelCall.objects.count() == 0  # and never a row
+
+
+def test_the_confirmed_qwen_route_calls_qwen_and_never_another_model(
+    settings, tmp_path, trip, guard
+):
+    configure(settings, tmp_path, RUNWARE_QWEN_ROUTE_CONFIRMED=True)
+    scripted = ScriptedImages(answer(png_bytes(*QWEN_SIZE), cost="0.02000000"))
+    artwork = ask(
+        road(scripted, guard=guard),
+        trip=trip,
+        operation="art_scene",
+        width=QWEN_SIZE[0],
+        height=QWEN_SIZE[1],
+        references=(),
+    )
+    assert artwork.model == QWEN  # no fallback, no automatic route
+    assert artwork.mode == art.TEXT_TO_IMAGE and artwork.label == art.LABEL
+
+
+def test_an_invalid_size_is_refused_before_a_row_is_written(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted), trip=trip, width=100)  # not a multiple of 16
+    assert raised.value.code == art.INVALID_REQUEST
+    assert any("multiple of 16" in problem for problem in raised.value.details["problems"])
+    assert scripted.requests == [] and ModelCall.objects.count() == 0
+
+
+def test_flux_without_an_operator_ceiling_is_refused_before_a_row(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(tmp_path / "empty.json", with_flux=False)
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted), trip=trip)
+    error = raised.value
+    assert error.code == art.PRICE_MISSING and error.retryable is False
+    assert error.details["cause"] == "price_missing"
+    assert scripted.requests == [] and ModelCall.objects.count() == 0
+
+
+def test_flux_is_reserved_at_the_operator_s_ceiling(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused("timeout"))  # the attempt ends unknown
+    with pytest.raises(ApiError):
+        ask(road(scripted, guard=guard), trip=trip)
+    (call,) = ModelCall.objects.all()
+    assert call.estimated_cost_usd == FLUX_CEILING  # the ceiling is the bound
+    assert BudgetLedger.objects.get(singleton=1).unknown_usd == FLUX_CEILING
+
+
+def test_a_malformed_ceilings_document_authorizes_nothing(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"models": {FLUX: {"usd_per_image": "0.005"}}}), encoding="utf-8")
+    settings.ART_COMPUTE_CEILINGS_PATH = bad
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted), trip=trip)
+    assert raised.value.code == art.PRICE_MISSING
+    assert scripted.requests == []
+
+
+# --- The budget, the stage and the limiter -------------------------------------------------
+
+
+def test_an_unset_project_budget_is_a_pausing_refusal(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    settings.PROJECT_BUDGET_USD = None
+    scripted = ScriptedImages()
+    made = road(scripted, guard=budget.BudgetGuard())
+    with pytest.raises(ApiError) as raised:
+        ask(made, trip=trip)
+    error = raised.value
+    assert error.code == budget.EXHAUSTED and error.retryable is False
+    assert error.details["pause"] is True and error.details["cause"] == "unset"
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.FAILED and call.error_category == "budget"
+
+
+def test_a_stage_cap_with_no_room_is_a_pausing_refusal(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    settings.DEV_STAGE_BUDGETS_PATH = stage_caps(tmp_path / "caps.json", **{"PR-22": "0.004"})
+    scripted = ScriptedImages()
+    made = road(scripted, guard=budget.BudgetGuard())
+    with pytest.raises(ApiError) as raised, budget.stage("PR-22"):
+        ask(made, trip=trip)
+    error = raised.value
+    assert error.code == budget.EXHAUSTED and error.details["cap"] == "stage:PR-22"
+    assert error.details["pause"] is True
+
+
+def test_a_call_under_its_stage_is_counted_on_the_stage(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    settings.DEV_STAGE_BUDGETS_PATH = stage_caps(tmp_path / "caps.json", **{"PR-22": "1.00"})
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None))
+    with budget.stage("PR-22"):
+        ask(road(scripted, guard=budget.BudgetGuard()), trip=trip)
+    row = BudgetLedger.objects.get(singleton=1)
+    assert row.stages["PR-22"]["unknown_usd"] == budget.text(FLUX_CEILING)
+    (call,) = ModelCall.objects.all()
+    assert call.stage == "PR-22"
+
+
+def test_a_frozen_ledger_refuses_the_call(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    BudgetLedger.objects.create(singleton=1, frozen=True, frozen_reason="actual_above_reservation")
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=budget.BudgetGuard()), trip=trip)
+    assert raised.value.code == budget.FROZEN
+
+
+def test_the_road_holds_a_place_of_the_art_kind(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    places = limiter.Limiter(vision=1, text=1, art=1)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+
+    def watching(request):
+        assert places.in_flight("art") == 1  # held around the attempt
+        return ScriptedImages.infer_image(scripted, request)
+
+    scripted.infer_image = watching
+    ask(road(scripted, guard=guard, limiter_=places), trip=trip)
+    assert places.in_flight("art") == 0  # released after it, however it ended
+
+
+def test_a_busy_limiter_writes_nothing(settings, tmp_path, trip):
+    configure(settings, tmp_path)
+    places = limiter.Limiter(vision=1, text=1, art=1)
+    scripted = ScriptedImages()
+    with places.place("art"), pytest.raises(ApiError) as raised:
+        ask(road(scripted, limiter_=places), trip=trip)
+    assert raised.value.code == "busy" and raised.value.retryable is True
+    assert ModelCall.objects.count() == 0
+
+
+# --- What each refusal means for the job runner --------------------------------------------
+
+
+def verdict_of(error, *, attempts=1):
+    """``_verdict`` of the runner for a refusal of the road."""
+    job = Job(operation="produce_component", attempts=attempts, max_attempts=4, revision=1)
+    return _verdict(job, error, timezone.now())
+
+
+def test_the_runner_pauses_on_a_budget_refusal():
+    error = ApiError(
+        budget.EXHAUSTED,
+        budget.EXHAUSTED_MESSAGE,
+        429,
+        {"pause": True, "cap": "stage:PR-22"},
+        retryable=False,
+    )
+    verdict = verdict_of(error)
+    assert verdict["status"] == "paused" and verdict["retryable"] is False
+    assert verdict["finished_at"] is None and verdict["reason"]
+
+
+def test_the_runner_fails_once_on_road_refusals():
+    cases = [
+        art.PRICE_MISSING,
+        art.ROUTE_NOT_CONFIRMED,
+        art.INVALID_REQUEST,
+        art.INVALID_OUTPUT,
+        art.ART_DISABLED,
+    ]
+    for code in cases:
+        error = ApiError(code, "a refusal of the road", UNPROCESSABLE, {}, retryable=False)
+        verdict = verdict_of(error)
+        assert verdict["status"] == "failed", code
+        assert verdict["retryable"] is False, code
+
+
+def test_the_runner_never_retries_an_unknown_outcome():
+    error = ApiError(
+        "outcome_unknown", "unknown fate", 504, {"category": "timeout"}, retryable=False
+    )
+    verdict = verdict_of(error)
+    assert verdict["status"] == "failed" and verdict["retryable"] is False
+
+
+def test_the_runner_retries_a_rate_limit_after_the_named_wait():
+    error = ApiError(
+        "rate_limited",
+        "busy",
+        429,
+        {"category": "rate_limited", "retry_after": 12, "retry_after_seconds": 14.0},
+        retryable=True,
+    )
+    verdict = verdict_of(error)
+    assert verdict["status"] == "failed" and verdict["retryable"] is True
+    assert verdict["retry_after"] is not None  # the named wait, not the runner's backoff
