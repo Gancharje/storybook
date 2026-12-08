@@ -19,3 +19,36 @@ class KnowledgeConfig(AppConfig):
         from travelbook.knowledge import l1_job
 
         l1_job.register()
+
+        self._check_the_budget_of_l2()
+
+    def _check_the_budget_of_l2(self) -> None:
+        """The budget of one call of L2 must hold the system message and the
+        contract beside the reserve the answer keeps: a deployment whose
+        ``L2_INPUT_TOKENS - L2_OUTPUT_TOKENS`` cannot hold them would group no
+        corpus, whatever its size, and is refused here, when Django starts in
+        every process, rather than at the first job."""
+        from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
+
+        from travelbook.knowledge import l2
+
+        budget = getattr(settings, l2.BUDGET_SETTING, None)
+        reserve = getattr(settings, l2.OUTPUT_SETTING, None)
+        # What is not a whole number is named by the validation of the
+        # settings (``core.config``), which ran before this app was ready.
+        if not (isinstance(budget, int) and not isinstance(budget, bool)):
+            return
+        if not (isinstance(reserve, int) and not isinstance(reserve, bool)):
+            return
+        needed = l2.estimate_tokens(l2.system_prompt()) + l2.estimate_tokens(
+            l2.serialize(l2.build_context(language="ru", photos=[]))
+        )
+        room = budget - reserve
+        if room < needed:
+            raise ImproperlyConfigured(
+                f"Invalid configuration:\n- {l2.BUDGET_SETTING} minus {l2.OUTPUT_SETTING} "
+                f"leaves {room} estimated tokens, and the system message and the contract "
+                f"of one call of L2 alone are {needed}: the photos of no trip could be "
+                "grouped. Lower the reserve or raise the budget."
+            )
