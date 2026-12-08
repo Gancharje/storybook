@@ -57,3 +57,12 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+PR-11 (interview session), fix round of 2026-12-08: no new runtime dependency.
+The interview reads the idempotency-key rule of the trips service
+(`travelbook/trips/rules.py`, one key of the whole project) and, as before, the
+limits of the revision (`trips.services.limits_of`) and the plan of knowledge;
+the table above is unchanged. What PR-11 still waits for from other pull
+requests is in ADR-0040 item 14 (write-once plan rows from PR-10, the phase
+and budget checks of `resume` at the rebase against `trips.move_phase`, the
+one-record idempotency at integration).

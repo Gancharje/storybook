@@ -1300,7 +1300,9 @@ parallel; L4 and the adaptive branches come later.
    waiting (`0003`).
 2. The six functions of the contract and their codes. `interaction(trip)`,
    `answer(...)`, `story(...)`, `stop(...)`, `resume(...)`, `state(trip)` are
-   the whole surface of `interview.services` (`__all__`). Every refusal is an
+   the surface `__all__` names; `admits` and `start_funnel` are public as
+   well -- the counters of the budget and the start of a funnel, asked by the
+   walk here and by a branch of PR-14. Every refusal is an
    `ApiError` that is not retryable: 400 `invalid` for a member of the wrong
    type or a key that is not a key; 409 `stopped`, 409 `conflict` (a stale
    `expected_revision`, or a key sent again with another body), 409
@@ -1322,12 +1324,18 @@ parallel; L4 and the adaptive branches come later.
    `not_tried`, `not_applicable`, sent on their own (anything sent with one
    is 422 `invalid_input`) -- are stored as their status on the answer and
    make no claim, no request and no evidence row. An option that states
-   nothing (`none`, `unknown` of L3) is stored as an answer that says so: it
-   keeps its id in `option_ids` and stands alone in a multiple choice.
+   nothing keeps its id in `option_ids`, stands alone in a multiple choice
+   (two of them chosen together are 422 `invalid_input`), and keeps its own
+   status, not `answered`: `unknown` of L3 is stored `unknown`, and `none` is
+   stored `none` -- a status of its own in `ANSWER_STATUSES`, as `not_tried`
+   was added by ADR-0015.
 5. Stop and resume. A stop is written before anything else is answered or
    shown: after it, `interaction` shows nothing and `answer` is 409
-   `stopped`; a stop that comes again changes nothing; a finished interview
-   is not stopped. A prompt that waits stays pending through a stop and is
+   `stopped` -- a command sent again under its key included, for the stop is
+   checked before the receipt, and neither the receipt nor the `next` of the
+   prompt that waits leaves after a stop. A stop that comes again changes
+   nothing; a finished interview is not stopped. A prompt that waits stays
+   pending through a stop and is
    answered after the resume. `resume` is the only thing that opens a stopped
    interview again; it is 409 for a finished interview -- the specification
    says a finished interview is not resumable; the stand-in of PR-12 allowed
@@ -1377,6 +1385,61 @@ parallel; L4 and the adaptive branches come later.
     `travelbook/interview/services.py` is replaced by this file at the
     merge; its tests that stand on the stand-in are corrected at integration
     (item 5: a finished interview is not resumable).
+13. The fix after the first independent review (2026-12-08), on the rulings
+    of the Lead, binding:
+    -- One text rule for the words a person gives, the answer to a cue and a
+    story alike: no longer than `max_story_chars` of the revision, no
+    surrogate, no control character but the line break, the tab and the
+    return, and no format character (zero-width, bidi controls, the soft
+    hyphen); a text of format characters alone is empty. 422
+    `invalid_input` naming `text`, and nothing is stored.
+    -- A question version is the first 53 bits of the digest of what was
+    shown: a JavaScript number carries it whole.
+    -- The idempotency key is the one of the whole project, read from
+    `trips.rules` (128 characters): the interview keeps no second constant.
+    `expected_revision=""` names no revision, the way the trips service
+    reads it. A command sent again is answered with its first result,
+    marked `"replayed": True`; the API of PR-12 sets the
+    `Idempotency-Key-Replayed` header from that member, as the trips API
+    does.
+    -- A prompt that waits is served under the revision in force: what was
+    shown stays frozen, the `revision` the document carries is the one now
+    in force, and an answer with it is taken. No prompt becomes unanswerable
+    because the trip moved to a new revision and kept its plan.
+    -- The scope rule covers the subject of a draft as well: a claim or a
+    request of a topic funnel is never about the reserved trip scope, about
+    another topic or about a memory outside the funnel. The subject of a
+    request draft that leans on a claim of the same option stands for that
+    claim and is read when the claims are made. The references are compared
+    as references, not as strings: another spelling of the same UUID is the
+    same scope.
+    -- The explicitly marked context-only frame keeps its own stage word and
+    carries `context_only` next to the photos. A photo chosen there -- or on
+    any stage that asks something -- is a context reference on the answer
+    (`Answer.context_ref`), never `hero_ref`, and makes nothing.
+    -- The stages a funnel passes over before its first prompt are charged
+    nothing from the reservation on, and `remaining` counts what can still
+    be shown.
+    -- The cap of initial funnels of the revision: a plan may hold more
+    active funnels than the budget admits (the validation of L3 counts steps
+    only), so the walk answers the cap the way it answers the steps cap --
+    the interview finishes, with everything it answered --, and
+    `start_funnel` refuses a start past the cap with a readable 422
+    `invalid_contract` (`{"reason": "funnel_limit"}`), the way a branch of
+    PR-14 starts a funnel. The validation of L3 (PR-10) must not accept a
+    plan with more active funnels than the cap; that is PR-10's change, not
+    here.
+14. Not here, and owed by the integration: the rows of a plan -- its
+    variants, its stages, its funnels -- are not write-once yet (migration
+    `0005` of knowledge covers the plan row alone); they become write-once
+    by the trigger PR-10 gives them. `resume` checks the plan in force but
+    neither the phase of the trip nor the budget a resume would need -- it
+    is checked at the rebase against `trips.move_phase` of `main`, the
+    interview's phase moves being an integration item of the PR-05 runner.
+    The one-record idempotency of the project (a stored response answered
+    again, `docs/architecture-review.md`) is not built here: the receipt
+    lives on the `Answer` row and the response is re-derived -- the one
+    record is an integration item.
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge
