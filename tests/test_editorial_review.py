@@ -263,6 +263,32 @@ def test_the_same_issue_reported_twice_is_refused(world, trip):
     assert [(problem.code, problem.path) for problem in problems] == [("duplicate", "$.issues[1]")]
 
 
+def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world, trip):
+    """The words of a review are stored as they came: a character that cannot
+    be stored, and one that could reorder the text on the screen, refuse the
+    review whole, and nothing of it is stored."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    said = for_the(book, review(issue("repetition", explanation="Этого нет \x00 в рассказе.")))
+    with pytest.raises(ApiError) as caught:
+        reviewing.review_manuscript(book.trip, source, a_review(said))
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_contract", 422)
+    assert [(problem["path"], problem["code"]) for problem in error.details["problems"]] == [
+        ("$.issues[0].explanation", "text")
+    ]
+    assert Review.objects.count() == 0
+    # A bidi control would reorder what a person reads.
+    said = for_the(book, review(summary="Проверка всей \u202e рукописи."))
+    with pytest.raises(ApiError) as caught:
+        reviewing.review_manuscript(book.trip, source, a_review(said))
+    assert [(problem["path"], problem["code"]) for problem in caught.value.details["problems"]] == [
+        ("$.summary", "text")
+    ]
+    assert Review.objects.count() == 0
+
+
 @pytest.mark.parametrize(
     ("text", "proven"),
     [
