@@ -227,10 +227,21 @@ def test_an_unknown_style_is_refused():
 
 
 def test_a_placement_is_deterministic():
-    item = decor("D06")
+    # A clipped placement (the frame is bounded by its slot) carries an id;
+    # the same placement twice makes the same bytes.
+    item = decor("D03")
     first = placement(item, SLOT, item.z_order, None)
     second = placement(item, SLOT, item.z_order, None)
     assert first.svg == second.svg
+    assert 'id="d03-clip-1"' in first.svg
+
+
+def test_two_prefixes_name_two_families_of_ids():
+    one = placement(decor("D03"), SLOT, decor("D03").z_order, None)
+    two = placement(decor("D07"), SLOT, decor("D07").z_order, None)
+    assert 'id="d03-clip-1"' in one.svg
+    assert 'id="d07-clip-1"' in two.svg
+    assert 'id="d03-clip-1"' not in two.svg
 
 
 # -- the safety scan, shared with the graphics tests ------------------------

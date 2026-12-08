@@ -52,7 +52,10 @@ def placement(
     rule = found.clip_rule
     if rule == "slot" and clip is None:
         clip = (0.0, 0.0, slot.width_mm, slot.height_mm)
-    document = Document(slot.width_mm, slot.height_mm)
+    # The ids of the drawing are named for the decoration: the same placement
+    # makes the same bytes, and the page pull request hands each placed
+    # decoration its own document to keep the ids apart.
+    document = Document(slot.width_mm, slot.height_mm, id_prefix=found.id.lower())
     if clip is not None:
         x, y, width, height = clip
         if not width > 0 or not height > 0:

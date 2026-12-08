@@ -1847,9 +1847,14 @@ pull request did not give them.
    logic is not built here. A decoration's drawing records the
    `template_id` of its payload on `Graphic.template`.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
-   request and slot give byte-identical SVG. The ids of a document carry
-   the document's number, handed out by a counter, so that several
-   graphics inlined into one page cannot collide on an id.
+   request and slot give byte-identical SVG. The ids of a document are
+   handed out by a counter under the id prefix the caller gave the
+   document, so a repeated placement makes the same bytes, and the page
+   that inlines several graphics names each one its own prefix.
+   *Amended (second fix round of PR-21, 2026-12-08):* the first writing had
+   a process-wide document number in every id, which made a clipped
+   placement's bytes depend on how many documents came before it; the
+   prefix is the caller's now, and the counter is the document's own.
 4. *The map.* A relation label sits on the free part of its edge -- the
    part outside the node boxes grown by a margin, where no label was
    placed before -- and otherwise is offset perpendicular to the edge,

@@ -783,17 +783,16 @@ def test_an_icon_keeps_the_corner_radius_of_its_rects(icon_key, radius):
     assert f'rx="{radius}"' in made.svg
 
 
-def test_ids_of_two_documents_cannot_collide():
-    # The page pull request inlines several graphics into one document; the
-    # ids carry the number of their own, so they cannot meet. The sequence is
-    # fixed: no clock, no random.
-    first = Document(10.0, 10.0)
-    second = Document(10.0, 10.0)
-    one = first.uid("clip")
-    two = second.uid("clip")
-    assert one != two
-    assert re.fullmatch(r"clip-\d+-1", one)
-    assert re.fullmatch(r"clip-\d+-1", two)
+def test_ids_are_named_by_the_prefix_the_caller_gave():
+    # The page pull request inlines several graphics into one document and
+    # hands each one its own prefix; the same document makes the same ids --
+    # no clock, no random, no count of the documents that came before.
+    one = Document(10.0, 10.0, "page-one")
+    two = Document(10.0, 10.0, "page-two")
+    assert one.uid("clip") == "page-one-clip-1"
+    assert two.uid("clip") == "page-two-clip-1"
+    assert one.uid("clip") == "page-one-clip-2"
+    assert Document(10.0, 10.0).uid("clip") == "g-clip-1"
 
 
 # -- no inference ------------------------------------------------------------

@@ -2,8 +2,9 @@
 
 The document accepts only the elements of a fixed whitelist and only the
 attributes of a fixed list; every text is escaped on the way in, every id is
-handed out by a counter and carries the number of its document, so ids of
-several graphics inlined into one page cannot collide, and an image
+handed out by a counter under the id prefix the caller gave the document, so
+the same drawing makes the same bytes wherever it is made and the page that
+inlines several graphics names each one its own prefix, and an image
 is embedded only as a ``data:image/png;base64,`` URI of a PNG the package
 itself made. Nothing
 a request carries can therefore reach the document as markup: a label that
@@ -20,7 +21,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from itertools import count
 from xml.sax.saxutils import escape
 
 from travelbook.artwork.graphics.base import FONT, INK, LETTER, Graphic, Refusal, Text
@@ -110,11 +110,6 @@ def coord(value: float) -> str:
     return "0" if text in ("", "-0") else text
 
 
-# Every document carries the next number of the process, once: two graphics
-# inlined into one page by a later pull request cannot collide on an id, and
-# the sequence is the same on every run -- no clock, no random.
-_DOCUMENTS = count(1)
-
 # A text that leaves the slot by more than this, in millimetres, is an
 # overflow; less is the rounding of the estimate.
 _AT_EDGE = 0.2
@@ -136,12 +131,12 @@ class Document:
     collects every text node with its box, in draw order.
     """
 
-    def __init__(self, width_mm: float, height_mm: float) -> None:
+    def __init__(self, width_mm: float, height_mm: float, id_prefix: str = "g") -> None:
         self.width_mm = float(width_mm)
         self.height_mm = float(height_mm)
         if not self.width_mm > 0 or not self.height_mm > 0:
             raise ValueError("a slot is wider and higher than zero")
-        self._number = next(_DOCUMENTS)
+        self._id_prefix = id_prefix
         self._counter = 0
         self.texts: list[Text] = []
         self._root = _Node(
@@ -159,10 +154,11 @@ class Document:
     # -- structure ---------------------------------------------------------
 
     def uid(self, prefix: str) -> str:
-        """An id unique inside this document and named for it: two documents
-        of one page carry different numbers, so their ids cannot collide."""
+        """An id unique inside this document, under the id prefix the caller
+        gave it: the same document makes the same ids, and the page that
+        inlines several graphics hands each one its own prefix."""
         self._counter += 1
-        return f"{prefix}-{self._number}-{self._counter}"
+        return f"{self._id_prefix}-{prefix}-{self._counter}"
 
     def _parent(self) -> _Node:
         return self._stack[-1]
