@@ -202,9 +202,11 @@ def test_a_cutout_is_made_by_the_segmenter_and_its_alpha_is_real():
     assert made.geometry["encoder"] == "pillow/" + Image.__version__
     # The same cutout again is the same file.
     assert segmentation.cutout(picture, P.StandIn(), CUP, (600, 600)).data == made.data
-    # A cutout larger than its place is brought down to it; the alpha stays real.
-    small = segmentation.cutout(picture, P.StandIn(), CUP, (44, 63))
-    assert (small.width, small.height) == (44, 63)
+    # A place above what the subject has is not made up for: the file stays at
+    # its own size, and says it is below its place.
+    small = segmentation.cutout(picture, P.StandIn(), CUP, (300, 420))
+    assert (small.width, small.height) == (89, 127)
+    assert small.geometry["below_target"] is True
     assert P.opened(small.data).getchannel("A").getextrema() == (0, 255)
 
 

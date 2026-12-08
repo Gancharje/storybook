@@ -227,7 +227,11 @@ def _compare(
                     problems.add(
                         "$.payload.object_ref", "evidence", "the object is not in the photo named"
                     )
-                if component_type != "V12" and found.get("bbox_xyxy") is None:
+                if component_type != "V12" and (
+                    found.get("bbox_xyxy") is None or found.get("certainty") != "visible"
+                ):
+                    # What the analysis only supposes is not located: there is
+                    # no box to cut or crop around a guess.
                     problems.add(
                         "$.payload.object_ref",
                         "geometry",

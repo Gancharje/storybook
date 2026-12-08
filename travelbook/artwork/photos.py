@@ -96,7 +96,9 @@ def place_of(
     picture is cut is decided by the proportion of that place. A larger place
     is brought down to the largest. A place whose proportion is not one the
     type takes is refused -- so a photo is never squeezed into a shape, and a
-    panorama is not made from a square.
+    panorama is not made from a square -- and so is a place that prints under
+    the least the rules give (``MIN_PLACE_MM`` across its shorter side):
+    nothing is made for a corner of a corner of the page.
     """
     frame = rules.frame(component_type)
     if frame is None:
@@ -114,6 +116,12 @@ def place_of(
         size = Size(
             max(1, math.floor(size.width * factor + 0.5)),
             max(1, math.floor(size.height * factor + 0.5)),
+        )
+    across = min(size.width, size.height) / rules.PRINT_PPI * 25.4
+    if across < rules.MIN_PLACE_MM:
+        raise Refused(
+            f"a place of {component_type} prints {across:.1f} mm across its shorter side; "
+            f"a file is made for at least {rules.MIN_PLACE_MM} mm"
         )
     if not frame.takes(size):
         low, high = frame.narrowest, frame.widest

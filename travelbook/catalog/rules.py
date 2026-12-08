@@ -231,6 +231,11 @@ CONTENT_MM = (152, 208)
 PAGE_LONG_SIDE = round(PAGE_MM[1] * PRINT_PPI / 25.4)
 CONTENT_LONG_SIDE = round(CONTENT_MM[0] * PRINT_PPI / 25.4)
 SPREAD_LONG_SIDE = round(2 * PAGE_MM[0] * PRINT_PPI / 25.4)
+# The least a place takes in print, across its shorter side: under it the
+# slot prints smaller than an inch, and no slot of the templates (PR-23) is
+# one. The registry says nothing of a minimum; this is the code's own least,
+# like the longest side above is the code's own most.
+MIN_PLACE_MM = 25
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,6 +332,7 @@ __all__ = [
     "CONTENT_LONG_SIDE",
     "CONTENT_MM",
     "FORMATS",
+    "MIN_PLACE_MM",
     "PRODUCTIONS",
     "VERSION",
     "Frame",

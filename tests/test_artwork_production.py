@@ -742,25 +742,24 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
     )
     ref = str(knowledge_refs.object_ref(guessed))
     before = stored()
-    detail = queued(
+    # A detail of it is not scheduled: the materialization honours certainty,
+    # and what the analysis only supposes is not located (Y9).
+    detail = knowledge.create_request(
         trip,
-        knowledge.create_request(
-            trip,
-            item(
-                "V10",
-                "detail",
-                {"asset_id": r["p01"], "object_ref": ref},
-                subject_ref=r["p01"],
-                scope_ref=r["p01"],
-                source_refs=[r["p01"]],
-            ),
-            producer="host",
+        item(
+            "V10",
+            "detail",
+            {"asset_id": r["p01"], "object_ref": ref},
+            subject_ref=r["p01"],
+            scope_ref=r["p01"],
+            source_refs=[r["p01"]],
         ),
+        producer="host",
     )
     assert production.subjects_of(trip.id, trip.current_revision, detail) == ()
-    with pytest.raises(ApiError, match="the detail names an object that was not located"):
-        production.handle(job_of(trip, detail, target=(450, 300)))
-    assert status_of(detail) == "failed" and stored() == before
+    error = conflict(artwork.schedule, trip, lifecycle.approve(trip, detail))
+    assert ("$.payload.object_ref", "geometry") in codes(error.details["problems"])
+    assert status_of(detail) == "approved" and stored() == before
     # An artifact of it is the whole photo: nothing is cut around a guess.
     artifact = queued(
         trip,
@@ -779,6 +778,17 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
     )
     component = production.produce(trip, artifact, target=(900, 900))
     assert component.geometry["crop"] is None and component.geometry["subjects"] == []
+
+
+def test_a_place_below_the_minimum_of_print_is_refused(world, trip, r):
+    """A place the rules' minimum leaves under makes nothing: a file is made
+    for a slot of the page, not for a corner of a corner of it (Y8)."""
+    request = queued(trip, ask(trip, r, "V01"))
+    before = stored()
+    with pytest.raises(images.Refused, match="prints 0[.]1 mm across"):
+        production.produce(trip, request, target=(1, 1))
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert stored() == before
 
 
 def test_a_detail_without_enough_pixels_fails_its_request_and_writes_no_file(world, trip, r):
@@ -1165,6 +1175,29 @@ def test_the_production_of_a_request_is_one_job_for_one_work(world, trip, r):
     with pytest.raises(images.Refused, match="V07 is made from"):
         production.enqueue(trip, request, (900, 900))
     assert Job.objects.filter(operation=production.OPERATION).count() == 1
+
+
+def test_a_job_is_asked_for_a_queued_request_of_the_revision_in_force(world, trip, r):
+    """The ask requires the request queued and of the revision in force, and
+    passes that revision to the job: a job is never made for a revision the
+    trip has left, nor for a request nobody scheduled."""
+    approved = lifecycle.approve(trip, ask(trip, r, "V07", role="hero"))
+    error = conflict(production.enqueue, trip, approved, (1600, 400))
+    assert error.details == {"status": "approved"}
+    # A request of another revision than the one in force is refused.
+    candidate = ask(trip, r, "V07", role="scene")
+    lifecycle.approve(trip, candidate)
+    artwork.schedule(trip, candidate)
+    next_revision(trip)
+    error = conflict(production.enqueue, trip, candidate, (1600, 400))
+    assert error.details == {
+        "revision": trip.current_revision,
+        "request_revision": trip.current_revision - 1,
+    }
+    # The revision of the request is the one the job is made for.
+    fresh = queued(trip, ask(trip, r, "V07", role="scene"))
+    job, made = production.enqueue(trip, fresh, (1600, 400))
+    assert made is True and job.revision == trip.current_revision
 
 
 def test_a_redelivery_answers_what_an_earlier_attempt_kept_and_makes_nothing_twice(

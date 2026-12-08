@@ -419,7 +419,7 @@ def test_a_place_outside_what_a_type_takes_is_refused():
     ):
         photos.wide(picture, (800, 800))
     with pytest.raises(images.Refused, match=r"V10 is made from 1 to 1[.]5 times"):
-        photos.inset(picture, CUP, (800, 100))
+        photos.inset(picture, CUP, (800, 300))
     with pytest.raises(images.Refused, match=r"V06 is made from 1[.]5 to 4 times"):
         photos.montage([(picture, "asset:p01")], (800, 800))
     # A place one pixel off what the type takes is taken: widths are whole numbers.
@@ -431,6 +431,19 @@ def test_a_place_outside_what_a_type_takes_is_refused():
     assert photos.place_of("V10", None)[1] == images.Size(2835, 2835)
     with pytest.raises(images.Refused, match="V07 is made for its place"):
         photos.wide(picture, None)
+
+
+def test_a_place_below_what_print_takes_is_refused():
+    """A place the rules' minimum leaves under is refused before anything is
+    asked of the picture: nothing is made for a corner of a corner."""
+    picture = decoded(P.photo(size=(120, 80), seed=12))
+    with pytest.raises(images.Refused, match="prints 3[.]4 mm across"):
+        photos.photo(picture, (60, 40))
+    with pytest.raises(images.Refused, match="at least 25 mm"):
+        photos.inset(picture, CUP, (1, 1))
+    # The least that prints is taken.
+    made = photos.photo(picture, (450, 300))
+    assert (made.width, made.height) == (120, 80)
 
 
 # --- V10: the detail --------------------------------------------------------------
@@ -481,7 +494,7 @@ def test_a_detail_that_cannot_hold_its_subject_keeps_the_whole_picture():
 
 
 def test_a_detail_needs_pixels_of_its_own_and_is_never_enlarged():
-    picture = decoded(P.photo(size=(300, 200), seed=23))
+    picture = decoded(P.photo(size=(600, 400), seed=23))
     speck = images.Region(0.30, 0.30, 0.70, 0.70, "object:speck", protected=True)
     # Under half of its place in a direction: not made -- the catalog asks for
     # "sufficient resolution", and nothing is enlarged to make believe.
@@ -489,8 +502,8 @@ def test_a_detail_needs_pixels_of_its_own_and_is_never_enlarged():
         photos.inset(picture, speck, (1200, 800))
     # Enough to be made and not enough for its place: made at its own size,
     # and the file says so.
-    made = photos.inset(picture, speck, (288, 192))
-    assert (made.width, made.height) == (144, 96)
+    made = photos.inset(picture, speck, (450, 300))
+    assert (made.width, made.height) == (288, 192)
     assert (made.geometry["scale"], made.geometry["below_target"]) == (1.0, True)
 
 
@@ -595,12 +608,12 @@ def test_a_montage_needs_its_place_its_range_and_its_count():
     # One photo is a header too. One with too few pixels for its cell is not
     # enlarged beyond the limit: it stays smaller, in the middle of its cell.
     small = decoded(P.photo(size=(60, 40), seed=28))
-    made = photos.montage([(small, "asset:p09")], (600, 200))
-    assert (made.width, made.height) == (600, 200)
+    made = photos.montage([(small, "asset:p09")], (600, 400))
+    assert (made.width, made.height) == (600, 400)
     assert made.geometry["tiles"][0] == {
         "ref": "asset:p09",
-        "cell": [0, 0, 600, 200],
-        "box": [240, 60, 120, 80],
+        "cell": [0, 0, 600, 400],
+        "box": [240, 160, 120, 80],
         "scale": 2.0,
         "source": [60, 40],
     }
@@ -608,9 +621,9 @@ def test_a_montage_needs_its_place_its_range_and_its_count():
     # A tile brought above its own size by less than the limit is below target
     # all the same: any scale-up, by however little, is one.
     modest = decoded(P.photo(size=(300, 120), seed=29))
-    grown = photos.montage([(modest, "asset:p10")], (600, 200))
-    assert grown.geometry["tiles"][0]["scale"] == pytest.approx(200 / 120, abs=1e-6)
-    assert (grown.geometry["tiles"][0]["box"][2:]) == [500, 200]
+    grown = photos.montage([(modest, "asset:p10")], (600, 400))
+    assert grown.geometry["tiles"][0]["scale"] == 2.0
+    assert (grown.geometry["tiles"][0]["box"][2:]) == [600, 240]
     assert grown.geometry["below_target"] is True
 
 
