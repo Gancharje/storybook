@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,7 +45,7 @@ from travelbook.artwork.images import Refused
 from travelbook.catalog import lifecycle
 from travelbook.contracts.problems import MAX_REPORTED
 from travelbook.core import refs
-from travelbook.core.errors import CONFLICT, ApiError, conflict
+from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.trips import services as trips
@@ -305,7 +306,12 @@ def produce(
     way = profile if profile is not None else capabilities.current()
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
     current = _held(trip, request, revision.number)
-    place = photos.place_of(request.type, target)[1]
+    # The place is refused here, before anything is read: a place the type
+    # does not take makes nothing, and no file is opened for it.
+    try:
+        place = photos.place_of(request.type, target)[1]
+    except Refused as error:
+        raise Refused(str(error), path=f"$.payload.{TARGET}") from error
 
     existing = _made(current)
     if existing is not None:
@@ -332,17 +338,21 @@ def produce(
             },
         )
 
+    asset_path = "$.payload.asset_ids" if current.type == "V06" else "$.payload.asset_id"
     asset_refs = _asset_refs(current)
     if not asset_refs:
-        raise Refused("the request names no photo")
-    sources = [
-        read(
-            trip.id,
-            photo_of(trip.id, asset_ref, revision.number),
-            limit=place if current.type == "V06" else None,
-        )
-        for asset_ref in asset_refs
-    ]
+        raise Refused("the request names no photo", path=asset_path)
+    try:
+        sources = [
+            read(
+                trip.id,
+                photo_of(trip.id, asset_ref, revision.number),
+                limit=place if current.type == "V06" else None,
+            )
+            for asset_ref in asset_refs
+        ]
+    except Refused as error:
+        raise Refused(str(error), path=asset_path) from error
     held = (*subjects_of(trip.id, revision.number, current), *subjects)
     picture = sources[0].picture
     seed = next(
@@ -355,8 +365,18 @@ def produce(
         rendered = photos.wide(picture, place, hold=held)
     elif current.type == "V10":
         if seed is None:
-            raise Refused("the detail names an object that was not located in the photo")
-        rendered = photos.inset(picture, seed, place, hold=tuple(r for r in held if r is not seed))
+            raise Refused(
+                "the detail names an object that was not located in the photo",
+                path="$.payload.object_ref",
+            )
+        try:
+            rendered = photos.inset(
+                picture, seed, place, hold=tuple(r for r in held if r is not seed)
+            )
+        except Refused as error:
+            # The detail is made for the object it names: what refuses it is
+            # about that object.
+            raise Refused(str(error), path="$.payload.object_ref") from error
     elif current.type == "V12":
         rendered = photos.artifact(
             picture, seed, place, hold=tuple(r for r in held if r is not seed)
@@ -366,10 +386,18 @@ def produce(
     else:
         segmenter = segmentation.available()
         if seed is None:
-            raise Refused("the cutout names an object that was not located in the photo")
+            raise Refused(
+                "the cutout names an object that was not located in the photo",
+                path="$.payload.object_ref",
+            )
         if segmenter is None:
-            raise Refused("no segmenter is available here, so the cutout is not made")
-        rendered = segmentation.cutout(picture, segmenter, seed, place)
+            raise Refused(
+                "no segmenter is available here, so the cutout is not made", path="$.type"
+            )
+        try:
+            rendered = segmentation.cutout(picture, segmenter, seed, place)
+        except Refused as error:
+            raise Refused(str(error), path="$.payload.object_ref") from error
 
     geometry = dict(rendered.geometry)
     geometry["assets"] = [
@@ -433,13 +461,37 @@ def _input_hash(sources: Sequence[Source]) -> str:
 # --- The job ----------------------------------------------------------------------
 
 
-def _target(payload) -> images.Size | tuple[int, int] | None:
-    asked = payload.get(TARGET) if hasattr(payload, "get") else None
+def _target(payload: Mapping) -> tuple[int, int] | None:
+    """The place the job names, checked before anything is read: exactly two
+    whole numbers of at least one pixel. Anything else is refused. Whether the
+    place is one the type takes is ``photos.place_of``'s to refuse, also
+    before any file is read."""
+    asked = payload.get(TARGET)
     if asked is None:
         return None
-    if isinstance(asked, str | bytes) or not isinstance(asked, tuple | list) or len(asked) != 2:
-        raise Refused("the place of the file is a width and a height in pixels")
-    return (asked[0], asked[1])
+    where = f"$.payload.{TARGET}"
+    if not isinstance(asked, list | tuple) or len(asked) != 2:
+        raise Refused("the place of the file is a width and a height in pixels", path=where)
+    width, height = asked
+    for value in (width, height):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise Refused(
+                "the place of the file is two whole numbers of one pixel or more", path=where
+            )
+    return (width, height)
+
+
+def _unacceptable(error: Refused) -> ApiError:
+    """A refusal is the end of the job, not a failure to be asked about again:
+    the same payload would be refused the same way. It leaves as 422, under
+    the refusal's own code, with its reason and the path that is wrong."""
+    return ApiError(
+        error.code,
+        str(error),
+        UNPROCESSABLE,
+        {"reason": str(error), "path": error.path or "$.payload"},
+        retryable=False,
+    )
 
 
 def _fail(trip: Trip, request: ComponentRequest, revision: int) -> None:
@@ -459,31 +511,46 @@ def handle(job: Job) -> dict:
     (``jobs.interface``): ``job.payload`` names the request and the place its
     file is made for, ``{"request": <id>, "target": [width, height]}``.
 
-    The job is made for a revision (``job.revision``). A request that is no
-    record of the trip refuses the job (``Refused``). A request that was
+    The payload is read before any work, and a job whose payload names no
+    request, or a place that is not two whole numbers of a pixel or more, is
+    refused: it leaves as a 422 that is never asked again -- the same payload
+    would be refused the same way.
+
+    The job is made for a revision (``job.revision``). A request that was
     excluded, or that was made in a later revision, a trip that changed, or a
     request that is in no state to be made get 409 and are left as they are:
     that is not a failed production. A request whose file cannot be made is
-    failed here and the error is raised again, so that the runner keeps its
-    cause.
+    failed here, and its refusal leaves as a 422 with the reason and the path
+    that is wrong.
     """
-    asked = job.payload.get(REQUEST) if hasattr(job.payload, "get") else None
+    payload = job.payload if isinstance(job.payload, Mapping) else {}
     try:
-        ident = str(uuid.UUID(str(asked)))
+        ident = str(uuid.UUID(str(payload.get(REQUEST))))
     except (ValueError, TypeError, AttributeError):
-        raise Refused("the job names no request") from None
+        raise _unacceptable(
+            Refused("the job names no request", path=f"$.payload.{REQUEST}")
+        ) from None
+    try:
+        target = _target(payload)
+    except Refused as error:
+        raise _unacceptable(error) from None
     request = _request_of(job.trip.id, ident, job.revision)
     if request is None:
-        raise Refused("the job names no request of this trip")
-    target = _target(job.payload)
+        raise _unacceptable(
+            Refused("the job names no request of this trip", path=f"$.payload.{REQUEST}")
+        ) from None
     try:
         component = produce(job.trip, request, target=target, expected_revision=job.revision)
+    except Refused as error:
+        # A place the type does not take is the job's input, not a production
+        # that failed: the request waits for a job that names a place it can
+        # be made for. Every other refusal is the request's material.
+        if error.path != f"$.payload.{TARGET}":
+            _fail(job.trip, request, job.revision)
+        raise _unacceptable(error) from error
     except ApiError as error:
         if error.status != CONFLICT:
             _fail(job.trip, request, job.revision)
-        raise
-    except Refused:
-        _fail(job.trip, request, job.revision)
         raise
     return {"component": str(component.id), "content_hash": component.content_hash}
 

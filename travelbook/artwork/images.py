@@ -80,9 +80,15 @@ Box = tuple[int, int, int, int]
 
 class Refused(Exception):
     """What was asked cannot be made from this picture; the message says what
-    is wrong, and nothing else -- no path, no key, nothing of another trip.
-    Every module of ``artwork`` refuses with it, and a job that gets it fails
-    its request."""
+    is wrong, and nothing else -- no path of the storage, no key, nothing of
+    another trip. Every module of ``artwork`` refuses with it, and a job that
+    gets it fails its request. ``code`` is what the job keeps of it, ``path``
+    the place in the job's payload that is wrong, when one is known."""
+
+    def __init__(self, message: str, *, code: str = "invalid_input", path: str | None = None):
+        super().__init__(message)
+        self.code = code
+        self.path = path
 
 
 @dataclass(frozen=True, slots=True)

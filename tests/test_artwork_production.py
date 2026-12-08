@@ -190,6 +190,7 @@ def job_of(trip, request: ComponentRequest, target=(900, 600)) -> SimpleNamespac
         revision=trip.current_revision,
         payload={"request": str(request.pk), "target": list(target)},
         attempts=1,
+        result={},
     )
 
 
@@ -398,9 +399,14 @@ def test_a_file_that_was_swapped_or_removed_is_never_replaced(world, trip, r):
         "asset:p01 is not the file its record names: the bytes differ"
     )
     assert Component.objects.count() == 0 and stored() == before
-    # Through the job: the request fails, and nothing stays behind.
-    with pytest.raises(images.Refused):
+    # Through the job: the request fails, the refusal is a 422 that is never
+    # asked again, and nothing stays behind.
+    with pytest.raises(ApiError) as caught:
         production.handle(job_of(trip, hero))
+    error = caught.value
+    assert (error.status, error.code, error.retryable) == (422, "invalid_input", False)
+    assert error.message == "asset:p01 is not the file its record names: the bytes differ"
+    assert error.details == {"reason": error.message, "path": "$.payload.asset_id"}
     assert status_of(hero) == "failed"
     assert Component.objects.count() == 0 and stored() == before
     assert artwork.availability(trip, hero).ready is False
@@ -605,8 +611,10 @@ def test_a_detail_without_enough_pixels_fails_its_request_and_writes_no_file(wor
         ),
     )
     before = stored()
-    with pytest.raises(images.Refused, match="the detail has not enough pixels for its place"):
+    with pytest.raises(ApiError, match="the detail has not enough pixels for its place") as caught:
         production.handle(job_of(trip, request, target=(1200, 800)))
+    assert (caught.value.status, caught.value.retryable) == (422, False)
+    assert caught.value.details["path"] == "$.payload.object_ref"
     assert status_of(request) == "failed"
     assert Component.objects.count() == 0 and stored() == before
 
@@ -752,25 +760,71 @@ def test_a_request_of_another_trip_is_a_mistake_of_the_caller(world, trip, r):
     assert Component.objects.count() == 0
 
 
-def test_a_job_that_names_no_request_or_no_place_is_refused(world, trip, r):
+def test_a_job_that_names_no_request_or_no_place_is_refused_and_never_asked_again(world, trip, r):
     request = queued(trip, ask(trip, r, "V07"))
-    for payload, message in [
-        ({}, "the job names no request"),
-        ({"request": "not-an-id"}, "the job names no request"),
-        ({"request": str(uuid.uuid4())}, "the job names no request of this trip"),
+    cases = [
+        ({}, "$.payload.request", "the job names no request"),
+        ({"request": "not-an-id"}, "$.payload.request", "the job names no request"),
+        (
+            {"request": str(uuid.uuid4())},
+            "$.payload.request",
+            "the job names no request of this trip",
+        ),
         (
             {"request": str(request.pk), "target": "wide"},
+            "$.payload.target",
             "the place of the file is a width and a height in pixels",
         ),
         (
             {"request": str(request.pk), "target": [800]},
+            "$.payload.target",
             "the place of the file is a width and a height in pixels",
         ),
-    ]:
-        job = SimpleNamespace(trip=trip, revision=trip.current_revision, payload=payload)
-        assert refusal(production.handle, job) == message, payload
+        (
+            {"request": str(request.pk), "target": [0, 100]},
+            "$.payload.target",
+            "the place of the file is two whole numbers of one pixel or more",
+        ),
+        (
+            {"request": str(request.pk), "target": [800.5, 100]},
+            "$.payload.target",
+            "the place of the file is two whole numbers of one pixel or more",
+        ),
+        (
+            {"request": str(request.pk), "target": [True, 100]},
+            "$.payload.target",
+            "the place of the file is two whole numbers of one pixel or more",
+        ),
+    ]
+    for payload, path, message in cases:
+        job = SimpleNamespace(
+            id=uuid.uuid4(), trip=trip, revision=trip.current_revision, payload=payload, result={}
+        )
+        with pytest.raises(ApiError) as caught:
+            production.handle(job)
+        error = caught.value
+        # A refusal is not a failure to be asked about again: the same payload
+        # would be refused the same way.
+        assert (error.status, error.code, error.retryable) == (422, "invalid_input", False), payload
+        assert error.message == message, payload
+        assert error.details == {"reason": message, "path": path}, payload
     # None of that is a failed production: the request waits as it was.
     assert status_of(request) == "queued" and Component.objects.count() == 0
+
+
+def test_a_place_outside_the_slot_is_refused_before_any_file_is_read(world, trip, r):
+    request = queued(trip, ask(trip, r, "V07"))
+    before = stored()
+    job = job_of(trip, request, target=(900, 900))
+    with pytest.raises(ApiError) as caught:
+        production.handle(job)
+    error = caught.value
+    assert (error.status, error.retryable) == (422, False)
+    assert error.message == (
+        "V07 is made from 2 to 4 times as wide as high; this place is 1.00 times as wide"
+    )
+    assert error.details == {"reason": error.message, "path": "$.payload.target"}
+    assert status_of(request) == "queued" and stored() == before
 
 
 def test_the_handler_returns_what_the_job_should_keep(world, trip, r):
@@ -913,8 +967,9 @@ def test_an_alpha_that_is_a_crop_is_refused_and_its_request_fails(
         request = lifecycle.approve(trip, ask(trip, r, "V02"))
         assert artwork.schedule(trip, request).status == "queued"
         before = stored()
-        with pytest.raises(images.Refused, match="that is a crop, not a cutout"):
+        with pytest.raises(ApiError, match="that is a crop, not a cutout") as caught:
             production.handle(job_of(trip, request, target=(600, 600)))
+        assert (caught.value.status, caught.value.retryable) == (422, False)
         assert status_of(request) == "failed"
         assert Component.objects.count() == 0 and stored() == before
     finally:
