@@ -1160,7 +1160,12 @@ own from PR-08 on.
 
 ## ADR-0035 — One gate for every call to the model
 
-*Status: accepted (PR-06)*
+*Status: accepted (PR-06); amended in the branch (the classes of a
+provider failure, the cap of two attempts per logical call across re-runs,
+no blind retry after a dead worker, the guard required structurally, two
+figures of cost, the estimate and its assumptions, the snapshot digest and
+its bounds, the raw answer kept by the handler, and the seams of the
+repair and of the accepted-result cache)*
 
 **Context.** Five layers ask a model for JSON. The provider is reached
 over a network with a key; a call costs money; an answer can be cut,
@@ -1173,57 +1178,121 @@ in place of a table built into the code.
 
 **Decision.**
 
-1. `gateway.complete` is the one completer. A layer hands over a prompt,
-   the name of its contract and its own validator, and gets back an answer
-   that satisfies all three — or an `ApiError`. A layer never imports an
-   adapter, never sees a provider address and never holds a key
-   (`gateway.interface`); it takes the completer as an argument.
+1. `gateway.runtime.default_completer()` is the one accessor of a
+   completer, and a layer speaks `gateway.interface` only. A layer hands
+   over a prompt, the name of its contract and its own validator, and gets
+   back an answer that satisfies all three — or an `ApiError`. A layer
+   never imports an adapter, never sees a provider address and never holds
+   a key; outside the gateway only its interface and its runtime are
+   imported, and that is an import rule the test suite enforces
+   (`tests/test_architecture.py`). The budget guard is required
+   structurally: `make_completer` refuses to wrap a transport that can pay
+   unless a guard is given, so no path to the provider exists without one.
+   The capability probe that first lived beside this switch is deleted:
+   PR-07's live gate (the command `gateway_probe`) makes its own guarded
+   calls, each with a row and a reservation.
 2. The model configuration is read from the dated snapshot
    `config/runware_models.json`: the handoff's file byte for byte, checked
    by hash, the one file of `config/` that ships in the image. Nothing is
    inferred, completed from a built-in table or routed to another model. A
    model the snapshot does not list is not used; an operation whose setting
-   is empty has no model; a process refuses to start on a broken snapshot.
-   Its prices and context sizes are the candidate values of the day, not
-   measured limits; every row records the version of the snapshot it was
-   estimated with.
+   is empty has no model; a process refuses to start on a broken snapshot —
+   on a file larger than a snapshot can be, on a version longer than the
+   column of a row keeps, on a default model a role names that differs from
+   the setting, as well as on a model it does not list. A changed file is a
+   different configuration even on the same date: `config_version` of a row
+   is the SHA-256 of the bytes of the snapshot file, the date it gives
+   itself stays beside the prices (`price_snapshot`), and start-up writes
+   both to the log. Its prices and context sizes are the candidate values
+   of the day, not measured limits.
 3. A transport sends one request and returns one answer, or raises
    `TransportError`. It never retries: the client library's own retries are
-   off, and there is no second model and no cheaper route.
-   `RunwareTransport` is the OpenAI SDK with an explicit timeout and no
-   streaming; an image travels as a data URI of bytes the caller gave —
-   never an address. `FixtureTransport` is the offline adapter: it answers
-   from recorded fixtures, opens no socket, and raises `no_fixture` when
-   nothing fits; it never invents an answer. A `TransportError` is a
-   category of a fixed list and a fixed sentence: the key, a header, the
-   body of the provider and the prompt never reach its text.
-4. `ModelCall` is one row per attempt. It is written once as `prepared`
+   off, the client follows no redirect (a 3xx is one answer to read, and
+   exactly one request is made), and there is no second model and no
+   cheaper route. The client is made once for a transport, never once a
+   call. `RunwareTransport` is the OpenAI SDK with an explicit timeout and
+   no streaming; an image travels as a data URI of bytes the caller gave —
+   never an address — and only after those bytes are read: they must be the
+   JPEG, the PNG or the WebP the media type claims, and within the byte
+   cap; L1 reads one photo a call. `FixtureTransport` is the offline
+   adapter: it answers from recorded fixtures, opens no socket, and raises
+   `no_fixture` when nothing fits; it never invents an answer. A
+   `TransportError` is a category of a fixed list and a fixed sentence: the
+   key, a header, the body of the provider and the prompt never reach its
+   text, and the loggers of the SDK and of its HTTP library are pinned at
+   WARNING whatever the root logger says.
+4. A failure of the provider has one of two meanings. A 503 is the
+   provider's explicit refusal before it ran the request: the attempt ends
+   `failed` at the known cost of 0, and the call may be asked again within
+   its attempts, after the `Retry-After` when there is one — the completer
+   writes the asked seconds, with a jitter of at most a third, where the
+   job runner reads it (`details["retry_after_seconds"]`). Every other 5xx,
+   a 408, a timeout, a lost connection and an answer the API does not
+   document are of unknown fate: the row ends `unknown`, the estimate stays
+   charged, the error is not retryable, the job fails once, and a person
+   ends the held call (PR-07's `budget_resolve`) and retries the job.
+   Nothing is retried automatically after one of these.
+5. `ModelCall` is one row per attempt. It is written once as `prepared`
    before the provider is asked — the fingerprint of the request, the
-   versions, the model, the price snapshot and an estimate that is an upper
-   bound — and settled once, field by field. It holds no key, no prompt
-   text, no answer and no image; `error_category` is of a fixed list;
-   `actual_cost_usd` stays empty while the cost is not known.
-5. The sequence of a logical call. Nothing is written or asked while the
+   versions, the model, the price snapshot, the bounds of the estimate
+   (`input_bound`, `output_bound`) and an estimate that is an upper bound —
+   and settled once, field by field. It holds no key, no prompt text, no
+   answer and no image; `error_category` is of a fixed list. Two figures of
+   cost are kept, never one: the actual cost computed from the reported
+   usage at the prices of the snapshot — what the budget settles at — and
+   the cost the provider itself stated, `provider_cost_usd`, kept beside
+   it, with `cost_source` naming where the actual figure comes from
+   (`usage`, `provider`, `unknown`). A cost of 0 the provider returned,
+   with no usage to compute from, is not a known cost until the snapshot
+   says the model was verified live. Every figure is bounded — a finite
+   decimal of at most 12 integer digits — and an absurd figure is a fault
+   of the gateway, never a settlement. A row has no relation of its own to
+   the trip: it leaves only with its job, and a job with its trip; a row
+   without a job is kept.
+6. The attempts of one logical call are counted across the re-runs of its
+   job, not only inside one call. A logical call is named by its job, its
+   operation and its request fingerprint — a hash without a salt of what
+   the request is made of, prompt version and response format included —
+   and its rows carry it. The number of a new row is one more than the rows
+   its key already has; when two exist, the call is refused
+   (`attempts_exhausted`, not retryable) before anything is written or
+   asked. A call without a job is not counted: its caller is responsible
+   for it. A row of that key which a dead worker left `prepared`, started
+   longer ago than the timeout of its transport, was sent and never
+   answered: it is settled `unknown` — its estimate stays charged, the
+   guard is told — and the new call is refused (`outcome_unknown`), with
+   nothing asked of the provider on that re-run.
+7. The sequence of a logical call. Nothing is written or asked while the
    call cannot be made. The row is written. The guard reserves (ADR-0036).
-   One attempt is made with no database lock held. The answer is checked
-   for a complete finish, one JSON object, the contract and the layer's
-   validator. When it is refused and an attempt is left, one repair is
-   made: the same request with the problems added. There is no third call,
-   and no repair after a timeout, a lost connection or a 5xx: the fate of
-   that call is unknown. Every row is settled with what the provider
-   reported, and the guard is told.
-6. An estimate is an upper bound and never an actual. Actual usage is only
-   what the provider reported; an actual cost is that usage at the prices
-   of the snapshot, or a cost the provider returned. Where nothing was
-   reported the actual stays unknown, and the estimate is what the budget
-   keeps. Token counters stay empty rather than guessed.
-7. `LLM_MODE` has two values and no way from one to the other at run time.
+   One attempt is made with no database lock held, and any fault of the
+   attempt — `BaseException` included — ends the row (`unknown` where the
+   fate is not known) and tells the guard once before a non-retryable
+   `outcome_unknown` is raised in its place: a settle never hangs, and
+   nothing stays `prepared`. The answer is checked for a complete finish,
+   one JSON object, the whole contract — its schema and the envelope rules
+   of `contracts.checks`: a local ID used once, references written
+   correctly, the rules of the layer — and the layer's validator, before it
+   is accepted; an output that fails the envelope gets the one repair
+   instead of being recorded as succeeded and refused by the layer
+   afterwards. When it is refused and an attempt is left, one repair is
+   made: the same request with the problems added. There is no third call.
+   Every row is settled with what the provider reported, and the guard is
+   told.
+8. The gateway stores no raw answer. What a paid call gave a handler, the
+   handler keeps itself, through `jobs.services.checkpoint`, fenced by the
+   lease; the row keeps the figures and the fingerprint, and the answer
+   lives with the job. A cancel or a stale revision between the two
+   attempts of a call would still pay the repair: the handler re-checks its
+   state before it makes the second call — a seam of this record until the
+   layers of PR-08 own it. And the cache of accepted results that PR-07's
+   `budget.accepted` begins keeps the second call from being paid at all
+   when the same logical call was accepted already.
+9. `LLM_MODE` has two values and no way from one to the other at run time.
    Offline — the default — a completer answers from fixtures and nothing
    of the live transport is made: no client, no socket, no key. Live needs
    the key and a guard.
-8. The budget guard and the image call are seams of this record:
-   `gateway.interface.Guard` and `Transport.infer_image` exist as
-   declarations only, and PR-07 and PR-22 write them.
+10. `gateway.interface.Guard` and `Transport.infer_image` are the seams of
+   this record: the declarations exist, and PR-07 and PR-22 write them.
 
 **Consequences.** A layer is tested with a stand-in completer and works
 with the real one without a change; a layer is integrated, not finished,
@@ -1231,10 +1300,14 @@ until the real gateway has run through it. No live call was made under
 this record: the live gate waits for a key and an authorized session, and
 the parameters the provider accepts (`response_format`, reasoning, the
 maximum completion) are probed under a cap and written into a later
-snapshot. The estimate of a call with a picture is the planning number of
-the specification (2,270 tokens a photograph), not a provider constant. A
-lost request stays charged at its estimate until a person ends it
-(ADR-0036).
+snapshot. The estimate of a call is a bound, not a guess: one token per
+UTF-8 byte of the text — a byte is never fewer than a token — the framing
+of every message on top, and for a picture the planning value of the
+specification (2,270 tokens, the prompt included). It is not a provider
+constant and not a measurement, and reasoning beyond the output cap is
+unmeasured until the live gate measures it; the bounds stand on the row,
+where PR-07's cap on tokens counts them. A lost request stays charged at
+its estimate until a person ends it (ADR-0036).
 
 ## ADR-0036 — The budget stands in front of every paid call
 
