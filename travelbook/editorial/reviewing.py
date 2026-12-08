@@ -107,6 +107,11 @@ CITE_SUGGESTION = "Cite the protected source in a text of a unit that carries it
 MODEL = "model"
 CODE = "code"
 
+# What no word of a review may hold: a control character (Cc) that cannot be
+# stored, a surrogate half (Cs), a bidi control (Cf) that could reorder the
+# text on the screen. A line break and a tab are text.
+REFUSED_CATEGORIES = ("Cc", "Cs", "Cf")
+
 # What a text sets as a quotation: guillemets, German and English curly
 # quotes, straight double quotes. A straight apostrophe quotes nothing here.
 _QUOTED = re.compile(r'«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|‘([^’]+)’|"([^"\n]+)"', re.DOTALL)
@@ -441,6 +446,20 @@ def _not_supplied(ref: Ref, source: ReviewInput) -> tuple[str, str]:
     return "source", f"{ref} is not supplied to this review"
 
 
+def _words_problems(path: str, value: str, problems: Problems) -> None:
+    """The words of a review are stored as they came and shown to a person:
+    one character that cannot be stored, or that could reorder the text on
+    the screen, refuses the review whole."""
+    if any(
+        unicodedata.category(char) in REFUSED_CATEGORIES and char not in "\n\t" for char in value
+    ):
+        problems.add(
+            path,
+            "text",
+            "the text holds a control character, a surrogate or a bidi control",
+        )
+
+
 def read_review(response: Mapping, source: ReviewInput) -> tuple[list[Problem], ReadReview]:
     """The problems of a review against the input it was made from, and the
     review as it was read: complete only when there are none."""
@@ -478,6 +497,8 @@ def read_review(response: Mapping, source: ReviewInput) -> tuple[list[Problem], 
                 problems.add(f"{at}.source_refs[{position}]", *_not_supplied(ref, source))
             else:
                 refs.append(ref)
+        _words_problems(f"{at}.explanation", issue["explanation"], problems)
+        _words_problems(f"{at}.suggestion", issue["suggestion"], problems)
         if (unit, spec, issue["code"]) in seen:
             problems.add(at, "duplicate", "this issue is reported twice")
             continue
@@ -493,6 +514,7 @@ def read_review(response: Mapping, source: ReviewInput) -> tuple[list[Problem], 
                 issue["suggestion"],
             )
         )
+    _words_problems("$.summary", plain["summary"], problems)
     return problems.items, ReadReview(tuple(issues), plain["summary"])
 
 
