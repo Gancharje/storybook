@@ -102,6 +102,26 @@ def _rows(plan: EditorialPlan, read, canonical: Mapping[str, Ref]) -> tuple[list
     return rows, texts
 
 
+def _checked_stamp(source: PlanInput, trip, expected_revision: int) -> None:
+    """The stamp of the snapshot, checked: a snapshot that names another trip
+    than the plan is made for, or that names nothing at all, is refused (422
+    ``invalid_input``). The error says which revision is named; it names no
+    trip id -- the caller knows the trip it asked for."""
+    view = source.snapshot
+    if view.trip_id is None or view.revision is None:
+        raise unprocessable(
+            "invalid_input",
+            f"{SNAPSHOT_MESSAGE} This one names no trip and no revision.",
+            {"revision": None, "expected_revision": expected_revision},
+        )
+    if view.trip_id != trip.pk or view.revision != expected_revision:
+        raise unprocessable(
+            "invalid_input",
+            "The snapshot names another trip than the plan is made for.",
+            {"revision": view.revision, "expected_revision": expected_revision},
+        )
+
+
 def apply_plan(
     trip,
     response: Mapping,
@@ -119,27 +139,13 @@ def apply_plan(
     ``invalid_contract``). A result made for another revision, or a deleted
     trip, gets 409 and nothing is stored. One job makes one plan, and one
     model call makes one plan: a redelivery of either returns the plan that
-    was stored.
+    was stored, whatever the input of the redelivery was.
 
     Reading the plan is pure work over the response and the snapshot; it runs
     before any transaction and under no lock. The transaction holds the guard
     lookups, the check of the revision and the writes, and nothing else.
     """
-    view = source.snapshot
-    if view.trip_id != trip.pk or view.revision != expected_revision:
-        # A snapshot that does not name this trip and this revision is not
-        # the input this plan was made from: nothing of it is read.
-        raise unprocessable(
-            "invalid_input",
-            SNAPSHOT_MESSAGE,
-            {
-                "snapshot": {
-                    "trip_id": str(view.trip_id) if view.trip_id is not None else None,
-                    "revision": view.revision,
-                },
-                "expected": {"trip_id": str(trip.pk), "revision": expected_revision},
-            },
-        )
+    _checked_stamp(source, trip, expected_revision)
     plain = thaw(response)
     units = plain.get("units") if isinstance(plain, Mapping) else None
     canonical = {
@@ -154,11 +160,26 @@ def apply_plan(
         with transaction.atomic():
             earlier = None
             if job_id is not None:
+                # One job makes one plan: a redelivery of the job is answered
+                # from the database, whatever its input says now.
                 earlier = plan_for_job(job_id)
             if earlier is None:
                 earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+                if earlier is not None:
+                    earlier = _again(earlier, trip, source)
+            if earlier is not None and earlier.trip_id != trip.pk:
+                raise refusal(
+                    [
+                        Problem(
+                            "$.job_id",
+                            "call",
+                            "this job already made a plan for another trip",
+                        )
+                    ],
+                    message=MESSAGE,
+                )
             if earlier is not None:
-                return _again(earlier, trip, source)
+                return earlier
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
             # The plans of the revision form a line; the last one is locked
             # while the next is appended to it.
@@ -195,10 +216,12 @@ def apply_plan(
             return plan
     except IntegrityError:
         # Two deliveries of one job, or of one call, raced: one of them
-        # stored the plan, and the one that lost the race returns it.
+        # stored the plan, and the one that lost the race returns it. The
+        # job answers whatever its input says now; the call is compared.
         earlier = plan_for_job(job_id) if job_id is not None else None
-        if earlier is None:
-            earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+        if earlier is not None and earlier.trip_id == trip.pk:
+            return earlier
+        earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
         if earlier is None:
             raise
         return _again(earlier, trip, source)
@@ -212,11 +235,15 @@ def make_plan(
     job=None,
     expected_revision: int,
 ) -> EditorialPlan:
-    """Ask the model for the plan of a snapshot and store it. The completer
-    is the gateway's: it returns only an answer that satisfied the schema and
-    the validator of the plan, after at most one repair, and raises otherwise.
-    The id of the job is stored with the plan, under the trip lock of its
-    transaction, so that a redelivery of the job never calls again."""
+    """Ask the model for the plan of a snapshot and store it. The stamp of
+    the snapshot is checked before anything is asked: a snapshot that names
+    another trip than the plan is made for, or that names nothing at all, is
+    refused without a call. The completer is the gateway's: it returns only
+    an answer that satisfied the schema and the validator of the plan, after
+    at most one repair, and raises otherwise. The id of the job is stored
+    with the plan, under the trip lock of its transaction, so that a
+    redelivery of the job never calls again."""
+    _checked_stamp(source, trip, expected_revision)
     answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
     return apply_plan(
         trip,
