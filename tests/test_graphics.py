@@ -244,6 +244,31 @@ def test_the_comparison_is_a_table_of_what_was_given():
     assert made.sources == ("claim:c5a", "claim:c5b")
 
 
+def test_a_two_line_cell_keeps_to_its_row():
+    # The top of a block follows its lines: a cell of two lines is centred
+    # on its own row, so no text box spans a row separator.
+    payload = {
+        "basis": "Маршрут",
+        "unit": None,
+        "items": [
+            {"label": "День первый", "value": "пешком через лес", "claim_ref": "claim:c8a"},
+            {"label": "День второй", "value": "на байдарках", "claim_ref": "claim:c8b"},
+        ],
+    }
+    made = render(req("I09", payload), SLOT)
+    assert_safe(made)
+    root = strict.parse(made.svg)
+    separators = [
+        float(element.attrib["y1"])
+        for element in root.iter("{http://www.w3.org/2000/svg}line")
+    ]
+    assert len(separators) >= 2  # the row rules of two rows
+    for text in made.texts:
+        for separator in separators:
+            spans = text.y < separator < text.y + text.height
+            assert not spans, f"{text.content!r} crosses the row rule at {separator}"
+
+
 def test_a_qualitative_comparison_is_allowed_and_labeled():
     payload = {
         "basis": "Нужна ли виза",
@@ -440,6 +465,78 @@ def test_an_edge_to_itself_is_refused():
     with pytest.raises(Refusal) as raised:
         render(req("V11", payload), SLOT)
     assert raised.value.code == "self_route"
+
+
+def test_a_relation_with_no_free_band_on_its_ray_is_refused():
+    # A card too small for the relation's halo: both rays of the edge are
+    # occupied or out of the slot within one pitch, and the map is refused.
+    payload = {
+        "nodes": [
+            {"id": "n0", "label": "Прага", "source_refs": ["claim:n0"]},
+            {"id": "n1", "label": "Вена", "source_refs": ["claim:n1"]},
+        ],
+        "edges": [{"a": "n0", "b": "n1", "relation": "поезд", "source_refs": ["claim:e"]}],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), Slot(30.0, 20.0))
+    assert raised.value.code == "does_not_fit"
+
+
+def test_a_dense_map_refuses_its_relations_when_no_band_is_free():
+    # Eight nodes in the 2:1 shape of the contract: the node labels fit
+    # their boxes, but the rows sit so tight that the occupied bands of the
+    # relations merge and run past the pitch -- the walk stops with no free
+    # band, and the relations refuse, never landing beside a stranger.
+    payload = {
+        "nodes": [
+            {"id": f"n{index}", "label": "Город", "source_refs": [f"claim:n{index}"]}
+            for index in range(8)
+        ],
+        "edges": [
+            {"a": "n0", "b": "n1", "relation": "поезд", "source_refs": ["claim:e"]},
+            {"a": "n1", "b": "n2", "relation": "автобус", "source_refs": ["claim:e"]},
+        ],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), Slot(80.0, 40.0))
+    assert raised.value.code == "does_not_fit"
+
+
+@pytest.mark.parametrize("height", [40.0, 49.0, 54.0])
+def test_the_four_node_map_keeps_to_its_edges_from_the_contract_floor(height):
+    # With the measured widths the four-node map keeps every relation beside
+    # its own edge from the floor of the contract's range (1:1, 80x40) up --
+    # the heights the earlier rounds worried about included.
+    payload = {
+        "nodes": [
+            {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
+            {"id": "n2", "label": "Вена", "source_refs": ["claim:n2"]},
+            {"id": "n3", "label": "Будапешт", "source_refs": ["claim:n3"]},
+            {"id": "n4", "label": "Любляна", "source_refs": ["claim:n4"]},
+        ],
+        "edges": [
+            {"a": "n1", "b": "n2", "relation": "поезд", "source_refs": ["claim:e1"]},
+            {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e2"]},
+            {"a": "n3", "b": "n4", "relation": "машина", "source_refs": ["claim:e3"]},
+        ],
+        "schematic": True,
+    }
+    slot = Slot(80.0, height, "topic:t1")
+    made = render(req("V11", payload), slot)
+    assert_safe(made)
+    relations = ("поезд", "автобус", "машина")
+    lines = _edge_lines(made)
+    centres = _label_centres(made)
+    for index, relation in enumerate(relations):
+        own = _distance_to_segment(centres[relation], lines[index])
+        for other, segment in enumerate(lines):
+            if other == index:
+                continue
+            assert own < _distance_to_segment(centres[relation], segment), (
+                f"{relation!r} sits nearer another edge than its own at {height}"
+            )
 
 
 def test_a_node_label_that_cannot_fit_its_box_is_refused():

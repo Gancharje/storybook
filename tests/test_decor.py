@@ -150,7 +150,7 @@ def test_the_stamp_draws_its_word_inside_one_outline():
     def inside(point) -> bool:
         x, y = point
         crossings = 0
-        for (x1, y1), (x2, y2) in zip(vertices, vertices[1:] + vertices[:1]):
+        for (x1, y1), (x2, y2) in zip(vertices, vertices[1:] + vertices[:1], strict=False):
             if (y1 > y) != (y2 > y):
                 where = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
                 if where > x:

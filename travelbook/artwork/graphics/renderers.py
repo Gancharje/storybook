@@ -784,10 +784,14 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
         doc.line(
             slot.width_mm * 0.04, y, slot.width_mm * 0.96, y, stroke=HAIRLINE, stroke_width="0.3"
         )
+        # The top of a block follows its lines: a cell of two lines is
+        # centred on its row, so the next row keeps its clear space.
+        label_lines = _fit_lines(label, label_w - 4.0, row_h, size)
+        cell_lines = _fit_lines(cell, slot.width_mm - label_w - 4.0, row_h, size)
         _block(
             doc,
             label_w - 2.0,
-            y + (row_h - size) / 2,
+            y + (row_h - len(label_lines) * size * 1.25) / 2,
             label,
             size=size,
             width=label_w - 4.0,
@@ -797,7 +801,7 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
         _block(
             doc,
             label_w + 2.0,
-            y + (row_h - size) / 2,
+            y + (row_h - len(cell_lines) * size * 1.25) / 2,
             cell,
             size=size,
             width=slot.width_mm - label_w - 4.0,
