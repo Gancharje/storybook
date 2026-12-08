@@ -37,10 +37,13 @@ from tests.l1 import (
 from travelbook.catalog.models import ComponentRequest, Producer
 from travelbook.contracts.loader import PROMPT_DIR
 from travelbook.contracts.parsing import NotAnObject
+from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
+from travelbook.core.refs import Verdict
 from travelbook.core.storage import LocalStorage
 from travelbook.gateway.interface import Image
 from travelbook.knowledge import analysis, l1, l1_job
+from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
@@ -428,11 +431,14 @@ def test_an_analysis_of_an_earlier_revision_counts_for_a_later_one(two_photos, t
     assert PhotoAnalysis.objects.get(pk=first["analysis_id"]).revision.number == 1
 
 
-def test_under_new_versions_the_photo_is_analysed_again_and_it_is_a_new_record(
+def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earlier_one(
     two_photos, trip, monkeypatch
 ):
     """A correction is a new record: another prompt version analyses the photo
-    again, and the request for the photo is not made twice."""
+    again, the request for the photo is not made twice, and the earlier
+    generation stops being in force in the transaction that writes the new
+    one. Exactly one generation answers for the photo, and the reuse key
+    finds the newest; the rows of both stay (written once)."""
     first = run(trip, Gateway(handoff.example("l1")))
     monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
     second = run(trip, Gateway(handoff.example("l1")))
@@ -442,6 +448,35 @@ def test_under_new_versions_the_photo_is_analysed_again_and_it_is_a_new_record(
         "f" * 64,
     ]
     assert trip.component_requests.filter(type="V01").count() == 1
+
+    # Both generations are on record; only the newer one is in force.
+    old = PhotoAnalysis.objects.get(pk=first["analysis_id"])
+    new = PhotoAnalysis.objects.get(pk=second["analysis_id"])
+    assert [kept.active for kept in old.observations.all()] == [False]
+    assert [kept.active for kept in old.object_candidates.all()] == [False]
+    assert [kept.active for kept in new.observations.all()] == [True]
+    assert [kept.active for kept in new.object_candidates.all()] == [True]
+    assert (
+        trip.observation_set.count(),
+        trip.observation_set.filter(active=True).count(),
+    ) == (2, 1)
+    superseded = core_refs.resolve(
+        trip.id, knowledge_refs.observation_ref(old.observations.get()), revision=1
+    )
+    assert superseded.verdict is Verdict.INACTIVE
+    standing = core_refs.resolve(
+        trip.id, knowledge_refs.observation_ref(new.observations.get()), revision=1
+    )
+    assert standing.verdict is Verdict.RESOLVED and standing.ok
+
+    # What the later roles and the barrier read: the newest generation alone.
+    in_force = analysis.accepted_in_force(trip, l1.Versions.current(MODEL))
+    assert list(in_force) == [P01] and in_force[P01].pk == new.pk
+    found = analysis.coverage(trip, l1.Versions.current(MODEL))
+    assert [state.status for state in found.states] == [ACCEPTED, "pending"]
+    # The reuse key still finds the newest: another run asks nothing.
+    again = run(trip, Gateway())
+    assert again["analysis_id"] == str(new.pk) and again["reused"] is True
 
 
 def test_the_database_refuses_a_second_accepted_analysis_for_the_same_photo_and_versions(

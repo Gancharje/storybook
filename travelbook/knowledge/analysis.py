@@ -8,7 +8,11 @@ one accepted analysis for a photo, the hash of its content and the versions it
 was made under: a second run finds that one and writes nothing, and two runs
 that come back together take one lock per photo in turn. A job the runner
 delivers twice therefore stores nothing twice; what can still grow is said by
-``accept``.
+``accept``. An analysis under other versions supersedes the earlier generation
+of the photo: its observations and object candidates are deactivated in the
+transaction that writes the new one, so that exactly one generation is in
+force -- the analysis rows and the evidence are written once and stay, and
+ending the requests of the earlier generation waits for PR-19.
 
 ``coverage`` counts the active photos against their accepted analyses. The
 barrier passes only when every active photo has one (spec/01): 17 of 18 and
@@ -235,9 +239,13 @@ def accept(
     observations, objects, evidence and requests are written only in the
     transaction that inserts the analysis, and two runs that come back
     together are taken one after the other. A second accepted analysis is made
-    only under other versions (another prompt, registry or model): its records
-    are new rows next to the earlier ones, and the request for the photo itself
-    is not made again.
+    only under other versions (another prompt, registry or model), and it
+    supersedes the earlier generation of the photo: its observations and
+    object candidates are deactivated in the same transaction, so that
+    exactly one generation is in force. The analysis rows and the evidence
+    are written once and stay as they were; the request for the photo itself
+    is not made again, and ending the requests an earlier generation made
+    waits for the lifecycle of the catalog (PR-19).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -268,6 +276,16 @@ def accept(
                 again = find_accepted(trip, asset_ref, **versions)
                 if again is not None:
                     return Applied(again, LocalIds(), True)
+                # The generation this one replaces: whatever is still accepted
+                # for the photo was made under other versions, and goes out of
+                # force here, so that one generation answers for the photo.
+                earlier = PhotoAnalysis.objects.filter(
+                    trip=trip, asset_ref=asset_ref, status=ACCEPTED
+                )
+                Observation.objects.filter(analysis__in=earlier, active=True).update(active=False)
+                ObjectCandidate.objects.filter(analysis__in=earlier, active=True).update(
+                    active=False
+                )
                 request = _photo_request(trip, response["description"], asset_ref)
                 analysis = PhotoAnalysis.objects.create(
                     trip=trip,
