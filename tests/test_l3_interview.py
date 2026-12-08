@@ -14,7 +14,7 @@ import pytest
 from tests.l1 import Photos, codes
 from tests.l3 import TOPIC, Grouped, answer, counts, not_applicable, visual
 from tests.l3 import models_in_settings as models_in_settings
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import CONFLICT, ApiError
 from travelbook.knowledge import planning
 from travelbook.knowledge.models import Variant
 
@@ -179,14 +179,21 @@ def test_an_option_of_another_funnel_is_no_guard_even_with_the_same_id(book):
     # The same option ID is declared in both funnels; what was chosen in the
     # one satisfies nothing in the other.
     assert planning.variant_for(other, 3, ["a_yes"]).local_id == "b_s3"
-    # And a guard may not even name it.
-    response["funnels"][1]["steps"][2]["variants"].append(
+    # And a guard may not even name it: the validator refuses the plan (the
+    # writer itself would reuse the plan that stands for this input, without
+    # reading another answer).
+    with_guard = answer(
+        [
+            visual("a", book.aliases[TOPIC], [book.aliases["asset:p01"]]),
+            visual("b", book.aliases[TOPIC], [book.aliases["asset:p02"]]),
+        ]
+    )
+    with_guard["funnels"][1]["steps"][2]["variants"].append(
         {**not_applicable("b_none"), "guard_option_ids": ["a_yes"]}
     )
-    with pytest.raises(ApiError) as caught:
-        applied(book, response)
+    found = book.snapshot()
     assert ("$.funnels[1].steps[2].variants[1].guard_option_ids[0]", "guard") in codes(
-        caught.value.details["problems"]
+        planning.validate(book.trip, 1, with_guard, found.shown)
     )
 
 
@@ -239,6 +246,11 @@ def test_the_evaluation_is_pure(guarded):
 
 
 def test_a_stage_that_is_not_there_is_refused_not_guessed(guarded):
+    """A stage a client names that the funnel does not hold is 409, a
+    mistake of the caller -- never a guess and never a bare error."""
     _book, funnel = guarded
-    with pytest.raises(ValueError, match="no default variant"):
-        planning.variant_for(funnel, 5, [])
+    for stage in (0, 5):
+        with pytest.raises(ApiError) as caught:
+            planning.variant_for(funnel, stage, [])
+        assert (caught.value.code, caught.value.status) == ("no_such_stage", CONFLICT)
+        assert caught.value.details == {"stage": stage}
