@@ -29,6 +29,7 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
+``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -108,6 +109,19 @@ def slot_kind(component_type: object) -> str | None:
     if rule.production == "vector":
         return "vector"
     return "template"
+
+
+def _is_generated(slot: Slot) -> bool:
+    """Whether every pair asks for a type the catalogue makes as a generated
+    picture -- a scene or a panel, never a photo (N2: a label of a generated
+    scene sits over a generated slot)."""
+    if not slot.pairs:
+        return False
+    for component_type, _ in slot.pairs:
+        rule = catalog_rules.rule(component_type)
+        if rule is None or rule.production != "generated":
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +220,14 @@ class Slot:
     same_scope_as: str | None = None
     same_memory_as: str | None = None
     permits: tuple[str, ...] = ()
+
+    @property
+    def owned(self) -> bool:
+        """Whether the template itself fills this slot. A slot that carries a
+        ``label`` is the template's own: it declares no pairs and no binding,
+        the renderer draws its words, and no component is asked to fill it
+        (N2 of the third review)."""
+        return self.label is not None
 
     @property
     def is_text(self) -> bool:
@@ -459,7 +481,8 @@ def _slot(slot: dict) -> Slot:
     return Slot(
         id=slot["id"],
         rect=rect,
-        pairs=tuple((pair[0], pair[1]) for pair in slot["accepted_pairs"]),
+        # an owned slot declares no pairs: the schema refuses them beside a label
+        pairs=tuple((pair[0], pair[1]) for pair in slot.get("accepted_pairs", ())),
         required=slot["required"],
         z_index=slot["z_index"],
         fit=slot.get("fit"),
@@ -611,7 +634,7 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
 
 
 def _template_problems(
-    found: TemplateRecord, path: Path, style_tokens: set[str]
+    found: TemplateRecord, path: Path, style_tokens: dict[str, Style]
 ) -> list[TemplateProblem]:
     found_problems: list[TemplateProblem] = []
 
@@ -725,6 +748,9 @@ def _template_problems(
     for page in found.pages:
         for slot in page.slots:
             pages_of_id.setdefault(slot.id, []).append(page.index)
+    # The generated slots an owned (labelled) slot sits over, by its id: the
+    # closure of a variant runs both ways through them (N2, L-j).
+    label_hosts: dict[str, tuple[str, ...]] = {}
 
     for page in found.pages:
         where = f"$.pages[{page.index}]"
@@ -798,6 +824,58 @@ def _template_problems(
             # every slot, a text slot included)
             if slot.fit is not None and slot.fit not in FITS:
                 refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
+
+            # A labelled slot is the template's own (N2): it carries no fit
+            # and no dpi (those name a raster or a vector slot, and the
+            # schema already refuses pairs beside a label), it sits only
+            # over a generated slot, and its words must sit in it, both
+            # languages of them, measured like any text.
+            if slot.owned:
+                if slot.fit is not None or slot.min_dpi is not None:
+                    refuse(
+                        "label_not_text",
+                        at,
+                        f"the slot {slot.id!r} carries a label and names a fit or a dpi: "
+                        "it is a raster or vector slot, no carrier of the template's words",
+                    )
+                else:
+                    overlapping = [
+                        other
+                        for other in page.slots
+                        if other is not slot and other.rect.overlaps(slot.rect)
+                    ]
+                    hosts = tuple(other.id for other in overlapping if _is_generated(other))
+                    strangers = [other.id for other in overlapping if not _is_generated(other)]
+                    if strangers or not hosts:
+                        refuse(
+                            "label_not_over_generated",
+                            at,
+                            f"the owned slot {slot.id!r} sits over "
+                            + (
+                                f"{strangers[0]!r}, which is not generated"
+                                if strangers
+                                else "nothing generated"
+                            ),
+                        )
+                    label_hosts[slot.id] = hosts
+                    if slot.style is not None and slot.style in style_tokens:
+                        style = style_tokens[slot.style]
+                        spec = capacity.TextSpec(
+                            width_mm=slot.rect.w,
+                            height_mm=slot.rect.h,
+                            font_file=style.file,
+                            size_pt=style.pt,
+                            leading_pt=style.leading,
+                        )
+                        for language, words in slot.label.items():
+                            sits, reason = capacity.fits(spec, words)
+                            if not sits:
+                                refuse(
+                                    "label_does_not_fit",
+                                    f"{at}.label.{language}",
+                                    f"the {language} label of {slot.id!r} "
+                                    f"does not sit in the slot ({reason})",
+                                )
             for role in slot.same_subject_roles:
                 if not slot.takes_role(role):
                     refuse(
@@ -892,6 +970,12 @@ def _template_problems(
                 continue
             for page in found.pages:
                 for slot in page.slots:
+                    # An owned slot runs its own closure, both ways (N2, L-j):
+                    # wherever the variant carries the generated slot a label
+                    # sits over, the label is there, and a label is never
+                    # carried without the slot it labels.
+                    if slot.owned:
+                        continue
                     if slot.required and slot.id not in chosen:
                         refuse(
                             "missing_required_slot",
@@ -908,9 +992,30 @@ def _template_problems(
                                 variant_at,
                                 f"no variant of {found.id!r} carries the slot {slot.id!r}",
                             )
+                for slot in page.slots:
+                    if not slot.owned or slot.id not in label_hosts:
+                        continue
+                    hosts = label_hosts[slot.id]
+                    if slot.id in chosen:
+                        for host in hosts:
+                            if host not in chosen:
+                                refuse(
+                                    "variant_dangling_target",
+                                    variant_at,
+                                    f"the variant {variant.id!r} carries the label "
+                                    f"{slot.id!r} without the generated slot {host!r} it labels",
+                                )
+                    elif any(host in chosen for host in hosts):
+                        refuse(
+                            "missing_required_slot",
+                            variant_at,
+                            f"the variant {variant.id!r} lacks the required label slot {slot.id!r}",
+                        )
                 selected = [slot for slot in page.slots if slot.id in chosen]
                 _layout_problems(selected, page.decorations, variant_at, refuse)
                 for slot in selected:
+                    if slot.owned:
+                        continue
                     for bound in ("same_subject_as", "same_scope_as", "same_memory_as"):
                         target = getattr(slot, bound)
                         if target is not None and target not in chosen:
@@ -1034,7 +1139,7 @@ def problems(
             )
             continue
         seen_ids[template.id] = template
-        collected.extend(_template_problems(template, path, set(table)))
+        collected.extend(_template_problems(template, path, table))
     return tuple(collected)
 
 

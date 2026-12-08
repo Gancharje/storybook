@@ -93,9 +93,26 @@
       "required": [
         "id",
         "rect_mm",
-        "accepted_pairs",
         "required",
         "z_index"
+      ],
+      "allOf": [
+        {
+          "if": {"required": ["label"]},
+          "then": {
+            "not": {
+              "anyOf": [
+                {"required": ["accepted_pairs"]},
+                {"required": ["same_subject_as"]},
+                {"properties": {"required": {"const": false}}}
+              ]
+            }
+          }
+        },
+        {
+          "if": {"not": {"required": ["label"]}},
+          "then": {"required": ["accepted_pairs"]}
+        }
       ],
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
@@ -130,7 +147,7 @@
           "maximum": 4800
         },
         "label": {
-          "description": "The words of a text slot the template owns -- the label of a generated scene, for one. Both languages are required; the renderer draws them on the slot's rect instead of asking for a component.",
+          "description": "The words of a text slot the template owns -- the label of a generated scene, for one. Both languages are required; the renderer draws them on the slot's rect instead of asking for a component. A labelled slot declares no accepted_pairs and no same_subject_as: the template fills it, and it is required.",
           "type": "object",
           "additionalProperties": false,
           "required": ["ru", "en"],

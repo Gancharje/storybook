@@ -333,14 +333,17 @@ def test_a_caption_is_bound_to_the_slot_it_captions():
                 assert slot.same_subject_as is not None
 
 
-def test_the_label_of_the_generated_scene_is_a_slot_of_the_page():
-    """Ruling C: the specification says "S03 scene labeled", and the label is
-    a slot of the page that carries the words the template owns -- both
-    languages of them, read into ``Slot.label`` and returned by
-    ``variant_slots`` like any other slot. The renderer of PR-28 draws it."""
+def test_the_label_of_the_generated_scene_is_a_slot_the_template_owns():
+    """Ruling C and N2: the specification says "S03 scene labeled", and the
+    label is a slot of the page that the template itself fills -- both
+    languages of its words, no accepted pairs, no binding, nothing a
+    component must fill. The renderer of PR-28 draws it."""
     template = library.template("S03")
     slot = template.slot("scene_label")
     assert slot is not None
+    assert slot.owned is True
+    assert slot.pairs == ()
+    assert slot.same_subject_as is None
     assert slot.label == {
         "ru": "Сцена восстановлена как иллюстрация",
         "en": "Scene recreated as an illustration",
@@ -378,6 +381,43 @@ def test_a_label_that_is_not_an_object_is_a_schema_violation(tmp_path, value):
     (problem,) = library.problems([path])
     assert problem.code == "schema_violation"
     assert problem.path == "$.pages[0].slots[2].label"
+
+
+def test_an_owned_slot_declares_no_pairs_and_no_binding(tmp_path):
+    """N2: ownership is exclusive. A labelled slot that also asks for a
+    component, binds itself, or would be droppable is a schema violation."""
+    base = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    broken = {
+        "with_pairs": lambda slot: slot.__setitem__("accepted_pairs", [["T04", "caption"]]),
+        "with_binding": lambda slot: slot.__setitem__("same_subject_as", "scene"),
+        "droppable": lambda slot: slot.__setitem__("required", False),
+    }
+    for name, change in broken.items():
+        document = json.loads(json.dumps(base))
+        document["id"] = f"F8{len(name)}"
+        change(document["pages"][0]["slots"][2])
+        path = tmp_path / f"{name}.json"
+        path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+        assert codes_of(path) == ["schema_violation"], name
+
+
+def test_the_label_closure_runs_both_ways():
+    """L-j: a variant that carries the generated slot a label sits over
+    carries the label, and a label is never carried without its slot."""
+    codes = codes_of(FIXTURES / "case_label_variants.json")
+    assert codes == ["missing_required_slot", "variant_dangling_target"]
+
+
+def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
+    path = FIXTURES / "case_label_closure_positive.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F82")
+    assert [slot.id for slot in template.variant_slots("with_scene")] == [
+        "title",
+        "scene",
+        "scene_label",
+    ]
+    assert [slot.id for slot in template.variant_slots("text_only")] == ["title"]
 
 
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
@@ -516,6 +556,9 @@ REFUSED_CASES = (
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
     ("memory_subject_conflict", "memory_subject_conflict"),
+    ("label_on_raster", "label_not_text"),
+    ("label_over_photo", "label_not_over_generated"),
+    ("label_too_long", "label_does_not_fit"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -903,7 +946,8 @@ GOLDEN_PAIRS = {
     ("S02", "story"): (("T07", "story"),),
     ("S03", "title"): TITLE_PAIRS,
     ("S03", "scene"): (("V08", "scene"),),
-    ("S03", "scene_label"): (("T04", "caption"),),
+    # the template's own label slot: it declares no pairs and no binding
+    ("S03", "scene_label"): (),
     ("S03", "story"): (("T07", "story"),),
     ("S04", "title"): TITLE_PAIRS,
     ("S04", "story"): (("T07", "story"),),
@@ -936,7 +980,6 @@ GOLDEN_BINDINGS = {
     ("A03", "sensory"): ("impression", (), None, None),
     ("S01", "caption"): ("detail", (), None, None),
     ("S02", "context_label"): ("context", (), None, None),
-    ("S03", "scene_label"): ("scene", (), None, None),
     ("S05", "beat1"): ("panel1", (), None, None),
     ("S05", "beat2"): ("panel2", (), None, None),
     ("S05", "beat3"): ("panel3", (), None, None),

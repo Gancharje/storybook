@@ -1070,11 +1070,24 @@ what is left to later pull requests.
    PR-28 replaces the estimate with its own measurement.
 7. The label of a generated scene. The specification says "S03 scene labeled"
    (AC16: a generated scene is visibly interpretive, never documentary). The
-   label is a slot of the page -- `scene_label`, over the lower edge of the
-   scene under an explicit permit, set in the meta style `small` -- carrying
-   `label` with both languages; `variant_slots` returns it like any other
-   slot, and the renderer of PR-28 draws its words instead of asking for a
-   component.
+   label is a slot of the page that the template itself owns --
+   `scene_label`, over the lower edge of the scene under an explicit permit,
+   set in the meta style `small`, carrying `label` with both languages.
+   Ownership is exclusive: a labelled slot declares no `accepted_pairs` and
+   no `same_subject_as`, the schema refuses both beside a `label` and so is
+   a `required` slot; the loader exposes `Slot.owned`, refuses a label on a
+   slot that names a fit or a dpi (a raster or a vector slot), refuses a
+   label sitting over anything but a generated slot, and measures both
+   texts with `fits()`, refusing the label when one of them does not sit.
+   The closure of a variant runs both ways: a variant that carries the
+   generated slot a label sits over carries the label, and a label is never
+   carried without its slot; a label may live in no variant when its slot
+   lives in none. Not decoration D05: the catalogue's carrier for
+   template-owned words is a decoration whose input is an inscription of the
+   template library, while the scene label is bound to one generated slot of
+   the page -- it follows that slot through the variants and reserves its
+   band of the picture, so it is authored as a slot, and the renderer of
+   PR-28 draws its words instead of asking for a component.
 8. The reference is compared in CI. `contracts/templates.json` of the handoff
    is copied byte for byte into the repository, beside the synthetic examples
    (`tests/fixtures/handoff/templates.json`, registered in
