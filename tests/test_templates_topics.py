@@ -511,7 +511,14 @@ def test_a_four_that_leaves_one_cell_empty_is_a_grid_hole(tmp_path):
     document = json.loads((library.TEMPLATES / "V02.json").read_bytes())
     document["id"] = "F82"
     document["description"] = "SYNTHETIC TEST ONLY: V02 with a grid-hole variant."
-    document["variants"][2]["slots"] = [
+    # the bottom-right cell and the wide third row leave with the mutation,
+    # so every remaining slot is carried by a variant
+    names = {"p4", "p4_cap", "p3_wide", "p3w_cap"}
+    document["pages"][0]["slots"] = [
+        slot for slot in document["pages"][0]["slots"] if slot["id"] not in names
+    ]
+    document["variants"] = [variant for variant in document["variants"] if variant["id"] != "three"]
+    document["variants"][1]["slots"] = [
         "title",
         "p1",
         "p1_cap",
