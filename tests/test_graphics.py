@@ -1011,6 +1011,17 @@ def test_the_fit_bound_is_the_measured_figure():
     assert LETTER_MAX == 0.76
 
 
+def test_a_label_with_a_character_the_font_does_not_carry_is_refused():
+    # A character the pinned face does not carry is a typed refusal, by
+    # name -- never a silent bound of the whole string. PR-28 decides on a
+    # fallback face.
+    for label in ("路线", "🚇"):
+        with pytest.raises(Refusal) as raised:
+            render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": label}), SLOT)
+        assert raised.value.code == "payload"
+        assert "no glyph" in raised.value.message
+
+
 def test_the_pinned_fonts_measure_to_the_bound():
     default = Path(__file__).resolve().parents[1] / ".fonts"
     fonts = Path(os.environ.get("TRAVELBOOK_FONT_ROOT", default))
