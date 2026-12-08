@@ -284,7 +284,7 @@ def test_a_review_that_blocks_the_text_is_answered_with_its_issues_and_no_failed
     run.write("u02", flow_tests.another_title())
     run.drain()
     last = run.reviews()[-1]
-    assert last.status == "done"
+    assert last.status == "succeeded"
     body = manuscript_of(api(owner_of(run.trip)), run.trip)
     assert (body["status"], body["ready"], body["blocked"]["proven"]) == ("blocked", False, False)
     assert body["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}

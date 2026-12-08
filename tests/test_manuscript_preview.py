@@ -365,9 +365,12 @@ def test_reading_a_whole_book_asks_a_bounded_number_of_queries(rich_book):
     body = response.json()
     assert body["complete"] and len(body["units"]) == 6
     assert sum(len(unit["blocks"]) for unit in body["units"]) == 10
-    # PR-16's plan in force is read for the revision read from the trip's
-    # row: two queries more than the plan alone.
-    assert len(captured) <= 12, [query["sql"][:90] for query in captured.captured_queries]
+    # Three more than PR-17 asked, whatever the number of units: the repairs,
+    # the last review and the approval. None is asked once per unit.
+    # The state reads what stands around the text in a bounded number of
+    # questions: the plan's rows, the review of the words in force, what the
+    # reviews of the trip found missing, the approval and the jobs.
+    assert len(captured) <= 14, [query["sql"][:90] for query in captured.captured_queries]
 
 
 # --- The page ---------------------------------------------------------------------------------

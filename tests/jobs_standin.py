@@ -2,19 +2,28 @@
 hold yet.
 
 * The job services and the registry of PR-05: the same names over an
-  in-memory list, with the rules the contract fixes -- one logical key is one
-  job; a handler's 409 ends its job as stale; a job that finishes after the
-  revision moved ends stale and drops its result. ``Queue.run`` and
-  ``Queue.drain`` do what the runner does, so that a test drives a flow
-  through the registered handlers and nowhere else.
+  in-memory list, with the rules the runner of main fixes --
+  ``travelbook.jobs.services`` and ``travelbook.jobs.runner``: one logical
+  key is one job, and a job that exists is answered as it is, whatever its
+  state, until its retry makes it run again; a handler's 409 ends its job as
+  stale; a job that finishes after the revision moved ends stale and drops
+  its result; a failed attempt carries a message, a code and whether the
+  runner would ask it again on its own (a refused output is not asked again
+  on its own, and is still the person's to retry); ``progress`` reports what
+  main's reports -- the counts, the running, the failed newest first, the
+  newest job of each operation -- and nothing of payloads or results.
+  ``Queue.run`` and ``Queue.drain`` do what the runner does, so that a test
+  drives a flow through the registered handlers and nowhere else.
 * The request record of the trips of PR-04: the names the editorial flow
   reaches (``editorial.idempotency``) over an in-memory table -- the same key
   and the same content give the kept answer, the same key and other content
   is 409.
 * The ``complete`` of the gateway (``Scripted``): answers scripted per
-  operation and selector, one per call in order. A job that asks for the same
-  selector again gets the answer it already had, as the gateway replays a
-  stored answer for a job delivered twice (PR-06).
+  operation and selector, one per call in order. A job that asks for the
+  same selector again gets the answer it already had, as the gateway replays
+  a stored answer for a job delivered twice (PR-06); a call that was refused
+  or failed is made again when the job is retried, as PR-06 numbers the
+  attempts of a logical call per run.
 
 Nothing here is the output of a live model: a test feeds fixtures.
 """
@@ -29,17 +38,29 @@ import uuid
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 
+from django.utils import timezone
+
 from travelbook.contracts.problems import refusal
 from travelbook.core import errors
+from travelbook.core.clock import iso
 
-QUEUED, RUNNING, DONE, FAILED, STALE, CANCELLED = (
+# The values of ``travelbook.jobs.models.Status`` on main, as the report of a
+# job spells them.
+QUEUED, RUNNING, SUCCEEDED, FAILED, PAUSED, CANCELED, STALE = (
     "queued",
     "running",
-    "done",
+    "succeeded",
     "failed",
+    "paused",
+    "canceled",
     "stale",
-    "cancelled",
 )
+STATUSES = (QUEUED, RUNNING, SUCCEEDED, FAILED, PAUSED, CANCELED, STALE)
+# The jobs a person or the gateway can still act on, and the ones its retry
+# may make to run again (``travelbook.jobs.services``).
+OPEN = (QUEUED, RUNNING, FAILED, PAUSED)
+TO_RETRY = (FAILED, CANCELED, STALE)
+MAX_ATTEMPTS = 3
 
 KEY_MESSAGE = (
     "Send an Idempotency-Key header with 1 to 128 characters: no spaces and no control characters."
@@ -60,24 +81,41 @@ class Job:
         self.key = key
         self.trip = trip
         self.attempts = 0
+        self.max_attempts = MAX_ATTEMPTS
         self.result = None
         self.status = QUEUED
-        self.error = None
+        self.error = None  # what the handler refused with, as the API carries it
+        self.error_code = ""
+        self.retryable = False
+        self.created_at = iso(timezone.now())
+        self.started_at = None
+        self.finished_at = None
 
     @property
     def trip_id(self):
         return self.trip.id
 
     def report(self) -> dict:
+        """One job as the runner of main shows it
+        (``travelbook.jobs.services.FIELDS``): what the API and the page
+        show, and nothing of the payload or of what a paid call kept."""
+        failed = isinstance(self.error, dict)
         return {
             "id": str(self.id),
             "operation": self.operation,
             "revision": self.revision,
             "status": self.status,
             "attempts": self.attempts,
-            "error": self.error,
-            "payload": dict(self.payload),
-            "result": None if self.result is None else dict(self.result),
+            "max_attempts": self.max_attempts,
+            "retryable": self.retryable,
+            "retry_after": None,
+            "run_after": None,
+            "error": self.error.get("message", "") if failed else "",
+            "error_code": self.error.get("code", "") if failed else self.error_code,
+            "reason": "",
+            "created_at": self.created_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
         }
 
     def __repr__(self) -> str:  # pragma: no cover - what a failure prints
@@ -150,29 +188,67 @@ class Queue:
         self._find(job).result = data
 
     def progress(self, trip) -> dict:
-        return {"jobs": [job.report() for job in self.jobs if job.trip_id == trip.id]}
+        """Where the jobs of the revision in force are, as the runner of main
+        reports it: how many are in each status, the ones running, the ones
+        failed -- newest first -- and the newest job of each operation."""
+        revision = trip.current_revision
+        rows = [
+            job.report() for job in self.jobs if job.trip_id == trip.id and job.revision == revision
+        ]
+        counts = dict.fromkeys(STATUSES, 0)
+        for row in rows:
+            counts[row["status"]] += 1
+        running = [
+            {
+                "id": row["id"],
+                "operation": row["operation"],
+                "attempts": row["attempts"],
+                "started_at": row["started_at"],
+            }
+            for row in rows
+            if row["status"] == RUNNING
+        ]
+        failed = sorted(
+            (row for row in rows if row["status"] == FAILED),
+            key=lambda row: (row["finished_at"] or "", row["id"]),
+            reverse=True,
+        )
+        latest = {}
+        for row in sorted(rows, key=lambda row: (row["created_at"], row["id"])):
+            latest[row["operation"]] = row
+        return {
+            "revision": revision,
+            "counts": counts,
+            "running": running,
+            "failed": failed,
+            "latest": latest,
+        }
 
     def retry(self, trip, job_id) -> Job:
         """Make the failed job run again -- a failed one, a cancelled one and
         a stale one of the revision in force, as the runner allows; the
-        attempts are kept and nothing else is restarted."""
+        attempts are kept, and nothing else is restarted."""
         found = self._find(job_id)
-        if found.status in (QUEUED, RUNNING, DONE):
-            raise errors.conflict("Only a step that ended can be tried again.")
+        if found.status == PAUSED:
+            raise errors.conflict("The job is paused; resume it instead.")
+        if found.status not in TO_RETRY:
+            raise errors.conflict("This job cannot be retried now.")
         if found.trip_id != trip.id or found.revision != trip.current_revision:
             raise errors.conflict("The job was made for another revision of the trip.")
-        found.status, found.error = QUEUED, None
+        found.status, found.error, found.error_code = QUEUED, None, ""
+        found.retryable, found.finished_at = False, None
         self.retried.append(found.id)
         return found
 
     def cancel(self, job) -> None:
         found = self._find(job)
-        if found.status in (QUEUED, RUNNING):
-            found.status = CANCELLED
+        if found.status in OPEN:
+            found.status = CANCELED
+            found.finished_at = iso(timezone.now())
 
     def cancel_all(self, trip) -> None:
         for job in self.jobs:
-            if job.trip_id == trip.id:
+            if job.trip_id == trip.id and job.status in OPEN:
                 self.cancel(job)
 
     def revision_advanced(self, trip, revision: int) -> None:
@@ -186,33 +262,46 @@ class Queue:
                 in (
                     QUEUED,
                     RUNNING,
+                    PAUSED,
                 )
             ):
                 job.status = STALE
+                job.finished_at = iso(timezone.now())
 
     # --- what the runner does --------------------------------------------------------
 
     def run(self, job) -> Job:
         """Run one job as the runner does: the trip is read again, the handler
         is called, and what it answers is kept unless the revision moved or
-        the handler said 409 -- then the job is stale and keeps nothing. Any
-        other refusal of the handler fails the job with what it said."""
+        the handler said 409 -- then the job is stale and keeps nothing. A
+        refusal of the handler fails the job with what it said: a refused
+        output (422) and an error that says so are not asked again on their
+        own, and everything else waits for another attempt."""
         found = self._find(job)
         found.attempts += 1
         found.status = RUNNING
+        found.started_at = iso(timezone.now())
+        found.finished_at = None
         found.trip = type(found.trip).objects.get(pk=found.trip_id)
+        now = iso(timezone.now())
         try:
             result = self.handlers[found.operation](found)
         except errors.ApiError as error:
             if error.status == errors.CONFLICT:
-                found.status, found.result, found.error = STALE, None, None
+                found.status, found.result, found.error, found.error_code = STALE, None, "", ""
             else:
-                found.status, found.error = FAILED, error.payload()
+                found.status = FAILED
+                found.error = error.payload()
+                found.error_code = error.code
+                found.retryable = error.status != errors.UNPROCESSABLE and error.retryable
+            found.finished_at = now
             return found
         if found.status == STALE:  # the revision moved while it ran
             found.result = None
+            found.finished_at = now
             return found
-        found.result, found.status = dict(result), DONE
+        found.result, found.status = dict(result), SUCCEEDED
+        found.retryable, found.finished_at = False, now
         return found
 
     def drain(self, limit: int = 200) -> int:
@@ -290,7 +379,9 @@ class Requests:
 class Scripted:
     """The ``complete`` of the gateway, for a flow. Answers are fed per
     ``(operation, selector)`` and are used one per call, in order. A job that
-    asks for the same selector again gets the answer it already had."""
+    asks for the same selector again gets the answer it already had; a call
+    that was refused or failed left nothing stored, so a retried job is
+    answered anew, as PR-06 numbers the attempts of a logical call per run."""
 
     REFUSAL = "The output does not satisfy the contract."
 
@@ -315,8 +406,11 @@ class Scripted:
         outputs = self.answers.get((prompt.operation, prompt.selector))
         assert outputs, f"nothing stands in for {prompt.operation} {prompt.selector}"
         output = outputs.pop(0)
+        # A refused output is an ask all the same: the call was made, and the
+        # attempt of a logical call is numbered per run (PR-06), so the retry
+        # of the job is answered anew.
+        self.asked.append((prompt.operation, prompt.selector))
         if isinstance(output, BaseException):  # a call that fails, as a call can
-            self.asked.append((prompt.operation, prompt.selector))
             raise output
         problems = list(validate(output))
         if problems:
@@ -325,7 +419,6 @@ class Scripted:
         if self.on_call is not None:
             self.on_call(prompt, job)
         answer = SimpleNamespace(data=output, model_call_id=uuid.uuid4())
-        self.asked.append((prompt.operation, prompt.selector))
         self.prompts.append(prompt)
         self.calls[key] = answer
         return answer
@@ -372,12 +465,16 @@ def install(monkeypatch) -> SimpleNamespace:
 
 
 __all__ = [
-    "CANCELLED",
-    "DONE",
+    "CANCELED",
     "FAILED",
+    "OPEN",
+    "PAUSED",
     "QUEUED",
     "RUNNING",
     "STALE",
+    "STATUSES",
+    "SUCCEEDED",
+    "TO_RETRY",
     "Answer",
     "Job",
     "Queue",

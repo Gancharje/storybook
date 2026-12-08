@@ -52,6 +52,7 @@ from uuid import UUID
 
 from django.conf import settings
 
+from travelbook.core.clock import iso
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET as PLAN_CHAR_BUDGET
@@ -60,11 +61,11 @@ from travelbook.editorial.handlers import SnapshotSource
 from travelbook.editorial.manuscript import (
     PLANNED,
     PROTECTED_MESSAGE,
+    apply_write,
     brief_of,
     manuscript_result,
     manuscripts_in_force,
     with_blocks,
-    write_unit,
     written_before,
 )
 from travelbook.editorial.models import EditorialPlan, Manuscript, NarrativeUnit, Review
@@ -83,7 +84,12 @@ from travelbook.editorial.reviewing import (
     text_hash,
 )
 from travelbook.editorial.services import current_plan, make_plan, ordered_units, plan_result
-from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input, citable_of
+from travelbook.editorial.writing import (
+    INPUT_CHAR_BUDGET,
+    SCHEMA,
+    build_write_input,
+    citable_of,
+)
 from travelbook.gateway.interface import Completer
 from travelbook.jobs.interface import Handler, Job
 from travelbook.trips import services as trips
@@ -118,23 +124,27 @@ SPEC_REPLANS = 1
 # leaves the text ready, a warning for the human gate.
 REPAIR_SEVERITIES = ("critical", "major")
 # The failures no retry can cure (until the rebase, where the runner's own
-# ``retryable`` decides): the answer was refused for what it is, and with the
-# words of the trip unchanged it would be refused again.
-UNRETRYABLE = ("invalid_input", "invalid_contract")
+# ``retryable`` decides): the input was refused for what it is, and with the
+# input unchanged it would be refused again. A refused output of the model
+# is the person's to ask for: the attempt of a logical call is numbered per
+# run, so the retry makes a new paid call.
+UNRETRYABLE = ("invalid_input",)
 
-# What the job runner reports of the status of a job (PR-05).
-QUEUED, RUNNING, DONE, FAILED, STALE, CANCELLED = (
+# What the job runner reports of the status of a job (PR-05): the values of
+# ``travelbook.jobs.models.Status`` on main.
+QUEUED, RUNNING, SUCCEEDED, FAILED, PAUSED, CANCELED, STALE = (
     "queued",
     "running",
-    "done",
+    "succeeded",
     "failed",
+    "paused",
+    "canceled",
     "stale",
-    "cancelled",
 )
 ACTIVE = (QUEUED, RUNNING)
 # A stale job is a step that was superseded (the revision or the plan moved
 # on), which every flow has; only a cancelled one says the flow was stopped.
-STOPPED = (CANCELLED,)
+STOPPED = (CANCELED,)
 
 
 def jobs():
@@ -545,12 +555,23 @@ def unit_flow_handler(
                 issues=payload.get("issues") or (),
                 must_cite=[Ref.parse(ref) for ref in payload.get("must_cite") or ()],
             )
+            answer = complete(
+                source.prompt(),
+                trip=job.trip,
+                job=job,
+                schema=SCHEMA,
+                validate=source.problems,
+            )
+            # A repair whose words are the words its review read changes no
+            # text: the write answers the review, and the round's review is
+            # the review of those words, asked for once and never paid for
+            # twice.
             stored = in_force[unit.pk] = with_blocks(
-                write_unit(
+                apply_write(
                     job.trip,
-                    source,
-                    complete,
-                    job=job,
+                    answer.data,
+                    source=source,
+                    model_call_id=answer.model_call_id,
                     expected_revision=job.revision,
                     answers=review,
                 )
@@ -570,7 +591,10 @@ def unit_flow_handler(
 
 def pending_repairs(decision: Decision, review: Review, in_force: Mapping) -> list[str]:
     """The repairs a review decided that have no text yet: the round is not
-    over while one of them is still queued, running or failed."""
+    over while one of them is still queued, running or failed. The repair
+    that wrote the words its review had already read stores a write that
+    answers it -- the words are no new text, and the round's review is the
+    review of those words, asked for once."""
     return [
         str(unit_ref(repair.unit))
         for repair in decision.repairs
@@ -619,14 +643,23 @@ def review_flow_handler(
                 raise conflict(WAITING_MESSAGE)  # the repair that ends the round asks again
         snapshot = build_snapshot(job.trip, job.revision)
         source = build_review_input(plan, snapshot, in_force=in_force, budget=budget)
-        if last is not None and last.manuscript_hash == source.manuscript_hash:
-            # This very text was reviewed: nothing is asked again. Its repairs
-            # have their text (the check above passed), and its decision read
-            # with them made is the one that stands: what it could not cure,
-            # the text keeps. What no text cites is read again from this very
-            # text: a repair that cites what it must does not change the
-            # words, and what it cured is cured.
-            review = last
+        # The review of the words in force, when there is one -- the newest
+        # that read them, whatever later rounds read after it: a text that
+        # returns to earlier words is the text that review read, and is not
+        # asked for again.
+        reviewed = (
+            Review.objects.filter(plan=plan, manuscript_hash=source.manuscript_hash)
+            .order_by("-number")
+            .first()
+        )
+        if reviewed is not None:
+            # These very words were reviewed: nothing is asked again. Its
+            # repairs have their text (the check above passed), and its
+            # decision read with them made is the one that stands: what it
+            # could not cure, the text keeps. What no text cites is read
+            # again from this very text: a repair that cites what it must
+            # does not change the words, and what it cured is cured.
+            review = reviewed
             decision = decide(
                 plan, review, repairs=repairs_used(units), missing=source.uncited, **bounds
             )
@@ -696,49 +729,30 @@ def register_handlers(complete: Completer, build_snapshot: SnapshotSource, regis
 # --- What the jobs of a revision say -----------------------------------------------------
 
 
-def _jobs_of(trip, revision: int) -> list[Mapping]:
-    """What the runner reports (``progress``) of the jobs of L5 in a revision.
-    The report is read in the two shapes a runner may give: a list, or an
-    object that keeps it under ``jobs``."""
-    reported = jobs().progress(trip)
-    rows = (
-        reported.get("jobs") if isinstance(reported, Mapping) and "jobs" in reported else reported
-    )
-    return [
-        row
-        for row in rows or ()
-        if isinstance(row, Mapping)
-        and row.get("operation") in OPERATIONS
-        and row.get("revision") == revision
-    ]
+def _deciding_failure(trip, revision: int, reported: Mapping) -> Mapping | None:
+    """The failed job that still decides the state of the flow, from what the
+    runner reports of the revision in force and from the rows.
 
-
-def _deciding_failure(trip, revision: int, rows: list[Mapping]) -> Mapping | None:
-    """The FAILED row that still decides the state of the flow.
-
-    The latest job of each logical step decides: of the plan and of the
-    review, their latest job. Of the writes, a failure decides while the
-    round it belongs to still waits for it -- a unit of the plan in force
-    with no write yet, or a repair the review still has no text for. A
-    failure of an earlier round -- a write of a plan a later plan replaced --
-    decides nothing: the state the rows hold now stands.
+    The newest job of each logical step decides: of the plan and of the
+    review, a failure decides while it is the newest job of its step. Of the
+    writes, the newest failure made after the plan in force decides while the
+    round it belongs to still waits -- a unit of the plan with no text, or a
+    repair the review still has none for. A failure of an earlier round -- a
+    write of a plan a later plan replaced -- decides nothing: the state the
+    rows hold now stands.
     """
-    failed = [row for row in rows if row.get("status") == FAILED]
+    failed = reported.get("failed") or []
     if not failed:
         return None
-    latest: dict[str, Mapping] = {}
-    for row in rows:
-        latest[str(row.get("operation"))] = row
+    latest = reported.get("latest") or {}
     plan = current_plan(trip, revision=revision)
-    pending: set[str] = set()
-    missing: set[str] = set()
+    waiting = False
     if plan is not None:
         units = ordered_units(plan)
         in_force = manuscripts_in_force(plan)
-        missing = {
-            str(unit_ref(unit)) for unit in units if unit.texts.all() and unit.pk not in in_force
-        }
+        missing = any(unit.texts.all() and unit.pk not in in_force for unit in units)
         last = latest_review(plan)
+        pending = []
         if last is not None:
             decision = decide(
                 plan,
@@ -749,56 +763,77 @@ def _deciding_failure(trip, revision: int, rows: list[Mapping]) -> Mapping | Non
                 repair_limit=repair_limit(),
                 replan_limit=replan_limit(),
             )
-            pending = set(pending_repairs(decision, last, in_force))
-    deciding = []
-    for row in failed:
-        if row.get("operation") == WRITE:
-            named = (row.get("payload") or {}).get("unit_ref")
-            if named in pending or named in missing:
-                deciding.append(row)
-        elif latest.get(str(row.get("operation"))) is row:
-            deciding.append(row)
-    return deciding[-1] if deciding else None
+            pending = pending_repairs(decision, last, in_force)
+        waiting = missing or bool(pending)
+    plan_moment = iso(plan.created_at) if plan is not None else ""
+    for row in failed:  # newest first, as the runner reports them
+        operation = row.get("operation")
+        if operation == WRITE:
+            if waiting and (row.get("created_at") or "") > plan_moment:
+                return row
+        elif (latest.get(operation) or {}).get("id") == row.get("id"):
+            return row
+    return None
 
 
-def _retryable(error: Mapping | None) -> bool:
+def _retryable(code: str | None) -> bool:
     """Whether trying the failed step again can change something: not for a
-    refusal that says what the answer was (with the words of the trip
-    unchanged, it would be refused again)."""
-    return (error or {}).get("code") not in UNRETRYABLE
+    refusal that says what the input was (with the input unchanged, it would
+    be refused again). A refused output of the model is the person's to ask
+    again: the attempt of a logical call is numbered per run, so the retry
+    makes a new paid call."""
+    return code not in UNRETRYABLE
 
 
 def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     """Where the flow of a revision stands, from what the job runner reports
-    and from nothing else. ``failed`` names the step that failed and what it
-    said, for the one action that helps: trying that step again -- and
-    ``retryable`` says whether trying it again can change anything."""
-    number = trip.current_revision if revision is None else revision
-    rows = _jobs_of(trip, number)
-    active = [row for row in rows if row.get("status") in ACTIVE]
-    failed = _deciding_failure(trip, number, rows)
+    of the revision in force -- its own shape, and nothing else. ``failed``
+    names the step that failed and what it said, for the one action that
+    helps: trying that step again -- and ``retryable`` says whether trying it
+    again can change something."""
+    reported = jobs().progress(trip)
+    counts = reported.get("counts") or {}
+    running = reported.get("running") or []
+    queued = counts.get(QUEUED, 0)
+    failed = _deciding_failure(trip, reported.get("revision"), reported)
     if failed is not None:
         state = FAILED
-    elif active:
+    elif running or queued:
         state = RUNNING
-    elif not rows:
+    elif not any(counts.values()):
         state = "idle"
-    elif any(row.get("status") in STOPPED for row in rows):
+    elif counts.get(CANCELED):
         state = "stopped"
+    elif counts.get(PAUSED):
+        state = "waiting"  # the runner holds it for a person
     else:
         state = "done"
+    # What the queued step is, the runner does not list: it is read from the
+    # newest job of each operation, in the order of the flow.
+    step = running[0].get("operation") if running else None
+    if step is None and queued:
+        latest = reported.get("latest") or {}
+        step = next(
+            (
+                operation
+                for operation in OPERATIONS
+                if (latest.get(operation) or {}).get("status") == QUEUED
+            ),
+            None,
+        )
     return {
         "status": state,
-        "step": active[0].get("operation") if active else None,
-        "pending": len(active),
+        "step": step,
+        "pending": len(running) + queued,
         "failed": None
         if failed is None
         else {
-            "job_id": str(failed["id"]),
+            "job_id": failed["id"],
             "operation": failed.get("operation"),
             "attempts": failed.get("attempts"),
             "error": failed.get("error"),
-            "retryable": _retryable(failed.get("error")),
+            "error_code": failed.get("error_code"),
+            "retryable": _retryable(failed.get("error_code")),
         },
     }
 
@@ -811,28 +846,9 @@ def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
     state = flow_status(trip, revision=revision)
     failed = state["failed"]
     if failed is None or not failed["retryable"]:
-        raise conflict(NOTHING_TO_RETRY)
+        raise conflict(NOTHING_TO_RETRY, {"reason": "nothing_to_retry"})
     jobs().retry(trip, failed["job_id"])
     return {"job_id": failed["job_id"], "operation": failed["operation"]}
-
-
-def blocked_of(trip, *, revision: int | None = None) -> Mapping | None:
-    """What the review of this revision concluded about the text, when it
-    ended with the text blocked: what the last review job kept of its
-    decision -- proven or the word of the model alone, and the issues it
-    named.
-
-    What is protected is what the snapshot says, and the snapshot is the
-    step's to read: the rows alone do not hold it, so the block is read from
-    what the step concluded instead of being derived again from less.
-    """
-    number = trip.current_revision if revision is None else revision
-    for row in reversed(_jobs_of(trip, number)):
-        if row.get("operation") != REVIEW or row.get("status") != DONE:
-            continue
-        result = row.get("result") or {}
-        return result if result.get("state") == "blocked" else None
-    return None
 
 
 __all__ = [
@@ -850,7 +866,6 @@ __all__ = [
     "WRITE",
     "Decision",
     "Repair",
-    "blocked_of",
     "count_repairs",
     "decide",
     "flow_status",

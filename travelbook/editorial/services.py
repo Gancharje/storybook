@@ -33,7 +33,13 @@ from travelbook.core.errors import CONFLICT, ApiError, invalid, not_found, unpro
 from travelbook.core.refs import Ref
 from travelbook.editorial import idempotency
 from travelbook.editorial.assembly import PlanInput
-from travelbook.editorial.models import Approval, EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.models import (
+    Approval,
+    EditorialPlan,
+    NarrativeText,
+    NarrativeUnit,
+    Review,
+)
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
@@ -542,19 +548,36 @@ def manuscript_state(trip) -> dict[str, Any]:
         # The plans of a revision are numbered without a gap and the one in
         # force is the last: those before it are the replans.
         state["rounds"]["replans"]["used"] = plan.number - 1
-        review = reviewing.latest_review(plan)
+        words_now = reviewing.text_hash(plan, in_force)
+        # The review in force is the review of the words in force: a text
+        # that returned to earlier words is the text an earlier review read,
+        # and what that review decided -- its repairs made -- is what stands.
+        review = plan.reviews.filter(manuscript_hash=words_now).order_by(
+            "-number"
+        ).first() or reviewing.latest_review(plan)
         settled = False
         if review is not None:
-            # What no text cites now, read from the writes in force: a source
-            # a repair has since cited is not missing any more, whatever the
-            # review's own record says.
+            # What the user protected and no text cites now, read from the
+            # writes in force. What is protected is what the snapshot says,
+            # and the snapshot is a step's to read; the rows hold what every
+            # review of the trip found missing, and a source a repair has
+            # since dropped -- named by an earlier review, cited when the
+            # review in force ran -- is still missing, whatever that review's
+            # own record says.
             cited = {
                 Ref.parse(ref)
                 for row in in_force.values()
                 for block in row.blocks.all()
                 for ref in block.component.request.source_refs
             }
-            still_missing = [ref for ref in review.missing if Ref.parse(ref) not in cited]
+            known_missing = {
+                ref
+                for missing in Review.objects.filter(plan__trip_id=trip.pk).values_list(
+                    "missing", flat=True
+                )
+                for ref in missing or ()
+            }
+            still_missing = sorted(ref for ref in known_missing if Ref.parse(ref) not in cited)
             standing = [
                 issue
                 for issue in review.issues
@@ -578,6 +601,9 @@ def manuscript_state(trip) -> dict[str, Any]:
                 # The text in force is the very text the review read, and its
                 # repairs have their text: the same text is not reviewed
                 # again, and what its decision cannot cure, the text keeps.
+                # This second decision is read from the rows, and the rows
+                # prove it: what it blocks, and whether the code checked the
+                # fault or the word is the model's alone.
                 decision = flow.decide(
                     plan,
                     review,
@@ -611,19 +637,14 @@ def manuscript_state(trip) -> dict[str, Any]:
                     and not issue.get("proven")
                 ],
             }
-            concluded = flow.blocked_of(trip) or {}
-            if (
-                concluded.get("review_id") == str(review.id)
-                and reviewing.text_hash(plan, in_force) == review.manuscript_hash
-            ):
-                # The review in force ended with the text blocked, and the
-                # text in force is the one it read: what the step concluded
-                # -- proven, or the word of the model alone, and the issues
-                # it named -- is what the state says, for the snapshot knows
-                # what is protected and the rows do not.
+            if decision.blocked is not None:
+                # What the second decision cannot cure, the text keeps: the
+                # state names it -- proven where the code checked the fault
+                # against the originals, the word of the model where it did
+                # not -- and the issues it rests on.
                 state["blocked"] = {
-                    "proven": bool(concluded.get("proven")),
-                    "issues": list(concluded.get("issues") or []),
+                    "proven": decision.blocked_proven,
+                    "issues": list(decision.blocked_issues),
                     "review_id": str(review.id),
                 }
         state["ready"] = bool(state["complete"] and settled)
