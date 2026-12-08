@@ -395,6 +395,26 @@ def test_none_and_unknown_stand_alone_in_a_multiple_choice(book):
     assert claims_of(book) == []
 
 
+def test_the_same_scope_in_another_spelling_of_its_uuid_is_inside(book):
+    """The scope rule compares the references drafts and funnels write, not
+    the strings: a funnel whose scope is written in another spelling of the
+    UUID takes the drafts that name the same scope the way the records write
+    it, and the other way round."""
+    scope = book.aliases[TOPIC]
+    ident = scope.partition(":")[2]
+    respelled = "topic:" + str(uuid.UUID(ident)).upper()
+    assert respelled != scope
+
+    funnel = food(book)
+    funnel["scope_ref"] = respelled
+    staged(book, funnel, drafting("n_yes", "Да", scope=scope))
+
+    option(book, "n_yes")
+    (claim,) = claims_of(book)
+    assert (claim.subject_ref, claim.scope_ref) == (scope, scope)
+    assert (drafted(book), evidence_of(book, Answer.objects.get(trip=book.trip))) != ([], [])
+
+
 # --- A way of not answering -------------------------------------------------
 
 

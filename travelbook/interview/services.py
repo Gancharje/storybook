@@ -690,12 +690,15 @@ def _record(trip, revision, ref: Ref):
 
 
 def _inside(trip, revision, funnel, scope_ref: str) -> bool:
-    """Whether a draft of ``funnel`` may be scoped to ``scope_ref``. The whole
-    trip takes anything; a topic or a memory takes itself and what lies inside
-    it, and never the whole trip, another topic or another memory."""
-    if funnel.scope_kind == "trip" or scope_ref == funnel.scope_ref:
-        return True
+    """Whether a draft of ``funnel`` may name ``scope_ref`` -- as its scope,
+    or as its subject. The whole trip takes anything; a topic or a memory
+    takes itself and what lies inside it, and never the whole trip, another
+    topic or another memory. The references are compared as the references
+    they write, not as the strings: the same scope in another spelling of its
+    UUID is the same scope."""
     scope, own = Ref.parse(scope_ref), Ref.parse(funnel.scope_ref)
+    if funnel.scope_kind == "trip" or scope == own:
+        return True
     held = _record(trip, revision, own)
     if held is None:
         return False
@@ -705,11 +708,11 @@ def _inside(trip, revision, funnel, scope_ref: str) -> bool:
             return scope.id in members
         if scope.kind == "memory":
             memory = _record(trip, revision, scope)
-            return memory is not None and funnel.scope_ref in memory.topic_refs
+            return memory is not None and own in {Ref.parse(text) for text in memory.topic_refs}
         return False
     # A memory: its topics and its own photos.
     if scope.kind == "topic":
-        return scope_ref in held.topic_refs
+        return scope in {Ref.parse(text) for text in held.topic_refs}
     if scope.kind == "asset":
         photos = (*held.event_asset_ids, *held.context_asset_ids)
         return scope.id in {Ref.parse(text).id for text in photos}
