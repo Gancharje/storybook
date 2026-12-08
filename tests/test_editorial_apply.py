@@ -766,6 +766,18 @@ def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
+def test_the_handler_refuses_a_snapshot_no_plan_can_satisfy_before_the_model_is_asked(trip):
+    """A hero the snapshot supplies but that no available request carries:
+    every plan of it would fail, so nothing is asked of the model (M2)."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    handle = plan_handler(completer, lambda *_: sparse() | {"protected_refs": ["asset:p02"]})
+    with pytest.raises(ApiError) as caught:
+        handle(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
 def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     job = stand_in_job(trip)
