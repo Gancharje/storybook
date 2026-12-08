@@ -323,4 +323,8 @@ def test_another_plan_under_way_makes_the_old_interaction_stale(spicy):
     # hold of the old funnel was released and the new funnel reserved four.
     assert (session.steps_displayed, session.steps_reserved) == (3, 3)
     assert Interaction.objects.filter(trip=spicy.trip, pending=True).count() == 1
+    # The prompt that waited under the old plan is stale for good: it stopped
+    # waiting and was never answered.
+    stale = Interaction.objects.get(id=waiting["interaction_id"])
+    assert (stale.pending, stale.answered_at) == (False, None)
     assert Answer.objects.filter(trip=spicy.trip).count() == 1

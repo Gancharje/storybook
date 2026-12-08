@@ -41,7 +41,7 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.interview import services
-from travelbook.interview.models import Answer, Session
+from travelbook.interview.models import Answer, Interaction, Session
 
 pytestmark = pytest.mark.django_db
 
@@ -177,6 +177,15 @@ def test_an_answer_is_stored_and_answered_with_its_id_and_what_is_shown_next(spi
     uuid.UUID(result["answer_id"])
     assert result == {"answer_id": result["answer_id"], "next": current(spicy), "job_state": None}
     assert result["next"]["interaction_id"] != shown["interaction_id"]
+    # The prompt stopped waiting when its answer was written; the next one waits.
+    (stored,) = Answer.objects.filter(id=result["answer_id"])
+    assert (stored.interaction_id, stored.interaction.answered_at) == (
+        uuid.UUID(shown["interaction_id"]),
+        stored.created_at,
+    )
+    assert not stored.interaction.pending
+    (next_,) = Interaction.objects.filter(trip=spicy.trip, pending=True)
+    assert next_.answered_at is None
 
 
 def test_the_members_a_command_leaves_out_reach_the_service_empty(spicy):

@@ -904,9 +904,11 @@ def _store(
         idempotency_key=key,
         request_hash=fingerprint,
     )
-    # From here the prompt is answered, whatever happens next.
+    # From here the prompt is answered, whatever happens next: it waits no
+    # more, and when it was answered is written with that, once.
     current.pending = False
-    current.save(update_fields=["pending"])
+    current.answered_at = answer.created_at
+    current.save(update_fields=["pending", "answered_at"])
     if choice.status == ANSWERED:
         _effects(trip, revision, current, answer)
     answered = current.variant.stage.stage
