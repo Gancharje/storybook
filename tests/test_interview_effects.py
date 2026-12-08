@@ -319,9 +319,10 @@ def test_none_and_unknown_stand_alone_in_a_multiple_choice(book):
     assert counts(book.trip) == before
 
     say(book, option_ids=["n_nothing"])
-    # ``none`` is an answer of the person that states nothing.
+    # ``none`` is the answer of the person that states nothing, and keeps its
+    # own status: it is not an answer that states something.
     (answer,) = Answer.objects.filter(trip=book.trip)
-    assert (answer.status, answer.option_ids) == ("answered", ["n_nothing"])
+    assert (answer.status, answer.option_ids) == ("none", ["n_nothing"])
     assert claims_of(book) == []
 
 
