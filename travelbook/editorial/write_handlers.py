@@ -44,6 +44,7 @@ from travelbook.editorial.services import current_plan, ordered_units
 from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input
 from travelbook.gateway.interface import Completer
 from travelbook.jobs.interface import Handler, Job
+from travelbook.trips import services as trips
 
 NO_PLAN = "The trip has no literary plan to write from."
 NO_UNIT = "The job names no unit of the plan in force that has a text to write."
@@ -56,14 +57,21 @@ def write_handler(
     way of reading the snapshot of a revision.
 
     ``complete`` is the gateway's in production and a stand-in in a test.
-    A trip without a plan for the revision of the job gets 422
-    ``invalid_input`` before anything is asked of the model. When the whole
-    plan was written and a source the user protected is cited by no text,
-    the job fails with 422 ``missing_protected``: what was written stays
-    stored, and the omission is not silent.
+    A trip that was deleted, or that has moved to another revision since the
+    job was made, gets 409 ``conflict`` before anything is asked of the model
+    -- the trip is checked first, so that nothing is paid for a job that
+    cannot be stored. A trip without a plan for the revision of the job gets
+    422 ``invalid_input`` before anything is asked of the model. When the
+    whole plan was written and a source the user protected is cited by no
+    text, the job fails with 422 ``missing_protected``: what was written
+    stays stored, and the omission is not silent.
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
+        # Check first, pay second: the trip of the job must still exist, be
+        # active and be in the revision the job was made for. Outside a
+        # transaction, so it holds the check without holding the row.
+        trips.revision_in_force(job.trip, expected_revision=job.revision)
         plan = current_plan(job.trip, revision=job.revision)
         if plan is None:
             raise unprocessable("invalid_input", NO_PLAN, {"revision": job.revision})

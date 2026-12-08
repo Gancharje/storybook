@@ -1138,7 +1138,24 @@ def test_the_handler_refuses_to_store_a_write_made_for_an_earlier_revision(spars
     with pytest.raises(ApiError) as caught:
         write_handler(completer, lambda *_: book.snapshot)(job)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
-    assert len(completer.asked) == 1  # the model was asked; nothing was stored
+    # Checked before the first unit was asked: nothing was paid for a job
+    # that cannot be stored.
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert completer.asked == []
+    assert everything_stored(book.trip) == NOTHING
+
+
+def test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked(sparse_book):
+    """The trip was removed while its job was queued: the handler learns it
+    before the first paid call, and nothing is asked or stored."""
+    book = sparse_book
+    completer = Completer(sparse_writings(book))
+    Trip.objects.filter(pk=book.trip.pk).update(active=False, deleted_at=timezone.now())
+    with pytest.raises(ApiError) as caught:
+        write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.message == "The trip was deleted."
+    assert completer.asked == []
     assert everything_stored(book.trip) == NOTHING
 
 
