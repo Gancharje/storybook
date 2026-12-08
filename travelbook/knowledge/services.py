@@ -915,9 +915,9 @@ def observation_inputs(trip, analyses) -> dict[str, list[dict]]:
     """The active observations of the given analyses, by the photo they were
     made on: canonical reference, photo, text, certainty."""
     seen: dict[str, list[dict]] = {}
-    for row in Observation.objects.filter(analysis__in=analyses, active=True).order_by(
-        "created_at", "pk"
-    ):
+    for row in Observation.objects.filter(
+        trip_id=trip.id, analysis__in=analyses, active=True
+    ).order_by("created_at", "pk"):
         seen.setdefault(row.asset_ref, []).append(
             {
                 "ref": str(refs.observation_ref(row)),
@@ -933,9 +933,9 @@ def object_inputs(trip, analyses) -> dict[str, list[dict]]:
     """The active object candidates of the given analyses, by their photo:
     canonical reference and label."""
     found: dict[str, list[dict]] = {}
-    for row in ObjectCandidate.objects.filter(analysis__in=analyses, active=True).order_by(
-        "created_at", "pk"
-    ):
+    for row in ObjectCandidate.objects.filter(
+        trip_id=trip.id, analysis__in=analyses, active=True
+    ).order_by("created_at", "pk"):
         found.setdefault(row.asset_ref, []).append(
             {"ref": str(refs.object_ref(row)), "label": row.label}
         )
