@@ -24,6 +24,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("number", models.PositiveSmallIntegerField()),
+                ("job_id", models.UUIDField(null=True, unique=True)),
                 ("model_call_id", models.UUIDField()),
                 ("title", models.CharField(max_length=200)),
                 ("motif", models.CharField(blank=True, max_length=500)),
