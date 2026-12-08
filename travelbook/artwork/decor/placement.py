@@ -33,6 +33,7 @@ def placement(
     *,
     template: str | None = None,
     inscription: str | None = None,
+    id_prefix: str | None = None,
 ) -> Graphic:
     """Draw ``item`` (a decoration or its id) for ``slot`` at layer ``z``,
     bounded by ``clip`` when the decoration's rule asks for it.
@@ -41,7 +42,10 @@ def placement(
     given, must lie inside the slot; anything else is refused, not drawn.
     ``template`` is the ``template_id`` of the payload: the drawing records
     which template placed it. ``inscription`` is the template's word for the
-    stamp (D05), which draws nothing without one.
+    stamp (D05), which draws nothing without one. ``id_prefix`` names the
+    drawing on the page: None keeps the decoration's name, and the page
+    passes its own prefix for each placement, so two placements of one
+    decoration cannot share an id.
     """
     found = decor(item) if not isinstance(item, Decor) else item
     if z != found.z_order:
@@ -52,10 +56,10 @@ def placement(
     rule = found.clip_rule
     if rule == "slot" and clip is None:
         clip = (0.0, 0.0, slot.width_mm, slot.height_mm)
-    # The ids of the drawing are named for the decoration: the same placement
-    # makes the same bytes, and the page pull request hands each placed
-    # decoration its own document to keep the ids apart.
-    document = Document(slot.width_mm, slot.height_mm, id_prefix=found.id.lower())
+    # The ids of the drawing are named for the decoration unless the page
+    # names them: the same placement makes the same bytes, and two placements
+    # of one decoration on a page carry the two prefixes the page gives them.
+    document = Document(slot.width_mm, slot.height_mm, id_prefix=id_prefix or found.id.lower())
     if clip is not None:
         x, y, width, height = clip
         if not width > 0 or not height > 0:

@@ -136,6 +136,13 @@ class Document:
         self.height_mm = float(height_mm)
         if not self.width_mm > 0 or not self.height_mm > 0:
             raise ValueError("a slot is wider and higher than zero")
+        if not isinstance(id_prefix, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_.-]*", id_prefix
+        ):
+            raise ValueError(
+                f"{id_prefix!r} is no id prefix: letters, digits, a dot and a dash, "
+                "beginning with a letter or an underscore"
+            )
         self._id_prefix = id_prefix
         self._counter = 0
         self.texts: list[Text] = []

@@ -26,6 +26,7 @@ from travelbook.artwork.decor.placement import STYLE_KEY
 from travelbook.artwork.decor.texture import TILE_MM, grain_png_bytes
 from travelbook.artwork.graphics import render
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
+from travelbook.artwork.graphics.svg import Document
 
 SLOT = Slot(60.0, 40.0, "topic:t1")
 IDS = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
@@ -236,12 +237,25 @@ def test_a_placement_is_deterministic():
     assert 'id="d03-clip-1"' in first.svg
 
 
-def test_two_prefixes_name_two_families_of_ids():
-    one = placement(decor("D03"), SLOT, decor("D03").z_order, None)
-    two = placement(decor("D07"), SLOT, decor("D07").z_order, None)
-    assert 'id="d03-clip-1"' in one.svg
-    assert 'id="d07-clip-1"' in two.svg
-    assert 'id="d03-clip-1"' not in two.svg
+def test_two_frames_of_one_page_carry_their_own_prefix():
+    # Two placements of the same decoration on one page: the page hands each
+    # its own prefix, so the ids differ -- and each placement alone makes the
+    # same bytes, every time.
+    frame_a = placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-a")
+    frame_b = placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-b")
+    assert 'id="frame-a-clip-1"' in frame_a.svg
+    assert 'id="frame-b-clip-1"' in frame_b.svg
+    assert placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-a") == frame_a
+    assert frame_a.svg != frame_b.svg
+
+
+def test_a_hostile_prefix_is_refused():
+    # The prefix is written into ids, so it is a name, validated in the
+    # document writer: never markup, whatever the caller hands over.
+    with pytest.raises(ValueError):
+        Document(10.0, 10.0, 'a" onload="x')
+    with pytest.raises(ValueError):
+        placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix='a" onload="x')
 
 
 # -- the safety scan, shared with the graphics tests ------------------------
