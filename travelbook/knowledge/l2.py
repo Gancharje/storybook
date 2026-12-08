@@ -552,17 +552,32 @@ def call_of(language: str, photos: Sequence[Mapping], *, selector: str) -> Call:
     return Call(selector, build_context(language=language, photos=photos), shown_of(photos))
 
 
+# Why the call that reconciles the chunks is refused when their complete
+# index does not fit one call beside the system message and the reserve.
+INDEX_TOO_LARGE = (
+    "The complete index of the topics of the chunks exceeds the context of one call "
+    f"({BUDGET_SETTING}); the corpus is not grouped in parts of it."
+)
+
+
+def index_room(index: Mapping[str, Any], *, language: str) -> int:
+    """What is left of the budget of one call once the complete index of the
+    chunks answered so far is put beside the system message and the reserve
+    for the answer. The job asks after every chunk: an index that is already
+    over the budget stops the job before the next chunk is paid for."""
+    return _room_for_data() - estimate_tokens(
+        serialize(build_reconciliation(language=language, index=index))
+    )
+
+
 def reconciliation_of(language: str, photos: Sequence[Mapping], index: Mapping[str, Any]) -> Call:
     """The call that reconciles the chunks. ``DoesNotFit`` when the complete
     index does not fit one call -- the budget of a call holds the system
     message and the reserve for the answer as well --: the corpus is then not
     grouped at all."""
     context = build_reconciliation(language=language, index=index)
-    if estimate_tokens(serialize(context)) > _room_for_data():
-        raise DoesNotFit(
-            "The complete index of the topics of the chunks exceeds the context of one call "
-            f"({BUDGET_SETTING}); the corpus is not grouped in parts of it."
-        )
+    if index_room(index, language=language) < 0:
+        raise DoesNotFit(INDEX_TOO_LARGE)
     return Call(RECONCILIATION, context, shown_of_index(photos, index))
 
 
@@ -873,6 +888,7 @@ __all__ = [
     "CHUNKS_SETTING",
     "CORPUS",
     "HEADER_TYPE",
+    "INDEX_TOO_LARGE",
     "MODEL_SETTING",
     "OFFERED_TYPES",
     "OPERATION",
@@ -895,6 +911,7 @@ __all__ = [
     "context_budget",
     "estimate_tokens",
     "index_of",
+    "index_room",
     "limits",
     "max_chunks",
     "offered",

@@ -293,10 +293,12 @@ def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts
     world, trip, photos
 ):
     """The reconciliation needs the complete index: when it does not fit one
-    call the corpus is not grouped, rather than from an index cut down."""
+    call the corpus is not grouped, rather than from an index cut down. The
+    fit is checked after the first chunk, so the job stops before the second
+    chunk is paid for."""
 
     def long_topics(prompt):
-        assert prompt.selector != l2.RECONCILIATION  # asked once, it fails the test
+        assert prompt.selector != l2.RECONCILIATION  # never reached now
         return one_long_topic_per_photo(held(prompt))
 
     Corpus(world, trip, photos, 40)
@@ -305,13 +307,36 @@ def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts
     with override_settings(L2_INPUT_TOKENS=budget), pytest.raises(l2.DoesNotFit) as caught:
         run(trip, gateway)
     assert (caught.value.code, caught.value.status) == ("context_exceeded", 422)
-    assert caught.value.message == (
-        "The complete index of the topics of the chunks exceeds the context of one call "
-        "(L2_INPUT_TOKENS); the corpus is not grouped in parts of it."
-    )
-    assert gateway.calls == 2
+    assert caught.value.message == l2.INDEX_TOO_LARGE
+    assert gateway.calls == 1
     kept = failed_of(trip)
-    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 2)
+    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 1)
+    assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+def test_an_index_that_grows_over_the_budget_after_the_first_chunk_stops_the_job(
+    world, trip, photos
+):
+    """The index is estimated after every chunk: only the first of three
+    chunks answers long topics, and the job stops there -- the second and the
+    third chunk and the reconciliation are not paid for."""
+    Corpus(world, trip, photos, 40)
+
+    def long_first_chunk(prompt):
+        if prompt.selector == "chunk:1/3":
+            return one_long_topic_per_photo(held(prompt))
+        return in_threes(prompt)
+
+    gateway = Model(answering(chunk=long_first_chunk))
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        assert len(split_of(trip)) == 3
+        with pytest.raises(l2.DoesNotFit) as caught:
+            run(trip, gateway)
+    assert (caught.value.code, caught.value.status) == ("context_exceeded", 422)
+    assert caught.value.message == l2.INDEX_TOO_LARGE
+    assert [prompt.selector for prompt in gateway.asked] == ["chunk:1/3"]
+    kept = failed_of(trip)
+    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 1)
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 

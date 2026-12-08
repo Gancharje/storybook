@@ -218,12 +218,13 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     force. The revision is read again under the lock of the trip row before
     every call, so an edit of the trip stops the job between two paid calls;
     a plan that needs more chunks than ``L2_MAX_CHUNKS`` allows is refused
-    before the first one. The paid calls are made outside any transaction;
-    the answer is committed with the revision in force, or discarded with 409
-    when the revision moved on. When the attempt fails, the reason is kept for
-    the trip and the error goes on to the runner -- an output that is not one
-    JSON object goes on as the 422 of a refused answer, which no runner
-    retries.
+    before the first one, and the fit of the index the reconciliation reads is
+    checked after every chunk, so the job stops while only part of the corpus
+    was paid for. The paid calls are made outside any transaction; the answer
+    is committed with the revision in force, or discarded with 409 when the
+    revision moved on. When the attempt fails, the reason is kept for the trip
+    and the error goes on to the runner -- an output that is not one JSON
+    object goes on as the 422 of a refused answer, which no runner retries.
     """
 
     def group(job: Job) -> Mapping[str, Any]:
@@ -253,6 +254,16 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
                 call = l2.call_of(trip.language, chunk, selector=selector)
                 answers.append(_ask(completer, call, trip=trip, job=job, calls=calls))
+                if plan.chunked and l2.index_room(
+                    l2.index_of(plan.chunks[:number], [answer.data for answer in answers]),
+                    language=trip.language,
+                ) < 0:
+                    # The fit of the reconciliation is checked while the
+                    # chunks are still being paid for: an index that is
+                    # already over the budget stops the job before the next
+                    # chunk, and says the same reason the reconciliation
+                    # would have said.
+                    raise l2.DoesNotFit(l2.INDEX_TOO_LARGE)
             if plan.chunked:
                 index = l2.index_of(plan.chunks, [answer.data for answer in answers])
                 answers.append(
