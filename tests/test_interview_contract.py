@@ -107,7 +107,9 @@ def test_what_is_read_is_what_the_session_shows_and_the_state_it_is_in(spicy):
 
     # What the screen reads out of it, member by member.
     uuid.UUID(current_["interaction_id"])
-    assert type(current_["question_version"]) is int and current_["question_version"] >= 1
+    # A whole number a JavaScript number carries whole: below 2**53.
+    assert type(current_["question_version"]) is int
+    assert 1 <= current_["question_version"] < 2**53
     assert set(current_["progress"]) == {"answered", "remaining", "stage"}
     assert [set(entry) for entry in current_["options"]] == [{"id", "label"}] * len(
         current_["options"]

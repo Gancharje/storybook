@@ -357,9 +357,9 @@ def _display(
         remaining=reserved + 1 + STEPS * max(len(plan.active_order) - session.position, 0),
     )
     digest = hashlib.sha256(_canonical(document).encode("utf-8")).hexdigest()
-    # The version is a whole number the screen can carry: the first 63 bits of
-    # the digest, and never zero.
-    version = int(digest[:16], 16) >> 1 or 1
+    # The version is a whole number the screen can carry: the first 53 bits of
+    # the digest, and never zero -- a JavaScript number holds it whole.
+    version = int(digest[:14], 16) >> 3 or 1
     interaction = Interaction.objects.create(
         id=ident,
         trip=trip,

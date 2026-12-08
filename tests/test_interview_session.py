@@ -53,6 +53,8 @@ def test_a_person_walks_through_a_funnel_of_its_four_stages(spicy):
     seen = walk(spicy, first_option)
 
     assert [(shown["stage"], shown["kind"]) for shown in seen] == STAGES
+    # Every version a page may be handed is a whole number a browser carries.
+    assert all(shown["question_version"] < 2**53 for shown in seen)
     assert [(shown["multiple"], shown["free_text"]) for shown in seen] == [
         (False, False),
         (True, False),
