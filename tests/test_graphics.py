@@ -97,7 +97,7 @@ CASES = {
     ),
     "I05": (
         {"subject_ref": "asset:a1", "claim_ref": "claim:c3", "text": "Здесь был наш костёр"},
-        ("Здесь был", "наш костёр"),
+        ("Здесь был наш", "костёр"),
         {"subject": "asset:a1"},
     ),
     "I07": (
@@ -121,7 +121,7 @@ CASES = {
                 {"label": "Поставили палатку", "claim_ref": "claim:s3"},
             ],
         },
-        ("1", "Собрали", "рюкзак"),
+        ("1", "Собрали рюкзак", "2", "Пришли к реке", "3", "Поставили палатку"),
         {"producer": "L4"},
     ),
     "I09": (
@@ -234,7 +234,7 @@ def test_the_chart_draws_every_value_of_its_period():
 def test_the_process_numbers_its_confirmed_steps():
     made = render(req("I08", CASES["I08"][0], producer="L4"), slot_for("I08"))
     assert "1" in made.contents and "2" in made.contents and "3" in made.contents
-    assert "Собрали" in made.contents and "рюкзак" in made.contents
+    assert "Собрали рюкзак" in made.contents and "Пришли к реке" in made.contents
     assert made.sources == ("claim:s1", "claim:s2", "claim:s3")
 
 
@@ -943,17 +943,18 @@ def test_the_pinned_fonts_measure_to_the_bound():
 
 
 def test_a_fit_check_measures_wide_letters_at_the_bound():
-    # A line longer than its box steps the size down inside the style's
-    # range -- and what cannot fit even at the minimum type is refused,
-    # never drawn over its box.
-    impossible = "а" * 17  # wider than the box even at the minimum type
+    # The width is the measured advance of the string in the pinned Lato
+    # (with its safety margin), and the style is fixed: a line wider than
+    # its box at the style's size is refused -- there is no smaller size to
+    # step down to.
+    too_wide = "а" * 16  # wider than the box at the style's size
     with pytest.raises(Refusal) as raised:
-        render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": impossible}), SLOT)
+        render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": too_wide}), SLOT)
     assert raised.value.code == "does_not_fit"
-    stepped = "а" * 14  # fits only after the size steps down inside the range
-    made = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": stepped}), SLOT)
-    assert stepped in made.contents
-    assert made.min_font_mm < 4.4  # the size stepped down, inside the range
+    fits = "а" * 14  # at the style's size, measured
+    made = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": fits}), SLOT)
+    assert fits in made.contents
+    assert made.min_font_mm == 4.4  # the style's size, not stepped down
     for text in made.texts:
         assert text.x + text.width <= SLOT.width_mm + 0.2
 

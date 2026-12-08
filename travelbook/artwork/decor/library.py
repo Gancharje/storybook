@@ -25,6 +25,7 @@ from travelbook.artwork.graphics.base import (
     PAPER,
     Refusal,
 )
+from travelbook.artwork.graphics.measure import string_width
 from travelbook.artwork.graphics.svg import Document, coord
 
 # Drawn for this project; no third-party art is imported or bundled. The line
@@ -113,7 +114,11 @@ def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
         )
     if any(char.isdigit() for char in inscription):
         raise Refusal("payload", "a stamp is never dated: its inscription carries no digit")
-    size = min(h * 0.32, (w - 6.0) / (len(inscription) * LETTER_MAX))
+    # The word is measured in the pinned Lato bold; the rule keeps four
+    # millimetres on each side of the slot for the tilt (4 degrees) and the
+    # wobble of the hand-drawn outline, so the word starts inside it.
+    per_em = string_width(inscription, 1.0, bold=True) or len(inscription) * LETTER_MAX
+    size = min(h * 0.32, (w - 8.0) / per_em)
     if size < MIN_TYPE_MM:
         raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
     cx, cy = w * 0.5, h * 0.5

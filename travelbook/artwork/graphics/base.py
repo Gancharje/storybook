@@ -36,18 +36,15 @@ FONT = "Lato, Noto Serif, sans-serif"
 # it, and never shrinks a role below it to make a label fit.
 MIN_TYPE_MM = 8.5 * 25.4 / 72
 
-# The measure of a letter, as a share of its size: the estimate the package
-# wraps lines with. It reads no meaning and measures no font file.
-LETTER = 0.52
-
-# The measure a fit check uses, measured in the pinned Lato of ADR-0004: the
-# widest average advance per character of the style's letters and digits --
-# the Cyrillic capitals, 0.7508 em in the bold weight -- rounded up to
-# 0.01 em. A run drawn from one class (capitals, lowercase, digits) or a mix
-# of them stays under it, so a text that passes a fit check cannot leave its
-# box by under-measuring. The widest single letter is wider still (the Cyrillic
-# Щ is 1.134 em in the bold weight) and a run of nothing but wide capitals can
-# pass the bound and overrun: PR-28 measures real glyphs per label.
+# The measure a fit check uses when the pinned fonts are absent: the widest
+# average advance per character of the style's letters and digits -- the
+# Cyrillic capitals, 0.7508 em in the bold weight -- rounded up to 0.01 em.
+# A run drawn from one class (capitals, lowercase, digits) or a mix of them
+# stays under it, so a text that passes a fit check cannot leave its box by
+# under-measuring. The widest single letter is wider still (the Cyrillic Щ is
+# 1.134 em in the bold weight) and a run of nothing but wide capitals can
+# pass the bound and overrun. With the fonts present the package measures
+# the real advance width (``measure``); PR-28 measures real glyphs per label.
 LETTER_MAX = 0.76
 
 
@@ -122,7 +119,6 @@ class Refusal(ValueError):
     ``payload`` the payload does not hold the form the contract asks;
     ``value`` a number of the request is not a finite number;
     ``missing_unit`` a number is drawn without its unit;
-    ``missing_scale`` a rating gives a value but no scale it sits on;
     ``scale`` the scale of a rating is inverted (its minimum is not below
     its maximum);
     ``range`` the value of a rating lies outside the scale it names;

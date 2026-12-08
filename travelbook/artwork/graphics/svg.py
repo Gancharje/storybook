@@ -23,7 +23,8 @@ import re
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
-from travelbook.artwork.graphics.base import FONT, INK, LETTER_MAX, Graphic, Refusal, Text
+from travelbook.artwork.graphics import measure
+from travelbook.artwork.graphics.base import FONT, INK, Graphic, Refusal, Text
 
 _ELEMENTS = frozenset(
     {
@@ -303,12 +304,12 @@ class Document:
     ) -> None:
         if anchor not in ("start", "middle", "end"):
             raise ValueError(f"no such text anchor: {anchor}")
-        # The box the page pull requests read, measured at the fit bound of
-        # ``LETTER_MAX``, never the ink of a font: an upper bound is the safe
-        # direction for a box that gates the slot. ``y`` is the baseline; the
+        # The box the page pull requests read: the measured advance of the
+        # string in the pinned font (the per-character bound when the fonts
+        # are absent), never the ink of a font. ``y`` is the baseline; the
         # box reaches from eight tenths of a size above it to two tenths
         # below, which is where the glyphs of a line live.
-        width = max(len(content), 1) * size * LETTER_MAX
+        width = measure.text_width(content, size, bold=weight == "bold")
         left = x - {"start": 0.0, "middle": width / 2, "end": width}[anchor]
         self._add(
             "text",

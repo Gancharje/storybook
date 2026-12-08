@@ -32,13 +32,13 @@ from travelbook.artwork.graphics.base import (
     HAIRLINE,
     INK,
     INK_SOFT,
-    LETTER_MAX,
     MIN_TYPE_MM,
     PAPER,
     Graphic,
     Refusal,
     Slot,
 )
+from travelbook.artwork.graphics.measure import text_width
 from travelbook.artwork.graphics.svg import Document, coord
 from travelbook.contracts.loader import payload_problems
 
@@ -100,8 +100,6 @@ def _contract(component_type: str, payload: Mapping) -> None:
 
 # -- drawing helpers -------------------------------------------------------
 
-# -- drawing helpers -------------------------------------------------------
-
 
 def _finish(doc: Document, **kwargs: object) -> Graphic:
     """The drawing, refused when it does not fit: no renderer returns a
@@ -122,17 +120,16 @@ def _finish(doc: Document, **kwargs: object) -> Graphic:
     return made
 
 
-def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
-    """Break a label over lines of an upper-bound measure. The lines together
+def _wrap(content: str, width_mm: float, size_mm: float, *, bold: bool = False) -> list[str]:
+    """Break a label over lines of its measured width. The lines together
     carry every character of the label; a word longer than a line stands
-    alone on it, and the slot check refuses what even that cannot place."""
-    per_line = max(1, int(width_mm / (size_mm * LETTER_MAX)))
+    alone on it, and the box check refuses what even that cannot place."""
     lines: list[str] = []
     for paragraph in content.split("\n"):
         current = ""
         for word in paragraph.split(" "):
             candidate = f"{current} {word}" if current else word
-            if len(candidate) <= per_line:
+            if text_width(candidate, size_mm, bold=bold) <= width_mm:
                 current = candidate
                 continue
             if current:
@@ -148,23 +145,18 @@ def _fit_lines(
     height: float | None,
     size: float,
     leading: float = 1.25,
-) -> tuple[float, list[str]]:
-    """The size and the lines of a label that fits the box it is drawn into:
-    a line wider than the box, or a block taller than it, is never drawn --
-    the size steps down inside the range the style allows for the text
-    (down to the minimum type of spec/04), and a block that does not fit
-    even there is refused."""
-    candidate = size
-    while True:
-        lines = _wrap(content, width, candidate)
-        widest = max((len(line) for line in lines), default=0)
-        if widest * candidate * LETTER_MAX <= width + 1e-9 and (
-            height is None or len(lines) * candidate * leading <= height + 1e-9
-        ):
-            return candidate, lines
-        if candidate <= MIN_TYPE_MM:
-            raise Refusal("does_not_fit", f"the label {content!r} does not fit its box")
-        candidate = max(MIN_TYPE_MM, round(candidate - 0.1, 2))
+    *,
+    bold: bool = False,
+) -> list[str]:
+    """The lines of a label that fit the box it is drawn into: a line wider
+    than the box, or a block taller than it, is refused -- the style is
+    fixed (spec/04), so there is no smaller size to step down to."""
+    lines = _wrap(content, width, size, bold=bold)
+    widest = max((text_width(line, size, bold=bold) for line in lines), default=0.0)
+    too_tall = height is not None and len(lines) * size * leading > height + 1e-9
+    if widest > width + 1e-9 or too_tall:
+        raise Refusal("does_not_fit", f"the label {content!r} does not fit its box")
+    return lines
 
 
 def _block(
@@ -183,14 +175,14 @@ def _block(
 ) -> None:
     """A label wrapped over lines, drawn from the top of the block, inside
     the box ``width`` by ``height`` when a height is given."""
-    candidate, lines = _fit_lines(content, width, height, size, leading)
-    step = candidate * leading
+    lines = _fit_lines(content, width, height, size, leading, bold=weight == "bold")
+    step = size * leading
     for index, line in enumerate(lines):
         doc.text(
             x,
             y + step * (index + 0.82),
             line,
-            size=candidate,
+            size=size,
             anchor=anchor,
             fill=fill,
             weight=weight,
@@ -319,7 +311,7 @@ def _rating(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         # the slot, so the label is clamped inside it -- the marker stays
         # where the scale says, the label does not leave the card. A value
         # too wide for the whole slot is refused below (``does_not_fit``).
-        half = len(value_line) * value_size * LETTER_MAX / 2
+        half = text_width(value_line, value_size, bold=True) / 2
         label_x = min(max(marker_x, half + 0.4), slot.width_mm - half - 0.4)
         doc.text(
             label_x,
@@ -425,8 +417,9 @@ def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         fill=INK_SOFT,
     )
     value_line = f"{quantity.text(value)} {unit}"
-    # the number fits its slot: the estimate is of the measure, not the value
-    fit = slot.width_mm * 0.92 / (len(value_line) * LETTER_MAX)
+    # the number is sized to its slot: the measure is of the string, not the
+    # value, and carries the safety margin
+    fit = slot.width_mm * 0.92 / text_width(value_line, 1.0, bold=True)
     doc.text(
         slot.width_mm * 0.5,
         slot.height_mm * 0.6,
@@ -456,7 +449,7 @@ def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     box_x, box_w = slot.width_mm * 0.44, slot.width_mm * 0.54 - margin
     box_y, box_h = slot.height_mm * 0.18, slot.height_mm * 0.64
     size = min(box_h / 3.5, 4.2)
-    size, lines = _fit_lines(content, box_w - 3.0, box_h, size, leading=1.3)
+    lines = _fit_lines(content, box_w - 3.0, box_h, size, leading=1.3)
     step = size * 1.3
     # The safe leader: inside the slot, from a dot at the left edge to the
     # box, with a horizontal elbow.
@@ -697,13 +690,13 @@ def _process(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
                     stroke_width="0.45",
                 )
             width = slot.width_mm - x - radius - 4.0
-            candidate, lines = _fit_lines(label, width, row, size)
+            lines = _fit_lines(label, width, row, size)
             _block(
                 doc,
                 x + radius + 2.4,
-                cy - candidate * len(lines) * 0.6,
+                cy - size * len(lines) * 0.6,
                 label,
-                size=candidate,
+                size=size,
                 width=width,
                 height=row,
             )
@@ -1127,7 +1120,7 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     anchors: list[tuple[float, float, float, float, str]] = []
     for start, end, relation in relations:
         (x1, y1), (x2, y2) = positions[start], positions[end]
-        halo_w = max(8.0, len(relation) * relation_size * LETTER_MAX + 2.4)
+        halo_w = max(8.0, text_width(relation, relation_size) + 2.4)
         halo_h = relation_size * 2
         lines = [
             segment
