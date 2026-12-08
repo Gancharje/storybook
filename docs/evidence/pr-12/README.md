@@ -165,8 +165,67 @@ pass, below.
 
 ## Browser pass
 
-The Lead records the browser pass here — the script in a real browser
-(double click and double Enter send one POST, both guard buttons work, the
-focus lands on the notice or the heading, a bfcache back releases the form),
-with screenshots at about 360 px and 1280 px in Russian and in English —
-before the PR is opened.
+The Lead ran the page in a real browser (Edge through Playwright) against the
+development server of a detached working copy of the committed head, with the
+TEST STAND-IN of the session: the plan and the answers are scripted, so this is
+the page, its styles, its script and the upload of the photos, not a working
+interview. The POSTs are counted in the server's own log, not in the browser.
+Two passes: the first at `3d07f39` (after the first fix round), the second at
+`d6aaf7d` (after the second), on 2026-12-08.
+
+The first pass found two defects and one design note, and the second confirms
+the fixes:
+
+- **A submit inside the first 400 ms of a fresh load sends nothing.** The test
+  fixes `performance.now()` at 100 ms, then presses "Далее": no navigation, no
+  POST, the form is not marked as sent. The same press after that sends one
+  POST and advances one stage. (In the first pass the second click of a double
+  click landed on the next screen and submitted it empty.)
+- **Three `button.click()` in one task: one POST, one stage.** Three Enter
+  presses on the focused button: one POST, one stage.
+- **The dropped press is said after the load.** Text typed in the story, then
+  "Остановить интервью": the guard "Текст в поле «Ваша история» ещё не
+  сохранён." appears with its text focused and the stop is not sent (no POST).
+  "Сохранить текст" makes one POST to the story; the next screen says "История
+  сохранена." (focused) and keeps "Кнопка «Остановить интервью» отправлена не
+  была — нажмите её ещё раз." visible. In the first pass that notice was
+  hidden by the load.
+- **Stop and resume.** "Остановить интервью": one POST, the stopped screen with
+  its heading focused and "Отвечено 3 · Осталось 1" kept. "Продолжить
+  интервью": one POST, the question returns with its heading focused.
+- **Back after an answer** shows the current screen ("Интервью завершено",
+  "Отвечено 4 · Осталось 0") with one form, the story's; no stale form.
+- **A checked chip is not told by colour alone:** its edge grows from 1 px to
+  2 px and its words go from 400 to 700 (Russian at 1280 px, English at 360 px).
+- **No horizontal overflow at 360 px** (English at the first and the last
+  stage, the Russian barrier screen) nor at 1280 px: the document is as wide
+  as the viewport.
+- **The context-only stage** says so next to its photos: "A photo for context"
+  under the eyebrow "Stage 3 · A photo in its context".
+- **The barrier `not_planned`** (answered 409): the notice "План вопросов
+  составляется — проверьте ещё раз чуть позже." / "The plan of the questions is
+  being made — check again in a moment.", focused, no answer form and no stop
+  form, the links "Вернуться к путешествию" and "Проверить снова".
+
+Not looked at again in the second pass, and unchanged since the first: the Tab
+order and the 3 px outline of every stop. Recorded, not defects of this PR:
+the heading carries its focus outline on every load (a design question for
+PR-29); with the real session of PR-11 the eyebrow of a context-only stage and
+the line next to the photos would say the same words, which the rebase round
+takes (PR-11's review, W8).
+
+The screenshots are in `browser/` beside this file:
+
+| File | What it shows |
+|---|---|
+| `ru-1280-dropped-notice.png` | "История сохранена." with the dropped press said below it |
+| `ru-1280-stopped.png` | the stopped screen |
+| `en-360-start.png` | the first stage at 360 px, English |
+| `en-360-chip-selected.png` | a checked chip: the thicker edge and the bold words |
+| `en-1280-start.png` | the first stage at 1280 px, English |
+| `ru-360-barrier.png` | the barrier screen at 360 px |
+
+To repeat: serve a detached working copy of the head with the stand-in in
+place of `interview.services`, sign in, and read the POSTs in the server's
+log; one pass per start of the server, since the scripted session is one
+object.
