@@ -138,7 +138,9 @@ def test_transparency_is_flattened_onto_white():
         ((0.0, 0.0, 1.0, 1.0), (640, 480), (0, 0, 639, 479)),
         ((0.25, 0.5, 0.75, 1.0), (200, 40), (50, 20, 149, 39)),
         ((-0.2, -0.2, 1.7, 1.7), (100, 50), (0, 0, 99, 49)),
+        ((0.2, 0.25, 0.2001, 0.2501), (10, 8), (2, 2, 2, 2)),
     ],
+    ids=["whole", "part", "outside", "thinner-than-a-pixel"],
 )
 def test_the_corners_of_a_box_are_pixels_inside_the_picture(bbox, size, expected):
     assert overlay.pixels(bbox, size) == expected

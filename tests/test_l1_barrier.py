@@ -8,7 +8,7 @@ The analyses are written in bulk where only counting matters, and through the
 real job where the retry matters.
 """
 
-import time
+import copy
 import uuid
 
 import pytest
@@ -172,18 +172,33 @@ def test_a_photo_nobody_has_got_to_yet_blocks_the_barrier_too(world, trip, photo
     }
 
 
-def test_the_failure_shown_is_the_last_one(world, trip, photos):
+def test_the_failure_shown_is_the_last_one(trip, private_media):
     """Two attempts on one photo are two transactions in production, each with
-    its own moment; here too."""
-    [asset] = trip_with(world, trip, photos, 1)
-    world.add("asset", asset["id"], trip)
-    store(rows(trip, [asset], status="failed")[0])
-    time.sleep(0.01)
-    second = rows(trip, [asset], status="failed")[0]
-    second.failure = {"code": "unreadable", "message": "Could not be read.", "problems": []}
-    store(second)
+    its own moment. Both are made here through the real job: the first
+    refusal is replaced, as the reason shown, by the failure of the retry."""
+    [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
+    asset_ref = photo["ref"]
+    revision = trips_services.revision_in_force(trip).number
+
+    refused_box = for_photo(handoff.example("l1"), asset_ref)
+    refused_box["objects"][0]["bbox_xyxy"] = [0.8, 0.2, 0.1, 0.7]  # N01
+    with pytest.raises(ApiError):
+        l1_job.make_handler(Gateway(refused_box), model_id=MODEL)(
+            Task(trip, asset_ref, revision=revision)
+        )
+    unreadable = copy.deepcopy(for_photo(handoff.example("l1"), asset_ref))
+    unreadable["requests"][0]["subject_ref"] = "observation:ghost"
+    with pytest.raises(ApiError):
+        l1_job.make_handler(Gateway(unreadable), model_id=MODEL)(
+            Task(trip, asset_ref, revision=revision, attempts=2)
+        )
+
     [state] = analysis.coverage(trip, versions()).states
-    assert (state.status, state.error["code"]) == ("failed", "unreadable")
+    assert state.status == "failed"
+    # The reason shown is the retry's, not the first attempt's.
+    assert [(problem["path"], problem["code"]) for problem in state.error["problems"]] == [
+        ("$.requests[0].subject_ref", "ref")
+    ]
 
 
 def test_an_analysis_or_a_failure_under_other_versions_does_not_count(

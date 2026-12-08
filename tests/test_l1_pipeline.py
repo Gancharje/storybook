@@ -293,8 +293,21 @@ def test_one_photo_end_to_end_through_a_real_asset(trip):
     (asked,) = gateway.asked
     assert asked.images[0].media_type == "image/jpeg"
     # The context names the proxy as it was sent, shrunk to its bound; the
-    # row keeps the size of the photo as it was taken (2400 x 600).
+    # row keeps the size of the photo as it was taken, not of what was sent.
     assert json.loads(asked.user)["dimensions_px"] == {"width": 2048, "height": 512}
+    assert (row.width, row.height) == (2400, 600)
+
+
+def test_the_dimensions_are_read_from_the_header_of_the_proxy():
+    """The size is read from the header, and a proxy stored on its side (an
+    orientation of 5-8) is named turned, as the model is shown it; the
+    picture is not decoded to be measured."""
+    plain = l1_job.dimensions(Image(data=png(320, 240), media_type="image/png"))
+    assert plain == (320, 240)
+    on_its_side = l1_job.dimensions(
+        Image(data=make_photos.oriented("JPEG", 6, (200, 100)), media_type="image/jpeg")
+    )
+    assert on_its_side == (100, 200)
 
 
 def test_the_second_analysis_has_no_requests_and_still_the_photo_request(two_photos, trip):
@@ -895,21 +908,50 @@ def test_what_the_writer_cannot_store_the_validator_refuses_the_same_way(
 # --- The paid call is made outside a transaction -----------------------------------
 
 
-@pytest.mark.django_db
 def test_a_handler_called_inside_a_transaction_is_refused_before_anything_is_paid(two_photos, trip):
     """The read of the revision in force locks the row of the trip until the
     caller's transaction ends (ADR-0032, item 8); a paid call behind that lock
     would hold the database hostage to the provider (spec/01). The handler
     refuses before it reads the revision, so no lock is taken, no call is
-    made and nothing is kept."""
+    made and nothing is kept. The transaction is opened here, in the test, so
+    that the proof does not rest on which django_db marker wins."""
     gateway = Gateway(handoff.example("l1"))
-    with pytest.raises(RuntimeError, match="transaction"):
+    with transaction.atomic(), pytest.raises(RuntimeError, match="transaction"):
         run(trip, gateway)
     assert gateway.calls == 0
     assert PhotoAnalysis.objects.count() == 0
 
 
 # --- Two writers at once ----------------------------------------------------------
+
+
+def test_a_writer_that_did_not_take_the_lock_keeps_what_the_database_found(
+    world, trip, photos, private_media, monkeypatch
+):
+    """AC04: a redelivery whose read of `again` came before the first writer
+    committed -- the advisory lock is what keeps this from happening, and a
+    writer that did not take it hits the constraint of the database instead.
+    Its own attempt is rolled back with the savepoint; the branch reads again
+    and keeps what the first writer stored. The race is staged by letting the
+    read before the insert find nothing (as it truly did before the other
+    committed) and letting the branch read what is there."""
+    one_photo(world, trip, photos, private_media)
+    first = accept_directly(trip, handoff.example("l1"))
+    reads = []
+    real_find = analysis.find_accepted
+
+    def stale_until_the_branch(*args, **kwargs):
+        reads.append(1)
+        if len(reads) == 1:
+            return None  # what the read said before the other writer committed
+        return real_find(*args, **kwargs)
+
+    monkeypatch.setattr(analysis, "find_accepted", stale_until_the_branch)
+    second = accept_directly(trip, handoff.example("l1"))
+    assert len(reads) == 2  # the read before the insert, and the branch's
+    assert second.analysis.pk == first.analysis.pk and second.reused is True
+    # Nothing of the second attempt stayed: the savepoint took it back.
+    assert counts(trip) == (1, 1, 2, 2, 1, 0)
 
 
 def test_two_handlers_for_one_photo_at_the_same_moment_leave_one_analysis(
@@ -1133,13 +1175,17 @@ def test_the_database_refuses_an_analysis_that_is_not_shaped(world, trip):
     assert PhotoAnalysis.objects.count() == 2
 
 
-def test_an_asset_record_may_be_a_mapping_or_an_object(two_photos, trip, photos):
+def test_the_stand_in_of_a_photo_may_be_a_mapping_or_an_object(two_photos, trip, photos):
+    """The stand-in's shape, not the product's: the job reads a photo another
+    module handed over as a mapping or as an object (``analysis.field``)."""
     photos.by_trip[trip.id] = [SimpleNamespace(**asset) for asset in two_photos]
     run(trip, Gateway(handoff.example("l1")))
     assert PhotoAnalysis.objects.get().status == ACCEPTED
 
 
-def test_the_id_of_an_asset_may_be_the_reference_itself(two_photos, trip, photos):
+def test_the_stand_in_of_a_photo_may_carry_the_reference_as_its_id(two_photos, trip, photos):
+    """The stand-in's shape: an id written as the reference itself is read as
+    one (``analysis.asset_ref_of``)."""
     two_photos[0]["id"] = P01
     run(trip, Gateway(handoff.example("l1")))
     assert PhotoAnalysis.objects.get().asset_ref == P01

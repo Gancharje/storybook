@@ -395,12 +395,11 @@ def test_every_free_text_is_refused_what_cannot_be_stored(change, at):
     assert codes(problems_of(mutated(change))) == [(at, "text")]
 
 
-def test_the_rule_is_kept_to_the_texts_that_are_stored():
-    """The rule is the services' rule for what they store (observation text,
-    labels, attributes). Anywhere else a control character is the contract's
-    finding, as any other wrong value is; a description is stored as it was
-    written, and whether its words are right is the prompt's and the gates'
-    work, not code's."""
+def test_anywhere_else_a_control_character_is_the_contract_s_finding():
+    """The one rule of a storable text is said for the free texts of the
+    output. Anywhere else -- a field the contract enumerates, such as a
+    certainty -- a control character is the contract's finding, with its own
+    code, as any other wrong value is."""
     response = mutated(lambda r: r["observations"][0].__setitem__("certainty", "visible\x0b"))
     assert codes(problems_of(response)) == [("$.observations[0].certainty", "value")]
 

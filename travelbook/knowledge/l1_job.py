@@ -116,11 +116,16 @@ def proxy_image(trip, asset) -> Image:
 
 def dimensions(image: Image) -> tuple[int, int]:
     """The width and height of the picture that is sent, in pixels: the
-    oriented proxy as it is. The assets service keeps the size of the photo it
-    was shrunk from (the row names the photo as it was taken); the context
-    names the picture the model is shown."""
+    oriented proxy as it is, read from the header of the file -- the picture
+    is not decoded here. A proxy stored on its side (an orientation of 5-8)
+    is named turned, as the model is shown it. The assets service keeps the
+    size of the photo the proxy was shrunk from; the context names the
+    picture the model is shown."""
     with PillowImage.open(io.BytesIO(image.data)) as opened:
-        width, height = ImageOps.exif_transpose(opened).size
+        width, height = opened.size
+        orientation = opened.getexif().get(0x0112, 1)
+    if orientation in (5, 6, 7, 8):
+        width, height = height, width
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
         raise ValueError("the proxy of a photo has no size a picture can be asked in")
     return width, height

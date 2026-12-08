@@ -100,14 +100,14 @@ def band_height(count: int) -> int:
 
 def pixels(bbox: Box, size: tuple[int, int]) -> tuple[int, int, int, int]:
     """The corners of a box in pixels of a picture of ``size``, inclusive and
-    inside the picture."""
+    inside the picture; a box thinner than a pixel is a pixel, never a box
+    turned inside out."""
     width, height = size
-    return (
-        max(0, round(bbox[0] * width)),
-        max(0, round(bbox[1] * height)),
-        min(width - 1, round(bbox[2] * width) - 1),
-        min(height - 1, round(bbox[3] * height) - 1),
-    )
+    x0 = max(0, round(bbox[0] * width))
+    y0 = max(0, round(bbox[1] * height))
+    x1 = min(width - 1, round(bbox[2] * width) - 1)
+    y1 = min(height - 1, round(bbox[3] * height) - 1)
+    return x0, y0, max(x1, x0), max(y1, y0)
 
 
 def _dashed(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], colour, width: int) -> None:
