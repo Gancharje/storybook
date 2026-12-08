@@ -302,24 +302,38 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
     if problems or not isinstance(response, dict):
         return problems.items
     for f, funnel in enumerate(response["funnels"]):
+        # The photos of the scope are read once for the funnel, not once per
+        # draft of it.
+        scope_photos: set[str] | None = None
+        if funnel["scope_kind"] in ("topic", "memory") and any(
+            option["claim_drafts"]
+            for step in funnel["steps"]
+            for variant in step["variants"]
+            for option in variant["options"]
+        ):
+            scope_photos = _scope_photos(
+                trip, revision, funnel["scope_kind"], Ref.parse(funnel["scope_ref"])
+            )
         for s, step in enumerate(funnel["steps"]):
             for v, variant in enumerate(step["variants"]):
                 for o, option in enumerate(variant["options"]):
                     at = f"$.funnels[{f}].steps[{s}].variants[{v}].options[{o}]"
                     for c, draft in enumerate(option["claim_drafts"]):
                         _claim_problems(trip, revision, draft, f"{at}.claim_drafts[{c}]", problems)
-                        if funnel["scope_kind"] in ("topic", "memory") and not subject_in_scope(
-                            trip,
-                            revision,
-                            funnel["scope_kind"],
-                            funnel["scope_ref"],
-                            draft.get("subject_ref"),
-                        ):
-                            problems.add(
-                                f"{at}.claim_drafts[{c}].subject_ref",
-                                "scope",
-                                f"{draft.get('subject_ref')} lies outside the scope of this funnel",
-                            )
+                        for member in ("subject_ref", "scope_ref"):
+                            if funnel["scope_kind"] in ("topic", "memory") and not subject_in_scope(
+                                trip,
+                                revision,
+                                funnel["scope_kind"],
+                                funnel["scope_ref"],
+                                draft.get(member),
+                                photos=scope_photos,
+                            ):
+                                problems.add(
+                                    f"{at}.claim_drafts[{c}].{member}",
+                                    "scope",
+                                    f"{draft.get(member)} lies outside the scope of this funnel",
+                                )
                     for r, draft in enumerate(option["request_drafts"]):
                         problems.extend(
                             services.request_problems(
@@ -335,7 +349,12 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
 
 
 def subject_in_scope(
-    trip, revision: int, scope_kind: str, scope_ref: str, subject_ref: object
+    trip,
+    revision: int,
+    scope_kind: str,
+    scope_ref: str,
+    subject_ref: object,
+    photos: set[str] | None = None,
 ) -> bool:
     """Whether the subject of a claim draft lies in the scope of its funnel.
     One rule judges it on both sides: the session applies it when it stores
@@ -356,9 +375,21 @@ def subject_in_scope(
         scope = Ref.parse(scope_ref)
     except ValueError:
         return False  # the reference checks refuse it elsewhere
-    if subject.kind == "topic" or (scope_kind == "memory" and subject.kind == "memory"):
-        return subject == scope
-    photos = _scope_photos(trip, revision, scope_kind, scope)
+    if subject.kind == "topic":
+        # The funnel's own topic, or a topic the memory stands on.
+        if scope_kind == "topic":
+            return subject == scope
+        memory = resolve(trip.id, scope, revision=revision)
+        return memory.ok and str(subject) in {str(entry) for entry in memory.record.topic_refs}
+    if subject.kind == "memory":
+        # The funnel's own memory; in a topic funnel, a memory about the
+        # topic -- the subject memory itself stands on it.
+        if scope_kind == "memory":
+            return subject == scope
+        about = resolve(trip.id, subject, revision=revision)
+        return about.ok and str(scope) in {str(entry) for entry in about.record.topic_refs}
+    if photos is None:
+        photos = _scope_photos(trip, revision, scope_kind, scope)
     if subject.kind == "asset":
         return str(subject) in photos
     if subject.kind in ("object", "observation"):
@@ -442,6 +473,11 @@ def apply(
             spent_steps=spent_steps,
             selected_heroes=selected_heroes,
         )
+        # The answer is grounded on what was sent, not on the whole input:
+        # the rungs of the compaction drop whole items, and a dropped one is
+        # not evidence the answer may cite.
+        carried = l3.within_budget(found.context)
+        sent_shown = l3.shown_of(carried.context, assets=found.assets, memories=found.memories)
         input_hash = found.input_hash()
         again = {
             "input_hash": input_hash,
@@ -457,8 +493,11 @@ def apply(
             with _one_writer(trip), transaction.atomic():
                 held = find_accepted(trip, **again)
                 if held is not None:
+                    # The plan that stands answers for the input: the trip
+                    # leaves planning_interview on the reuse path too.
+                    complete(trip)
                     return Applied(held, True)
-                problems = output_problems(trip, revision.number, response, found)
+                problems = validate(trip, revision.number, response, sent_shown)
                 if problems:
                     raise refusal(problems)
                 plan = Plan.objects.create(
@@ -611,9 +650,17 @@ def latest(trip) -> Plan | None:
 
 def _over_the_cap(trip, plan: Plan | None) -> bool:
     """Whether the plan holds more funnels active than the revision in force
-    admits: it was made under a richer revision, and the interview starts
-    only from a plan that fits the budget its revision keeps."""
-    return plan is not None and len(plan.active_order) > trips.limits_of(trip).max_initial_funnels
+    admits -- more funnels than ``max_initial_funnels``, or more steps than
+    ``max_system_steps``: it was made under a richer revision, and the
+    interview starts only from a plan that fits the budget its revision
+    keeps."""
+    if plan is None:
+        return False
+    limits = trips.limits_of(trip)
+    return (
+        len(plan.active_order) > limits.max_initial_funnels
+        or len(plan.active_order) * l3.STEPS_PER_FUNNEL > limits.max_system_steps
+    )
 
 
 def _standing(trip, ref: str, plan: Plan) -> bool:
@@ -629,7 +676,7 @@ def _standing_memories(trip, plan: Plan) -> bool:
     interview records after the plan do not -- they arrive at the boundaries
     of the interview by design (spec/01), and new material is added by a
     targeted call of L3, not by a replan."""
-    for funnel in plan.funnels.all():
+    for funnel in plan.funnels.prefetch_related("stages__variants"):
         if funnel.scope_kind == "memory" and not _standing(trip, funnel.scope_ref, plan):
             return False
         for option in (
@@ -646,13 +693,17 @@ def _standing_memories(trip, plan: Plan) -> bool:
     return True
 
 
-def _out_of_force(trip, plan: Plan | None) -> bool:
-    """Whether a written plan may not be the one in force any more: it holds
-    more funnels active than the revision in force admits, or it stands on a
-    memory that is gone or was corrected."""
+def _stale_cause(trip, plan: Plan | None) -> str | None:
+    """Why a written plan is out of force, or None when it stands: ``cap``
+    when the revision in force keeps a lower budget, ``memory`` when it
+    stands on a memory that is gone or was corrected."""
     if plan is None:
-        return False
-    return _over_the_cap(trip, plan) or not _standing_memories(trip, plan)
+        return None
+    if _over_the_cap(trip, plan):
+        return "cap"
+    if not _standing_memories(trip, plan):
+        return "memory"
+    return None
 
 
 def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | None] | None:
@@ -671,7 +722,7 @@ def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | No
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    return found, (None if _out_of_force(trip, plan) else plan)
+    return found, (None if _stale_cause(trip, plan) else plan)
 
 
 def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
@@ -687,18 +738,25 @@ def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
 class PlanningBlocked(ApiError):
     """The barrier of L3: the trip has no plan for the grouping it holds now
     under the versions in force, so the interview does not start. Not
-    retryable as it is: what is run again is the plan itself."""
+    retryable as it is: what is run again is the plan itself. A stale plan
+    says why: the lowered cap of the revision in force, a memory it stands on
+    that is gone or was corrected, or the photos as they are now."""
 
-    def __init__(self, reason: str):
-        messages = {
-            "missing": "The interview of the trip is not planned yet.",
-            "stale": "The interview of the trip is not planned for its photos as they are now.",
-        }
+    MESSAGES: Mapping[str, str] = {
+        "missing": "The interview of the trip is not planned yet.",
+        "cap": "The plan of the interview does not fit the budget its revision keeps.",
+        "memory": ("The plan of the interview stands on a memory that is gone or was corrected."),
+        "grouping": ("The interview of the trip is not planned for its photos as they are now."),
+    }
+
+    def __init__(self, reason: str, cause: str | None = None):
+        message = self.MESSAGES[cause] if cause else self.MESSAGES[reason]
+        details = {"reason": reason, **({"cause": cause} if cause else {})}
         super().__init__(
             "not_planned" if reason == "missing" else "plan_stale",
-            messages[reason],
+            message,
             CONFLICT,
-            {"reason": reason},
+            details,
             retryable=False,
         )
 
@@ -718,8 +776,13 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    if plan is None or _out_of_force(trip, plan):
-        raise PlanningBlocked("missing" if latest(trip) is None else "stale")
+    if plan is None:
+        if latest(trip) is None:
+            raise PlanningBlocked("missing")
+        raise PlanningBlocked("stale", "grouping")
+    cause = _stale_cause(trip, plan)
+    if cause is not None:
+        raise PlanningBlocked("stale", cause)
     return plan
 
 

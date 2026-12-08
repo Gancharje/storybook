@@ -1,6 +1,6 @@
 """What the host accepts of an output of L3, from the output alone, about the
 photos a variant shows, the drafts an option carries, the two orders and the
-budget (``knowledge.l3.output_problems``), and the negative case of the
+budget (``interview.l3.output_problems``), and the negative case of the
 handoff that is L3's (N04).
 
 Nothing here needs the database. Whether the references of a draft exist in

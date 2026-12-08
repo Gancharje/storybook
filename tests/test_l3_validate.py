@@ -1,5 +1,5 @@
 """What the host accepts of an output of L3, from the output alone
-(``knowledge.l3.output_problems``): the contract of the project first, then
+(``interview.l3.output_problems``): the contract of the project first, then
 what code can prove of the stages, the IDs, the scopes and the guards, and
 the cases of ``evals/prompt_cases.json`` that are L3's, as offline fixtures
 (PE-07 to PE-09). The photos, the drafts, the orders and the budget are

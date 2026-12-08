@@ -49,9 +49,10 @@ BOUND_LONG = 1_500_000
 # bytes (printed by the test): the pins are on purpose -- a change of the
 # rungs, of the texts or of the shape is a change of these numbers, and of
 # ADR-0039 with them.
-PINNED_WHOLE = 1_686_152
-PINNED_FIRST = 1_321_992
-PINNED_LAST = 78_913
+PINNED_WHOLE = 1_686_274
+PINNED_FIRST = 1_322_114
+PINNED_SECOND = 314_114
+PINNED_LAST = 79_035
 
 
 class LongCorpus(Corpus):
@@ -412,6 +413,12 @@ def test_a_compacted_call_citing_what_was_dropped_is_refused():
     # The one that was sent is grounded: nothing refuses it here.
     kept = l3.output_problems(citing("observation:x1"), shown=shown)
     assert (where, "ref") not in codes(kept)
+    # Objects follow the same rule: the second object of the photo was
+    # dropped with the first rung.
+    dropped_object = l3.output_problems(citing("object:o2"), shown=shown)
+    assert (where, "ref") in codes(dropped_object)
+    kept_object = l3.output_problems(citing("object:o1"), shown=shown)
+    assert (where, "ref") not in codes(kept_object)
 
 
 def test_the_worst_case_goes_through_every_rung_and_fits_the_budget(world, trip, photos):
@@ -482,6 +489,7 @@ def test_the_input_of_a_trip_shaped_like_production_is_measured_and_pinned(world
     )
     assert whole == PINNED_WHOLE
     assert one == PINNED_FIRST
+    assert two == PINNED_SECOND
     assert three == PINNED_LAST
     assert whole > one > two > three
     assert l3.fits(last, budget=l3.input_budget())
@@ -493,13 +501,16 @@ def test_the_input_of_a_trip_shaped_like_production_is_measured_and_pinned(world
         (1_500_000, 1),
         (600_000, 2),
         (120_000, 3),
+        (300_000, 3),
     ],
-    ids=["the first rung", "the second rung", "the last rung"],
+    ids=["the first rung", "the second rung", "the last rung", "the default budget"],
 )
 def test_the_job_sends_the_first_rung_that_fits(world, trip, photos, budget, rung):
     """Nothing runs an over-budget input through to the completer without a
     rung: the job sends the first rung that fits, byte for byte, and keeps
-    how far the rungs went and the three sizes with the plan (spec/07)."""
+    how far the rungs went and the three sizes with the plan (spec/07).
+    Under the default budget the shaped corpus reaches the last rung: the
+    second rung, 314,114 bytes, is over the 300,000."""
     shaped(world, trip, photos)
     context = planning.request_input(trip, grouping.versions_in_force())
     sent = context

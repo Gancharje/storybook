@@ -1,4 +1,4 @@
-"""What the interview reads from a plan (``knowledge.planning``): the shape of
+"""What the interview reads from a plan (``interview.planning``): the shape of
 the variants of one stage of a funnel, and the pure evaluation that picks the
 variant a person is asked -- the default when nothing matches, the first
 variant whose guard is fully satisfied by what the person chose before.
