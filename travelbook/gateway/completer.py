@@ -14,12 +14,17 @@ all three -- or an ``ApiError``. In order:
    estimate of the call (an upper bound of its tokens, at the prices of the
    snapshot). The attempts of one logical call -- named by its job, its
    operation and its fingerprint -- are counted across the re-runs of the
-   job, not only inside one call: the number of a new row is one more than
-   the rows that exist for that key, and when two exist the call is refused
-   (``attempts_exhausted``) before anything is written or asked. A row that
-   a dead worker left ``prepared``, older than the timeout of the transport,
-   is settled ``unknown`` and the new call is refused (``outcome_unknown``):
-   nothing is asked of the provider on that re-run.
+   job, not only inside one call; only rows that were sent count, and a row
+   refused before the request ran (a rate limit, a 503, the budget, no
+   fixture) is a record, not an attempt. When two sent rows exist the call
+   is refused (``attempts_exhausted``) before anything is written or asked:
+   asking the job again does not reset the count -- the way to ask again is
+   a new revision of the input. A row of the key that still stands
+   ``prepared`` always blocks, and nothing is asked while it stands:
+   inside the timeout of the transport the refusal is retryable and names
+   what is left of it (``attempt_underway``); past it, the row was sent and
+   never answered -- it is settled ``unknown`` and the new call is refused
+   (``outcome_unknown``), not retryable.
 3. The guard reserves the budget (``guard.reserve``, PR-07): the one place
    that can refuse before anything is asked.
 4. One attempt of the transport, with no database lock held. The answer is
@@ -231,6 +236,17 @@ ATTEMPTS_EXHAUSTED_MESSAGE = (
 VALIDATOR_FAULT = "validator_fault"
 VALIDATOR_FAULT_MESSAGE = (
     "The validator of the layer raised instead of returning problems; the answer is refused."
+)
+
+# What the caller sees when a row of the key stands prepared with a
+# ``started_at`` inside the timeout of the transport: another worker may
+# still answer it, so nothing is asked, the refusal names what is left of
+# the timeout, and it is retryable -- the re-run that comes after the wait
+# finds the row settled, or past the timeout.
+ATTEMPT_UNDERWAY = "attempt_underway"
+ATTEMPT_UNDERWAY_MESSAGE = (
+    "Another attempt of this call is still with its worker. Nothing was asked; "
+    "the call is asked again after the wait it names."
 )
 
 
@@ -552,6 +568,14 @@ class _Completer:
                 "the job belongs to another trip than the one given: nothing is written "
                 "and no call is made"
             )
+        if job is None and getattr(self.transport, "PAID", False):
+            # A transport that can pay is never asked without a job: a paid
+            # attempt without the record of its logical call could not be
+            # counted, settled, or ended by a person.
+            raise ValueError(
+                "a call that can pay belongs to a job; none was given: nothing is "
+                "written and no call is made"
+            )
         snapshots = price.snapshot(model)
         # The configuration a row was estimated under is the digest of the
         # bytes of the snapshot file: a changed file is a different
@@ -658,18 +682,23 @@ class _Completer:
         """``(first attempt of this call, how many it may still make)`` for the
         logical call named by the job, the operation and the fingerprint.
 
-        The attempts of one logical call are counted across the re-runs of
-        its job, and two are the most it may ever be paid (ruling B). A call
-        without a job is not counted: its caller is responsible for it.
+        Only rows that were sent count as paid attempts: a row that ended
+        ``failed`` before the request ran -- a rate limit, a 503, a refusal
+        of the credentials or of the request, no fixture, the budget -- is a
+        record, not an attempt. Two sent rows are the most one logical call
+        may ever have (the call and the one repair), across the re-runs of
+        the job.
 
-        A row of that key that is still ``prepared`` with a ``started_at``
-        older than the timeout of the transport was sent and never answered
-        (ruling C): it is settled ``unknown`` -- its estimate stays charged,
-        the guard is told -- and the new call is refused with
-        ``outcome_unknown``. Nothing is asked of the provider on that re-run.
-        With two rows for the key the call is refused ``attempts_exhausted``
-        before anything is written. Both refusals are not retryable: the job
-        fails once, and a person decides."""
+        A row of the key that still stands ``prepared`` always blocks the
+        new call, and nothing is asked while it stands. With a
+        ``started_at`` inside the timeout of the transport the row may still
+        be answered by its worker: the refusal is retryable and names what
+        is left of the timeout, and the re-run after the wait finds the row
+        settled -- or past the timeout, where it is settled ``unknown`` (its
+        estimate stays charged, the guard is told) and the new call is
+        refused ``outcome_unknown``, not retryable. A ``prepared`` row
+        without a ``started_at`` was never started: it is settled
+        ``unknown`` and is not an attempt."""
         if job is None:
             return 1, PAID_ATTEMPTS
         previous = list(
@@ -677,34 +706,72 @@ class _Completer:
                 job_id=job.id, operation=operation, request_fingerprint=digest
             ).order_by("created_at", "attempt")
         )
-        limit = timezone.now() - timedelta(seconds=self._attempt_timeout(images))
-        dead = [
+        now = timezone.now()
+        timeout = timedelta(seconds=self._attempt_timeout(images))
+        blocking = [row for row in previous if row.status == Status.PREPARED]
+        never_started: list[Any] = []
+        if blocking:
+            # A prepared row of the key always blocks: the new call writes
+            # nothing and asks nothing while it stands.
+            for row in blocking:
+                if row.started_at is None:
+                    # Never started: nothing was sent, nothing can come back.
+                    # Settled unknown, and not an attempt.
+                    self._end(row, None, Status.UNKNOWN, ErrorCategory.INTERNAL, Usage(), None, "")
+                    never_started.append(row.pk)
+            started = [row for row in blocking if row.started_at is not None]
+            expired = [row for row in started if row.started_at + timeout < now]
+            if expired:
+                for row in expired:
+                    self._end(
+                        row,
+                        row.started_at,
+                        Status.UNKNOWN,
+                        ErrorCategory.TIMEOUT,
+                        Usage(),
+                        None,
+                        "",
+                    )
+                raise api_error(TIMEOUT, expired[0], job_id=job_id)
+            if started:
+                # Inside the timeout: the worker may still answer the row.
+                latest = max(row.started_at for row in started)
+                remaining = (latest + timeout - now).total_seconds()
+                raise ApiError(
+                    ATTEMPT_UNDERWAY,
+                    ATTEMPT_UNDERWAY_MESSAGE,
+                    THROTTLED,
+                    {
+                        "attempt": started[-1].attempt,
+                        "model_call_id": str(started[-1].id),
+                        "retry_after_seconds": max(remaining, 0.0),
+                    },
+                    retryable=True,
+                    job_id=job_id,
+                )
+        sent = [
             row
             for row in previous
-            if row.status == Status.PREPARED
-            and row.started_at is not None
-            and row.started_at < limit
+            if row.pk not in never_started
+            and not (
+                row.status == Status.FAILED
+                and (row.error_category in NOT_RUN or row.error_category == ErrorCategory.BUDGET)
+            )
         ]
-        if dead:
-            for row in dead:
-                self._end(
-                    row, row.started_at, Status.UNKNOWN, ErrorCategory.TIMEOUT, Usage(), None, ""
-                )
-            raise api_error(TIMEOUT, dead[0], job_id=job_id)
-        if len(previous) >= PAID_ATTEMPTS:
+        if len(sent) >= PAID_ATTEMPTS:
             # 422: the service refuses the call itself, so the runner ends the
             # job failed once and never asks it again on its own. (Not a 409:
             # the runner reads a conflict as a stale writer, which this is
-            # not.) A person decides whether the call is asked again.
+            # not.) The message says what asking again takes.
             raise ApiError(
                 ATTEMPTS_EXHAUSTED,
                 ATTEMPTS_EXHAUSTED_MESSAGE,
                 UNPROCESSABLE,
-                {"attempt": len(previous), "model_call_id": str(previous[-1].id)},
+                {"attempt": len(sent), "model_call_id": str(sent[-1].id)},
                 retryable=False,
                 job_id=job_id,
             )
-        return len(previous) + 1, PAID_ATTEMPTS - len(previous)
+        return len(sent) + 1, PAID_ATTEMPTS - len(sent)
 
     def _attempt(
         self,
@@ -1022,6 +1089,8 @@ def make_completer(*, transport: Transport | None = None, guard: Guard | None = 
 __all__ = [
     "ATTEMPTS_EXHAUSTED",
     "ATTEMPTS_EXHAUSTED_MESSAGE",
+    "ATTEMPT_UNDERWAY",
+    "ATTEMPT_UNDERWAY_MESSAGE",
     "BAD_GATEWAY",
     "BAD_REQUEST_MESSAGE",
     "GATEWAY_TIMEOUT",

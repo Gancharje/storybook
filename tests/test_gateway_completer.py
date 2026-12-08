@@ -962,37 +962,97 @@ def test_the_attempts_are_counted_across_the_re_runs_and_a_third_is_refused(snap
 
 
 @pytest.mark.django_db
-def test_a_re_run_after_an_overloaded_attempt_is_attempt_two(snapshot, trip):
-    """A 503 ran nothing, so the logical call keeps its second attempt: the
-    re-run of the job asks it again -- the plain request, no repair note --
-    and a run after that is refused."""
+def test_a_503_on_the_repair_is_not_an_attempt_and_the_re_run_makes_one_request(snapshot, trip):
+    """Only rows that were sent count as paid attempts. The repair of the
+    first attempt was refused with a 503 before it ran: its row is a
+    record, not an attempt, and the re-run of the job makes its one
+    remaining request -- the repair of its own first attempt."""
     job = a_job(trip)
-    script = Scripted(TransportError("overloaded", retry_after=5.0), answer(GOOD))
+    script = Scripted(
+        answer(NOT_JSON),
+        TransportError("overloaded", retry_after=5.0),
+        answer(GOOD, usage=Usage(1000, 200)),
+    )
     with pytest.raises(ApiError) as caught:
         asking(script)(review(), trip=trip, schema="l5_review", job=job)
     assert caught.value.code == "provider_overloaded"
+    first, refused = rows()
+    assert (first.attempt, first.error_category) == (1, "invalid_output")
+    assert (refused.attempt, refused.error_category) == (2, "overloaded")
+    assert refused.started_at is not None  # it was started; the provider never ran it
 
     result = asking(script)(review(), trip=trip, schema="l5_review", job=job)
-    first, second = rows()
-    assert (first.attempt, second.attempt) == (1, 2)
-    assert second.request_fingerprint == first.request_fingerprint
-    plain = script.requests[1].messages[1]["content"]
-    assert plain == review().user  # the same request: nothing was refused before
-    assert result.model_call_id == second.id
-
-    with pytest.raises(ApiError) as caught:
-        asking(Scripted(answer(GOOD)))(review(), trip=trip, schema="l5_review", job=job)
-    assert caught.value.code == "attempts_exhausted"
+    third = rows()[2]
+    assert third.attempt == 2  # the sent row counted; the refused one did not
+    assert third.request_fingerprint == first.request_fingerprint
+    assert result.model_call_id == third.id
+    assert len(script.requests) == 3  # one request on the re-run
+    # The only attempt of the re-run: the plain request, no repair note --
+    # a repair is numbered only within the call that judged an answer.
+    assert script.requests[2].messages[1]["content"] == review().user
 
 
 @pytest.mark.django_db
-def test_a_call_without_a_job_is_not_counted(snapshot):
-    """The caller of a call that belongs to no job is responsible for it: the
-    rows of one call leave its own attempts untouched."""
+def test_two_rate_limits_are_not_attempts_and_the_call_still_gets_its_repair(snapshot, trip):
+    """Two 429s never ran the request: neither row is an attempt, so the
+    re-run asks the call again as attempt one -- and the valid answer still
+    gets the one repair the logical call has."""
+    job = a_job(trip)
+    script = Scripted(
+        TransportError("rate_limited", retry_after=3.0),
+        TransportError("rate_limited", retry_after=3.0),
+        answer(NOT_JSON),
+        answer(GOOD, usage=Usage(1000, 200)),
+    )
+    for _ in range(2):
+        with pytest.raises(ApiError) as caught:
+            asking(script)(review(), trip=trip, schema="l5_review", job=job)
+        assert caught.value.code == "rate_limited"
+    assert [(row.attempt, row.error_category) for row in rows()] == [
+        (1, "rate_limited"),
+        (1, "rate_limited"),
+    ]
+
+    result = asking(script)(review(), trip=trip, schema="l5_review", job=job)
+    assert [(row.attempt, row.status) for row in rows()] == [
+        (1, "failed"),
+        (1, "failed"),
+        (1, "failed"),
+        (2, "succeeded"),
+    ]
+    assert result.model_call_id == rows()[3].id
+    assert len(script.requests) == 4
+
+
+@pytest.mark.django_db
+def test_a_paying_transport_refuses_a_call_without_a_job(snapshot):
+    """A transport that can pay is never asked without a job: a paid attempt
+    without the record of its logical call could not be counted, settled or
+    ended by a person. Nothing is written and nothing is asked."""
+    provider = Provider(refused(503))
+    script = RunwareTransport(client=sdk_client(provider))
+    with pytest.raises(ValueError, match="belongs to a job"):
+        asking(script, Guard())(review(), trip=None, schema="l5_review")
+    assert provider.asked == [] and ModelCall.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_the_offline_adapter_makes_a_call_without_a_job(snapshot):
+    """A call that belongs to no job is the caller's responsibility: over
+    the offline adapter -- which cannot pay -- it is made, and every one of
+    its calls starts at attempt one."""
     for _ in range(3):
         script = Scripted(answer(GOOD))
         asking(script)(review(), trip=None, schema="l5_review")
         assert rows()[-1].attempt == 1
+
+
+def test_the_message_of_exhausted_attempts_says_what_asking_again_takes():
+    """The truth in the words: a retry does not give the call its attempts
+    back, and the way to ask again is named."""
+    message = completer.ATTEMPTS_EXHAUSTED_MESSAGE
+    assert "a retry does not reset the count" in message
+    assert "a new revision" in message
 
 
 @pytest.mark.django_db
@@ -1038,9 +1098,95 @@ def test_a_row_a_dead_worker_left_prepared_is_settled_unknown_and_the_re_run_ref
 
 
 @pytest.mark.django_db
-def test_a_prepared_row_within_its_timeout_is_left_to_its_worker(snapshot, trip):
-    """A prepared row started a moment ago is another worker's live attempt:
-    it is not settled and not refused against."""
+def test_a_prepared_row_within_its_timeout_blocks_and_names_the_wait(snapshot, trip):
+    """A prepared row of the key that has a ``started_at`` always blocks a
+    new paid call. Inside the timeout of the transport the row may still be
+    answered by its worker: the refusal is retryable and names what is left
+    of the timeout, and nothing is written and nothing is asked."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    age = 2
+    ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=completer.logical_key(
+            review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+        ),
+        prompt_version=VERSION,
+        config_version="synthetic-test-snapshot-1",
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+        started_at=timezone.now() - timedelta(seconds=age),
+    )
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    left = transport.TEXT_TIMEOUT_SECONDS - age
+    assert 0 < error.details["retry_after_seconds"] <= left
+    assert error.details["model_call_id"] == str(rows()[0].id)
+    assert error.job_id == str(job.pk)
+    assert script.requests == []  # nothing was asked while the row stands
+    assert ModelCall.objects.count() == 1  # and nothing was written either
+    (row,) = rows()
+    assert row.status == "prepared"  # untouched: its worker may still answer it
+    # The runner waits what was named before the job is asked again.
+    wait = runner.asked_wait(error)
+    assert wait is not None and wait.total_seconds() <= transport.TEXT_TIMEOUT_SECONDS
+
+
+@pytest.mark.django_db
+def test_the_re_run_after_the_wait_finds_the_row_past_its_timeout(snapshot, trip):
+    """The re-run that comes after the named wait finds the prepared row
+    past the timeout: it is settled ``unknown`` and the call is refused as
+    today -- not retryable, nothing asked."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    fingerprint = completer.logical_key(
+        review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+    )
+    row = ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=fingerprint,
+        prompt_version=VERSION,
+        config_version="synthetic-test-snapshot-1",
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+        started_at=timezone.now() - timedelta(seconds=2),
+    )
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job)
+    assert caught.value.code == "attempt_underway"  # the wait is named
+
+    # The wait passes (the row's own worker never answered), and the job is
+    # asked again.
+    ModelCall.objects.filter(pk=row.pk).update(
+        started_at=timezone.now() - timedelta(seconds=transport.TEXT_TIMEOUT_SECONDS + 5)
+    )
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
+    assert script.requests == []  # nothing was asked on either re-run
+    assert ModelCall.objects.count() == 1
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("unknown", "timeout")
+
+
+@pytest.mark.django_db
+def test_a_prepared_row_without_a_started_at_is_settled_and_is_not_an_attempt(snapshot, trip):
+    """A ``prepared`` row without a ``started_at`` was written and never
+    started: nothing was sent, so it is settled ``unknown`` and is not an
+    attempt -- the call is made, as attempt one."""
     job = a_job(trip)
     model = config.model_for("l5_review")
     ModelCall.objects.create(
@@ -1055,14 +1201,18 @@ def test_a_prepared_row_within_its_timeout_is_left_to_its_worker(snapshot, trip)
         config_version="synthetic-test-snapshot-1",
         price_snapshot=config.prices(model).snapshot(model),
         estimated_cost_usd=cost_of(review()),
-        started_at=timezone.now() - timedelta(seconds=2),
     )
-    script = Scripted(answer(GOOD))
-    result = asking(script)(review(), trip=trip, schema="l5_review", job=job)
-    assert len(script.requests) == 1  # the call was made: attempt 2 of the key
-    fresh, second = rows()
-    assert (fresh.status, second.attempt) == ("prepared", 2)
-    assert result.model_call_id == second.id
+    guard = Guard()
+    script = Scripted(answer(GOOD, usage=Usage(1000, 200)))
+    result = asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
+
+    unstated, made = rows()
+    assert (unstated.status, unstated.error_category) == ("unknown", "internal")
+    assert unstated.started_at is None  # it never started
+    assert made.attempt == 1  # the settled row was not an attempt
+    assert made.status == "succeeded" and result.model_call_id == made.id
+    assert len(script.requests) == 1
+    assert [outcome["status"] for outcome in guard.outcomes] == ["unknown", "succeeded"]
 
 
 # --- The guard of PR-07 --------------------------------------------------------------------
