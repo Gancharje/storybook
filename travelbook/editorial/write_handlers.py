@@ -60,7 +60,10 @@ def write_handler(
     A trip that was deleted, or that has moved to another revision since the
     job was made, gets 409 ``conflict`` before anything is asked of the model
     -- the trip is checked first, so that nothing is paid for a job that
-    cannot be stored. A trip without a plan for the revision of the job gets
+    cannot be stored. Every unit the job writes is made to prove, before the
+    first paid call, that an input can be built for it at all: a unit whose
+    turn comes late and that makes no input fails the job before anything is
+    paid for it. A trip without a plan for the revision of the job gets
     422 ``invalid_input`` before anything is asked of the model. When the
     whole plan was written and a source the user protected is cited by no
     text, the job fails with 422 ``missing_protected``: what was written
@@ -84,6 +87,16 @@ def write_handler(
             if not wanted:
                 raise unprocessable("invalid_input", NO_UNIT, {"unit_ref": named})
         in_force = manuscripts_in_force(plan)
+        # The pre-flight: every unit is made to build its input once, dry --
+        # with nothing written before it and the hash ignored, since only the
+        # writability is checked here. What cannot make an input fails the
+        # job here, before the first call is paid for.
+        for unit in wanted:
+            build_write_input(
+                brief_of(plan, unit, units=units, written_before=()),
+                snapshot,
+                budget=budget,
+            )
         for unit in wanted:
             source = build_write_input(
                 brief_of(
