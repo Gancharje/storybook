@@ -244,7 +244,7 @@ def test_the_same_picture_and_the_same_versions_give_the_same_file(monkeypatch):
 
 def test_a_panorama_is_cut_from_one_picture_to_the_asked_proportion():
     picture = decoded(P.photo(size=(1500, 1000), seed=15))
-    made = photos.wide(picture, (1800, 600), fmt="png")
+    made = photos.wide(picture, (1800, 600), focus=(0.5, 0.5), fmt="png")
     assert (made.width, made.height) == (1500, 500) and made.geometry["fit"] == "exact"
     assert made.geometry["crop"] == [0, 250, 1500, 750]
     # Every pixel is a pixel of that picture: the band that was kept, and only it.
@@ -270,10 +270,32 @@ def test_a_panorama_is_cut_from_one_picture_to_the_asked_proportion():
     assert cut((0.95, 0.5)) == [1000, 0, 5000, 1000]
 
 
+def test_a_panorama_with_no_subject_and_no_focal_point_is_not_cut():
+    """Nothing says where to cut, so nothing is cut (spec/04): the whole
+    picture is left, to be contained in its place on the background of the
+    template -- never a blind cut from the middle."""
+    picture = decoded(P.photo(size=(5000, 1000), seed=15))
+    made = photos.wide(picture, (1800, 600), fmt="png")
+    assert made.geometry["fit"] == "contain" and made.geometry["crop"] is None
+    assert made.geometry["subjects"] == [] and "not_cut" not in made.geometry
+    # The file is the whole picture, brought down to fit its place.
+    assert (made.width, made.height) == (1800, 360)
+    assert P.close(P.mean(P.opened(made.data)), P.mean(picture.image), 8)
+    # A picture of the place's own proportion is kept whole with nothing to
+    # contain: the file is the picture at the size of its place.
+    even = decoded(P.photo(size=(3000, 1000), seed=17))
+    plain = photos.wide(even, (1800, 600), fmt="png")
+    assert plain.geometry["fit"] == "exact" and (plain.width, plain.height) == (1800, 600)
+    assert (
+        P.opened(plain.data).tobytes()
+        == even.image.resize((1800, 600), images.RESAMPLING).tobytes()
+    )
+
+
 def test_a_panorama_is_never_made_of_another_picture():
     first = decoded(P.photo(size=(1500, 1000), seed=17, background=(150, 40, 40)))
     second = decoded(P.photo(size=(1500, 1000), seed=18, background=(40, 40, 150)))
-    made = photos.wide(first, (1500, 500), fmt="png")
+    made = photos.wide(first, (1500, 500), focus=(0.5, 0.5), fmt="png")
     shown = P.opened(made.data)
     assert shown.tobytes() == first.image.crop((0, 250, 1500, 750)).tobytes()
     assert not P.close(P.mean(shown), P.mean(second.image), 40)
@@ -523,6 +545,13 @@ def test_a_montage_needs_its_place_its_range_and_its_count():
         "source": [60, 40],
     }
     assert made.geometry["below_target"] is True
+    # A tile brought above its own size by less than the limit is below target
+    # all the same: any scale-up, by however little, is one.
+    modest = decoded(P.photo(size=(300, 120), seed=29))
+    grown = photos.montage([(modest, "asset:p10")], (600, 200))
+    assert grown.geometry["tiles"][0]["scale"] == pytest.approx(200 / 120, abs=1e-6)
+    assert (grown.geometry["tiles"][0]["box"][2:]) == [500, 200]
+    assert grown.geometry["below_target"] is True
 
 
 def test_the_grid_is_fixed_by_the_count_and_the_proportion_and_leaves_no_cell_empty():

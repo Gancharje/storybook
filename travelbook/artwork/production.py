@@ -187,11 +187,12 @@ def subjects_of(trip_id, revision: int, request: ComponentRequest) -> tuple[imag
     names -- what it is about and what it asks for -- each as it was located
     in the photo. They are protected.
 
-    An object the request names that was not located has no region here; the
-    materialization says of a detail or a cutout that it cannot be made for it.
-    Every other object located in the photo is not read here: knowledge has no
-    read for them in this build, so a caller that knows them hands them to
-    ``produce`` as ``subjects``.
+    An object the request names that was not located -- no box, or one the
+    analysis only supposes -- has no region here; the materialization says of
+    a detail or a cutout that it cannot be made for it. Every other object
+    located in the photo is not read here: knowledge has no read for them in
+    this build, so a caller that knows them hands them to ``produce`` as
+    ``subjects``.
     """
     found: list[images.Region] = []
     payload = request.payload if isinstance(request.payload, dict) else {}
@@ -206,6 +207,10 @@ def subjects_of(trip_id, revision: int, request: ComponentRequest) -> tuple[imag
             continue
         record = evidence.read(trip_id, [ref], revision).get(str(ref))
         box = record.get("bbox_xyxy") if record is not None else None
+        if record is not None and record.get("certainty") != "visible":
+            # What the analysis only supposes is not located: nothing is cut
+            # around a guess.
+            box = None
         if box is not None:
             found.append(images.Region(*box, name=str(ref), protected=True))
     return tuple(found)

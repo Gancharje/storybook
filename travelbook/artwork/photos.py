@@ -211,13 +211,23 @@ def wide(
 ) -> Rendered:
     """V07: the panorama -- the asked proportion cut from one picture.
 
-    The frame keeps every protected subject (``hold``); when it cannot, the
-    whole picture is returned to be contained (``geometry["fit"]`` says so,
-    and ``geometry["not_cut"]`` names what kept it).
+    The frame is placed by the focal point, or by the protected subjects
+    (``hold``); a subject the cut would lose keeps the whole picture
+    (``geometry["fit"]`` says ``contain``, and ``geometry["not_cut"]`` names
+    what kept it). With no focal point and no located subject nothing is cut
+    either: the whole picture is left to be contained, never a blind cut from
+    the middle.
     """
     _frame, place = place_of("V07", target)
     size = Size(picture.image.width, picture.image.height)
-    framing = images.trim(size, place.aspect, focus=focus, hold=hold, keep=keep)
+    if focus is None and not hold:
+        # Nothing says where to cut, so nothing is cut: a panorama with no
+        # located subject and no focal point is the whole picture, to be
+        # contained in its place on the background of the template -- never a
+        # blind cut from the middle (spec/04).
+        framing = images.whole(size, place.aspect)
+    else:
+        framing = images.trim(size, place.aspect, focus=focus, hold=hold, keep=keep)
     return _cut("V07", picture, framing, place, fmt=fmt)
 
 
@@ -373,7 +383,9 @@ def montage(
             tile = tile.resize(size, images.RESAMPLING)
         x = left + (cell_w - size[0]) // 2
         y = top + (cell_h - size[1]) // 2
-        short = short or factor >= TILE_GROWTH
+        # A tile brought above its own size was scaled up, by however little:
+        # the file says so, whatever the limit it stopped at.
+        short = short or factor > 1
         if images.has_alpha(tile):
             canvas.paste(tile, (x, y), tile)
         else:

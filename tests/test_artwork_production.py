@@ -274,7 +274,9 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
     ("component_type", "target", "place", "origin", "made_by", "category", "suffix"),
     [
         ("V01", (900, 600), [900, 600], Origin.DOCUMENT, "photo@1", "derivative", "jpg"),
-        ("V07", (2000, 500), [2000, 500], Origin.PHOTO_CROP, "photo@1", "derivative", "jpg"),
+        # A panorama with no located subject and no focal point is not cut:
+        # the whole photo, to be contained (M8).
+        ("V07", (2000, 500), [2000, 500], Origin.DOCUMENT, "photo@1", "derivative", "jpg"),
         ("V10", (450, 300), [450, 300], Origin.PHOTO_CROP, "photo@1", "derivative", "jpg"),
         ("V12", (900, 900), [900, 900], Origin.PHOTO_CROP, "photo@1", "derivative", "jpg"),
         ("V06", (1800, 600), [1795, 598], Origin.PHOTO_CROP, "montage@1", "art", "png"),
@@ -585,14 +587,17 @@ def test_a_panorama_keeps_the_subject_it_is_about(world, trip, r):
     )
     assert kept.geometry["fit"] == "contain" and kept.geometry["not_cut"] == [stall]
     assert kept.geometry["crop"] is None
-    # Nothing protected: the frame sits in the middle of the picture -- inside
-    # the stall, which is what a frame of 4:1 cuts here.
+    # Nothing protected and no focal point: nothing is cut either. A panorama
+    # with nothing that says where to cut is the whole photo, to be contained
+    # in its place on the background of the template.
     free = queued(trip, ask(trip, r, "V07", asset="asset:p03", role="hero"))
-    cut = production.produce(trip, free, target=(1600, 400))
-    assert cut.geometry["crop"] == [400, 0, 2000, 400]
-    assert (cut.origin, cut.geometry["fit"]) == (Origin.PHOTO_CROP, "exact")
-    assert P.alike(read(cut.file_key), (pano, (400, 0, 2000, 400)))
-    assert P.close(P.mean(P.opened(read(cut.file_key)), (0, 80, 1600, 320)), P.RED, 8)
+    whole = production.produce(trip, free, target=(1600, 400))
+    assert whole.geometry["fit"] == "contain" and whole.geometry["crop"] is None
+    assert whole.geometry["subjects"] == [] and "not_cut" not in whole.geometry
+    assert (whole.origin, whole.production_version) == (Origin.DOCUMENT, "photo@1")
+    assert (whole.geometry["width"], whole.geometry["height"]) == (1600, 267)
+    assert P.alike(read(whole.file_key), pano)
+    assert P.close(P.mean(P.opened(read(whole.file_key)), (0, 60, 1330, 200)), P.RED, 8)
 
 
 def test_a_panorama_without_its_place_is_not_made(world, trip, r):
@@ -625,6 +630,56 @@ def test_a_detail_is_made_for_the_object_asked(world, trip, r):
     assert (made.width, made.height) == (324, 216)
     assert P.close(P.mean(made, (110, 40, 210, 170)), P.GREEN, 6)
     assert component.source_refs == [r["p01"], r["cup"]]
+
+
+def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
+    """Certainty is part of being located: what the analysis only supposes
+    gives no frame to cut (V10) and no subject to keep (V12 falls back to the
+    whole photo)."""
+    guessed = knowledge.record_object(
+        trip,
+        asset_ref=r["p01"],
+        label="чашка-двойник",
+        bbox=CUP,
+        attributes=["чашка"],
+        certainty="uncertain",
+        provenance_value=L1,
+    )
+    ref = str(knowledge_refs.object_ref(guessed))
+    before = stored()
+    detail = queued(
+        trip,
+        knowledge.create_request(
+            trip,
+            item(
+                "V10",
+                "detail",
+                {"asset_id": r["p01"], "object_ref": ref},
+                source_refs=[r["p01"]],
+            ),
+            producer="host",
+        ),
+    )
+    assert production.subjects_of(trip.id, trip.current_revision, detail) == ()
+    with pytest.raises(ApiError, match="the detail names an object that was not located"):
+        production.handle(job_of(trip, detail, target=(450, 300)))
+    assert status_of(detail) == "failed" and stored() == before
+    # An artifact of it is the whole photo: nothing is cut around a guess.
+    artifact = queued(
+        trip,
+        knowledge.create_request(
+            trip,
+            item(
+                "V12",
+                "artifact",
+                {"asset_id": r["p01"], "object_ref": ref},
+                source_refs=[r["p01"]],
+            ),
+            producer="host",
+        ),
+    )
+    component = production.produce(trip, artifact, target=(900, 900))
+    assert component.geometry["crop"] is None and component.geometry["subjects"] == []
 
 
 def test_a_detail_without_enough_pixels_fails_its_request_and_writes_no_file(world, trip, r):
