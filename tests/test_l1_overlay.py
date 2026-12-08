@@ -186,7 +186,6 @@ def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root():
     line of the list holds ink, down to the letter that a fallback could not
     show."""
     picture = opened(overlay.draw(png(), [SURE, UNSURE]))
-    band = overlay.band_height(2)
     for line in range(2):
         assert any(
             picture.getpixel((x, 5 + line * overlay.LINE_HEIGHT + 8)) != PAPER

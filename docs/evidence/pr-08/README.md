@@ -43,21 +43,22 @@ the validator, applied by the knowledge services and by the catalog's
   and the knowledge services (`tests/test_migrations.py`,
   `tests/test_architecture.py`, `tests/test_knowledge.py`).
 
-Two independent reviews were fixed in this branch: the first (9 findings) and
-the second (FIX FIRST — 0 high, 4 medium, 11 low; the Lead's rulings bind).
-Each finding has its regression test or the change it names.
+Three independent reviews were fixed in this branch: the first (9 findings),
+the second (FIX FIRST — 0 high, 4 medium, 11 low, the Lead's rulings binding)
+and the third (FIX FIRST — 0 high, 1 medium, 7 low, rulings T1–T8). Each
+finding has its regression test or the change it names.
 
 ## Commands (development machine, lane database `lane_b8`)
 
     bash ../../lanes/t.sh B8 tests/test_l1_validate.py tests/test_l1_prompt.py \
       tests/test_l1_pipeline.py tests/test_l1_barrier.py tests/test_l1_progress.py \
       tests/test_l1_overlay.py tests/test_knowledge.py tests/test_architecture.py \
-      tests/test_migrations.py -q
-    → 332 passed, exit 0
-    bash ../../lanes/t.sh B8 -q -p no:cacheprovider        # the full suite, once
-    → 1436 passed, 10 skipped, 184 subtests passed, exit 0
+      tests/test_migrations.py tests/test_storage.py tests/test_settings.py -q
+    → 523 passed, 5 skipped, exit 0
     ruff check . ; ruff format --check . ; makemigrations --check --dry-run
     python -I tools/test_check_engineering_kit.py ; python -I tools/check_engineering_kit.py .
+    The full suite: in CI on the head the Lead pushes (not run on the
+    development machine).
 
 ## The overlay artifact
 

@@ -966,7 +966,7 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
         ("soft hyphen \u00ad", None),
         ("non-joiner \u200c joiner \u200d", None),
         ("directional marks \u200e and \u200f", None),
-        ("a family emoji \U0001F468\u200d\U0001F469", None),
+        ("a family emoji \U0001f468\u200d\U0001f469", None),
         ("a presentation selector \ufe00", None),
         ("null \x00", "\x00"),
         ("vertical tab \x0b", "\x0b"),
