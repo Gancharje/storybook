@@ -100,11 +100,12 @@ def _medallion(doc: Document, w: float, h: float, inscription: str | None) -> No
 def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
     """The stamp the handoff names D05 (``Штамп``): one slightly irregular,
     tilted outline with the inscription inside, verbatim. The word is owned
-    by the template, per language -- the library of PR-23 will hand it over,
-    and until then the payload carries it. A stamp is never dated: an
-    inscription with a digit is refused. Without an inscription nothing is
-    drawn (``missing_inscription``): the contract's fallback for this type
-    is to skip it."""
+    by the template, per language, and the producer that reads the template
+    record (PR-23) hands it here -- it never comes from a payload and is
+    never invented. A stamp is never dated: an inscription with a digit is
+    refused. Without an inscription nothing is drawn
+    (``missing_inscription``): the contract's fallback for this type is to
+    skip it."""
     if not isinstance(inscription, str) or not inscription:
         raise Refusal(
             "missing_inscription",

@@ -48,16 +48,10 @@ def render_decor(request: object, slot: Slot) -> Graphic:
     if style_key != DECOR_STYLE_KEY:
         raise Refusal("unknown_style", f"this build owns one decoration style, {DECOR_STYLE_KEY!r}")
     item = decor(kind)
-    return placement(
-        item,
-        slot,
-        item.z_order,
-        None,
-        template=payload.get("template_id"),
-        # The word of the stamp (D05) travels in the payload's text field
-        # until the contract names a field of its own (ADR-0050).
-        inscription=payload.get("text"),
-    )
+    # The stamp's word (D05) is the template's fixed word: the producer that
+    # reads the template record hands it to ``placement`` itself -- it is
+    # never taken from the payload, which the model writes (ADR-0050).
+    return placement(item, slot, item.z_order, None, template=payload.get("template_id"))
 
 
 def render(request: object, slot: Slot, *, sources: Mapping | None = None) -> Graphic:

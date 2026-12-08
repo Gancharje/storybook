@@ -1895,8 +1895,9 @@ pull request did not give them.
    that carries it per placed decoration is work of PR-28. (e) A
    decoration's payload names its style key and template id; the contract
    gives it no field for the stamp's inscription, so a payload that
-   carries one does not pass the contract yet -- the renderer reads the
-   text field the moment the contract names it. (f) The top-level `unit`
+   carries one does not pass the contract yet -- the stamp's word is never
+   read from a payload field at all, so nothing waits on the contract here.
+   (f) The top-level `unit`
    of I07 and I09 is compared with nothing: a claim record carries no
    unit, so nothing in this build can confirm that a shown unit is the
    unit of the claim's value.
@@ -1906,8 +1907,9 @@ pull request did not give them.
    irregular, tilted outline with the inscription inside, verbatim -- no
    ring, no tick band, no centre dot, no date: an inscription with a digit
    is refused. The word is template-owned, per language, and comes from the
-   template library (PR-23); until then the payload's text field is its
-   source. Without an inscription the stamp refuses
+   template library (PR-23); the producer that reads the template record
+   hands it to the placement itself. Without an inscription the stamp
+   refuses
    (`missing_inscription`) and the type takes its contract fallback, skip,
    as I09 does for booleans; a word that does not fit refuses
    `does_not_fit`. A stamp is never placed over a V12 artifact or a
@@ -1918,6 +1920,11 @@ pull request did not give them.
    drew the inscription as abstract strokes along a ring, which reads as a
    postmark more strongly than plain ticks would; the word is the reading
    the contract's input names.
+   *Amended (follow-up of the second fix round, 2026-12-08):* the word is
+   the template's fixed word and is supplied by the producer from the
+   template record (PR-23) as an argument of the placement -- never from
+   the model's payload, which carries no field for it and never carries it
+   later, and never invented; no payload field is read for it anywhere.
 8. *Capabilities.* `capabilities.current()` stays text-only in PR-21: the
    vector producers arrive with the pull request that adds the producer,
    and switching them on before would mark requests producible with
