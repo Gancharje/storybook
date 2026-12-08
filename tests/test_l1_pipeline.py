@@ -543,8 +543,8 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     again, each generation makes the request for the photo with its own
     description, and the earlier generation stops being in force in the
     transaction that writes the new one. Exactly one generation answers for
-    the photo, and the versions in force select the newest; the rows of both
-    stay (written once)."""
+    the photo -- the one the versions in force select; the rows of both stay
+    (written once)."""
     first = run(trip, Gateway(handoff.example("l1")))
     monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
     second = run(trip, Gateway(handoff.example("l1")))
@@ -578,12 +578,13 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     )
     assert standing.verdict is Verdict.RESOLVED and standing.ok
 
-    # What the later roles and the barrier read: the newest generation alone.
+    # What the later roles and the barrier read: the generation the versions
+    # select alone.
     in_force = analysis.accepted_in_force(trip, l1.Versions.current(MODEL))
     assert list(in_force) == [P01] and in_force[P01].pk == new.pk
     found = analysis.coverage(trip, l1.Versions.current(MODEL))
     assert [state.status for state in found.states] == [ACCEPTED, "pending"]
-    # The reuse key still finds the newest: another run asks nothing.
+    # The reuse key still answers for the photo: another run asks nothing.
     again = run(trip, Gateway())
     assert again["analysis_id"] == str(new.pk) and again["reused"] is True
 
@@ -756,12 +757,18 @@ def test_without_a_model_configured_the_handlers_are_refused_when_they_are_made(
     the first job, with nothing kept to say why -- and a failed attempt could
     not honestly name a model that was never configured. The handler makers
     resolve the setting when they are made, where the runner registers the
-    handlers: the deployment is refused at start, before any job."""
+    handlers: the deployment is refused at start, before any job. An
+    explicitly blank id given to the maker is the same blank."""
     gateway = Gateway()
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
         l1_job.make_handler(gateway)
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
         l1_job.make_barrier_handler()
+    for blank in ("", "   "):
+        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+            l1_job.make_handler(gateway, model_id=blank)
+        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+            l1_job.make_barrier_handler(model_id=blank)
     assert gateway.calls == 0
     assert PhotoAnalysis.objects.count() == 0
 

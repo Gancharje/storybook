@@ -127,6 +127,20 @@ def private_storage() -> LocalStorage:
     return LocalStorage(settings.MEDIA_ROOT_PRIVATE)
 
 
+# The message of a deployment without a model, in both languages of the
+# pages: what the progress route and the page send when nothing is configured.
+NOT_CONFIGURED = "No model is configured for the analysis. Для анализа не настроена модель."
+
+
+class NotConfigured(ApiError):
+    """No model is configured for L1 (``RUNWARE_MODEL_L1``): nothing can be
+    analysed or counted, and the deployment must set one. Not retryable --
+    the setting is the deployment's to fix, not the person's to repeat."""
+
+    def __init__(self):
+        super().__init__("not_configured", NOT_CONFIGURED, 503, None, retryable=False)
+
+
 def versions_in_force() -> l1.Versions:
     """The versions an analysis of L1 counts under: the prompt as deployed,
     the contract and the catalog as they are, and the model configured. What
@@ -140,8 +154,10 @@ def versions_in_force() -> l1.Versions:
 def find_accepted(
     trip, asset_ref: str, *, content_hash: str, prompt_version: str, config_version: str
 ) -> PhotoAnalysis | None:
-    """The accepted analysis of the photo for this content and these versions,
-    whichever revision it was made in; None when there is none."""
+    """The accepted analysis of the photo for this content and these versions
+    -- the analysis in force, the one these versions select -- whichever
+    revision it was made in; None when there is none. The database allows one
+    per photo, content and versions; the query takes it by its moment."""
     return (
         PhotoAnalysis.objects.filter(
             trip_id=trip.id,
@@ -389,8 +405,9 @@ def accept(
                     local.declare("request", item["local_id"], services.ref_of(record))
                 return Applied(analysis, local, False)
         except IntegrityError:
-            # A writer that did not take the lock: the database still allows
-            # one accepted analysis, and this run keeps what it wrote.
+            # A writer that did not take the lock: the constraint found what
+            # the first writer committed, and this attempt -- rolled back with
+            # the savepoint -- keeps nothing of its own.
             again = find_accepted(trip, asset_ref, **versions)
             if again is None:
                 raise

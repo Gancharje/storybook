@@ -2,8 +2,9 @@
 
 Both are read-only and for the owner of the trip alone, and both say what
 ``knowledge.analysis`` counts: per photo accepted, failed -- with why -- or
-pending. The photos are stood in for (``tests.l1.Photos``); no model is called.
-The clients here enforce the CSRF check, as the middleware does outside tests.
+pending. The photos are the real road of PR-04 (real bytes through the
+services); no model is called. The clients here enforce the CSRF check, as
+the middleware does outside tests.
 """
 
 import re
@@ -13,10 +14,11 @@ from html import unescape
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
 
-from tests.l1 import Photos
+from tests.l1 import Photos, Upload, add_photos
+from tests.tools import make_photos
 from travelbook.knowledge import analysis, l1
 from travelbook.knowledge.models import PhotoAnalysis
 from travelbook.trips import services as trips
@@ -31,6 +33,12 @@ NOT_KEPT = "max-age=0, no-cache, no-store, must-revalidate, private"
 UNAUTHENTICATED = {
     "code": "unauthenticated",
     "message": "Sign in to use the API.",
+    "details": None,
+    "retryable": False,
+}
+NOT_CONFIGURED = {
+    "code": "not_configured",
+    "message": analysis.NOT_CONFIGURED,
     "details": None,
     "retryable": False,
 }
@@ -101,6 +109,33 @@ EXPECTED = {
         },
     ],
 }
+
+
+# --- Without a model configured ----------------------------------------------------
+
+
+@override_settings(RUNWARE_MODEL_L1="    ")
+def test_without_a_model_the_route_answers_not_configured(trip):
+    """No model configured (a setting of blanks is a setting of nothing): a
+    503 that says so -- not retryable, and not a 500 that hides it -- however
+    many accepted analyses there are."""
+    add_photos(trip, Upload(*make_photos.photo(1)))
+    response = api(trip.owner).get(api_route(trip))
+    assert response.status_code == 503
+    assert response.json() == NOT_CONFIGURED
+    assert response["Cache-Control"] == NO_STORE
+
+
+@override_settings(RUNWARE_MODEL_L1="  ")
+def test_without_a_model_the_page_answers_not_configured(trip):
+    add_photos(trip, Upload(*make_photos.photo(1)))
+    page = api(trip.owner).get(page_route(trip))
+    assert page.status_code == 503
+    content = page.content.decode("utf-8")
+    assert "No model is configured for the analysis." in content
+    assert "не настроена модель" in content
+    # No counts are shown: nothing is counted.
+    assert "Photo by photo" not in content and "Photos</dt>" not in content
 
 
 # --- The route -------------------------------------------------------------------

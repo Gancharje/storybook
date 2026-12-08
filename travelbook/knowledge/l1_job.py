@@ -240,7 +240,8 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     of the worker, before any job, since a failed attempt could not honestly
     name a model that was never configured.
     """
-    if model_id is None:
+    if model_id is None or not str(model_id).strip():
+        # An explicitly blank id is the same blank setting: refused here.
         l1.configured_model()
 
     def analyse(job: Job) -> Mapping[str, Any]:
@@ -321,8 +322,9 @@ def make_barrier_handler(*, model_id: str | None = None) -> Handler:
     ``AnalysisBlocked`` (409, not retryable as it is) naming the photos that
     are not. Moving the trip on to grouping is the transition of the trips
     services, which the runner calls; a layer changes no phase. Without a
-    model given, the setting is refused here, as in ``make_handler``."""
-    if model_id is None:
+    model given, or one that is blank, the setting is refused here, as in
+    ``make_handler``."""
+    if model_id is None or not str(model_id).strip():
         l1.configured_model()
 
     def count(job: Job) -> Mapping[str, Any]:

@@ -173,7 +173,9 @@ def validate_settings(settings) -> list[str]:
             problems.append("MODEL_CONFIG_PATH: must point to an existing file in a paid mode")
     if paid_llm:
         for role in ("L1", "L2", "L3", "L4", "L5"):
-            if not getattr(settings, f"RUNWARE_MODEL_{role}", ""):
+            model = getattr(settings, f"RUNWARE_MODEL_{role}", "")
+            if not isinstance(model, str) or not model.strip():
+                # Whitespace is no model: the same blank the analysis reads.
                 problems.append(f"RUNWARE_MODEL_{role}: required when LLM_MODE is live")
     if paid_art:
         for name in ("RUNWARE_ART_SIMPLE_MODEL", "RUNWARE_ART_COMPLEX_MODEL"):
