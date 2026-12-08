@@ -272,9 +272,7 @@ def _keep(value: object, key: str, gone: frozenset[Ref]) -> Any:
     """A reference member, or a list of them, without the ones that are gone;
     None when the member itself named only a gone record."""
     if isinstance(value, list):
-        return [
-            item for item in value if (found := ref_of(item, key)) is None or found not in gone
-        ]
+        return [item for item in value if (found := ref_of(item, key)) is None or found not in gone]
     found = ref_of(value, key)
     return None if found is not None and found in gone else value
 
