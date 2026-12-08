@@ -22,12 +22,17 @@ tables `interview_plan`, `interview_funnel`, `interview_stage`,
 - `258a4df` PR-10: The budget of one call is validated when the configuration is
 - (this round) PR-10: The records of the round, and the subject of a claim stays in its funnel
 
+## Commits of the fourth round (review v3, rulings N1–N14)
+
+- `23bff17`/`97d400c` PR-10: The reuse moves the trip, the subject rule is whole, and the payload is checked against the trip
+- (records) PR-10: The fourth-round records
+
 ## Commands and exit codes
 
 Through the lane wrapper, one pytest process at a time:
 
 - `bash lanes/t.sh B2 --create-db tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py tests/test_l3_architecture.py tests/test_architecture.py tests/test_migrations.py` → 286 passed (after the move; the test database was re-created because migrations were renamed), exit 0.
-- `bash lanes/t.sh B2 tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py tests/test_l3_architecture.py tests/test_architecture.py tests/test_migrations.py tests/test_l3_scale.py tests/test_settings.py` → 434 passed, 1 skipped, exit 0 (the eleven named files, before the records commit).
+- `bash lanes/t.sh B2 tests/test_l3_plan.py … tests/test_settings.py` (the eleven named files) → 440 passed, 1 skipped, exit 0, measured on this head after the records commit.
 - The full suite: not run locally, for CI (the rule of 2026-12-08 22:10 — full suites run on GitHub's runner, about three minutes, and the merge requires them there). The targeted files above are the local gate.
 - `python -m ruff check .` → `All checks passed!`, exit 0. `python -m ruff format --check .` → all files formatted, exit 0.
 - `python manage.py makemigrations --check --dry-run` → `No changes detected`, exit 0.
