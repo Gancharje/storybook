@@ -36,9 +36,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from travelbook.artwork import evidence
+from travelbook.catalog import lifecycle
 from travelbook.catalog.services import PAYLOAD_REFS
 from travelbook.contracts.checks import members
 from travelbook.contracts.problems import Problem, Problems
+from travelbook.core import refs
 from travelbook.core.refs import Ref
 
 if TYPE_CHECKING:
@@ -74,12 +76,13 @@ class Resolved:
 
 
 def cited(request: ComponentRequest) -> list[str]:
-    """Every reference a request cites: its subject, its scope, its sources
-    and the references of its payload, at any depth."""
+    """Every reference a request cites: its subject, its scope, its sources,
+    the references of its payload, and what it depends on."""
     found = [request.subject_ref, request.scope_ref, *request.source_refs]
     for key, value, _where, _container, _draft in members(request.payload):
         if key in PAYLOAD_REFS:
             found.extend(value if isinstance(value, list) else [value])
+    found.extend(request.dependencies)
     return [item for item in found if isinstance(item, str)]
 
 
@@ -347,12 +350,43 @@ def _compare(
     return problems.items
 
 
+def _dependency_components(trip_id, revision: int, request: ComponentRequest, records: dict) -> dict:
+    """What the components of a request's ready dependencies say. A
+    dependency names its request, whose facts alone do not move when the
+    component is switched off or refused by the review; the component's
+    facts -- its content hash, whether it is active and what the review made
+    of it -- are read beside, so that a changed component gives another key
+    (ADR-0048)."""
+    found: dict[str, dict] = {}
+    for item in request.dependencies:
+        if not isinstance(item, str):
+            continue
+        try:
+            ref = Ref.parse(item)
+        except ValueError:
+            continue
+        if ref.kind != "request":
+            continue
+        said = records.get(str(ref))
+        if said is None or said.get("status") != lifecycle.READY:
+            continue
+        outcome = refs.resolve(trip_id, ref, revision=revision)
+        component = lifecycle.component_of(outcome.record) if outcome.ok else None
+        if component is None:
+            continue
+        said = evidence.facts(Ref("component", str(component.pk)), component)
+        if said is not None:
+            found[f"component:{component.pk}"] = said
+    return found
+
+
 def resolve(
     trip_id, revision: int, request: ComponentRequest, reported: set[str] | None = None
 ) -> Resolved:
     """The request read against its records, at one revision. ``reported``
     names the places where a reference was already found out of force."""
     records = evidence.read(trip_id, cited(request), revision)
+    records.update(_dependency_components(trip_id, revision, request, records))
     resolved = _views(request.payload, records)
     found = _compare(
         request, request.payload, resolved, records, reported if reported is not None else set()

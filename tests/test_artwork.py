@@ -18,6 +18,7 @@ materialization repeats here.
 
 import inspect
 import json
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -738,6 +739,61 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     stale = artwork.materialize(trip, first)
     assert stale.stale is True and stale.inputs_ok is False
     assert ComponentRequest.objects.get(pk=first.pk).cache_key == ""
+
+
+def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip):
+    """The key covers what the request depends on, not the reference strings
+    alone: the dependency's status and its component's facts are key
+    material, so a component that is switched off, or refused by the review,
+    gives another key although nothing the request says changed (ADR-0048)."""
+    handoff.context(world, trip)
+    base = text_spec(world, trip)
+    lifecycle.approve(trip, base)
+    services.add_text(base, "Текст", provenance_value=HOST)
+    dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
+    made = artwork.materialize(trip, dependent).cache_key
+    assert artwork.materialize(trip, dependent).cache_key == made
+
+    Component.objects.filter(request=base).update(active=False)
+    off = artwork.materialize(trip, dependent).cache_key
+    assert off != made
+    Component.objects.filter(request=base).update(active=True, review_status="rejected")
+    review = artwork.materialize(trip, dependent).cache_key
+    assert review not in (made, off)
+    Component.objects.filter(request=base).update(review_status="pending")
+    assert artwork.materialize(trip, dependent).cache_key == made
+
+
+def test_the_claims_of_a_memory_enter_the_key_in_one_order():
+    """The key keeps no order the database happened to return: the claims of
+    a memory are sorted by their reference before they are hashed."""
+
+    def claim(identified) -> SimpleNamespace:
+        return SimpleNamespace(
+            pk=identified,
+            subject_ref="topic:food",
+            scope_ref="topic:food",
+            status="user_confirmed",
+        )
+
+    def view(identified) -> dict:
+        return {
+            "ref": f"claim:{identified}",
+            "subject_ref": "topic:food",
+            "scope_ref": "topic:food",
+            "status": "user_confirmed",
+        }
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    memory = SimpleNamespace(
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="high",
+        claims=SimpleNamespace(all=lambda: [claim(second), claim(first)]),
+    )
+    found = evidence.facts(Ref("memory", "m"), memory)
+    assert found["claims"] == sorted((view(first), view(second)), key=lambda c: c["ref"])
 
 
 def test_the_key_ignores_the_order_of_keys_and_the_writing_of_numbers():

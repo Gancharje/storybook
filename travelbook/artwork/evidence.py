@@ -48,7 +48,9 @@ def _box(record: object) -> list[float] | None:
 
 
 def _claims(record: object) -> list[dict] | None:
-    """The claims linked to a memory, as references with their status."""
+    """The claims linked to a memory, as references with their status, in
+    one order -- by reference, never the order the database returned: the
+    order goes into the key material of a request (``artwork.materialize``)."""
     linked = getattr(record, "claims", None)
     if not hasattr(linked, "all"):
         return None
@@ -58,7 +60,7 @@ def _claims(record: object) -> list[dict] | None:
         if facts is None or not hasattr(claim, "pk"):
             return None
         found.append({"ref": f"claim:{claim.pk}", **facts})
-    return found
+    return sorted(found, key=lambda claim: claim["ref"])
 
 
 def facts(ref: Ref, record: object) -> dict | None:
