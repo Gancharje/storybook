@@ -447,6 +447,31 @@ def test_an_observation_and_a_claim_are_shown_as_their_records():
     ]
 
 
+def test_an_answer_of_the_trip_context_is_sent_with_its_record():
+    """The answers the trip itself was given live in its context, outside the
+    collections. A source from there is looked up where it is, as an
+    observation is: its record goes into the evidence, its original among the
+    texts a quote may be compared with, and nothing is cited unseen."""
+    source = a_write("opening", plan=rich_plan(), snapshot=rich())
+    data = json.loads(source.user)
+    context = rich()["trip_context"][0]
+    assert data["evidence"]["answers"] == [context]
+    assert source.originals == {Ref("answer", "t01"): context["text"]}
+    assert data["unit"]["may_cite"] == ["answer:t01"]
+
+
+def test_a_citable_source_without_a_record_makes_no_input():
+    """A reference the snapshot supplies but holds no record of is refused
+    before anything is paid for: the unit is never asked to rest its text on
+    a source it was never shown."""
+    snapshot = mutated(rich(), lambda s: s["memories"][0]["claim_refs"].append("claim:c09"))
+    brief = brief_of_fixture(rich_plan(), "turn")
+    stranger = replace(brief, sources=brief.sources + refs(["claim:c09"]))
+    error = refused_input(stranger, snapshot)
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details == {"unit_ref": "unit:turn", "no_record": ["claim:c09"]}
+
+
 def test_the_visual_requests_go_with_their_descriptions_and_say_what_may_be_linked():
     data = json.loads(a_write("u01").user)
     requests = sparse()["available_component_requests"]
