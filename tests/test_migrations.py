@@ -1,6 +1,13 @@
 """Migrations: complete, applied in order, and nothing left to generate."""
 
 import pytest
+
+# The triggers of migration 0006, by name.
+PLAN_TABLES_WRITTEN_ONCE = (
+    "funnel_written_once",
+    "stage_written_once",
+    "variant_written_once",
+)
 from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -32,3 +39,19 @@ def test_the_first_account_migration_creates_the_user_table():
     assert own is not None
     # The stock ``auth_user`` table must not exist: it would mean the wrong model.
     assert default is None
+
+
+@pytest.mark.django_db
+def test_the_tables_of_a_plan_are_written_once_in_the_database():
+    """Migration 0006 gives the three tables of a plan the trigger the plan
+    row itself has had since 0005: the model refuses a change, and the
+    database repeats it for every other path (an UPDATE is refused, and a
+    DELETE unless the trip of the row was deleted)."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT tgrelid::regclass::text FROM pg_trigger "
+            "WHERE tgname = ANY(%s) AND NOT tgisinternal",
+            [list(PLAN_TABLES_WRITTEN_ONCE)],
+        )
+        found = sorted(row[0] for row in cursor.fetchall())
+    assert found == ["knowledge_funnel", "knowledge_stage", "knowledge_variant"]

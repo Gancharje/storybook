@@ -44,6 +44,7 @@ from travelbook.core.storage import LocalStorage
 from travelbook.gateway.interface import Answer, Prompt
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
+from travelbook.trips.limits import as_json, current
 from travelbook.trips.models import Revision, Trip
 
 FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l1"
@@ -102,10 +103,16 @@ def key_of(trip_id, category: str, suffix: str = "png") -> str:
 
 
 def move_on(trip) -> int:
-    """Move a trip to its next revision, as the services of PR-05 will."""
+    """Move a trip to its next revision, with the limits in force as its
+    revision keeps them (``trips.limits.current``), as the services of PR-05
+    do: a reader of the revision gets the real limits, never an empty
+    budget -- an empty ``limits`` hides a budget rule from a test built on
+    this helper."""
     with transaction.atomic():
         number = trip.current_revision + 1
-        Revision.objects.create(trip=trip, number=number, reason=Revision.Reason.CREATED, limits={})
+        Revision.objects.create(
+            trip=trip, number=number, reason=Revision.Reason.CREATED, limits=as_json(current())
+        )
         Trip.objects.filter(pk=trip.pk).update(current_revision=number)
     return trips_services.revision_in_force(trip).number
 

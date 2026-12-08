@@ -615,6 +615,45 @@ def test_the_database_refuses_to_change_or_remove_a_plan(book):
         plan.delete()
 
 
+def test_the_database_refuses_to_change_or_remove_a_funnel_a_stage_or_a_variant(book):
+    """The trigger of migration 0006 repeats what the model refuses, for
+    every path: no UPDATE of a stored funnel, stage or variant, and no
+    DELETE while the trip of the row stands."""
+    plan = applied(book, about_prompt(book)).plan
+    funnel = plan.funnels.get(local_id="t0")
+    stage = funnel.stages.get(stage=1)
+    variant = stage.variants.get()
+    for table, column, pk in (
+        ("knowledge_funnel", "title", funnel.pk),
+        ("knowledge_stage", "question", stage.pk),
+        ("knowledge_variant", "question", variant.pk),
+    ):
+        for statement, given in (
+            (f"UPDATE {table} SET {column} = %s WHERE id = %s", ["x", pk]),
+            (f"DELETE FROM {table} WHERE id = %s", [pk]),
+        ):
+            with (
+                pytest.raises(DatabaseError, match="evidence"),
+                transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(statement, given)
+    assert Funnel.objects.get(pk=funnel.pk).title == funnel.title
+    assert Variant.objects.get(pk=variant.pk).question == variant.question
+
+
+def test_a_funnel_a_stage_and_a_variant_are_written_once_in_the_model(book):
+    plan = applied(book, about_prompt(book)).plan
+    funnel = plan.funnels.get(local_id="t0")
+    stage = funnel.stages.get(stage=1)
+    variant = stage.variants.get()
+    for row in (funnel, stage, variant):
+        with pytest.raises(RuntimeError, match="written once"):
+            row.save()
+        with pytest.raises(RuntimeError, match="not removed"):
+            row.delete()
+
+
 # --- Leaving ------------------------------------------------------------------
 
 
