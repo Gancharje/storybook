@@ -78,10 +78,24 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "acknowledged_issues",
+                    models.JSONField(default=list),
+                ),
+                (
                     "review",
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.RESTRICT,
                         related_name="approvals",
+                        to="editorial.review",
+                    ),
+                ),
+                (
+                    "acknowledged_review",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.RESTRICT,
+                        related_name="acknowledged_in",
                         to="editorial.review",
                     ),
                 ),

@@ -7,6 +7,7 @@ the job runner and the request record are the stand-ins. The trips are in
 Russian unless said otherwise: the page speaks the language of the trip.
 """
 
+import re
 import uuid
 
 import pytest
@@ -88,7 +89,8 @@ def ready(run) -> flow_tests.Run:
 
 def a_failed_review(run) -> None:
     """The second unit is written with a quotation nobody said; the repair
-    keeps one; the second review proves it and no repair is left."""
+    keeps one; the second review proves it again and no repair is left: the
+    text stands blocked on a fault the check proved."""
     story = review_tests.written.the_second()
     story["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
     run.to_the_review(second=story)
@@ -98,7 +100,8 @@ def a_failed_review(run) -> None:
     again["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
     run.write("u02", again)
     run.drain()
-    assert run.reviews()[-1].status == "failed"
+    assert run.reviews()[-1].status == "done"
+    assert run.state()["blocked"]["proven"] is True
 
 
 def a_failed_repair(run) -> None:
@@ -237,29 +240,18 @@ def test_a_stopped_flow_offers_no_action_at_all(run):
 # --- The issues, the failed step, and the one action ------------------------------------------
 
 
-def test_a_failed_review_shows_its_issue_in_words_checked_against_the_original_and_the_retry(run):
+def test_a_text_blocked_on_a_proven_fault_names_the_rule_and_the_way_out(run):
     a_failed_review(run)
     content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
-    assert "Работа остановилась, текст не закончен." in content
-    assert "Цитата, которой вы не говорили" in content  # the code, in words
-    assert "Проверено по вашим исходным словам" in content  # proven by the code
+    assert "Цитата, которой вы не говорили" in content  # the fault, in words
+    assert "Найдено самой проверкой" in content  # proven by the code
     assert "часть 2 (Эпизод) · критично" in content
-    # The reviewer's own words are shown as what they are, and what they suggest.
-    assert "Этого нет в рассказе путешественника." in content
-    assert "Что сделать: Убери это место или замени его тем, что рассказано." in content
-    assert "Шаг, на котором остановилось: написанный текст сверяется с вашими ответами." in content
-    assert (
-        "Проверка нашла критичное место, которое не исправить повторным написанием части."
-        in content
-    )
-    # The review is kept: trying the step again would fail the same way, so it is
-    # not offered, and the page says so. No blind restart either, no approval.
-    settled = (
-        "Повторить этот шаг ничего не изменит: проверка сохранена, и ответ будет "
-        "тот же. Когда материалы путешествия изменятся, текст можно будет начать "
-        "заново."
-    )
-    assert settled in content
+    # The invariant is named, and the way out is a correction, not a button:
+    # nothing here approves the text away, and no confirmation is offered.
+    assert "Правило книги нарушено" in content
+    assert "напишите текст заново" in content
+    assert "Я прочитал(а) критичные замечания" not in content
+    assert 'name="confirm"' not in content
     for other in ("retry", "generate", "approve"):
         assert f'value="{other}"' not in content
     for internal in TECHNICAL:
@@ -296,6 +288,56 @@ def test_an_issue_the_code_cannot_prove_is_shown_as_a_remark_and_the_text_can_be
     assert "Проверено по вашим исходным словам" not in content
     assert "Текст написан. Прочитайте его: судить о нём вам." in content
     assert 'value="approve"' in content and 'value="retry"' not in content
+    # A ready text needs no confirmation: there is nothing to acknowledge.
+    assert 'name="confirm"' not in content
+
+
+def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_on_one_confirmation(run):
+    """The page says the text is blocked on remarks the program did not check,
+    shows each of them as what it is, and approves only on the one explicit
+    confirmation that they were read -- which posts what it named."""
+    run.to_the_review()
+    run.review(review(issue("contradiction")), review(issue("contradiction")))
+    run.write("u02", flow_tests.another_title())
+    run.drain()
+    assert run.state()["blocked"]["proven"] is False
+    client = page(owner_of(run.trip))
+    content = text_of(client.get(path_of(run.trip)))
+    assert (
+        "Проверка сообщает о критичных замечаниях, которые программа не сверяла "
+        "с вашими исходными словами." in content
+    )
+    assert "Я прочитал(а) критичные замечания редактора (1) и подтверждаю: текст верен." in content
+    assert "Два места говорят разное" in content
+    assert "Замечание редактора: программой не проверено" in content
+    assert 'value="retry"' not in content and 'value="generate"' not in content
+    # Without the confirmation nothing is approved.
+    refused = client.post(path_of(run.trip), form("approve"))
+    assert refused.status_code == 409
+    assert (
+        "Прежде чем утвердить текст, подтвердите каждое критичное замечание проверки,"
+        in text_of(refused)
+    )
+    assert Approval.objects.count() == 0
+    # With it, the approval is recorded with exactly what the page named.
+    named_review = re.search(r'name="acknowledge_review" value="([0-9a-f-]+)"', content).group(1)
+    named_ids = re.search(r'name="acknowledge_issues" value="([0-9,]+)"', content).group(1)
+    approved = client.post(
+        path_of(run.trip),
+        form(
+            "approve",
+            confirm="on",
+            **{"acknowledge_review": named_review, "acknowledge_issues": named_ids},
+        ),
+    )
+    assert (approved.status_code, approved.url) == (303, path_of(run.trip))
+    approval = Approval.objects.get()
+    assert approval.acknowledged_issues == [0]
+    assert str(approval.acknowledged_review_id) == named_review
+    after = text_of(client.get(path_of(run.trip)))
+    assert "Вы утвердили этот текст: " in after
+    for gone in ("approve", "generate", "retry", "confirm"):
+        assert f'name="{gone}"' not in after
 
 
 # --- The Approve form -------------------------------------------------------------------------

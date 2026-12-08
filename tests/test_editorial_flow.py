@@ -397,28 +397,42 @@ def test_a_first_write_delivered_after_the_repair_is_done_and_asks_nothing(runne
     assert manuscript_of(run.unit("u02")) == repaired  # the repair is in force still
 
 
-def test_a_second_critical_issue_on_the_same_unit_gets_no_second_repair_and_the_flow_fails(runner):
+def test_a_second_critical_issue_on_the_same_unit_ends_the_review_done_and_the_text_blocked(
+    runner,
+):
+    """A critical remark of the model that no repair left can cure does not
+    fail the step: the review is kept, the text stands blocked on the word of
+    the model alone, and the page and the approval answer for it."""
     run = runner
     run.to_the_review()
     run.review(review(issue("unsupported_fact")), review(issue("contradiction")))
     run.write("u02", another_title())
     run.drain()
     first, second = run.reviews()
-    assert (first.status, second.status) == (DONE, FAILED)
-    assert second.result is None
-    error = second.error
-    assert error["code"] == "review_blocked" and error["retryable"] is False
-    assert error["details"]["review_id"] == str(Review.objects.order_by("-number").first().id)
-    assert [(row["code"], row["unit_ref"]) for row in error["details"]["issues"]] == [
+    assert (first.status, second.status) == (DONE, DONE)
+    assert second.result["state"] == "blocked" and second.result["proven"] is False
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("blocked", False)
+    assert state["blocked"]["proven"] is False
+    assert state["blocked"]["review_id"] == str(Review.objects.order_by("-number").first().id)
+    assert [(row["code"], row["unit_ref"]) for row in state["blocked"]["issues"]] == [
         ("contradiction", run.ref("u02"))
     ]
-    state = run.state()
-    assert (state["status"], state["ready"]) == ("failed", False)
-    assert state["flow"]["failed"]["operation"] == "l5_review"
-    assert state["flow"]["failed"]["error"]["code"] == "review_blocked"
+    # The remarks the approval must name, each with its place in the review.
+    assert [(remark["id"], remark["code"]) for remark in state["review"]["remarks"]] == [
+        (0, "contradiction")
+    ]
     assert len(run.repairs()) == 1  # written again once, and no second time
     assert Manuscript.objects.count() == 3
     assert state["rounds"]["repairs"]["units"][run.ref("u02")] == 1
+    # The step is not failed: nothing here is offered a retry.
+    assert state["flow"]["failed"] is None
+    # No acknowledgement, no approval.
+    with pytest.raises(ApiError) as caught:
+        services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-1")
+    assert (caught.value.code, caught.value.status) == ("critical_unacknowledged", 409)
+    assert caught.value.details["acknowledge_issues"] == [0]
+    assert Approval.objects.count() == 0
 
 
 def test_an_issue_that_is_not_critical_and_cannot_be_repaired_any_more_stays_a_warning(runner):
@@ -600,10 +614,31 @@ def test_the_second_time_only_a_replan_would_cure_it_the_flow_fails_with_the_sou
     both_repaired(run)
     run.drain()
     last = run.reviews()[-1]
-    assert last.status == FAILED and last.error["code"] == "missing_protected"
-    assert [row["source_refs"] for row in last.error["details"]["issues"]] == [["answer:a04"]]
+    # A source the user protected and no text cites is a fact the code
+    # checked: the block it makes is proven, and no acknowledgement carries
+    # it -- the review ends done, and the state says the way out.
+    assert last.status == DONE
+    assert last.result["state"] == "blocked" and last.result["proven"] is True
     state = run.state()
-    assert (state["status"], state["ready"]) == ("failed", False)
+    assert (state["status"], state["ready"]) == ("blocked", False)
+    assert state["blocked"]["proven"] is True
+    assert [row["source_refs"] for row in state["blocked"]["issues"]] == [["answer:a04"]]
+    # The review's own remarks are the model's word; the block is not theirs,
+    # and no acknowledgement is asked for or carries it.
+    assert [remark["code"] for remark in state["review"]["remarks"]] == [
+        "unsupported_fact",
+        "repetition",
+    ]
+    assert state["blocked"]["issues"] != [] and state["blocked"]["proven"] is True
+    with pytest.raises(ApiError) as caught:
+        services.approve(
+            run.trip,
+            user=run.trip.owner,
+            idempotency_key="ok-blocked",
+            acknowledge_review=state["review"]["id"],
+            acknowledge_issues=[],
+        )
+    assert (caught.value.code, caught.value.status) == ("blocked", 409)
     assert (state["rounds"]["replans"]["used"], state["plan"]["number"]) == (1, 2)
     assert EditorialPlan.objects.count() == 2
 
@@ -960,11 +995,18 @@ def test_the_approval_is_of_one_text_and_says_nothing_of_a_text_that_replaced_it
     assert state["approval"]["current"] is False
     with pytest.raises(ApiError) as caught:
         services.approve(trip, user=trip.owner, idempotency_key="ok-2")
-    assert (caught.value.code, caught.value.status) == ("not_ready", 409)
+    # This revision was approved already: whatever stands now, approving it
+    # again is not what the second request would do.
+    assert (caught.value.code, caught.value.status) == ("already_approved", 409)
 
 
-def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(runner):
+def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_only_when_they_are_named(runner):
+    """The remarks of the model stop the automatic flow, not the person: the
+    review ends done, the text stands blocked on what the model alone said,
+    and the approval is recorded only when the owner names the review and
+    every open remark in it. What they named is kept on the approval."""
     run = runner
+    trip = run.trip
     run.to_the_review()
     run.review(
         review(issue("unsupported_fact", severity="major")), review(issue("unsupported_fact"))
@@ -972,11 +1014,63 @@ def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(r
     run.write("u02", another_title())
     run.drain()
     state = run.state()
-    assert (state["status"], state["ready"]) == ("failed", False)
+    assert (state["status"], state["ready"]) == ("blocked", False)
+    assert state["blocked"]["proven"] is False
     assert state["review"]["issues"][0]["severity"] == "critical"
+    review_in_force = Review.objects.order_by("-number").first()
+    # Nothing approved without the acknowledgement.
     with pytest.raises(ApiError) as caught:
-        services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-1")
-    assert (caught.value.code, caught.value.details["status"]) == ("not_ready", "failed")
+        services.approve(trip, user=trip.owner, idempotency_key="ok-1")
+    assert (caught.value.code, caught.value.status) == ("critical_unacknowledged", 409)
+    assert caught.value.details["acknowledge_review"] == str(review_in_force.id)
+    assert caught.value.details["acknowledge_issues"] == [0]
+    assert Approval.objects.count() == 0
+    # The right review, the wrong remarks: refused, nothing kept.
+    with pytest.raises(ApiError) as caught:
+        services.approve(
+            trip,
+            user=trip.owner,
+            idempotency_key="ok-2",
+            acknowledge_review=str(review_in_force.id),
+            acknowledge_issues=[],
+        )
+    assert caught.value.code == "critical_unacknowledged"
+    # The review in force, remarks of another review: refused as well.
+    with pytest.raises(ApiError) as caught:
+        services.approve(
+            trip,
+            user=trip.owner,
+            idempotency_key="ok-3",
+            acknowledge_review=str(uuid.uuid4()),
+            acknowledge_issues=[0],
+        )
+    assert caught.value.code == "critical_unacknowledged"
+    # Exactly the review in force, exactly its open remarks: approved.
+    answer = services.approve(
+        trip,
+        user=trip.owner,
+        idempotency_key="ok-4",
+        acknowledge_review=str(review_in_force.id),
+        acknowledge_issues=[0],
+    )
+    approval = Approval.objects.get()
+    assert approval.acknowledged_review == review_in_force
+    assert approval.acknowledged_issues == [0]
+    assert (
+        services.approve(
+            trip,
+            user=trip.owner,
+            idempotency_key="ok-4",
+            acknowledge_review=str(review_in_force.id),
+            acknowledge_issues=[0],
+        )
+        == answer
+    )  # sent again under its key
+    # One revision is approved once, whatever is named afterwards.
+    with pytest.raises(ApiError) as caught:
+        services.approve(trip, user=trip.owner, idempotency_key="ok-5")
+    assert (caught.value.code, caught.value.status) == ("already_approved", 409)
+    assert Approval.objects.count() == 1
 
 
 # --- The three review cases of the handoff, offline --------------------------------------------
@@ -1114,8 +1208,15 @@ def test_pe21_a_sequence_the_sources_do_not_support_is_the_reviewers_word_the_co
         assert row["source_refs"] == ["answer:a05"]
     (repair,) = run.repairs()
     assert [row["code"] for row in repair.payload["issues"]] == ["contradiction"]
+    # After the bound it is still the word of the reviewer alone: the step
+    # ends done and the text stands blocked on it -- the owner can weigh it
+    # and acknowledge it; nothing here calls that outcome a failure.
+    last = run.reviews()[-1]
+    assert last.status == DONE
+    assert last.result["state"] == "blocked" and last.result["proven"] is False
     state = run.state()
-    assert (state["status"], state["ready"]) == ("failed", False)
+    assert (state["status"], state["ready"]) == ("blocked", False)
     assert [(row["code"], row["proven"]) for row in state["review"]["issues"]] == [
         ("contradiction", False)
     ]
+    assert state["flow"]["failed"] is None

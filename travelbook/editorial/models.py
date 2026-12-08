@@ -531,12 +531,24 @@ class Approval(_PlanRecord):
     review as this decision. ``input_hash`` is the hash of the text that was
     approved (the ``manuscript_hash`` of the review it follows). One revision
     is approved once: the text does not change under an approval.
+
+    A text the review blocked on critical remarks of the model alone is
+    approved only when the owner acknowledged them: ``acknowledged_review``
+    names the review they read and ``acknowledged_issues`` the places of its
+    open critical remarks in it -- an issue's id is its place in the review,
+    and a review is written once, so the places are stable. Both are empty
+    when the text stood ready; they are never a proof of the text, only a
+    record of what the owner read.
     """
 
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="approvals")
     revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE, related_name="+")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     review = models.ForeignKey(Review, on_delete=models.RESTRICT, related_name="approvals")
+    acknowledged_review = models.ForeignKey(
+        Review, null=True, blank=True, on_delete=models.RESTRICT, related_name="acknowledged_in"
+    )
+    acknowledged_issues = models.JSONField(default=list)
     input_hash = models.CharField(max_length=HASH_LENGTH)
     approved_at = models.DateTimeField(auto_now_add=True)
 
