@@ -64,8 +64,8 @@ CARRIED_KINDS = (
 _HOW = {
     "asset": "an available visual request of the unit has to show it",
     "object": "an available visual request of the unit has to show it",
-    "memory": "the unit has to be scoped to it, or one of its text specs has to cite it, "
-    "and the unit has to have a text",
+    "memory": "the unit has to be scoped to it, or one of its texts has to cite it or be "
+    "about it, and the unit has to have a text",
     "claim": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "observation": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "answer": "a unit or one of its texts has to cite it, and the unit has to have a text",
@@ -189,6 +189,9 @@ class _Use:
     # What only the text specs of the unit cite: a story is carried by a
     # text that is about it, not by a name in the unit's own sources.
     text_cited: frozenset[Ref]
+    # What the text specs of the unit are about: a story is carried by a
+    # text whose subject or scope it is, as well.
+    about: frozenset[Ref]
     shows: frozenset[Ref]
     visuals: tuple[Ref, ...]
     has_text: bool
@@ -196,13 +199,13 @@ class _Use:
 
 def _carries(ref: Ref, use: _Use) -> bool:
     """Whether a unit carries a protected reference. A hero is carried by an
-    available request whose subject it is; a story by a unit scoped to it or
-    by a text spec that cites it."""
+    available request whose subject it is; a story by a unit scoped to it,
+    or by a text spec that cites it or is about it."""
     kind = ref.kind
     if kind in ("asset", "object"):
         return ref in use.shows
     if kind == "memory":
-        return (use.scope == ref or ref in use.text_cited) and use.has_text
+        return (use.scope == ref or ref in use.text_cited or ref in use.about) and use.has_text
     if kind in ("topic", "funnel"):
         return use.scope == ref
     if kind in ("answer", "observation", "claim"):
@@ -373,6 +376,9 @@ def read_plan(
     # Every unit is declared before anything is read, so that a unit scoped
     # to a later one is told apart from one that does not exist.
     declared: dict[Ref, int] = {}
+    # The local ids the plan has declared, in their canonical spelling: two
+    # spellings of one id are one declaration twice.
+    seen_ids: dict[Ref, int] = {}
     refs: list[Ref] = []
     for index, unit in enumerate(plain["units"]):
         own = _local_ref(unit["local_id"])
@@ -383,6 +389,18 @@ def read_plan(
                 f"local ID {unit['local_id']!r} is the ID of a record the input supplies",
             )
         refs.append((canonical or {}).get(unit["local_id"], own))
+        if own in seen_ids:
+            # One id in two spellings is one unit declared twice: a problem
+            # at the second declaration, refused with the plan -- never an
+            # error of the host after the call was paid.
+            problems.add(
+                f"$.units[{index}].local_id",
+                "duplicate_local_id",
+                f"local ID {unit['local_id']!r} is declared twice: unit "
+                f"{seen_ids[own]} declares it as well",
+            )
+            continue
+        seen_ids[own] = index
         local.declare("unit", own.id, refs[-1])
         declared[refs[-1]] = index
 
@@ -434,6 +452,7 @@ def read_plan(
         texts = []
         cited = set(sources)
         text_cited: set[Ref] = set()
+        about: set[Ref] = set()
         for position, text in enumerate(unit["texts"]):
             place = f"{at}.texts[{position}]"
             subject = of_the_plan(
@@ -465,6 +484,7 @@ def read_plan(
                         purpose=text["purpose"],
                     )
                 )
+                about.update((subject, text_scope))
         units.append(
             Unit(
                 local_id=unit["local_id"],
@@ -485,6 +505,7 @@ def read_plan(
                 scope=scope,
                 cited=frozenset(cited),
                 text_cited=frozenset(text_cited),
+                about=frozenset(about),
                 shows=frozenset().union(*(view.shows[ref] for ref in visuals if ref in view.shows)),
                 visuals=tuple(visuals),
                 has_text=bool(texts),
