@@ -149,7 +149,7 @@
     "intro": {"short": {"words": [15, 40]}, "medium": {"words": [41, 90]}},
     "impression": {"short": {"words": [10, 40]}, "medium": {"words": [41, 90]}},
     "caption": {"micro": {"words": [1, 12]}, "short": {"words": [13, 40]}},
-    "story": {"short": {"words": [20, 80]}, "medium": {"words": [81, 200]}, "long": {"words": [201, 500]}},
+    "story": {"short": {"words": [8, 40]}, "medium": {"words": [81, 200]}, "long": {"words": [201, 500]}},
     "story_2": {"short": {"words": [20, 80]}, "medium": {"words": [81, 200]}},
     "quote": {"micro": {"words": [1, 15]}, "short": {"words": [16, 50]}},
     "speech": {"micro": {"words": [1, 20]}},

@@ -416,18 +416,22 @@ class ManuscriptBlock(_PlanRecord):
             models.CheckConstraint(
                 condition=db.json_is("visual_links", "array"), name="editorial_block_links"
             ),
-            # An exact quote is stored with its place in the original; a
-            # place, when there is one, runs forwards.
+            # An exact quote is stored with its place in the original, and the
+            # place runs forwards: the text of a verified quote is never
+            # empty. A block that is no exact quote carries no place at all.
             models.CheckConstraint(
-                condition=~models.Q(exact_quote=True)
-                | models.Q(quote_start__isnull=False, quote_end__isnull=False),
+                condition=(
+                    models.Q(exact_quote=True)
+                    & models.Q(quote_start__isnull=False)
+                    & models.Q(quote_end__isnull=False)
+                    & models.Q(quote_start__lt=models.F("quote_end"))
+                )
+                | (
+                    models.Q(exact_quote=False)
+                    & models.Q(quote_start__isnull=True)
+                    & models.Q(quote_end__isnull=True)
+                ),
                 name="editorial_block_quote",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(quote_start__isnull=True)
-                | models.Q(quote_end__isnull=True)
-                | models.Q(quote_start__lte=models.F("quote_end")),
-                name="editorial_block_quote_range",
             ),
             # One place per block, and every text spec filled exactly once.
             models.UniqueConstraint(fields=["manuscript", "order"], name="editorial_block_order"),
