@@ -1517,7 +1517,8 @@ def test_what_a_request_depends_on_must_be_made_and_active(world, trip):
     ]
     Component.objects.filter(request=made).update(active=False)
     assert problems(picture) == off
-    Component.objects.filter(request=made).update(active=True, review_status="rejected")
+    Component.objects.filter(request=made).update(active=True)
+    services.review(trip, Component.objects.get(request=made), "rejected")
     assert problems(picture) == off
 
 
@@ -1633,27 +1634,70 @@ def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_an
 
 
 def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):
+    """The shape constraints of a row are reached where nothing older
+    contradicts it -- on the insert of a fresh row, which the written-once
+    trigger does not look at -- and the error names the constraint that
+    fired. On an update of a row that exists the trigger refuses first
+    (``test_a_component_is_written_once``); the request's key is written by
+    ``remember_inputs``, and nothing else."""
     handoff.context(world, trip)
     spec = text_spec(world, trip)
+
+    def inserted(**bent) -> str:
+        made = text_spec(world, trip)
+        fields = dict(
+            request=made,
+            type="T07",
+            role="story",
+            subject_ref=made.subject_ref,
+            origin=Origin.TEXT,
+            text="Другой текст",
+            content_hash=services.hash_text("Другой текст"),
+            provenance={},
+            production_version="text@1",
+            review_status="pending",
+        )
+        with pytest.raises(IntegrityError) as caught, transaction.atomic():
+            Component.objects.create(**(fields | bent))
+        return str(caught.value)
+
+    assert "catalog_component_cache_key" in inserted(cache_key="abc")
+    assert "catalog_component_cache_key" in inserted(cache_key="g" * 64)
+    assert "catalog_component_production" in inserted(production_version="1")
+    assert "catalog_component_production" in inserted(production_version="text")
+    assert "catalog_component_sources" in inserted(source_refs={})
+    # A bent origin on a fresh row is refused too, but never alone: the
+    # content constraint enumerates the origins it holds, so it fires first
+    # for any value outside them. The refusal is the point; the named
+    # constraint is the one that stands in front.
+    assert "catalog_component_content" in inserted(origin="fake", file_key="f/ake")
+
+    revision = spec.revision
+    for value in ("abc", "z" * 64):
+        with pytest.raises(IntegrityError) as caught, transaction.atomic():
+            ComponentRequest.objects.create(
+                trip=trip,
+                revision=revision,
+                producer="L5",
+                type="T07",
+                role="story",
+                subject_ref="asset:p01",
+                scope_ref="asset:p01",
+                source_refs=["answer:a05"],
+                payload={"source_refs": ["answer:a05"], "text": "x"},
+                description="A photo of the example.",
+                visual_constraints=[],
+                priority="normal",
+                dependencies=[],
+                status=RequestStatus.CANDIDATE,
+                spec_version=VERSION,
+                cache_key=value,
+            )
+        assert "catalog_request_cache_key" in str(caught.value)
+
     lifecycle.approve(trip, spec)
     component = services.add_text(trip, spec, "Текст", provenance_value=L5)
-    # The written-once trigger is what stands in front of these updates; the
-    # shape constraints behind it refuse them too when the value is bent.
-    for change in (
-        {"cache_key": "abc"},
-        {"cache_key": "g" * 64},
-        {"production_version": "1"},
-        {"production_version": "text"},
-        {"source_refs": {}},
-        {"origin": "fake"},
-    ):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            Component.objects.filter(pk=component.pk).update(**change)
-    for value in ("abc", "z" * 64):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            ComponentRequest.objects.filter(pk=spec.pk).update(cache_key=value)
-    held = Component.objects.get(pk=component.pk)
-    assert (held.cache_key, held.production_version, held.source_refs) == (
+    assert (component.cache_key, component.production_version, component.source_refs) == (
         "",
         "text@1",
         ["answer:a05"],
