@@ -55,6 +55,9 @@ COPIES = {
         for name in SCHEMAS
     },
     "contracts/components.json": "travelbook/catalog/data/components.json",
+    # The reference geometry of the ten v0.3 templates (PR-23): the golden
+    # comparison of the library reads this copy, so CI needs no handoff.
+    "contracts/templates.json": "tests/fixtures/handoff/templates.json",
     **{
         f"examples/{name}.json": f"tests/fixtures/handoff/examples/{name}.json"
         for name in EXAMPLE_NAMES

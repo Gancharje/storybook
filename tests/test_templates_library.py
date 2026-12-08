@@ -3,24 +3,28 @@ is refused.
 
 The ten golden geometries are pinned here in millimetres, slot by slot and
 rule by rule, exactly as the handoff's ``contracts/templates.json`` carries
-them; the migrations of ``contracts/MIGRATION_NOTES.md`` are pinned as the
-explicit ``accepted_pairs`` and the two memory bindings of S06. A rectangle
-that drifts, a pair that widens, a label that returns -- each is its own
-test.
+them. That reference file is copied byte for byte beside the synthetic
+examples (``fixtures/handoff/templates.json``, registered in
+``tests/handoff.py`` against ``docs/handoff-baseline.sha256``) and compared
+always, CI included: geometry, the style and the mode of every slot, and the
+accepted pairs. The migrations of ``contracts/MIGRATION_NOTES.md`` and the
+one slot this pull request adds are pinned in the explicit ``MIGRATED_PAIRS``
+and ``ADDED_SLOTS`` tables; the target of every binding is pinned in
+``GOLDEN_BINDINGS``. A rectangle that drifts, a pair that widens, a label
+that returns -- each is its own test.
 
 The refusal cases are synthetic templates under ``fixtures/templates``, each
 labelled as test-only and each broken in exactly one place, so the validator's
-code is isolated. Nothing here loads the handoff: the golden numbers live in
-this file.
+code is isolated.
 """
 
 import json
-import os
 import re
 from pathlib import Path
 
 import pytest
 
+from tests import handoff
 from travelbook.publishing import library
 from travelbook.publishing.library import LibraryError
 
@@ -659,19 +663,132 @@ def test_a_nonfinite_number_is_refused(tmp_path):
     assert codes_of(bad) == ["unreadable_json"]
 
 
-# -- development only: the golden comparison against the handoff ------------
+# -- the golden comparison against the copied reference (always, CI too) ----
+
+REFERENCE = handoff.FIXTURES / "templates.json"
+
+# The accepted type-role pairs, template by template and slot by slot: the
+# complete table of what every slot of the library takes.
+TITLE_PAIRS = (("T01", "title"), ("T10", "title"))
+CAPTION_PAIRS = (("T03", "caption"), ("T04", "caption"), ("T05", "caption"))
+DETAIL_PAIRS = tuple((component_type, "detail") for component_type in DETAIL_TYPES)
+COLLECTION_PAIRS = tuple((component_type, "collection") for component_type in DETAIL_TYPES)
+
+GOLDEN_PAIRS = {
+    ("V00", "title"): TITLE_PAIRS,
+    ("V00", "hero"): (("V01", "hero"), ("V07", "hero")),
+    ("V00", "cap"): (*CAPTION_PAIRS, ("T05", "impression"), ("T02", "intro")),
+    ("A01", "title"): TITLE_PAIRS,
+    ("A01", "header"): (("V06", "header_art"),),
+    ("A01", "hero"): (("V01", "hero"),),
+    ("A01", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A01", "d1"): DETAIL_PAIRS,
+    ("A01", "d1_caption"): CAPTION_PAIRS,
+    ("A01", "d2"): DETAIL_PAIRS,
+    ("A01", "d2_caption"): CAPTION_PAIRS,
+    ("A02", "title"): TITLE_PAIRS,
+    ("A02", "header"): (("V06", "header_art"),),
+    ("A02", "hero"): (("V01", "hero"),),
+    ("A02", "d1"): DETAIL_PAIRS,
+    ("A02", "d1_caption"): CAPTION_PAIRS,
+    ("A02", "d2"): DETAIL_PAIRS,
+    ("A02", "d2_caption"): CAPTION_PAIRS,
+    ("A02", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A03", "title"): TITLE_PAIRS,
+    ("A03", "d1"): COLLECTION_PAIRS,
+    ("A03", "c1"): CAPTION_PAIRS,
+    ("A03", "d2"): COLLECTION_PAIRS,
+    ("A03", "c2"): CAPTION_PAIRS,
+    ("A03", "favorite"): (("I03", "favorite"),),
+    ("A03", "d3"): COLLECTION_PAIRS,
+    ("A03", "c3"): CAPTION_PAIRS,
+    ("A03", "impression"): (("T05", "impression"),),
+    ("A03", "sensory"): (("I02", "sensory"),),
+    ("S01", "title"): TITLE_PAIRS,
+    ("S01", "hero"): (("V01", "hero"),),
+    ("S01", "story"): (("T07", "story"),),
+    ("S01", "detail"): DETAIL_PAIRS,
+    ("S01", "caption"): CAPTION_PAIRS,
+    ("S02", "title"): TITLE_PAIRS,
+    ("S02", "context"): (("V01", "context"),),
+    ("S02", "context_label"): (("T04", "caption"),),
+    ("S02", "story"): (("T07", "story"),),
+    ("S03", "title"): TITLE_PAIRS,
+    ("S03", "scene"): (("V08", "scene"),),
+    ("S03", "story"): (("T07", "story"),),
+    ("S04", "title"): TITLE_PAIRS,
+    ("S04", "story"): (("T07", "story"),),
+    ("S05", "title"): TITLE_PAIRS,
+    ("S05", "panel1"): (("V09", "panel_1"),),
+    ("S05", "beat1"): (("T04", "caption"), ("T05", "caption")),
+    ("S05", "panel2"): (("V09", "panel_2"),),
+    ("S05", "beat2"): (("T04", "caption"), ("T05", "caption")),
+    ("S05", "panel3"): (("V09", "panel_3"),),
+    ("S05", "beat3"): (("T04", "caption"), ("T05", "caption")),
+    ("S06", "title"): TITLE_PAIRS,
+    ("S06", "h1"): (("T10", "title"),),
+    ("S06", "story"): (("T07", "story"),),
+    ("S06", "h2"): (("T10", "title"),),
+    ("S06", "story2"): (("T07", "story_2"),),
+}
+
+# The target of every binding a slot of the library carries:
+# (same_subject_as, same_subject_roles, same_memory_as, same_scope_as).
+GOLDEN_BINDINGS = {
+    ("V00", "cap"): ("hero", ("caption",), None, None),
+    ("A01", "d1_caption"): ("d1", (), None, None),
+    ("A01", "d2_caption"): ("d2", (), None, None),
+    ("A02", "d1_caption"): ("d1", (), None, None),
+    ("A02", "d2_caption"): ("d2", (), None, None),
+    ("A03", "c1"): ("d1", (), None, None),
+    ("A03", "c2"): ("d2", (), None, None),
+    ("A03", "c3"): ("d3", (), None, None),
+    ("A03", "favorite"): ("d2", (), None, None),
+    ("A03", "sensory"): ("impression", (), None, None),
+    ("S01", "caption"): ("detail", (), None, None),
+    ("S02", "context_label"): ("context", (), None, None),
+    ("S05", "beat1"): ("panel1", (), None, None),
+    ("S05", "beat2"): ("panel2", (), None, None),
+    ("S05", "beat3"): ("panel3", (), None, None),
+    ("S06", "h1"): (None, (), "story", None),
+    ("S06", "h2"): (None, (), "story2", None),
+    ("S06", "story"): ("h1", (), None, None),
+    ("S06", "story2"): ("h2", (), None, None),
+}
+
+# The six slots that contracts/MIGRATION_NOTES.md moves away from the
+# reference's type x role reading, and what the migration accepts instead.
+MIGRATED_PAIRS = {
+    ("V00", "cap"): (*CAPTION_PAIRS, ("T05", "impression"), ("T02", "intro")),
+    ("A01", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A02", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A03", "impression"): (("T05", "impression"),),
+    ("S06", "h1"): (("T10", "title"),),
+    ("S06", "h2"): (("T10", "title"),),
+}
+
+# The slots this pull request adds to the reference geometry (ruling C).
+ADDED_SLOTS: dict[str, tuple[str, ...]] = {}
 
 
-def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
-    """Run with TRAVELBOOK_HANDOFF_DIR set (development); CI has no handoff
-    and skips this. Every slot rectangle and every decoration rule of the
-    package must equal the reference of contracts/templates.json."""
-    handoff = os.environ.get("TRAVELBOOK_HANDOFF_DIR")
-    if not handoff:
-        pytest.skip("TRAVELBOOK_HANDOFF_DIR is not set: no handoff to compare against")
-    reference = json.loads((Path(handoff) / "contracts" / "templates.json").read_bytes())
-    assert len(reference["templates"]) == len(library.templates())
+def test_the_copied_reference_is_the_handoff_file():
+    """The copy the comparison reads is the registered copy: byte for byte
+    the handoff's contracts/templates.json, its hash pinned in the baseline."""
+    digest = handoff.sha256(REFERENCE)
+    assert digest == handoff.baseline()["contracts/templates.json"]
+    assert handoff.COPIES["contracts/templates.json"] == ("tests/fixtures/handoff/templates.json")
+
+
+def test_the_ten_documents_match_the_copied_reference():
+    """Found by the second independent review (M4): the comparison with the
+    reference ran only where a developer had set TRAVELBOOK_HANDOFF_DIR. The
+    registered copy is compared always: geometry, the style and the mode of
+    every slot, and the accepted pairs, with the migrated and the added
+    slots in explicit tables."""
+    reference = json.loads(REFERENCE.read_bytes())
+    assert reference["page_mm"] == [180, 240]
     assert reference["safe_mm"] == [14, 14, 166, 222]
+    assert len(reference["templates"]) == len(library.templates()) == 10
     for tref in reference["templates"]:
         template = library.template(tref["id"])
         assert template is not None, tref["id"]
@@ -680,12 +797,26 @@ def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
             tref["density"],
             tref["page_count"],
         )
-        assert {slot.id for slot in template.page().slots} == {slot["id"] for slot in tref["slots"]}
-        for slot_id, ref in {s["id"]: s for s in tref["slots"]}.items():
-            assert rect_of(tref["id"], slot_id) == tuple(ref["rect_mm"]), (
+        added = ADDED_SLOTS.get(tref["id"], ())
+        assert {slot.id for slot in template.page().slots} == (
+            {slot["id"] for slot in tref["slots"]} | set(added)
+        ), tref["id"]
+        for ref in tref["slots"]:
+            slot = template.slot(ref["id"])
+            assert slot is not None, (tref["id"], ref["id"])
+            assert (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h) == tuple(ref["rect_mm"]), (
                 tref["id"],
-                slot_id,
+                ref["id"],
             )
+            # the v0.3 reference carries a style token or a mode per slot
+            assert slot.style == ref.get("style"), (tref["id"], ref["id"])
+            assert slot.fit == ref.get("mode"), (tref["id"], ref["id"])
+            if (tref["id"], ref["id"]) in MIGRATED_PAIRS:
+                assert slot.pairs == MIGRATED_PAIRS[(tref["id"], ref["id"])], ref["id"]
+            else:
+                assert slot.pairs == tuple(
+                    (component_type, ref["role"]) for component_type in ref["types"]
+                ), (tref["id"], ref["id"])
         rules = {d.id: d for d in template.page().decorations}
         assert len(rules) == len(tref.get("decor", []))
         for index, corners in enumerate(tref.get("decor", []), start=1):
@@ -693,6 +824,38 @@ def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
             assert (rule.rect.x, rule.rect.y, rule.rect.right, rule.rect.bottom) == tuple(
                 corners
             ), (tref["id"], index)
+
+
+def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
+    """The complete table: no slot of the library takes a pair that
+    GOLDEN_PAIRS does not name, and it names no slot that does not exist."""
+    found = {
+        (template.id, slot.id): slot.pairs
+        for template in library.templates().values()
+        for slot in template.page().slots
+    }
+    assert found == GOLDEN_PAIRS
+
+
+def test_golden_bindings_name_the_target_of_every_binding():
+    """Every slot that binds itself to another slot, to a memory scope or to
+    a scope is in the table, and the table names no unbound slot."""
+    found = {}
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            if (
+                slot.same_subject_as is not None
+                or slot.same_memory_as is not None
+                or slot.same_scope_as is not None
+                or slot.same_subject_roles
+            ):
+                found[(template.id, slot.id)] = (
+                    slot.same_subject_as,
+                    slot.same_subject_roles,
+                    slot.same_memory_as,
+                    slot.same_scope_as,
+                )
+    assert found == GOLDEN_BINDINGS
 
 
 # -- the small surface around the library ----------------------------------

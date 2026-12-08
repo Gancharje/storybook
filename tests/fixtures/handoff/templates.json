@@ -1,0 +1,1123 @@
+{
+  "page_mm": [
+    180,
+    240
+  ],
+  "safe_mm": [
+    14,
+    14,
+    166,
+    222
+  ],
+  "style": {
+    "title": {
+      "font": "Serif",
+      "pt": 30,
+      "leading": 34,
+      "color": "#263f35"
+    },
+    "title_small": {
+      "font": "Serif",
+      "pt": 24,
+      "leading": 29,
+      "color": "#263f35"
+    },
+    "body": {
+      "font": "Serif",
+      "pt": 11,
+      "leading": 16,
+      "color": "#383e36"
+    },
+    "intro": {
+      "font": "SerifI",
+      "pt": 13,
+      "leading": 18,
+      "color": "#69573e"
+    },
+    "caption": {
+      "font": "Sans",
+      "pt": 9.5,
+      "leading": 13,
+      "color": "#4b5549"
+    },
+    "quote": {
+      "font": "SerifI",
+      "pt": 23,
+      "leading": 29,
+      "color": "#965e42"
+    },
+    "literary": {
+      "font": "Serif",
+      "pt": 15,
+      "leading": 23,
+      "color": "#383e36"
+    },
+    "episode": {
+      "font": "Serif",
+      "pt": 13,
+      "leading": 19,
+      "color": "#383e36"
+    },
+    "small": {
+      "font": "Sans",
+      "pt": 8.5,
+      "leading": 11,
+      "color": "#756a58"
+    }
+  },
+  "templates": [
+    {
+      "id": "V00",
+      "family": "visual",
+      "description": "Без личных ответов: фото и документальная подпись",
+      "page_count": 1,
+      "density": "low",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "role": "hero",
+          "types": [
+            "V01",
+            "V07"
+          ],
+          "rect_mm": [
+            14,
+            59,
+            152,
+            116
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "cap",
+          "role": "caption",
+          "types": [
+            "T04",
+            "T03",
+            "T05",
+            "T02"
+          ],
+          "rect_mm": [
+            14,
+            184,
+            152,
+            36
+          ],
+          "style": "body",
+          "same_subject_as": "hero",
+          "alternative_roles": [
+            "impression"
+          ],
+          "same_subject_as_only_for_role": "caption"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          54,
+          166,
+          54
+        ]
+      ]
+    },
+    {
+      "id": "A01",
+      "family": "topic",
+      "description": "Тема: заглавная графика, выбранное фото, впечатление, 2 детали",
+      "page_count": 1,
+      "density": "high",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "style": "title"
+        },
+        {
+          "id": "header",
+          "role": "header_art",
+          "types": [
+            "V06"
+          ],
+          "rect_mm": [
+            20,
+            49,
+            140,
+            36
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "hero",
+          "role": "hero",
+          "types": [
+            "V01"
+          ],
+          "rect_mm": [
+            14,
+            90,
+            152,
+            67
+          ],
+          "mode": "cover"
+        },
+        {
+          "id": "impression",
+          "role": "impression",
+          "types": [
+            "T05",
+            "T02"
+          ],
+          "rect_mm": [
+            14,
+            161,
+            152,
+            19
+          ],
+          "style": "body"
+        },
+        {
+          "id": "d1",
+          "role": "detail",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            15,
+            182,
+            70,
+            26
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "d1_caption",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            15,
+            210,
+            70,
+            12
+          ],
+          "style": "caption",
+          "same_subject_as": "d1"
+        },
+        {
+          "id": "d2",
+          "role": "detail",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            95,
+            182,
+            70,
+            26
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "d2_caption",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            95,
+            210,
+            70,
+            12
+          ],
+          "style": "caption",
+          "same_subject_as": "d2"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          87,
+          166,
+          87
+        ]
+      ]
+    },
+    {
+      "id": "A02",
+      "family": "topic",
+      "description": "Тот же состав: фото слева, рисунки справа, впечатление внизу",
+      "page_count": 1,
+      "density": "high",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "style": "title"
+        },
+        {
+          "id": "header",
+          "role": "header_art",
+          "types": [
+            "V06"
+          ],
+          "rect_mm": [
+            30,
+            50,
+            120,
+            31
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "hero",
+          "role": "hero",
+          "types": [
+            "V01"
+          ],
+          "rect_mm": [
+            14,
+            88,
+            91,
+            107
+          ],
+          "mode": "cover"
+        },
+        {
+          "id": "d1",
+          "role": "detail",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            111,
+            91,
+            55,
+            34
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "d1_caption",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            111,
+            127,
+            55,
+            15
+          ],
+          "style": "caption",
+          "same_subject_as": "d1"
+        },
+        {
+          "id": "d2",
+          "role": "detail",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            111,
+            146,
+            55,
+            34
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "d2_caption",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            111,
+            182,
+            55,
+            15
+          ],
+          "style": "caption",
+          "same_subject_as": "d2"
+        },
+        {
+          "id": "impression",
+          "role": "impression",
+          "types": [
+            "T05",
+            "T02"
+          ],
+          "rect_mm": [
+            14,
+            201,
+            152,
+            21
+          ],
+          "style": "body"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          84,
+          166,
+          84
+        ]
+      ]
+    },
+    {
+      "id": "A03",
+      "family": "collection",
+      "description": "Три предмета и личное наблюдение",
+      "page_count": 1,
+      "density": "medium",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "d1",
+          "role": "collection",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            15,
+            60,
+            74,
+            45
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "c1",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            95,
+            64,
+            70,
+            32
+          ],
+          "style": "body",
+          "same_subject_as": "d1"
+        },
+        {
+          "id": "d2",
+          "role": "collection",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            93,
+            111,
+            72,
+            48
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "c2",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            15,
+            115,
+            72,
+            23
+          ],
+          "style": "body",
+          "same_subject_as": "d2"
+        },
+        {
+          "id": "favorite",
+          "role": "favorite",
+          "types": [
+            "I03"
+          ],
+          "rect_mm": [
+            15,
+            140,
+            11,
+            10
+          ],
+          "same_subject_as": "d2",
+          "mode": "contain"
+        },
+        {
+          "id": "d3",
+          "role": "collection",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            15,
+            162,
+            72,
+            40
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "c3",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            95,
+            166,
+            70,
+            34
+          ],
+          "style": "body",
+          "same_subject_as": "d3"
+        },
+        {
+          "id": "impression",
+          "role": "impression",
+          "types": [
+            "T05",
+            "T02"
+          ],
+          "rect_mm": [
+            30,
+            207,
+            135,
+            15
+          ],
+          "style": "caption"
+        },
+        {
+          "id": "sensory",
+          "role": "sensory",
+          "types": [
+            "I02"
+          ],
+          "rect_mm": [
+            15,
+            205,
+            11,
+            13
+          ],
+          "same_subject_as": "impression",
+          "mode": "contain"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          53,
+          166,
+          53
+        ],
+        [
+          14,
+          108,
+          166,
+          108
+        ],
+        [
+          14,
+          158,
+          166,
+          158
+        ]
+      ]
+    },
+    {
+      "id": "S01",
+      "family": "topic_story",
+      "description": "Короткий эпизод на странице темы",
+      "page_count": 1,
+      "density": "medium",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "role": "hero",
+          "types": [
+            "V01"
+          ],
+          "rect_mm": [
+            14,
+            58,
+            152,
+            84
+          ],
+          "mode": "cover"
+        },
+        {
+          "id": "story",
+          "role": "story",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            14,
+            153,
+            95,
+            67
+          ],
+          "style": "body"
+        },
+        {
+          "id": "detail",
+          "role": "detail",
+          "types": [
+            "V01",
+            "V02",
+            "V03",
+            "V04",
+            "V10"
+          ],
+          "rect_mm": [
+            116,
+            157,
+            49,
+            41
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "caption",
+          "role": "caption",
+          "types": [
+            "T03",
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            116,
+            201,
+            49,
+            20
+          ],
+          "style": "caption",
+          "same_subject_as": "detail"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          148,
+          166,
+          148
+        ]
+      ]
+    },
+    {
+      "id": "S02",
+      "family": "story",
+      "description": "История + контекстное фото, не доказательство события",
+      "page_count": 1,
+      "density": "medium",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "context",
+          "role": "context",
+          "types": [
+            "V01"
+          ],
+          "rect_mm": [
+            14,
+            61,
+            152,
+            72
+          ],
+          "mode": "cover"
+        },
+        {
+          "id": "context_label",
+          "role": "caption",
+          "types": [
+            "T04"
+          ],
+          "rect_mm": [
+            14,
+            137,
+            152,
+            14
+          ],
+          "style": "caption",
+          "same_subject_as": "context"
+        },
+        {
+          "id": "story",
+          "role": "story",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            14,
+            157,
+            152,
+            65
+          ],
+          "style": "body"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          153,
+          166,
+          153
+        ]
+      ]
+    },
+    {
+      "id": "S03",
+      "family": "story",
+      "description": "История без фото: условная сюжетная сцена",
+      "page_count": 1,
+      "density": "medium",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "scene",
+          "role": "scene",
+          "types": [
+            "V08"
+          ],
+          "rect_mm": [
+            14,
+            61,
+            152,
+            88
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "story",
+          "role": "story",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            14,
+            158,
+            152,
+            64
+          ],
+          "style": "body"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          153,
+          166,
+          153
+        ]
+      ]
+    },
+    {
+      "id": "S04",
+      "family": "story",
+      "description": "Без пригодного визуального источника: литературная страница",
+      "page_count": 1,
+      "density": "low",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            30,
+            152,
+            38
+          ],
+          "style": "title"
+        },
+        {
+          "id": "story",
+          "role": "story",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            22,
+            81,
+            136,
+            135
+          ],
+          "style": "literary"
+        }
+      ],
+      "decor": [
+        [
+          22,
+          73,
+          71,
+          73
+        ]
+      ]
+    },
+    {
+      "id": "S05",
+      "family": "comic",
+      "description": "Три известных действия; подписи, не вымышленные реплики",
+      "page_count": 1,
+      "density": "high",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            21,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "panel1",
+          "role": "panel_1",
+          "types": [
+            "V09"
+          ],
+          "rect_mm": [
+            14,
+            58,
+            87,
+            48
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "beat1",
+          "role": "caption",
+          "types": [
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            108,
+            63,
+            58,
+            40
+          ],
+          "style": "body",
+          "same_subject_as": "panel1"
+        },
+        {
+          "id": "panel2",
+          "role": "panel_2",
+          "types": [
+            "V09"
+          ],
+          "rect_mm": [
+            14,
+            111,
+            87,
+            48
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "beat2",
+          "role": "caption",
+          "types": [
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            108,
+            116,
+            58,
+            40
+          ],
+          "style": "body",
+          "same_subject_as": "panel2"
+        },
+        {
+          "id": "panel3",
+          "role": "panel_3",
+          "types": [
+            "V09"
+          ],
+          "rect_mm": [
+            14,
+            164,
+            87,
+            48
+          ],
+          "mode": "contain"
+        },
+        {
+          "id": "beat3",
+          "role": "caption",
+          "types": [
+            "T04",
+            "T05"
+          ],
+          "rect_mm": [
+            108,
+            169,
+            58,
+            40
+          ],
+          "style": "body",
+          "same_subject_as": "panel3"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          54,
+          166,
+          54
+        ],
+        [
+          14,
+          108,
+          166,
+          108
+        ],
+        [
+          14,
+          161,
+          166,
+          161
+        ]
+      ]
+    },
+    {
+      "id": "S06",
+      "family": "two_stories",
+      "description": "Два связанных коротких воспоминания на одной странице",
+      "page_count": 1,
+      "density": "medium",
+      "slots": [
+        {
+          "id": "title",
+          "role": "title",
+          "types": [
+            "T01",
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "style": "title"
+        },
+        {
+          "id": "h1",
+          "role": "episode_title",
+          "types": [
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            62,
+            152,
+            20
+          ],
+          "style": "title_small"
+        },
+        {
+          "id": "story",
+          "role": "story",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            14,
+            86,
+            152,
+            49
+          ],
+          "style": "episode",
+          "same_subject_as": "h1"
+        },
+        {
+          "id": "h2",
+          "role": "episode_title",
+          "types": [
+            "T10"
+          ],
+          "rect_mm": [
+            14,
+            146,
+            152,
+            20
+          ],
+          "style": "title_small"
+        },
+        {
+          "id": "story2",
+          "role": "story_2",
+          "types": [
+            "T07"
+          ],
+          "rect_mm": [
+            14,
+            170,
+            152,
+            52
+          ],
+          "style": "episode",
+          "same_subject_as": "h2"
+        }
+      ],
+      "decor": [
+        [
+          14,
+          139,
+          166,
+          139
+        ]
+      ]
+    }
+  ]
+}
