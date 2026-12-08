@@ -120,6 +120,10 @@ SPEC_REPLANS = 1
 # What a rewrite is asked for: a critical or a major issue. A minor one
 # leaves the text ready, a warning for the human gate.
 REPAIR_SEVERITIES = ("critical", "major")
+# The failures no retry can cure (until the rebase, where the runner's own
+# ``retryable`` decides): the answer was refused for what it is, and with the
+# words of the trip unchanged it would be refused again.
+UNRETRYABLE = ("invalid_input", "invalid_contract")
 
 # What the job runner reports of the status of a job (PR-05).
 QUEUED, RUNNING, DONE, FAILED, STALE, CANCELLED = (
@@ -671,14 +675,72 @@ def _jobs_of(trip, revision: int) -> list[Mapping]:
     ]
 
 
+def _deciding_failure(trip, revision: int, rows: list[Mapping]) -> Mapping | None:
+    """The FAILED row that still decides the state of the flow.
+
+    The latest job of each logical step decides: of the plan and of the
+    review, their latest job. Of the writes, a failure decides while the
+    round it belongs to still waits for it -- a unit of the plan in force
+    with no write yet, or a repair the review still has no text for. A
+    failure of an earlier round -- a write of a plan a later plan replaced --
+    decides nothing: the state the rows hold now stands.
+    """
+    failed = [row for row in rows if row.get("status") == FAILED]
+    if not failed:
+        return None
+    latest: dict[str, Mapping] = {}
+    for row in rows:
+        latest[str(row.get("operation"))] = row
+    plan = current_plan(trip, revision=revision)
+    pending: set[str] = set()
+    missing: set[str] = set()
+    if plan is not None:
+        units = ordered_units(plan)
+        in_force = manuscripts_in_force(plan)
+        missing = {
+            str(unit_ref(unit)) for unit in units if unit.texts.all() and unit.pk not in in_force
+        }
+        last = latest_review(plan)
+        if last is not None:
+            decision = decide(
+                plan,
+                last,
+                units=units,
+                repairs=repairs_used(units, before=last),
+                replans=replans_used(trip, revision),
+                repair_limit=repair_limit(),
+                replan_limit=replan_limit(),
+            )
+            pending = set(pending_repairs(decision, last, in_force))
+    deciding = []
+    for row in failed:
+        if row.get("operation") == WRITE:
+            named = (row.get("payload") or {}).get("unit_ref")
+            if named in pending or named in missing:
+                deciding.append(row)
+        elif latest.get(str(row.get("operation"))) is row:
+            deciding.append(row)
+    return deciding[-1] if deciding else None
+
+
+def _retryable(error: Mapping | None) -> bool:
+    """Whether trying the failed step again can change something: not for a
+    refusal that says what the answer was (with the words of the trip
+    unchanged, it would be refused again), and not for a review that was
+    kept and would say the same thing again."""
+    code = (error or {}).get("code")
+    return code not in UNRETRYABLE and code not in SETTLED
+
+
 def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     """Where the flow of a revision stands, from what the job runner reports
     and from nothing else. ``failed`` names the step that failed and what it
-    said, for the one action that helps: trying that step again."""
+    said, for the one action that helps: trying that step again -- and
+    ``retryable`` says whether trying it again can change anything."""
     number = trip.current_revision if revision is None else revision
     rows = _jobs_of(trip, number)
     active = [row for row in rows if row.get("status") in ACTIVE]
-    failed = next((row for row in reversed(rows) if row.get("status") == FAILED), None)
+    failed = _deciding_failure(trip, number, rows)
     if failed is not None:
         state = FAILED
     elif active:
@@ -700,18 +762,21 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
             "operation": failed.get("operation"),
             "attempts": failed.get("attempts"),
             "error": failed.get("error"),
+            "retryable": _retryable(failed.get("error")),
         },
     }
 
 
 def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
     """Try the failed step of a revision again, through the retry of the job
-    runner: never a blind restart, and nothing when nothing failed (409)."""
+    runner: never a blind restart, and nothing when nothing failed or when
+    the failure is one no retry can cure (409)."""
     state = flow_status(trip, revision=revision)
-    if state["failed"] is None:
+    failed = state["failed"]
+    if failed is None or not failed["retryable"]:
         raise conflict(NOTHING_TO_RETRY)
-    jobs().retry(state["failed"]["job_id"])
-    return {"job_id": state["failed"]["job_id"], "operation": state["failed"]["operation"]}
+    jobs().retry(failed["job_id"])
+    return {"job_id": failed["job_id"], "operation": failed["operation"]}
 
 
 __all__ = [
