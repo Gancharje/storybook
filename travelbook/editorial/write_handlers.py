@@ -45,13 +45,15 @@ from travelbook.editorial.manuscript import (
 )
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.services import current_plan, ordered_units
-from travelbook.editorial.writing import INPUT_CHAR_BUDGET, build_write_input
+from travelbook.editorial.snapshot import Snapshot
+from travelbook.editorial.writing import CITED_KINDS, INPUT_CHAR_BUDGET, build_write_input
 from travelbook.gateway.interface import Completer
 from travelbook.jobs.interface import Handler, Job
 from travelbook.trips import services as trips
 
 NO_PLAN = "The trip has no literary plan to write from."
 NO_UNIT = "The job names no unit of the plan in force that has a text to write."
+PROTECTED_LOST = "A source the user protected can be cited by no unit this job writes."
 # The cap is a setting (``WRITE_UNITS_PER_JOB``), validated at start-up with
 # the neighbouring limits. Its default here is the configured default.
 UNITS_PER_JOB = 40
@@ -75,7 +77,9 @@ def write_handler(
     cannot be stored. Every unit the job writes is made to prove, before the
     first paid call, that an input can be built for it at all: a unit whose
     turn comes late and that makes no input fails the job before anything is
-    paid for it. A trip without a plan for the revision of the job gets
+    paid for it. So does a source the user protected that no unit of the job
+    may cite: the protection could not be kept, whatever the model wrote. A
+    trip without a plan for the revision of the job gets
     422 ``invalid_input`` before anything is asked of the model. When the
     whole plan was written and a source the user protected is cited by no
     text, the job fails with 422 ``missing_protected``: what was written
@@ -108,12 +112,27 @@ def write_handler(
         # with nothing written before it and the hash ignored, since only the
         # writability is checked here. What cannot make an input fails the
         # job here, before the first call is paid for.
+        may_cite: set = set()
         for unit in wanted:
-            build_write_input(
+            source = build_write_input(
                 brief_of(plan, unit, units=units, written_before=()),
                 snapshot,
                 budget=budget,
             )
+            may_cite |= source.citable
+        view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
+        if named is None:
+            # A source the user protected that no unit of this job may cite
+            # would be lost whatever the model writes: refused before anything
+            # is paid for. When the units may cite it and none did, the job
+            # fails ``missing_protected`` after the book is written.
+            lost = sorted(
+                str(ref)
+                for ref in view.protected
+                if ref.kind in CITED_KINDS and ref not in may_cite
+            )
+            if lost:
+                raise unprocessable("invalid_input", PROTECTED_LOST, {"not_citable": lost})
         for unit in wanted:
             source = build_write_input(
                 brief_of(
@@ -144,4 +163,11 @@ def write_handler(
     return handle
 
 
-__all__ = ["NO_PLAN", "NO_UNIT", "UNITS_MESSAGE", "UNITS_PER_JOB", "write_handler"]
+__all__ = [
+    "NO_PLAN",
+    "NO_UNIT",
+    "PROTECTED_LOST",
+    "UNITS_MESSAGE",
+    "UNITS_PER_JOB",
+    "write_handler",
+]

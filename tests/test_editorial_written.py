@@ -1421,6 +1421,26 @@ def test_a_unit_without_a_text_is_not_asked_for(world, trip):
     assert [entry["unit_ref"] for entry in result["manuscript"]] == list(book.units_as.values())[:2]
 
 
+def test_a_protected_source_no_unit_can_cite_fails_the_job_before_the_first_call(world, trip):
+    """A source the user protected that no unit this job may cite would be
+    lost whatever the model writes: the job is refused before anything is
+    paid for. A plan whose own snapshot names such a source is refused when
+    it is made; here the snapshot of the revision moved on since then (a
+    correction rebuilt it), and the handler refuses on the one it is given.
+    When the units may cite a protected source and none did, the job still
+    fails ``missing_protected`` after the book is written -- the test below."""
+    book = Book(world, trip, sparse_plan(), a_sparse_snapshot())
+    moved = mutated(book.snapshot, lambda s: s["protected_refs"].append("answer:a03"))
+    completer = Completer({})  # no writing stands in: the model is never asked
+    with pytest.raises(ApiError) as caught:
+        write_handler(completer, lambda *_: moved)(stand_in_job(trip))
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details == {"not_citable": ["answer:a03"]}
+    assert completer.asked == []
+    assert everything_stored(trip) == NOTHING
+
+
 def test_the_handler_fails_loudly_when_a_protected_source_is_cited_by_no_text(world, trip):
     """A protected answer that two units cite in the plan, and no block cites:
     each unit passes on its own, and the job fails once the book is written.
