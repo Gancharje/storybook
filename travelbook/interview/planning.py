@@ -197,7 +197,12 @@ def snapshot(
             available_requests=tuple(
                 l3.request(**given) for given in services.request_inputs(trip)
             ),
-            budget=l3.Budget(limits.max_system_steps, spent_steps, limits.max_initial_funnels),
+            budget=l3.Budget(
+                limits.max_system_steps,
+                spent_steps,
+                limits.max_initial_funnels,
+                wanted.kind == "trip",
+            ),
         ),
         grouping=held,
         assets=frozenset(assets),
@@ -513,20 +518,29 @@ def latest(trip) -> Plan | None:
     return Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at").first()
 
 
+def _over_the_cap(trip, plan: Plan | None) -> bool:
+    """Whether the plan holds more funnels active than the revision in force
+    admits: it was made under a richer revision, and the interview starts
+    only from a plan that fits the budget its revision keeps."""
+    return plan is not None and len(plan.active_order) > trips.limits_of(trip).max_initial_funnels
+
+
 def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | None] | None:
     """The input in force and the accepted plan that was made for it under
     ``versions``; None when the grouping in force cannot be established -- a
-    photo is not analysed, or the photos are not grouped as they are now."""
+    photo is not analysed, or the photos are not grouped as they are now. A
+    plan over the cap of the revision in force is out of force."""
     try:
         found = snapshot(trip, grouping.versions_in_force(), **given)
     except (analysis.AnalysisBlocked, grouping.GroupingBlocked):
         return None
-    return found, find_accepted(
+    plan = find_accepted(
         trip,
         input_hash=found.input_hash(),
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
+    return found, (None if _over_the_cap(trip, plan) else plan)
 
 
 def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
@@ -573,7 +587,7 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    if plan is None:
+    if plan is None or _over_the_cap(trip, plan):
         raise PlanningBlocked("missing" if latest(trip) is None else "stale")
     return plan
 
@@ -673,8 +687,18 @@ def _variants(funnel: Funnel, stage: int) -> list[QuestionVariant]:
 
 def stage_data(funnel: Funnel, stage: int) -> list[dict[str, Any]]:
     """The variants of one stage of a funnel, in the order the model gave
-    them, each in the shape PR-11 reads (``variant_data``)."""
-    return [variant_data(variant) for variant in _variants(funnel, stage)]
+    them, each in the shape PR-11 reads (``variant_data``). A stage the
+    funnel does not hold is 409 ``no_such_stage``, as ``variant_for``
+    answers: a caller's mistake is never an empty stage."""
+    rows = _variants(funnel, stage)
+    if not rows:
+        raise ApiError(
+            "no_such_stage",
+            "The funnel has no such stage.",
+            CONFLICT,
+            {"stage": stage},
+        )
+    return [variant_data(variant) for variant in rows]
 
 
 def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) -> QuestionVariant:

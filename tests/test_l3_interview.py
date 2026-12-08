@@ -247,10 +247,16 @@ def test_the_evaluation_is_pure(guarded):
 
 def test_a_stage_that_is_not_there_is_refused_not_guessed(guarded):
     """A stage a client names that the funnel does not hold is 409, a
-    mistake of the caller -- never a guess and never a bare error."""
+    mistake of the caller -- never a guess and never a bare error. Both
+    readers of a stage answer the same: the variants of the stage, and the
+    variant the person is asked."""
     _book, funnel = guarded
     for stage in (0, 5):
-        with pytest.raises(ApiError) as caught:
-            planning.variant_for(funnel, stage, [])
-        assert (caught.value.code, caught.value.status) == ("no_such_stage", CONFLICT)
-        assert caught.value.details == {"stage": stage}
+        for read in (
+            lambda stage=stage: planning.variant_for(funnel, stage, []),
+            lambda stage=stage: planning.stage_data(funnel, stage),
+        ):
+            with pytest.raises(ApiError) as caught:
+                read()
+            assert (caught.value.code, caught.value.status) == ("no_such_stage", CONFLICT)
+            assert caught.value.details == {"stage": stage}
