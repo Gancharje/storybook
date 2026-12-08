@@ -483,7 +483,7 @@ def test_after_a_b_and_a_the_overlay_names_the_generation_in_force(trip, monkeyp
 
     first = stored()
     monkeypatch.setattr(l1, "PROMPT_VERSION", "b" * 64)
-    second = stored()
+    stored()
     monkeypatch.setattr(l1, "PROMPT_VERSION", real_prompt)
     third = stored()
     assert third.reused is True

@@ -15,7 +15,6 @@ reference is read with ``core.refs.Ref.parse`` here, which does not.
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -281,37 +280,10 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
     return texts
 
 
-# The bidirectional controls: they can make text read other than it is, so
-# they are refused where every other format character is kept as typed.
-_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-
-
-def unstorable(text: object) -> str | None:
-    """The first character of ``text`` that the records of a trip and the
-    texts of components cannot keep as it was typed, or None when every
-    character can: a lone surrogate, a control character other than the line
-    breaks a record keeps (newline, tabulator, return), or one of the
-    bidirectional controls, which can make text read other than it is. Every
-    other format character is kept as typed -- the zero-width joiner of a
-    family emoji, the zero-width non-joiner, the zero-width space, the soft
-    hyphen, the marks U+200E and U+200F. The validators of a layer say it of
-    an answer, and the services say it again, with the same words, when they
-    write what the answer asked for."""
-    if not isinstance(text, str):
-        return None
-    for char in text:
-        category = unicodedata.category(char)
-        if category == "Cs" or char in _BIDI_CONTROLS:
-            return char
-        if category == "Cc" and char not in "\n\t\r":
-            return char
-    return None
-
-
-def named(character: str) -> str:
-    """The code point of a refused character, as a refusal of it names it."""
-    return f"U+{ord(character):04X}"
-
+# The one rule of a storable text lives in `core.text` -- the lowest layer,
+# which every app may import (trips and publishing may not import contracts)
+# -- and is handed on here, where every caller of the contracts reads it.
+from travelbook.core.text import named, unstorable  # noqa: E402
 
 __all__ = [
     "EVIDENCE_KINDS",

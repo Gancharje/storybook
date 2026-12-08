@@ -15,7 +15,6 @@ import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from travelbook.core import fonts

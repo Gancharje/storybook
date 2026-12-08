@@ -10,6 +10,7 @@ import pytest
 from django.utils import timezone
 
 from travelbook.core import clock, errors, fonts
+from travelbook.core import text as text_
 
 THE_SHAPE = {"code", "message", "details", "retryable"}
 
@@ -106,3 +107,19 @@ def test_the_pinned_face_is_read_from_its_file_under_the_root(tmp_path, monkeypa
 
     assert face is not None and face.size == 20
     assert Path(face.path).resolve().is_relative_to(root.resolve())
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("lone surrogate \ud800", "\ud800"),
+        ("bidi override \u202e", "\u202e"),
+        ("line\nbreak", None),
+    ],
+    ids=["lone-surrogate", "bidi-control", "newline-kept"],
+)
+def test_the_rule_of_a_storable_text_lives_in_core(text, refused):
+    """The rule is an invariant of every text of the project, so it lives in
+    the lowest layer: `core.text.unstorable` is the rule that `contracts`
+    hands on and every app imports."""
+    assert text_.unstorable(text) == refused
