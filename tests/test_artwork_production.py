@@ -785,7 +785,7 @@ def test_a_place_below_the_minimum_of_print_is_refused(world, trip, r):
     for a slot of the page, not for a corner of a corner of it (Y8)."""
     request = queued(trip, ask(trip, r, "V01"))
     before = stored()
-    with pytest.raises(images.Refused, match="prints 0[.]1 mm across"):
+    with pytest.raises(images.Refused, match=r"prints 0[.]1 mm across"):
         production.produce(trip, request, target=(1, 1))
     assert status_of(request) == "queued" and Component.objects.count() == 0
     assert stored() == before
