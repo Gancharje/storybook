@@ -1,6 +1,9 @@
 """Migrations: complete, applied in order, and nothing left to generate."""
 
 import pytest
+from django.core.management import call_command
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 
 # The triggers of migration 0006, by name.
 PLAN_TABLES_WRITTEN_ONCE = (
@@ -8,9 +11,6 @@ PLAN_TABLES_WRITTEN_ONCE = (
     "stage_written_once",
     "variant_written_once",
 )
-from django.core.management import call_command
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
 
 
 @pytest.mark.django_db
