@@ -1315,3 +1315,84 @@ does not. A stage that is not named in the caps file blocks its calls, so
 a new stage is added to the file by a person. The limiter bounds one
 process: two workers may hold twice the places. No live call was made
 under this record: the probe waits for a key and an authorized session.
+
+## ADR-0049 — The production of a photo component: what ends it, what bounds it, what it may rest on
+
+*Status: accepted (PR-20, the fix round after its first review)*
+
+**Context.** PR-20 makes V01, V06, V07, V10 and V12 with Pillow and V02
+through a local segmenter, on the host, from the original a request names.
+Its first review found that a refusal was retried until the job went stale,
+that the payload of a job was read after work had begun, that a file was
+deleted after a commit of unknown outcome, that a request could be left
+waiting for a job that had ended, that a produced file's size was recorded
+nowhere, and that the tests rested on records of an agreed shape rather
+than on the rows of PR-04. The rulings of the Lead name each of these; this
+record is where they are decided.
+
+**Decision.**
+
+1. A refusal is final. The handler converts it to a 422 that the runner
+   never asks again (`invalid_input`, or the refusal's own code), with the
+   reason and the path of the payload that is wrong. A place the type does
+   not take is the job's input, not a production that failed: the request
+   stays queued for a job that names a place it can be made for.
+2. The payload is read before any work: the job names a request, and the
+   place is exactly two whole numbers of a pixel or more, within the limits
+   the type takes, before any file is opened.
+3. A job delivered twice answers what an earlier attempt kept as its
+   checkpoint (`jobs.services.checkpoint`) while that is still the component
+   of its request and the request is ready; anything else, the job makes
+   again.
+4. Every end of a job settles its request with one compare-and-set on the
+   request's own revision: only a request still queued of the revision it
+   was made in moves to failed. A 409 that says the job can never make its
+   request (the trip moved on, the request was made in another revision)
+   settles it too; a 409 about a state of the request itself leaves it. The
+   settle is one statement and takes no trip lock: `catalog.lifecycle`
+   locks the request's row before the trip's, and a second order of the
+   locks would let the two hold each other.
+5. A file whose registration ends in a database error
+   (`OperationalError`, `InterfaceError`) is not deleted: the outcome of
+   that commit is unknown and a component may name the file. What no
+   component names is an orphan -- a file stored for a component that ends
+   without a `Component.file_key`, on a failure, a stale job or an unknown
+   commit -- and the cleanup of PR-30 sweeps the orphans of this module by
+   the keys it made. Produced files are bounded per file by
+   `MAX_IMAGE_BYTES`, as an upload is; they are not counted against
+   `MAX_PROJECT_BYTES`, which covers the originals of a trip (PR-04).
+6. What a component stores: the byte size of its file, in the geometry
+   beside what the catalog measures itself. A column of its own is
+   catalog's to add; none exists yet.
+7. What is located: an object of the request is a subject of the frame only
+   while its analysis is `visible` and its box spans at least eight pixels
+   of the photo on a side. A guess, a speck, a box outside the picture or
+   without area is not located: a detail (V10) of it is refused, an
+   artifact (V12) of it is the whole photo, and nothing is cut around it.
+8. A panorama (V07) with no located subject and no focal point is not cut:
+   the whole photo is left, to be contained in its place on the background
+   of the template. A montage (V06) that scales a tile up at all says
+   `below_target`. A document (V12) is saved as a PNG.
+9. A photo is produced only while the consent of its trip is on record
+   (`Trip.consent_at`, spec/02). `trips.Asset` carries no rights flag of
+   its own; when PR-04 or a later pull request adds one, the per-asset
+   check is made there -- an integration item.
+10. The production of a request is asked for as one job:
+    `production.enqueue(trip, request, target)` through
+    `jobs.services.enqueue`, with the trip, the operation, the request and
+    the place as the logical key. The place comes from the layout of a
+    book, which no lane computes yet: the first caller is an integration
+    item of the layout PRs (PR-23 onward).
+11. The tests of this module make the photos the way the product makes
+    them: `trips.Asset` rows through the upload service of PR-04, never
+    records of an agreed shape. What a photo is named by is the reference
+    the upload answer declares.
+
+**Consequences.** `catalog.lifecycle` locks the request's row before the
+trip's in `register_file` and in its sibling moves -- the reverse of
+PR-05's order -- which this lane may not change; no cycle exists while no
+path takes the trip's row and then a request's, and the Lead holds the
+fix. A produced file of an unknown-outcome commit may stay unreferenced
+until PR-30. The consent check can never fail today (the column is not
+nullable); it bites when the field of an asset, or a nullable consent,
+exists. The layout owes `production.enqueue` its caller.
