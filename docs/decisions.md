@@ -1866,5 +1866,7 @@ derive their budgets from the same estimator the plan uses — a known limit
 of the tests, recorded with the pull request's evidence. The budgets remain
 estimates until PR-32 measures them; an operator lowers them under a
 verified context, and start-up refuses a reserve that leaves no room for the
-system message and the contract. No topic is made by the host, to fill a gap
-or for any other reason.
+system message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
+`L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number of
+at least one is refused by the validation of the settings when Django
+starts. No topic is made by the host, to fill a gap or for any other reason.

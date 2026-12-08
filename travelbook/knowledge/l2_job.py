@@ -254,10 +254,14 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
                 call = l2.call_of(trip.language, chunk, selector=selector)
                 answers.append(_ask(completer, call, trip=trip, job=job, calls=calls))
-                if plan.chunked and l2.index_room(
-                    l2.index_of(plan.chunks[:number], [answer.data for answer in answers]),
-                    language=trip.language,
-                ) < 0:
+                if (
+                    plan.chunked
+                    and l2.index_room(
+                        l2.index_of(plan.chunks[:number], [answer.data for answer in answers]),
+                        language=trip.language,
+                    )
+                    < 0
+                ):
                     # The fit of the reconciliation is checked while the
                     # chunks are still being paid for: an index that is
                     # already over the budget stops the job before the next

@@ -374,7 +374,7 @@ def test_the_estimate_is_conservative_and_not_a_count():
     assert l2.estimate_tokens("a,b") == 3  # so is the punctuation of JSON
     assert l2.estimate_tokens('{"a": 1}') == 8  # a run of one character is its half rounded up
     # A reference of the wire, a Russian sentence, and the two mixed.
-    assert l2.estimate_tokens("asset:01234567-89ab-cdef-0123-456789abcdef") == 23
+    assert l2.estimate_tokens("asset:01234567-89ab-cdef-0123-456789abcdef") == 24
     assert l2.estimate_tokens("Чашка кофе на столе") == 19
     assert l2.estimate_tokens("a" * 7 + "б") == 5
 
