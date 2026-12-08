@@ -833,13 +833,14 @@ def answer(
     what L4 makes of an answer is PR-13.
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
-    wrong type or a key that is not a key; 409 ``stopped`` after a stop; 409
-    ``conflict`` for a stale ``expected_revision`` and for a key sent again
-    with another body; 409 ``stale_interaction`` when the interaction or the
-    version is not the current one, the interview is finished, or another plan
-    took the place of the one the prompt was shown under; 422 ``invalid_input``
-    for a choice the prompt does not offer; 422 ``invalid_contract`` when the
-    option chosen cannot be stored as the plan wrote it.
+    wrong type or a key that is not a key; 409 ``stopped`` after a stop, for a
+    first answer and for one sent again under its key alike; 409 ``conflict``
+    for a stale ``expected_revision`` and for a key sent again with another
+    body; 409 ``stale_interaction`` when the interaction or the version is not
+    the current one, the interview is finished, or another plan took the place
+    of the one the prompt was shown under; 422 ``invalid_input`` for a choice
+    the prompt does not offer; 422 ``invalid_contract`` when the option chosen
+    cannot be stored as the plan wrote it.
     """
     command = {
         "interaction_id": _string(interaction_id, "interaction_id"),
@@ -856,17 +857,24 @@ def answer(
         raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
     key = _key(idempotency_key)
     fingerprint = _digest("answer", command)
+    # A stop is checked before any answer is answered, the first one and a
+    # command sent again alike (spec/01): after it there is no receipt and no
+    # next to show. Read without the lock first; under the lock it is asked
+    # again, and there the answer is final.
+    held = Session.objects.filter(trip_id=trip.pk).first()
+    if held is not None and held.status == STOPPED:
+        raise _refused("stopped", STOPPED_MESSAGE, None)
     earlier = _receipt(trip, key)
     if earlier is not None:
         return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
     with transaction.atomic():
         revision, session = _locked(trip, command["expected_revision"])
+        if session is not None and session.status == STOPPED:
+            raise _refused("stopped", STOPPED_MESSAGE, None)
         # Stored while this one read its members: the receipt is asked again.
         earlier = _receipt(trip, key)
         if earlier is not None:
             return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
-        if session is not None and session.status == STOPPED:
-            raise _refused("stopped", STOPPED_MESSAGE, None)
         plan = planning.barrier(trip, planning.versions_in_force())
         current = _pending(session)
         if current is None or session.plan_id != plan.id:

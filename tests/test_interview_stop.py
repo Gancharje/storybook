@@ -136,6 +136,22 @@ def test_an_old_page_cannot_open_the_interview_again_only_a_resume_does(spicy):
     assert current(spicy)["stage"] == 2
 
 
+def test_a_replay_after_a_stop_is_409_stopped_with_no_receipt_and_no_next(spicy):
+    """A stop is checked before any answer, one sent again under its key
+    included: after it the used key carries neither its first receipt nor the
+    document of the prompt that waits."""
+    shown = current(spicy)
+    key = new_key()
+    say(spicy, shown, option_ids=["s1_taste"], key=key)
+    services.stop(spicy.trip)
+    before = counts(spicy.trip)
+
+    error = refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=key)
+    assert (error.message, error.details) == (services.STOPPED_MESSAGE, None)
+    assert counts(spicy.trip) == before
+    assert session_of(spicy).status == STOPPED
+
+
 def test_a_stopped_interview_is_not_resumed_while_no_plan_is_in_force(book):
     services.stop(book.trip)
     assert services.state(book.trip)["resume_allowed"] is False
