@@ -102,9 +102,7 @@ def write_handler(
         # jobs, never as one boundless delivery.
         cap = getattr(settings, "WRITE_UNITS_PER_JOB", UNITS_PER_JOB)
         if len(wanted) > cap:
-            raise unprocessable(
-                "invalid_input", UNITS_MESSAGE, {"units": len(wanted), "cap": cap}
-            )
+            raise unprocessable("invalid_input", UNITS_MESSAGE, {"units": len(wanted), "cap": cap})
         in_force = manuscripts_in_force(plan)
         # The pre-flight: every unit is made to build its input once, dry --
         # with nothing written before it and the hash ignored, since only the

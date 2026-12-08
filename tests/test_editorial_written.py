@@ -1066,7 +1066,7 @@ def test_the_repair_is_the_completers_and_nothing_is_asked_a_third_time(sparse_b
     was given."""
     book = sparse_book
     too_long = the_second()
-    too_long["blocks"][1]["text"] = " ".join(["слово"] * 81)
+    too_long["blocks"][1]["text"] = " ".join(["слово"] * 100)
     writings = sparse_writings(book)
     writings[book.units_as["u02"]] = [
         book.output(too_long, "u02"),
@@ -1086,7 +1086,7 @@ def test_the_repair_is_the_completers_and_nothing_is_asked_a_third_time(sparse_b
 def test_what_is_still_wrong_after_the_one_repair_fails_the_job_and_stores_nothing(sparse_book):
     book = sparse_book
     too_long = the_second()
-    too_long["blocks"][1]["text"] = " ".join(["слово"] * 81)
+    too_long["blocks"][1]["text"] = " ".join(["слово"] * 100)
     still_wrong = the_second()
     still_wrong["blocks"][1]["text"] = " ".join(["слово"] * 200)
     writings = sparse_writings(book)
@@ -1100,7 +1100,8 @@ def test_what_is_still_wrong_after_the_one_repair_fails_the_job_and_stores_nothi
     assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
     assert codes(caught.value.details["problems"]) == [("$.blocks[1].text", "word_band")]
     assert caught.value.details["problems"][0]["message"] == (
-        "the text has 200 words; the short band of a T07 story text is 8 to 80 words"
+        "the text has 200 words; the short band of a T07 story text is 8 to 40 words, "
+        "and a text within 3 words of it is accepted"
     )
     # Two attempts of the second unit, both wrong: one repair, and no third ask.
     assert len(completer.asked) == 2
