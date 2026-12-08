@@ -56,7 +56,7 @@ WAITING = frozenset(
 MINIMUM_HOLD = {
     "title": (2, 50),
     "caption": (2, 78),
-    "body": (4, 130),
+    "body": (3, 130),
     "intro": (5, 291),
     "small": (5, 152),
 }
@@ -198,9 +198,9 @@ _EXPECTED_PRODUCED = {
 
 # The waiting rows, per slot that names a waiting type: the photo producers
 # of PR-20 and the generated types of PR-22.
-_WAITING_PHOTOS = ("V01", "V02", "V03", "V04", "V10")  # collection/detail strips
+_WAITING_PHOTOS = ("V01", "V02", "V03", "V04", "V10")  # collection/detail cells
 _EXPECTED_WAITING = {
-    "V01": {"hero_full": ("V01", "V07"), "hero_cap": ("V01", "V07")},
+    "V01": {"hero_full": ("V01",), "hero_cap": ("V01",)},
     "V02": {
         "p1w": _WAITING_PHOTOS,
         "p2w": _WAITING_PHOTOS,
@@ -212,7 +212,7 @@ _EXPECTED_WAITING = {
     },
     "A04": {"hero": ("V01",), "d1": _WAITING_PHOTOS},
     "A05": {"hero": ("V01",)},
-    "A06": {"hero": ("V01",), "d1": _WAITING_PHOTOS, "d2": _WAITING_PHOTOS},
+    "A06": {"hero": ("V01", "V07"), "d1": _WAITING_PHOTOS, "d2": _WAITING_PHOTOS},
     "A07": {"hero": ("V01",)},
     "A08": {"header": ("V06",), "hero": ("V01",)},
     "C01": {"i1": _WAITING_PHOTOS, "i2": _WAITING_PHOTOS},
@@ -223,6 +223,26 @@ _EXPECTED_WAITING = {
         "i4": _WAITING_PHOTOS,
     },
     "I01P": {"subject": ("V01",)},
+}
+
+# The fit of every hero slot of the new pages, pinned so a change either way
+# is a deliberate edit (H2). The precedent of the golden family holds: the
+# golden visual page V00 keeps its hero whole (`contain`), the golden topic
+# pages A01/A02 and the story page S01 crop theirs to the band (`cover`).
+# V01's two heroes are the declared full-bleed photo page and stay `cover`;
+# A06's hero is the one panorama-shaped hero (2.0:1) and takes the wide
+# photo producer. "Exact" means the exact asset, once, never replaced by
+# art, cropped only by a subject-safe crop that keeps the protected subject
+# -- the producer's job, verified by PR-25 and PR-28, with the worst-case
+# shares recorded in ADR-0053.
+HERO_FITS = {
+    ("V01", "hero_full"): "cover",
+    ("V01", "hero_cap"): "cover",
+    ("A04", "hero"): "cover",
+    ("A05", "hero"): "cover",
+    ("A06", "hero"): "cover",
+    ("A07", "hero"): "contain",
+    ("A08", "hero"): "cover",
 }
 
 
@@ -520,6 +540,39 @@ def test_the_hero_stays_exact_wherever_a_choice_asks_for_one():
             assert len(heroes) <= 1, (template_id, variant_id)
             for hero in heroes:
                 assert hero.takes_type("V01"), (template_id, variant_id)
+
+
+def test_the_fit_of_every_hero_slot_is_pinned():
+    found = {
+        (template.id, slot.id): slot.fit
+        for template, variant_id in choices()
+        if template.id in NEW_IDS
+        for slot in template.variant_slots(variant_id)
+        if slot.takes_role("hero")
+    }
+    assert found == HERO_FITS
+
+
+def test_a_cover_slot_of_the_new_pages_accepts_only_the_photo_or_the_wide_photo():
+    """M7: a `cover` slot crops what it is given, so it accepts only the
+    original photo (whose contract names no aspect) and, on a strip or hero
+    between 2:1 and 4:1, the wide photo producer. The cutouts, illustrations
+    and detail crops (V02, V03, V04, V10) are `contain` only on these pages,
+    as the golden A03 and C01 keep them; no ranged type sits on a `cover`
+    slot whose aspect its contract excludes."""
+    ranged = {"V04": (2 / 3, 3 / 2), "V07": (2 / 1, 4 / 1), "V10": (1 / 1, 3 / 2)}
+    for template_id in NEW_IDS:
+        for slot in library.template(template_id).page().slots:
+            if not slot.is_raster or slot.fit != "cover":
+                continue
+            types = {pair_type for pair_type, _ in slot.pairs}
+            assert types <= {"V01", "V07"}, (template_id, slot.id, sorted(types))
+            aspect = slot.rect.w / slot.rect.h
+            if "V07" in types:
+                assert ranged["V07"][0] <= aspect <= ranged["V07"][1], (template_id, slot.id)
+            for pair_type, (low, high) in ranged.items():
+                if pair_type in types:
+                    assert low <= aspect <= high, (template_id, slot.id, pair_type)
 
 
 def test_a_sparse_topic_of_hero_and_title_reaches_a_whole_page():

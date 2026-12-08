@@ -71,7 +71,7 @@
           ],
           "required": true,
           "z_index": 10,
-          "fit": "cover",
+          "fit": "contain",
           "min_dpi": 300
         },
         {
@@ -133,7 +133,7 @@
           ],
           "required": true,
           "z_index": 10,
-          "fit": "cover",
+          "fit": "contain",
           "min_dpi": 300
         },
         {
@@ -195,7 +195,7 @@
           ],
           "required": true,
           "z_index": 10,
-          "fit": "cover",
+          "fit": "contain",
           "min_dpi": 300
         },
         {
@@ -257,7 +257,7 @@
           ],
           "required": true,
           "z_index": 10,
-          "fit": "cover",
+          "fit": "contain",
           "min_dpi": 300
         },
         {
