@@ -238,9 +238,14 @@ def test_a_crlf_break_costs_the_line_it_costs_in_print():
     assert capacity.fits(SPEC, "Первый.\r\nВторой.") == capacity.fits(SPEC, "Первый.\nВторой.")
 
 
-def test_a_no_break_space_runs_as_a_space():
-    assert capacity.wrap(SPEC, "слово\u00a0ещё") == ("слово ещё",)
+def test_a_no_break_space_is_carried_literally_and_is_no_break():
+    """spec/04 says the text is preserved literally (L-h of the third
+    review): the wrapper neither breaks at a no-break space nor rewrites it
+    to a plain space, and CRLF is one break, not two."""
+    (line,) = capacity.wrap(SPEC, "слово\u00a0ещё")
+    assert line == "слово\u00a0ещё"
     assert capacity.fits(SPEC, "слово\u00a0ещё") == (True, None)
+    assert capacity.wrap(SPEC, "Первый.\r\nВторой.") == ("Первый.", "Второй.")
 
 
 def test_an_alignment_is_carried_and_an_unknown_one_is_refused():

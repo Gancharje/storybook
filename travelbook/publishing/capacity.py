@@ -39,6 +39,7 @@ space belongs to its word and is carried literally.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -151,6 +152,12 @@ def _width_mm(text: str, font_file: str, size_pt: float, root: str) -> float:
     return font.getlength(text) / SCALE * MM_PER_PT
 
 
+# What separates words: any whitespace but the no-break space, which
+# belongs to its word and is carried literally (spec/04: preserve text
+# literally; L-h of the third review).
+_WORD_SEPARATOR = re.compile(r"[^\S\u00a0]+")
+
+
 def _wrap_at(spec: TextSpec, text: str, root: str) -> tuple[str, ...]:
     lines: list[str] = []
     for paragraph in text.split("\n"):
@@ -158,7 +165,9 @@ def _wrap_at(spec: TextSpec, text: str, root: str) -> tuple[str, ...]:
             lines.append("")
             continue
         current = ""
-        for word in paragraph.split():
+        for word in _WORD_SEPARATOR.split(paragraph):
+            if not word:
+                continue
             candidate = word if not current else f"{current} {word}"
             if _width_mm(candidate, spec.font_file, spec.size_pt, root) <= spec.width_mm + 1e-9:
                 current = candidate
