@@ -399,7 +399,7 @@ def test_a_grouping_whose_topics_are_all_retracted_is_not_the_one_in_force(
     )
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, old_versions)
-    assert caught.value.details == {"reason": "stale"}
+    assert caught.value.details == {"reason": "stale", "photos": 3}
 
     # Back under the first versions, it is found again and in force again.
     monkeypatch.setattr(l2, "PROMPT_VERSION", baseline)

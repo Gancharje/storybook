@@ -595,6 +595,29 @@ def topics_in_force(trip) -> list[Topic]:
     return topics
 
 
+def _the_grouping_of_now(
+    trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None
+) -> tuple[Grouping | None, int]:
+    """The accepted grouping that was made for exactly the photos and
+    analyses the trip has now, under the versions in force, and whose topics
+    are the ones in force -- None when there is none, or when another
+    grouping holds the topics, on record though this one is -- and the number
+    of the photos it must cover. What ``grouping_in_force`` reads and what
+    ``barrier`` waits for is this one look, not two."""
+    found = snapshot(trip, l1_versions or analysis.versions_in_force())
+    grouping = find_accepted(
+        trip,
+        input_hash=found.input_hash(trip.language),
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+    )
+    if grouping is not None:
+        held = Topic.objects.filter(trip_id=trip.id, retracted=False)
+        if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
+            grouping = None
+    return grouping, len(found.photos)
+
+
 def grouping_in_force(
     trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None
 ) -> Grouping | None:
@@ -605,27 +628,18 @@ def grouping_in_force(
     not in force: it counts again when it is put back in force (``in_force``,
     or the run that finds it under its versions again). ``AnalysisBlocked``
     when a photo has no accepted analysis."""
-    found = snapshot(trip, l1_versions or analysis.versions_in_force())
-    grouping = find_accepted(
-        trip,
-        input_hash=found.input_hash(trip.language),
-        prompt_version=versions.prompt_version,
-        config_version=versions.config_version,
-    )
-    if grouping is None:
-        return None
-    held = Topic.objects.filter(trip_id=trip.id, retracted=False)
-    if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
-        return None
+    grouping, _photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
     return grouping
 
 
 class GroupingBlocked(ApiError):
     """The barrier of L2: the trip has no grouping for the photos and analyses
     it has now under the versions in force, so a later role does not start.
-    Not retryable as it is: what is run again is the grouping itself."""
+    Not retryable as it is: what is run again is the grouping itself. It says
+    whether there is none yet or the one on record is not about the photos of
+    now, and how many photos the trip waits to have grouped."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, photos: int):
         messages = {
             "missing": "The photos of the trip are not grouped yet.",
             "stale": "The photos of the trip are not grouped as they are now.",
@@ -634,28 +648,28 @@ class GroupingBlocked(ApiError):
             "not_grouped" if reason == "missing" else "grouping_stale",
             messages[reason],
             CONFLICT,
-            {"reason": reason},
+            {"reason": reason, "photos": photos},
             retryable=False,
         )
 
 
-def barrier(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None) -> Grouping:
+def barrier(
+    trip,
+    versions: l2.Versions,
+    *,
+    l1_versions: l1.Versions | None = None,
+    expected_revision: int | None = None,
+) -> Grouping:
     """The grouping in force of the trip, or ``GroupingBlocked``. It passes
     when the accepted grouping for the photos and analyses the trip has now,
     under the versions in force, exists and its topics are the ones in force
-    (``AnalysisBlocked`` first, when a photo has no accepted analysis)."""
-    found = snapshot(trip, l1_versions or analysis.versions_in_force())
-    grouping = find_accepted(
-        trip,
-        input_hash=found.input_hash(trip.language),
-        prompt_version=versions.prompt_version,
-        config_version=versions.config_version,
-    )
+    (``AnalysisBlocked`` first, when a photo has no accepted analysis). The
+    revision is read under the lock of the trip row, as every writer reads
+    it: 409 when the trip is not at ``expected_revision`` (or was deleted)."""
+    trips.revision_in_force(trip, expected_revision=expected_revision)
+    grouping, photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
     if grouping is None:
-        raise GroupingBlocked("missing" if latest(trip) is None else "stale")
-    held = Topic.objects.filter(trip_id=trip.id, retracted=False)
-    if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
-        raise GroupingBlocked("stale")
+        raise GroupingBlocked("missing" if latest(trip) is None else "stale", photos)
     return grouping
 
 

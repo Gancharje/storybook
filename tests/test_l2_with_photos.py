@@ -101,6 +101,6 @@ def test_the_grouping_of_a_real_trip_is_stale_when_a_photo_is_removed(trip, priv
     assert [f"asset:{photo.id}" for photo in trips_services.assets_ready(trip)] == [kept_ref]
     with pytest.raises(grouping.GroupingBlocked) as blocked:
         grouping.barrier(trip, versions)
-    assert blocked.value.details == {"reason": "stale"}
+    assert blocked.value.details == {"reason": "stale", "photos": 1}
     found = grouping.snapshot(trip, analysis.versions_in_force())
     assert [entry["asset_id"] for entry in found.photos] == [kept_ref]  # the barrier of L1 passes

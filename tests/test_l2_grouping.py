@@ -674,7 +674,7 @@ def test_a_removed_photo_drops_out_of_the_barrier(world, trip, photos):
     # And the grouping of three is not the one in force: a later role waits.
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, in_force(trip))
-    assert caught.value.details == {"reason": "stale"}
+    assert caught.value.details == {"reason": "stale", "photos": 2}
     # The two that are left are grouped as a corpus of two.
     run(trip, Gateway(cover([ref_of(0), ref_of(2)])))
     [old, kept] = Grouping.objects.filter(trip=trip, status=ACCEPTED).order_by("created_at")
@@ -915,7 +915,27 @@ def test_nothing_is_in_force_before_the_first_grouping_and_the_barrier_says_so(a
     assert grouping.grouping_in_force(trip, in_force(trip)) is None
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, in_force(trip))
-    assert (caught.value.code, caught.value.details) == ("not_grouped", {"reason": "missing"})
+    assert (caught.value.code, caught.value.details) == (
+        "not_grouped",
+        {"reason": "missing", "photos": 2},
+    )
+
+
+def test_the_barrier_reads_the_revision_under_the_lock_of_the_trip_row(analysed, trip):
+    """A later role waits for the grouping at the revision it was made for:
+    the barrier reads the revision under the lock of the trip row, and 409
+    with both numbers when the trip is not there."""
+    first = run(trip, Gateway(grouped(analysed)))
+    with pytest.raises(ApiError) as caught:
+        grouping.barrier(trip, in_force(trip), expected_revision=2)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details == {"revision": 1, "expected_revision": 2}
+    number = move_on(trip)
+    # The same photos and analyses in the later revision: the grouping of the
+    # first is the one the barrier passes at it.
+    assert grouping.barrier(trip, in_force(trip), expected_revision=number).pk == uuid.UUID(
+        first["grouping_id"]
+    )
 
 
 def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_grouped_again(
@@ -938,7 +958,10 @@ def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_group
     assert grouping.grouping_in_force(trip, versions) is None
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, versions)
-    assert (caught.value.code, caught.value.details) == ("grouping_stale", {"reason": "stale"})
+    assert (caught.value.code, caught.value.details) == (
+        "grouping_stale",
+        {"reason": "stale", "photos": 3},
+    )
     # Grouped again, for the three photos this time: the grouping of two stays
     # on record and takes no part.
     third = run(trip, Gateway(cover([P01, P02, "asset:p03"])), revision=number)
