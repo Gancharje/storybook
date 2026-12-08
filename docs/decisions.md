@@ -1538,3 +1538,91 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
+## ADR-0037 — PR-08: what L1 stores of a photo, one generation in force, the paid call outside any transaction
+
+*Status: accepted (PR-08)*
+
+**Context.** L1 analyses each accepted photo (spec/03): a description,
+observations with their certainty, object candidates with a box or none, and
+the component requests the photo asks for. The gateway (PR-06, PR-07), the
+durable runner (PR-05) and the review of this module were written in
+parallel with it; this record states what the module itself decides, so that
+the integration has a contract to be checked against.
+
+**Decision.**
+
+1. What L1 stores: one `PhotoAnalysis` row per attempt — accepted, or failed
+   with a reason that is safe to show (a stable code, a sentence, the
+   problems of a refused output, never the text of an unexpected error) —
+   and, for an accepted one, its observations and object candidates, one
+   evidence row each (the `original_text` or `original_data` as the model
+   gave it), and the component requests the answer asked for, all written
+   once in the revision in force. The result a job keeps holds identifiers
+   and the mapping of the response's local IDs, no text of the analysis.
+2. The reuse key is `(trip, asset_ref, content_hash, prompt_version,
+   config_version)`; the prompt version is the SHA-256 of the copied runtime
+   prompts, the config version digests the schema, the component registry,
+   the offered types and the model. A photo with an accepted analysis under
+   these versions is not asked of the model again, in whichever revision it
+   was made.
+3. One writer per photo: `accept` takes a PostgreSQL advisory transaction
+   lock for the trip and photo, inside the transaction that writes. A job
+   delivered twice stores nothing twice; runs that come back together go one
+   after the other, and the second finds what the first wrote.
+4. Parity between validator and storage: the validator the gateway is given
+   before the call is exactly what `accept` applies when it stores — the
+   output contract, the rules of the role, and the service validators of the
+   records to be written (what the services refuse when they store, the
+   validator refuses first, down to a control character). The verdicts are
+   compared for every fixture case, accepted and refused; the tests fail on
+   a disagreement instead of branching around it, because a disagreement
+   costs a paid call.
+5. The paid call runs outside any transaction: the handler refuses to run
+   inside an atomic block, before it reads the revision in force — the read
+   locks the row of the trip (`ADR-0032`, item 8), and a lock held over a
+   model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` is refused
+   when a handler is made, where the runner registers them: a failed attempt
+   cannot name a model that was never configured.
+6. A new generation supersedes the earlier one: under other versions,
+   `accept` deactivates the observations and object candidates of the photo's
+   still-accepted analyses in the transaction that writes the new analysis,
+   so that exactly one generation is in force and the reuse key finds the
+   newest. The analysis rows and the evidence are written once and stay as
+   they were; the requests an earlier generation made are not ended here —
+   `RequestStatus` is written by the host only — which waits for the
+   component lifecycle (PR-19).
+7. The prose rules of spec/03 line 13 — no name, no nationality, no
+   relationship, no feeling — are prompt-only: the host applies the one
+   structured gate (`identity_known` is false on V05) and refuses no prose
+   for what it means. The rule rests on the prompt that is sent (gate G1)
+   and on live and human review (gate G4), which the fixtures mark
+   `semantic: not_run`.
+8. `manage.py l1_overlay` is a diagnostic command. The overlay of an accepted
+   analysis is written under a key derived from the analysis itself
+   (`core.storage.derived_key`, written through `LocalStorage.save_as`): a
+   second run replaces the same file instead of leaving a new one behind
+   every run. It does not count against the byte quota.
+9. A photo is read only as PR-04 keeps it: the oriented proxy by its key,
+   under the photo's own trip, and its dimensions as the proxy's — never an
+   original, never an address.
+
+**Waiting for integration.** The registration of the `l1` and `l1_barrier`
+handlers with the runner of PR-05, which calls them after its commit. The
+two meanings of a 409 from this module: `conflict` — the revision moved on
+or the photo is gone, a stale result that is thrown away and retried by the
+runner's judgement; `analysis_incomplete` — the barrier blocks, and what is
+run again is the photos that are not accepted, never one that is. A second
+worker for the same photo while the first is in flight is not yet reserved
+by a runner: the writer's lock makes the second store nothing, but it still
+pays for its call. `trips.services.assets_ready` hands over the photos that
+are `ready`; a photo still being normalised joins the count when it is
+ready, and the barrier passes at the count of that moment.
+
+**Consequences.** A photo is analysed once per content and versions; a
+change of prompt, contract, catalog or model analyses it again and puts the
+earlier generation out of force without rewriting a row. Everything the
+analysis said is traceable to the call that said it (model, prompt version,
+input hash, attempt), and a refused answer costs one call and leaves a
+readable reason for the person. The module stays behind its seams — the
+completer and the handler interface — until the gateway and the runner have
+run through it.
