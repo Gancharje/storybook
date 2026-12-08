@@ -51,9 +51,11 @@ from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref, Verdict
 from travelbook.core.storage import LocalStorage, new_key
+from travelbook.jobs import services as jobs
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips_services
+from travelbook.trips.limits import as_json, current
 from travelbook.trips.models import Revision, Trip
 
 pytestmark = pytest.mark.django_db
@@ -227,11 +229,20 @@ def text_spec(world, trip, component_type="T07", role="story", text="x", **kwarg
 
 
 def next_revision(trip) -> int:
-    """Move a trip to its next revision, as the services of PR-05 will."""
+    """Move a trip to its next revision, the way the services that write one
+    do (PR-05): under the lock of the trip's row, with the limits in force,
+    and the jobs of the revision left behind marked stale."""
     with transaction.atomic():
-        number = trip.current_revision + 1
-        Revision.objects.create(trip=trip, number=number, reason=Revision.Reason.CREATED, limits={})
+        held = trips_services.revision_in_force(trip)
+        number = held.number + 1
+        Revision.objects.create(
+            trip=trip,
+            number=number,
+            reason=Revision.Reason.ASSETS_ADDED,
+            limits=as_json(current()),
+        )
         Trip.objects.filter(pk=trip.pk).update(current_revision=number)
+        jobs.revision_advanced(trip, number)
     return trips_services.revision_in_force(trip).number
 
 
