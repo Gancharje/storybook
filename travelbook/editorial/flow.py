@@ -387,14 +387,18 @@ def _is_complete(units, in_force: Mapping) -> bool:
 
 def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_force: Mapping):
     """The review of the round, keyed by the plan and by what has been
-    reviewed already. Every step that ends a round asks for it -- the write
-    that completes the manuscript, each repair of a round -- and they ask for
-    one job: the same key, however many of them finish and however near
-    together. A repair opens the round after the review it answers. A first
-    write asks for the review of the text as it stands: the review that
-    already read these very words is that one -- the job it was asked under
-    is keyed by what had been reviewed before it -- and words no review has
-    seen open a new round."""
+    reviewed already. The step that ends a round asks for it -- the write
+    that completes the manuscript, the last repair of a round -- and a
+    repair opens the round after the review it answers. A first write asks
+    for the review of the text as it stands: the review that already read
+    these very words is that one -- the job it was asked under is keyed by
+    what had been reviewed before it -- and words no review has seen open a
+    new round.
+
+    The runner answers the job that exists as it is, whatever state it is
+    in, and only its retry makes it run again: when the answer is the job an
+    earlier, raced delivery left stale, the round is over now and the review
+    it waited for is asked for with that retry."""
     last = latest_review(plan)
     if answered is not None:
         after: int = answered.number
@@ -404,7 +408,30 @@ def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_fo
         after = last.number - 1  # the review of these very words is the one in force
     else:
         after = last.number
-    return _enqueue(trip, REVIEW, {"plan_id": str(plan.id), "after": after}, plan.revision.number)
+    job = _enqueue(trip, REVIEW, {"plan_id": str(plan.id), "after": after}, plan.revision.number)
+    if job.status == STALE:
+        jobs().retry(job.trip, job.id)
+    return job
+
+
+def _round_pending(trip, plan: EditorialPlan, answered, units, in_force: Mapping) -> bool:
+    """Whether the round the text now completes still waits for a repair of
+    its own: the review is asked for by the step that ends the round -- the
+    last repair of it, or the write that completes the manuscript -- and
+    never while one of the repairs the review asked for has no text yet."""
+    last = answered if answered is not None else latest_review(plan)
+    if last is None:
+        return False
+    earlier = decide(
+        plan,
+        last,
+        units=units,
+        repairs=repairs_used(units, before=last),
+        replans=replans_used(trip, plan.revision.number),
+        repair_limit=repair_limit(),
+        replan_limit=replan_limit(),
+    )
+    return bool(pending_repairs(earlier, last, in_force))
 
 
 def _plan_already_made(job: Job, source: PlanInput) -> EditorialPlan | None:
@@ -532,7 +559,7 @@ def unit_flow_handler(
             "repair": review is not None,
             "complete": _is_complete(units, in_force),
         }
-        if result["complete"]:
+        if result["complete"] and not _round_pending(job.trip, plan, review, units, in_force):
             result["review_job_id"] = str(
                 _enqueue_review(job.trip, plan, answered=review, in_force=in_force).id
             )
@@ -778,13 +805,14 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
 
 def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
     """Try the failed step of a revision again, through the retry of the job
-    runner: never a blind restart, and nothing when nothing failed or when
-    the failure is one no retry can cure (409)."""
+    runner -- by the trip and the id of the job, as the runner names it:
+    never a blind restart, and nothing when nothing failed or when the
+    failure is one no retry can cure (409)."""
     state = flow_status(trip, revision=revision)
     failed = state["failed"]
     if failed is None or not failed["retryable"]:
         raise conflict(NOTHING_TO_RETRY)
-    jobs().retry(failed["job_id"])
+    jobs().retry(trip, failed["job_id"])
     return {"job_id": failed["job_id"], "operation": failed["operation"]}
 
 
