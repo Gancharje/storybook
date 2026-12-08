@@ -49,7 +49,7 @@ ALLOWED = {
     "gateway": {"core", "contracts", "jobs"},
     "catalog": {"core", "contracts", "trips"},
     "knowledge": {"core", "contracts", "trips", "jobs", "gateway", "catalog"},
-    "interview": {"core", "contracts", "trips", "jobs", "gateway", "catalog", "knowledge"},
+    "interview": {"core", "contracts", "trips", "catalog", "knowledge"},
     "editorial": {
         "core",
         "contracts",
@@ -710,3 +710,22 @@ def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
             for pair in imported
             if pair[0] in ("travelbook.jobs.services", "travelbook.jobs.registry")
         ], module
+
+
+# Lane B — PR-11
+
+
+def test_the_interview_reaches_no_gateway_and_no_runner():
+    """``travelbook.interview`` shows the plan and writes what a person chose
+    through knowledge alone: nothing of the gateway (a model is never called
+    from the session) and nothing of the job runner (the dispatch of L4 is
+    PR-13, through a service)."""
+    for module in (
+        "travelbook.interview.services",
+        "travelbook.interview.models",
+        "travelbook.interview.refs",
+        "travelbook.interview.rules",
+    ):
+        imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
+        assert not [pair for pair in imported if pair[0].startswith("travelbook.gateway")], module
+        assert not [pair for pair in imported if pair[0].startswith("travelbook.jobs")], module
