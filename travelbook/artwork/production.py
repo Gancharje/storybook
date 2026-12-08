@@ -45,7 +45,6 @@ from django.utils import timezone
 from travelbook.artwork import capabilities, evidence, images, photos, segmentation, services
 from travelbook.artwork.images import Refused
 from travelbook.catalog import lifecycle
-from travelbook.catalog.models import ComponentRequest
 from travelbook.contracts.problems import MAX_REPORTED
 from travelbook.core import refs
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
@@ -57,7 +56,7 @@ from travelbook.trips import services as trips
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from travelbook.catalog.models import Component
+    from travelbook.catalog.models import Component, ComponentRequest
     from travelbook.jobs.interface import Job
     from travelbook.jobs.models import Job as JobRow
     from travelbook.trips.models import Trip
@@ -550,7 +549,7 @@ def _settle_failed(request: ComponentRequest) -> None:
     second order of the locks here would let the two hold each other. A
     request that a deleted trip took with it matches nothing, and nothing is
     written."""
-    moved = ComponentRequest.objects.filter(
+    moved = lifecycle.ComponentRequest.objects.filter(
         pk=request.pk,
         status=lifecycle.QUEUED,
         revision_id=request.revision_id,

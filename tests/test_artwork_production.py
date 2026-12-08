@@ -2,10 +2,12 @@
 registered component.
 
 The pure work is tested on its own (``test_artwork_photos``,
-``test_artwork_cutout``). Here the records are real -- requests, objects that
-were located in a photo, the moves of the lifecycle -- and the photos are
-synthetic ones stored the way PR-04 will store them, with records in the shape
-agreed for ``trips.Asset`` (``tests/handoff.Known`` answers for the kind).
+``test_artwork_cutout``). Here the records are real -- the photos are
+``trips.Asset`` rows that the upload service of PR-04 made from synthetic
+files, and so are the requests, the objects that were located in a photo and
+the moves of the lifecycle. Nothing of a photo is invented: a test hands
+bytes to the service the product hands them to, and reads the photo back
+through its own reference.
 
 What the tests come back to:
 
@@ -19,7 +21,6 @@ What the tests come back to:
   no component and no file in the storage.
 """
 
-import dataclasses
 import io
 import uuid
 from pathlib import Path
@@ -28,9 +29,9 @@ from types import SimpleNamespace
 import pytest
 from django.conf import settings
 from django.db import OperationalError
+from django.utils import timezone
 from PIL import Image
 
-from tests import handoff
 from tests.test_catalog import (
     another_trip,
     codes,
@@ -38,7 +39,6 @@ from tests.test_catalog import (
     item,
     next_revision,
     refused,
-    stands,
 )
 from tests.tools import photos as P
 from travelbook.artwork import capabilities, images, production, segmentation
@@ -55,6 +55,8 @@ from travelbook.jobs.models import Job
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import ObjectCandidate
+from travelbook.trips import services as trip_services
+from travelbook.trips.models import Asset
 
 pytestmark = pytest.mark.django_db
 
@@ -69,7 +71,6 @@ ROLES = {
     "V10": "detail",
     "V12": "artifact",
 }
-ORIGINALS = 2
 
 
 def root() -> Path:
@@ -90,48 +91,35 @@ def read(key: str) -> bytes:
         return handle.read()
 
 
-def held(world, trip, ref: str):
-    """What a test lets exist for ``ref``: its record, and whether it is in force."""
-    return world.targets[(ref.partition(":")[0], trip.id, ref.partition(":")[2])]
+class Upload:
+    """An uploaded file as the upload service of PR-04 reads it."""
+
+    def __init__(self, name, data):
+        self.name, self.size, self._data = name, len(data), data
+
+    def read(self, count=-1):
+        return self._data if count < 0 else self._data[:count]
 
 
-def record_of(world, trip, ref: str) -> SimpleNamespace:
-    return held(world, trip, ref).record
-
-
-def changed(world, trip, ref: str, facts: dict) -> None:
-    """Let the record of ``ref`` say what ``facts`` say from now on (what it
-    said otherwise stays): a record that is wrong, or one set right again."""
-    was = held(world, trip, ref)
-    again = was.record.__class__(**{**vars(was.record), **facts})
-    world.targets[(ref.partition(":")[0], trip.id, ref.partition(":")[2])] = dataclasses.replace(
-        was, record=again
-    )
-
-
-def upload(world, trip, ref: str, data: bytes, suffix="jpg", **facts) -> str:
-    """Store an original the way PR-04 will, and make ``ref`` the record of it
-    -- in the shape agreed for ``trips.Asset``. The size a record names is the
-    picture's after orientation; a test whose file is turned says so
-    (``size=``)."""
+def add_photos(trip, *files, suffix="jpg") -> list[str]:
+    """The photos of a trip as the product stores them: the bytes handed to
+    the upload service of PR-04, the rows and the files it writes, and the
+    references it answers for. Every upload of a batch is one revision of the
+    trip, so a test uploads before it asks for anything of the photos."""
     root().mkdir(parents=True, exist_ok=True)
-    key = LocalStorage(root()).save(trip.id, "original", data, suffix)
-    with Image.open(io.BytesIO(data)) as opened:
-        size = facts.pop("size", opened.size)
-    world.add(
-        kind=ref.partition(":")[0],
-        ident=ref.partition(":")[2],
-        trip=trip,
-        original_key=key,
-        width=size[0],
-        height=size[1],
-        content_hash=P.sha256(data),
-        format=suffix,
-        byte_size=len(data),
-        status="ready",
-        **facts,
+    answer = trip_services.add_assets(
+        trip.owner,
+        trip.id,
+        [Upload(f"photo-{number}.{suffix}", data) for number, data in enumerate(files)],
+        idempotency_key=str(uuid.uuid4()),
     )
-    return key
+    assert answer.status == 201 and not answer.body["rejected"]
+    return [photo["ref"] for photo in answer.body["accepted"]]
+
+
+def asset_row(trip, ref: str) -> Asset:
+    """The row of a photo of the trip, as the upload service wrote it."""
+    return Asset.objects.get(trip=trip, pk=Ref.parse(ref).id)
 
 
 def located(trip, ref: str, label: str, box: list) -> str:
@@ -150,7 +138,8 @@ def located(trip, ref: str, label: str, box: list) -> str:
 def ask(trip, r: dict, component_type: str, *, role=None, asset=None, subject=None, **changes):
     """A request with a correct payload, stored through every check. It is
     about the photo named, or -- V06 -- about the topic; ``subject`` is what
-    else it is about (what a file must keep)."""
+    else it is about (what a file must keep). The photo named is its source,
+    as the request item on the wire carries it."""
     asset = asset or r["p01"]
     payload = {
         "V01": {"asset_id": asset},
@@ -165,6 +154,7 @@ def ask(trip, r: dict, component_type: str, *, role=None, asset=None, subject=No
         },
     }[component_type]
     about = r["food"] if component_type == "V06" else asset
+    sources = changes.pop("source_refs", [asset, r["p02"]] if component_type == "V06" else [asset])
     return knowledge.create_request(
         trip,
         item(
@@ -173,6 +163,7 @@ def ask(trip, r: dict, component_type: str, *, role=None, asset=None, subject=No
             payload,
             subject_ref=subject or about,
             scope_ref=about,
+            source_refs=sources,
             **changes,
         ),
         producer="host",
@@ -210,19 +201,19 @@ def refusal(function, *args, **kwargs) -> str:
 @pytest.fixture
 def r(world, trip) -> dict:
     """Two photos of a trip with the same layout -- each could pass for the
-    other -- and what was located in the first."""
-    handoff.context(world, trip)
+    other -- stored through the upload service, and what was located in the
+    first. The topic of the example is what a header of the trip is about."""
+    world.add("topic", "food", trip)
     one = P.photo(size=(640, 427), seed=41)
     two = P.photo(size=(640, 427), seed=42, background=(132, 96, 46))
-    upload(world, trip, "asset:p01", one)
-    upload(world, trip, "asset:p02", two)
+    p01, p02 = add_photos(trip, one, two)
     return {
-        "p01": "asset:p01",
-        "p02": "asset:p02",
+        "p01": p01,
+        "p02": p02,
         "one": one,
         "two": two,
         "food": "topic:food",
-        "cup": located(trip, "asset:p01", "чашка кофе", CUP),
+        "cup": located(trip, p01, "чашка кофе", CUP),
     }
 
 
@@ -252,6 +243,7 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
                     },
                     subject_ref=r["cup"],
                     scope_ref=r["p01"],
+                    source_refs=[r["p01"]],
                 ),
                 producer="host",
             )
@@ -268,7 +260,7 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
             (problem["path"], problem["code"], problem["message"])
             for problem in error.details["problems"]
         ]
-    assert Component.objects.count() == 0 and len(stored()) == ORIGINALS
+    assert Component.objects.count() == 0
 
 
 @pytest.mark.parametrize(
@@ -319,7 +311,7 @@ def test_every_photo_type_is_made_registered_and_stripped(
     assert len(component.provenance["input_hash"]) == 64
     assert r["p01"] in component.source_refs
     # Exactly one file was written, and the originals were not touched.
-    assert len(stored()) == ORIGINALS + 1 and set(before) < set(stored())
+    assert len(stored()) == len(before) + 1 and set(before) < set(stored())
     assert artwork.availability(trip, request).ready is True
 
 
@@ -343,7 +335,8 @@ def test_a_photo_file_is_made_for_the_place_asked_and_no_larger(world, trip, r):
 # --- The hero is the exact photo --------------------------------------------------
 
 
-def test_the_hero_is_the_exact_photo_named_and_a_wrong_record_is_never_replaced(world, trip, r):
+def test_the_hero_is_the_exact_photo_named(world, trip, r):
+    before = stored()
     hero = queued(trip, ask(trip, r, "V01", role="hero"))
     component = production.produce(trip, hero, target=(640, 427))
     shown = read(component.file_key)
@@ -353,57 +346,22 @@ def test_the_hero_is_the_exact_photo_named_and_a_wrong_record_is_never_replaced(
     assert not P.close(P.mean(shown), P.mean(r["two"]), 20)
     assert shown != r["one"]  # a new file: made over, without its metadata
     assert component.provenance == {"producer": "host", "input_hash": P.sha256(r["one"])}
-    assert component.geometry["assets"] == [
-        {"ref": "asset:p01", "content_hash": P.sha256(r["one"])}
-    ]
-    assert (component.subject_ref, component.source_refs) == ("asset:p01", ["asset:p01"])
-    key = record_of(world, trip, "asset:p01").original_key
+    assert component.geometry["assets"] == [{"ref": r["p01"], "content_hash": P.sha256(r["one"])}]
+    assert (component.subject_ref, component.source_refs) == (r["p01"], [r["p01"]])
+    key = asset_row(trip, r["p01"]).original_key
     assert read(key) == r["one"]
-
-    # A record that is wrong, each way a record can be wrong: refused by name,
-    # and no other photo is taken for it.
-    wrong = [
-        (
-            {"content_hash": P.sha256(r["two"])},
-            "asset:p01 is not the file its record names: the bytes differ",
-        ),
-        (
-            {"width": 641},
-            "asset:p01 is a picture of 640 × 427 pixels after orientation, "
-            "not of 641 × 427 as its record says",
-        ),
-        ({"original_key": ""}, "asset:p01 has no original to make a file from"),
-        ({"original_key": "photo.jpg"}, "asset:p01 names no file of the private storage"),
-        (
-            {"original_key": f"{uuid.uuid4()}/original/{uuid.uuid4()}.jpg"},
-            "asset:p01 does not name the original of a photo of this trip",
-        ),
-        (
-            {"original_key": f"{trip.id}/proxy/{uuid.uuid4()}.jpg"},
-            "asset:p01 does not name the original of a photo of this trip",
-        ),
-    ]
-    right = vars(record_of(world, trip, "asset:p01")).copy()
-    for facts, message in wrong:
-        # One wrong fact at a time, on the record as it should be.
-        changed(world, trip, "asset:p01", right | facts)
-        request = queued(trip, ask(trip, r, "V01", role="detail"))
-        assert refusal(production.produce, trip, request) == message, facts
-        assert status_of(request) == "queued"
-    changed(world, trip, "asset:p01", right)
-    assert Component.objects.count() == 1  # the hero alone
-    assert len(stored()) == ORIGINALS + 1
-    assert read(key) == r["one"]
+    assert Component.objects.count() == 1
+    assert len(stored()) == len(before) + 1
 
 
 def test_a_file_that_was_swapped_or_removed_is_never_replaced(world, trip, r):
     hero = queued(trip, ask(trip, r, "V01", role="hero"))
-    key = record_of(world, trip, "asset:p01").original_key
+    key = asset_row(trip, r["p01"]).original_key
     # The other photo of the trip put where the first one was.
     (root() / key).write_bytes(r["two"])
     before = stored()
     assert refusal(production.produce, trip, hero) == (
-        "asset:p01 is not the file its record names: the bytes differ"
+        f"{r['p01']} is not the file its record names: the bytes differ"
     )
     assert Component.objects.count() == 0 and stored() == before
     # Through the job: the request fails, the refusal is a 422 that is never
@@ -412,7 +370,7 @@ def test_a_file_that_was_swapped_or_removed_is_never_replaced(world, trip, r):
         production.handle(job_of(trip, hero))
     error = caught.value
     assert (error.status, error.code, error.retryable) == (422, "invalid_input", False)
-    assert error.message == "asset:p01 is not the file its record names: the bytes differ"
+    assert error.message == f"{r['p01']} is not the file its record names: the bytes differ"
     assert error.details == {"reason": error.message, "path": "$.payload.asset_id"}
     assert status_of(hero) == "failed"
     assert Component.objects.count() == 0 and stored() == before
@@ -420,37 +378,67 @@ def test_a_file_that_was_swapped_or_removed_is_never_replaced(world, trip, r):
     # Gone altogether: named the same way.
     (root() / key).unlink()
     again = queued(trip, ask(trip, r, "V01", role="detail"))
-    assert refusal(production.produce, trip, again) == "asset:p01 is not in the private storage"
+    assert refusal(production.produce, trip, again) == (f"{r['p01']} is not in the private storage")
     assert Component.objects.count() == 0
 
 
-def test_a_photo_stored_turned_is_read_the_way_its_record_sized_it(world, trip, r):
+def test_a_photo_stored_turned_is_read_the_way_it_was_taken(world, trip, r):
     turned = P.photo(size=(640, 427), seed=54, orientation=6, fmt="PNG")
-    key = upload(world, trip, "asset:p03", turned, "png", size=(427, 640))
-    request = queued(trip, ask(trip, r, "V01", role="detail", asset="asset:p03"))
+    (ref,) = add_photos(trip, turned, suffix="png")
+    request = queued(trip, ask(trip, r, "V01", role="detail", asset=ref))
     component = production.produce(trip, request, target=(427, 640))
+    # The record the upload service wrote names the picture as it was taken,
+    # turned: the file is that picture, and nothing of the turn is lost.
     assert (component.geometry["width"], component.geometry["height"]) == (427, 640)
     assert component.geometry["source"] == [427, 640]
-    # A record that forgot the turn is refused: the boxes of the objects of a
-    # photo are relative to the picture as its record sized it.
-    upload(world, trip, "asset:p04", turned, "png", size=(640, 427))
-    wrong = queued(trip, ask(trip, r, "V01", role="context", asset="asset:p04"))
-    assert refusal(production.produce, trip, wrong) == (
-        "asset:p04 is a picture of 427 × 640 pixels after orientation, "
-        "not of 640 × 427 as its record says"
+    assert P.alike(
+        read(component.file_key),
+        P.picture(size=(640, 427), seed=54).transpose(Image.Transpose.ROTATE_270),
     )
-    assert read(key) == turned
+    assert read(asset_row(trip, ref).original_key) == turned
+
+
+def test_an_mpo_original_is_produced_not_refused(world, trip):
+    """A JPEG with an embedded second picture -- an MPO, which the intake of
+    PR-04 accepts -- is a photo like any other here: produced, and the photo
+    it carries first."""
+    first = P.picture(size=(640, 427), seed=61, background=(150, 40, 40))
+    second = P.picture(size=(640, 427), seed=62, background=(40, 40, 150))
+    mpo = io.BytesIO()
+    first.save(mpo, "MPO", save_all=True, append_images=[second])
+    world.add("topic", "food", trip)
+    (ref,) = add_photos(trip, mpo.getvalue())
+    request = queued(
+        trip,
+        knowledge.create_request(
+            trip,
+            item(
+                "V01",
+                "hero",
+                {"asset_id": ref},
+                subject_ref=ref,
+                scope_ref=ref,
+                source_refs=[ref],
+            ),
+            producer="host",
+        ),
+    )
+    component = production.produce(trip, request, target=(900, 600))
+    made = P.opened(read(component.file_key))
+    assert P.close(P.mean(made), P.mean(first), 8)
+    assert not P.close(P.mean(made), P.mean(second), 8)
+    assert component.geometry["assets"] == [{"ref": ref, "content_hash": P.sha256(mpo.getvalue())}]
 
 
 def test_the_same_request_is_not_made_twice_and_the_same_input_gives_the_same_file(world, trip, r):
     one = queued(trip, ask(trip, r, "V01", role="hero"))
     first = production.produce(trip, one, target=(900, 600))
     again = production.produce(trip, one, target=(900, 600))
-    assert again.pk == first.pk and len(stored()) == ORIGINALS + 1
+    assert again.pk == first.pk
     # The same request for another place is not made again: it was made for one.
     error = conflict(production.produce, trip, one, target=(450, 300))
     assert error.details == {"place": [900, 600]}
-    assert len(stored()) == ORIGINALS + 1
+    made_once = stored()
     # Another request, the same photo and the same place: the same bytes.
     two = queued(trip, ask(trip, r, "V01", role="detail"))
     second = production.produce(trip, two, target=(900, 600))
@@ -461,7 +449,7 @@ def test_the_same_request_is_not_made_twice_and_the_same_input_gives_the_same_fi
     third = production.produce(trip, three, target=(450, 300))
     assert third.content_hash != first.content_hash and third.geometry["target"] == [450, 300]
     assert (third.geometry["width"], third.geometry["height"]) == (450, 300)
-    assert len(stored()) == ORIGINALS + 3
+    assert len(stored()) == len(made_once) + 2
 
 
 def test_a_file_whose_registration_fails_leaves_no_file_behind(world, trip, r, monkeypatch):
@@ -493,7 +481,7 @@ def test_a_file_whose_registration_fails_leaves_no_file_behind(world, trip, r, m
     monkeypatch.undo()
     assert Component.objects.count() == 1 and component.request_id == request.pk
     assert component.file_key != written[0] and written[0] not in stored()
-    assert len(stored()) == ORIGINALS + 1
+    assert len(stored()) == len(before) + 1
     assert status_of(request) == "ready"
 
 
@@ -528,8 +516,9 @@ def test_a_settle_moves_only_a_request_that_still_waits(world, trip, r):
 
 
 def test_the_original_is_never_written_to_and_only_derivatives_are_added(world, trip, r):
-    keys = [record_of(world, trip, name).original_key for name in ("asset:p01", "asset:p02")]
+    keys = [asset_row(trip, r["p01"]).original_key, asset_row(trip, r["p02"]).original_key]
     before = [(key, P.sha256(read(key))) for key in keys]
+    was = set(stored())
     for component_type, target in (
         ("V01", (900, 600)),
         ("V07", (2000, 500)),
@@ -540,7 +529,7 @@ def test_the_original_is_never_written_to_and_only_derivatives_are_added(world, 
         production.produce(trip, queued(trip, ask(trip, r, component_type)), target=target)
     assert Component.objects.count() == 5
     assert [(key, P.sha256(read(key))) for key in keys] == before
-    added = set(stored()) - {key for key, _ in before}
+    added = set(stored()) - was
     assert len(added) == 5 and all(key.startswith(f"{trip.id}/") for key in added)
     assert sorted(key.split("/")[1] for key in added) == [
         "art",
@@ -558,9 +547,9 @@ def test_a_panorama_keeps_the_subject_it_is_about(world, trip, r):
     # A picture wider than the 4:1 asked for, with a stall from the left edge
     # across most of it.
     pano = P.photo(size=(2400, 400), seed=55, marks=(((0.0, 0.2, 0.9, 0.8), P.RED),))
-    upload(world, trip, "asset:p03", pano)
-    stall = located(trip, "asset:p03", "прилавок", [0.0, 0.2, 0.9, 0.8])
-    request = queued(trip, ask(trip, r, "V07", asset="asset:p03", subject=stall))
+    (pano_ref,) = add_photos(trip, pano)
+    stall = located(trip, pano_ref, "прилавок", [0.0, 0.2, 0.9, 0.8])
+    request = queued(trip, ask(trip, r, "V07", asset=pano_ref, subject=stall))
     component = production.produce(trip, request, target=(1600, 400))
     # No 4:1 frame of that picture holds it: nothing is cut.
     assert component.geometry["fit"] == "contain" and component.geometry["crop"] is None
@@ -581,7 +570,7 @@ def test_a_panorama_keeps_the_subject_it_is_about(world, trip, r):
     )
 
     # About the picture only, with the stall handed in as what must be kept.
-    plain = queued(trip, ask(trip, r, "V07", asset="asset:p03"))
+    plain = queued(trip, ask(trip, r, "V07", asset=pano_ref))
     kept = production.produce(
         trip,
         plain,
@@ -593,7 +582,7 @@ def test_a_panorama_keeps_the_subject_it_is_about(world, trip, r):
     # Nothing protected and no focal point: nothing is cut either. A panorama
     # with nothing that says where to cut is the whole photo, to be contained
     # in its place on the background of the template.
-    free = queued(trip, ask(trip, r, "V07", asset="asset:p03", role="hero"))
+    free = queued(trip, ask(trip, r, "V07", asset=pano_ref, role="hero"))
     whole = production.produce(trip, free, target=(1600, 400))
     assert whole.geometry["fit"] == "contain" and whole.geometry["crop"] is None
     assert whole.geometry["subjects"] == [] and "not_cut" not in whole.geometry
@@ -658,6 +647,8 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
                 "V10",
                 "detail",
                 {"asset_id": r["p01"], "object_ref": ref},
+                subject_ref=r["p01"],
+                scope_ref=r["p01"],
                 source_refs=[r["p01"]],
             ),
             producer="host",
@@ -676,6 +667,8 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
                 "V12",
                 "artifact",
                 {"asset_id": r["p01"], "object_ref": ref},
+                subject_ref=r["p01"],
+                scope_ref=r["p01"],
                 source_refs=[r["p01"]],
             ),
             producer="host",
@@ -686,7 +679,7 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
 
 
 def test_a_detail_without_enough_pixels_fails_its_request_and_writes_no_file(world, trip, r):
-    speck = located(trip, "asset:p01", "крошка", [0.45, 0.45, 0.47, 0.49])
+    speck = located(trip, r["p01"], "крошка", [0.45, 0.45, 0.47, 0.49])
     request = queued(
         trip,
         knowledge.create_request(
@@ -695,6 +688,8 @@ def test_a_detail_without_enough_pixels_fails_its_request_and_writes_no_file(wor
                 "V10",
                 "detail",
                 {"asset_id": r["p01"], "object_ref": speck},
+                subject_ref=r["p01"],
+                scope_ref=r["p01"],
                 source_refs=[r["p01"]],
             ),
             producer="host",
@@ -727,7 +722,14 @@ def test_an_artifact_that_names_no_object_is_not_made(world, trip, r):
     # before anything is made for it -- an artifact is an object of a photo.
     request = catalog.create_request(
         trip,
-        item("V12", "artifact", {"asset_id": r["p01"], "object_ref": None}),
+        item(
+            "V12",
+            "artifact",
+            {"asset_id": r["p01"], "object_ref": None},
+            subject_ref=r["p01"],
+            scope_ref=r["p01"],
+            source_refs=[r["p01"]],
+        ),
         producer="host",
     )
     before = stored()
@@ -761,6 +763,7 @@ def test_a_montage_is_made_of_the_photos_it_names_in_order(world, trip, r):
     assert component.geometry["rows"] == [2] and component.geometry["gap"] == 22
     shown = P.opened(read(component.file_key))
     assert (shown.width, shown.height) == (1795, 598)
+    after_first = stored()
     for tile, source, cell in zip(
         component.geometry["tiles"],
         (r["one"], r["two"]),
@@ -779,12 +782,14 @@ def test_a_montage_is_made_of_the_photos_it_names_in_order(world, trip, r):
         P.mean(shown, (column, 0, column + 1, 598)) != (255, 255, 255) for column in (400, 1300)
     )
     # One of the photos is no longer a photo that can be made: nothing is made.
-    changed(world, trip, "asset:p02", {"original_key": ""})
+    gone = asset_row(trip, r["p02"]).original_key
+    (root() / gone).unlink()
     another = queued(trip, ask(trip, r, "V06"))
     assert refusal(production.produce, trip, another, target=(1800, 600)) == (
-        "asset:p02 has no original to make a file from"
+        f"{r['p02']} is not in the private storage"
     )
-    assert Component.objects.count() == 1 and len(stored()) == ORIGINALS + 1
+    assert Component.objects.count() == 1
+    assert not set(stored()) - set(after_first) and gone not in stored()
 
 
 # --- Nothing for what is not selected, stale or out of force ----------------------
@@ -807,15 +812,16 @@ def test_nothing_is_made_for_a_candidate_or_for_what_is_out_of_force(world, trip
     assert status_of(request) == "queued"
     assert Component.objects.count() == 0 and stored() == before
 
-    # The photo itself is switched off: not a photo in force, by name.
-    stands(world, trip, "asset", "p01", False)
-    assert refusal(production.photo_of, trip.id, r["p01"], 1) == (
-        "asset:p01 is not a photo of this trip that is in force"
+    # The photo itself is removed: not a photo in force, by name.
+    Asset.objects.filter(pk=Ref.parse(r["p01"]).id, trip=trip).update(
+        active=False, removed_at=timezone.now()
     )
-    stands(world, trip, "asset", "p01", True)
+    assert refusal(production.photo_of, trip.id, r["p01"], trip.current_revision) == (
+        f"{r['p01']} is not a photo of this trip that is in force"
+    )
     assert (
-        production.photo_of(trip.id, r["p01"], 1).key
-        == record_of(world, trip, "asset:p01").original_key
+        production.photo_of(trip.id, r["p02"], trip.current_revision).key
+        == asset_row(trip, r["p02"]).original_key
     )
 
 
@@ -833,12 +839,14 @@ def test_an_excluded_request_is_left_alone_by_a_job(world, trip, r):
 def test_a_stale_job_settles_its_request_and_leaves_no_component_and_no_file(world, trip, r):
     first = queued(trip, ask(trip, r, "V01"))
     before = stored()
-    # The job was made for the first revision; the trip moved on before it ran.
+    # The job was made for the revision the photos were uploaded in; the trip
+    # moved on before it ran.
     job = job_of(trip, first, target=(900, 600))
-    assert next_revision(trip) == 2 and job.revision == 1
+    moved = next_revision(trip)
+    assert moved == trip.current_revision and job.revision < moved
     error = conflict(production.handle, job)
     assert error.message == "The trip changed since this result was made."
-    assert error.details == {"revision": 2, "expected_revision": 1}
+    assert error.details == {"revision": moved, "expected_revision": job.revision}
     # The request does not wait for a job of a revision nobody wants: it is
     # failed, by a compare-and-set on its own revision.
     assert status_of(first) == "failed"
@@ -984,75 +992,51 @@ def test_a_checkpoint_that_stands_no_more_is_not_answered(world, trip, r):
         assert result["component"] == str(lifecycle.component_of(request).pk)
 
 
-# --- What a photo record must be ---------------------------------------------------
+# --- What a photo is named by ------------------------------------------------------
 
 
-def key_of(trip_id, category="original") -> str:
-    """A key of the private storage, as the storage of the trips makes one."""
-    return f"{trip_id}/{category}/{uuid.uuid4()}.jpg"
-
-
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        (lambda trip_id: {"original_key": ""}, "has no original to make a file from"),
-        (lambda trip_id: {"original_key": "photo.jpg"}, "names no file of the private storage"),
-        (lambda trip_id: {"width": "640"}, "has no size after orientation"),
-        (lambda trip_id: {"height": 0}, "has no size after orientation"),
-        (lambda trip_id: {"content_hash": "abc"}, "has no content hash"),
-        (
-            lambda trip_id: {"original_key": key_of(uuid.uuid4())},
-            "does not name the original of a photo of this trip",
-        ),
-        (
-            lambda trip_id: {"original_key": key_of(trip_id, "proxy")},
-            "does not name the original of a photo of this trip",
-        ),
-    ],
-)
-def test_a_record_that_is_no_photo_of_this_trip_is_refused_by_name(world, trip, changes, message):
-    handoff.context(world, trip)
-    # One wrong fact at a time, on a record that is right otherwise.
-    world.add(
-        kind="asset",
-        ident="p09",
-        trip=trip,
-        **{
-            "original_key": key_of(trip.id),
-            "width": 640,
-            "height": 427,
-            "content_hash": "0" * 64,
-            "format": "jpg",
-            "active": True,
-        }
-        | changes(trip.id),
-    )
-    assert refusal(production.photo_of, trip.id, "asset:p09", 1) == f"asset:p09 {message}"
-    assert refusal(production.photo_of, trip.id, "asset:none", 1) == (
+def test_a_photo_is_named_by_an_asset_reference_of_this_trip(world, trip, r):
+    # The upload service wrote the rows, so the wrongness a record can carry
+    # is the wrongness the product can hold: a reference of another kind, a
+    # word that is no reference, and a photo that is not there.
+    for not_a_photo in ("object:cup", "topic:food", "nonsense", ""):
+        assert refusal(production.photo_of, trip.id, not_a_photo, trip.current_revision) == (
+            "a photo is named by an asset reference"
+        ), not_a_photo
+    assert refusal(production.photo_of, trip.id, "asset:none", trip.current_revision) == (
         "asset:none is not a photo of this trip that is in force"
     )
-    for not_a_photo in ("object:cup", "nonsense", ""):
-        assert refusal(production.photo_of, trip.id, not_a_photo, 1) == (
-            "a photo is named by an asset reference"
+    assert (
+        production.photo_of(trip.id, r["p01"], trip.current_revision).key
+        == asset_row(trip, r["p01"]).original_key
+    )
+
+
+def test_a_photo_that_is_removed_is_not_a_photo_of_this_trip(world, trip, r):
+    # A removed photo stays as a row that says removed (PR-04): a reference to
+    # it is inactive, never missing.
+    Asset.objects.filter(pk=Ref.parse(r["p01"]).id, trip=trip).update(
+        active=False, removed_at=timezone.now()
+    )
+    assert refusal(production.photo_of, trip.id, r["p01"], trip.current_revision) == (
+        f"{r['p01']} is not a photo of this trip that is in force"
+    )
+    # What it would be made from cannot even be asked for: a request that
+    # cites a photo that is not in force is refused when it is stored.
+    with pytest.raises(ApiError) as caught:
+        knowledge.create_request(
+            trip,
+            item(
+                "V01",
+                "detail",
+                {"asset_id": r["p01"]},
+                subject_ref=r["p01"],
+                scope_ref=r["p01"],
+                source_refs=[r["p01"]],
+            ),
+            producer="host",
         )
-
-
-def test_a_record_that_is_not_in_force_is_not_a_photo(world, trip):
-    handoff.context(world, trip)
-    world.add(
-        kind="asset",
-        ident="p08",
-        trip=trip,
-        original_key=key_of(trip.id),
-        width=640,
-        height=427,
-        content_hash="0" * 64,
-        format="jpg",
-        active=False,
-    )
-    assert refusal(production.photo_of, trip.id, "asset:p08", 1) == (
-        "asset:p08 is not a photo of this trip that is in force"
-    )
+    assert ("$.subject_ref", "ref") in codes(caught.value.details["problems"])
 
 
 # --- The cutout --------------------------------------------------------------------
