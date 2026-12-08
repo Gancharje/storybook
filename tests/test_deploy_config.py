@@ -618,24 +618,54 @@ def test_the_helper_of_the_smoke_job_runs_against_the_application(db, capsys, mo
 POSIX_PATHS = (
     'TRAVELBOOK_BACKUP_DIR="$(cd "$TRAVELBOOK_BACKUP_DIR" && pwd)"; export TRAVELBOOK_BACKUP_DIR\n'
 )
+PHRASE_600 = 'chmod 600 -- "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE"\n'
 OPEN = (
-    "source deploy/common.sh; encryption_options; "
+    POSIX_PATHS
+    + PHRASE_600
+    + "source deploy/common.sh; encryption_options; "
     'work="$(new_set_directory)"; backup_unpack "$1" "$work"'
 )
+# The scripts ask ``stat -c %a`` whether a file of the deployment is private.
+# On the NTFS mounts of a Windows development machine ``chmod`` writes no
+# POSIX mode at all (every file answers 644), so the tests stand in for the
+# ``stat`` of a POSIX host: STAT_MODE is what it answers, STAT_FAIL makes it
+# fail the way a host without POSIX modes does. Everything else goes to the
+# real stat: the size of an archive is read by the scripts as well.
+STAT_OF_POSIX_HOST = r"""
+case "$*" in
+    *-c\ %a*)
+        if [ "${STAT_FAIL:-}" = yes ]; then exit 1; fi
+        printf '%s\n' "${STAT_MODE:-600}"
+        ;;
+    *) exec /usr/bin/stat "$@" ;;
+esac
+"""
 
 
-def test_a_backup_archive_is_encrypted_and_refused_when_it_cannot_be_trusted(tmp_path):
+def test_a_backup_archive_is_encrypted_authenticated_and_refused_when_changed(tmp_path):
+    """Ruling K5 on the whole archive: streamed into its cipher (the plaintext
+    of the set never sits next to it), sealed with HMAC-SHA256, and a flipped
+    bit -- with or without the sum next to it -- refused before anything is
+    decrypted."""
     backups = tmp_path / "backups"
     backups.mkdir()
     phrase = tmp_path / "phrase"
     phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
     os.chmod(phrase, 0o600)
-    environment = {
-        **os.environ,
-        "LC_ALL": "C",
-        "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
-        "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
-    }
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
+    environment = stand_in_path(
+        tmp_path,
+        {
+            "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+            "stat": STAT_OF_POSIX_HOST,
+        },
+        {
+            **os.environ,
+            "LC_ALL": "C",
+            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+        },
+    )
 
     # A set as the scripts leave it, with content that is not for anybody.
     set_directory = backups / ".set-roundtrip"
@@ -658,6 +688,7 @@ def test_a_backup_archive_is_encrypted_and_refused_when_it_cannot_be_trusted(tmp
 
     program = (
         POSIX_PATHS
+        + PHRASE_600
         + """
 source deploy/common.sh
 encryption_options
@@ -665,6 +696,7 @@ set_directory="$(cd "$1" && pwd)"
 archive="$(backup_pack "$set_directory")"
 test ! -d "$set_directory" || exit 3
 test -f "$archive.sha256" || exit 4
+test -z "$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -name '*.plain' -o -name '*.tmp')" || exit 6
 work="$(new_set_directory)"
 backup_unpack "$archive" "$work"
 (cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256)
@@ -683,38 +715,71 @@ test ! -d "$work" || exit 5
 
     archive = backups / "travelbook-20261206T120000Z.tar.enc"
     assert archive.is_file()
+    sealed = archive.read_bytes()
     # Encrypted, not merely renamed: none of the content is in the archive.
-    assert b"private content" not in archive.read_bytes()
+    assert b"private content" not in sealed
+    # The header names the archive for what it is, and the MAC is at the end.
+    assert sealed.startswith(b"travelbook-backup encrypted v2")
+    assert len(sealed) > 512 + 32
 
-    # A changed byte is seen, by the sum that travels with the archive.
+    # A flipped bit anywhere is refused before any decryption (ruling K5). The
+    # sum next to the archive is the first refusal; the authentication is the
+    # second, and it stands on its own when the sum was rewritten along.
+    def flipped(source: bytes) -> bytes:
+        changed = bytearray(source)
+        changed[len(changed) // 2] ^= 0xFF
+        return bytes(changed)
+
     elsewhere = tmp_path / "tampered"
     elsewhere.mkdir()
-    changed = bytearray(archive.read_bytes())
-    changed[len(changed) // 2] ^= 0xFF
-    (elsewhere / archive.name).write_bytes(changed)
-    (elsewhere / f"{archive.name}.sha256").write_bytes(Path(f"{archive}.sha256").read_bytes())
+    (elsewhere / archive.name).write_bytes(flipped(sealed))
+    (elsewhere / f"{archive.name}.sha256").write_bytes(
+        (backups / f"{archive.name}.sha256").read_bytes()
+    )
     tampered = run_bash(
-        "-c",
-        POSIX_PATHS + OPEN,
-        "x",
-        (elsewhere / archive.name).as_posix(),
-        environment=environment,
+        "-c", OPEN, "x", (elsewhere / archive.name).as_posix(), environment=environment
     )
     assert tampered.returncode == 1, tampered.stderr
-    assert "does not match the sum" in tampered.stderr
+    assert "does not match the sum next to it" in tampered.stderr
 
-    # Another passphrase opens nothing that passes as a backup.
+    # Without the sum next to it: refused, not warned.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / archive.name).write_bytes(sealed)
+    missing_sum = run_bash(
+        "-c", OPEN, "x", (bare / archive.name).as_posix(), environment=environment
+    )
+    assert missing_sum.returncode == 1, missing_sum.stderr
+    assert "has no sum next to it" in missing_sum.stderr
+
+    # A sum that was rewritten along with the archive does not help: the
+    # authentication code at the end of the archive refuses it, still before
+    # anything is decrypted.
+    (elsewhere / f"{archive.name}.sha256").write_bytes(
+        hashlib.sha256(flipped(sealed)).hexdigest().encode() + b"  " + archive.name.encode() + b"\n"
+    )
+    forged_sum = run_bash(
+        "-c", OPEN, "x", (elsewhere / archive.name).as_posix(), environment=environment
+    )
+    assert forged_sum.returncode == 1, forged_sum.stderr
+    assert "does not match its authentication code" in forged_sum.stderr
+    assert "cannot be decrypted" not in forged_sum.stderr
+
+    # Another passphrase authenticates nothing: the refusal comes before any
+    # decryption is tried.
     other = tmp_path / "other"
     other.write_text("another passphrase made up for one test\n", encoding="utf-8")
+    os.chmod(other, 0o600)
+    subprocess.run([bash(), "-c", f'chmod 600 "{other.as_posix()}"'], check=True)
     wrong = run_bash(
         "-c",
-        POSIX_PATHS + OPEN,
+        OPEN,
         "x",
         archive.as_posix(),
         environment={**environment, "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": other.as_posix()},
     )
     assert wrong.returncode == 1, wrong.stderr
-    assert "cannot be decrypted" in wrong.stderr or "do not match their sums" in wrong.stderr
+    assert "does not match its authentication code" in wrong.stderr
 
 
 def test_a_directory_outside_the_backup_directory_is_never_removed(tmp_path):
@@ -757,6 +822,7 @@ def test_a_finalized_backup_prints_its_archive_and_nothing_else(tmp_path):
     phrase = tmp_path / "phrase"
     phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
     os.chmod(phrase, 0o600)
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
     program = """
 source deploy/common.sh
 set_directory="$(cd "$1" && pwd)"
@@ -780,17 +846,24 @@ backup_finalize "$set_directory" no sha256:abc
 """
     result = run_bash(
         "-c",
-        POSIX_PATHS + program,
+        POSIX_PATHS + PHRASE_600 + program,
         "x",
         work.as_posix(),
         media.as_posix(),
-        environment={
-            **os.environ,
-            "LC_ALL": "C",
-            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
-            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
-            "SMOKE_TABLES": (work / "tables.txt").as_posix(),
-        },
+        environment=stand_in_path(
+            tmp_path,
+            {
+                "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+                "stat": STAT_OF_POSIX_HOST,
+            },
+            {
+                **os.environ,
+                "LC_ALL": "C",
+                "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+                "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+                "SMOKE_TABLES": (work / "tables.txt").as_posix(),
+            },
+        ),
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
@@ -1118,6 +1191,235 @@ def test_the_rollback_refuses_an_image_that_misses_a_migration_of_the_database(t
     assert (state / "current").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_A}\n")
 
 
+# ---- The backup is authenticated and copied off the host ------------------------
+
+def test_the_authenticator_seals_an_archive_and_reads_a_passphrase_line(tmp_path):
+    """deploy/backup_crypto.py: the MAC covers everything but the bytes it
+    travels in, the key comes from the first line of the passphrase file (what
+    OpenSSL reads from ``-pass file:``), and a changed byte is refused."""
+    data = tmp_path / "data.bin"
+    data.write_bytes(os.urandom(2048))
+    phrase = tmp_path / "phrase"
+    phrase.write_text("first line of the passphrase\nsecond line, never read\n", encoding="utf-8")
+    arguments = ["--pass-file", str(phrase), "--salt-hex", "ab" * 16]
+
+    def crypto(*arguments):
+        result = subprocess.run(
+            [sys.executable, "deploy/backup_crypto.py", *arguments],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        return result
+
+    sealed = data.with_suffix(".sealed")
+    sealed.write_bytes(data.read_bytes())
+    first = crypto("mac", str(data), *arguments)
+    assert first.returncode == 0, first.stderr
+    again = crypto("mac", str(data), *arguments)
+    assert again.stdout == first.stdout  # deterministic
+    # The second line of the passphrase file plays no part.
+    short = tmp_path / "short-phrase"
+    short.write_text("first line of the passphrase", encoding="utf-8")
+    same = crypto("mac", str(data), "--pass-file", str(short), "--salt-hex", "ab" * 16)
+    assert same.stdout == first.stdout
+    appended = crypto("append-mac", str(sealed), *arguments)
+    assert appended.returncode == 0, appended.stderr
+    assert sealed.stat().st_size == data.stat().st_size + 32
+    verified = crypto("verify", str(sealed), *arguments)
+    assert verified.returncode == 0, verified.stderr
+    # The MAC in the file is the MAC of everything but itself: over the whole
+    # plain archive, and over the sealed one with its MAC left out.
+    over_data = crypto("mac", str(data), *arguments, "--skip-last", "0")
+    over_sealed = crypto("mac", str(sealed), *arguments)  # default: skip the MAC
+    assert over_data.returncode == 0 and over_sealed.returncode == 0
+    assert over_sealed.stdout == over_data.stdout
+    changed = bytearray(sealed.read_bytes())
+    changed[len(changed) // 2] ^= 0xFF
+    sealed.write_bytes(bytes(changed))
+    refused = crypto("verify", str(sealed), *arguments)
+    assert refused.returncode == 1, refused.stderr
+    assert "does not match its authentication code" in refused.stderr
+
+
+RSYNC = r"""
+printf '%s\n' "$*" >> "$RSYNC_LOG"
+if [ "${RSYNC_REFUSE:-}" = yes ]; then exit 1; fi
+dry=no
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) dry=yes ;;
+        --) shift; break ;;
+    esac
+    shift
+done
+if [ "$dry" = yes ]; then exit 0; fi
+dest="${*: -1}"
+while [ $# -gt 1 ]; do
+    case "$dest" in
+        *:*) ;;
+        *) cp -- "$1" "$dest/" ;;
+    esac
+    shift
+done
+exit 0
+"""
+
+
+def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tmp_path):
+    """Found by the review: a backup with no target exited 0 and stayed on the
+    host, and the copy over SSH waited for an unknown host key. A run without
+    a target is refused now, `--no-copy` stays the way to say it on purpose,
+    and the copy over SSH runs without a terminal (M9)."""
+    archive, _counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = script_environment(tmp_path)
+    environment["RSYNC_LOG"] = (tmp_path / "rsync.log").as_posix()
+    environment["PATH"] = stand_in_path(
+        tmp_path, {"rsync": RSYNC}, {"PATH": environment["PATH"]}
+    )["PATH"]
+    without = run_bash("deploy/backup.sh", environment=environment)
+    assert without.returncode == 1, without.stderr
+    assert "TRAVELBOOK_BACKUP_TARGET is not set" in without.stderr
+    on_purpose = run_bash("deploy/backup.sh", "--no-copy", environment=environment)
+    assert on_purpose.returncode == 0, on_purpose.stderr
+    assert "not copied off the host on this run" in on_purpose.stderr
+    assert archive.is_file() and archive.with_name(archive.name + ".sha256").is_file()
+
+    target = tmp_path / "off-host"
+    target.mkdir()
+    copied = run_bash(
+        "deploy/backup.sh",
+        environment={**environment, "TRAVELBOOK_BACKUP_TARGET": msys_path(target)},
+    )
+    assert copied.returncode == 0, copied.stderr
+    # The run packs its own archive under the time of its capture.
+    copied_over = sorted(p.name for p in target.iterdir())
+    assert len(copied_over) == 2 and copied_over[1] == copied_over[0] + ".sha256", copied_over
+    assert copied_over[0].startswith("travelbook-")
+    remote = run_bash(
+        "deploy/backup.sh",
+        environment={
+            **environment,
+            "TRAVELBOOK_BACKUP_TARGET": "operator@backup.example:travelbook/",
+        },
+    )
+    assert remote.returncode == 0, remote.stderr
+    rsync_log = Path(environment["RSYNC_LOG"]).read_text(encoding="utf-8")
+    assert "--rsh=ssh -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes" in rsync_log
+    refused_copy = run_bash(
+        "deploy/backup.sh",
+        environment={
+            **environment,
+            "TRAVELBOOK_BACKUP_TARGET": msys_path(target),
+            "RSYNC_REFUSE": "yes",
+        },
+    )
+    assert refused_copy.returncode == 1, refused_copy.stderr
+    assert "could not be copied" in refused_copy.stderr
+
+
+def test_the_operator_settings_are_read_but_do_not_override_the_caller(tmp_path):
+    """Found by the review: a manual backup ignored operator.env and stayed on
+    the host without anybody deciding so. The file is read by a manual run the
+    way the systemd units read it; what the caller exports wins (M8)."""
+    operator = tmp_path / "operator.env"
+    operator.write_text(
+        "# the settings of one operator\n"
+        "TRAVELBOOK_BACKUP_KEEP_DAYS=3\n"
+        'TRAVELBOOK_BACKUP_TARGET="/var/backups/off-host"\n'
+        "lowercase_name=nothing\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    environment, _calls, _volume = script_environment(
+        tmp_path, TRAVELBOOK_OPERATOR_FILE=operator.as_posix()
+    )
+    program = """
+source deploy/common.sh
+printf '%s|%s\\n' "$TRAVELBOOK_BACKUP_KEEP_DAYS" "$TRAVELBOOK_BACKUP_TARGET"
+"""
+    from_file = run_bash("-c", program, environment=environment)
+    assert from_file.returncode == 0, from_file.stderr
+    assert from_file.stdout == "3|/var/backups/off-host\n", from_file.stdout
+    from_caller = run_bash(
+        "-c",
+        program,
+        environment={**environment, "TRAVELBOOK_BACKUP_KEEP_DAYS": "9"},
+    )
+    assert from_caller.stdout == "9|/var/backups/off-host\n", from_caller.stdout
+
+
+def test_a_file_of_the_deployment_that_others_can_read_is_refused(tmp_path):
+    """Found by the review: the mode of the environment file was never
+    checked, and the passphrase file only got a warning. Both are refused
+    now (M8). The mode is asked of the stat stand-in: the file system of a
+    Windows development machine has no POSIX modes (the production-smoke job
+    proves the real one on a Linux runner)."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    stat_with_mode = r"""
+case "$*" in
+    *-c\ %a*)
+        if [ "${STAT_FAIL:-}" = yes ]; then exit 1; fi
+        case "${3:-}" in
+            "${STAT_MODE_644_PATH:-}") printf '644\n' ;;
+            *) printf '600\n' ;;
+        esac ;;
+    *) exec /usr/bin/stat "$@" ;;
+esac
+"""
+    environment = stand_in_path(tmp_path, {"stat": stat_with_mode}, environment)
+    env_file = environment["TRAVELBOOK_ENV_FILE"]
+    phrase = environment["TRAVELBOOK_BACKUP_PASSPHRASE_FILE"]
+    refused = run_bash(
+        "deploy/backup.sh", "--no-copy", environment={**environment, "STAT_MODE_644_PATH": env_file}
+    )
+    assert refused.returncode == 1, refused.stderr
+    assert "readable by more than its owner" in refused.stderr
+    assert env_file in refused.stderr
+    loose_phrase = run_bash(
+        "deploy/backup.sh", "--no-copy", environment={**environment, "STAT_MODE_644_PATH": phrase}
+    )
+    assert loose_phrase.returncode == 1, loose_phrase.stderr
+    assert "readable by more than its owner" in loose_phrase.stderr
+    assert phrase in loose_phrase.stderr
+    private = run_bash("deploy/backup.sh", "--no-copy", environment=environment)
+    assert "readable by more than its owner" not in private.stderr
+    # A host that cannot say the mode is not a reason to refuse the run.
+    cannot_say = run_bash(
+        "deploy/backup.sh", "--no-copy", environment={**environment, "STAT_FAIL": "yes"}
+    )
+    assert "readable by more than its owner" not in cannot_say.stderr
+
+
+def test_the_watchdog_reports_an_unfinished_archive(tmp_path):
+    """The archive being written is the one file of a backup outside a set
+    directory: a kill -9 can leave it, and the watchdog reports it; a backup
+    cut short does not pass as the newest backup (ruling K5)."""
+    backups = tmp_path / "backups"
+    backups.mkdir(exist_ok=True)
+    (backups / "travelbook-20261207T120000Z.tar.enc").write_bytes(os.urandom(2048))
+    (backups / "travelbook-20261207T120000Z.tar.enc.sha256").write_bytes(b"0" * 64 + b"\n")
+    (backups / "travelbook-20261208T090000Z.tar.enc.tmp").write_bytes(os.urandom(128))
+    environment, _log = watchdog_environment(tmp_path)
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 1, result.stderr
+    assert "travelbook-20261208T090000Z.tar.enc.tmp" in problems[0]
+    (backups / "travelbook-20261208T090000Z.tar.enc.tmp").unlink()
+    # A truncated newest archive does not pass either: it has a sum, and the
+    # name is right, but it holds no archive.
+    (backups / "travelbook-20261208T090000Z.tar.enc").write_bytes(os.urandom(64))
+    (backups / "travelbook-20261208T090000Z.tar.enc.sha256").write_bytes(b"0" * 64 + b"\n")
+    truncated = run_bash("deploy/watchdog.sh", environment=environment)
+    assert truncated.returncode == 1, truncated.stderr
+    problems = [line for line in truncated.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 1, truncated.stderr
+    assert "truncated" in problems[0]
+
+
 # ---- The scripts against Docker, stood in ---------------------------------------
 #
 # deploy.sh, backup.sh and restore.sh run through their whole run with one
@@ -1211,10 +1513,16 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
     phrase = tmp_path / "phrase"
     phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
     os.chmod(phrase, 0o600)
+    # The mode the scripts check is the one of the POSIX emulation: chmod of
+    # the shell sets it, the one of Windows does not.
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
     (tmp_path / "travelbook.env").write_text("", encoding="utf-8")
+    subprocess.run([bash(), "-c", f'chmod 600 "{(tmp_path / "travelbook.env").as_posix()}"'], check=True)
     calls = tmp_path / "calls.log"
     volume = tmp_path / "volume"
     volume.mkdir(exist_ok=True)
+    counts = tmp_path / "default-counts.txt"
+    counts.write_text(BACKUP_COUNTS, encoding="utf-8", newline="\n")
     environment = {
         **os.environ,
         "LC_ALL": "C",
@@ -1227,13 +1535,22 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
         "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
         "CALL_LOG": calls.as_posix(),
         "COUNT_CALLS": (tmp_path / "count-calls").as_posix(),
+        "COUNTS_FILE": counts.as_posix(),
         "STANDIN_VOLUME": msys_path(volume),
         "STANDIN_IMAGE_ID": "sha256:" + "c" * 64,
         "STANDIN_WEB_IMAGE": "sha256:" + "b" * 64,
         **extra,
     }
     body = media_stand_in().replace("__MSYS_VOLUME__", msys_path(volume))
-    return stand_in_path(tmp_path, {"docker": body, "flock": "exit 0"}, environment), calls, volume
+    programs = {
+        "docker": body,
+        "flock": "exit 0",
+        "stat": STAT_OF_POSIX_HOST,
+        # The scripts of deploy/ run python3 for the authentication of an
+        # archive; this machine names the interpreter python only.
+        "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+    }
+    return stand_in_path(tmp_path, programs, environment), calls, volume
 
 
 def make_archive(tmp_path: Path, counts: str) -> tuple[Path, Path]:
@@ -1257,6 +1574,7 @@ def make_archive(tmp_path: Path, counts: str) -> tuple[Path, Path]:
     phrase = tmp_path / "phrase"
     phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
     os.chmod(phrase, 0o600)
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
     program = POSIX_PATHS + """
 source deploy/common.sh
 encryption_options
@@ -1273,12 +1591,19 @@ backup_pack "$work"
         "x",
         media.as_posix(),
         work.as_posix(),
-        environment={
-            **os.environ,
-            "LC_ALL": "C",
-            "TRAVELBOOK_BACKUP_DIR": msys_path(backups),
-            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
-        },
+        environment=stand_in_path(
+            tmp_path,
+            {
+                "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+                "stat": STAT_OF_POSIX_HOST,
+            },
+            {
+                **os.environ,
+                "LC_ALL": "C",
+                "TRAVELBOOK_BACKUP_DIR": msys_path(backups),
+                "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+            },
+        ),
     )
     assert result.returncode == 0, result.stderr
     archive = backups / "travelbook-20261207T120000Z.tar.enc"
@@ -1494,14 +1819,18 @@ def watchdog_environment(tmp_path: Path, programs: dict[str, str] | None = None,
     everything the watchdog reads, under the paths of one test."""
     backups = tmp_path / "backups"
     backups.mkdir(exist_ok=True)
-    # A backup of today, so that the tests of the restarts and of the disk are
-    # not also reports about backups (the leftover test makes its own).
-    (backups / "travelbook-20261207T120000Z.tar.enc").write_bytes(os.urandom(64))
+    # A backup of today, large enough to pass the size the watchdog asks of an
+    # archive and with its sum next to it, so that the tests of the restarts
+    # and of the disk are not also reports about backups (the leftover test
+    # makes its own).
+    (backups / "travelbook-20261207T120000Z.tar.enc").write_bytes(os.urandom(2048))
+    (backups / "travelbook-20261207T120000Z.tar.enc.sha256").write_bytes(b"0" * 64 + b"\n")
     state = tmp_path / "state"
     state.mkdir(exist_ok=True)
     (state / "current").write_text("IMAGE=sha256:" + "0" * 64 + "\n", encoding="utf-8")
     env_file = tmp_path / "travelbook.env"
     env_file.write_text("", encoding="utf-8")
+    subprocess.run([bash(), "-c", f'chmod 600 "{env_file.as_posix()}"'], check=True)
     log = tmp_path / "docker.log"
     environment = {
         **os.environ,
@@ -1514,7 +1843,11 @@ def watchdog_environment(tmp_path: Path, programs: dict[str, str] | None = None,
     }
     with_flock = {"flock": 'exit "${FLOCK_RC:-0}"'} if shutil.which("flock") is None else {}
     return (
-        stand_in_path(tmp_path, {**{"docker": DOCKER_WATCHDOG}, **with_flock, **(programs or {})}, environment),
+        stand_in_path(
+            tmp_path,
+            {**{"docker": DOCKER_WATCHDOG, "stat": STAT_OF_POSIX_HOST}, **with_flock, **(programs or {})},
+            environment,
+        ),
         log,
     )
 

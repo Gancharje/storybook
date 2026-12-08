@@ -19,6 +19,40 @@ PROJECT=travelbook # the ``name`` of compose.production.yaml
 
 # Where the operator keeps things. Each value can be replaced from the
 # environment of the script: the systemd units do it, the smoke test as well.
+: "${TRAVELBOOK_OPERATOR_FILE:=/etc/travelbook/operator.env}"
+
+# The settings of the operator (docs/runbook.md, step 7), read by a manual run
+# the same way the systemd units read them, before the defaults below fill
+# what is still unset. Only names that begin with TRAVELBOOK_ are taken, and
+# only when the caller has them unset: what an operator exports for one run
+# wins over the file, and the file wins over the defaults. A value is taken as
+# it is written, without the quotes it may wear; nothing is evaluated.
+read_operator_env() {
+    [ -f "$TRAVELBOOK_OPERATOR_FILE" ] || return 0
+    local line name value
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            '#'*) continue ;;
+            [A-Z_]*=*) ;;
+            *) continue ;;
+        esac
+        name="${line%%=*}"
+        value="${line#*=}"
+        case "$value" in
+            \"*\") value="${value#\"}"
+                value="${value%\"}" ;;
+            \'*\') value="${value#\'}"
+                value="${value%\'}" ;;
+        esac
+        if [ -z "${!name+x}" ]; then
+            export "$name=$value"
+        fi
+    done <"$TRAVELBOOK_OPERATOR_FILE"
+}
+
+read_operator_env
+
 : "${TRAVELBOOK_ENV_FILE:=/etc/travelbook/travelbook.env}"
 : "${TRAVELBOOK_STATE_DIR:=/var/lib/travelbook}"
 : "${TRAVELBOOK_BACKUP_DIR:=/var/backups/travelbook}"
@@ -60,7 +94,10 @@ failed() {
     esac
     where="${FUNCNAME[1]:-}"
     if [ "$BASH_SUBSHELL" -eq 0 ]; then
-        die "a command did not succeed: $name${where:+, in $where} (${BASH_SOURCE[1]##*/}, line ${BASH_LINENO[0]}, exit status $status)"
+        # The file and the line of the caller may be missing (a die from an
+        # ``||`` group reached through a function): the message names what
+        # failed, never its arguments, whatever it can say about the place.
+        die "a command did not succeed: $name${where:+, in $where} (${BASH_SOURCE[1]:-?}, line ${BASH_LINENO[0]:-?}, exit status $status)"
     fi
     exit "$status"
 }
@@ -95,8 +132,21 @@ check_prerequisites() {
     require_programs docker
     [ -f "$COMPOSE_FILE" ] || die "compose.production.yaml was not found: run the scripts from a checkout"
     [ -f "$TRAVELBOOK_ENV_FILE" ] ||
-        die "the environment file $TRAVELBOOK_ENV_FILE does not exist (docs/runbook.md, step 4)"
+        die "the environment file $TRAVELBOOK_ENV_FILE does not exist (docs/runbook.md, step 3)"
+    check_private_file "$TRAVELBOOK_ENV_FILE"
     compose config --quiet || die "compose.production.yaml cannot be read with this environment file"
+}
+
+# A file that holds a secret of the deployment is for its owner only: a group-
+# or world-readable environment or passphrase file is refused, not warned
+# about (found by the review). On a host that cannot say the mode (stat
+# fails), the check cannot decide and is skipped.
+check_private_file() { # $1 = file
+    local mode
+    mode="$(stat -c %a "$1" 2>/dev/null)" || return 0
+    if [ "$((8#$mode & 8#077))" -ne 0 ]; then
+        die "$1 is readable by more than its owner: chmod 600 (docs/runbook.md, step 3)"
+    fi
 }
 
 # The image reference of a release: immutable, or refused. Two forms are
@@ -467,8 +517,8 @@ live_media_listing() { # $1 = an application image ID
 #   media.sha256     "<sha256>  <path>" of every file, read back from media.tar
 #   SHA256SUMS       the sums of the five files above
 #   manifest.txt     the time of the backup and the image of the release
-# It is stored as one encrypted archive, travelbook-<time>.tar.enc, with its
-# SHA-256 next to it. Only the encrypted archive is kept and copied.
+# Only the encrypted archive is kept and copied; its format is described where
+# it is written, in backup_pack below.
 
 backup_directory() {
     mkdir -p "$TRAVELBOOK_BACKUP_DIR"
@@ -479,15 +529,78 @@ backup_directory() {
 # backups, named so that only these scripts remove it.
 new_set_directory() { mktemp -d "$TRAVELBOOK_BACKUP_DIR/.set-XXXXXXXX"; }
 
+# ---- Backups ------------------------------------------------------------------
+#
+# A backup set is a directory that holds:
+#   database.dump    the database, in the custom format of pg_dump
+#   media.tar        every private file
+#   migrations.txt   the migrations the database records as applied
+#   tables.txt       "<table> <rows>" of every table
+#   media.sha256     "<sha256>  <path>" of every file, read back from media.tar
+#   SHA256SUMS       the sums of the five files above
+#   manifest.txt     the time of the backup and the image of the release
+# It is stored as one authenticated encrypted archive,
+# travelbook-<time>.tar.enc:
+#
+#   [ 512-byte header ][ AES-256-CTR of the tar, salted ][ HMAC-SHA256 ]
+#
+# The header is text, five lines of 80 bytes and newline padding to 512, so
+# that the places of the values are fixed:
+#   travelbook-backup encrypted v2 / cipher=aes-256-ctr /
+#   kdf=pbkdf2-hmac-sha256 iter=600000 / iv=<32 hex> / plain_sha256=<64 hex>
+# The tar is encrypted by OpenSSL, which derives its key from the passphrase
+# file (PBKDF2-HMAC-SHA256, 600000 iterations, a random salt it writes into
+# the stream) and encrypts with a fresh random initialization vector named in
+# the header. The HMAC-SHA256 at the end covers header, vector and ciphertext;
+# it is keyed by a second derivation of the passphrase, over the vector and
+# the label travelbook-mac-v1, computed by deploy/backup_crypto.py (ruling on
+# the review: encrypt-then-MAC, verified before anything is decrypted). The
+# sum next to the archive covers the whole file.
+
+ARCHIVE_HEADER_BYTES=512
+ARCHIVE_MAC_BYTES=32
+# The value of ``plain_sha256=`` starts at 4 lines of 80 bytes plus the length
+# of the name: the one place that is patched after the plaintext was hashed.
+ARCHIVE_PLAIN_DIGEST_OFFSET=333
+
+# Writes the header. The digest of the plaintext arrives after the archive was
+# streamed, so the pack writes zeros here and patches the place afterwards.
+write_archive_header() { # $1 = file, $2 = iv (hex), $3 = plain digest (hex)
+    {
+        printf '%-79s\n%-79s\n%-79s\n%-79s\n%-79s\n' \
+            "travelbook-backup encrypted v2" "cipher=aes-256-ctr" \
+            "kdf=pbkdf2-hmac-sha256 iter=600000" "iv=$2" "plain_sha256=$3"
+        printf '%112s' " " | tr ' ' '\n'
+    } >"$1"
+}
+
+# Reads the header: sets archive_iv and archive_plain_digest, or refuses.
+read_archive_header() { # $1 = archive
+    local header line
+    header="$(head -c "$ARCHIVE_HEADER_BYTES" "$1")"
+    # The lines are padded to 80 bytes: read trims the padding of the first.
+    read -r line <<<"$header" || true
+    [ "$line" = "travelbook-backup encrypted v2" ] ||
+        die "$(basename "$1") is not an archive of this application"
+    archive_iv="$(sed -n 's/^iv=\([0-9a-f]\{32\}\) */\1/p' <<<"$header")"
+    archive_plain_digest="$(sed -n 's/^plain_sha256=\([0-9a-f]\{64\}\) */\1/p' <<<"$header")"
+    [ -n "$archive_iv" ] && [ -n "$archive_plain_digest" ] ||
+        die "$(basename "$1") has an incomplete header"
+}
+
+# The helper that authenticates an archive: the one place where the MAC key
+# exists, in the memory of that process alone.
+backup_crypto() {
+    python3 "$REPO_ROOT/deploy/backup_crypto.py" "$@"
+}
+
 # Checks the passphrase file and sets the arguments of openssl for it.
 encryption_options() {
-    require_programs openssl
+    require_programs openssl python3
     [ -s "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE" ] ||
-        die "the passphrase file $TRAVELBOOK_BACKUP_PASSPHRASE_FILE is missing or empty (docs/runbook.md, step 6)"
-    if [ "$(stat -c %a "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE")" != 600 ]; then
-        say "WARNING: $TRAVELBOOK_BACKUP_PASSPHRASE_FILE should be readable by its owner only (chmod 600)"
-    fi
-    ENCRYPTION=(-aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 -pass "file:$TRAVELBOOK_BACKUP_PASSPHRASE_FILE")
+        die "the passphrase file $TRAVELBOOK_BACKUP_PASSPHRASE_FILE is missing or empty (docs/runbook.md, step 5)"
+    check_private_file "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE"
+    ENCRYPTION=(-aes-256-ctr -pbkdf2 -iter 600000 -md sha256 -pass "file:$TRAVELBOOK_BACKUP_PASSPHRASE_FILE")
 }
 
 # Refuses anything but a directory these scripts made under the backup
@@ -577,19 +690,40 @@ backup_verify() {
     say "verified by restoring: the tables have the recorded row counts and every file reads back"
 }
 
-# Packs a verified set into an encrypted archive and removes the set. Prints
-# the path of the archive. $1 = the directory.
+# Packs a verified set into an authenticated encrypted archive and removes the
+# set. Prints the path of the archive. $1 = the directory.
 backup_pack() {
-    local work="$1" created archive
+    local work="$1" created archive iv digest
     check_set_directory "$work"
     created="$(sed -n 's/^created=//p' "$work/manifest.txt")"
     [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
     archive="$TRAVELBOOK_BACKUP_DIR/travelbook-$created.tar.enc"
     [ ! -e "$archive" ] || die "$archive exists already"
-    # Neither program prints; should one, it must not land in the path.
-    tar -C "$work" -cf "$archive.plain" . 1>&2
-    openssl enc "${ENCRYPTION[@]}" -in "$archive.plain" -out "$archive" 1>&2
-    rm -f -- "$archive.plain"
+    encryption_options
+    partial_archive="$archive.tmp"
+    # The archive is streamed: tar into the cipher into ``.tmp`` -- the
+    # plaintext of the set is never a file on the disk of the backups (found
+    # by the review: on a full disk it stayed there). The digest of the
+    # plaintext goes into the header afterwards, at its fixed place; the
+    # header is written first with that place kept empty.
+    iv="$(openssl rand -hex 16)"
+    write_archive_header "$partial_archive" "$iv" "$(printf '0%.0s' {1..64})"
+    # The cipher is appended: ``openssl -out`` would cut the header off again.
+    if ! tar -C "$work" -cf - . |
+        tee >(sha256sum >"$work/plain.sha256") |
+        openssl enc "${ENCRYPTION[@]}" -iv "$iv" >>"$partial_archive"; then
+        rm -f -- "$work/plain.sha256" "$partial_archive"
+        die "the set could not be encrypted"
+    fi
+    digest="$(awk '{ print $1 }' "$work/plain.sha256")"
+    rm -f -- "$work/plain.sha256"
+    printf '%s' "$digest" |
+        dd of="$partial_archive" bs=1 seek=$ARCHIVE_PLAIN_DIGEST_OFFSET conv=notrunc status=none
+    backup_crypto append-mac "$partial_archive" \
+        --pass-file "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE" --salt-hex "$iv" 1>&2 ||
+        { rm -f -- "$partial_archive"; die "the archive could not be authenticated"; }
+    mv -f -- "$partial_archive" "$archive"
+    partial_archive=""
     (cd "$TRAVELBOOK_BACKUP_DIR" && sha256sum "travelbook-$created.tar.enc" >"$archive.sha256")
     remove_set_directory "$work"
     printf '%s\n' "$archive"
@@ -617,7 +751,12 @@ backup_prune_target() {
 }
 
 # Copies an archive and its sum to the target, and reads the copy back.
-# $1 = the archive, $2 = yes|no.
+# $1 = the archive, $2 = yes|no. A run without --no-copy and without a target
+# fails: a backup that stays on this host is lost with it, and silence would
+# leave the watchdog green (found by the review). A copy over SSH runs without
+# a terminal: an unknown host key or an unreachable host must fail the copy
+# instead of hanging for the unit's three hours, which BatchMode makes so; the
+# host key of the target is pinned by the operator (docs/runbook.md, step 8).
 backup_copy() {
     local archive="$1" target
     if [ "$2" != yes ]; then
@@ -625,19 +764,19 @@ backup_copy() {
         return 0
     fi
     if [ -z "$TRAVELBOOK_BACKUP_TARGET" ]; then
-        say "WARNING: TRAVELBOOK_BACKUP_TARGET is not set: this backup stays on the host and is lost with it"
-        return 0
+        die "TRAVELBOOK_BACKUP_TARGET is not set: this backup is refused because it would stay on this host and be lost with it. Set the target in $TRAVELBOOK_OPERATOR_FILE (docs/runbook.md, step 8), or run deploy/backup.sh --no-copy on purpose"
     fi
     require_programs rsync
     target="${TRAVELBOOK_BACKUP_TARGET%/}/"
+    local -a rsync_options=(--archive --checksum)
     case "$target" in
-        *:*) ;;
+        *:*) rsync_options+=(--rsh="ssh -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes") ;;
         *) [ -d "$target" ] || die "TRAVELBOOK_BACKUP_TARGET is not a directory: $target" ;;
     esac
-    rsync --archive --checksum -- "$archive" "$archive.sha256" "$target" ||
+    rsync "${rsync_options[@]}" -- "$archive" "$archive.sha256" "$target" ||
         die "the backup could not be copied to $TRAVELBOOK_BACKUP_TARGET"
     # A second pass with checksums finds nothing left to transfer, or the copy differs.
-    if [ -n "$(rsync --archive --checksum --dry-run --itemize-changes -- "$archive" "$archive.sha256" "$target")" ]; then
+    if [ -n "$(rsync "${rsync_options[@]}" --dry-run --itemize-changes -- "$archive" "$archive.sha256" "$target")" ]; then
         die "the copy of the backup differs from the backup"
     fi
     say "copied off the host and read back"
@@ -667,19 +806,31 @@ backup_finalize() {
     printf '%s\n' "$archive"
 }
 
-# Opens an encrypted archive into $2, an empty directory, and checks every sum:
-# the one next to the archive and the ones inside it. $1 = the archive.
+# Opens an authenticated encrypted archive into $2, an empty directory, and
+# checks every protection before anything is used: the sum next to the
+# archive, the HMAC at its end, and the digest of the decrypted tar -- only
+# then tar runs. $1 = the archive.
 backup_unpack() {
-    local archive="$1" work="$2" name
+    local archive="$1" work="$2" name digest
     name="$(basename "$archive")"
-    if [ -f "$archive.sha256" ]; then
-        (cd "$(dirname "$archive")" && sha256sum --check --quiet "$name.sha256") ||
-            die "$name does not match the sum next to it"
-    else
-        say "WARNING: $name has no sum next to it; only the sums inside the archive are checked"
-    fi
-    openssl enc -d "${ENCRYPTION[@]}" -in "$archive" -out "$work/set.tar" ||
+    [ -f "$archive.sha256" ] ||
+        die "$name has no sum next to it: refused (docs/runbook.md, Back up)"
+    (cd "$(dirname "$archive")" && sha256sum --check --quiet "$name.sha256") ||
+        die "$name does not match the sum next to it"
+    encryption_options
+    read_archive_header "$archive"
+    backup_crypto verify "$archive" --pass-file "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE" \
+        --salt-hex "$archive_iv" ||
+        die "$name does not match its authentication code: changed, or a wrong passphrase"
+    local cipher_bytes=$(( $(stat -c %s "$archive") - ARCHIVE_HEADER_BYTES - ARCHIVE_MAC_BYTES ))
+    [ "$cipher_bytes" -gt 0 ] || die "$name holds no encrypted archive"
+    tail -c +$((ARCHIVE_HEADER_BYTES + 1)) "$archive" | head -c "$cipher_bytes" |
+        openssl enc -d "${ENCRYPTION[@]}" -iv "$archive_iv" -out "$work/set.tar" ||
         die "$name cannot be decrypted with the passphrase of this host"
+    digest="$(sha256sum "$work/set.tar")"
+    digest="${digest%% *}"
+    [ "$digest" = "$archive_plain_digest" ] ||
+        die "$name does not hold what its header promises: the decrypted archive is refused"
     # Only the members a set is made of are taken out: nothing else, whatever
     # the archive holds.
     tar -C "$work" -xf "$work/set.tar" ./database.dump ./media.tar ./migrations.txt ./tables.txt \

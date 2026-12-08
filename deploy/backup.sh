@@ -74,6 +74,13 @@ finish() {
         say "starting web and worker again"
         start_stack "$image_before" || say "ERROR: web and worker did not come back: deploy/deploy.sh <image>"
     fi
+    # The archive being written is the only file of a backup outside a set
+    # directory: removed when the run did not finish it (the watchdog reports
+    # one that a kill -9 left behind).
+    if [ -n "${partial_archive:-}" ] && [ -e "$partial_archive" ]; then
+        rm -f -- "$partial_archive"
+        say "the archive that was not finished was removed"
+    fi
     if [ -n "$on_disk" ] && [ -d "$on_disk" ]; then
         if [ "$complete" = no ]; then
             say "an incomplete set was left in $on_disk (plaintext, owner root only): remove the directory when the cause is fixed"

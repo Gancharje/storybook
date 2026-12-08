@@ -155,6 +155,12 @@ newest="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type f -name 'travelbook-*.
     sort | tail -n 1)"
 if [ -z "$newest" ]; then
     report "no backup in $TRAVELBOOK_BACKUP_DIR"
+elif [ ! -f "$newest.sha256" ]; then
+    report "the newest backup has no sum next to it: $newest"
+elif [ "$(stat -c %s "$newest" 2>/dev/null || printf 0)" -le $((ARCHIVE_HEADER_BYTES + ARCHIVE_MAC_BYTES)) ]; then
+    # A name alone says nothing: an archive cut short by a full disk must not
+    # pass as the newest backup (found by the review).
+    report "the newest backup is empty or truncated: $newest"
 elif [ -n "$(find "$newest" -mmin +1560)" ]; then
     report "the newest backup is older than 26 hours: $newest"
 fi
@@ -164,6 +170,11 @@ leftover="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type d -name '.set-*' |
     sort | sed -n 1p)"
 if [ -n "$leftover" ]; then
     report "a backup set in plaintext was left behind in $leftover (deploy/backup.sh --finalize, or remove it)"
+fi
+partial="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type f -name 'travelbook-*.tmp' |
+    sort | sed -n 1p)"
+if [ -n "$partial" ]; then
+    report "an archive that was not finished was left behind in $partial (removed by the next backup, or remove it)"
 fi
 
 if [ "$problems" -eq 0 ]; then say "watchdog: all is well"; fi

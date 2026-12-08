@@ -21,6 +21,7 @@ nothing here is a claim that the site is up (G6).
 | `deploy/manage.sh` | A management command in the web container (`createinvite`) |
 | `deploy/common.sh` | The functions the scripts share; not a command |
 | `deploy/known_migrations.py` | Reads, in an image, which migrations of a backup it does not know |
+| `deploy/backup_crypto.py` | Computes and verifies the authentication of a backup archive; not a command |
 | `deploy/smoke_state.py` | Synthetic state for the smoke test in CI; never used on a server |
 | `deploy/systemd/` | A timer each for the backup and the watchdog |
 | `.github/workflows/release.yml` | Builds and pushes the image of a commit of `main`, by hand |
@@ -60,9 +61,12 @@ In this order; each one blocks what comes after it.
    the server with `docker login` and never into a file of the repository.
 8. **A backup target outside the host:** a directory that is mounted on the
    server (network or encrypted storage), or `user@host:/path` reached over
-   SSH with a key of its own. Without one, every backup stays on the host and
-   is lost with it; the script says so on every run. Nothing is bought for it
-   by this project.
+   SSH with a key of its own. The backup fails while no target is set: a
+   backup that stays on this host is lost with it. `--no-copy` says on
+   purpose that this run stays on the host. For a target over SSH, pin the
+   host key first, and check its fingerprint through a channel you trust:
+   `ssh-keyscan -t ed25519 <the target host> >> ~/.ssh/known_hosts`. Nothing
+   is bought for the target by this project.
 9. **On GitHub:** an environment named `release` with protection rules (at
    least one reviewer who must approve, and `main` as the only deployment
    branch), and the check `production-smoke` added to the required checks of
@@ -95,11 +99,12 @@ As the user that runs Docker, from a checkout of the repository at
    `POSTGRES_PASSWORD`.
 5. **The passphrase of the backups**, a long line of your own in
    `/etc/travelbook/backup-passphrase`, `chmod 600`, and the same line in the
-   password manager. It encrypts every backup (AES-256-CBC with PBKDF2, 200000
-   rounds). It is not authenticated encryption: a changed archive is detected
-   by its SHA-256 sums, inside and out, but somebody who can rewrite the whole
-   backup store is not kept from forging one. Keep the sum of an archive
-   where the archive is not.
+   password manager. It seals every backup (AES-256-CTR, authenticated with
+   HMAC-SHA256 before anything is decrypted; `deploy/backup_crypto.py` and
+   `docs/decisions.md`, ADR-0054, say how). Without it the backups open for
+   nobody; without the authentication a changed archive is refused, and the
+   sum next to an archive catches one that was replaced as a whole — keep
+   that sum where the archive is not.
 6. **The registry**, for a private package only:
    `docker login ghcr.io` with the token that reads packages.
 7. **Operator settings**, when they differ from the defaults, in
@@ -198,9 +203,13 @@ The timer does the same every night at 03:30 UTC. What a run does:
 3. The set is verified by restoring it: the dump into a scratch database that
    is compared table by table with the recorded row counts, the archive read
    back and compared file by file. A backup that fails here is not a backup.
-4. The set is encrypted into `/var/backups/travelbook/travelbook-<time>.tar.enc`,
-   with its SHA-256 next to it, and the plaintext set is removed.
-5. The archive and its sum are copied to the target and the copy is read back.
+4. The set is encrypted into `/var/backups/travelbook/travelbook-<time>.tar.enc`
+   while it streams (its plaintext is never a file next to the archive),
+   authenticated, and the plaintext set is removed. The SHA-256 of the
+   archive sits next to it.
+5. The archive and its sum are copied to the target and the copy is read
+   back. A run without a target fails: set one, or pass `--no-copy` on
+   purpose.
 
 * **Retention:** 14 days on the host, 30 days on a target that is a directory
   of this host; a target on another host keeps its copies until they are
