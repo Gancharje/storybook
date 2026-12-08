@@ -35,6 +35,7 @@ from tests.l2 import (
     one_long_topic_per_photo,
     reconciled,
     run,
+    runs_the_handler,
     split_of,
     union,
 )
@@ -59,6 +60,7 @@ def photos(monkeypatch):
 
 
 @pytest.mark.parametrize("total", [18, 200])
+@runs_the_handler
 def test_every_photo_of_the_corpus_is_in_a_topic_of_one_call(world, trip, photos, total):
     """AC04: the union of the topics covers all 18, and all 200, in one call."""
     Corpus(world, trip, photos, total)
@@ -89,6 +91,7 @@ def test_every_photo_of_the_corpus_is_in_a_topic_of_one_call(world, trip, photos
 # --- Chunks and the call that reconciles them ---------------------------------
 
 
+@runs_the_handler
 def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, trip, photos):
     """AC04, PE-06 accepted: 200 photos in four chunks and one more call; the
     last photo is in a topic of the final answer, and every other one too. The
@@ -199,6 +202,7 @@ def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, tri
     assert counts(trip) == (len(groups), 200, 1, 1, 1, 0)
 
 
+@runs_the_handler
 def test_a_grouping_made_in_chunks_is_not_made_again(world, trip, photos):
     """A second run for the same photos and versions makes no call: not a
     chunk, not the reconciliation, and no record."""
@@ -212,6 +216,7 @@ def test_a_grouping_made_in_chunks_is_not_made_again(world, trip, photos):
     assert counts(trip) == before
 
 
+@runs_the_handler
 def test_the_reconciliation_leaves_the_last_photo_in_no_topic_and_nothing_is_stored(
     world, trip, photos
 ):
@@ -248,6 +253,7 @@ def test_the_reconciliation_leaves_the_last_photo_in_no_topic_and_nothing_is_sto
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_a_chunk_that_leaves_one_of_its_photos_out_is_refused_before_any_reconciliation(
     world, trip, photos
 ):
@@ -273,6 +279,7 @@ def test_a_chunk_that_leaves_one_of_its_photos_out_is_refused_before_any_reconci
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_a_chunk_that_names_a_photo_of_another_chunk_is_refused(world, trip, photos):
     Corpus(world, trip, photos, 200)
 
@@ -290,6 +297,7 @@ def test_a_chunk_that_names_a_photo_of_another_chunk_is_refused(world, trip, pho
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts(
     world, trip, photos
 ):
@@ -315,6 +323,7 @@ def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_an_index_that_grows_over_the_budget_after_the_first_chunk_stops_the_job(
     world, trip, photos
 ):
@@ -341,6 +350,7 @@ def test_an_index_that_grows_over_the_budget_after_the_first_chunk_stops_the_job
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_the_final_answer_names_no_topic_of_a_chunk(world, trip, photos):
     """A topic a chunk proposed is not one the final answer declares: a
     relation to it is refused."""

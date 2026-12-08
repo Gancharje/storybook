@@ -65,14 +65,18 @@ def models_in_settings():
         yield
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def paid_calls_outside_a_transaction(transactional_db):
-    """The job of L2 is run outside any transaction: its handler refuses to
-    pay for a call inside one (``l2_job._ask``), as the gateway requires of a
-    paid call. A test module that runs the handler imports this fixture (an
-    autouse fixture of a helper module is one the module collects by
-    importing), and ``transactional_db`` takes precedence over a plain
-    ``django_db`` mark (pytest-django)."""
+    """A database the tests of the handler use outside a transaction. The
+    handler of L2 refuses to pay for a call inside one (``l2_job._ask``), as
+    the gateway requires of a paid call; ``transactional_db`` takes
+    precedence over a plain ``django_db`` mark (pytest-django)."""
+
+
+# What the tests that run a handler (``run``, or a helper that calls it) are
+# marked with: they alone need the database outside a transaction, and the
+# tests that only read or write records keep the faster rolled-back one.
+runs_the_handler = pytest.mark.usefixtures("paid_calls_outside_a_transaction")
 
 
 def cases() -> list[dict]:

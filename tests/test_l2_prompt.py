@@ -365,19 +365,18 @@ def test_the_estimate_is_conservative_and_not_a_count():
     punctuation and the whitespace of JSON among them -- one of its own. It is
     not a proven upper bound: a tokenizer may spend more than this on text it
     has never seen, and the measured numbers come with the live gate of
-    PR-32 (ADR-0038)."""
+    PR-32 (ADR-0038). The numbers are pinned here, not derived from the
+    formula the estimator is."""
     assert l2.estimate_tokens("") == 0
     assert l2.estimate_tokens("a" * 101) == 51  # two characters of ASCII a token, rounded up
     assert l2.estimate_tokens("Чашка") == 5  # one token a character of anything else
     assert l2.estimate_tokens("a Ч") == 3  # the space is a token of its own
     assert l2.estimate_tokens("a,b") == 3  # so is the punctuation of JSON
     assert l2.estimate_tokens('{"a": 1}') == 8  # a run of one character is its half rounded up
-    for text in (
-        "asset:01234567-89ab-cdef-0123-456789abcdef",
-        "Чашка кофе на столе",
-        "a" * 7 + "б",
-    ):
-        assert l2.estimate_tokens(text) >= len(text) // 2
+    # A reference of the wire, a Russian sentence, and the two mixed.
+    assert l2.estimate_tokens("asset:01234567-89ab-cdef-0123-456789abcdef") == 23
+    assert l2.estimate_tokens("Чашка кофе на столе") == 19
+    assert l2.estimate_tokens("a" * 7 + "б") == 5
 
 
 def test_the_budget_the_reserve_and_the_chunks_are_whole_numbers():

@@ -12,7 +12,7 @@ from django.db import transaction
 from tests import handoff
 from tests.l1 import MODEL as L1_MODEL
 from tests.l1 import Gateway, Task, codes, for_photo
-from tests.l2 import Model, answering, run
+from tests.l2 import Model, answering, run, runs_the_handler
 from tests.l2 import models_in_settings as models_in_settings
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.test_assets_services import add, remove, upload
@@ -40,6 +40,7 @@ def analysed(trip, accepted, revision):
 # stand-ins run under, as everywhere in the tests of L2.
 
 
+@runs_the_handler
 def test_the_grouping_reads_the_photos_the_trip_really_holds(trip, private_media):
     """Two photos uploaded through the service of PR-04, analysed by the real
     job of L1, grouped by the job of L2: every photo the grouping holds is a
@@ -85,6 +86,7 @@ def test_the_grouping_reads_the_photos_the_trip_really_holds(trip, private_media
     )
 
 
+@runs_the_handler
 def test_the_grouping_of_a_real_trip_is_stale_when_a_photo_is_removed(trip, private_media):
     """A photo removed from the trip is no longer one the grouping counts, and
     the grouping is not the one in force until the trip is grouped again."""
