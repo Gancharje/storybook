@@ -1206,6 +1206,20 @@ that the trip context cost no steps, and that an empty plan was accepted.
     they are stored keyed by their stage number, and the records of a stage
     carry their number, so the order of the output is never a fact the plan
     depends on.
+12. The subject of a claim draft lies in the scope of its funnel, and a
+    variant that shows photos drafts nothing: one rule judges the subject on
+    both sides — `interview.planning.subject_in_scope`, which the
+    validation of a plan calls here and the session of PR-11 calls when it
+    stores a chosen answer. For a topic funnel the subject is the topic
+    itself, a member photo of it, an object that lies in a member photo, or
+    an observation made on a member photo; for a memory funnel, the memory
+    itself, a topic it stands on, the photos it stands on, and the objects
+    and the observations on those photos; the reserved trip scope, another
+    topic and a memory outside the funnel are outside. What the trip-scope
+    funnel of the trip context drafts is the session's rule to govern. N11
+    of the handoff ("attach claimed favorite to hero selection") is
+    refused at both drafts: an option of a `photo` variant carries no
+    claim draft and no request draft — the choice there is the photo.
 
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the
