@@ -14,8 +14,10 @@ real job where the retry matters.
 
 import copy
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 
 from tests import handoff
 from tests.l1 import (
@@ -185,13 +187,18 @@ def test_a_photo_nobody_has_got_to_yet_blocks_the_barrier_too(trip):
     }
 
 
-def test_the_failure_shown_is_the_last_one(trip):
+def test_the_failure_shown_is_the_last_one(trip, monkeypatch):
     """Two attempts on one photo are two transactions in production, each with
-    its own moment. Both are made here through the real job: the first
-    refusal is replaced, as the reason shown, by the failure of the retry."""
+    its own moment. Both are made here through the real job, with the clock
+    forced a second apart, so that the ordering of the failures is the test's
+    and not the wall clock's: the reason shown is the retry's, not the first
+    attempt's."""
     [photo] = photos_added(trip, 1)
     asset_ref = photo["ref"]
     revision = trips_services.revision_in_force(trip).number
+
+    clock = {"now": timezone.now()}
+    monkeypatch.setattr(timezone, "now", lambda: clock["now"])
 
     refused_box = for_photo(handoff.example("l1"), asset_ref)
     refused_box["objects"][0]["bbox_xyxy"] = [0.8, 0.2, 0.1, 0.7]  # N01
@@ -199,12 +206,20 @@ def test_the_failure_shown_is_the_last_one(trip):
         l1_job.make_handler(Gateway(refused_box), model_id=MODEL)(
             Task(trip, asset_ref, revision=revision)
         )
+    clock["now"] = clock["now"] + timedelta(seconds=1)
     unreadable = copy.deepcopy(for_photo(handoff.example("l1"), asset_ref))
     unreadable["requests"][0]["subject_ref"] = "observation:ghost"
     with pytest.raises(ApiError):
         l1_job.make_handler(Gateway(unreadable), model_id=MODEL)(
             Task(trip, asset_ref, revision=revision, attempts=2)
         )
+
+    kept = PhotoAnalysis.objects.filter(trip=trip, asset_ref=asset_ref).order_by("created_at")
+    assert [row.failure["problems"][0]["path"] for row in kept] == [
+        "$.objects[0].bbox_xyxy",
+        "$.requests[0].subject_ref",
+    ]
+    assert kept[0].created_at < kept[1].created_at
 
     [state] = analysis.coverage(trip, versions()).states
     assert state.status == "failed"
@@ -239,18 +254,19 @@ def test_a_photo_the_owner_removed_is_not_counted(trip):
     )
 
 
-def test_coverage_costs_two_queries_whatever_the_number_of_photos(
-    world, trip, photos, django_assert_num_queries
+def test_coverage_costs_a_few_queries_whatever_the_number_of_photos(
+    trip, django_assert_num_queries
 ):
     """Whatever the number of photos: what is accepted and the last failure
-    per photo, in two queries (the photos come from the stand-in here; on the
-    real road the readiness adds two constant queries, never one per photo)."""
-    assets = trip_with(world, trip, photos, 200)
-    store(*rows(trip, assets[:199], status="accepted"))
-    store(*rows(trip, assets[199:], status="failed"))
-    with django_assert_num_queries(2):
+    per photo, in two queries, and the two answers of the trips services
+    about the photos -- four in all, on the real road, never one per photo."""
+    added = photos_added(trip, 12)
+    store(*rows(trip, added[:11], status="accepted"))
+    store(*rows(trip, added[11:], status="failed"))
+    with django_assert_num_queries(4):
         found = analysis.coverage(trip, versions())
-    assert len(found.accepted) == 199
+    assert len(found.accepted) == 11
+    assert found.outstanding == (the_ref(added[11]),)
 
 
 def test_the_barrier_blocks_while_a_photo_is_not_ready_yet(trip, monkeypatch):

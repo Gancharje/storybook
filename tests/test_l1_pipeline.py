@@ -547,16 +547,27 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     (written once)."""
     first = run(trip, Gateway(handoff.example("l1")))
     monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
-    second = run(trip, Gateway(handoff.example("l1")))
+    other_description = handoff.example("l1")
+    other_description["description"] = "На столе чашка, и рядом лежит ложка."
+    second = run(trip, Gateway(other_description))
     assert first["analysis_id"] != second["analysis_id"] and second["reused"] is False
     assert [row.prompt_version for row in PhotoAnalysis.objects.order_by("created_at")] == [
         "10ae7b9aea31bba27a3dc0736a19c97ada130c3c2b450f134011a2961b638a06",
         "f" * 64,
     ]
-    # Every generation makes the request for the photo itself, with its own
-    # description; the older one is left for the lifecycle to end (PR-19).
+    # Every generation makes the request for the photo itself, carrying the
+    # description of its own analysis -- the one in force always has a
+    # request that says what its generation saw; the older one is left for
+    # the lifecycle to end (PR-19).
     mine = trip.component_requests.filter(type="V01").order_by("created_at")
-    assert [request.description for request in mine] == [DESCRIPTION, DESCRIPTION]
+    assert [request.description for request in mine] == [
+        DESCRIPTION,
+        "На столе чашка, и рядом лежит ложка.",
+    ]
+    new = PhotoAnalysis.objects.get(pk=second["analysis_id"])
+    assert new.photo_request.description == "На столе чашка, и рядом лежит ложка."
+    old = PhotoAnalysis.objects.get(pk=first["analysis_id"])
+    assert old.photo_request.description == DESCRIPTION
 
     # Both generations are on record; only the newer one is in force.
     old = PhotoAnalysis.objects.get(pk=first["analysis_id"])
@@ -855,6 +866,25 @@ def test_the_validator_and_what_accept_stores_agree_for_every_case(
         assert (refused["path"], refused["code"]) in codes(pre), refused
         assert isinstance(outcome, ApiError) and outcome.status == 422, refused
         assert (refused["path"], refused["code"]) in codes(outcome.details["problems"]), refused
+
+
+def test_the_parity_holds_where_only_the_second_stage_refuses(world, trip, photos, private_media):
+    """A refusal of the validator's second stage -- a request that names a
+    request declared after it, which only the progressive declaration of the
+    requests can see -- is the writer's refusal too, at the same path: the
+    parity of the kit is not made of stage-1 findings alone."""
+    asset = one_photo(world, trip, photos, private_media, "asset:pe01")
+    output = case("pe-01.json")
+    later = copy.deepcopy(output["requests"][0])
+    later["local_id"] = "r-cup2"
+    output["requests"][0]["subject_ref"] = "request:r-cup2"
+    output["requests"].append(later)
+    assert l1.output_problems(output, asset_ref="asset:pe01") == []  # the first stage passes
+
+    pre, outcome = asked_and_stored(trip, asset, output, "asset:pe01")
+    assert codes(pre) == [("$.requests[0].subject_ref", "ref")], codes(pre)
+    assert isinstance(outcome, ApiError) and outcome.status == 422
+    assert codes(pre) == codes(outcome.details["problems"])
 
 
 def test_an_artifact_that_is_the_whole_photo_names_no_object(world, trip, photos, private_media):

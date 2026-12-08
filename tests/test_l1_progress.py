@@ -136,6 +136,19 @@ def test_without_a_model_the_page_answers_not_configured(trip):
     assert "Photo by photo" not in content and "Photos</dt>" not in content
 
 
+@override_settings(RUNWARE_MODEL_L1="")
+def test_nobody_else_reads_the_progress_even_without_a_model(trip):
+    """The 503 of a deployment without a model is not a way to learn whether
+    a trip exists: a person who is not the owner still gets the 404, on the
+    route and on the page, as they would with a model configured."""
+    add_photos(trip, Upload(*make_photos.photo(1)))
+    peter = User.objects.create_user("peter", password="a passphrase for the test")
+    assert api(peter).get(api_route(trip)).status_code == 404
+    assert api(peter).get(page_route(trip)).status_code == 404
+    # The owner's answer is the 503: the two are told apart where it is theirs.
+    assert api(trip.owner).get(api_route(trip)).status_code == 503
+
+
 # --- The route -------------------------------------------------------------------
 
 
