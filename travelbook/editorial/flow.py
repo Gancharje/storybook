@@ -55,7 +55,7 @@ from django.conf import settings
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET as PLAN_CHAR_BUDGET
-from travelbook.editorial.assembly import build_input
+from travelbook.editorial.assembly import PlanInput, build_input
 from travelbook.editorial.handlers import SnapshotSource
 from travelbook.editorial.manuscript import (
     PLANNED,
@@ -396,6 +396,26 @@ def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_fo
     return _enqueue(trip, REVIEW, {"plan_id": str(plan.id), "after": after}, plan.revision.number)
 
 
+def _plan_already_made(job: Job, source: PlanInput) -> EditorialPlan | None:
+    """The plan this job's input already produced, when it did -- found before
+    the completer is asked: a job that runs again after its effect was stored
+    pays for no second plan and spends no replan. A first plan is the plan of
+    this revision with the same input and no predecessor; a replan is the
+    plan that superseded the plan of the review the job names."""
+    named = _payload(job).get("replan_of")
+    if named is None:
+        return EditorialPlan.objects.filter(
+            trip_id=job.trip_id,
+            revision__number=job.revision,
+            input_hash=source.input_hash,
+            supersedes__isnull=True,
+        ).first()
+    review = Review.objects.filter(pk=named).select_related("plan").first()
+    if review is None:
+        return None
+    return EditorialPlan.objects.filter(supersedes_id=review.plan_id).first()
+
+
 def plan_flow_handler(
     complete: Completer, build_snapshot: SnapshotSource, *, input_budget: int = PLAN_CHAR_BUDGET
 ) -> Handler:
@@ -403,18 +423,22 @@ def plan_flow_handler(
     made in the revision of the job; what this adds is the writing of it.
 
     A snapshot no plan can be made from raises 422 ``invalid_input`` before
-    anything is asked of the model. Delivered again, the plan is the one the
-    call already made and the jobs of the units are the ones already queued.
+    anything is asked of the model. Delivered again, the plan is the one this
+    input already made (``_plan_already_made``), and only the writes still
+    missing are enqueued: nothing that was written fails or is paid again.
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
         _revision_in_force(job)
         source = build_input(build_snapshot(job.trip, job.revision), budget=input_budget)
-        plan = make_plan(job.trip, source, complete, job=job, expected_revision=job.revision)
+        plan = _plan_already_made(job, source) or make_plan(
+            job.trip, source, complete, job=job, expected_revision=job.revision
+        )
+        in_force = manuscripts_in_force(plan)
         writes = [
             _enqueue(job.trip, WRITE, {"unit_ref": str(unit_ref(unit))}, plan.revision.number)
             for unit in ordered_units(plan)
-            if unit.texts.all()
+            if unit.texts.all() and unit.pk not in in_force
         ]
         return plan_result(plan) | {
             "replan_of": _payload(job).get("replan_of"),
