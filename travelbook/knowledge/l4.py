@@ -813,16 +813,16 @@ def _memory_problems(
                 )
 
 
-def validate(trip, revision: int, response: object, found: Read) -> list[Problem]:
+def validate(trip, revision: int, response: object, shown: Shown) -> list[Problem]:
     """What is wrong with an output of L4 for the trip at the revision, for
-    what ``found`` says the run covers: every rule of ``output_problems``, and
-    then -- only when those pass, so that the paths name what is there -- what
-    the trip answers about the memory it is asked to update, the photos it is
-    asked to keep apart, and every request it is asked for. Read-only: a
+    what ``shown`` says the call was shown: every rule of ``output_problems``,
+    and then -- only when those pass, so that the paths name what is there --
+    what the trip answers about the memory it is asked to update, the photos
+    it is asked to keep apart, and every request it is asked for. Read-only: a
     repair gets the chance to fix what would have been refused only after the
     call was paid for."""
     problems = Problems()
-    problems.extend(output_problems(response, shown=found.shown))
+    problems.extend(output_problems(response, shown=shown))
     if problems or not isinstance(response, dict):
         return problems.items
     declared = {(item.kind, item.token) for item in local_ids(response)}
@@ -839,7 +839,7 @@ def validate(trip, revision: int, response: object, found: Read) -> list[Problem
                 item,
                 producer=PRODUCER,
                 local=local,
-                original_text=found.shown.read,
+                original_text=shown.read,
                 path=f"$.requests[{index}]",
             )
         )
@@ -961,7 +961,7 @@ def apply(
         found = pending(trip, payload, revision.number)
         if not found.entries:
             return Applied(None, False, dict.fromkeys(COUNTS, 0))
-        problems = validate(trip, revision.number, response, found)
+        problems = validate(trip, revision.number, response, found.shown)
         if problems:
             raise refusal(problems)
         hash_ = found.input_hash()
