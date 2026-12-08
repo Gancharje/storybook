@@ -201,6 +201,15 @@ def _listed(data: Mapping, key: str, problems: Problems, name: str) -> list[Ref]
     return found
 
 
+def subject_of(record: object) -> Ref | None:
+    """The reference a request record is about, as its ``subject_ref`` names
+    it; None for a record that offers no subject."""
+    if not isinstance(record, dict):
+        return None
+    value = record.get("subject_ref")
+    return ref_of(value, "subject_ref") if isinstance(value, str) else None
+
+
 def _refused(problems: Problems):
     """The 422 of a snapshot no plan can be made from, in the shape of a
     refusal under a code of its own."""
@@ -277,9 +286,17 @@ class Snapshot:
         # The protected records that exist: those an input that does not fit
         # keeps whole.
         self.protected_records = frozenset(ref for ref in self.protected if ref in self.records)
-        self.shows = {
-            ref: frozenset({ref}) | supplied_in(record) for ref, record in self.requests.items()
-        }
+        # What a visual request puts on the page: itself and its subject. A
+        # request names its subject; a record that offers none keeps the
+        # wider rule -- everything it mentions is shown.
+        self.shows = {}
+        for ref, record in self.requests.items():
+            subject = subject_of(record)
+            self.shows[ref] = (
+                frozenset({ref, subject})
+                if subject is not None
+                else frozenset({ref}) | supplied_in(record)
+            )
 
     def bands_for(self, component_type: str, role: str) -> frozenset[str]:
         """The capacity bands offered for a text of this type in this role."""
@@ -298,6 +315,7 @@ __all__ = [
     "identity_of",
     "ref_of",
     "reference_key",
+    "subject_of",
     "supplied_in",
     "thaw",
 ]
