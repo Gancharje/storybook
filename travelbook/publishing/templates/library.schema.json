@@ -193,7 +193,7 @@
       }
     },
     "variant": {
-      "description": "A named subset of the template's slots. Without declared variants the template offers the one implicit all-slots choice \"default\"; with declared variants \"default\" does not exist, the union of the declared variants is the whole slot list, and every slot belongs to at least one variant. A variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
+      "description": "A named subset of the template's slots. Without declared variants the template offers the one implicit all-slots choice \"default\"; with declared variants \"default\" does not exist, the union of the declared variants is the whole slot list, and every slot belongs to at least one variant. A variant is closed under its same-subject/scope/memory targets and under the labelled slots of the slots it carries; an empty variant is refused (empty_variant).",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "slots"],

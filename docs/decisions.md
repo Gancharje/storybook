@@ -1048,8 +1048,9 @@ what is left to later pull requests.
    declared variants is the whole slot list, each declared variant is
    validated as a whole layout, and every slot of a chosen variant is
    mandatory: `required` reads "in every variant". An empty variant
-   (`slots: []`) is a legal padding choice while the other variants cover
-   every slot; next to a required slot it is refused.
+   (`slots: []`) is refused at load with its own code, `empty_variant` --
+   a padding page is PR-25's own template kind, not a variant (L-i of the
+   third review).
 4. The layout rules: text is never covered and never hidden; two boxes that
    share area need a permit and distinct z-orders; a decoration lies below
    every slot it crosses -- a rule that runs strictly inside a slot crosses

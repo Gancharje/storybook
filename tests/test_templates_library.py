@@ -578,6 +578,7 @@ REFUSED_CASES = (
     ("label_on_raster", "label_not_text"),
     ("label_over_photo", "label_not_over_generated"),
     ("label_too_long", "label_does_not_fit"),
+    ("empty_variant", "empty_variant"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -724,17 +725,12 @@ def test_text_above_a_permitted_image_loads():
     assert text.z_index > image.z_index
 
 
-def test_an_empty_variant_is_a_choice_that_selects_nothing():
-    """Found by the second independent review (L9): the schema names
-    ``slots: []`` a padding page, and the loader accepts it while the other
-    variants cover every slot; a required slot is in every variant, so an
-    empty variant alongside required slots is refused."""
-    path = FIXTURES / "case_empty_variant.json"
-    assert library.problems([path]) == ()
-    template = library.load([path]).get("F75")
-    assert template.variant_ids() == ("a_only", "b_only", "padding")
-    assert template.variant_slots("padding") == ()
-    assert [slot.id for slot in template.variant_slots("a_only")] == ["a"]
+def test_an_empty_variant_is_refused_at_load():
+    """Found by the second independent review (L9) and ruled by the third
+    (L-i): an empty variant was accepted as a choice that selects nothing.
+    It is refused with its own code -- a padding page is PR-25's own
+    template kind, not a variant."""
+    assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
 
 
 def test_a_template_without_variants_keeps_the_one_implicit_default():

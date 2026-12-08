@@ -30,6 +30,7 @@ file and the JSON path. The codes, each with its own test:
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
 ``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
+``empty_variant``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -1002,6 +1003,16 @@ def _template_problems(
                     "duplicate_variant_id",
                     "$.variants",
                     f"the variant id {variant.id!r} is taken twice",
+                )
+                continue
+            if not variant.slots:
+                # found by the third review (L-i): an empty variant was a
+                # selectable choice of nothing; a padding page is PR-25's
+                # own template kind, not a variant
+                refuse(
+                    "empty_variant",
+                    variant_at,
+                    f"the variant {variant.id!r} carries no slot",
                 )
                 continue
             seen.add(variant.id)
