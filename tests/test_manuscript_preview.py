@@ -147,6 +147,7 @@ def test_a_trip_without_a_plan_has_no_manuscript_and_that_is_an_answer(trip):
         assert response.json() == {"trip_id": str(trip.id), "revision": 1} | NO_PLAN
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
     book = sparse_book
     trip = book.trip
@@ -219,6 +220,7 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
     ]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_unit_that_was_not_written_is_said_so_and_the_book_is_not_complete(sparse_book):
     book = sparse_book
     write_the_book(book, one_unit="u02")
@@ -235,6 +237,7 @@ def test_a_unit_that_was_not_written_is_said_so_and_the_book_is_not_complete(spa
     ) == (True, 1, 2)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_after_the_trip_moved_on_the_manuscript_is_read_in_the_revision_in_force(sparse_book):
     """The manuscript is that of the plan in force of the revision in force. A
     new revision has no plan until the plan job makes one; what was written
@@ -247,6 +250,7 @@ def test_after_the_trip_moved_on_the_manuscript_is_read_in_the_revision_in_force
     assert written.everything_stored(book.trip) == written.ONE_UNIT  # still stored
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_trip_that_is_not_for_the_caller_is_404_in_the_error_shape(sparse_book):
     book = sparse_book
     write_the_book(book)
@@ -269,6 +273,7 @@ def test_a_trip_that_is_not_for_the_caller_is_404_in_the_error_shape(sparse_book
     )  # reading and deleting write nothing
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_endpoint_reads_only_and_its_methods_are_named(sparse_book):
     book = sparse_book
     write_the_book(book)
@@ -287,6 +292,7 @@ def test_the_endpoint_reads_only_and_its_methods_are_named(sparse_book):
     assert written.everything_stored(book.trip) == written.BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_reading_shows_what_was_written_and_nothing_of_how_it_was_made(sparse_book):
     book = sparse_book
     write_the_book(book)
@@ -302,6 +308,7 @@ def test_reading_shows_what_was_written_and_nothing_of_how_it_was_made(sparse_bo
     assert written.everything_stored(book.trip) == written.BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_reading_a_whole_book_asks_a_bounded_number_of_queries(rich_book):
     book = rich_book
     writes = fixture("rich_writes")["writes"]
@@ -341,6 +348,7 @@ def test_the_owner_without_a_plan_sees_that_there_is_no_text_yet(trip):
     assert "text version" not in content  # no plan, no version of a text
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
     book = sparse_book
     write_the_book(book)
@@ -367,6 +375,7 @@ def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
         assert internal not in content
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_plan_with_a_motif_shows_it(world, trip):
     plan = sparse_plan_with_motif()
     book = written.Book(world, trip, plan, written.a_sparse_snapshot())
@@ -377,6 +386,7 @@ def test_a_plan_with_a_motif_shows_it(world, trip):
     assert body["plan"]["motif"] == "Тихие радости пути"
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_unit_that_was_not_written_is_said_on_the_page(sparse_book):
     book = sparse_book
     write_the_book(book, one_unit="u02")
@@ -389,6 +399,7 @@ def test_a_unit_that_was_not_written_is_said_on_the_page(sparse_book):
     assert content.count('<section class="panel">') == 2
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_page_shows_the_write_in_force(sparse_book):
     book = sparse_book
     write_the_book(book, one_unit="u02")
@@ -400,6 +411,7 @@ def test_the_page_shows_the_write_in_force(sparse_book):
     assert "Еда и улицы" in content and earlier not in content
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_text_is_shown_as_text_never_as_markup(sparse_book):
     """The text is the output of a model; the page escapes it."""
     book = sparse_book
@@ -414,6 +426,7 @@ def test_the_text_is_shown_as_text_never_as_markup(sparse_book):
     assert body["units"][1]["blocks"][0]["text"] == "<script>alert(1)</script> и ещё два слова"
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_line_break_in_a_text_is_kept_by_the_endpoint_and_shown_by_the_page(sparse_book):
     book = sparse_book
     writing = written.the_second()
@@ -425,6 +438,7 @@ def test_a_line_break_in_a_text_is_kept_by_the_endpoint_and_shown_by_the_page(sp
     assert '<div class="text text-T10"><p>строка одна<br>строка две</p></div>' in content
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_trip_that_is_not_for_the_caller_is_the_404_page(sparse_book):
     book = sparse_book
     write_the_book(book)
@@ -440,6 +454,7 @@ def test_a_trip_that_is_not_for_the_caller_is_the_404_page(sparse_book):
     assert (response.status_code, response.content) == (404, theirs.content)
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_page_reads_only_and_its_methods_are_named(sparse_book):
     book = sparse_book
     write_the_book(book)

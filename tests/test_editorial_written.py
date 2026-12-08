@@ -1297,6 +1297,7 @@ def test_uncited_protected_names_the_source_no_text_cites(world, trip):
 # --- The handler ----------------------------------------------------------------------------------
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_asks_the_model_for_each_unit_in_the_order_of_the_plan(sparse_book):
     book = sparse_book
     completer = Completer(sparse_writings(book))
@@ -1331,6 +1332,7 @@ def test_the_handler_asks_the_model_for_each_unit_in_the_order_of_the_plan(spars
     assert everything_stored(book.trip) == BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_passes_the_trip_the_job_the_schema_and_its_validator(sparse_book):
     book = sparse_book
     completer = Completer(sparse_writings(book))
@@ -1347,6 +1349,7 @@ def test_the_handler_passes_the_trip_the_job_the_schema_and_its_validator(sparse
         assert validate == validate.__self__.problems
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_job_delivered_again_asks_nothing(sparse_book):
     book = sparse_book
     completer = Completer(sparse_writings(book))
@@ -1357,6 +1360,7 @@ def test_a_job_delivered_again_asks_nothing(sparse_book):
     assert everything_stored(book.trip) == BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_job_retried_after_a_failure_asks_only_for_what_is_missing(sparse_book):
     book = sparse_book
     unfinished = the_second()
@@ -1375,6 +1379,7 @@ def test_a_job_retried_after_a_failure_asks_only_for_what_is_missing(sparse_book
     assert len(result["manuscript"]) == 2
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_repair_is_the_completers_and_nothing_is_asked_a_third_time(sparse_book):
     """The module asks the completer once per unit. The single repair of an
     invalid output is the completer's, fed by the problems of the validator it
@@ -1398,6 +1403,7 @@ def test_the_repair_is_the_completers_and_nothing_is_asked_a_third_time(sparse_b
     assert everything_stored(book.trip) == BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_what_is_still_wrong_after_the_one_repair_fails_the_job_and_stores_nothing(sparse_book):
     book = sparse_book
     too_long = the_second()
@@ -1429,6 +1435,18 @@ def test_what_is_still_wrong_after_the_one_repair_fails_the_job_and_stores_nothi
     assert everything_stored(book.trip) == ONE_UNIT
 
 
+def test_the_handler_refuses_to_run_inside_a_transaction(sparse_book):
+    """The runner holds no transaction around a handler (PR-05): a paid call
+    inside one would hold the row of the trip across the call. The handler
+    refuses itself before anything is asked of the model."""
+    book = sparse_book
+    completer = Completer(sparse_writings(book))
+    with pytest.raises(RuntimeError, match="outside a transaction"), transaction.atomic():
+        write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
+    assert completer.asked == []
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_trip_without_a_plan_before_the_model_is_asked(trip):
     completer = Completer({})
     with pytest.raises(ApiError) as caught:
@@ -1438,6 +1456,7 @@ def test_the_handler_refuses_a_trip_without_a_plan_before_the_model_is_asked(tri
     assert completer.asked == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_plan_over_the_cap_of_one_job_is_refused_before_any_call(sparse_book, settings):
     """One job writes a bounded number of units. A plan with more units that
     have a text than the cap allows is refused before the model is asked: it
@@ -1462,6 +1481,7 @@ def test_a_plan_over_the_cap_of_one_job_is_refused_before_any_call(sparse_book, 
     assert everything_stored(book.trip) == ONE_UNIT
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(sparse_book):
     completer = Completer(sparse_writings(sparse_book))
     with pytest.raises(ApiError) as caught:
@@ -1470,6 +1490,7 @@ def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(sparse_book):
     assert completer.asked == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_to_store_a_write_made_for_an_earlier_revision(sparse_book):
     book = sparse_book
     completer = Completer(sparse_writings(book))
@@ -1485,6 +1506,7 @@ def test_the_handler_refuses_to_store_a_write_made_for_an_earlier_revision(spars
     assert everything_stored(book.trip) == NOTHING
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked(sparse_book):
     """The trip was removed while its job was queued: the handler learns it
     before the first paid call, and nothing is asked or stored."""
@@ -1499,6 +1521,7 @@ def test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked(s
     assert everything_stored(book.trip) == NOTHING
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_unit_that_makes_no_input_fails_the_job_before_the_first_call(rich_book):
     """The pre-flight: every unit of the job proves it can make an input
     before the first paid call. Here the third unit's capacity band names no
@@ -1575,6 +1598,7 @@ def test_a_plan_that_is_replaced_between_two_units_is_not_paid_for_the_next_one(
     assert everything_stored(book.trip) == ONE_UNIT
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_names_one_unit_when_the_job_does(sparse_book):
     book = sparse_book
     completer = Completer(sparse_writings(book))
@@ -1593,6 +1617,7 @@ def test_the_handler_names_one_unit_when_the_job_does(sparse_book):
     assert unknown.asked == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_writes_a_whole_book_and_shows_each_unit_what_came_before(rich_book):
     book = rich_book
     writes = fixture("rich_writes")["writes"]
@@ -1635,6 +1660,7 @@ def test_the_handler_writes_a_whole_book_and_shows_each_unit_what_came_before(ri
     )
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_unit_without_a_text_is_not_asked_for(world, trip):
     plan = sparse_plan()
     plan["units"].append(
@@ -1663,6 +1689,7 @@ def test_a_unit_without_a_text_is_not_asked_for(world, trip):
     assert [entry["unit_ref"] for entry in result["manuscript"]] == list(book.units_as.values())[:2]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_protected_source_no_unit_can_cite_fails_the_job_before_the_first_call(world, trip):
     """A source the user protected that no unit this job may cite would be
     lost whatever the model writes: the job is refused before anything is
@@ -1683,6 +1710,7 @@ def test_a_protected_source_no_unit_can_cite_fails_the_job_before_the_first_call
     assert everything_stored(trip) == NOTHING
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_fails_loudly_when_a_protected_source_is_cited_by_no_text(world, trip):
     """A protected answer that two units cite in the plan, and no block cites:
     each unit passes on its own, and the job fails once the book is written.
@@ -1717,6 +1745,7 @@ def test_the_handler_fails_loudly_when_a_protected_source_is_cited_by_no_text(wo
     assert everything_stored(trip) == BOTH_UNITS
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_protected_source_cited_by_one_written_unit_lets_the_job_through(world, trip):
     """The other way round: one unit is written on its own, and the job that
     writes the rest of the book finds the protected answer cited."""
@@ -1741,6 +1770,7 @@ def test_a_protected_source_cited_by_one_written_unit_lets_the_job_through(world
     assert len(result["manuscript"]) == 2
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_sends_each_unit_within_the_bound_it_is_given(sparse_book):
     book = sparse_book
     source = book.source_of("u01")

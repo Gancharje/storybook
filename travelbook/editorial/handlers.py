@@ -18,6 +18,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from django.db import connection
+
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
 from travelbook.editorial.services import make_plan, plan_for_job, plan_result
 from travelbook.editorial.snapshot import Snapshot
@@ -41,6 +43,11 @@ def plan_handler(
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
+        if connection.in_atomic_block:
+            # The runner (PR-05) holds no transaction around a handler: a
+            # paid call inside one would hold the row of the trip across the
+            # call, and a failure would roll back what was paid for.
+            raise RuntimeError("A handler of the plan runs outside a transaction.")
         # One job, one plan: a job that already made its plan is answered from
         # the database -- no snapshot is built, no call is paid.
         earlier = plan_for_job(job.id)

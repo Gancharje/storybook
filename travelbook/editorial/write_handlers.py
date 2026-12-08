@@ -30,6 +30,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from django.conf import settings
+from django.db import connection
 
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.editorial.handlers import SnapshotSource
@@ -90,6 +91,11 @@ def write_handler(
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
+        if connection.in_atomic_block:
+            # The runner (PR-05) holds no transaction around a handler: a
+            # paid call inside one would hold the row of the trip across the
+            # call, and a failure would roll back what was paid for.
+            raise RuntimeError("A handler of the writing runs outside a transaction.")
         # Check first, pay second: the plan in force is read first, without a
         # lock of its own, for the revision of the job; the trip in force is
         # read after it. A trip that was deleted, removed or moved since the
