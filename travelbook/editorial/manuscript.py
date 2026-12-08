@@ -346,10 +346,15 @@ SPEC_OF_ANOTHER_UNIT = "A block fills a text spec of the unit it was written for
 
 def tied_specs(specs: dict[str, NarrativeText], unit: NarrativeUnit) -> dict[str, NarrativeText]:
     """The text specs a manuscript may fill: those of its own unit. A spec of
-    another unit is refused (422 ``invalid_input``). The database cannot say
-    this -- the unit of a spec lives in another table, and a composite key
-    would remake the plan's models (ADR-0046) -- so the service says it,
-    before any block of the manuscript is made."""
+    another unit is refused (422 ``invalid_input``). What refuses it, where:
+    on every path of today the writing's validator refuses first
+    (``unknown_spec``, 422 ``invalid_contract``) -- a block can only be made
+    from a spec the unit has. This guard is the service's, and is what a
+    pairing that reaches the blocks some other way would meet. The database
+    says nothing in this PR: the unit of a spec lives in another table, and a
+    composite key would remake the plan's models (ADR-0046). The database
+    trigger that ties a block's spec to its manuscript's unit is PR-16's to
+    add; it is queued for its next round."""
     strangers = sorted(name for name, spec in specs.items() if spec.unit_id != unit.pk)
     if strangers:
         raise unprocessable(
