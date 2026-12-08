@@ -1852,6 +1852,18 @@ pull request did not give them.
    above the widest letter the rendered samples showed (0.64 em); an
    average under-measures wide letters, the unsafe direction for a check
    that gates the slot. PR-28 measures real glyphs.
+   *Amended (third fix round, 2026-12-08):* the bound is measured in the
+   pinned Lato: the widest average advance per character over the letters
+   and digits in both weights, 0.7508 em, rounded up to 0.01 em --
+   `LETTER_MAX` = 0.76.
+   *Amended (sixth round, 2026-12-08):* the renderer measures the real
+   advance width of every string in the pinned font of the text's weight
+   (hmtx and cmap through fonttools, scaled by the size, with a safety
+   margin of 2 %); wrapping, the box fits and the stamp's word measure,
+   and the text boxes of a `Graphic` carry the measured width. The
+   per-character bound stays only as the fallback when the font files or
+   fonttools are absent. The style is fixed, so there is no step-down: a
+   line that does not fit at the style's size refuses.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
    request and slot give byte-identical SVG. The ids of a document are
    handed out by a counter under the id prefix the caller gave the
@@ -1874,6 +1886,10 @@ pull request did not give them.
    the search wander several pitch lengths away, where a label stated the
    relation of the wrong edge; the placement now keeps every label tied to
    its own edge.
+   *Amended (sixth round, 2026-12-08):* the walk is a band walk: along its
+   ray a label searches only the first free band after its own boxes, and
+   the walk stops where the next occupied band begins -- a label never
+   skips an occupied band to land in a later one.
 5. *The favorite is explicit or nothing (product ruling).* An I03 request
    counts as an explicit preference only when its producer is `L3`. The
    contract activates I03 for L3 alone, and a request of L3 exists only
@@ -1958,6 +1974,12 @@ pull request did not give them.
    the rows lets every relation keep to its own edge (the four-node sample
    draws from 55 mm up); tighter slots refuse. PR-27 fits the slots, the
    renderers refuse what does not fit.
+   *Amended (sixth round, 2026-12-08):* there is no step-down any more --
+   the style is fixed (spec/04), so a line that does not fit at the
+   style's size, or a block taller than its box, refuses at once
+   (`does_not_fit`); the minima above are measured with the real widths of
+   the pinned font, and with them the four-node map keeps to its edges
+   from the contract floor (1:1) up.
 
 **Consequences.** Renderers refuse more and draw less: a slot too small for
 the minimum type is a refusal the planner sees, not small print. The page

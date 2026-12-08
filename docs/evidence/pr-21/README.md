@@ -30,21 +30,30 @@ First round (review v1): `70736b4`, `f80f737`, `75d84c7`, `22ced51`,
 Third round (review v4): `4d242ff` (a map label's walk stops at the next
 occupied band), `003a7ba` (a label that cannot fit its box is never drawn),
 `f194852` (the page names each placement's ids; the prefix is validated),
-`f6f27c3` (the fit bound measured in the pinned Lato), and the records commit
-at the head.
+`f6f27c3` (the fit bound measured in the pinned Lato), `c040f13` (records at
+the head of that round). Fifth review, sixth round (rulings U1–U6):
+`ca63644` (the text widths measured in the pinned Lato; no step-down; the
+CI test job fetches the fonts), `1a1df5c` (the stamp test compares with the
+outline), `64aef14` (sample slots are contract shapes), `c71e673` (the
+relation refusals have their tests; a two-line cell keeps to its row), and
+the records commit at the head. The full suite runs in CI at the pushed
+head.
 
 ## Commands and results (development machine, Windows, Git Bash)
 
-At the head, the full suite once, under the machine's full-suite lock:
+The full suite is not run on this computer (rule amended 2026-12-08 22:10):
+the Lead pushes the head and the six CI jobs run it on GitHub's runner; the
+workflow's `test` job fetches the pinned fonts before the tests, so the
+measurement test pins `LETTER_MAX` there as well.
 
-- `bash lanes/t.sh U -q -p no:cacheprovider` — **1129 passed, 10 skipped,
-  184 subtests passed, exit 0**.
+Local runs at the records head, one pytest process at a time:
+
 - `bash lanes/t.sh U tests/test_graphics.py tests/test_decor.py
   tests/test_graphics_samples.py tests/test_svg_reader.py
-  tests/test_artwork.py tests/test_architecture.py -q` — 246 passed, exit 0.
-- The reviewer's probe `bash lanes/t.sh U var/test_pr21_probe.py -q
-  -p no:cacheprovider` — 5 passed, exit 0 (scratch file, git-ignored, never
-  committed).
+  tests/test_artwork.py tests/test_architecture.py -q` — 257 passed, exit 0.
+- The reviewers' probes: `var/test_pr21_probe.py` — 5 passed, exit 0;
+  `var/test_pr21_probe5.py` — 3 passed, exit 0 (scratch files, git-ignored,
+  never committed).
 - `ruff check .` — exit 0. `ruff format --check .` — exit 0.
 - `manage.py makemigrations --check --dry-run` — exit 0.
 - `python -I tools/test_check_engineering_kit.py` and

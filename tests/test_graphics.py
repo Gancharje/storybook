@@ -259,8 +259,7 @@ def test_a_two_line_cell_keeps_to_its_row():
     assert_safe(made)
     root = strict.parse(made.svg)
     separators = [
-        float(element.attrib["y1"])
-        for element in root.iter("{http://www.w3.org/2000/svg}line")
+        float(element.attrib["y1"]) for element in root.iter("{http://www.w3.org/2000/svg}line")
     ]
     assert len(separators) >= 2  # the row rules of two rows
     for text in made.texts:
