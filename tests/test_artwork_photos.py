@@ -437,7 +437,7 @@ def test_a_place_below_what_print_takes_is_refused():
     """A place the rules' minimum leaves under is refused before anything is
     asked of the picture: nothing is made for a corner of a corner."""
     picture = decoded(P.photo(size=(120, 80), seed=12))
-    with pytest.raises(images.Refused, match="prints 3[.]4 mm across"):
+    with pytest.raises(images.Refused, match=r"prints 3[.]4 mm across"):
         photos.photo(picture, (60, 40))
     with pytest.raises(images.Refused, match="at least 25 mm"):
         photos.inset(picture, CUP, (1, 1))
