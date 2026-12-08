@@ -1755,3 +1755,100 @@ input hash, attempt), and a refused answer costs one call and leaves a
 readable reason for the person. The module stays behind its seams — the
 completer and the handler interface — until the gateway and the runner have
 run through it.
+
+## ADR-0038 — PR-09: the photos of a trip are grouped together — chunks and the manifest, one transaction, reuse before any call
+
+*Status: accepted (PR-09)*
+
+**Context.** L2 reads what L1 saw of every active photo of a trip (spec/01,
+spec/03) and writes topics, their members, the relations between them and
+visual group requests. A corpus of up to 200 photos does not always fit one
+call; a result made while the trip changes must not be written; a second run
+for the same photos must not pay twice; and an answer must be refused, not
+repaired, when it does not cover the corpus. The independent review of the
+pull request asked for the revision to be read again between paid calls, a
+cap on how many calls a plan may cost, a budget that holds the whole call,
+the same rule of a text before and after a call, and tests for what was
+promised without one.
+
+**Decision.**
+
+1. Chunks and the manifest. The corpus is sent whole when the estimate of
+   the data message fits what is left of `L2_INPUT_TOKENS` after the system
+   message and the reserve `L2_OUTPUT_TOKENS` for the answer; otherwise the
+   photos go in chunks, oldest first and in order, each as full as that room
+   allows, so every photo is in exactly one chunk and nothing is cut; one
+   more call of the same role reconciles the chunks from the complete index.
+   A plan of more chunks than `L2_MAX_CHUNKS` allows is refused (422
+   `too_many_chunks`, not retryable) before the first call. The grouping
+   keeps the coverage manifest: which accepted analysis each photo was taken
+   from, `whole` or `chunked`, and which photos each chunk held —
+   identifiers only. The estimator of a call's size takes a run of ASCII
+   letters or digits — an identifier or a reference is one — for one token
+   between two of its characters and every other character for one of its
+   own. It is not a proven upper bound: no tokenizer of a provider runs
+   here, and the measured numbers for the model in use come with the live
+   gate of PR-32.
+2. One transaction under the trip row lock. `grouping.apply` reads the
+   corpus again from the trip — nothing a caller says it showed the model is
+   believed — checks the answer against it, and writes everything in one
+   transaction: the grouping, its topics, their members, the relations and
+   the requests, and the taking of the place. An advisory lock
+   (`travelbook:l2-grouping:<trip>`) and a unique constraint of the database
+   let two writers that come back together store one grouping: the second
+   finds the first and reuses it. A result made for a revision that is not
+   in force is discarded with 409; a refused answer stores nothing.
+3. Reuse before any call; superseding; the barrier. A job for photos and
+   analyses that already have an accepted grouping under the versions in
+   force makes no call and stores nothing, whatever revision it was made in
+   — an analysis of L1 counts for a later revision the same way. Under other
+   versions, or for other photos, the grouping applied next takes the place
+   of the one before it: the topics of the earlier are retracted and its
+   relations inactive, in the same transaction; put back in force under its
+   versions again, it counts again, and `grouping_in_force` says None while
+   its every topic is retracted. The barrier of L2 for the later roles is
+   `grouping.barrier`: the accepted grouping for the photos and analyses the
+   trip has now, under the versions in force, whose topics are the ones in
+   force — or `GroupingBlocked`, which says missing or stale.
+4. Between paid calls. The job reads the revision again under the lock of
+   the trip row before every call: an edit of the trip while a chunk was on
+   its way stops the job before the next call is paid for, and a conflict is
+   kept for nobody. The calls are made outside any transaction, and the
+   handler refuses to pay inside one. An output that is not one JSON object
+   is a refusal and not a failure to run again: it leaves the handler as the
+   422 a refused answer leaves as, so a runner does not pay for the same cut
+   output once more. The attempt of the job is named in the provenance the
+   records are written under when there was more than one.
+5. The one rule of a text. What a title, a summary or a relation
+   description may hold as characters is one rule
+   (`travelbook.contracts.checks.unstorable`), applied by the validators of
+   an answer before the call is paid for and by the services when they
+   write; the contract bounds and requires the texts themselves.
+6. Versions. `PROMPT_VERSION` is the layer's own SHA-256 of `common.md`
+   followed by `l2.md`, not a per-file digest of
+   `docs/handoff-baseline.sha256`, which checks the copies only; a change of
+   either file is a new prompt version. `config_version` hashes the
+   contract, the component registry, the types a grouping may ask for and
+   the model; how the corpus is split is not part of it.
+
+**Waiting for integration (named here, not built here).** The enqueuer
+passes `{"input_hash": …}` in the payload of the job and the L2 versions ride
+in the payload, because the stable key of a job hashes the payload (spec/01).
+Who registers the `l2` handler at start-up is the runner's (PR-05).
+`AnalysisBlocked` and `GroupingBlocked` are 409s, and the runner of PR-05
+ends every 409 as stale: a blocked state needs another signal, which the Lead
+decides at integration. The component requests of a superseded grouping stay
+`candidate` and point at topics that are retracted now: `RequestStatus` on
+this branch has no status for that, none is invented, and naming them is part
+of PR-19's integration. A checkpoint callback between chunks, and the reuse
+of the answers of chunks between attempts of a job, belong to the runner of
+PR-05; the job here starts every attempt from the first chunk.
+
+**Consequences.** A corpus that fits no chunk and an index that fits no
+reconciliation fail with `context_exceeded` and nothing stored: fail rather
+than silent truncation. The tests run the handler outside transactions (one
+fixture of `tests/l2.py`), one test drives the seam with PR-04 on real
+uploaded rows, and the size tests derive their budgets from the same
+estimator the plan uses. The budgets remain estimates until PR-32 measures
+them; an operator lowers them under a verified context. No topic is made by
+the host, to fill a gap or for any other reason.
