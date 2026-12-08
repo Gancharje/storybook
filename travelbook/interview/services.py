@@ -999,8 +999,12 @@ def answer(
     fingerprint = _digest("answer", command)
     # A stop is checked before any answer is answered, the first one and a
     # command sent again alike (spec/01): after it there is no receipt and no
-    # next to show. Read without the lock first; under the lock it is asked
-    # again, and there the answer is final.
+    # next to show. The stop is read without the lock here, then asked again
+    # under it, where the answer is final. A receipt found here is answered
+    # without the trip's lock: its result is stored already and cannot
+    # change, and its ``next`` is read from the plan in force as
+    # ``interaction`` reads it. The answer that is no replay is taken under
+    # the lock, and its receipt is asked again with it.
     held = Session.objects.filter(trip_id=trip.pk).first()
     if held is not None and held.status == STOPPED:
         raise _refused("stopped", STOPPED_MESSAGE, None)
