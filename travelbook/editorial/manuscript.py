@@ -64,6 +64,9 @@ if TYPE_CHECKING:
 PLANNED = "The plan this unit belongs to is no longer in force."
 NO_UNIT = "The unit this output was made for is not a record of this trip."
 PROTECTED_MESSAGE = "A source the user protected is cited by no text of the manuscript."
+STAMPED_MESSAGE = (
+    "The snapshot this writing was made for is not stamped for this trip and the revision in force."
+)
 SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
 DRIFTED_CALL = (
     "This model call was made for another input of the trip: what the model"
@@ -427,10 +430,21 @@ def apply_write(
     The writing is checked again here, against the input it was made from:
     nothing is stored that the validators refuse (422 ``invalid_contract``).
     A result made for another revision, for a plan that was replaced, or for
-    a unit of another trip gets 409 and nothing is stored. A model call makes
-    one manuscript: called again with the same call, this returns that
+    a unit of another trip gets 409 and nothing is stored. A snapshot stamped
+    for another trip or revision is refused (422 ``invalid_input``): it is
+    not the input this write was made from. A model call makes one
+    manuscript: called again with the same call, this returns that
     manuscript.
+
+    The pure work runs first, under no lock: the writing is read against its
+    input, as the plan is read against its snapshot. The transaction holds
+    the guard lookups, the check of the revision and the writes, and nothing
+    else; the plan in force is read before the revision, whose row is locked
+    to the end of the transaction.
     """
+    problems, read = read_write(response, source)
+    if problems:
+        raise refusal(problems, message=MESSAGE)
     try:
         with transaction.atomic():
             earlier = (
@@ -440,14 +454,31 @@ def apply_write(
             )
             if earlier is not None:
                 return _again(earlier, trip, source)
-            # The row of the trip is locked from here to the end: every write
-            # of the trip takes its turn.
+            # The plan in force is read first, without a lock of its own: for
+            # the revision the trip's row names. The revision in force is
+            # read after it, and its row stays locked to the end of the
+            # transaction: every write of the trip takes its turn.
+            current_plan(trip, revision=trip.current_revision)
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+            # A snapshot stamped for another trip or revision is not the
+            # input this write was made from; nothing of it is read.
+            view = source.view
+            if (view.trip_id is not None and view.trip_id != trip.pk) or (
+                view.revision is not None and view.revision != revision.number
+            ):
+                raise unprocessable(
+                    "invalid_input",
+                    STAMPED_MESSAGE,
+                    {
+                        "snapshot": {
+                            "trip_id": str(view.trip_id) if view.trip_id is not None else None,
+                            "revision": view.revision,
+                        },
+                        "expected": {"trip_id": str(trip.pk), "revision": revision.number},
+                    },
+                )
             unit = _unit_in_force(trip, source.ref, revision)
             specs = tied_specs(_specs_of(unit, source), unit)
-            problems, read = read_write(response, source)
-            if problems:
-                raise refusal(problems, message=MESSAGE)
             # The writes of the unit form a line; the last one is locked while
             # the next is appended to it.
             latest = (
@@ -506,6 +537,7 @@ __all__ = [
     "DRIFTED_CALL",
     "PROTECTED_MESSAGE",
     "SPEC_OF_ANOTHER_UNIT",
+    "STAMPED_MESSAGE",
     "SUPERSEDED_CALL",
     "apply_write",
     "brief_of",

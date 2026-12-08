@@ -44,6 +44,7 @@ from travelbook.editorial.models import (
     NarrativeUnit,
 )
 from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.writing import build_write_input, prompt_version
 from travelbook.gateway.interface import Answer
@@ -169,15 +170,22 @@ class Book:
 
     def __init__(self, world, trip, plan: dict, snapshot: dict):
         self.trip = trip
+        self.revision = trip.current_revision
         self.aliases = let_exist(world, trip, snapshot)
         self.snapshot = handoff.substitute(snapshot, self.aliases)
         self.plan_output = handoff.substitute(plan, self.aliases)
-        self.source_of_the_plan = build_input(self.snapshot)
+        # The snapshot is stamped with what it was built for, as the handler
+        # of the plan stamps its: a view built for another trip or revision
+        # is refused by the services.
+        self.source_of_the_plan = build_input(
+            Snapshot(self.snapshot, trip_id=trip.pk, revision=self.revision)
+        )
         self.plan = services.apply_plan(
             trip,
             self.plan_output,
             source=self.source_of_the_plan,
             model_call_id=uuid.uuid4(),
+            expected_revision=self.revision,
         )
         self.units = services.ordered_units(self.plan)
         self.units_as = {
@@ -196,7 +204,9 @@ class Book:
                 units=self.units,
                 written_before=written_before,
             ),
-            self.snapshot,
+            # Stamped, as the handler of the writing stamps its: the store
+            # refuses a view built for another trip or revision.
+            Snapshot(self.snapshot, trip_id=self.trip.pk, revision=self.revision),
         )
 
     def output(self, writing: dict, local_id: str) -> dict:
@@ -212,7 +222,7 @@ class Book:
             self.output(writing, local_id),
             source=self.source_of(local_id),
             model_call_id=call or uuid.uuid4(),
-            expected_revision=expected_revision,
+            expected_revision=self.revision if expected_revision is None else expected_revision,
         )
 
 
@@ -450,11 +460,14 @@ def test_the_blocks_are_stored_in_the_order_of_the_text_specs(sparse_book):
 
 
 def test_visual_links_are_kept_with_the_block_and_are_no_dependency(sparse_book):
+    """A visual a unit may link -- its request, or what the request puts on
+    the page, its subject -- is kept with the block, and is no dependency of
+    production."""
     output = the_first()
-    output["blocks"][0]["visual_links"] = ["request:hero", "asset:p02"]
+    output["blocks"][0]["visual_links"] = ["request:hero", "asset:p01"]
     written = sparse_book.write(output, "u01")
     title, note = list(written.blocks.all())
-    assert (title.visual_links, title.exact_quote) == (["request:hero", "asset:p02"], False)
+    assert (title.visual_links, title.exact_quote) == (["request:hero", "asset:p01"], False)
     assert (note.visual_links, note.exact_quote) == ([], False)
     assert title.component.request.dependencies == []
 
@@ -622,19 +635,79 @@ def test_a_write_made_for_an_earlier_revision_is_refused_and_stores_nothing(spar
     )
     assert everything_stored(book.trip) == NOTHING
 
-    # Without an expected revision it is refused as well: the plan was made
-    # for a revision that has passed.
+    # The book carries the revision it was made in, and passes it as its
+    # expectation: refused the same way, and the snapshot it sends is stamped
+    # for the revision that has passed. (The plan that was replaced is
+    # refused in its own test below.)
     with pytest.raises(ApiError) as caught:
         book.write(the_second(), "u02", call=CALL)
-    assert (caught.value.code, caught.value.status) == ("conflict", 409)
-    assert caught.value.details == {"plan_id": str(book.plan.id)}
+    assert (caught.value.code, caught.value.status, caught.value.details) == (
+        "conflict",
+        409,
+        {"revision": 2, "expected_revision": 1},
+    )
+    assert everything_stored(book.trip) == NOTHING
+
+
+def test_a_write_whose_snapshot_is_stamped_for_another_trip_is_refused(sparse_book):
+    """The snapshot of a write is stamped with what it was built for: a view
+    stamped for another trip is refused (422), whatever the writing says.
+    The stamp alone names the foreign trip, so no owner is asked: the source
+    is stamped with the trip and no revision."""
+    book = sparse_book
+    other = another_trip()
+    source = build_write_input(
+        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units),
+        Snapshot(book.snapshot, trip_id=other.pk),
+    )
+    with pytest.raises(ApiError) as caught:
+        manuscript.apply_write(
+            book.trip,
+            book.output(the_second(), "u02"),
+            source=source,
+            model_call_id=CALL,
+            expected_revision=book.revision,
+        )
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.message == manuscript.STAMPED_MESSAGE
+    assert error.details["snapshot"] == {"trip_id": str(other.pk), "revision": None}
+    assert everything_stored(book.trip) == everything_stored(other) == NOTHING
+
+
+def test_a_write_whose_snapshot_is_stamped_for_another_revision_is_refused(sparse_book):
+    """A view stamped for a revision that is not the one in force is refused
+    (422): the input this write was made from is not the input of this
+    trip."""
+    book = sparse_book
+    assert next_revision(book.trip) == 2  # the book was made for revision 1
+    source = build_write_input(
+        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units),
+        Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.revision),
+    )
+    with pytest.raises(ApiError) as caught:
+        manuscript.apply_write(
+            book.trip,
+            book.output(the_second(), "u02"),
+            source=source,
+            model_call_id=CALL,
+        )
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.message == manuscript.STAMPED_MESSAGE
+    assert error.details["snapshot"]["revision"] == 1
+    assert error.details["expected"]["revision"] == 2
     assert everything_stored(book.trip) == NOTHING
 
 
 def test_a_write_for_a_plan_that_was_replaced_is_refused(sparse_book):
     book = sparse_book
     replan = services.apply_plan(
-        book.trip, book.plan_output, source=book.source_of_the_plan, model_call_id=uuid.uuid4()
+        book.trip,
+        book.plan_output,
+        source=book.source_of_the_plan,
+        model_call_id=uuid.uuid4(),
+        expected_revision=book.revision,
     )
     assert (replan.number, replan.supersedes) == (2, book.plan)
     with pytest.raises(ApiError) as caught:
@@ -656,13 +729,20 @@ def test_a_write_for_a_plan_that_was_replaced_is_refused(sparse_book):
 
 
 def test_a_write_for_a_unit_of_another_trip_is_refused(sparse_book):
+    """The unit an output names must be a unit of the trip of the store: an
+    input of another trip is 409, and nothing is stored on either side. (A
+    snapshot stamped for another trip is refused earlier still, with 422 --
+    its own test.)"""
     book = sparse_book
     other = another_trip()
+    source = build_write_input(
+        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units), book.snapshot
+    )
     with pytest.raises(ApiError) as caught:
         manuscript.apply_write(
             other,
             book.output(the_second(), "u02"),
-            source=book.source_of("u02"),
+            source=source,
             model_call_id=CALL,
         )
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
@@ -1168,7 +1248,11 @@ def test_the_view_follows_the_plan_in_force(sparse_book):
     book = sparse_book
     book.write(the_first(), "u01")
     replan = services.apply_plan(
-        book.trip, book.plan_output, source=book.source_of_the_plan, model_call_id=uuid.uuid4()
+        book.trip,
+        book.plan_output,
+        source=book.source_of_the_plan,
+        model_call_id=uuid.uuid4(),
+        expected_revision=book.revision,
     )
     view = manuscript.manuscript_view(book.trip)
     assert (view["plan"]["id"], view["plan"]["number"], view["complete"]) == (
@@ -1188,7 +1272,9 @@ def test_reading_the_manuscript_asks_the_database_a_bounded_number_of_times(spar
     with CaptureQueriesContext(connection) as captured:
         view = manuscript.manuscript_view(book.trip)
     assert view["complete"] and len(view["units"]) == 2
-    assert len(captured) <= 8, [query["sql"][:80] for query in captured.captured_queries]
+    # PR-16's plan in force is read for the revision read from the trip's
+    # row: one query more than the plan alone.
+    assert len(captured) <= 9, [query["sql"][:80] for query in captured.captured_queries]
 
 
 def test_uncited_protected_names_the_source_no_text_cites(world, trip):
@@ -1467,7 +1553,11 @@ def test_a_plan_that_is_replaced_between_two_units_is_not_paid_for_the_next_one(
         if not replaced:
             replaced.append(prompt.selector)
             services.apply_plan(
-                trip, book.plan_output, source=book.source_of_the_plan, model_call_id=uuid.uuid4()
+                trip,
+                book.plan_output,
+                source=book.source_of_the_plan,
+                model_call_id=uuid.uuid4(),
+                expected_revision=book.revision,
             )
         return inner(prompt, trip=trip, job=job, schema=schema, validate=validate)
 
