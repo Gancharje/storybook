@@ -24,6 +24,8 @@ class Job(Protocol):
     revision: int  # the number of the revision the job was made for
     payload: Mapping[str, Any]
     attempts: int  # 1 for the first run
+    # What an earlier attempt of this job kept before it stopped (``jobs.services.checkpoint``).
+    result: Mapping[str, Any]  # empty on the first run
 
 
 # The function a layer registers for one operation. It returns what the job

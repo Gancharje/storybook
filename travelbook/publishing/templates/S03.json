@@ -56,7 +56,33 @@
           "required": true,
           "z_index": 10,
           "fit": "contain",
-          "min_dpi": 300
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "scene_label"
+          ]
+        },
+        {
+          "id": "scene_label",
+          "rect_mm": [
+            14,
+            133,
+            152,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 11,
+          "style": "small",
+          "label": {
+            "ru": "Сцена восстановлена как иллюстрация",
+            "en": "Scene recreated as an illustration"
+          },
+          "same_subject_as": "scene"
         },
         {
           "id": "story",

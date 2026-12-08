@@ -1,0 +1,36 @@
+{
+  "version": "2",
+  "id": "F60",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a vector map slot demands no fit and no dpi, by the declared production and not by the prefix of its type id.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "map",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V11",
+              "map"
+            ]
+          ],
+          "required": true,
+          "z_index": 10
+        }
+      ]
+    }
+  ]
+}

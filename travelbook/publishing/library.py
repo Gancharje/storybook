@@ -28,12 +28,16 @@ file and the JSON path. The codes, each with its own test:
 ``caption_target_missing``, ``caption_target_not_image``,
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
-``same_subject_cycle``,
+``same_subject_cycle``, ``memory_subject_conflict``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
 An id no variant declares is an ``UnknownVariant`` at run time, not a silent
-empty choice.
+empty choice. Without declared variants a template offers the one implicit
+``default``: every slot of the page. Declared variants replace it entirely:
+``default`` is then no choice of the template, the union of the declared
+variants is the whole slot list, each declared variant is validated as a
+whole layout, and a slot marked ``required`` is in every variant.
 
 Nothing here chooses coordinates: every rectangle a template holds was
 authored, and what the planner may do with them is another module's question.
@@ -42,6 +46,7 @@ authored, and what the planner may do with them is another module's question.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -50,12 +55,16 @@ from types import MappingProxyType
 from jsonschema import Draft202012Validator
 
 from travelbook.catalog import registry
+from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity
 
 TEMPLATES = Path(__file__).with_name("templates")
 SCHEMA = TEMPLATES / "library.schema.json"
+STYLES_SCHEMA = TEMPLATES / "styles.schema.json"
 STYLES = TEMPLATES / "styles.json"
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
+# The root of the repository: what the refusal messages name a file against.
+ROOT = Path(__file__).resolve().parents[2]
 
 # The proof page, top-left origin, millimetres; the content box of v0.3.
 PAGE_MM = (180.0, 240.0)
@@ -73,11 +82,32 @@ SECTION_TOKENS = ("topic", "episode")
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
+# The productions of the catalogue that make a raster picture (the pixels a
+# min_dpi warns about). The kind of a slot follows the production the
+# catalogue declares for its types -- travelbook.catalog.rules -- never a
+# prefix of the type id: V11 is a vector map though its id starts with V.
+RASTER_PRODUCTIONS = ("photo", "cutout", "montage", "generated")
 _TEXT_BOUNDS = (
     ("same_subject_as", "same_subject_target_missing"),
     ("same_scope_as", "same_scope_target_missing"),
     ("same_memory_as", "same_memory_target_missing"),
 )
+
+
+def slot_kind(component_type: object) -> str | None:
+    """The kind of slot a component type asks for, by the production the
+    catalogue declares: ``text``, ``raster``, ``vector`` or ``template`` --
+    None for a type the catalogue does not know."""
+    rule = catalog_rules.rule(component_type)
+    if rule is None:
+        return None
+    if rule.production == "text":
+        return "text"
+    if rule.production in RASTER_PRODUCTIONS:
+        return "raster"
+    if rule.production == "vector":
+        return "vector"
+    return "template"
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +182,15 @@ class Rect:
 
 @dataclass(frozen=True, slots=True)
 class Slot:
-    """One content slot: a fixed rect and the explicit type-role pairs it takes."""
+    """One content slot: a fixed rect and the explicit type-role pairs it takes.
+
+    ``required`` reads as "in every variant": a slot the template marks
+    required is part of every choice the plan may make (and of the one
+    implicit choice when the template declares none). A slot may carry a
+    ``label``: words the template itself owns, both languages of it, that
+    the renderer draws on the slot's rect -- the label of a generated
+    scene, for one.
+    """
 
     id: str
     rect: Rect
@@ -162,6 +200,7 @@ class Slot:
     fit: str | None = None
     style: str | None = None
     min_dpi: float | None = None
+    label: Mapping[str, str] | None = None
     same_subject_as: str | None = None
     same_subject_roles: tuple[str, ...] = ()
     same_scope_as: str | None = None
@@ -170,21 +209,24 @@ class Slot:
 
     @property
     def is_text(self) -> bool:
-        """Whether every pair asks for a text type (a T type)."""
-        return all(component_type.startswith("T") for component_type, _ in self.pairs)
+        """Whether every pair asks for text, by the production the catalogue
+        declares for its types."""
+        return all(slot_kind(component_type) == "text" for component_type, _ in self.pairs)
 
     @property
     def is_raster(self) -> bool:
-        """Whether every pair asks for a raster picture (a V type)."""
+        """Whether every pair asks for a raster picture -- photo, cutout,
+        montage or generated, by the declared production."""
         return bool(self.pairs) and all(
-            component_type.startswith("V") for component_type, _ in self.pairs
+            slot_kind(component_type) == "raster" for component_type, _ in self.pairs
         )
 
     @property
     def is_vector(self) -> bool:
-        """Whether every pair asks for a vector graphic (an I type)."""
+        """Whether every pair asks for a vector graphic, by the declared
+        production."""
         return bool(self.pairs) and all(
-            component_type.startswith("I") for component_type, _ in self.pairs
+            slot_kind(component_type) == "vector" for component_type, _ in self.pairs
         )
 
     def takes_role(self, role: str) -> bool:
@@ -216,7 +258,13 @@ class Page:
 
 @dataclass(frozen=True, slots=True)
 class Variant:
-    """A named choice of slots; ``default`` is the implicit all-slots variant."""
+    """A named choice of slots.
+
+    A template without declared variants offers the one implicit all-slots
+    choice, ``default``. Declared variants replace it: ``default`` is then
+    no choice of the template, the union of the declared variants is the
+    whole slot list, and every slot belongs to at least one of them.
+    """
 
     id: str
     slots: tuple[str, ...]
@@ -224,15 +272,25 @@ class Variant:
 
 @dataclass(frozen=True, slots=True)
 class Section:
-    """The scope a plan fills this page into: a token, set in a style."""
+    """The scope a plan fills this page into: a token, set in a style.
+
+    The style names the typography the filled words are set in; a section
+    is metadata and holds no rectangle of its own.
+    """
 
     token: str
     style: str
 
 
 @dataclass(frozen=True, slots=True)
-class PageTemplate:
-    """One template of the library: the fixed geometry of a page."""
+class TemplateRecord:
+    """One template of the library -- the fixed geometry of its pages.
+
+    Not ``Template``: a security scanner read a constructor of that name,
+    built from a template document, as a template engine (ADR-0052). Not
+    ``PageTemplate`` either: it holds one or two pages, and that name is
+    the renderer's own (PR-28).
+    """
 
     version: str
     id: str
@@ -276,13 +334,19 @@ class PageTemplate:
         return None
 
     def variant_ids(self) -> tuple[str, ...]:
-        return (DEFAULT_VARIANT, *(variant.id for variant in self.variants))
+        """The choices the template offers. Without declared variants that is
+        the one implicit ``default``; with declared variants it is exactly
+        them -- ``default`` is then not a choice of this template."""
+        if not self.variants:
+            return (DEFAULT_VARIANT,)
+        return tuple(variant.id for variant in self.variants)
 
     def variant_slots(self, variant_id: str = DEFAULT_VARIANT, page: int = 0) -> tuple[Slot, ...]:
         """The slots of one page that the variant chooses, in the page's order.
 
-        ``UnknownVariant`` for an id the template does not declare."""
-        if variant_id == DEFAULT_VARIANT:
+        ``UnknownVariant`` for an id the template does not declare: a
+        template that declares variants declares no ``default``."""
+        if variant_id == DEFAULT_VARIANT and not self.variants:
             chosen = {slot.id for slot in self.page(page).slots}
         else:
             declared = next((item for item in self.variants if item.id == variant_id), None)
@@ -310,7 +374,7 @@ class Library:
     templates: MappingProxyType
     styles: MappingProxyType
 
-    def get(self, template_id: str) -> PageTemplate | None:
+    def get(self, template_id: str) -> TemplateRecord | None:
         return self.templates.get(template_id)
 
     def ids(self) -> tuple[str, ...]:
@@ -324,20 +388,44 @@ def _no_constants(value: str):
     raise ValueError(f"{value} is not a number JSON may hold")
 
 
+def _no_duplicates(pairs):
+    """The ``object_pairs_hook`` of the strict reading: a document that names
+    a member twice is refused, never read as its last value (found by the
+    second review, L11)."""
+    seen = {}
+    for name, value in pairs:
+        if name in seen:
+            raise ValueError(f"the member {name!r} appears twice")
+        seen[name] = value
+    return seen
+
+
+def _where(path: Path) -> str:
+    """How the messages name a file: from the root of the repository, never
+    an absolute one (found by the second review, L10); a file outside the
+    root -- a test's temporary file -- by its name alone."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.name
+
+
 def _read(path: Path) -> tuple[dict | None, TemplateProblem | None]:
     try:
-        document = json.loads(path.read_bytes(), parse_constant=_no_constants)
+        document = json.loads(
+            path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+        )
     except OSError as error:
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", f"the file cannot be read: {error}"
+            "unreadable_json", _where(path), "$", f"the file cannot be read: {error}"
         )
     except ValueError as error:
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", f"the file is not JSON: {error}"
+            "unreadable_json", _where(path), "$", f"the file is not JSON: {error}"
         )
     if not isinstance(document, dict):
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", "the file is not a JSON object"
+            "unreadable_json", _where(path), "$", "the file is not a JSON object"
         )
     return document, None
 
@@ -349,13 +437,20 @@ def _shape() -> Draft202012Validator:
     return Draft202012Validator(document)
 
 
+@cache
+def _styles_shape() -> Draft202012Validator:
+    document = json.loads(STYLES_SCHEMA.read_bytes())
+    Draft202012Validator.check_schema(document)
+    return Draft202012Validator(document)
+
+
 def _schema_problems(path: Path, document: dict) -> list[TemplateProblem]:
     found = []
     for error in sorted(_shape().iter_errors(document), key=lambda item: list(item.absolute_path)):
         where = "$" + "".join(
             f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
-        found.append(TemplateProblem("schema_violation", str(path), where, error.message))
+        found.append(TemplateProblem("schema_violation", _where(path), where, error.message))
     return found
 
 
@@ -370,6 +465,7 @@ def _slot(slot: dict) -> Slot:
         fit=slot.get("fit"),
         style=slot.get("style"),
         min_dpi=slot.get("min_dpi"),
+        label=MappingProxyType(dict(slot["label"])) if "label" in slot else None,
         same_subject_as=slot.get("same_subject_as"),
         same_subject_roles=tuple(slot.get("same_subject_roles", ())),
         same_scope_as=slot.get("same_scope_as"),
@@ -378,7 +474,7 @@ def _slot(slot: dict) -> Slot:
     )
 
 
-def _document(document: dict, path: Path) -> PageTemplate:
+def _document(document: dict, path: Path) -> TemplateRecord:
     margins = document.get("margins_mm")
     box = tuple(float(value) for value in margins) if margins else CONTENT_BOX_MM
     owner = f"{document['id']}@{document['style_version']}"
@@ -411,7 +507,7 @@ def _document(document: dict, path: Path) -> PageTemplate:
         for variant in document.get("variants", ())
     )
     section = document.get("section")
-    return PageTemplate(
+    return TemplateRecord(
         version=document["version"],
         id=document["id"],
         family=document["family"],
@@ -425,7 +521,7 @@ def _document(document: dict, path: Path) -> PageTemplate:
         pages=pages,
         variants=variants,
         section=Section(token=section["token"], style=section["style"]) if section else None,
-        path=str(path),
+        path=_where(path),
     )
 
 
@@ -515,12 +611,12 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
 
 
 def _template_problems(
-    found: PageTemplate, path: Path, style_tokens: set[str]
+    found: TemplateRecord, path: Path, style_tokens: set[str]
 ) -> list[TemplateProblem]:
     found_problems: list[TemplateProblem] = []
 
     def refuse(code: str, at: str, message: str) -> None:
-        found_problems.append(TemplateProblem(code, str(path), at, message))
+        found_problems.append(TemplateProblem(code, _where(path), at, message))
 
     if found.page_side not in PAGE_SIDES:
         refuse("bad_page_side", "$.page_side", f"{found.page_side!r} is no page side")
@@ -605,6 +701,31 @@ def _template_problems(
                     f"the subject bindings of {sorted(key)} run in a circle",
                 )
 
+    # A slot bound by memory to one story and by subject to another would
+    # carry one memory scope into a second story, and two memories would
+    # print as one (found by the second review, L12): both bindings must
+    # land in the same group.
+    for page in found.pages:
+        for index, slot in enumerate(page.slots):
+            if slot.same_memory_as is None or slot.same_subject_as is None:
+                continue
+            if slot.same_subject_as not in parent or slot.same_memory_as not in parent:
+                continue  # the dangling-target codes name those
+            if root_of(parent, slot.id) != root_of(parent, slot.same_subject_as):
+                refuse(
+                    "memory_subject_conflict",
+                    f"$.pages[{page.index}].slots[{index}]",
+                    f"the slot {slot.id!r} is bound by memory to {slot.same_memory_as!r} "
+                    f"and by subject to {slot.same_subject_as!r}: two scopes",
+                )
+
+    # A slot id lives once per template: twice on one page, or on two pages
+    # of one template, is the same refusal (found by the second review, L2).
+    pages_of_id: dict[str, list[int]] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            pages_of_id.setdefault(slot.id, []).append(page.index)
+
     for page in found.pages:
         where = f"$.pages[{page.index}]"
         names = [slot.id for slot in page.slots]
@@ -612,6 +733,12 @@ def _template_problems(
             at = f"{where}.slots[{index}]"
             if names.count(slot.id) > 1:
                 refuse("duplicate_slot_id", f"{at}.id", f"the slot {slot.id!r} is declared twice")
+            elif len(pages_of_id[slot.id]) > 1:
+                refuse(
+                    "duplicate_slot_id",
+                    f"{at}.id",
+                    f"the slot {slot.id!r} is declared on more than one page",
+                )
             if not (slot.rect.w > EPS and slot.rect.h > EPS):
                 refuse("bad_rect", f"{at}.rect_mm", "the rect has no positive width and height")
                 continue
@@ -624,15 +751,14 @@ def _template_problems(
                     f"the slot {slot.id!r} lies outside the content box",
                 )
 
-            text_pairs = [pair for pair in slot.pairs if pair[0].startswith("T")]
-            image_pairs = [pair for pair in slot.pairs if not pair[0].startswith("T")]
+            kinds = {slot_kind(component_type) for component_type, _ in slot.pairs}
             for component_type, role in slot.pairs:
                 pair_at = f"{at}.accepted_pairs"
                 entry = registry.get(component_type)
                 if entry is None:
                     refuse("unknown_type", pair_at, f"{component_type!r} is not a component type")
                     continue
-                if component_type.startswith("D"):
+                if slot_kind(component_type) == "template":
                     refuse(
                         "decoration_pair_refused",
                         pair_at,
@@ -646,15 +772,12 @@ def _template_problems(
                         pair_at,
                         f"the catalogue gives {component_type!r} no role {role!r}",
                     )
-            if text_pairs and image_pairs:
-                refuse("mixed_slot_kinds", at, f"the slot {slot.id!r} mixes text and image pairs")
-            raster_pairs = [pair for pair in slot.pairs if pair[0].startswith("V")]
-            vector_pairs = [pair for pair in slot.pairs if pair[0].startswith("I")]
-            if raster_pairs and vector_pairs:
+            content_kinds = kinds - {"template"}
+            if None not in kinds and len(content_kinds) > 1:
                 refuse(
                     "mixed_slot_kinds",
                     at,
-                    f"the slot {slot.id!r} mixes raster and vector pairs",
+                    f"the slot {slot.id!r} mixes slots of different kinds: {sorted(content_kinds)}",
                 )
             if slot.is_text:
                 if slot.style is None:
@@ -668,15 +791,13 @@ def _template_problems(
             elif slot.is_raster:
                 if slot.fit is None:
                     refuse("fit_missing", at, f"the raster slot {slot.id!r} carries no fit")
-                elif slot.fit not in FITS:
-                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
                 if slot.min_dpi is None:
                     refuse("dpi_missing", at, f"the raster slot {slot.id!r} carries no min_dpi")
-            else:
-                # a vector slot needs no fit and no dpi; if it carries a fit
-                # anyway it must still name one of the two
-                if slot.fit is not None and slot.fit not in FITS:
-                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
+            # a text or a vector slot needs no fit and no dpi; whatever the
+            # kind, a fit that is carried must name one of the two (L3: on
+            # every slot, a text slot included)
+            if slot.fit is not None and slot.fit not in FITS:
+                refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
             for role in slot.same_subject_roles:
                 if not slot.takes_role(role):
                     refuse(
@@ -805,25 +926,28 @@ def _template_problems(
 def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
     if not isinstance(document, dict) or not isinstance(document.get("styles"), dict):
         return [
-            TemplateProblem("bad_style_table", str(path), "$", "the style table is not a table")
+            TemplateProblem("bad_style_table", _where(path), "$", "the style table is not a table")
         ]
     problems: list[TemplateProblem] = []
-    for token, entry in document["styles"].items():
-        well_formed = isinstance(entry, dict) and all(
-            isinstance(entry.get(name), str) for name in ("font", "file", "color")
+    table = document["styles"]
+    # The shape of the table -- which tokens and which members of an entry
+    # may exist at all -- is the JSON schema's question; the answer is a
+    # ``schema_violation``. What the five members carry is this module's
+    # question; the answer is one ``bad_style_entry`` per broken entry, and
+    # a broken entry builds no Style.
+    for error in sorted(
+        _styles_shape().iter_errors(table), key=lambda item: list(item.absolute_path)
+    ):
+        where = "$" + "".join(
+            f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
-        well_formed = well_formed and all(
-            isinstance(entry.get(name), (int, float)) and entry[name] > 0
-            for name in ("pt", "leading")
-        )
-        well_formed = (
-            well_formed and isinstance(entry.get("color"), str) and entry["color"].startswith("#")
-        )
-        if not well_formed:
+        problems.append(TemplateProblem("schema_violation", _where(path), where, error.message))
+    for token, entry in table.items():
+        if not _well_formed(entry):
             problems.append(
                 TemplateProblem(
                     "bad_style_entry",
-                    str(path),
+                    _where(path),
                     f"$.styles.{token}",
                     "a style entry needs a font, a pinned file, a size, a leading and a colour",
                 )
@@ -831,7 +955,24 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
     return problems
 
 
+def _well_formed(entry: object) -> bool:
+    """Whether an entry of the style table carries a font, a pinned file, a
+    positive size and leading, and a colour."""
+    return (
+        isinstance(entry, dict)
+        and all(isinstance(entry.get(name), str) for name in ("font", "file"))
+        and isinstance(entry.get("color"), str)
+        and entry["color"].startswith("#")
+        and all(
+            isinstance(entry.get(name), (int, float)) and entry[name] > 0
+            for name in ("pt", "leading")
+        )
+    )
+
+
 def _styles_table(document: dict) -> dict[str, Style]:
+    """The well-formed entries only: a broken entry is reported where it
+    stands and never becomes a Style."""
     return {
         token: Style(
             font=entry["font"],
@@ -841,13 +982,14 @@ def _styles_table(document: dict) -> dict[str, Style]:
             color=entry["color"],
         )
         for token, entry in document["styles"].items()
+        if _well_formed(entry)
     }
 
 
 def _template_paths(paths) -> list[Path]:
     if paths is not None:
         return list(paths)
-    skip = {STYLES.name, SCHEMA.name}
+    skip = {STYLES.name, SCHEMA.name, STYLES_SCHEMA.name}
     return sorted(path for path in TEMPLATES.glob("*.json") if path.name not in skip)
 
 
@@ -869,7 +1011,7 @@ def problems(
             table = _styles_table(styles_document)
 
     collected = list(style_problems)
-    seen_ids: dict[str, PageTemplate] = {}
+    seen_ids: dict[str, TemplateRecord] = {}
     for path in _template_paths(paths):
         document, error = _read(path)
         if error is not None:
@@ -885,7 +1027,7 @@ def problems(
             collected.append(
                 TemplateProblem(
                     "duplicate_template_id",
-                    str(path),
+                    _where(path),
                     "$.id",
                     f"the id {template.id!r} is already claimed by {seen_ids[template.id].path}",
                 )
@@ -902,11 +1044,15 @@ def _as_library(
 ) -> Library:
     templates = {}
     for path in _template_paths(paths):
-        document = json.loads(path.read_bytes(), parse_constant=_no_constants)
+        document = json.loads(
+            path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+        )
         template = _document(document, path)
         templates[template.id] = template
     source = STYLES if styles_path is None else styles_path
-    styles_document = json.loads(source.read_bytes(), parse_constant=_no_constants)
+    styles_document = json.loads(
+        source.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+    )
     return Library(MappingProxyType(templates), MappingProxyType(_styles_table(styles_document)))
 
 
@@ -933,7 +1079,7 @@ def templates() -> MappingProxyType:
     return _packaged().templates
 
 
-def template(template_id: object) -> PageTemplate | None:
+def template(template_id: object) -> TemplateRecord | None:
     """One template of the packaged library, or None when there is none."""
     return _packaged().get(template_id) if isinstance(template_id, str) else None
 
@@ -974,12 +1120,12 @@ __all__ = [
     "Library",
     "LibraryError",
     "Page",
-    "PageTemplate",
     "Rect",
     "Section",
     "Slot",
     "Style",
     "TemplateProblem",
+    "TemplateRecord",
     "UnknownVariant",
     "Variant",
     "load",

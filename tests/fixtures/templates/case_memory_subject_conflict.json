@@ -1,0 +1,96 @@
+{
+  "version": "2",
+  "id": "F68",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",
+  "kinds": [
+    "episode_group"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "h1",
+          "rect_mm": [
+            14,
+            62,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title_small",
+          "same_memory_as": "story",
+          "same_subject_as": "story2"
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            14,
+            86,
+            152,
+            49
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "episode",
+          "same_subject_as": "h1"
+        },
+        {
+          "id": "h2",
+          "rect_mm": [
+            14,
+            146,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title_small",
+          "same_memory_as": "story2"
+        },
+        {
+          "id": "story2",
+          "rect_mm": [
+            14,
+            170,
+            152,
+            52
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story_2"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "episode",
+          "same_subject_as": "h2"
+        }
+      ]
+    }
+  ]
+}

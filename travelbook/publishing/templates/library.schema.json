@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:travelbook:template:v1",
+  "$id": "urn:travelbook:template:v2",
   "title": "One fixed template of the production library",
   "description": "Shape of one template document. The closed vocabularies (unit kinds, page side, density, fit, style tokens) are enforced by the validator in travelbook/publishing/library.py, which names each refusal with its own stable code; this schema pins the shape, the members and the identifiers.",
   "type": "object",
@@ -9,6 +9,7 @@
     "version",
     "id",
     "family",
+    "description",
     "kinds",
     "page_side",
     "page_count",
@@ -29,7 +30,12 @@
       "uniqueItems": true
     },
     "page_side": {"type": "string"},
-    "page_count": {"type": "integer", "minimum": 1, "maximum": 400},
+    "page_count": {
+      "description": "One or two: a template on one side carries one page, a spread carries two. The loader refuses anything else (page_count_mismatch).",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    },
     "density": {"type": "string"},
     "style_version": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,20}$"},
     "section": {
@@ -51,7 +57,7 @@
     "pages": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
+      "maxItems": 2,
       "items": {"$ref": "#/$defs/page"}
     },
     "variants": {
@@ -94,6 +100,7 @@
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "rect_mm": {
+          "description": "The slot box [x, y, width, height] in millimetres, top-left origin -- not the two corners a decoration names.",
           "type": "array",
           "items": {"type": "number"},
           "minItems": 4,
@@ -110,7 +117,10 @@
             "items": {"type": "string", "minLength": 1, "maxLength": 40}
           }
         },
-        "required": {"type": "boolean"},
+        "required": {
+          "description": "In every variant: a required slot is part of every choice the plan may make, and of the one implicit choice when the template declares no variants.",
+          "type": "boolean"
+        },
         "fit": {"type": "string"},
         "style": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
         "min_dpi": {
@@ -118,6 +128,15 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 4800
+        },
+        "label": {
+          "description": "The words of a text slot the template owns -- the label of a generated scene, for one. Both languages are required; the renderer draws them on the slot's rect instead of asking for a component.",
+          "additionalProperties": false,
+          "required": ["ru", "en"],
+          "properties": {
+            "ru": {"type": "string", "minLength": 1},
+            "en": {"type": "string", "minLength": 1}
+          }
         },
         "same_subject_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "same_subject_roles": {
@@ -146,7 +165,7 @@
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "kind": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
         "rect_mm": {
-          "description": "The two corners [x1, y1, x2, y2] in millimetres; a rule is a line and one extent may be zero.",
+          "description": "The two corners [x1, y1, x2, y2] in millimetres, top-left origin -- not the x/y/width/height box a slot names; a rule is a line and one extent may be zero.",
           "type": "array",
           "items": {"type": "number"},
           "minItems": 4,
@@ -156,7 +175,7 @@
       }
     },
     "variant": {
-      "description": "A named subset of the template's slots; every slot belongs to at least one variant, a variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
+      "description": "A named subset of the template's slots. Without declared variants the template offers the one implicit all-slots choice \"default\"; with declared variants \"default\" does not exist, the union of the declared variants is the whole slot list, and every slot belongs to at least one variant. A variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "slots"],

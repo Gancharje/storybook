@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:travelbook:styles:v1",
+  "title": "The shared table of typography tokens",
+  "description": "Shape of the \"styles\" member of styles.json. The token names are closed and so are the five members of an entry: nothing else may appear (a violation of the shape is a schema_violation). What types the five members carry is judged by the validator in travelbook/publishing/library.py, which names a wrong entry bad_style_entry.",
+  "type": "object",
+  "additionalProperties": false,
+  "patternProperties": {
+    "^[a-z][a-z_]{0,29}$": {
+      "additionalProperties": false,
+      "properties": {
+        "font": {},
+        "file": {},
+        "pt": {},
+        "leading": {},
+        "color": {}
+      }
+    }
+  }
+}

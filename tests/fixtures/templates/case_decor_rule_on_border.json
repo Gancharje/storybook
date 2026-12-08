@@ -1,0 +1,51 @@
+{
+  "version": "2",
+  "id": "F73",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a rule that runs on the border of a slot covers nothing and loads.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            50,
+            166,
+            50
+          ],
+          "z_index": 12
+        }
+      ]
+    }
+  ]
+}

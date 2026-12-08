@@ -3,23 +3,28 @@ is refused.
 
 The ten golden geometries are pinned here in millimetres, slot by slot and
 rule by rule, exactly as the handoff's ``contracts/templates.json`` carries
-them; the migrations of ``contracts/MIGRATION_NOTES.md`` are pinned as the
-explicit ``accepted_pairs`` and the two memory bindings of S06. A rectangle
-that drifts, a pair that widens, a label that returns -- each is its own
-test.
+them. That reference file is copied byte for byte beside the synthetic
+examples (``fixtures/handoff/templates.json``, registered in
+``tests/handoff.py`` against ``docs/handoff-baseline.sha256``) and compared
+always, CI included: geometry, the style and the mode of every slot, and the
+accepted pairs. The migrations of ``contracts/MIGRATION_NOTES.md`` and the
+one slot this pull request adds are pinned in the explicit ``MIGRATED_PAIRS``
+and ``ADDED_SLOTS`` tables; the target of every binding is pinned in
+``GOLDEN_BINDINGS``. A rectangle that drifts, a pair that widens, a label
+that returns -- each is its own test.
 
 The refusal cases are synthetic templates under ``fixtures/templates``, each
 labelled as test-only and each broken in exactly one place, so the validator's
-code is isolated. Nothing here loads the handoff: the golden numbers live in
-this file.
+code is isolated.
 """
 
 import json
-import os
+import re
 from pathlib import Path
 
 import pytest
 
+from tests import handoff
 from travelbook.publishing import library
 from travelbook.publishing.library import LibraryError
 
@@ -27,9 +32,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "templates"
 TEMPLATES_DIR = library.TEMPLATES
 
 ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
-# The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
-NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
-LIBRARY_IDS = ALL_IDS + NEW_IDS
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -73,6 +75,7 @@ GOLDEN_RECTS = {
     ("S02", "story"): (14, 157, 152, 65),
     ("S03", "title"): (14, 23, 152, 29),
     ("S03", "scene"): (14, 61, 152, 88),
+    ("S03", "scene_label"): (14, 133, 152, 14),
     ("S03", "story"): (14, 158, 152, 64),
     ("S04", "title"): (14, 30, 152, 38),
     ("S04", "story"): (22, 81, 136, 135),
@@ -147,27 +150,54 @@ def test_the_packaged_library_loads_with_no_problems():
 
 
 def test_the_library_is_validated_when_the_application_starts(monkeypatch):
+    """Start-up reads the library through the cached packaged loader: it is
+    validated once and the validated copy is the one every reader gets."""
     from django.apps import apps
 
     real_load = library.load
     calls = []
     monkeypatch.setattr(library, "load", lambda *a, **k: (calls.append(1), real_load(*a, **k))[1])
-    apps.get_app_config("publishing").ready()
-    assert calls == [1]
-    assert library.template("V00") is not None
+    library._packaged.cache_clear()
+    try:
+        apps.get_app_config("publishing").ready()
+        assert calls == [1]
+        assert library.template("V00") is not None
+    finally:
+        library._packaged.cache_clear()
 
 
-def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
-    assert library.templates().keys() == set(LIBRARY_IDS)
-    assert len(library.load()) == len(LIBRARY_IDS)
-    for template_id in ALL_IDS:
-        assert library.template(template_id) is not None
+def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
+    """Found by the second independent review (L6): a start-up that merely
+    validated and threw away would leave a broken packaged library to be
+    met at the first use. ``ready`` fills the cached packaged loader, so a
+    broken library raises there and then."""
+    from django.apps import apps
+
+    (tmp_path / "broken.json").write_bytes(b"{ not json")
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError) as raised:
+            apps.get_app_config("publishing").ready()
+        assert {problem.code for problem in raised.value.problems} == {"unreadable_json"}
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_the_library_holds_exactly_the_ten_golden_templates():
+    assert library.templates().keys() == set(ALL_IDS)
+    assert len(library.load()) == 10
+    assert library.template("A01") is not None
     assert library.template("A99") is None
     assert library.template(3) is None
 
 
 def test_the_package_directory_holds_one_file_per_template():
-    expected = {f"{tid}.json" for tid in LIBRARY_IDS} | {"styles.json", "library.schema.json"}
+    expected = {f"{tid}.json" for tid in ALL_IDS} | {
+        "styles.json",
+        "styles.schema.json",
+        "library.schema.json",
+    }
     assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
 
 
@@ -188,7 +218,6 @@ def test_the_golden_rectangles_are_the_v03_millimetres():
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
         for template in library.templates().values()
-        if template.id in ALL_IDS
         for slot in template.page().slots
     }
     assert found == GOLDEN_RECTS
@@ -203,7 +232,6 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             decoration.rect.bottom,
         )
         for template in library.templates().values()
-        if template.id in ALL_IDS
         for decoration in template.page().decorations
     }
     assert found == GOLDEN_DECOR
@@ -214,11 +242,16 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             assert decoration.owner == template.owner
 
 
-def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
-    for template_id in ALL_IDS:
-        for slot in library.template(template_id).page().slots:
+def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
+    for template in library.templates().values():
+        for slot in template.page().slots:
             assert slot.required is True
-            assert slot.z_index == 10
+            if slot.label is not None:
+                # the one authored exception: the label of the generated
+                # scene rides above the scene it labels (ruling C)
+                assert slot.z_index == 11
+            else:
+                assert slot.z_index == 10
             if slot.is_text:
                 assert slot.min_dpi is None
             elif slot.is_raster:
@@ -229,26 +262,6 @@ def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
                 assert slot.min_dpi is None  # a warning target, not demanded of vectors
                 if slot.fit is not None:
                     assert slot.fit in library.FITS
-
-
-def test_a_pr24_slot_is_required_when_every_variant_carries_it():
-    """The variant rule of PR-24: a slot a declared variant omits is optional
-    content that lives in the variants naming it; the loader refuses a slot no
-    variant carries and a variant missing a required slot at load."""
-    for template_id in NEW_IDS:
-        template = library.template(template_id)
-        for slot in template.page().slots:
-            assert slot.z_index == 10
-            if slot.is_text:
-                assert slot.min_dpi is None
-                assert slot.style in library.styles()
-            elif slot.is_raster:
-                assert slot.min_dpi == 300
-                assert slot.fit in library.FITS
-            else:
-                assert slot.is_vector
-            everywhere = all(slot.id in variant.slots for variant in template.variants)
-            assert slot.required is (not template.variants or everywhere)
 
 
 def test_the_style_tokens_of_v03_are_the_shared_table():
@@ -318,6 +331,37 @@ def test_a_caption_is_bound_to_the_slot_it_captions():
         for slot in template.page().slots:
             if slot.takes_role("caption"):
                 assert slot.same_subject_as is not None
+
+
+def test_the_label_of_the_generated_scene_is_a_slot_of_the_page():
+    """Ruling C: the specification says "S03 scene labeled", and the label is
+    a slot of the page that carries the words the template owns -- both
+    languages of them, read into ``Slot.label`` and returned by
+    ``variant_slots`` like any other slot. The renderer of PR-28 draws it."""
+    template = library.template("S03")
+    slot = template.slot("scene_label")
+    assert slot is not None
+    assert slot.label == {
+        "ru": "Сцена восстановлена как иллюстрация",
+        "en": "Scene recreated as an illustration",
+    }
+    assert slot.style == "small"  # the meta style, small
+    assert slot in template.variant_slots()
+    scene = template.slot("scene")
+    # it sits over the lower edge of the scene, permitted, the text on top
+    assert slot.rect.overlaps(scene.rect)
+    assert scene.permits == ("scene_label",)
+    assert slot.z_index > scene.z_index
+    assert library.problems() == ()
+
+
+def test_a_label_without_one_language_is_a_schema_violation(tmp_path):
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F61"
+    del document["pages"][0]["slots"][2]["label"]["en"]  # scene_label is the third slot
+    path = tmp_path / "label.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["schema_violation"]
 
 
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
@@ -402,60 +446,94 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
     assert len(fixtures) >= 18
     for path in fixtures:
         document = json.loads(path.read_bytes())
-        assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
+        # case_description_missing.json is the one fixture that may not carry
+        # the label: the missing description is the refusal under test
+        if path.name != "case_description_missing.json":
+            assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
 
 
-@pytest.mark.parametrize(
-    "case,code",
-    [
-        ("unknown_type", "unknown_type"),
-        ("role_not_allowed", "role_not_allowed"),
-        ("outside_page", "slot_outside_page"),
-        ("outside_content_box", "slot_outside_content_box"),
-        ("bad_rect", "bad_rect"),
-        ("unpermitted_overlap", "unpermitted_overlap"),
-        ("z_conflict", "z_conflict"),
-        ("text_overlap", "text_overlap_refused"),
-        ("text_obscured", "text_obscured"),
-        ("decor_over_text", "decor_over_text"),
-        ("decor_over_subject", "decor_over_subject"),
-        ("caption_missing", "caption_target_missing"),
-        ("caption_not_image", "caption_target_not_image"),
-        ("caption_without_subject", "caption_without_subject"),
-        ("same_subject_missing", "same_subject_target_missing"),
-        ("same_scope_missing", "same_scope_target_missing"),
-        ("same_memory_missing", "same_memory_target_missing"),
-        ("same_subject_cycle", "same_subject_cycle"),
-        ("memory_conflict", "memory_group_conflict"),
-        ("page_count", "page_count_mismatch"),
-        ("bad_page_side", "bad_page_side"),
-        ("missing_required_slot", "missing_required_slot"),
-        ("slot_in_no_variant", "slot_in_no_variant"),
-        ("variant_dangling", "variant_dangling_target"),
-        ("schema_violation", "schema_violation"),
-        ("duplicate_slot_id", "duplicate_slot_id"),
-        ("style_missing", "style_missing"),
-        ("unknown_style_token", "unknown_style_token"),
-        ("permit_target_missing", "permit_target_missing"),
-        ("bad_unit_kind", "bad_unit_kind"),
-        ("bad_density", "bad_density"),
-        ("bad_section", "bad_section"),
-        ("bad_margins", "bad_margins"),
-        ("decor_outside_page", "decor_outside_page"),
-        ("bad_decor_rect", "bad_decor_rect"),
-        ("duplicate_variant_id", "duplicate_variant_id"),
-        ("reserved_variant_id", "reserved_variant_id"),
-        ("unknown_variant_slot", "unknown_variant_slot"),
-        ("bad_fit", "bad_fit"),
-        ("bad_binding_role", "bad_binding_role"),
-    ],
+# Every refusal case: the fixture stem and the one code the validator names.
+REFUSED_CASES = (
+    ("unknown_type", "unknown_type"),
+    ("role_not_allowed", "role_not_allowed"),
+    ("outside_page", "slot_outside_page"),
+    ("outside_content_box", "slot_outside_content_box"),
+    ("bad_rect", "bad_rect"),
+    ("unpermitted_overlap", "unpermitted_overlap"),
+    ("z_conflict", "z_conflict"),
+    ("text_overlap", "text_overlap_refused"),
+    ("text_obscured", "text_obscured"),
+    ("decor_over_text", "decor_over_text"),
+    ("decor_over_subject", "decor_over_subject"),
+    ("caption_missing", "caption_target_missing"),
+    ("caption_not_image", "caption_target_not_image"),
+    ("caption_without_subject", "caption_without_subject"),
+    ("same_subject_missing", "same_subject_target_missing"),
+    ("same_scope_missing", "same_scope_target_missing"),
+    ("same_memory_missing", "same_memory_target_missing"),
+    ("same_subject_cycle", "same_subject_cycle"),
+    ("memory_conflict", "memory_group_conflict"),
+    ("page_count", "page_count_mismatch"),
+    ("bad_page_side", "bad_page_side"),
+    ("missing_required_slot", "missing_required_slot"),
+    ("slot_in_no_variant", "slot_in_no_variant"),
+    ("variant_dangling", "variant_dangling_target"),
+    ("schema_violation", "schema_violation"),
+    ("duplicate_slot_id", "duplicate_slot_id"),
+    ("style_missing", "style_missing"),
+    ("unknown_style_token", "unknown_style_token"),
+    ("permit_target_missing", "permit_target_missing"),
+    ("bad_unit_kind", "bad_unit_kind"),
+    ("bad_density", "bad_density"),
+    ("bad_section", "bad_section"),
+    ("bad_margins", "bad_margins"),
+    ("decor_outside_page", "decor_outside_page"),
+    ("bad_decor_rect", "bad_decor_rect"),
+    ("duplicate_variant_id", "duplicate_variant_id"),
+    ("reserved_variant_id", "reserved_variant_id"),
+    ("unknown_variant_slot", "unknown_variant_slot"),
+    ("bad_fit", "bad_fit"),
+    ("bad_binding_role", "bad_binding_role"),
+    ("fit_missing", "fit_missing"),
+    ("dpi_missing", "dpi_missing"),
+    ("description_missing", "schema_violation"),
+    ("duplicate_slot_across_pages", "duplicate_slot_id"),
+    ("bad_fit_text", "bad_fit"),
+    ("memory_subject_conflict", "memory_subject_conflict"),
 )
+
+# Codes whose one test stands outside the table, with the test that covers them.
+DEDICATED_CASES = {
+    "decoration_pair_refused": "test_a_decoration_pair_is_refused_and_alone",
+    "mixed_slot_kinds": "test_a_slot_of_two_kinds_is_refused_and_alone",
+    "bad_style_table": "test_a_broken_style_table_is_refused_with_its_own_code",
+    "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
+    "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
+    "unreadable_json": "test_an_unreadable_file_is_refused",
+}
+
+
+@pytest.mark.parametrize("case,code", REFUSED_CASES)
 def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
     path = FIXTURES / f"case_{case}.json"
     with pytest.raises(LibraryError) as raised:
         library.load([path])
     assert {problem.code for problem in raised.value.problems} == {code}
     assert codes_of(path) == [code]
+
+
+def test_every_code_the_module_docstring_names_has_its_own_test():
+    """The module docstring claims each backticked refusal code has its own
+    test. Found by the second independent review (M2): the claim named
+    ``fit_missing`` and ``dpi_missing`` while no test covered them. The
+    claim checks itself here: the codes the docstring names must be exactly
+    the codes these tests cover, so a new code without a test fails."""
+    doc = library.__doc__ or ""
+    claimed = doc.partition("The codes, each with its own test:")[2]
+    claimed = claimed.partition("An id no variant declares")[0]
+    found = set(re.findall(r"``([a-z0-9_]+)``", claimed))
+    covered = {code for _case, code in REFUSED_CASES} | set(DEDICATED_CASES)
+    assert found == covered
 
 
 def test_a_decoration_pair_is_refused_and_alone():
@@ -468,6 +546,31 @@ def test_a_slot_of_two_kinds_is_refused_and_alone():
     assert codes == ["mixed_slot_kinds"]
 
 
+def test_the_kind_of_a_slot_follows_the_declared_production_not_the_prefix():
+    """Found by the second independent review (L7): whether a slot demands
+    ``min_dpi`` followed the first letter of the type id. It follows the
+    production the catalogue declares: V11 is a vector map, though its id
+    starts with V, and asks for neither a fit nor a dpi."""
+    path = FIXTURES / "case_vector_map.json"
+    assert library.problems([path]) == ()
+    slot = library.load([path]).get("F60").slot("map")
+    assert slot.is_vector and not slot.is_raster and not slot.is_text
+    assert slot.min_dpi is None and slot.fit is None
+    # the declaration, not the letter, decides for every type
+    from travelbook.catalog import rules as catalog_rules
+
+    for component_type, rule in catalog_rules.rules().items():
+        kind = library.slot_kind(component_type)
+        if rule.production == "text":
+            assert kind == "text", component_type
+        elif rule.production in library.RASTER_PRODUCTIONS:
+            assert kind == "raster", component_type
+        elif rule.production == "vector":
+            assert kind == "vector", component_type
+        else:
+            assert kind == "template", component_type
+
+
 def test_a_broken_style_table_is_refused_with_its_own_code():
     codes = codes_of(FIXTURES / "case_image_only.json", styles=FIXTURES / "bad_styles_table.json")
     assert codes == ["bad_style_table"]
@@ -478,8 +581,26 @@ def test_a_broken_style_entry_is_refused_with_its_own_code():
     assert codes == ["bad_style_entry"]
 
 
-def test_the_packaged_style_table_validates():
-    assert library.problems() == ()
+def test_a_style_entry_of_a_wrong_shape_is_named_and_never_raised(tmp_path):
+    """Found by the second independent review (M3): a string entry, an entry
+    without a file and a non-numeric size crashed the validator instead of
+    reporting. Each is reported as one ``bad_style_entry`` and the table is
+    built from the well-formed entries only."""
+    table = json.loads((library.STYLES).read_bytes())
+    broken = {
+        "a_string_instead_of_an_entry": "Serif",
+        "an_entry_without_a_file": {
+            name: value for name, value in table["styles"]["body"].items() if name != "file"
+        },
+        "a_size_that_is_no_number": table["styles"]["body"] | {"pt": "big"},
+    }
+    for name, entry in broken.items():
+        document = {"version": "1", "styles": table["styles"] | {name: entry}}
+        path = tmp_path / f"{name}.json"
+        path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+        # `problems` reports the entry and builds no Style from it; before the
+        # fix it raised instead of reporting
+        assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_entry"]
 
 
 def test_a_permitted_overlap_loads_and_keeps_its_z_order():
@@ -493,14 +614,83 @@ def test_a_permitted_overlap_loads_and_keeps_its_z_order():
     assert hero.rect.overlaps(inset.rect)
 
 
+def test_a_box_decoration_below_a_slot_loads_and_above_it_is_refused():
+    """A decoration lies below every slot it crosses (ruling for L5): the
+    same box below the text slot loads, above it is refused."""
+    below = FIXTURES / "case_decor_box_below.json"
+    assert library.problems([below]) == ()
+    above = FIXTURES / "case_decor_box_above.json"
+    assert codes_of(above) == ["decor_over_text"]
+
+
+def test_a_vertical_rule_through_a_slot_is_refused_and_a_rule_on_a_border_loads():
+    """A rule that runs strictly inside a slot crosses it; a rule on the
+    border of a slot covers nothing and crosses nothing (ruling for L5)."""
+    assert codes_of(FIXTURES / "case_decor_rule_vertical.json") == ["decor_over_subject"]
+    path = FIXTURES / "case_decor_rule_on_border.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F73")
+    rule = template.page().decorations[0]
+    assert rule.rect.y == template.slot("hero").rect.y
+
+
+def test_text_above_a_permitted_image_loads():
+    """The one way a text may share area with an image: a permit, and the
+    text on top (ruling for L5)."""
+    path = FIXTURES / "case_text_over_image.json"
+    assert library.problems([path]) == ()
+    loaded = library.load([path]).get("F74")
+    text, image = loaded.slot("caption"), loaded.slot("hero")
+    assert text.rect.overlaps(image.rect)
+    assert image.permits == ("caption",)
+    assert text.z_index > image.z_index
+
+
+def test_an_empty_variant_is_a_choice_that_selects_nothing():
+    """Found by the second independent review (L9): the schema names
+    ``slots: []`` a padding page, and the loader accepts it while the other
+    variants cover every slot; a required slot is in every variant, so an
+    empty variant alongside required slots is refused."""
+    path = FIXTURES / "case_empty_variant.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F75")
+    assert template.variant_ids() == ("a_only", "b_only", "padding")
+    assert template.variant_slots("padding") == ()
+    assert [slot.id for slot in template.variant_slots("a_only")] == ["a"]
+
+
+def test_a_template_without_variants_keeps_the_one_implicit_default():
+    template = library.template("V00")
+    assert template.variants == ()
+    assert template.variant_ids() == ("default",)
+    assert [slot.id for slot in template.variant_slots()] == [
+        slot.id for slot in template.page().slots
+    ]
+
+
+def test_declared_variants_replace_the_default_entirely():
+    """Found by the second independent review (M1): a template that declares
+    variants offered the implicit ``default`` too, and ``default`` was never
+    validated as a layout."""
+    template = library.load([FIXTURES / "case_variant_split_overlap.json"]).get("F32")
+    assert template.variant_ids() == ("a_only", "b_only")
+    with pytest.raises(library.UnknownVariant) as raised:
+        template.variant_slots("default")
+    assert raised.value.code == "unknown_variant"
+    # the bare call asks for the same non-existent choice
+    with pytest.raises(library.UnknownVariant):
+        template.variant_slots()
+
+
 def test_a_complete_variant_loads_and_selects_its_slots():
     path = FIXTURES / "case_variant_complete.json"
     assert library.problems([path]) == ()
     loaded = library.load([path])
     template = loaded.get("F21")
-    assert template.variant_ids() == ("default", "wide")
+    assert template.variant_ids() == ("wide",)
     assert [slot.id for slot in template.variant_slots("wide")] == ["title", "hero"]
-    assert [slot.id for slot in template.variant_slots("default")] == ["title", "hero"]
+    with pytest.raises(library.UnknownVariant):
+        template.variant_slots("default")
 
 
 def test_an_unknown_variant_id_is_an_error_not_an_empty_choice():
@@ -512,7 +702,7 @@ def test_an_unknown_variant_id_is_an_error_not_an_empty_choice():
     assert "F21" in str(raised.value)
 
 
-def test_a_spread_has_two_pages_and_a_side_has_one():
+def test_a_spread_has_two_pages_and_a_side_has_one(tmp_path):
     spread = FIXTURES / "case_two_page.json"
     assert library.problems([spread]) == ()
     template = library.load([spread]).get("F30")
@@ -521,16 +711,27 @@ def test_a_spread_has_two_pages_and_a_side_has_one():
     document = json.loads(spread.read_bytes())
     document["page_count"] = 1
     with pytest.raises(LibraryError) as raised:
-        library.load([_write_tmp(document)])
+        library.load([_write_tmp(document, tmp_path)])
     assert {p.code for p in raised.value.problems} == {"page_count_mismatch"}
 
 
-def _write_tmp(document, name="broken.json"):
-    import tempfile
+def test_a_side_with_two_pages_is_refused(tmp_path):
+    """Found by the second independent review (L13): the spread test's
+    comment promised the case of a side that carries two pages, and no test
+    ran it."""
+    document = json.loads((FIXTURES / "case_two_page.json").read_bytes())
+    document["id"] = "F69"
+    document["page_side"] = "either"
+    path = _write_tmp(document, tmp_path, "side_two_pages.json")
+    assert codes_of(path) == ["page_count_mismatch"]
 
-    with tempfile.NamedTemporaryFile("w", suffix=name, delete=False, encoding="utf-8") as handle:
-        handle.write(json.dumps(document, ensure_ascii=False))
-        return Path(handle.name)
+
+def _write_tmp(document, directory, name="broken.json"):
+    """A mutated document, written into the test's own temporary directory
+    and nowhere else."""
+    path = directory / name
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    return path
 
 
 def test_a_variant_selects_slots_across_the_pages_of_a_spread():
@@ -571,6 +772,37 @@ def test_a_refusal_names_the_file_and_the_json_path():
     assert problem.as_json()["code"] == "unknown_type"
 
 
+def test_a_refusal_names_no_absolute_path(tmp_path):
+    """Found by the second independent review (L10): the file of a problem
+    is named from the root of the repository, never absolutely."""
+    (problem,) = library.problems([FIXTURES / "case_unknown_type.json"])
+    assert problem.file == "tests/fixtures/templates/case_unknown_type.json"
+    assert not problem.file.startswith(("/", "C:"))
+    assert library.template("V00").path == "travelbook/publishing/templates/V00.json"
+    # a file outside the repository is named, not placed
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(b"{ not json")
+    (problem,) = library.problems([outside])
+    assert problem.file == "outside.json"
+
+
+def test_a_document_that_names_a_member_twice_is_refused(tmp_path):
+    """Found by the second independent review (L11): a duplicate key was
+    read silently as its last value."""
+    bad = tmp_path / "twice.json"
+    bad.write_bytes(b'{"id": "F64", "id": "F65", "version": "2"}')
+    assert codes_of(bad) == ["unreadable_json"]
+    # a duplicate nested two levels deep is refused as well
+    nested = tmp_path / "nested.json"
+    nested.write_bytes(
+        b'{"version": "2", "pages": [{"slots": [], "slots": []}], "id": "F67",'
+        b' "family": "test_case", "description": "SYNTHETIC TEST ONLY",'
+        b' "kinds": ["topic"], "page_side": "either", "page_count": 1,'
+        b' "density": "low", "style_version": "1"}'
+    )
+    assert codes_of(nested) == ["unreadable_json"]
+
+
 def test_a_library_error_carries_its_problems():
     paths = [FIXTURES / "case_unknown_type.json", FIXTURES / "case_bad_rect.json"]
     with pytest.raises(LibraryError) as raised:
@@ -603,22 +835,135 @@ def test_a_nonfinite_number_is_refused(tmp_path):
     assert codes_of(bad) == ["unreadable_json"]
 
 
-# -- development only: the golden comparison against the handoff ------------
+# -- the golden comparison against the copied reference (always, CI too) ----
+
+REFERENCE = handoff.FIXTURES / "templates.json"
+
+# The accepted type-role pairs, template by template and slot by slot: the
+# complete table of what every slot of the library takes.
+TITLE_PAIRS = (("T01", "title"), ("T10", "title"))
+CAPTION_PAIRS = (("T03", "caption"), ("T04", "caption"), ("T05", "caption"))
+DETAIL_PAIRS = tuple((component_type, "detail") for component_type in DETAIL_TYPES)
+COLLECTION_PAIRS = tuple((component_type, "collection") for component_type in DETAIL_TYPES)
+
+GOLDEN_PAIRS = {
+    ("V00", "title"): TITLE_PAIRS,
+    ("V00", "hero"): (("V01", "hero"), ("V07", "hero")),
+    ("V00", "cap"): (*CAPTION_PAIRS, ("T05", "impression"), ("T02", "intro")),
+    ("A01", "title"): TITLE_PAIRS,
+    ("A01", "header"): (("V06", "header_art"),),
+    ("A01", "hero"): (("V01", "hero"),),
+    ("A01", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A01", "d1"): DETAIL_PAIRS,
+    ("A01", "d1_caption"): CAPTION_PAIRS,
+    ("A01", "d2"): DETAIL_PAIRS,
+    ("A01", "d2_caption"): CAPTION_PAIRS,
+    ("A02", "title"): TITLE_PAIRS,
+    ("A02", "header"): (("V06", "header_art"),),
+    ("A02", "hero"): (("V01", "hero"),),
+    ("A02", "d1"): DETAIL_PAIRS,
+    ("A02", "d1_caption"): CAPTION_PAIRS,
+    ("A02", "d2"): DETAIL_PAIRS,
+    ("A02", "d2_caption"): CAPTION_PAIRS,
+    ("A02", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A03", "title"): TITLE_PAIRS,
+    ("A03", "d1"): COLLECTION_PAIRS,
+    ("A03", "c1"): CAPTION_PAIRS,
+    ("A03", "d2"): COLLECTION_PAIRS,
+    ("A03", "c2"): CAPTION_PAIRS,
+    ("A03", "favorite"): (("I03", "favorite"),),
+    ("A03", "d3"): COLLECTION_PAIRS,
+    ("A03", "c3"): CAPTION_PAIRS,
+    ("A03", "impression"): (("T05", "impression"),),
+    ("A03", "sensory"): (("I02", "sensory"),),
+    ("S01", "title"): TITLE_PAIRS,
+    ("S01", "hero"): (("V01", "hero"),),
+    ("S01", "story"): (("T07", "story"),),
+    ("S01", "detail"): DETAIL_PAIRS,
+    ("S01", "caption"): CAPTION_PAIRS,
+    ("S02", "title"): TITLE_PAIRS,
+    ("S02", "context"): (("V01", "context"),),
+    ("S02", "context_label"): (("T04", "caption"),),
+    ("S02", "story"): (("T07", "story"),),
+    ("S03", "title"): TITLE_PAIRS,
+    ("S03", "scene"): (("V08", "scene"),),
+    ("S03", "scene_label"): (("T04", "caption"),),
+    ("S03", "story"): (("T07", "story"),),
+    ("S04", "title"): TITLE_PAIRS,
+    ("S04", "story"): (("T07", "story"),),
+    ("S05", "title"): TITLE_PAIRS,
+    ("S05", "panel1"): (("V09", "panel_1"),),
+    ("S05", "beat1"): (("T04", "caption"), ("T05", "caption")),
+    ("S05", "panel2"): (("V09", "panel_2"),),
+    ("S05", "beat2"): (("T04", "caption"), ("T05", "caption")),
+    ("S05", "panel3"): (("V09", "panel_3"),),
+    ("S05", "beat3"): (("T04", "caption"), ("T05", "caption")),
+    ("S06", "title"): TITLE_PAIRS,
+    ("S06", "h1"): (("T10", "title"),),
+    ("S06", "story"): (("T07", "story"),),
+    ("S06", "h2"): (("T10", "title"),),
+    ("S06", "story2"): (("T07", "story_2"),),
+}
+
+# The target of every binding a slot of the library carries:
+# (same_subject_as, same_subject_roles, same_memory_as, same_scope_as).
+GOLDEN_BINDINGS = {
+    ("V00", "cap"): ("hero", ("caption",), None, None),
+    ("A01", "d1_caption"): ("d1", (), None, None),
+    ("A01", "d2_caption"): ("d2", (), None, None),
+    ("A02", "d1_caption"): ("d1", (), None, None),
+    ("A02", "d2_caption"): ("d2", (), None, None),
+    ("A03", "c1"): ("d1", (), None, None),
+    ("A03", "c2"): ("d2", (), None, None),
+    ("A03", "c3"): ("d3", (), None, None),
+    ("A03", "favorite"): ("d2", (), None, None),
+    ("A03", "sensory"): ("impression", (), None, None),
+    ("S01", "caption"): ("detail", (), None, None),
+    ("S02", "context_label"): ("context", (), None, None),
+    ("S03", "scene_label"): ("scene", (), None, None),
+    ("S05", "beat1"): ("panel1", (), None, None),
+    ("S05", "beat2"): ("panel2", (), None, None),
+    ("S05", "beat3"): ("panel3", (), None, None),
+    ("S06", "h1"): (None, (), "story", None),
+    ("S06", "h2"): (None, (), "story2", None),
+    ("S06", "story"): ("h1", (), None, None),
+    ("S06", "story2"): ("h2", (), None, None),
+}
+
+# The six slots that contracts/MIGRATION_NOTES.md moves away from the
+# reference's type x role reading, and what the migration accepts instead.
+MIGRATED_PAIRS = {
+    ("V00", "cap"): (*CAPTION_PAIRS, ("T05", "impression"), ("T02", "intro")),
+    ("A01", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A02", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A03", "impression"): (("T05", "impression"),),
+    ("S06", "h1"): (("T10", "title"),),
+    ("S06", "h2"): (("T10", "title"),),
+}
+
+# The slots this pull request adds to the reference geometry (ruling C):
+# the label of the generated scene of S03, an authored addition.
+ADDED_SLOTS: dict[str, tuple[str, ...]] = {"S03": ("scene_label",)}
 
 
-def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
-    """Run with TRAVELBOOK_HANDOFF_DIR set (development); CI has no handoff
-    and skips this. Every slot rectangle and every decoration rule of the
-    package must equal the reference of contracts/templates.json."""
-    handoff = os.environ.get("TRAVELBOOK_HANDOFF_DIR")
-    if not handoff:
-        pytest.skip("TRAVELBOOK_HANDOFF_DIR is not set: no handoff to compare against")
-    reference = json.loads((Path(handoff) / "contracts" / "templates.json").read_bytes())
-    # The reference carries the ten v0.3 pages; the package holds them and the
-    # pages PR-24 added around them.
-    assert {tref["id"] for tref in reference["templates"]} == set(ALL_IDS)
-    assert set(ALL_IDS) <= set(library.templates())
+def test_the_copied_reference_is_the_handoff_file():
+    """The copy the comparison reads is the registered copy: byte for byte
+    the handoff's contracts/templates.json, its hash pinned in the baseline."""
+    digest = handoff.sha256(REFERENCE)
+    assert digest == handoff.baseline()["contracts/templates.json"]
+    assert handoff.COPIES["contracts/templates.json"] == ("tests/fixtures/handoff/templates.json")
+
+
+def test_the_ten_documents_match_the_copied_reference():
+    """Found by the second independent review (M4): the comparison with the
+    reference ran only where a developer had set TRAVELBOOK_HANDOFF_DIR. The
+    registered copy is compared always: geometry, the style and the mode of
+    every slot, and the accepted pairs, with the migrated and the added
+    slots in explicit tables."""
+    reference = json.loads(REFERENCE.read_bytes())
+    assert reference["page_mm"] == [180, 240]
     assert reference["safe_mm"] == [14, 14, 166, 222]
+    assert len(reference["templates"]) == len(library.templates()) == 10
     for tref in reference["templates"]:
         template = library.template(tref["id"])
         assert template is not None, tref["id"]
@@ -627,12 +972,26 @@ def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
             tref["density"],
             tref["page_count"],
         )
-        assert {slot.id for slot in template.page().slots} == {slot["id"] for slot in tref["slots"]}
-        for slot_id, ref in {s["id"]: s for s in tref["slots"]}.items():
-            assert rect_of(tref["id"], slot_id) == tuple(ref["rect_mm"]), (
+        added = ADDED_SLOTS.get(tref["id"], ())
+        assert {slot.id for slot in template.page().slots} == (
+            {slot["id"] for slot in tref["slots"]} | set(added)
+        ), tref["id"]
+        for ref in tref["slots"]:
+            slot = template.slot(ref["id"])
+            assert slot is not None, (tref["id"], ref["id"])
+            assert (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h) == tuple(ref["rect_mm"]), (
                 tref["id"],
-                slot_id,
+                ref["id"],
             )
+            # the v0.3 reference carries a style token or a mode per slot
+            assert slot.style == ref.get("style"), (tref["id"], ref["id"])
+            assert slot.fit == ref.get("mode"), (tref["id"], ref["id"])
+            if (tref["id"], ref["id"]) in MIGRATED_PAIRS:
+                assert slot.pairs == MIGRATED_PAIRS[(tref["id"], ref["id"])], ref["id"]
+            else:
+                assert slot.pairs == tuple(
+                    (component_type, ref["role"]) for component_type in ref["types"]
+                ), (tref["id"], ref["id"])
         rules = {d.id: d for d in template.page().decorations}
         assert len(rules) == len(tref.get("decor", []))
         for index, corners in enumerate(tref.get("decor", []), start=1):
@@ -640,6 +999,54 @@ def test_the_package_geometries_equal_the_handoff_when_the_handoff_is_present():
             assert (rule.rect.x, rule.rect.y, rule.rect.right, rule.rect.bottom) == tuple(
                 corners
             ), (tref["id"], index)
+
+
+def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
+    """The complete table: no slot of the library takes a pair that
+    GOLDEN_PAIRS does not name, and it names no slot that does not exist."""
+    found = {
+        (template.id, slot.id): slot.pairs
+        for template in library.templates().values()
+        for slot in template.page().slots
+    }
+    assert found == GOLDEN_PAIRS
+
+
+def test_golden_bindings_name_the_target_of_every_binding():
+    """Every slot that binds itself to another slot, to a memory scope or to
+    a scope is in the table, and the table names no unbound slot."""
+    found = {}
+    for template in library.templates().values():
+        for slot in template.page().slots:
+            if (
+                slot.same_subject_as is not None
+                or slot.same_memory_as is not None
+                or slot.same_scope_as is not None
+                or slot.same_subject_roles
+            ):
+                found[(template.id, slot.id)] = (
+                    slot.same_subject_as,
+                    slot.same_subject_roles,
+                    slot.same_memory_as,
+                    slot.same_scope_as,
+                )
+    assert found == GOLDEN_BINDINGS
+
+
+def test_the_schema_ranges_agree_with_the_loader():
+    """Found by the second independent review (L4): the schema let a
+    page_count up to 400 and eight pages through while the loader refuses
+    anything but one page, or the two of a spread. The two shapes a
+    ``rect_mm`` can take -- a slot box and the corners of a decoration --
+    are documented where they differ."""
+    schema = json.loads((TEMPLATES_DIR / "library.schema.json").read_bytes())
+    assert schema["$id"] == f"urn:travelbook:template:v{library.VERSION}"
+    assert schema["properties"]["version"]["const"] == library.VERSION
+    page_count = schema["properties"]["page_count"]
+    assert (page_count["minimum"], page_count["maximum"]) == (1, 2)
+    assert schema["properties"]["pages"]["maxItems"] == 2
+    assert "width, height" in schema["$defs"]["slot"]["properties"]["rect_mm"]["description"]
+    assert "two corners" in schema["$defs"]["decoration"]["properties"]["rect_mm"]["description"]
 
 
 # -- the small surface around the library ----------------------------------

@@ -584,7 +584,16 @@ class HelperTests(unittest.TestCase):
         child = subprocess.Popen([sys.executable, "-c", program])
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
-        self.assertEqual(pg_cluster.process_arguments(child.pid)[1:3], ["-c", program])
+        # A process that has just been started is for a moment between its
+        # exec and the moment the system shows its arguments (Linux reads
+        # nothing there). What is read is checked once it can be.
+        deadline = time.monotonic() + 10
+        arguments = []
+        while not arguments and time.monotonic() < deadline:
+            arguments = pg_cluster.process_arguments(child.pid) or []
+            if not arguments:
+                time.sleep(0.01)
+        self.assertEqual(arguments[1:3], ["-c", program])
         child.kill()
         child.wait()
         # The handle of this test is still open, so the number was not reused.
