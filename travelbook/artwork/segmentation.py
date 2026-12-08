@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from django.conf import settings
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from travelbook.artwork import images, photos
 from travelbook.artwork.images import Refused, Region, Size
@@ -233,6 +233,18 @@ def cutout(
     if front is None:  # told above already; nothing is cut for it here
         raise Refused("the cutout is not a cutout: nothing is in front of the cutout")
     part = part.crop(front)
+    # The edge of the mask is interpolated: its outermost ring of pixels is
+    # half-opaque, and printed it reads as a fringe around the subject. The
+    # alpha is eroded by one pixel, so the file carries the subject, not the
+    # edge of the mask that was laid over it. The rank filter replicates the
+    # edge of the picture, so the inset is drawn in by hand.
+    alpha = part.getchannel("A").filter(ImageFilter.MinFilter(3))
+    width, height = alpha.size
+    alpha.paste(0, (0, 0, width, 1))
+    alpha.paste(0, (0, height - 1, width, height))
+    alpha.paste(0, (0, 0, 1, height))
+    alpha.paste(0, (width - 1, 0, width, height))
+    part.putalpha(alpha)
     span_w, span_h = part.width, part.height
 
     framing = images.whole(Size(span_w, span_h), place.aspect)
@@ -266,20 +278,31 @@ def cutout(
 
 def license_named(text: str) -> str | None:
     """The license a license file names, among those this build may use; None
-    when it names none of them. The file is read by what it says -- its SPDX
-    identifier, or the words its license is known by -- not by its name."""
-    folded = text.lower()
+    when it names none of them. The file is read by what it says, at its head:
+    its SPDX identifier, or the license's own opening words, matched exactly
+    and as the first line -- never as a substring somewhere in the file. A
+    research-only text that quotes a permissive clause names no license this
+    build may use."""
     for line in text.splitlines():
         head, _colon, identifier = line.strip().partition(":")
         if head.strip().lower() == "spdx-license-identifier":
             found = identifier.strip()
             return found if found in ALLOWED_LICENSES else None
-    if "permission is hereby granted, free of charge" in folded and "mit license" in folded:
+        if line.strip():
+            break  # only the head of the file carries the identifier
+    lines = [line.strip().lower() for line in text.splitlines()]
+    if not lines or not lines[0]:
+        return None
+    if lines[0] == "mit license" and any(
+        line.startswith("permission is hereby granted, free of charge") for line in lines
+    ):
         return "MIT"
-    if "apache license" in folded and "version 2.0, january 2004" in folded:
+    if lines[0] == "apache license" and any(
+        line == "version 2.0, january 2004" for line in lines[:3]
+    ):
         return "Apache-2.0"
-    if "redistribution and use in source and binary forms" in folded:
-        if "neither the name of" in folded:
+    if lines[0].startswith("redistribution and use in source and binary forms"):
+        if any(line.startswith("neither the name of") for line in lines):
             return "BSD-3-Clause"
         return "BSD-2-Clause"
     return None
@@ -431,10 +454,12 @@ if TYPE_CHECKING:
 
 # The adapters, by the kind of model they run. Empty in this build.
 _ADAPTERS: dict[str, Factory] = {}
-# What ``available`` found, by cache directory: looking is not free (the
-# weights are hashed), and the cache changes at deployment, not while a
-# process runs. ``refresh`` forgets it.
+# What ``available`` found, and what the cache was seen to hold, by cache
+# directory: looking is not free -- the weights are hashed -- and the cache
+# changes at deployment, not while a process runs. The weights are hashed
+# once, at the first look, and what was found is kept. ``refresh`` forgets it.
 _found: dict[str, Segmenter | None] = {}
+_checked: dict[str, dict[str, tuple[Model | None, str | None]]] = {}
 
 
 def register(kind: str, factory: Factory) -> None:
@@ -460,12 +485,24 @@ def adapters() -> tuple[str, ...]:
 def refresh() -> None:
     """Forget what was found in the cache; the next ``available`` looks again."""
     _found.clear()
+    _checked.clear()
 
 
 def cache_root() -> Path | None:
     """The configured directory of the cache, or None when none is."""
     configured = str(getattr(settings, CACHE_SETTING, "") or "").strip()
     return Path(configured) if configured else None
+
+
+def checked(root: Path) -> dict[str, tuple[Model | None, str | None]]:
+    """What the cache at ``root`` holds, as it was when last looked at: for
+    every model of it, the model, or why it is not used. The weights of a
+    model are hashed once, at the first look; ``status`` and ``available``
+    read what was found and hash nothing again."""
+    key = str(root)
+    if key not in _checked:
+        _checked[key] = ModelCache(root).checked()
+    return _checked[key]
 
 
 def available() -> Segmenter | None:
@@ -477,12 +514,14 @@ def available() -> Segmenter | None:
         return None
     key = str(root)
     if key not in _found:
-        _found[key] = _start(ModelCache(root))
+        _found[key] = _start(checked(root))
     return _found[key]
 
 
-def _start(cache: ModelCache) -> Segmenter | None:
-    for model in cache.models():
+def _start(models: dict[str, tuple[Model | None, str | None]]) -> Segmenter | None:
+    for model, _reason in models.values():
+        if model is None:
+            continue
         factory = _ADAPTERS.get(model.kind)
         if factory is None:
             continue
@@ -498,7 +537,7 @@ def _start(cache: ModelCache) -> Segmenter | None:
 def status() -> dict:
     """What this build can say of the cutout: whether a segmenter is there,
     and for every model of the cache whether it is used and why not. No path
-    is in it."""
+    is in it, and nothing is hashed again to say it."""
     root = cache_root()
     if root is None:
         return {"cache": "not configured", "segmenter": None, "models": {}, "adapters": adapters()}
@@ -506,9 +545,7 @@ def status() -> dict:
     return {
         "cache": "configured",
         "segmenter": None if segmenter is None else f"{segmenter.model}@{segmenter.version}",
-        "models": {
-            model_id: reason for model_id, (_model, reason) in ModelCache(root).checked().items()
-        },
+        "models": {model_id: reason for model_id, (_model, reason) in checked(root).items()},
         "adapters": adapters(),
     }
 

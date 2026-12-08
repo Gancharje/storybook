@@ -303,14 +303,11 @@ def decode(data: bytes, *, limit: Size | None = None, max_pixels: int | None = N
                 image = opened
     except Refused:
         raise
-    except (
-        OSError,
-        ValueError,
-        SyntaxError,
-        Image.DecompressionBombError,
-        Image.DecompressionBombWarning,
-    ):
-        raise Refused("the stored photo does not decode as a picture") from None
+    except Exception as error:
+        # Whatever the file does to the decoder is refused -- there is no
+        # listed kind of damage a file may count on. The decoder's own error
+        # is the cause; nothing of it is said aloud.
+        raise Refused("the stored photo does not decode as a picture") from error
 
     if orientation != 1:
         image = ImageOps.exif_transpose(image)

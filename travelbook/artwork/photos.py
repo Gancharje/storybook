@@ -268,7 +268,8 @@ def artifact(
     ``rights`` says whether the right to show the artifact is on record. When
     it is refused the artifact is not made. None -- this build has no such
     record -- is written to the geometry as ``not_recorded``, where a review
-    of the book can see it.
+    of the book can see it. A document is saved as a PNG: lossless, whatever
+    a scan or a screenshot carries.
     """
     if rights is False:
         raise Refused("the right to show this artifact is not given")
@@ -284,7 +285,7 @@ def artifact(
         picture,
         framing,
         place,
-        fmt=fmt,
+        fmt=fmt or PNG,
         rights="recorded" if rights else "not_recorded",
     )
 

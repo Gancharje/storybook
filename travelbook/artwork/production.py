@@ -67,6 +67,10 @@ logger = logging.getLogger(__name__)
 # names them (reached by their value: the models of another module are not
 # imported here).
 DOCUMENT, CROP = "document", "photo_crop"
+# The least a located subject spans of the photo, in pixels, on either side.
+# Under it the box is a speck of the analysis, not a subject: nothing is cut
+# around it, and a detail of it is not made.
+SUBJECT_MIN_PIXELS = 8
 
 # What made a file, and in which version of its rules.
 MADE_BY = {
@@ -159,11 +163,14 @@ def read(trip_id, photo: Photo, *, limit: images.Size | None = None) -> Source:
     """Open a photo by its key, check that it is the file its record names,
     and decode it.
 
-    The bytes must have the hash the record names -- a file that was changed
-    or swapped is not the photo -- and the picture must be the size the record
-    names after orientation: the boxes of its objects were found relative to
-    that picture. ``Refused`` names what is wrong.
+    The key must be one of this trip's namespace, the bytes must have the
+    hash the record names -- a file that was changed or swapped is not the
+    photo -- and the picture must be the size the record names after
+    orientation: the boxes of its objects were found relative to that
+    picture. ``Refused`` names what is wrong.
     """
+    if not key_belongs_to(photo.key, trip_id):
+        raise Refused(f"{photo.ref} does not name a file of this trip")
     try:
         with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(photo.key) as handle:
             data = handle.read()
@@ -174,7 +181,7 @@ def read(trip_id, photo: Photo, *, limit: images.Size | None = None) -> Source:
     try:
         picture = images.decode(data, limit=limit, max_pixels=settings.MAX_IMAGE_PIXELS)
     except images.Refused as error:
-        raise Refused(f"{photo.ref} cannot be read: {error}") from None
+        raise Refused(f"{photo.ref} cannot be read: {error}") from error
     if (picture.size.width, picture.size.height) != (photo.width, photo.height):
         raise Refused(
             f"{photo.ref} is a picture of {picture.size.width} × {picture.size.height} pixels "
@@ -212,9 +219,27 @@ def subjects_of(trip_id, revision: int, request: ComponentRequest) -> tuple[imag
             # What the analysis only supposes is not located: nothing is cut
             # around a guess.
             box = None
-        if box is not None:
+        if box is None:
+            continue
+        try:
             found.append(images.Region(*box, name=str(ref), protected=True))
+        except (TypeError, ValueError):
+            # A box outside the picture, or one with no area, is not located.
+            continue
     return tuple(found)
+
+
+def _located(regions: Sequence[images.Region], size: images.Size) -> tuple[images.Region, ...]:
+    """The subjects a frame must keep: those a file can see. A box that spans
+    less than ``SUBJECT_MIN_PIXELS`` of the photo on a side is a speck, not a
+    located subject: nothing is cut around it, and a detail of it is refused
+    like one of an object that was not located at all."""
+    kept = []
+    for region in regions:
+        box = images.pixels(region, size)
+        if min(box[2] - box[0], box[3] - box[1]) >= SUBJECT_MIN_PIXELS:
+            kept.append(region)
+    return tuple(kept)
 
 
 def _asset_refs(request: ComponentRequest) -> tuple[str, ...]:
@@ -314,6 +339,11 @@ def produce(
         raise ValueError("the request is not a request of this trip")
     if request.type not in MADE_BY:
         raise ValueError(f"{request.type} is not made by this module")
+    if trip.consent_at is None:
+        # The consent of the trip (spec/02) is on record before a photo of it
+        # is made into a file. The photos of PR-04 carry no flag of their own;
+        # the consent of the trip is what this build can verify (ADR-0049).
+        raise Refused("the consent to process the photos of this trip is not on record", path="$")
     way = profile if profile is not None else capabilities.current()
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
     current = _held(trip, request, revision.number)
@@ -353,6 +383,10 @@ def produce(
     asset_refs = _asset_refs(current)
     if not asset_refs:
         raise Refused("the request names no photo", path=asset_path)
+    if len(set(asset_refs)) != len(asset_refs):
+        # One photo named twice would be one photo shown twice in a header
+        # that reads as separate photos: the request is not made.
+        raise Refused("the same photo is named twice", path="$.payload.asset_ids")
     try:
         sources = [
             read(
@@ -366,6 +400,7 @@ def produce(
         raise Refused(str(error), path=asset_path) from error
     held = (*subjects_of(trip.id, revision.number, current), *subjects)
     picture = sources[0].picture
+    held = _located(held, images.Size(picture.image.width, picture.image.height))
     seed = next(
         (region for region in held if region.name == current.payload.get("object_ref")), None
     )
@@ -409,6 +444,13 @@ def produce(
             rendered = segmentation.cutout(picture, segmenter, seed, place)
         except Refused as error:
             raise Refused(str(error), path="$.payload.object_ref") from error
+
+    if len(rendered.data) > settings.MAX_IMAGE_BYTES:
+        # What an upload may take, a file made of one may not exceed either.
+        raise Refused(
+            f"the file is larger than the {settings.MAX_IMAGE_BYTES} bytes an image may take",
+            path="$",
+        )
 
     geometry = dict(rendered.geometry)
     geometry["assets"] = [
@@ -652,6 +694,7 @@ __all__ = [
     "DOCUMENT",
     "MADE_BY",
     "OPERATION",
+    "SUBJECT_MIN_PIXELS",
     "Photo",
     "Refused",
     "Source",

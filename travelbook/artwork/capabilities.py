@@ -9,11 +9,13 @@ it -- and makes files of photos with Pillow (PR-20): a photo, a panorama, a
 detail and an artifact are ``photo``, a header of several photos is
 ``montage`` (``artwork.photos``). A cutout is made only while a local model
 that passes every check is in the cache and an adapter here runs it
-(``artwork.segmentation``). Nothing is generated: the vector producers come
-with PR-21 and the Runware adapter with PR-22, and ``current()`` reads no
-setting to pretend otherwise -- a provider that is configured but has no
-adapter makes nothing, and no generated component can come into being through
-this build.
+(``artwork.segmentation``) -- no cache, no model, no adapter, no cutout, and
+what the segmenter gives must pass the alpha checks besides, so a model that
+cuts nothing real makes no component. Nothing is generated: the vector
+producers come with PR-21 and the Runware adapter with PR-22, and
+``current()`` reads no setting to pretend otherwise -- a provider that is
+configured but has no adapter makes nothing, and no generated component can
+come into being through this build.
 
 A test, or a caller that knows its own producers, gives a profile of its own.
 Nothing a client or a model sends ever reaches one.

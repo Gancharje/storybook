@@ -10,6 +10,7 @@ with no segmenter there is no cutout, and nothing stands in for one.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
@@ -160,6 +161,9 @@ def test_a_cutout_is_made_by_the_segmenter_and_its_alpha_is_real():
         assert alpha.getpixel(corner) == 0
     # The subject is the photo's own: the green block the stand-in was pointed at.
     assert P.close(P.mean(shown.convert("RGB"), (30, 43, 58, 83)), P.GREEN, 12)
+    # The alpha is inset by one pixel: the edge of the mask, which is
+    # interpolated and would print as a fringe, is not in the file.
+    assert alpha.getbbox() == (1, 1, made.width - 1, made.height - 1)
 
     assert made.geometry["fit"] == "contain" and made.geometry["crop"] is None
     assert {key: made.geometry[key] for key in ("target", "scale", "below_target")} == {
@@ -243,6 +247,47 @@ def test_a_license_is_read_from_what_its_file_says():
     assert segmentation.license_named("SPDX-License-Identifier: GPL-3.0-only\n") is None
     assert segmentation.license_named("") is None
     assert segmentation.ALLOWED_LICENSES == ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause")
+
+
+def test_a_license_is_named_at_the_head_of_its_file_and_not_as_a_substring():
+    """A clause quoted somewhere in a text names no license: the license's own
+    opening words must be the first line of the file."""
+    quoted = (
+        f"{P.LABEL}: for research only.\n"
+        "The text below quotes the MIT license: Permission is hereby granted, "
+        "free of charge, to any person obtaining a copy of this software.\n"
+    )
+    assert segmentation.license_named(quoted) is None
+    buried = (
+        "A note of the deployment.\n"
+        "MIT License\n"
+        "\nPermission is hereby granted, free of charge, to any person obtaining a copy "
+        "of this software.\n"
+    )
+    assert segmentation.license_named(buried) is None
+    assert segmentation.license_named(f"{P.LABEL}: research only.\nMIT License\n") is None
+
+
+def test_the_cache_is_looked_at_once_and_nothing_is_hashed_again(
+    tmp_path, settings, monkeypatch, adapter
+):
+    settings.ART_MODEL_CACHE = tmp_path
+    P.fill_cache(tmp_path)
+    segmentation.refresh()
+    seen: list[str] = []
+    real = segmentation._hashed
+
+    def counted(path):
+        seen.append(Path(path).name)
+        return real(path)
+
+    monkeypatch.setattr(segmentation, "_hashed", counted)
+    first = segmentation.status()
+    second = segmentation.status()
+    assert segmentation.available() is not None
+    # The weights were hashed once, at the first look; what was found is kept.
+    assert seen == ["weights.bin"]
+    assert first["segmenter"] == second["segmenter"] == "stand-in@1"
 
 
 NOT_NAMED = "the license file does not name a license this build may use"

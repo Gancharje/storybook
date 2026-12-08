@@ -271,7 +271,8 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
         # the whole photo, to be contained (M8).
         ("V07", (2000, 500), [2000, 500], Origin.DOCUMENT, "photo@1", "derivative", "jpg"),
         ("V10", (450, 300), [450, 300], Origin.PHOTO_CROP, "photo@1", "derivative", "jpg"),
-        ("V12", (900, 900), [900, 900], Origin.PHOTO_CROP, "photo@1", "derivative", "jpg"),
+        # A document is saved as a PNG: lossless (L4).
+        ("V12", (900, 900), [900, 900], Origin.PHOTO_CROP, "photo@1", "derivative", "png"),
         ("V06", (1800, 600), [1795, 598], Origin.PHOTO_CROP, "montage@1", "art", "png"),
     ],
 )
@@ -428,6 +429,94 @@ def test_an_mpo_original_is_produced_not_refused(world, trip):
     assert P.close(P.mean(made), P.mean(first), 8)
     assert not P.close(P.mean(made), P.mean(second), 8)
     assert component.geometry["assets"] == [{"ref": ref, "content_hash": P.sha256(mpo.getvalue())}]
+
+
+# --- What a photo of the trip is made under ----------------------------------------
+
+
+def test_no_photo_is_made_without_the_consent_of_the_trip(world, trip, r):
+    """The consent a trip carries (spec/02) is verified before a photo of it
+    is produced. The row of a trip cannot hold "no consent" today -- the
+    column is not nullable -- so the test says so on the instance only."""
+    request = queued(trip, ask(trip, r, "V01"))
+    before = stored()
+    trip.consent_at = None
+    assert refusal(production.produce, trip, request) == (
+        "the consent to process the photos of this trip is not on record"
+    )
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert stored() == before
+
+
+def test_a_photo_is_named_once_in_a_montage_request(world, trip, r):
+    request = queued(
+        trip,
+        knowledge.create_request(
+            trip,
+            item(
+                "V06",
+                "header_art",
+                {
+                    "topic_ref": r["food"],
+                    "asset_ids": [r["p01"], r["p01"]],
+                    "description": "Коллаж",
+                },
+                subject_ref=r["food"],
+                scope_ref=r["food"],
+                source_refs=[r["p01"], r["p02"]],
+            ),
+            producer="host",
+        ),
+    )
+    before = stored()
+    with pytest.raises(images.Refused, match="the same photo is named twice"):
+        production.produce(trip, request, target=(1800, 600))
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert stored() == before
+
+
+def test_a_produced_file_is_under_the_limit_of_an_image_too(world, trip, r, settings):
+    request = queued(trip, ask(trip, r, "V01"))
+    settings.MAX_IMAGE_BYTES = 200
+    before = stored()
+    with pytest.raises(images.Refused, match="larger than the 200 bytes an image may take"):
+        production.produce(trip, request, target=(900, 600))
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert stored() == before
+
+
+def test_a_key_of_another_trip_is_not_read(world, trip, r):
+    other = LocalStorage(root()).save(uuid.uuid4(), "original", r["one"], "jpg")
+    photo = production.Photo(r["p01"], other, 640, 427, P.sha256(r["one"]), "jpg")
+    assert refusal(production.read, trip.id, photo) == (
+        f"{r['p01']} does not name a file of this trip"
+    )
+
+
+def test_a_speck_the_analysis_located_is_not_a_subject(world, trip, r):
+    """A box that spans less than a few pixels of the photo on a side is a
+    speck, not a located subject: a detail of it is not made (L3)."""
+    speck = located(trip, r["p01"], "пиксель", [0.45, 0.45, 0.46, 0.47])
+    request = queued(
+        trip,
+        knowledge.create_request(
+            trip,
+            item(
+                "V10",
+                "detail",
+                {"asset_id": r["p01"], "object_ref": speck},
+                subject_ref=r["p01"],
+                scope_ref=r["p01"],
+                source_refs=[r["p01"]],
+            ),
+            producer="host",
+        ),
+    )
+    before = stored()
+    with pytest.raises(ApiError, match="the detail names an object that was not located"):
+        production.handle(job_of(trip, request, target=(450, 300)))
+    assert status_of(request) == "failed" and Component.objects.count() == 0
+    assert stored() == before
 
 
 def test_the_same_request_is_not_made_twice_and_the_same_input_gives_the_same_file(world, trip, r):

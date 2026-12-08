@@ -205,6 +205,21 @@ def test_what_does_not_decode_or_is_too_large_is_refused():
         images.decode(picture, max_pixels=100)
 
 
+def test_whatever_the_decoder_raises_the_file_is_refused(monkeypatch):
+    """There is no listed kind of damage a file may count on: anything the
+    decoder raises refuses it, and the error is the refusal's cause."""
+    real = Image.open
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("an error the decoder has no name for")
+
+    monkeypatch.setattr(Image, "open", broken)
+    with pytest.raises(images.Refused, match="does not decode") as caught:
+        decoded(P.photo(size=(120, 80), seed=12))
+    assert type(caught.value.__cause__) is RuntimeError
+    monkeypatch.setattr(Image, "open", real)
+
+
 def test_an_mpo_is_read_as_the_photo_it_carries_first():
     """A JPEG with an embedded second picture (an MPO, as a phone writes one,
     and as the intake of PR-04 accepts) is the photo, not a refusal."""
@@ -237,6 +252,39 @@ def test_the_same_picture_and_the_same_versions_give_the_same_file(monkeypatch):
     monkeypatch.setattr(images, "JPEG_QUALITY", 60)
     again = photos.photo(decoded(source))
     assert again.content_hash != one.content_hash and again.byte_size < one.byte_size
+
+
+def test_a_file_is_resampled_once_or_never(monkeypatch):
+    """One resize to the target: no file is resampled twice on its way out.
+    (The reduced read of a JPEG's decoder is its own decoding, before any
+    resample -- and this module resamples with Pillow alone.)"""
+    real = Image.Image.resize
+    calls: list[tuple[int, int]] = []
+
+    def counted(image, size, *args, **kwargs):
+        calls.append(size)
+        return real(image, size, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "resize", counted)
+
+    photos.photo(decoded(P.photo(size=(2400, 1600), seed=41)), (900, 600))
+    assert len(calls) == 1
+    calls.clear()
+    photos.wide(decoded(P.photo(size=(2400, 1200), seed=42)), (1600, 400), focus=(0.5, 0.5))
+    assert len(calls) == 1
+    calls.clear()
+    photos.inset(decoded(P.photo(size=(1500, 1000), seed=43)), CUP, (450, 300))
+    assert len(calls) == 1
+    calls.clear()
+    # Nothing is enlarged: a frame with pixels enough for its place is not
+    # resampled at all.
+    photos.artifact(decoded(P.photo(size=(1500, 1000), seed=44)), CUP, (900, 900))
+    assert calls == []
+    photos.montage(tiles(), (1800, 600))
+    assert len(calls) == 3  # one per tile, once each
+    calls.clear()
+    photos.photo(decoded(P.photo(size=(300, 200), seed=45)), (900, 600))
+    assert calls == []
 
 
 # --- V07: the panorama ------------------------------------------------------------
@@ -461,6 +509,9 @@ def test_an_artifact_is_a_crop_of_what_was_uploaded_and_nothing_else():
     # No object named: the picture itself is the document.
     whole = photos.artifact(picture, None, (900, 900))
     assert whole.geometry["crop"] is None and (whole.width, whole.height) == (900, 600)
+    # A document is saved as a PNG, by default: lossless.
+    assert whole.suffix == "png"
+    assert photos.artifact(picture, ticket).suffix == "png"
 
 
 # --- V06: the montage -------------------------------------------------------------
