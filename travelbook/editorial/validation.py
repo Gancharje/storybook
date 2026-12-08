@@ -32,6 +32,7 @@ chronology. That is the review of L5 (PR-18) and the human gate.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -228,16 +229,42 @@ def _layout_in_text(plain: dict) -> list[Problem]:
     ]
 
 
+def _control_in_prose(plain: dict) -> list[Problem]:
+    """A control character in a prose field: refused here, with its path,
+    because the database would refuse the insert after the call was paid."""
+    found = []
+    for key, value, where, _container, _draft in members(plain):
+        if key not in _PROSE or not isinstance(value, str):
+            continue
+        for char in value:
+            if unicodedata.category(char) == "Cc":
+                found.append(
+                    Problem(
+                        where,
+                        "text",
+                        "the text holds a control character (U+%04X); "
+                        "a plan is written in plain prose" % ord(char),
+                    )
+                )
+                break  # one problem per field names the first of them
+    return found
+
+
 def _text_spec(text: Mapping, view: Snapshot, at: str, problems: Problems) -> None:
     """A text spec names a type and a role that go together, and a capacity
     band the snapshot offers for that text."""
     component_type, role, band = text["type"], text["role"], text["word_band"]
-    if not registry.allows(component_type, role):
+    entry = registry.get(component_type)
+    if entry is None:
+        # A type the registry does not know has no roles to name; it is
+        # refused with its path, not with an error of the host.
+        problems.add(f"{at}.type", "type", f"{component_type!r} is not a text type of the contract")
+    elif not registry.allows(component_type, role):
         problems.add(
             f"{at}.role",
             "role",
             f"{role!r} is not a role of {component_type}; it is one of: "
-            + ", ".join(registry.get(component_type).slot_roles),
+            + ", ".join(entry.slot_roles),
         )
     offered = view.bands_for(component_type, role)
     if band not in offered:
@@ -252,6 +279,16 @@ def _text_spec(text: Mapping, view: Snapshot, at: str, problems: Problems) -> No
 
 # What comes back when the contract itself was not satisfied.
 _EMPTY = ReadPlan("", None, "", "", (), ())
+
+
+def _local_ref(local_id: str) -> Ref:
+    """``unit:<local id>`` with the id normalised as ``Ref.parse`` does: an
+    id spelled as a UUID in another spelling is read as the canonical one, so
+    that the plan's references to its own units resolve."""
+    try:
+        return Ref.parse(f"unit:{local_id}")
+    except ValueError:  # the contract refuses it first; kept for a direct call
+        return Ref("unit", local_id)
 
 
 def read_plan(
@@ -286,6 +323,7 @@ def read_plan(
     if problems:
         return problems.items, _EMPTY  # the shape first
     problems.extend(_layout_in_text(plain))
+    problems.extend(_control_in_prose(plain))
 
     local = Supplied(view.usable)
     reader = Reader(None, 0, local, False, problems)
@@ -329,7 +367,7 @@ def read_plan(
     declared: dict[Ref, int] = {}
     refs: list[Ref] = []
     for index, unit in enumerate(plain["units"]):
-        own = Ref("unit", unit["local_id"])
+        own = _local_ref(unit["local_id"])
         if own in view.usable:
             problems.add(
                 f"$.units[{index}].local_id",
@@ -337,7 +375,7 @@ def read_plan(
                 f"local ID {unit['local_id']!r} is the ID of a record the input supplies",
             )
         refs.append((canonical or {}).get(unit["local_id"], own))
-        local.declare("unit", unit["local_id"], refs[-1])
+        local.declare("unit", own.id, refs[-1])
         declared[refs[-1]] = index
 
     def of_the_plan(ref: Ref | None, index: int, at: str, *, own: bool) -> Ref | None:
