@@ -137,6 +137,17 @@ class ModelCall(models.Model):
     # the provider returned; 0 when nothing was run (the request was refused
     # before it ran, or no provider was asked); null while it is not known.
     actual_cost_usd = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
+    # What the provider itself said the attempt cost, when it said one. It is
+    # kept beside the computed figure, never in its place: the budget settles
+    # at the usage at the prices of the snapshot, and the provider's figure is
+    # reported beside it.
+    provider_cost_usd = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
+    # Where ``actual_cost_usd`` comes from, of a fixed vocabulary: ``usage``
+    # (the provider reported the tokens, priced at the snapshot), ``provider``
+    # (a cost the provider returned, with no usage to compute from) and
+    # ``unknown`` (nothing was reported). Empty while the row is prepared and
+    # for the structural zero of an attempt that never ran.
+    cost_source = models.CharField(max_length=8, blank=True, default="")
 
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
     # The id the provider gave the completion; of a fixture, its label.
@@ -166,8 +177,14 @@ class ModelCall(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(estimated_cost_usd__gte=0)
-                & (models.Q(actual_cost_usd__isnull=True) | models.Q(actual_cost_usd__gte=0)),
+                & (models.Q(actual_cost_usd__isnull=True) | models.Q(actual_cost_usd__gte=0))
+                & (models.Q(provider_cost_usd__isnull=True) | models.Q(provider_cost_usd__gte=0)),
                 name="gateway_call_cost",
+            ),
+            # Where an actual cost comes from, of a fixed vocabulary.
+            models.CheckConstraint(
+                condition=models.Q(cost_source__in=("", "usage", "provider", "unknown")),
+                name="gateway_call_cost_source",
             ),
             # An attempt is counted from one.
             models.CheckConstraint(condition=models.Q(attempt__gte=1), name="gateway_call_attempt"),

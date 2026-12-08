@@ -51,6 +51,11 @@ class Migration(migrations.Migration):
                     "actual_cost_usd",
                     models.DecimalField(blank=True, decimal_places=8, max_digits=20, null=True),
                 ),
+                (
+                    "provider_cost_usd",
+                    models.DecimalField(blank=True, decimal_places=8, max_digits=20, null=True),
+                ),
+                ("cost_source", models.CharField(blank=True, default="", max_length=8)),
                 ("duration_ms", models.PositiveIntegerField(blank=True, null=True)),
                 ("provider_request_id", models.CharField(blank=True, default="", max_length=128)),
                 ("error_category", models.CharField(blank=True, default="", max_length=32)),
@@ -105,8 +110,19 @@ class Migration(migrations.Migration):
                                 ("actual_cost_usd__gte", 0),
                                 _connector="OR",
                             ),
+                            models.Q(
+                                ("provider_cost_usd__isnull", True),
+                                ("provider_cost_usd__gte", 0),
+                                _connector="OR",
+                            ),
                         ),
                         name="gateway_call_cost",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(
+                            ("cost_source__in", ("", "usage", "provider", "unknown"))
+                        ),
+                        name="gateway_call_cost_source",
                     ),
                     models.CheckConstraint(
                         condition=models.Q(("attempt__gte", 1)), name="gateway_call_attempt"

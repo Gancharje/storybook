@@ -385,6 +385,9 @@ def test_what_the_transport_raises_is_one_attempt_and_a_safe_error(
     (row,) = rows()
     assert (row.status, row.error_category) == (row_status, raised.category)
     assert row.actual_cost_usd == (None if actual is None else Decimal(actual))
+    # Where the actual figure comes from: the structural zero of an attempt
+    # that never ran names no source; an unknown fate has none either.
+    assert row.cost_source == ("" if actual is not None else "unknown")
     # An attempt that may have been billed keeps its estimate as its cost.
     assert row.estimated_cost_usd == cost_of(review())
     assert row.input_tokens is None and row.output_tokens is None
@@ -587,6 +590,7 @@ def test_no_usage_reported_leaves_the_actual_unknown_and_the_estimate_held(snaps
     assert row.status == "succeeded"  # the answer is valid...
     assert (row.input_tokens, row.output_tokens, row.reasoning_tokens) == (None, None, None)
     assert row.actual_cost_usd is None  # ...and no number is guessed for it
+    assert row.cost_source == "unknown" and row.provider_cost_usd is None
     assert row.estimated_cost_usd == cost_of(review())
     assert result.cost_usd is None
     assert result.usage == {
@@ -625,12 +629,59 @@ def test_a_cost_the_provider_returns_is_used_only_when_it_reports_no_usage(snaps
         review(), trip=None, schema="l5_review"
     )
     assert rows()[0].actual_cost_usd == reported.cost_usd == Decimal("0.00012345")
+    (row,) = rows()
+    assert (row.provider_cost_usd, row.cost_source) == (Decimal("0.00012345"), "provider")
 
     both = asking(Scripted(answer(GOOD, usage=Usage(1000, 200), cost_usd=Decimal("9"))))(
         review(), trip=None, schema="l5_review"
     )
-    # With a usage, the cost comes from it and the price snapshot.
-    assert rows()[1].actual_cost_usd == both.cost_usd == Decimal("0.00080000")
+    # With a usage, the cost comes from it and the price snapshot -- and the
+    # provider's own figure is kept beside it (ruling F).
+    second = rows()[1]
+    assert second.actual_cost_usd == both.cost_usd == Decimal("0.00080000")
+    assert (second.provider_cost_usd, second.cost_source) == (Decimal("9"), "usage")
+
+
+@pytest.mark.django_db
+def test_a_zero_without_usage_is_not_a_known_cost_until_the_snapshot_says_live(
+    snapshot,
+):
+    """Ruling F: a provider cost of 0, with no usage to compute from, is the
+    provider's word and nothing more; it is not a known cost while the
+    snapshot has not seen the model live. The zero is still kept, beside an
+    actual that stays unknown."""
+    result = asking(Scripted(answer(GOOD, cost_usd=Decimal("0"))))(
+        review(), trip=None, schema="l5_review"
+    )
+    (row,) = rows()
+    assert (row.actual_cost_usd, row.provider_cost_usd, row.cost_source) == (
+        None,
+        Decimal("0.00000000"),
+        "unknown",
+    )
+    assert row.status == "succeeded" and result.cost_usd is None
+
+
+@pytest.mark.django_db
+def test_a_zero_is_the_provider_s_word_when_the_snapshot_says_the_model_was_verified_live(
+    snapshot, tmp_path, settings
+):
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    document["verified_live"] = True
+    path = tmp_path / "models-verified-live.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    settings.MODEL_CONFIG_PATH = path
+
+    result = asking(Scripted(answer(GOOD, cost_usd=Decimal("0"))))(
+        review(), trip=None, schema="l5_review"
+    )
+    (row,) = rows()
+    assert (row.actual_cost_usd, row.provider_cost_usd, row.cost_source) == (
+        Decimal("0.00000000"),
+        Decimal("0.00000000"),
+        "provider",
+    )
+    assert result.cost_usd == Decimal("0.00000000")
 
 
 @pytest.mark.django_db

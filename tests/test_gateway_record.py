@@ -28,6 +28,8 @@ THE_COLUMNS = {
     "price_snapshot",
     "estimated_cost_usd",
     "actual_cost_usd",
+    "provider_cost_usd",
+    "cost_source",
     "duration_ms",
     "provider_request_id",
     "error_category",
@@ -48,6 +50,7 @@ TEXT_COLUMNS = {
     "status",
     "provider_request_id",
     "error_category",
+    "cost_source",
     "price_snapshot",
 }
 
@@ -127,6 +130,24 @@ def test_the_states_a_row_may_have():
     assert failed.actual_cost_usd == 0 and unknown.actual_cost_usd is None
     assert unknown.estimated_cost_usd == Decimal("0.00000001")  # kept as what the budget counts
 
+    # Both figures of cost, with where the actual one comes from (ruling F).
+    priced = ModelCall.objects.create(
+        **fields(),
+        status=Status.SUCCEEDED,
+        actual_cost_usd=Decimal("0.00080000"),
+        provider_cost_usd=Decimal("9"),
+        cost_source="usage",
+    )
+    assert priced.cost_source == "usage" and priced.provider_cost_usd == Decimal("9")
+    stated = ModelCall.objects.create(
+        **fields(),
+        status=Status.SUCCEEDED,
+        actual_cost_usd=Decimal("0.00012345"),
+        provider_cost_usd=Decimal("0.00012345"),
+        cost_source="provider",
+    )
+    assert stated.cost_source == "provider"
+
 
 @pytest.mark.parametrize(
     ("constraint", "changes"),
@@ -137,6 +158,11 @@ def test_the_states_a_row_may_have():
             "gateway_call_cost",
             {"status": "failed", "error_category": "timeout", "actual_cost_usd": Decimal("-1")},
         ),
+        # The figure the provider stated is bounded like the rest.
+        ("gateway_call_cost", {"provider_cost_usd": Decimal("-0.00000001")}),
+        # Where an actual cost comes from, of a fixed vocabulary.
+        ("gateway_call_cost_source", {"cost_source": "guessed"}),
+        ("gateway_call_cost_source", {"cost_source": "computed"}),
         # No error category with a succeeded attempt, and none with a prepared one.
         ("gateway_call_error", {"status": "succeeded", "error_category": "timeout"}),
         ("gateway_call_error", {"error_category": "timeout"}),

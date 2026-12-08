@@ -46,6 +46,10 @@ An estimate is an upper bound and never an actual. Actual usage is only what
 the provider reported; an actual cost comes from that usage and the price
 snapshot, or from a cost the provider returned. Where nothing was reported
 the actual stays unknown (null) and the estimate is what the budget keeps.
+Two figures of cost are kept, never one (ruling F): the cost computed from
+the reported usage at the prices of the snapshot -- what the budget settles
+at -- and the cost the provider itself stated, ``provider_cost_usd``
+beside it.
 
 The log gets categories, attempts and -- for a fault of the gateway -- the
 frames of the traceback. It never gets a prompt, an answer, an image, a
@@ -169,15 +173,35 @@ def _count(value: int | None, what: str) -> int | None:
     return value
 
 
-def reported(response: Response, price: config.Prices) -> tuple[Usage, Decimal | None]:
-    """The usage and the actual cost of an answer, every figure bounded: an
-    absurd one raises ``_AbsurdFigure`` and nothing of it is written."""
+def reported(
+    response: Response, price: config.Prices
+) -> tuple[Usage, Decimal | None, Decimal | None, str]:
+    """The figures an answer settles at: the bounded usage, the actual cost
+    and where it comes from, and the cost the provider itself returned --
+    kept beside the computed one, never in its place (ruling F). The figure
+    from the usage at the prices of the snapshot is what the budget settles
+    at. A zero the provider returned, with no usage to compute from, is not a
+    known cost until the snapshot says the model was verified live; an
+    absurd figure raises ``_AbsurdFigure``, and nothing of it is written."""
     usage = Usage(
         input_tokens=_count(response.usage.input_tokens, "input tokens"),
         output_tokens=_count(response.usage.output_tokens, "output tokens"),
         reasoning_tokens=_count(response.usage.reasoning_tokens, "reasoning tokens"),
     )
-    return usage, actual_cost(response, price)
+    stated = _figure(response.cost_usd, "cost the provider returned")
+    if usage.input_tokens is not None and usage.output_tokens is not None:
+        try:
+            computed = price.cost(
+                input_tokens=usage.input_tokens, output_tokens=usage.output_tokens
+            )
+        except InvalidOperation:
+            raise _AbsurdFigure(
+                "the usage reported prices out beyond what the gateway keeps"
+            ) from None
+        return usage, _figure(computed, "cost"), stated, "usage"
+    if stated is not None and (stated > 0 or price.verified_live):
+        return usage, stated, stated, "provider"
+    return usage, None, stated, "unknown"
 
 
 # The statuses of the errors that speak for the provider (``core.errors``
@@ -272,18 +296,13 @@ def ended(category: str) -> tuple[str, Decimal | None]:
 
 def actual_cost(response: Response, price: config.Prices) -> Decimal | None:
     """The actual cost of an attempt, from what the provider reported: the
-    usage at the prices of the snapshot, or else a cost the provider returned.
-    None when neither came back: no number is guessed. A figure the gateway
-    cannot keep raises ``_AbsurdFigure``: a fault, never a settlement."""
-    usage = response.usage
-    try:
-        if usage.input_tokens is not None and usage.output_tokens is not None:
-            cost = price.cost(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
-        else:
-            cost = response.cost_usd
-    except InvalidOperation:
-        raise _AbsurdFigure("the usage reported prices out beyond what the gateway keeps") from None
-    return _figure(cost, "cost")
+    usage at the prices of the snapshot, or else a cost the provider returned
+    that is a known cost (a positive one, or a zero of a live-verified
+    snapshot). None when neither came back: no number is guessed. A figure
+    the gateway cannot keep raises ``_AbsurdFigure``: a fault, never a
+    settlement."""
+    _usage, cost, _stated, _source = reported(response, price)
+    return cost
 
 
 def _amount(value: Decimal) -> str:
@@ -308,6 +327,10 @@ def outcome_of(call: ModelCall) -> dict[str, Any]:
         "request_fingerprint": call.request_fingerprint,
         "estimated_cost_usd": _amount(call.estimated_cost_usd),
         "actual_cost_usd": None if call.actual_cost_usd is None else _amount(call.actual_cost_usd),
+        "provider_cost_usd": (
+            None if call.provider_cost_usd is None else _amount(call.provider_cost_usd)
+        ),
+        "cost_source": call.cost_source or None,
         "cost_known": call.actual_cost_usd is not None,
         "duration_ms": call.duration_ms,
         "provider_request_id": call.provider_request_id,
@@ -540,6 +563,7 @@ class _Completer:
                         Decimal(0),
                         "",
                         tell=False,
+                        source="",
                     )
                     raise
                 except Exception as error:
@@ -554,6 +578,7 @@ class _Completer:
                         Decimal(0),
                         "",
                         tell=False,
+                        source="",
                     )
                     self._fault(call, error)
                     raise
@@ -699,6 +724,9 @@ class _Completer:
                 Usage(),
                 owed,
                 error.provider_request_id,
+                # The zero of an attempt that never ran is structural: no
+                # reported figure stands behind it.
+                source="" if owed is not None else "unknown",
             )
             raise api_error(
                 error.category, call, retry_after=error.retry_after, job_id=job_id
@@ -710,11 +738,11 @@ class _Completer:
             self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, Usage(), None, "")
             raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
-        usage, actual = Usage(), None
+        usage, actual, provider, source = Usage(), None, None, "unknown"
         try:
             # The figures are read inside the guarded block: a fault here is
             # a fault of the attempt, settled like one (ruling I).
-            usage, actual = reported(response, price)
+            usage, actual, provider, source = reported(response, price)
             if response.choices != 1:
                 raise TransportError(PROTOCOL)
             data, problems = judge(response, schema, validate)
@@ -729,6 +757,8 @@ class _Completer:
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
+                provider=provider,
+                source=source,
             )
             raise api_error(error.category, call, job_id=job_id) from None
         except _AbsurdFigure as error:
@@ -760,6 +790,8 @@ class _Completer:
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
+                provider=provider,
+                source=source,
             )
             self._fault(call, error)
             raise _Settled(error) from error
@@ -774,6 +806,8 @@ class _Completer:
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
+                provider=provider,
+                source=source,
             )
             return None, problems
         self._end(
@@ -785,6 +819,8 @@ class _Completer:
             actual,
             response.provider_request_id,
             duration=response.duration_ms,
+            provider=provider,
+            source=source,
         )
         return (
             Answer(
@@ -811,6 +847,8 @@ class _Completer:
             "output_tokens": None,
             "reasoning_tokens": None,
             "actual_cost_usd": None,
+            "provider_cost_usd": None,
+            "cost_source": "unknown",
             "duration_ms": max(0, int((finished - started).total_seconds() * 1000)),
             "provider_request_id": "",
             "finished_at": finished,
@@ -851,13 +889,18 @@ class _Completer:
         *,
         duration: int | None = None,
         tell: bool = True,
+        provider: Decimal | None = None,
+        source: str = "unknown",
     ) -> None:
         """5. The settlement: one statement, then the guard. ``duration`` is
         how long the transport measured the attempt; without one it is what
         the gateway clocked. A succeeded attempt has no category; one that
         gave no answer has its status -- ``unknown`` for a call whose fate is
         unknown, which then has no actual cost and keeps its estimate as what
-        the budget counts."""
+        the budget counts. ``provider`` is the cost the provider itself
+        returned, kept beside ``actual``; ``source`` is where ``actual``
+        comes from -- empty for the structural zero of an attempt that never
+        ran, else one of ``usage``, ``provider``, ``unknown``."""
         finished = timezone.now()
         clocked = (
             None if started is None else max(0, int((finished - started).total_seconds() * 1000))
@@ -869,6 +912,8 @@ class _Completer:
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.reasoning_tokens,
             "actual_cost_usd": actual,
+            "provider_cost_usd": provider,
+            "cost_source": source,
             "duration_ms": duration if duration else clocked,
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
