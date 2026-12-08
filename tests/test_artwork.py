@@ -999,7 +999,7 @@ def test_nothing_is_scheduled_for_what_is_out_of_force(world, trip, r):
     not_made = [("$.dependencies[0]", "dependency")]
     error = conflict(artwork.schedule, trip, dependent)
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
-    lifecycle.schedule(trip, base, producible=True)
+    lifecycle.schedule(trip, base)
     lifecycle.fail(trip, base)
     assert codes(conflict(artwork.schedule, trip, dependent).details["problems"]) == not_made
     assert ComponentRequest.objects.get(pk=dependent.pk).status == "approved"

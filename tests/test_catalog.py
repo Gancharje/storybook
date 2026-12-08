@@ -655,7 +655,7 @@ def test_a_text_is_not_made_for_a_request_out_of_force(world, trip):
 
     failed = text_spec(world, trip)
     lifecycle.approve(trip, failed)
-    lifecycle.schedule(trip, failed, producible=True)
+    lifecycle.schedule(trip, failed)
     lifecycle.fail(trip, failed)
     assert conflict(services.add_text, trip, failed, "Текст", provenance_value=L5).details == {
         "status": "failed"
@@ -1123,7 +1123,7 @@ def through(status: str, world, trip) -> ComponentRequest:
     if status in ("approved", "queued", "failed"):
         lifecycle.approve(trip, spec)
     if status in ("queued", "failed"):
-        lifecycle.schedule(trip, spec, producible=True)
+        lifecycle.schedule(trip, spec)
     if status == "failed":
         lifecycle.fail(trip, spec)
     if status == "ready":
@@ -1272,13 +1272,13 @@ def test_what_a_request_depends_on_must_be_made_and_active(world, trip):
 
     lifecycle.approve(trip, base)
     assert problems() == not_made
-    lifecycle.schedule(trip, base, producible=True)
+    lifecycle.schedule(trip, base)
     assert problems() == not_made
     lifecycle.fail(trip, base)
     assert problems() == [
         Problem("$.dependencies[0]", "dependency", f"request:{base.pk} was to be made and failed")
     ]
-    lifecycle.retry(trip, base, producible=True)
+    lifecycle.retry(trip, base)
     assert problems() == not_made
     lifecycle.exclude(trip, base)
     assert codes(problems()) == [("$.dependencies[0]", "ref")]
@@ -1305,29 +1305,22 @@ def test_what_a_request_depends_on_must_be_made_and_active(world, trip):
 def test_schedule_fail_and_retry_follow_the_table(world, trip):
     handoff.context(world, trip)
     spec = text_spec(world, trip)
-    conflict(lifecycle.schedule, trip, spec, producible=True)  # a candidate is not scheduled
+    conflict(lifecycle.schedule, trip, spec)  # a candidate is not scheduled
     lifecycle.approve(trip, spec)
-    error = conflict(
-        lifecycle.schedule,
-        trip,
-        spec,
-        producible=False,
-        problems=[Problem("$", "capability", "no way")],
-    )
-    assert error.details == {
-        "status": "approved",
-        "problems": [{"path": "$", "code": "capability", "message": "no way"}],
-    }
-    assert ComponentRequest.objects.get(pk=spec.pk).status == "approved"
-
-    assert lifecycle.schedule(trip, spec, producible=True).status == "queued"
-    assert lifecycle.schedule(trip, spec, producible=True).status == "queued"  # again: nothing
+    # Whether a way of making the type exists is artwork's, said under the
+    # lock at make time; what a way is missing is refused there
+    # (``artwork.services.schedule``). Scheduling a request that is
+    # scheduled already changes nothing.
+    assert lifecycle.schedule(trip, spec).status == "queued"
+    assert lifecycle.schedule(trip, spec).status == "queued"  # again: nothing
     assert lifecycle.fail(trip, spec).status == "failed" == spec.status
     assert lifecycle.fail(trip, spec).status == "failed"  # again: nothing
-    conflict(lifecycle.schedule, trip, spec, producible=True)
-    conflict(lifecycle.retry, trip, spec, producible=False)
-    assert lifecycle.retry(trip, spec, producible=True).status == "queued"
-    assert lifecycle.retry(trip, spec, producible=True).status == "queued"  # again: nothing
+    conflict(lifecycle.schedule, trip, spec)
+    # A failed production is asked again only for what can be made now; that
+    # the way exists is said by artwork under the lock, and the table alone
+    # lets failed → queued through.
+    assert lifecycle.retry(trip, spec).status == "queued"
+    assert lifecycle.retry(trip, spec).status == "queued"  # again: nothing
     services.add_text(trip, spec, "Текст", provenance_value=L5)
     assert conflict(lifecycle.fail, trip, spec).details == {"status": "ready"}
     conflict(lifecycle.approve, trip, spec)
@@ -1341,14 +1334,14 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     dependent = text_spec(world, trip, dependencies=(str(knowledge.ref_of(dependency)),))
     lifecycle.approve(trip, dependent)
     lifecycle.exclude(trip, dependency)
-    assert codes(refused(lifecycle.schedule, trip, dependent, producible=True)) == [
+    assert codes(refused(lifecycle.schedule, trip, dependent)) == [
         ("$.dependencies[0]", "ref")
     ]
 
     number = next_revision(trip)
-    error = conflict(lifecycle.schedule, trip, earlier, producible=True, expected_revision=1)
+    error = conflict(lifecycle.schedule, trip, earlier, expected_revision=1)
     assert error.details == {"revision": number, "expected_revision": 1}
-    error = conflict(lifecycle.schedule, trip, earlier, producible=True)
+    error = conflict(lifecycle.schedule, trip, earlier)
     assert error.message == "The request was made for an earlier revision."
     assert error.details == {"revision": number, "request_revision": 1}
     assert ComponentRequest.objects.get(pk=earlier.pk).status == "approved"
