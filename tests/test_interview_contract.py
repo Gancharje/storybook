@@ -388,6 +388,36 @@ def test_what_the_question_does_not_offer_is_422(spicy, choice, member):
     assert counts(spicy.trip) == before
 
 
+@pytest.mark.parametrize(
+    ("choice", "second"),
+    [
+        ({"option_ids": ["s1_taste"], "asset_id": "asset:p01"}, "asset_id"),
+        ({"asset_id": "asset:p01", "option_ids": ["s1_taste"]}, "asset_id"),
+        ({"option_ids": ["s1_taste"], "text": "Words."}, "text"),
+        ({"text": "Words.", "option_ids": ["s1_taste"]}, "text"),
+        ({"asset_id": "asset:p01", "text": "Words."}, "text"),
+        ({"text": "Words.", "asset_id": "asset:p01"}, "text"),
+    ],
+    ids=[
+        "options and a photo",
+        "a photo and options",
+        "options and words",
+        "words and options",
+        "a photo and words",
+        "words and a photo",
+    ],
+)
+def test_two_kinds_in_one_answer_are_422_naming_the_second(spicy, choice, second):
+    """One kind in one answer (spec/02): options, or a photo, or words. The
+    second kind given is named, in this order: options, photo, words."""
+    shown = current(spicy)
+    before = counts(spicy.trip)
+    error = refused(answer, "invalid_input", 422, spicy.trip, **sent(shown), **choice)
+    assert error.message == services.ONE_KIND
+    assert list(error.details) == [second]
+    assert counts(spicy.trip) == before
+
+
 def test_an_answer_for_a_stopped_interview_is_409_stopped(spicy):
     shown = current(spicy)
     services.stop(spicy.trip)

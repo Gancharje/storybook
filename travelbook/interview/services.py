@@ -71,6 +71,7 @@ KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {rules.KEY_MAX_LENGTH} cha
 NOT_OFFERED = "That is not one of the answers this question offers."
 ONLY_STATUS = "A skip status is the whole answer: send nothing else with it."
 ONE_OPTION = "This question takes one option."
+ONE_KIND = "An answer is one of: options, or a photo, or words. Send one."
 ONCE = "An option is chosen once."
 ALONE = "An option that states nothing stands alone: choose it or the others."
 NO_TEXT = "This question does not ask for text."
@@ -651,7 +652,8 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
     """What the person answered, checked against what the prompt offered
     (``shown``) and against the options of the variant as the plan holds them
     (``options``: their status is not on the screen): 422 ``invalid_input`` for
-    anything the prompt does not offer."""
+    anything the prompt does not offer, and for two kinds in one answer --
+    options, a photo and words are one at a time (spec/02)."""
     offered = {option["id"]: option for option in options}
     photos = [photo["ref"] for photo in shown["photos"]]
     ids, asset, text, status = (
@@ -668,6 +670,19 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
         return _Choice(rules.STATUS_OF_SKIP[status], [])
     if not ids and asset is None and text is None:
         raise unprocessable("invalid_input", EMPTY_ANSWER, {"option_ids": [EMPTY_ANSWER]})
+    # One kind in one answer (spec/02): options, or a photo, or words.
+    # The second kind given is named, in this order.
+    given = [
+        name
+        for name, present in (
+            ("option_ids", bool(ids)),
+            ("asset_id", asset is not None),
+            ("text", text is not None),
+        )
+        if present
+    ]
+    if len(given) > 1:
+        raise unprocessable("invalid_input", ONE_KIND, {given[1]: [ONE_KIND]})
     if any(ident not in offered for ident in ids):
         raise unprocessable("invalid_input", NOT_OFFERED, {"option_ids": [NOT_OFFERED]})
     if len(set(ids)) != len(ids):
