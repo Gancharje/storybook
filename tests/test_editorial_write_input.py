@@ -472,6 +472,36 @@ def test_a_citable_source_without_a_record_makes_no_input():
     assert error.details == {"unit_ref": "unit:turn", "no_record": ["claim:c09"]}
 
 
+@pytest.mark.parametrize(("type_", "role"), [("T06", "quote"), ("T08", "speech")])
+def test_a_quote_that_can_cite_no_answer_makes_no_input(type_, role):
+    """A quote and a speech are exact quotes: without an answer whose original
+    text the unit may cite, every attempt would fail. The spec is refused
+    before anything is paid for."""
+    plan = mutated(
+        sparse_plan(),
+        lambda p: (
+            p["units"][1].update(source_refs=["memory:m01"]),
+            p["units"][1]["texts"][0].update(type=type_, role=role, source_refs=["memory:m01"]),
+            p["units"][1]["texts"][1].update(source_refs=["memory:m01"]),
+        ),
+    )
+    error = refused_input(brief_of_fixture(plan, "u02"), sparse())
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details == {
+        "unit_ref": "unit:u02",
+        "text_spec": "title2",
+        "type": type_,
+        "role": role,
+    }
+    # With the answer among what the unit may cite, the same spec makes an input.
+    said = mutated(
+        sparse_plan(),
+        lambda p: p["units"][1]["texts"][0].update(type=type_, role=role),
+    )
+    source = build_write_input(brief_of_fixture(said, "u02"), sparse())
+    assert [text.type for text in source.expected] == [type_, "T07"]
+
+
 def test_the_visual_requests_go_with_their_descriptions_and_say_what_may_be_linked():
     data = json.loads(a_write("u01").user)
     requests = sparse()["available_component_requests"]
