@@ -115,10 +115,13 @@ def test_a_memory_without_a_photo_is_accepted_when_it_does_not_apply_at_stage_3(
 
 
 def test_a_memory_the_trip_does_not_hold_is_not_accepted():
-    """The scope is checked against what the trip holds."""
+    """The scope is checked against what the trip holds -- and so is every
+    draft that names it: a memory the call was not sent is nothing its
+    drafts may cite."""
     found = l3.output_problems(case("pe-09.json"), shown=shown(memories=()))
-    assert codes(found) == [(f"{THE}.scope_ref", "ref")]
+    assert codes(found)[0] == (f"{THE}.scope_ref", "ref")
     assert found[0].message == "memory:m01 is not a memory of this trip"
+    assert all(code == "ref" for _path, code in codes(found))
 
 
 @pytest.mark.parametrize("output", [["not", "an", "object"], None, "text", 7, []])

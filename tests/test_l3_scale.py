@@ -16,7 +16,7 @@ import uuid
 import pytest
 from django.test import override_settings
 
-from tests.l1 import Photos
+from tests.l1 import Photos, codes
 from tests.l2 import Corpus, Model, budget_of, cover, groups_of
 from tests.l2 import run as grouped_by
 from tests.l3 import PROVENANCE, about, counts
@@ -258,6 +258,12 @@ def the_example_context() -> dict:
     observations on the busy one, as the rungs are tested on."""
     return {
         "language": "ru",
+        "scope": {"kind": "trip", "ref": "funnel:trip_context"},
+        "selected_heroes": [],
+        "known_claims": [],
+        "available_requests": [],
+        "allowed_components": [],
+        "budget": l3.Budget(40).data(),
         "topics": [
             {
                 "id": "topic:t1",
@@ -342,6 +348,70 @@ def test_the_rungs_cut_the_texts_they_cut_and_drop_whole_items():
         "object:o1",
         "object:o2",
     }
+
+
+def test_a_compacted_call_citing_what_was_dropped_is_refused():
+    """What a call was shown is what was sent to it: a rung dropped the
+    second observation of the busy photo, and an answer that cites it is
+    refused as ungrounded -- the one that was sent is not."""
+    first = l3.compact_observations(the_example_context())
+    shown = l3.shown_of(first, assets=["asset:a1", "asset:a2"], memories=[])
+
+    def citing(cited_ref: str) -> dict:
+        return {
+            "funnels": [
+                {
+                    "local_id": "f01",
+                    "scope_kind": "topic",
+                    "scope_ref": "topic:t1",
+                    "title": "Тема",
+                    "information_goal": "Вспомнить",
+                    "steps": [
+                        {
+                            "stage": 1,
+                            "variants": [
+                                {
+                                    "id": "f01_s1",
+                                    "guard_option_ids": [],
+                                    "kind": "single",
+                                    "question": "Что запомнилось?",
+                                    "options": [
+                                        {
+                                            "id": "f01_yes",
+                                            "label": "Да",
+                                            "status": "answered",
+                                            "claim_drafts": [
+                                                {
+                                                    "subject_ref": cited_ref,
+                                                    "scope_ref": "topic:t1",
+                                                    "predicate": "impression",
+                                                    "value": "yes",
+                                                }
+                                            ],
+                                            "request_drafts": [],
+                                        }
+                                    ],
+                                    "photo_ids": [],
+                                    "photo_context_only": False,
+                                    "next_stage": None,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+            "active_order": ["funnel:f01"],
+            "backlog_order": [],
+        }
+
+    where = "$.funnels[0].steps[0].variants[0].options[0].claim_drafts[0].subject_ref"
+    dropped = l3.output_problems(citing("observation:x2"), shown=shown)
+    assert (where, "ref") in codes(dropped)
+    ungrounded = next(problem for problem in dropped if problem.path == where)
+    assert "not something this call was shown" in ungrounded.message
+    # The one that was sent is grounded: nothing refuses it here.
+    kept = l3.output_problems(citing("observation:x1"), shown=shown)
+    assert (where, "ref") not in codes(kept)
 
 
 def test_the_worst_case_goes_through_every_rung_and_fits_the_budget(world, trip, photos):

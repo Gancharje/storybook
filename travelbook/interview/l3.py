@@ -16,8 +16,10 @@ specification names for L3, serialized as one JSON object, with the compact
 contract the answer has to satisfy. A description, an observation or a claim
 in it is the evidence of the trip, as text; nothing of it is an instruction,
 and nothing of it reaches the system message. A trip whose input does not
-fit one call is compacted, rung by rung, text only and never an identifier,
-until it fits -- or refused before the call.
+fit one call is compacted, rung by rung, until it fits -- or refused before
+the call. A rung cuts text and drops whole items; an identifier is never
+rewritten, and what was dropped the answer may not cite, for what a call
+was shown is what was sent to it.
 
 The answer of the model is untrusted data. It is read as one JSON object and
 nothing else, it is checked against the contract of the project first (strict
@@ -91,7 +93,7 @@ from typing import Any
 from django.conf import settings
 
 from travelbook.catalog import registry
-from travelbook.contracts.checks import envelope_problems, members
+from travelbook.contracts.checks import REF_KEYS, envelope_problems, members
 from travelbook.contracts.loader import digest, payload_problems, prompt, roles, schema
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, Problems
@@ -891,6 +893,29 @@ def _read(text: object) -> Ref | None:
         return None  # written wrongly: the envelope says so
 
 
+def _grounded(ref: Ref, shown: Shown, at: str, problems: Problems) -> None:
+    """A reference the call was not sent is not evidence it can cite: a rung
+    of the compaction drops whole items, and what was dropped is not shown.
+    The kinds the call was not sent a list of -- what it may ask for is the
+    host's, and the placeholder names a draft -- are the database's to
+    check, not this one's."""
+    held: frozenset[str] | Mapping | None = None
+    if ref.kind == "asset":
+        held = shown.assets
+    elif ref.kind == "observation":
+        held = shown.observations
+    elif ref.kind == "claim":
+        held = shown.claims
+    elif ref.kind == "memory":
+        held = shown.memories
+    elif ref.kind == "request":
+        held = shown.requests
+    elif ref.kind == "topic":
+        held = shown.topics
+    if held is not None and str(ref) not in held:
+        problems.add(at, "ref", f"{ref} is not something this call was shown")
+
+
 def _request_problems(
     item: Mapping, where: str, claims: int, shown: Shown, problems: Problems
 ) -> None:
@@ -939,11 +964,17 @@ def _request_problems(
             f"{subject} is not a claim draft of the same option: it holds {claims} "
             "(claim:option0 is the first)",
         )
+    elif subject is not None and subject.placeholder_index is None:
+        _grounded(subject, shown, f"{where}.subject_ref", problems)
+    scope = _read(item.get("scope_ref"))
+    if scope is not None:
+        _grounded(scope, shown, f"{where}.scope_ref", problems)
     if not isinstance(payload, dict):
         return
     # A placeholder names a claim draft of the same option, wherever in the
     # payload it is written -- in the members that cite a claim and in every
-    # other member that admits one.
+    # other member that admits one. A reference the call was not sent is
+    # refused as ungrounded.
     for key, value, at, _container, _draft in members(payload, f"{where}.payload"):
         if key == "source_refs":
             continue
@@ -951,28 +982,32 @@ def _request_problems(
         for number, text in enumerate(listed):
             place = f"{at}[{number}]" if isinstance(value, list) else at
             ref = _read(text)
-            if (
-                ref is not None
-                and ref.placeholder_index is not None
-                and ref.placeholder_index >= claims
-            ):
+            if ref is None:
+                continue
+            if ref.placeholder_index is not None and ref.placeholder_index >= claims:
                 problems.add(
                     place,
                     "placeholder",
                     f"{ref} is not a claim draft of the same option: it holds {claims} "
                     "(claim:option0 is the first)",
                 )
+            elif ref.placeholder_index is None and key in REF_KEYS:
+                _grounded(ref, shown, place, problems)
     if isinstance(component_type, str) and component_type.startswith("T"):
         sources = payload.get("source_refs")
         for number, text in enumerate(sources if isinstance(sources, list) else []):
             ref = _read(text)
-            if ref is not None and ref.placeholder_index is not None:
+            if ref is None:
+                continue
+            if ref.placeholder_index is not None:
                 problems.add(
                     f"{where}.payload.source_refs[{number}]",
                     "source",
                     f"{ref} is not evidence yet: a text draft cites existing evidence, "
                     "or is left to L5",
                 )
+            else:
+                _grounded(ref, shown, f"{where}.payload.source_refs[{number}]", problems)
 
 
 def _option(option: Mapping, at: str, kind: object, shown: Shown, problems: Problems) -> None:
@@ -1018,6 +1053,10 @@ def _option(option: Mapping, at: str, kind: object, shown: Shown, problems: Prob
             problems,
         )
         services._value_problems(claim.get("value"), f"{where}.value", problems)
+        for member in ("subject_ref", "scope_ref"):
+            named = _read(claim.get(member))
+            if named is not None and named.placeholder_index is None:
+                _grounded(named, shown, f"{where}.{member}", problems)
     for index, draft in enumerate(drafts):
         if isinstance(draft, dict):
             _request_problems(draft, f"{at}.request_drafts[{index}]", len(claims), shown, problems)
