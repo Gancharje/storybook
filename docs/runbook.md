@@ -87,16 +87,24 @@ As the user that runs Docker, from a checkout of the repository at
 2. **Directories.** Root, readable by root only:
    `sudo mkdir -p -m 700 /etc/travelbook /var/lib/travelbook /var/backups/travelbook`
 3. **Environment file.** `sudo cp .env.production.example /etc/travelbook/travelbook.env`
-   then `sudo chmod 600 /etc/travelbook/travelbook.env`. Fill in the five
+   then `sudo chmod 600 /etc/travelbook/travelbook.env`. Fill in the six
    values marked REQUIRED. Secrets hold letters, digits, `-` and `_` only: one
    of them becomes part of `DATABASE_URL`, and Compose would expand a `$`.
-4. **The two secrets of the application**, made on the server and pasted into
-   the file:
+4. **The three secrets of the application**, made on the server and pasted
+   into the file:
    `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` for
    `DJANGO_SECRET_KEY` (at least 50 characters; a pattern or a placeholder is
-   refused at start-up), and
-   `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'` for
-   `POSTGRES_PASSWORD`.
+   refused at start-up), and two database passwords, each
+   `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'`:
+   `POSTGRES_PASSWORD` for the owner of the database, which migrate and the
+   backups connect as, and `POSTGRES_APP_PASSWORD` for the role the
+   application itself connects as, which can change rows and nothing else.
+   The role is made on the first start of an empty database by
+   `deploy/postgres/init/01-app-role.sh` (mounted into the database
+   container); on a data directory that already exists from an older
+   deployment of this stack, run the script once by hand in the same way the
+   first start would:
+   `sudo docker compose --file compose.production.yaml --env-file /etc/travelbook/travelbook.env exec postgres /docker-entrypoint-initdb.d/01-app-role.sh`.
 5. **The passphrase of the backups**, a long line of your own in
    `/etc/travelbook/backup-passphrase`, `chmod 600`, and the same line in the
    password manager. It seals every backup (AES-256-CTR, authenticated with
@@ -332,8 +340,13 @@ The record of the releases is in `/var/lib/travelbook/current` and
   deployment yet: every invited project may spend up to the project cap. Keep
   the invitations few until there is one.
 * **Rate limits and the invitation throttle** are the application's (PR-30).
-  The stock proxy has none, and sets no limit on the size of a request: the
-  application enforces the byte cap of a photo.
+  The proxy caps the size of a request body per route and answers 413 before
+  the application sees it: the upload routes of the assets take one batch
+  (MAX_PHOTOS x MAX_IMAGE_BYTES, plus the multipart frame, rounded up to
+  `TRAVELBOOK_UPLOAD_MAX_BYTES`), every other route 1 MiB. The application
+  keeps enforcing the byte cap of a photo and the count of a batch. It also
+  bounds the time a request may take, on both sides of it (the Caddyfile and
+  `--timeout` of gunicorn; the numbers and their reasons in ADR-0054).
 
 ## What is kept, and for how long
 

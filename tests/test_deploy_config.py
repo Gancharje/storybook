@@ -244,8 +244,14 @@ def test_the_data_keeps_volumes_and_a_network_without_a_route_out(production):
         assert services[name]["networks"] == ["data"]
     for name, service in services.items():
         for volume in service.get("volumes", []):
-            # Only the configuration of the proxy comes out of the checkout.
-            assert volume.startswith("./Caddyfile") or not volume.startswith("."), (
+            # Only configuration comes out of the checkout, never data: the
+            # Caddyfile and the script that creates the role of the
+            # application. Both are read by tests of their own.
+            assert (
+                volume.startswith("./Caddyfile")
+                or volume.startswith("./deploy/postgres/init/")
+                or not volume.startswith(".")
+            ), (
                 name,
                 volume,
             )
@@ -300,8 +306,49 @@ def test_the_application_is_unprivileged_on_one_image_named_by_digest(production
         assert service["image"].startswith("${TRAVELBOOK_IMAGE:?"), name
         assert service["cap_drop"] == ["ALL"], name
         assert "no-new-privileges:true" in service["security_opt"], name
+        assert service["read_only"] is True, name
+        assert "/tmp" in service["tmpfs"], name
         environments.append(service["environment"])
-    assert environments[0] == environments[1] == environments[2]
+    # The three services of the application differ in exactly one value: the
+    # role they connect to the database as. migrate and the backups are the
+    # owner; web and worker are the role of the application, which owns
+    # nothing (deploy/postgres/init/01-app-role.sh makes it).
+    database_url = "DATABASE_URL"
+    owner_url = services["migrate"]["environment"][database_url]
+    for environment in environments:
+        without_role = {**environment, database_url: None}
+        for other in environments:
+            assert {**other, database_url: None} == without_role
+    assert owner_url.startswith("postgresql://travelbook:")
+    for name in ("web", "worker"):
+        url = services[name]["environment"][database_url]
+        assert url.startswith("postgresql://travelbook_app:"), name
+        assert "${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD" in url
+    # The container of the web process collects the static files at every
+    # start: the manifest goes to a tmpfs, the root stays read-only.
+    assert "/app/staticfiles" in services["web"]["tmpfs"]
+    assert "tmpfs" not in services["postgres"]
+    assert "tmpfs" not in services["redis"]
+
+
+def test_the_data_services_cannot_gain_a_privilege_and_keep_their_least_caps(production):
+    """Found by the review: postgres, redis and caddy ran without
+    no-new-privileges, caps or a read-only root. The root of the database and
+    of the broker stays writable on purpose -- their entrypoints rewrite their
+    directories at every start (ADR-0054 says so) -- and their caps are only
+    the ones chown and the step down to their user need."""
+    services = production["services"]
+    for name in ("postgres", "redis", "caddy"):
+        assert "no-new-privileges:true" in services[name]["security_opt"], name
+    assert set(services["postgres"]["cap_add"]) == {
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER",
+        "SETGID",
+        "SETUID",
+    }
+    assert set(services["redis"]["cap_add"]) == {"CHOWN", "SETGID", "SETUID"}
+    assert services["caddy"]["read_only"] is True
     assert services["caddy"]["cap_drop"] == ["ALL"]
     assert services["caddy"]["cap_add"] == ["NET_BIND_SERVICE"]
     assert set(services["caddy"]["volumes"]) == {
@@ -311,10 +358,42 @@ def test_the_application_is_unprivileged_on_one_image_named_by_digest(production
     }
 
 
+def test_the_role_of_the_application_is_made_with_the_least_privilege():
+    """Ruling K6: web and worker connect as a role that can change rows and
+    nothing else; the owner keeps the schema. The password of the role comes
+    from the environment of the database container, through the standard
+    input of psql, never through a command line; the default privileges hand
+    the same grants to every table a later migration adds."""
+    script = (ROOT / "deploy/postgres/init/01-app-role.sh").read_text(encoding="utf-8")
+    assert "\r" not in script
+    assert "CREATE ROLE travelbook_app LOGIN PASSWORD '$POSTGRES_APP_PASSWORD';" in script
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public" in script
+    assert "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public" in script
+    assert "ALTER DEFAULT PRIVILEGES FOR ROLE $POSTGRES_USER IN SCHEMA public" in script
+    assert "NOSUPERUSER" not in script and "CREATEDB" not in script
+    assert "set -eu" in script and "ON_ERROR_STOP=1" in script
+    # No secret of anybody is in the file: the password is a variable.
+    assert findings("deploy/postgres/init/01-app-role.sh", script) == []
+
+
+def test_the_application_command_admits_one_maximum_upload():
+    """Ruling K7: gunicorn's timeout admits one maximum batch of the proxy cap
+    on a slow link (an hour), and the forwarded headers are trusted on the
+    private network only -- web publishes no port and the proxy overwrites
+    them."""
+    command = text_of("Dockerfile")
+    match = re.search(r'^CMD \["gunicorn"(.*?)\]$', command, re.MULTILINE | re.DOTALL)
+    assert match
+    arguments = re.findall(r'"([^"]+)"', match.group(1))
+    assert arguments[arguments.index("--timeout") + 1] == "3600"
+    assert arguments[arguments.index("--graceful-timeout") + 1] == "30"
+    assert arguments[arguments.index("--forwarded-allow-ips") + 1] == "*"
+    assert arguments[arguments.index("--workers") + 1] == "3"
+
+
 def test_images_are_named_by_digest():
     record = json.loads(text_of("docs/image-pins.json"))
     recorded = {entry["reference"] for entry in record["images"].values()}
-    caddy = []
     for name in ("compose.yaml", PRODUCTION):
         references = re.findall(r"^\s*(?:-\s*)?image:\s*(\S+)", text_of(name), re.MULTILINE)
         for reference in references:
@@ -322,11 +401,7 @@ def test_images_are_named_by_digest():
             if reference.startswith("${TRAVELBOOK_IMAGE"):
                 continue
             assert DIGEST_REFERENCE.fullmatch(reference), (name, reference)
-            if reference.startswith("caddy:"):
-                caddy.append(reference)
-            else:
-                assert reference in recorded, (name, reference)
-    assert len(caddy) == 1, caddy
+            assert reference in recorded, (name, reference)
     for reference in re.findall(r"^FROM\s+(\S+)", text_of("Dockerfile"), re.MULTILINE):
         assert DIGEST_REFERENCE.fullmatch(reference), reference
 
@@ -413,6 +488,7 @@ def synthetic_values() -> dict[str, str]:
         "CSRF_TRUSTED_ORIGINS": f"https://{name}",
         "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
         "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
+        "POSTGRES_APP_PASSWORD": secrets.token_urlsafe(24),
         "TRAVELBOOK_IMAGE": "registry.example/travelbook@sha256:" + "a" * 64,
     }
 
@@ -427,16 +503,26 @@ def test_the_rendered_stack_holds_the_site_and_the_secrets_of_the_environment():
     environment = services["web"]["environment"]
     assert environment["DJANGO_SETTINGS_MODULE"] == "travelbook.settings.production"
     assert environment["DJANGO_SECRET_KEY"] == values["DJANGO_SECRET_KEY"]
-    assert environment["DATABASE_URL"].startswith("postgresql://travelbook:")
-    assert values["POSTGRES_PASSWORD"] in environment["DATABASE_URL"]
+    # web connects as the role of the application; migrate as the owner.
+    assert environment["DATABASE_URL"].startswith("postgresql://travelbook_app:")
+    assert values["POSTGRES_APP_PASSWORD"] in environment["DATABASE_URL"]
+    assert services["migrate"]["environment"]["DATABASE_URL"].startswith(
+        "postgresql://travelbook:"
+    )
+    assert values["POSTGRES_PASSWORD"] in services["migrate"]["environment"]["DATABASE_URL"]
     assert environment["ALLOWED_HOSTS"] == "travelbook.localhost,127.0.0.1"
     assert environment["MEDIA_ROOT_PRIVATE"] == "/app/private-media"
     assert environment["LLM_MODE"] == "offline"
     assert environment["RUNWARE_API_KEY"] == ""
     # Nothing else of the environment file reaches a container.
-    for name in ("TRAVELBOOK_DOMAIN", "POSTGRES_PASSWORD", "DJANGO_DEBUG", "SIGNUP_MODE"):
+    for name in ("TRAVELBOOK_DOMAIN", "POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD",
+                 "DJANGO_DEBUG", "SIGNUP_MODE"):
         assert name not in environment, name
-    assert set(services["caddy"]["environment"]) == {"TRAVELBOOK_DOMAIN"}
+    assert set(services["caddy"]["environment"]) == {
+        "TRAVELBOOK_DOMAIN",
+        "TRAVELBOOK_UPLOAD_MAX_BYTES",
+    }
+    assert services["caddy"]["environment"]["TRAVELBOOK_UPLOAD_MAX_BYTES"] == "4096MiB"
 
 
 def as_received(environment: dict) -> dict[str, str]:
@@ -2172,7 +2258,7 @@ def test_the_proxy_terminates_tls_for_the_site_and_speaks_to_the_application():
     text = text_of(CADDYFILE)
     assert "\r" not in text
     assert "{$TRAVELBOOK_DOMAIN} {" in text
-    assert "\treverse_proxy web:8000\n" in text
+    assert "\treverse_proxy web:8000" in text
     assert "skip_install_trust" in text
     assert "header -Server" in text
     for forbidden in (
@@ -2185,6 +2271,33 @@ def test_the_proxy_terminates_tls_for_the_site_and_speaks_to_the_application():
     ):
         assert forbidden not in text, forbidden
     assert set(CADDY_VARIABLE.findall(text)) <= template()[0].keys()
+
+
+def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
+    """Ruling K7: the upload routes of the application admit one batch (the
+    batch maximum of the settings via TRAVELBOOK_UPLOAD_MAX_BYTES), every
+    other route a small cap that still admits the largest JSON or form
+    (MAX_STORY_CHARS characters); too large is 413 before Django. The time is
+    bounded on both sides of the proxy: reading a body, the headers, and the
+    transport to the application."""
+    text = text_of(CADDYFILE)
+    assert '@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/' in text
+    assert "\trequest_body @upload {\n\t\tmax_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}\n\t}" in text
+    assert 'request_body {\n\t\tmax_size 1MiB\n\t}' in text
+    for needed in (
+        "read_body 1h",
+        "read_header 30s",
+        "write 30m",
+        "idle 10m",
+        "dial_timeout 10s",
+        "response_header_timeout 120s",
+    ):
+        assert needed in text, needed
+    # The answers of the proxy itself (502, 504) carry the security headers
+    # the application would have set (? sets only what is missing).
+    assert 'header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"' in text
+    assert 'header ?X-Content-Type-Options "nosniff"' in text
+    assert 'header ?X-Frame-Options "DENY"' in text
 
 
 def uses_of(document: dict) -> list[str]:

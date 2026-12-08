@@ -43,4 +43,9 @@ RUN mkdir -p /app/private-media /app/staticfiles \
 USER travelbook
 EXPOSE 8000
 ENTRYPOINT ["/app/deploy/entrypoint.sh"]
-CMD ["gunicorn", "travelbook.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "1", "--timeout", "30", "--graceful-timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
+# --timeout admits one maximum upload of the proxy cap (4096 MiB) on a slow
+# link at a bit over 1 MiB/s, an hour; the numbers and their reasons are in
+# ADR-0054. --forwarded-allow-ips="*" trusts the forwarded headers on every
+# address of the Compose network, which holds our containers only: the proxy
+# overwrites them, and web publishes no port.
+CMD ["gunicorn", "travelbook.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "1", "--timeout", "3600", "--graceful-timeout", "30", "--forwarded-allow-ips", "*", "--access-logfile", "-", "--error-logfile", "-"]

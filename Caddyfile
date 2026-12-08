@@ -9,25 +9,63 @@
 #
 # Forwarded headers: Caddy ignores the X-Forwarded-* headers a visitor sends and
 # sets its own from the real connection (X-Forwarded-For, -Proto, -Host). The
-# application port is not published, so the proxy is the only way in.
+# application port is not published, so the proxy is the only way in; the
+# application trusts them from every address of its network
+# (--forwarded-allow-ips="*", ADR-0054).
 {
 	# Caddy never adds its own certificate authority to the trust store of the
 	# container: a public name gets a public certificate, and the smoke test
 	# trusts the authority explicitly.
 	skip_install_trust
+
+	servers {
+		# The bounds of one request, for every route: a body may take the
+		# time of one maximum batch on a slow link (ADR-0054); the headers,
+		# the answer and an idle connection are bounded far tighter.
+		timeouts {
+			read_body 1h
+			read_header 30s
+			write 30m
+			idle 10m
+		}
+	}
 }
 
 {$TRAVELBOOK_DOMAIN} {
 	# Nothing names the server software. The security headers (HSTS, the
 	# content type, framing, the referrer policy) come from the application.
 	header -Server
+	# The answers the proxy writes itself (502 and 504, when the application
+	# is down) would carry none of them: set only what is not already there.
+	header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header ?X-Content-Type-Options "nosniff"
+	header ?X-Frame-Options "DENY"
 
-	# No limit on the size of a request body: the application enforces the byte
-	# cap of a photo and this endpoint takes several files in one request.
+	# The upload routes of the application (the assets of a trip) admit one
+	# batch: files times bytes plus the multipart frame, from the settings via
+	# TRAVELBOOK_UPLOAD_MAX_BYTES (compose.production.yaml). Every other
+	# route -- the largest JSON or form the application takes is a story of
+	# MAX_STORY_CHARS characters, orders of magnitude below -- stops at a
+	# small cap. Too large is answered 413 here, before Django sees it.
+	@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/
+	request_body @upload {
+		max_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}
+	}
+	request_body {
+		max_size 1MiB
+	}
 
 	# Caddy passes the Host header of the visitor unchanged; the application
-	# accepts it only when it is one of its allowed hosts.
-	reverse_proxy web:8000
+	# accepts it only when it is one of its allowed hosts. The transport
+	# bounds the time to reach the application and to see its first response
+	# byte: the application itself is bounded by the read_body timeout above
+	# and by gunicorn's own --timeout.
+	reverse_proxy web:8000 {
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 120s
+		}
+	}
 
 	# Access log to the container log, which Docker rotates (5 files of 10 MB).
 	# Caddy leaves cookies and authorisation headers out of it.

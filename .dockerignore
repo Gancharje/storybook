@@ -8,7 +8,11 @@
 !travelbook
 !travelbook/**
 !deploy
-!deploy/**
+# The scripts of the host stay out of the image: the application container
+# carries its entry point and nothing else of deploy/ (ADR-0054). Everything
+# directly under deploy/ is excluded again, and the entry point is taken back.
+deploy/*
+!deploy/entrypoint.sh
 # One file out of the tools directory. Re-including the directory alone would
 # take every file in it, so its other content is excluded again.
 !tools

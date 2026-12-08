@@ -68,6 +68,16 @@ COMPOSE = (
     "  redis:\n"
     f"    image: {pin('redis')}\n"
 )
+# The stack of the server is scanned as well, and carries the proxy image.
+PRODUCTION_COMPOSE = (
+    "services:\n"
+    "  caddy:\n"
+    f"    image: {pin('caddy')}\n"
+    "  postgres:\n"
+    f"    image: {pin('postgres')}\n"
+    "  redis:\n"
+    f"    image: {pin('redis')}\n"
+)
 
 
 def workflow() -> str:
@@ -117,6 +127,7 @@ class ToolTestCase(unittest.TestCase):
         self.write("pyproject.toml", f'[tool.uv]\nrequired-version = "{tool.UV_REQUIRED}"\n')
         self.write("Dockerfile", DOCKERFILE)
         self.write("compose.yaml", COMPOSE)
+        self.write("compose.production.yaml", PRODUCTION_COMPOSE)
         self.write(WORKFLOW, workflow())
 
     def write(self, relative: str, text: str) -> None:
@@ -200,11 +211,33 @@ class ToolTestCase(unittest.TestCase):
         self.write(
             "compose.yaml", COMPOSE.replace("  redis:\n    image: " + pin("redis") + "\n", "")
         )
+        self.write(
+            "compose.production.yaml",
+            PRODUCTION_COMPOSE.replace("  redis:\n    image: " + pin("redis") + "\n", ""),
+        )
         self.assertEqual(
             tool.check(self.root),
             [
                 "image redis is not used with its pin in any scanned file, "
                 "but the tool and the record name it"
+            ],
+        )
+
+    def test_a_forged_proxy_digest_in_the_production_compose_fails(self) -> None:
+        """Found by the review: the file of the server and the image of its
+        proxy were read by neither the checker nor the tests, and a forged
+        caddy digest passed both (M4)."""
+        self.write(
+            "compose.production.yaml",
+            PRODUCTION_COMPOSE.replace(
+                pin("caddy"),
+                f"caddy:2.11.9@sha256:{'9' * 64}",
+            ),
+        )
+        self.assertEqual(
+            tool.check(self.root),
+            [
+                f"compose.production.yaml:3: image caddy is not pinned as {pin('caddy')}"
             ],
         )
 
@@ -303,10 +336,16 @@ class ToolTestCase(unittest.TestCase):
 
     def test_a_missing_file_fails(self) -> None:
         (self.root / "compose.yaml").unlink()
+        # The images of that file are still used by the file of the server,
+        # so only the missing file itself is named.
+        self.assertEqual(tool.check(self.root), ["compose.yaml is missing"])
+
+    def test_a_missing_production_compose_fails(self) -> None:
+        (self.root / "compose.production.yaml").unlink()
         problems = tool.check(self.root)
-        self.assertIn("compose.yaml is missing", problems)
+        self.assertIn("compose.production.yaml is missing", problems)
         self.assertIn(
-            "image postgres is not used with its pin in any scanned file, "
+            f"image caddy is not used with its pin in any scanned file, "
             "but the tool and the record name it",
             problems,
         )
@@ -333,7 +372,7 @@ class ToolTestCase(unittest.TestCase):
             mock.patch.object(tool, "action_commit", side_effect=lambda r, t: SHA["a"]) as github,
         ):
             collected = tool.collect()
-        self.assertEqual(hub.call_count, 3)
+        self.assertEqual(hub.call_count, 4)  # python, postgres, redis, caddy
         self.assertEqual(ghcr.call_count, 1)
         self.assertEqual(github.call_count, len(tool.ACTIONS))
         self.assertEqual(

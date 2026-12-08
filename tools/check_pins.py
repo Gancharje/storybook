@@ -15,11 +15,11 @@ digest and commit from the registries, writes the record and then checks it.
 
 ``python tools/check_pins.py``          (offline, CI job ``security``) reads
 every image reference (``FROM``, ``COPY --from``, ``RUN --mount=from=`` and
-``image:``) and every ``uses:`` line in ``Dockerfile``, ``compose.yaml`` and
-``.github/workflows/``. It fails when one of them is not exactly the recorded
-pin, names an image or an action that is not in the record, or is built from a
-variable; when a recorded pin is no longer used; and when the uv version of the
-image and of ``pyproject.toml`` disagree.
+``image:``) and every ``uses:`` line in ``Dockerfile``, ``compose.yaml``,
+``compose.production.yaml`` and ``.github/workflows/``. It fails when one of
+them is not exactly the recorded pin, names an image or an action that is not
+in the record, or is built from a variable; when a recorded pin is no longer
+used; and when the uv version of the image and of ``pyproject.toml`` disagree.
 
 What it cannot see: a pin changed consistently in the file and in the record.
 A change of ``docs/image-pins.json`` is reviewed like code and comes from
@@ -42,7 +42,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RECORD_PATH = Path("docs") / "image-pins.json"
-IMAGE_FILES = ("Dockerfile", "compose.yaml")
+IMAGE_FILES = ("Dockerfile", "compose.yaml", "compose.production.yaml")
 WORKFLOW_DIR = Path(".github/workflows")
 TIMEOUT = 30
 USER_AGENT = "travelbook-check-pins/1.0 (public registry metadata only)"
@@ -53,6 +53,7 @@ IMAGES = {
     "python": ("dockerhub", "library/python", "3.12-slim-bookworm"),
     "postgres": ("dockerhub", "library/postgres", "17-bookworm"),
     "redis": ("dockerhub", "library/redis", "8-bookworm"),
+    "caddy": ("dockerhub", "library/caddy", "2.11.9"),
     "uv": ("ghcr", "astral-sh/uv", "0.13.8"),
 }
 # repository -> tag
@@ -65,13 +66,18 @@ ACTIONS = {
 UV_REQUIRED = "0.13.8"  # must equal [tool.uv] required-version in pyproject.toml
 
 # The one image without a digest: the application image, built here from the
-# repository and named without a registry.
-LOCAL_IMAGE = re.compile(r"\$\{[A-Z][A-Z0-9_]*:-travelbook(?::[A-Za-z0-9._-]+)?\}")
+# repository. compose.yaml defaults it to its local name (``:-``);
+# compose.production.yaml requires it of the operator (``:?``) and carries a
+# message instead of a name: only TRAVELBOOK_IMAGE is accepted in that form,
+# any other required variable is reported as unchecked.
+LOCAL_IMAGE = re.compile(
+    r"\$\{(?:[A-Z][A-Z0-9_]*:-travelbook(?::[A-Za-z0-9._-]+)?|TRAVELBOOK_IMAGE:\?[^}]*)\}"
+)
 _FLAGS = re.IGNORECASE | re.MULTILINE
 _FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?", _FLAGS)
 _COPY = re.compile(r"^\s*COPY\s+.*?(?P<source>--from=\S+)", _FLAGS)
 _MOUNT = re.compile(r"^\s*RUN\s+.*?(?P<mount>--mount=\S+)", _FLAGS)
-_IMAGE = re.compile(r"^\s*-?\s*image:\s*(?P<image>\S+)", _FLAGS)
+_IMAGE = re.compile(r'^\s*-?\s*image:\s*(?P<image>"?\$\{[^}]*\}"?|\S+)', _FLAGS)
 _USE = re.compile(r"""^\s*-?\s*["']?uses["']?\s*:\s*(?P<action>\S+)""", _FLAGS)
 PINNED_ACTION = re.compile(r"^([\w.-]+/[\w.-]+)@([0-9a-f]{40})$")
 
