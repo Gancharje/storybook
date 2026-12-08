@@ -93,6 +93,14 @@ ROLE_SETTINGS = {
 # models with their prices, not a document that grows without bound.
 MAX_SNAPSHOT_BYTES = 1_048_576
 
+# The setting that names the document of the operator-supplied ceilings
+# (PR-22): one entry per compute-billed image model, with the USD figure of
+# one image, where it was read, when, and who approved it. The document lives
+# outside this repository; the setting is unset by default and in every
+# profile, so that a compute-billed model is refused live until the operator
+# names its bound here.
+CEILINGS = "ART_COMPUTE_CEILINGS_PATH"
+
 
 class ConfigError(ImproperlyConfigured):
     """The configuration cannot serve a call. Its text names the setting or
@@ -332,15 +340,70 @@ def _amount(model_id: str, entry: Mapping[str, Any], field: str) -> Decimal | No
     return amount
 
 
+def ceilings() -> Mapping[str, Mapping[str, Any]]:
+    """The ceilings the operator supplied for the models the snapshot bills
+    by compute (PR-22), read from the document ``ART_COMPUTE_CEILINGS_PATH``
+    names. The setting is unset by default and in every profile, and no
+    ceiling stands in this repository: unset, this is empty, and a
+    compute-billed model has no price a call could be reserved at. A document
+    that cannot be read, or an entry without its figure, its source, its date
+    and its approval, authorizes nothing: ``ConfigError``."""
+    path = _setting(CEILINGS)
+    if not path:
+        return MappingProxyType({})
+    try:
+        document = json.loads(Path(path).read_bytes())
+    except OSError:
+        raise ConfigError(
+            f"{CEILINGS}: cannot be read, so no compute-billed call is authorized"
+        ) from None
+    except ValueError:
+        raise ConfigError(
+            f"{CEILINGS}: is not JSON, so no compute-billed call is authorized"
+        ) from None
+    listed = document.get("models") if isinstance(document, dict) else None
+    if not isinstance(listed, dict):
+        raise ConfigError(f'{CEILINGS}: has no "models" object of a model and its ceiling')
+    found: dict[str, Mapping[str, Any]] = {}
+    for model_id, entry in listed.items():
+        if not isinstance(model_id, str) or not model_id.strip() or not isinstance(entry, dict):
+            raise ConfigError(f"{CEILINGS}: a ceiling is a model id and its object")
+        missing = [
+            name for name in ("usd_per_image", "source", "date", "approval") if not entry.get(name)
+        ]
+        if missing:
+            raise ConfigError(
+                f"{CEILINGS}: the ceiling of {model_id} is missing {', '.join(missing)}"
+            )
+        try:
+            amount = Decimal(str(entry["usd_per_image"]))
+        except InvalidOperation:
+            raise ConfigError(f"{CEILINGS}: the ceiling of {model_id} is not a price") from None
+        if not amount.is_finite() or amount <= 0:
+            raise ConfigError(f"{CEILINGS}: the ceiling of {model_id} is not a positive price")
+        found[model_id] = entry
+    return _freeze(found)
+
+
 def prices(model_id: str) -> Prices:
     """The candidate prices the snapshot documents for the model, and their
-    source and date. A price the snapshot does not give is None: it is not
-    looked up elsewhere. ``ConfigError`` for a model the snapshot does not
-    list, or a price that is not one."""
+    source and date. A price the snapshot does not give is None -- except for
+    an image model the snapshot bills by compute (it holds a measurement, not
+    a price): for one of those, the ceiling the operator supplied in the
+    document ``ART_COMPUTE_CEILINGS_PATH`` names stands as the price of an
+    image, and its source is recorded where the snapshot's would be. Nothing
+    else is looked up elsewhere. ``ConfigError`` for a model the snapshot
+    does not list, for a price that is not one, and for a ceilings document
+    that cannot be read."""
     document = _read(_setting("MODEL_CONFIG_PATH"))
     entry = _entry(model_id)
     per_image = _amount(model_id, entry, "output_usd")
     source = entry.get("source")
+    if per_image is None and entry.get("kind") == "image":
+        supplied = ceilings().get(model_id)
+        if supplied is not None:
+            per_image = Decimal(str(supplied["usd_per_image"]))
+            source = supplied.get("source")
     verified = document.get("verified_live", False)
     if not isinstance(verified, bool):
         raise ConfigError("MODEL_CONFIG_PATH: verified_live is not true or false")
@@ -462,6 +525,14 @@ def problems(settings: object) -> list[str]:
     ):
         found.append("RUNWARE_BASE_URL: differs from the api_base of the model snapshot")
 
+    # (PR-22) In a paid art mode, a ceilings document that cannot be read
+    # authorizes nothing: it is named at start-up, not on the first call.
+    if art_provider == "runware":
+        try:
+            ceilings()
+        except ConfigError as error:
+            found.append(str(error))
+
     for name in dict.fromkeys(MODEL_SETTINGS.values()):
         model = str(getattr(settings, name, "") or "").strip()
         if not model:
@@ -512,6 +583,7 @@ def verify(settings: object) -> None:
 
 
 __all__ = [
+    "CEILINGS",
     "MAX_SNAPSHOT_BYTES",
     "MODEL_SETTINGS",
     "OUTPUT_TOKENS",
@@ -523,6 +595,7 @@ __all__ = [
     "api_base",
     "bound_problems",
     "capability",
+    "ceilings",
     "check_call",
     "dated_version",
     "model_for",
