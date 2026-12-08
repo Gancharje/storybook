@@ -389,9 +389,11 @@ def unit_flow_handler(
     The payload names the unit (``unit_ref``). A repair also names the review
     it answers (``repair_of``) and carries its issues (``issues``) and the
     protected sources the write has to cite (``must_cite``). The job is done
-    when the unit has its text -- its write in force answers the review, for a
-    repair -- and then nothing is asked. When the last unit of the plan gets
-    its text, the review is enqueued.
+    when a write of this unit answers the review it is for -- none, for a
+    first write -- and then nothing is asked: the write in force may already
+    be a later one (a repair made since), and writing again would pay twice
+    and sweep that repair away. When the last unit of the plan gets its text,
+    the review is enqueued.
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
@@ -403,8 +405,7 @@ def unit_flow_handler(
         units = ordered_units(plan)
         in_force = manuscripts_in_force(plan)
         stored = in_force.get(unit.pk)
-        answered = review.id if review is not None else None
-        if stored is None or stored.answers_id != answered:
+        if not Manuscript.objects.filter(unit=unit, answers=review).exists():
             snapshot = build_snapshot(job.trip, job.revision)
             source = build_write_input(
                 brief_of(

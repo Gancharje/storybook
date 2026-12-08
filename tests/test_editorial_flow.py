@@ -139,6 +139,24 @@ def another_title() -> dict:
     return later
 
 
+class Fresh:
+    """A completer that answers every question anew: a new call with a new id
+    each time, never a replay of a stored answer. A redelivered job that
+    reaches it asks the model again and pays again -- exactly what the
+    redelivery tests must not see."""
+
+    def __init__(self, answer):
+        self.answer = answer  # (prompt) -> the output dict of the call
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+        self.asked.append((prompt.operation, prompt.selector))
+        output = self.answer(prompt)
+        problems = list(validate(output))
+        assert not problems, problems
+        return SimpleNamespace(data=output, model_call_id=uuid.uuid4())
+
+
 def citing_the_protected(output: dict | None = None) -> dict:
     """A writing whose last text cites the protected answer as well as what
     it cited before."""
@@ -280,6 +298,35 @@ def manuscript_of(unit):
     from travelbook.editorial.manuscript import manuscript_of as in_force
 
     return in_force(unit)
+
+
+def test_a_first_write_delivered_after_the_repair_is_done_and_asks_nothing(runner):
+    """The step is done when a write of the unit answers the review the job is
+    for -- not when the write in force does: a first-write job redelivered
+    after its unit was repaired must not write again, or it would pay twice
+    and sweep the repair away."""
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    run.write("u02", another_title())
+    run.drain()
+    review_one = Review.objects.order_by("number").first()
+    repaired = manuscript_of(run.unit("u02"))
+    assert (repaired.number, repaired.answers_id) == (2, review_one.id)
+    (first_write,) = [
+        job
+        for job in run.jobs("l5_write")
+        if job.payload.get("unit_ref") == run.ref("u02") and "repair_of" not in job.payload
+    ]
+    fresh = Fresh(
+        lambda _prompt: handoff.substitute(written.the_second(), {"unit:u02": run.ref("u02")})
+    )
+    flow.register_handlers(fresh, lambda *_: run.material.snapshot, registry=run.stands.registry)
+    stored_before = Manuscript.objects.count()
+    run.run(first_write)
+    assert fresh.asked == []
+    assert Manuscript.objects.count() == stored_before
+    assert manuscript_of(run.unit("u02")) == repaired  # the repair is in force still
 
 
 def test_a_second_critical_issue_on_the_same_unit_gets_no_second_repair_and_the_flow_fails(runner):
