@@ -436,6 +436,13 @@ def move_phase(trip: Trip, service: str, phase: str) -> None:
     trip.phase = phase
 
 
+def phase_of(trip: Trip) -> str | None:
+    """The phase of the row of the trip now, read from the database: an
+    instance in the hand may be stale about a phase that another service
+    moved."""
+    return Trip.objects.filter(pk=trip.pk).values_list("phase", flat=True).first()
+
+
 def _advance(trip: Trip, reason: str, moves: tuple[tuple[str, str], ...]) -> Revision:
     """Write the next revision of a trip, with the limits in force now, and
     bring the trip into it — inside the transaction that holds its row."""
@@ -889,6 +896,7 @@ __all__ = [
     "limits_of",
     "move_phase",
     "open_private_file",
+    "phase_of",
     "progress_of",
     "remove_asset",
     "request_fingerprint",

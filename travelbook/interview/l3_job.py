@@ -6,9 +6,9 @@ trip -- under the name ``l3`` (``OPERATION``), and ``register`` is the one
 call it takes once the registry of PR-05 and the completer of PR-06 exist.
 It waits for the barrier of L1 and the barrier of L2 -- every active photo
 analysed, and the photos grouped as they are now --, reads the input in force
-(``knowledge.planning.snapshot``), asks the model through the completer it was
+(``interview.planning.snapshot``), asks the model through the completer it was
 given (``gateway.complete`` in production, a stand-in in a test) and commits
-the answer through ``knowledge.planning`` with the revision in force.
+the answer through ``interview.planning`` with the revision in force.
 
 One call, no image. The paid call is made outside any transaction. Nothing is
 paid for a result that could not be written: a job for a revision that is not
@@ -37,8 +37,9 @@ from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Completer, Validator
+from travelbook.interview import l3, planning
 from travelbook.jobs.interface import Handler, Job
-from travelbook.knowledge import grouping, l3, planning
+from travelbook.knowledge import grouping
 from travelbook.trips import services as trips
 
 # The operations as the runner knows them: the plan of the whole trip, and the

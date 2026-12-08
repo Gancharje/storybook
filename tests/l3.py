@@ -39,17 +39,10 @@ from tests.l2 import Corpus, Job, Model, cover
 from tests.l2 import run as grouped_by
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.gateway.interface import Answer
-from travelbook.knowledge import grouping, l3, l3_job, planning, refs, services
-from travelbook.knowledge.models import (
-    Claim,
-    Evidence,
-    Funnel,
-    Grouping,
-    Memory,
-    Plan,
-    Stage,
-    Variant,
-)
+from travelbook.interview import l3, l3_job, planning
+from travelbook.interview.models import Funnel, Plan, QuestionVariant, Stage
+from travelbook.knowledge import grouping, refs, services
+from travelbook.knowledge.models import Claim, Evidence, Grouping, Memory
 
 FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l3"
 # The model the tests say L3 runs under; no model is called.
@@ -477,7 +470,7 @@ def counts(trip) -> tuple[int, ...]:
         Plan.objects.filter(trip=trip, status="failed").count(),
         Funnel.objects.filter(trip=trip).count(),
         Stage.objects.filter(trip=trip).count(),
-        Variant.objects.filter(trip=trip).count(),
+        QuestionVariant.objects.filter(trip=trip).count(),
         Claim.objects.filter(trip=trip).count(),
         Memory.objects.filter(trip=trip).count(),
         Evidence.objects.filter(trip=trip).count(),

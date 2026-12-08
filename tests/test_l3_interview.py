@@ -15,8 +15,8 @@ from tests.l1 import Photos, codes
 from tests.l3 import TOPIC, Grouped, answer, counts, not_applicable, visual
 from tests.l3 import models_in_settings as models_in_settings
 from travelbook.core.errors import CONFLICT, ApiError
-from travelbook.knowledge import planning
-from travelbook.knowledge.models import Variant
+from travelbook.interview import planning
+from travelbook.interview.models import QuestionVariant
 
 pytestmark = pytest.mark.django_db
 
@@ -129,7 +129,7 @@ def test_the_shape_the_interview_reads_is_a_copy_not_the_record(guarded):
 
 def test_variant_data_names_one_variant(guarded):
     _book, funnel = guarded
-    kept = Variant.objects.get(funnel=funnel, local_id="s2_walked")
+    kept = QuestionVariant.objects.get(funnel=funnel, local_id="s2_walked")
     data = planning.variant_data(kept)
     assert (data["id"], data["guard_option_ids"], set(data)) == (
         "s2_walked",
@@ -143,7 +143,7 @@ def test_variant_data_names_one_variant(guarded):
 
 def test_the_default_is_asked_when_nothing_matches(guarded):
     _book, funnel = guarded
-    default = Variant.objects.get(funnel=funnel, local_id="s2")
+    default = QuestionVariant.objects.get(funnel=funnel, local_id="s2")
     assert planning.variant_for(funnel, 2, []) == default
     assert planning.variant_for(funnel, 2, ["s1_not_tried", "s1_declined"]) == default
     assert planning.variant_for(funnel, 2, ["nobody"]) == default

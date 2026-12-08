@@ -5,8 +5,9 @@ from django.core.management import call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
-# The triggers of migration 0006, by name.
+# The triggers of migration 0002 of the interview, by name.
 PLAN_TABLES_WRITTEN_ONCE = (
+    "plan_written_once",
     "funnel_written_once",
     "stage_written_once",
     "variant_written_once",
@@ -43,10 +44,11 @@ def test_the_first_account_migration_creates_the_user_table():
 
 @pytest.mark.django_db
 def test_the_tables_of_a_plan_are_written_once_in_the_database():
-    """Migration 0006 gives the three tables of a plan the trigger the plan
-    row itself has had since 0005: the model refuses a change, and the
-    database repeats it for every other path (an UPDATE is refused, and a
-    DELETE unless the trip of the row was deleted)."""
+    """Migration 0002 of the interview gives the three tables of a plan the
+    trigger the plan row itself has had since the app's 0001: the model
+    refuses a change, and the database repeats it for every other path (an
+    UPDATE is refused, and a DELETE unless the trip of the row was
+    deleted)."""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT tgrelid::regclass::text FROM pg_trigger "
@@ -54,4 +56,9 @@ def test_the_tables_of_a_plan_are_written_once_in_the_database():
             [list(PLAN_TABLES_WRITTEN_ONCE)],
         )
         found = sorted(row[0] for row in cursor.fetchall())
-    assert found == ["knowledge_funnel", "knowledge_stage", "knowledge_variant"]
+    assert found == [
+        "interview_funnel",
+        "interview_plan",
+        "interview_questionvariant",
+        "interview_stage",
+    ]

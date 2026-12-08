@@ -390,7 +390,7 @@ L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)
 # is how many bytes one call may be given, as the gateway will estimate it --
 # the UTF-8 byte length of the data message plus its framing. A message over
 # the budget is compacted, rung by rung, text only and never an identifier
-# (travelbook/knowledge/l3.py), and refused before the call when even the
+# (travelbook/interview/l3.py), and refused before the call when even the
 # last rung leaves it over. Re-tuned at integration, with the token bound
 # the gateway then measures.
 L3_INPUT_BYTES = env.int("L3_INPUT_BYTES", default=300_000)

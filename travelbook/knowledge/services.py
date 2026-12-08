@@ -861,15 +861,101 @@ def ref_of(request: ComponentRequest) -> Ref:
     return request_ref(request)
 
 
+# --- What the plan of the interview is given ------------------------------------
+# The interview reaches the records of this module through these reads (the
+# module map: another module's models are reached only through its services).
+# The shape is data for the planner -- identifiers, texts, statuses -- and
+# nothing here decides what a text means.
+
+
+def claim_inputs(trip) -> list[dict]:
+    """The claims of the trip that still stand, each as the planner is given
+    it: canonical reference, subject, scope, predicate, value, status."""
+    return [
+        {
+            "ref": str(refs.claim_ref(claim)),
+            "subject_ref": claim.subject_ref,
+            "scope_ref": claim.scope_ref,
+            "predicate": claim.predicate,
+            "value": claim.value,
+            "status": claim.status,
+        }
+        for claim in (
+            Claim.objects.filter(trip_id=trip.id)
+            .exclude(status=Claim.Status.RETRACTED)
+            .order_by("created_at", "pk")
+        )
+    ]
+
+
+def request_inputs(trip) -> list[dict]:
+    """The component requests the trip holds, each as the planner is given
+    it: canonical reference, type, role, subject, scope."""
+    return [
+        {
+            "ref": str(ref_of(asked)),
+            "type": asked.type,
+            "role": asked.role,
+            "subject_ref": asked.subject_ref,
+            "scope_ref": asked.scope_ref,
+        }
+        for asked in trip.component_requests.order_by("created_at", "pk")
+    ]
+
+
+def memory_refs(trip) -> list[str]:
+    """The canonical references of the memories the trip holds active."""
+    return [
+        str(refs.memory_ref(memory))
+        for memory in Memory.objects.filter(trip_id=trip.id, active=True)
+    ]
+
+
+def observation_inputs(trip, analyses) -> dict[str, list[dict]]:
+    """The active observations of the given analyses, by the photo they were
+    made on: canonical reference, photo, text, certainty."""
+    seen: dict[str, list[dict]] = {}
+    for row in Observation.objects.filter(analysis__in=analyses, active=True).order_by(
+        "created_at", "pk"
+    ):
+        seen.setdefault(row.asset_ref, []).append(
+            {
+                "ref": str(refs.observation_ref(row)),
+                "asset_ref": row.asset_ref,
+                "text": row.text,
+                "certainty": row.certainty,
+            }
+        )
+    return seen
+
+
+def object_inputs(trip, analyses) -> dict[str, list[dict]]:
+    """The active object candidates of the given analyses, by their photo:
+    canonical reference and label."""
+    found: dict[str, list[dict]] = {}
+    for row in ObjectCandidate.objects.filter(analysis__in=analyses, active=True).order_by(
+        "created_at", "pk"
+    ):
+        found.setdefault(row.asset_ref, []).append(
+            {"ref": str(refs.object_ref(row)), "label": row.label}
+        )
+    return found
+
+
 __all__ = [
     "add_claims",
     "append_evidence",
+    "claim_inputs",
     "create_request",
+    "memory_refs",
+    "object_inputs",
+    "observation_inputs",
     "record_claim",
     "record_memory",
     "record_object",
     "record_observation",
     "record_relation",
     "ref_of",
+    "request_inputs",
     "request_problems",
 ]

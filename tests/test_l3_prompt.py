@@ -17,7 +17,7 @@ from tests.l3 import MEMORY, P01, P02, TOPIC, source
 from travelbook.catalog import registry
 from travelbook.contracts.loader import PROMPT_DIR, digest, prompt, roles, schema
 from travelbook.core.refs import KINDS, TRIP_CONTEXT
-from travelbook.knowledge import l3
+from travelbook.interview import l3
 
 # The prompt version of the v1.3 baseline: the SHA-256 of ``common.md``
 # followed by ``l3.md``. A change here is a new prompt version, on purpose.

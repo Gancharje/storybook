@@ -61,7 +61,7 @@ can prove, each problem with the place in the answer and a stable code:
   reorders one.
 
 Whether the references of a draft exist in the trip is checked against the
-database by the service that writes the plan (``knowledge.planning``), as
+database by the service that writes the plan (``interview.planning``), as
 every check is made again there.
 
 What no code can prove is not checked and no heuristic stands in for it:
@@ -92,14 +92,8 @@ from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.errors import UNPROCESSABLE, ApiError
 from travelbook.core.refs import TRIP_CONTEXT, Ref
 from travelbook.gateway.interface import Prompt, Validator
+from travelbook.interview.models import SCOPE_KINDS, STAGES
 from travelbook.knowledge import l1, services
-from travelbook.knowledge.models import (
-    CLAIM_PREDICATE_MAX_LENGTH,
-    CONSTRAINT_MAX_LENGTH,
-    CONSTRAINTS_MAX,
-    SCOPE_KINDS,
-    STAGES,
-)
 from travelbook.trips.services import LANGUAGE_CODES
 
 # The operation names the runtime prompt and the job; the schema is the
@@ -145,6 +139,23 @@ DEFAULT_MAX_INITIAL_FUNNELS = 8
 SPECIAL_STATUSES = ("unknown", "not_tried", "declined", "none")
 # The stages a variant may pass on to: none (the end), or 2 to 4.
 _LAST_STAGE = STAGES
+
+# The limits of the contract that the host checks beyond its envelope: the
+# predicate of a claim draft, and the visual constraints of a request draft.
+# Read from the contract itself, the same numbers the columns of the claims
+# and the memories of ``knowledge`` keep.
+_DRAFT_OPTION = schema(SCHEMA)["properties"]["funnels"]["items"]["properties"]["steps"]["items"][
+    "properties"
+]["variants"]["items"]["properties"]["options"]["items"]["properties"]
+CLAIM_PREDICATE_MAX_LENGTH = _DRAFT_OPTION["claim_drafts"]["items"]["properties"]["predicate"][
+    "maxLength"
+]
+CONSTRAINTS_MAX = _DRAFT_OPTION["request_drafts"]["items"]["properties"]["visual_constraints"][
+    "maxItems"
+]
+CONSTRAINT_MAX_LENGTH = _DRAFT_OPTION["request_drafts"]["items"]["properties"][
+    "visual_constraints"
+]["items"]["maxLength"]
 
 MAX_NAMED = 20
 

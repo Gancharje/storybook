@@ -40,8 +40,11 @@ from tests.l3 import models_in_settings as models_in_settings
 from travelbook.core import refs as core
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.core.refs import Ref, Verdict
-from travelbook.knowledge import analysis, grouping, l3, planning, refs, services
-from travelbook.knowledge.models import Claim, Funnel, Memory, Plan, Stage, Variant
+from travelbook.interview import l3, planning
+from travelbook.interview.models import Funnel, Plan, QuestionVariant, Stage
+from travelbook.knowledge import analysis, grouping, refs, services
+from travelbook.knowledge.models import Claim, Memory
+from travelbook.trips import models as trips_models
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
@@ -220,7 +223,7 @@ def test_the_plan_is_stored_exactly_as_the_answer_gave_it(book):
 
     # The drafts sit inside their options, under the placeholder they were
     # given: nothing was mapped and nothing was written.
-    pictogram = Variant.objects.get(funnel=funnels[1], local_id="s2").options[0]
+    pictogram = QuestionVariant.objects.get(funnel=funnels[1], local_id="s2").options[0]
     assert pictogram["request_drafts"][0]["payload"]["claim_ref"] == "claim:option0"
     assert pictogram["claim_drafts"][0]["value"] == "some_dishes_too_spicy"
     # Nothing of a plan is evidence: no claim, no memory, no evidence row and
@@ -578,7 +581,7 @@ def test_the_database_refuses_a_funnel_a_stage_or_a_variant_that_is_not_shaped(b
             "photo_context_only": False,
             "next_stage": None,
         }
-        return Variant.objects.create(**(values | change))
+        return QuestionVariant.objects.create(**(values | change))
 
     with pytest.raises(IntegrityError), transaction.atomic():
         a_variant(local_id="t0_s1")  # the ID of a variant is unique in its funnel
@@ -599,8 +602,8 @@ def test_the_database_refuses_to_change_or_remove_a_plan(book):
     book.remember()
     plan = applied(book, planned(book)).plan
     for statement, given in (
-        ("UPDATE knowledge_plan SET status = %s WHERE id = %s", [FAILED, plan.pk]),
-        ("DELETE FROM knowledge_plan WHERE id = %s", [plan.pk]),
+        ("UPDATE interview_plan SET status = %s WHERE id = %s", [FAILED, plan.pk]),
+        ("DELETE FROM interview_plan WHERE id = %s", [plan.pk]),
     ):
         with (
             pytest.raises(DatabaseError, match="evidence"),
@@ -616,7 +619,7 @@ def test_the_database_refuses_to_change_or_remove_a_plan(book):
 
 
 def test_the_database_refuses_to_change_or_remove_a_funnel_a_stage_or_a_variant(book):
-    """The trigger of migration 0006 repeats what the model refuses, for
+    """The trigger of migration 0002 of the interview repeats what the model refuses, for
     every path: no UPDATE of a stored funnel, stage or variant, and no
     DELETE while the trip of the row stands."""
     plan = applied(book, about_prompt(book)).plan
@@ -624,9 +627,9 @@ def test_the_database_refuses_to_change_or_remove_a_funnel_a_stage_or_a_variant(
     stage = funnel.stages.get(stage=1)
     variant = stage.variants.get()
     for table, column, pk in (
-        ("knowledge_funnel", "title", funnel.pk),
-        ("knowledge_stage", "question", stage.pk),
-        ("knowledge_variant", "question", variant.pk),
+        ("interview_funnel", "title", funnel.pk),
+        ("interview_stage", "question", stage.pk),
+        ("interview_questionvariant", "question", variant.pk),
     ):
         for statement, given in (
             (f"UPDATE {table} SET {column} = %s WHERE id = %s", ["x", pk]),
@@ -639,7 +642,7 @@ def test_the_database_refuses_to_change_or_remove_a_funnel_a_stage_or_a_variant(
             ):
                 cursor.execute(statement, given)
     assert Funnel.objects.get(pk=funnel.pk).title == funnel.title
-    assert Variant.objects.get(pk=variant.pk).question == variant.question
+    assert QuestionVariant.objects.get(pk=variant.pk).question == variant.question
 
 
 def test_a_funnel_a_stage_and_a_variant_are_written_once_in_the_model(book):
@@ -652,6 +655,44 @@ def test_a_funnel_a_stage_and_a_variant_are_written_once_in_the_model(book):
             row.save()
         with pytest.raises(RuntimeError, match="not removed"):
             row.delete()
+
+
+# --- The phase of the trip ----------------------------------------------------
+
+
+def test_the_persisted_plan_moves_the_trip_into_the_interview(book):
+    """``planning.complete`` is the authority of the phase move (the
+    architecture review, section 4): the trip that was waiting for its plan
+    is in the interview once the plan stands, inside the transaction that
+    wrote it. A trip that is not waiting for its plan -- the interview has
+    begun, or a replan is written while a person answers -- stays where it
+    is: no phase moves twice."""
+    trip = book.trip
+    Trip.objects.filter(pk=trip.pk).update(phase=trips_models.Phase.PLANNING_INTERVIEW)
+
+    applied(book, about_prompt(book))
+
+    trip.refresh_from_db()
+    assert trip.phase == trips_models.Phase.INTERVIEWING
+    planning.complete(trip)  # the interview has begun: no move, no error
+    trip.refresh_from_db()
+    assert trip.phase == trips_models.Phase.INTERVIEWING
+
+
+def test_the_move_is_the_planning_service_alone(book):
+    trip = book.trip
+    Trip.objects.filter(pk=trip.pk).update(phase=trips_models.Phase.PLANNING_INTERVIEW)
+    planning.complete(trip)
+    trip.refresh_from_db()
+    assert trip.phase == trips_models.Phase.INTERVIEWING
+    # The table has the one move of the planning service: nothing repeats it,
+    # and no other service makes it.
+    with pytest.raises(RuntimeError), transaction.atomic():
+        trips_services.move_phase(trip, "planning", trips_models.Phase.INTERVIEWING)
+    trip.refresh_from_db()
+    assert trip.phase == trips_models.Phase.INTERVIEWING
+    with pytest.raises(RuntimeError), transaction.atomic():
+        trips_services.move_phase(trip, "remove_asset", trips_models.Phase.INTERVIEWING)
 
 
 # --- Leaving ------------------------------------------------------------------
@@ -1075,13 +1116,14 @@ def test_several_topic_funnels_a_memory_funnel_and_the_trip_context_are_stored_e
     for funnel in funnels:
         assert [stage.stage for stage in funnel.stages.order_by("stage")] == [1, 2, 3, 4]
     heroes = [
-        Variant.objects.get(funnel=funnel, stage__stage=3).photo_ids for funnel in funnels[1:3]
+        QuestionVariant.objects.get(funnel=funnel, stage__stage=3).photo_ids
+        for funnel in funnels[1:3]
     ]
     assert heroes == [
         [book.aliases[P01], book.aliases[P02]],
         [book.aliases[P02]],
     ]
-    without = Variant.objects.get(funnel=funnels[3], stage__stage=3)
+    without = QuestionVariant.objects.get(funnel=funnels[3], stage__stage=3)
     assert (without.kind, without.photo_ids, without.question) == ("not_applicable", [], "")
     assert counts(book.trip)[:5] == (1, 0, 4, 16, 16)
     assert counts(book.trip)[5:] == before[5:]

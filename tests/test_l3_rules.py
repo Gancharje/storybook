@@ -30,7 +30,7 @@ from tests.l3 import (
     visual,
 )
 from travelbook.catalog import registry
-from travelbook.knowledge import l3
+from travelbook.interview import l3
 
 THE = "$.funnels[0]"
 FIRST = f"{THE}.steps[0].variants[0]"
