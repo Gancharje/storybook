@@ -779,9 +779,8 @@ def test_without_a_model_configured_the_handlers_are_refused_when_they_are_made(
 
 
 def test_a_blank_model_id_is_refused_whatever_the_setting_says(trip):
-    """An explicitly blank id is no model, with the setting configured or
-    not: the maker refuses it when it is made, so the job is never run,
-    nothing is paid and nothing is kept."""
+    """An explicitly blank id is no model: the maker refuses it when it is
+    made, so the job is never run, nothing is paid and nothing is kept."""
     [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
     gateway = Gateway(for_photo(handoff.example("l1"), photo["ref"]))
     with pytest.raises(ValueError, match="blank"):
@@ -1026,6 +1025,11 @@ def test_the_branch_of_a_writer_without_the_lock_sets_the_generation_in_force(
     monkeypatch.setattr(analysis, "find_accepted", stale_until_the_branch)
     third = accept_directly(trip, handoff.example("l1"))
     assert len(reads) == 2 and third.reused is True
+
+    # The third attempt left nothing of its own: two generations on record,
+    # and one request for the photo per generation.
+    assert counts(trip) == (2, 2, 4, 4, 2, 0)
+    assert trip.component_requests.filter(type="V01").count() == 2
 
     a1 = PhotoAnalysis.objects.get(pk=first.analysis.pk)
     b1 = PhotoAnalysis.objects.get(pk=second.analysis.pk)

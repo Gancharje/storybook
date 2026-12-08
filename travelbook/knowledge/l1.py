@@ -109,8 +109,11 @@ class Versions:
     @classmethod
     def current(cls, model_id: str | None = None) -> Versions:
         """The versions in force: the prompt as deployed, and the model given
-        or the one configured."""
-        model = configured_model() if model_id is None else model_id
+        or the one configured. An explicitly blank id is no model, whatever
+        the setting says."""
+        if model_id is not None and not str(model_id).strip():
+            raise ValueError("the model id of the analysis is blank")
+        model = configured_model() if model_id is None else str(model_id).strip()
         return cls(model, PROMPT_VERSION, config_version(model))
 
 
