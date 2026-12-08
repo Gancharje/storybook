@@ -345,7 +345,9 @@ def test_an_answer_for_a_stopped_interview_is_409_stopped(spicy):
     services.stop(spicy.trip)
     before = counts(spicy.trip)
     error = refused(answer, "stopped", 409, spicy.trip, **sent(shown), option_ids=["s1_taste"])
-    assert (error.message, error.details) == (services.STOPPED, None)
+    # The 409 carries the sentence, not the bare code (the constant was
+    # shadowed by the status value before).
+    assert (error.message, error.details) == ("The interview is stopped.", None)
     assert counts(spicy.trip) == before
 
 

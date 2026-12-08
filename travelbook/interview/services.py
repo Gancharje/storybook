@@ -80,7 +80,7 @@ TEXT_UNSTORABLE = "The text holds a character that cannot be stored."
 STORY_LIMIT = "This trip already keeps its {limit} stories."
 NOT_A_RECORD = "That is not a {kind} of this trip."
 STALE = "The question shown is not the current one. Take the current interaction."
-STOPPED = "The interview is stopped."
+STOPPED_MESSAGE = "The interview is stopped."
 NOT_STOPPED = "The interview is not stopped."
 CANNOT_RESUME = "The interview cannot be resumed."
 KEY_REUSE = "This key was already used for another request."
@@ -487,7 +487,7 @@ def start_funnel(
     way, from where it stands.
     """
     if session.status == STOPPED:
-        raise _refused("stopped", STOPPED, None)
+        raise _refused("stopped", STOPPED_MESSAGE, None)
     if not admits(limits, session, steps=STEPS, funnels=1):
         return None
     if funnel.local_id in plan.active_order:
@@ -511,7 +511,7 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
     stop.
     """
     if session.status == STOPPED:
-        raise _refused("stopped", STOPPED, None)
+        raise _refused("stopped", STOPPED_MESSAGE, None)
     _follow(session, plan)
     while True:
         if session.funnel is None:
@@ -858,7 +858,7 @@ def answer(
         if earlier is not None:
             return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
         if session is not None and session.status == STOPPED:
-            raise _refused("stopped", STOPPED, None)
+            raise _refused("stopped", STOPPED_MESSAGE, None)
         plan = planning.barrier(trip, planning.versions_in_force())
         current = _pending(session)
         if current is None or session.plan_id != plan.id:
