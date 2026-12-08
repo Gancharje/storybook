@@ -403,6 +403,27 @@ def test_a_hero_is_kept_as_a_reference_to_a_photo(trip):
     refused_by_database(reply, row, hero_ref="topic:food")
 
 
+def test_one_photo_in_one_answer_and_none_on_a_story_or_a_skip(trip):
+    """The hero and the context choice are one at a time, and neither is
+    carried by a story or by a way of not answering: the database refuses
+    what the services never write."""
+    held = session_of(trip)
+    row = prompt(held)
+    kept = reply(row, hero_ref="asset:p01")
+    row.pending = False
+    row.save(update_fields=["pending"])
+    with connection.cursor() as cursor:
+        refused_by_database(
+            lambda: cursor.execute(
+                "UPDATE interview_answer SET context_ref = 'asset:p02' WHERE id = %s", [kept.id]
+            )
+        )
+    assert Answer.objects.get(pk=kept.pk).context_ref == ""
+    # A story is words alone; a way of not answering carries no photo.
+    refused_by_database(story, trip, held, context_ref="asset:p01")
+    refused_by_database(reply, answered(held), status="skipped", context_ref="asset:p01")
+
+
 # --- Who answers for an answer ----------------------------------------------
 
 

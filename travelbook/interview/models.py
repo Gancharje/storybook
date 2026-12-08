@@ -317,15 +317,28 @@ class Answer(_OfTrip):
             models.CheckConstraint(
                 condition=Q(request_hash__regex=_HEX), name="interview_answer_hash"
             ),
-            # A story is words and names no question; an answer to a question names it.
+            # A story is words and names no question; an answer to a question
+            # names it, and carries no photo of either kind.
             models.CheckConstraint(
                 condition=(
-                    Q(kind="story", interaction__isnull=True, status="answered", hero_ref="")
+                    Q(
+                        kind="story",
+                        interaction__isnull=True,
+                        status="answered",
+                        hero_ref="",
+                        context_ref="",
+                    )
                     & ~Q(text="")
                     & ~db.json_has_at_least("option_ids", 1)
                     | Q(kind="question", interaction__isnull=False)
                 ),
                 name="interview_answer_shape",
+            ),
+            # One photo in one answer: the hero of the funnel, or the context
+            # choice, never both.
+            models.CheckConstraint(
+                condition=Q(hero_ref="") | Q(context_ref=""),
+                name="interview_answer_one_photo",
             ),
             # A status that is not ``answered`` carries no photo and no words
             # (the option that states nothing keeps its id).

@@ -181,6 +181,40 @@ def test_a_stopped_interview_is_not_resumed_once_its_plan_is_stale(spicy):
     assert services.interaction(spicy.trip) is None
 
 
+def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
+    """The plan is in force and the interview is stopped, but the walk has
+    nothing left to show: the prompt that waited is stale for good and the
+    budget of steps is spent. Resuming it would end the interview at once, so
+    it is refused -- by the walk's own answer -- and changes nothing."""
+    shown = current(spicy)
+    say(spicy, shown, option_ids=["s1_taste"])
+    services.stop(spicy.trip)
+    # A photo is added: the trip is grouped and planned again, and the budget
+    # of the revision is spent.
+    spicy.extend(PHOTOS[2])
+    spicy.group(spicy.uploads)
+    spicy.plan(spicy.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    revisions = spicy.trip.revisions
+    tighter = {
+        **revisions.get(number=spicy.trip.current_revision).limits,
+        "max_system_steps": 2,
+    }
+    revisions.filter(number=spicy.trip.current_revision).update(limits=tighter)
+    before = counts(spicy.trip)
+
+    error = refused(services.resume, "conflict", 409, spicy.trip)
+
+    assert error.details == {"reason": "not_allowed_now"}
+    assert session_of(spicy).status == STOPPED
+    assert counts(spicy.trip) == before
+    # With the budget of the revision as it was, the resume is taken.
+    revisions.filter(number=spicy.trip.current_revision).update(
+        limits=revisions.get(number=spicy.trip.current_revision - 1).limits
+    )
+    opened = services.resume(spicy.trip)
+    assert opened["state"]["stopped"] is False
+
+
 def test_a_resume_of_an_interview_that_is_not_stopped_is_409_and_a_stop_may_come_twice(spicy):
     current(spicy)
     before = counts(spicy.trip)

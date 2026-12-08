@@ -282,7 +282,9 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
     """Open a stopped interview again and answer ``{"state": ...}``: the
     explicit command of a person, and the only thing that does. 409
     ``conflict`` for an interview that is not stopped, and for one that may
-    not be resumed now -- no plan of the trip is in force."""
+    not be resumed now -- no plan of the trip is in force, or the walk has
+    nothing left to show: the prompt that waits was stale for good, or the
+    budget is spent. A resume that would change nothing changes nothing."""
     expected = _revision(expected_revision)
     with transaction.atomic():
         revision, session = _locked(trip, expected)
@@ -290,6 +292,24 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
             raise conflict(NOT_STOPPED)
         plan = planning.in_force(trip)
         if plan is None:
+            raise conflict(CANNOT_RESUME, {"reason": "not_allowed_now"})
+        limits = trips.limits_of(trip)
+        # The walk's own answer, on the session as the walk would find it: a
+        # session of another plan follows the plan in force first (``_follow``)
+        # -- what was reserved and not shown is released, the position and the
+        # funnels started start over, the prompt that waited is stale for good
+        # -- and what was displayed is never given back. A resume is worth it
+        # while a prompt of the plan in force waits, or the walk can still
+        # display one; resuming an interview that would end at once changes
+        # nothing, and is refused here.
+        follows = session.plan_id != plan.id
+        position = 0 if follows else session.position
+        waits = not follows and _pending(session) is not None
+        if follows:
+            room = session.steps_displayed + STEPS <= limits.max_system_steps
+        else:
+            room = admits(limits, session, steps=STEPS, funnels=1)
+        if not waits and (position >= len(plan.active_order) or not room):
             raise conflict(CANNOT_RESUME, {"reason": "not_allowed_now"})
         session.status = OPEN
         session.save()
