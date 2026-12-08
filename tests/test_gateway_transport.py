@@ -11,6 +11,7 @@ how what comes back is classified.
 import base64
 import functools
 import json
+import logging
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -480,6 +481,44 @@ def test_the_image_call_is_not_written_yet():
     for made in (RunwareTransport(client=object()), FixtureTransport()):
         with pytest.raises(NotImplementedError, match="written in PR-22"):
             made.infer_image(request)
+
+
+# --- What the SDK and its HTTP library write --------------------------------
+
+
+def test_the_loggers_of_the_sdk_and_of_its_http_library_are_pinned(settings):
+    """Whatever the root logger says, the provider SDK and its HTTP library
+    are read at WARNING at most (PR-06 review M8): the request lines they
+    write at DEBUG and INFO are not read."""
+    pinned = settings.LOGGING["loggers"]
+    assert pinned["openai"]["level"] == "WARNING"
+    assert pinned["httpx2"]["level"] == "WARNING"
+
+
+def test_a_call_over_the_real_sdk_leaks_no_prompt_and_no_answer_at_debug(settings, caplog):
+    """With the root logger at DEBUG, a call through the real SDK class over
+    a mock HTTP transport leaves neither the sentinel in the prompt nor the
+    one in the answer in the log: the SDK's loggers are pinned at WARNING,
+    so their request lines are not read, and the bodies are never named."""
+    prompt_sentinel = "SENTINEL-PROMPT-4b1d"
+    answer_sentinel = "SENTINEL-ANSWER-8a4c"
+    provider = Provider(httpx2.Response(200, json=completion(f'{{"note": "{answer_sentinel}"}}')))
+    caplog.set_level(logging.DEBUG)  # the root logger says DEBUG
+    live(provider).complete(
+        Request(
+            "deepseek:v4@flash",
+            tuple(messages("Return JSON.", f"Synthetic {prompt_sentinel}.")),
+            max_output_tokens=16,
+            operation="l5_review",
+        )
+    )
+    assert prompt_sentinel not in caplog.text
+    assert answer_sentinel not in caplog.text
+    assert STAND_IN_KEY not in caplog.text
+    # The capture itself works: a WARNING of the SDK is read, only the
+    # pinned levels below it are not.
+    logging.getLogger("openai").warning("SENTINEL-WARNING-1f2e is read")
+    assert "SENTINEL-WARNING-1f2e is read" in caplog.text
 
 
 # --- The offline adapter -------------------------------------------------------------------
