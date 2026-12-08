@@ -26,7 +26,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tests import handoff
-from tests.test_editorial_write_input import brief_of_fixture, fixture, story_admits
+from tests.test_editorial_write_input import brief_of_fixture, fixture, mutated, story_admits
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest, Origin
 from travelbook.contracts.problems import refusal
@@ -1155,6 +1155,24 @@ def test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked(s
         write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert caught.value.message == "The trip was deleted."
+    assert completer.asked == []
+    assert everything_stored(book.trip) == NOTHING
+
+
+def test_a_unit_that_makes_no_input_fails_the_job_before_the_first_call(rich_book):
+    """The pre-flight: every unit of the job proves it can make an input
+    before the first paid call. Here the third unit's capacity band names no
+    word range: the job fails for it while the two units before it would have
+    been written, and nothing is paid for a book that cannot be finished."""
+    book = rich_book
+    snapshot = mutated(book.snapshot, lambda s: s["text_capacity_bands"]["story"]["short"].clear())
+    completer = Completer({})  # no writing stands in: the model is never asked
+    with pytest.raises(ApiError) as caught:
+        write_handler(completer, lambda *_: snapshot)(stand_in_job(book.trip))
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details["unit_ref"] == book.units_as["turn"]
+    assert error.details["text_spec"] == "turn_story"
     assert completer.asked == []
     assert everything_stored(book.trip) == NOTHING
 
