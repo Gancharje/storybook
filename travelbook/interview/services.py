@@ -53,6 +53,7 @@ from typing import Any
 from django.db import transaction
 
 from travelbook.catalog import services as catalog
+from travelbook.contracts.checks import named, unstorable
 from travelbook.contracts.problems import Problems
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
@@ -1104,12 +1105,12 @@ def _text_problems(text: str, limits) -> None:
             TEXT_TOO_LONG.format(limit=limits.max_story_chars),
             {"text": [TEXT_TOO_LONG.format(limit=limits.max_story_chars)]},
         )
-    if any(
-        unicodedata.category(char) in ("Cs", "Cf")
-        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
-        for char in text
-    ):
-        raise unprocessable("invalid_input", TEXT_UNSTORABLE, {"text": [TEXT_UNSTORABLE]})
+    if (character := unstorable(text)) is not None:
+        raise unprocessable(
+            "invalid_input",
+            TEXT_UNSTORABLE,
+            {"text": [f"{TEXT_UNSTORABLE} ({named(character)})"]},
+        )
 
 
 def _about(trip, revision, command: dict) -> None:

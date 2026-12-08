@@ -424,13 +424,22 @@ def test_a_story_is_no_longer_than_the_revision_of_the_trip_keeps(book):
 
 
 def test_a_story_that_cannot_be_stored_is_refused_and_line_breaks_are_words(book):
-    for bad in ("\ud800", "a\x00b", "a\x07b", "a\u202eb"):
+    for bad, code_point in (
+        ("\ud800", "U+D800"),
+        ("a\x00b", "U+0000"),
+        ("a\x07b", "U+0007"),
+        ("a\u202eb", "U+202E"),
+    ):
         error = refused(
             services.story, "invalid_input", 422, book.trip, text=bad, idempotency_key=new_key()
         )
-        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
+        assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} ({code_point})"]}
     kept = services.story(book.trip, text="Строка\nтаб\tвозврат\r", idempotency_key=new_key())
     assert Answer.objects.get(id=kept["answer_id"]).text == "Строка\nтаб\tвозврат\r"
+    # Every format character is kept as typed: the family emoji above all.
+    family = "семья 👨‍👩‍👧 у воды"
+    kept = services.story(book.trip, text=family, idempotency_key=new_key())
+    assert Answer.objects.get(id=kept["answer_id"]).text == family
 
 
 # The cue of the last stage answers with free text too: one rule for both.

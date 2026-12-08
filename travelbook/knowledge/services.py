@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import math
-import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -32,6 +31,8 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
+    named,
+    unstorable,
 )
 from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
@@ -83,19 +84,16 @@ QUOTING_ROLES = catalog.LAYER_PRODUCERS
 
 
 def _text(value: object, at: str, name: str, maximum: int, problems: Problems) -> None:
-    """A non-empty text of at most ``maximum`` characters, without a control
-    character other than tabulator and line break, and without anything that
-    cannot be stored."""
+    """A non-empty text of at most ``maximum`` characters, without anything
+    that cannot be stored as it was typed (``contracts.checks.unstorable``):
+    every format character is kept -- the zero-width joiner of a family emoji
+    too --, and the bidirectional controls are refused."""
     if not isinstance(value, str) or not value:
         problems.add(at, "text", f"{name} is empty")
     elif len(value) > maximum:
         problems.add(at, "length", f"{name} is longer than {maximum} characters")
-    elif any(
-        (unicodedata.category(char) == "Cs")
-        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
-        for char in value
-    ):
-        problems.add(at, "text", f"{name} holds a character that cannot be stored")
+    elif (character := unstorable(value)) is not None:
+        problems.add(at, "text", f"{name} holds {named(character)}, which cannot be stored")
 
 
 def _texts(value: object, at: str, name: str, count: int, maximum: int, problems: Problems) -> None:
@@ -172,8 +170,12 @@ def _evidence(
     if original_text is not None:
         if not isinstance(original_text, str) or not original_text:
             problems.add("$.original_text", "text", "the original is empty")
-        elif any(unicodedata.category(char) == "Cs" for char in original_text):
-            problems.add("$.original_text", "text", "the original cannot be stored as text")
+        elif (character := unstorable(original_text)) is not None:
+            problems.add(
+                "$.original_text",
+                "text",
+                f"the original holds {named(character)}, which cannot be stored",
+            )
     if original_text is None and original_data is None:
         problems.add("$", "original", "an evidence row holds the original, or structured data")
     if original_data is not None:
