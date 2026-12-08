@@ -74,10 +74,11 @@ class Availability:
     Each flag says one thing that must hold. ``inputs_ok`` is what the
     evidence says whatever the status; ``producible`` adds a way of making
     the type and a status that has not been made yet; ``ready`` is a
-    component in force. ``fallbacks`` come from the registry: what may take
-    the type's place. Whether a book may go without the type at all is not
-    said here: that is the chosen variant's business (PR-23, PR-25;
-    ADR-0048), and the evidence decides what is asked for (ADR-0015).
+    component in force, with a producer of this build behind it.
+    ``fallbacks`` come from the registry: what may take the type's place.
+    Whether a book may go without the type at all is not said here: that is
+    the chosen variant's business (PR-23, PR-25; ADR-0048), and the evidence
+    decides what is asked for (ADR-0015).
     """
 
     status: str
@@ -117,7 +118,10 @@ class Availability:
 
     @property
     def ready(self) -> bool:
-        return self.inputs_ok and self.component and self.status == lifecycle.READY
+        """A component in force, with a producer of this build behind it."""
+        return (
+            self.inputs_ok and self.capability and self.component and self.status == lifecycle.READY
+        )
 
     def as_json(self) -> dict:
         """The availability as the API and the page may show it."""

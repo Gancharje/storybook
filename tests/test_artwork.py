@@ -26,9 +26,11 @@ import pytest
 from tests import handoff
 from tests.test_catalog import (
     A05,
+    ART,
     GEN,
     HOST,
     L1,
+    PHOTOS,
     ROLES,
     another_trip,
     codes,
@@ -1037,6 +1039,7 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
         made_by="art@1",
         provenance_value=HOST,
         generator=GEN,
+        profile=ART,
     )
     # A file that is not there makes nothing ready either.
     photo = lifecycle.approve(trip, ask(trip, r, "V01"))
@@ -1048,6 +1051,7 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
             origin="document",
             made_by="photo@1",
             provenance_value=HOST,
+            profile=PHOTOS,
         )
     ) == [("$.file", "file")]
     assert Component.objects.count() == 0
@@ -1072,9 +1076,13 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
         made_by="art@1",
         provenance_value=HOST,
         generator=GEN,
+        profile=stand_in,
     )
     assert made.origin == Origin.GENERATED and made.generator == GEN
-    assert artwork.availability(trip, scene).ready is True
+    # "Ready" says a producer stands behind the file: under this profile it
+    # does, under the build's own it does not.
+    assert artwork.availability(trip, scene, profile=stand_in).ready is True
+    assert artwork.availability(trip, scene).ready is False
     # Still no producer in this build: nothing else is scheduled.
     conflict(artwork.schedule, trip, lifecycle.approve(trip, ask(trip, r, "V08")))
 
