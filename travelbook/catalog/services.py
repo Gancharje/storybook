@@ -1,7 +1,9 @@
-"""Component requests and components: the only code that writes them.
+"""Component requests and components: what is checked before either is written.
 
-A request is stored only after the catalog checked it. The type and the role
-go together (the registry). The payload is the one its type asks for. Every
+A request is stored only after the catalog checked it. A component is written
+beside a stored request by the lifecycle (``catalog.lifecycle``), which is
+held to the same rules. The type and the role go together (the registry). The
+payload is the one its type asks for. Every
 reference -- in the envelope and in the payload -- exists, is in force and
 belongs to the trip, or was declared by the same model response; a declared
 one is replaced here by the canonical reference. What a payload says about the

@@ -130,9 +130,11 @@ def item_of(request: ComponentRequest) -> dict:
 
 
 def in_force_problems(trip_id, revision: int, request: ComponentRequest) -> list[Problem]:
-    """What is no longer true of a stored request at this revision: the
-    contract it was validated against, its type and role, and every reference
-    -- which may have been retracted, excluded or switched off since."""
+    """What is no longer true of a stored request at this revision: it is
+    read again against the contract as it is now -- ``spec_version`` is not
+    compared, for contract versioning is not in this pull request
+    (ADR-0048) -- with its type and role, and every reference, which may
+    have been retracted, excluded or switched off since."""
     return services.request_problems(
         trip_id,
         revision,
