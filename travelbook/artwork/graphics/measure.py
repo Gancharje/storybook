@@ -1,77 +1,100 @@
-"""The real advance width of a string, measured in the pinned fonts.
+"""The real advance width of a string, measured as the PDF draws it.
 
-The style draws Lato (regular and bold; ADR-0004), so the width a label
-will actually occupy is the sum of the advances of its characters in the
-pinned Lato files, scaled by the font size and carried with a safety
-margin of 2 %. The tables are read through fonttools -- a pinned
-dependency -- from the font root of ``tools/fetch_fonts.py``: the
-environment variable ``TRAVELBOOK_FONT_ROOT``, else ``.fonts`` in the
-repository.
+The style draws Lato (regular and bold; ADR-0004), and the PDF is drawn
+with ReportLab (spec/04), so the width a label occupies is ReportLab's own
+string width of the string in the pinned Lato files, scaled by the font
+size and carried with a safety margin of 2 %. The two faces are registered
+once per process through ``reportlab.pdfbase.pdfmetrics`` from the font
+root of ``tools/fetch_fonts.py``: ``TRAVELBOOK_FONT_ROOT`` through the
+Django settings, else ``.fonts`` in the repository.
 
-When the font files are not there (or fonttools is not installed), the
-measure answers ``None`` and the caller falls back to the per-character
-bound ``LETTER_MAX`` of ``base`` -- an average, which under-measures wide
-letters; the fallback is the safe direction only together with the fit
-checks that refuse what does not fit.
+ReportLab measures and draws without kerning by default, so what is
+measured is what is drawn by construction; if PR-28 ever draws with
+kerning, it must measure with the same pairs.
+
+When the font files are not there, the measure answers ``None`` and the
+caller falls back to the per-character bound ``LETTER_MAX`` of ``base`` --
+an average that under-measures wide letters; the fit checks refuse what
+does not fit, so the fallback stays on the safe side. A character the face
+does not carry, and a font file that cannot be read, are typed refusals,
+never a silent bound.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
-from travelbook.artwork.graphics.base import LETTER_MAX
+from travelbook.artwork.graphics.base import LETTER_MAX, Refusal
 
 # The measured advance carries this much safety margin.
 _SAFETY = 1.02
 
-# The pinned files of ADR-0004, below the font root, per weight.
-_FILES = {
-    False: ("lato", "Lato-Regular.ttf"),
-    True: ("lato", "Lato-Bold.ttf"),
-}
+# The registered face names of the pinned files of ADR-0004 (below the font
+# root, per weight): ``lato/<name>.ttf``.
+_FILES = {"regular": "Lato-Regular", "bold": "Lato-Bold"}
 
-# ``{weight: (units per em, cmap, hmtx) or None}``, loaded once. ``None``
-# means the files or fonttools are missing and the caller falls back.
-_FONTS: dict[bool, tuple[float, dict[int, str], object] | None] = {}
-
-
-def _font(bold: bool) -> tuple[float, dict[int, str], object] | None:
-    weight = "bold" if bold else "regular"
-    if weight not in _FONTS:
-        _FONTS[weight] = _load(*_FILES[bold])
-    return _FONTS[weight]
+# ``{weight: the registered ReportLab face name or None}``, set once per
+# process. ``None`` means the files are missing and the caller falls back
+# to the per-character bound.
+_FONTS: dict[str, str | None] = {}
 
 
-def _load(directory: str, name: str) -> tuple[float, dict[int, str], object] | None:
-    default = Path(__file__).resolve().parents[3] / ".fonts"
-    root = Path(os.environ.get("TRAVELBOOK_FONT_ROOT") or default)
-    path = root / directory / name
+def _root():
+    """The font root of ``tools/fetch_fonts.py``, through the settings."""
+    from django.conf import settings
+
+    return Path(settings.TRAVELBOOK_FONT_ROOT)
+
+
+def _face(weight: str) -> str | None:
+    """The registered ReportLab face of the weight, or ``None`` when the
+    pinned file is absent. A file that cannot be read raises."""
+    name = _FILES[weight]
+    path = _root() / "lato" / f"{name}.ttf"
     if not path.exists():
         return None
     try:
-        from fontTools.ttLib import TTFont
-    except ImportError:  # fonttools is a development pin: the fallback bound
-        return None
-    font = TTFont(str(path), fontNumber=0, lazy=True)
-    return (font["head"].unitsPerEm, font.getBestCmap(), font["hmtx"])
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont as ReportLabTTF
+
+        face = ReportLabTTF(name, str(path))
+        pdfmetrics.registerFont(face)
+    except Refusal:
+        raise
+    except Exception as error:
+        raise Refusal(
+            "unreadable_source",
+            f"the pinned font file {name}.ttf cannot be read by this build",
+        ) from error
+    return name
+
+
+def _registered(weight: str) -> str | None:
+    if weight not in _FONTS:
+        _FONTS[weight] = _face(weight)
+    return _FONTS[weight]
 
 
 def string_width(text: str, size: float, *, bold: bool = False) -> float | None:
     """The advance width of ``text`` at ``size`` millimetres in the pinned
-    Lato, with the safety margin; ``None`` without the font files, or when
-    the text holds a character the font does not carry."""
-    font = _font(bold)
-    if font is None:
+    Lato, with the safety margin; ``None`` when the font files are absent.
+    A character the face does not carry is a refusal, never a silent
+    bound of the whole string."""
+    weight = "bold" if bold else "regular"
+    face_name = _registered(weight)
+    if face_name is None:
         return None
-    upm, cmap, hmtx = font
-    total = 0
+    from reportlab.pdfbase import pdfmetrics
+
+    face = pdfmetrics.getFont(face_name)
     for char in text:
-        glyph = cmap.get(ord(char))
-        if glyph is None:
-            return None
-        total += hmtx[glyph][0]
-    return total / upm * size * _SAFETY
+        if ord(char) not in face.face.charToGlyph:
+            raise Refusal(
+                "payload",
+                f"the pinned Lato carries no glyph for {char!r} "
+                f"(U+{ord(char):04X}); the text is not drawn",
+            )
+    return pdfmetrics.stringWidth(text, face_name, size) * _SAFETY
 
 
 def text_width(text: str, size: float, *, bold: bool = False) -> float:

@@ -1,0 +1,85 @@
+"""The measure of the renderers: real advances, the fallback, the refusals.
+
+The width of a label is the measured advance of its string in the pinned
+Lato of ADR-0004 (through ReportLab, the engine the PDF is drawn with),
+scaled by the size and carried with a safety margin of 2 %; without the
+font files the per-character bound ``LETTER_MAX`` of ``base`` is the
+fallback. The font root is read through the Django settings
+(``TRAVELBOOK_FONT_ROOT``).
+"""
+
+from pathlib import Path
+
+import pytest
+from django.test import override_settings
+
+from travelbook.artwork.graphics import measure
+from travelbook.artwork.graphics.base import LETTER_MAX, Refusal
+
+ROOT = Path(__file__).resolve().parents[1] / ".fonts"
+
+
+@pytest.fixture(autouse=True)
+def clean_cache():
+    """Every test starts and ends with an empty cache, so the root a test
+    overrides cannot leak into the next one."""
+    measure._FONTS.clear()
+    yield
+    measure._FONTS.clear()
+
+
+def test_measured_widths_are_reportlab_widths_with_the_margin():
+    from reportlab.pdfbase import pdfmetrics
+
+    made = measure.string_width("Шли лесом", 10.0)  # registers the face
+    assert made == pytest.approx(
+        pdfmetrics.stringWidth("Шли лесом", "Lato-Regular", 10.0) * 1.02
+    )
+    assert made > 0
+
+
+def test_bold_measures_the_bold_face():
+    assert measure.string_width("Ш", 10.0, bold=True) > measure.string_width("Ш", 10.0)
+
+
+def test_a_wide_capital_beats_the_class_average():
+    # The Cyrillic Щ is wider than the widest average of the letters: the
+    # measured width says so, whatever a per-character average would claim.
+    assert measure.string_width("ЩЩЩЩ", 10.0) > 4 * 10.0 * LETTER_MAX
+
+
+def test_without_the_fonts_the_bound_is_the_fallback(tmp_path):
+    empty = tmp_path / "fonts"
+    empty.mkdir()
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(empty)):
+        assert measure.string_width("Шли лесом", 10.0) is None
+        assert measure.text_width("Шли лесом", 10.0) == 9 * LETTER_MAX * 10.0
+
+
+def test_the_root_is_read_through_the_settings():
+    # The fonts of the default root measure; an empty root named in the
+    # settings does not -- the setting is what drives the measure. The
+    # faces are cached per process, so a changed root re-registers.
+    assert measure.string_width("Шли", 10.0) is not None
+    empty = ROOT.parent / "nowhere"
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(empty)):
+        measure._FONTS.clear()
+        assert measure.string_width("Шли", 10.0) is None
+
+
+def test_an_uncovered_character_is_refused():
+    for label in ("路线", "🚇"):
+        with pytest.raises(Refusal) as raised:
+            measure.string_width(label, 10.0)
+        assert raised.value.code == "payload"
+        assert "no glyph" in raised.value.message
+
+
+def test_a_corrupt_font_file_is_refused(tmp_path):
+    broken = tmp_path / "fonts"
+    (broken / "lato").mkdir(parents=True)
+    (broken / "lato" / "Lato-Regular.ttf").write_bytes(b"not a font")
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(broken)):
+        with pytest.raises(Refusal) as raised:
+            measure.string_width("Шли", 10.0)
+        assert raised.value.code == "unreadable_source"

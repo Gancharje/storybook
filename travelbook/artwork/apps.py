@@ -15,3 +15,6 @@ class ArtworkConfig(AppConfig):
         from travelbook.jobs import registry
 
         registry.register(production.OPERATION, production.handle)
+        # The system checks: the pinned fonts of the measure are present
+        # where the renderers will draw (ADR-0004, ADR-0050).
+        from travelbook.artwork import checks  # noqa: F401  (registers them)
