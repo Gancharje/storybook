@@ -236,6 +236,8 @@ def test_an_mpo_is_read_as_the_photo_it_carries_first():
     second = P.picture(size=(120, 80), seed=13, background=(40, 40, 150))
     mpo = io.BytesIO()
     first.save(mpo, "MPO", save_all=True, append_images=[second])
+    with Image.open(mpo) as said:
+        assert said.format == "MPO" and getattr(said, "n_frames", 1) == 2
 
     picture = decoded(mpo.getvalue())
     assert picture.size == images.Size(120, 80)

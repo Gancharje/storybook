@@ -642,9 +642,7 @@ def _still_held(job: Job) -> bool:
     row = jobs.Job.objects.filter(pk=job.id).only("status", "lease_owner").first()
     if row is None:
         return True
-    return row.status == jobs.Status.RUNNING and row.lease_owner == getattr(
-        job, "lease_owner", ""
-    )
+    return row.status == jobs.Status.RUNNING and row.lease_owner == getattr(job, "lease_owner", "")
 
 
 def _settle(job: Job, request: ComponentRequest) -> None:
