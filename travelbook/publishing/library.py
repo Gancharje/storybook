@@ -231,8 +231,14 @@ class Section:
 
 
 @dataclass(frozen=True, slots=True)
-class PageTemplate:
-    """One template of the library: the fixed geometry of a page."""
+class TemplateRecord:
+    """One template of the library -- the fixed geometry of its pages.
+
+    Not ``Template``: a security scanner read a constructor of that name,
+    built from a template document, as a template engine (ADR-0052). Not
+    ``PageTemplate`` either: it holds one or two pages, and that name is
+    the renderer's own (PR-28).
+    """
 
     version: str
     id: str
@@ -310,7 +316,7 @@ class Library:
     templates: MappingProxyType
     styles: MappingProxyType
 
-    def get(self, template_id: str) -> PageTemplate | None:
+    def get(self, template_id: str) -> TemplateRecord | None:
         return self.templates.get(template_id)
 
     def ids(self) -> tuple[str, ...]:
@@ -378,7 +384,7 @@ def _slot(slot: dict) -> Slot:
     )
 
 
-def _document(document: dict, path: Path) -> PageTemplate:
+def _document(document: dict, path: Path) -> TemplateRecord:
     margins = document.get("margins_mm")
     box = tuple(float(value) for value in margins) if margins else CONTENT_BOX_MM
     owner = f"{document['id']}@{document['style_version']}"
@@ -411,7 +417,7 @@ def _document(document: dict, path: Path) -> PageTemplate:
         for variant in document.get("variants", ())
     )
     section = document.get("section")
-    return PageTemplate(
+    return TemplateRecord(
         version=document["version"],
         id=document["id"],
         family=document["family"],
@@ -515,7 +521,7 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
 
 
 def _template_problems(
-    found: PageTemplate, path: Path, style_tokens: set[str]
+    found: TemplateRecord, path: Path, style_tokens: set[str]
 ) -> list[TemplateProblem]:
     found_problems: list[TemplateProblem] = []
 
@@ -869,7 +875,7 @@ def problems(
             table = _styles_table(styles_document)
 
     collected = list(style_problems)
-    seen_ids: dict[str, PageTemplate] = {}
+    seen_ids: dict[str, TemplateRecord] = {}
     for path in _template_paths(paths):
         document, error = _read(path)
         if error is not None:
@@ -933,7 +939,7 @@ def templates() -> MappingProxyType:
     return _packaged().templates
 
 
-def template(template_id: object) -> PageTemplate | None:
+def template(template_id: object) -> TemplateRecord | None:
     """One template of the packaged library, or None when there is none."""
     return _packaged().get(template_id) if isinstance(template_id, str) else None
 
@@ -974,12 +980,12 @@ __all__ = [
     "Library",
     "LibraryError",
     "Page",
-    "PageTemplate",
     "Rect",
     "Section",
     "Slot",
     "Style",
     "TemplateProblem",
+    "TemplateRecord",
     "UnknownVariant",
     "Variant",
     "load",
