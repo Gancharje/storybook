@@ -24,6 +24,7 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.utils import timezone
 
 from tests import handoff
+from travelbook.catalog import lifecycle as catalog_lifecycle
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import (
     Component,
@@ -568,14 +569,15 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     assert all(read(record).verdict is Verdict.RESOLVED for record in everything)
 
     # What the host does when a person excludes, retracts or refuses something.
-    # No service changes a status yet; that comes with the pull requests that
-    # give the person those actions.
+    # The claim, the memory and the components have their services; for the
+    # rest no service changes a status yet, and the test writes what those
+    # pull requests will.
     Observation.objects.filter(pk=seen.pk).update(active=False)
     ObjectCandidate.objects.filter(pk=candidate.pk).update(active=False)
     Claim.objects.filter(pk=claim.pk).update(status=Claim.Status.RETRACTED)
     Memory.objects.filter(pk=memory.pk).update(active=False)
     ComponentRequest.objects.filter(pk=scene.pk).update(status=RequestStatus.EXCLUDED)
-    Component.objects.filter(pk=component.pk).update(review_status=ReviewStatus.REJECTED)
+    catalog.review(trip, component, ReviewStatus.REJECTED)
 
     for record in everything:
         outcome = read(record)
@@ -593,7 +595,10 @@ def test_a_component_that_was_switched_off_is_no_longer_in_force(world, trip):
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
     component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
-    Component.objects.filter(pk=component.pk).update(active=False)
+    # The host switches a component off with its request -- the one write
+    # beside the review, and the row says so (ADR-0048: written once).
+    catalog_lifecycle.exclude(trip, spec)
+    assert Component.objects.get(pk=component.pk).active is False
     assert refs.resolve(trip.id, component_ref(component), revision=1).verdict is Verdict.INACTIVE
 
 
