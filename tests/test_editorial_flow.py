@@ -18,11 +18,11 @@ from django.contrib.auth import get_user_model
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
-from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, issue, review
+from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, QUOTE_SAID, issue, review
 from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
-from travelbook.editorial import flow, manuscript, services, writing
+from travelbook.editorial import flow, manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
@@ -895,32 +895,73 @@ def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(r
 # what the module does with it.
 
 
+def test_a_quotation_nobody_said_is_found_by_the_code_when_the_reviewer_reports_nothing(runner):
+    """The code reads every passage the text gives as a quotation, whether or
+    not the reviewer said a word about it: what the code can prove is not left
+    to a self-declaration of the model. The text is not ready until the words
+    it quotes are the traveller's own, and one repair cures it."""
+    run = runner
+    story = written.the_second()
+    story["blocks"][1]["text"] = QUOTE_NOT_SAID
+    run.to_the_review(second=story)
+    run.review(CLEAN, CLEAN)
+    run.run(run.reviews()[0])
+    found = Review.objects.get()
+    [only] = found.issues
+    assert (only["origin"], only["code"], only["severity"], only["proven"]) == (
+        "code",
+        "invented_quote",
+        "critical",
+        True,
+    )
+    assert (only["unit_ref"], only["text_spec_local_id"], only["proof"]) == (
+        run.ref("u02"),
+        "story",
+        reviewing.PROOF_QUOTED,
+    )
+    assert only["explanation"] == reviewing.QUOTE_FOUND.format(run="Приготовьте блинчик сами!")
+    # Not ready while the invented words stand, and one repair is on its way.
+    state = run.state()
+    assert state["ready"] is False and state["status"] == "running"
+    (repair,) = run.repairs()
+    assert [row["code"] for row in repair.payload["issues"]] == ["invented_quote"]
+    said = written.the_second()
+    said["blocks"][1]["text"] = QUOTE_SAID  # the words of the answer, not the invented ones
+    run.write("u02", said)
+    run.drain()
+    assert run.asked("l5_review") == ["global", "global"]
+    found, again = Review.objects.order_by("number")
+    assert (again.issues, again.missing) == ([], [])
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 2)
+
+
 def test_pe19_an_invented_quote_and_a_missing_protected_story_are_both_found_and_both_repaired(
     world, trip, stands
 ):
-    """A source the review names that does not exist is refused before anything
-    is stored (the refusals of test_editorial_review)."""
+    """The reviewer reports nothing, and the code finds both: the quotation
+    the text gives as a quote is in no answer cited for it, and the protected
+    story is in no part of the text. Both are proven without a word of the
+    model, and both are repaired."""
     run = protected_by_both(world, trip, stands)
     story = written.the_second()
     story["blocks"][1]["text"] = QUOTE_NOT_SAID
     to_a_written_book(run, second=story)
     first, second = run.ref("u01"), run.ref("u02")
     assert manuscript.uncited_protected(services.current_plan(run.trip), run.material.snapshot)
-    run.review(review(issue("invented_quote", sources=["answer:a05"])), CLEAN)
+    run.review(CLEAN, CLEAN)
+    said = written.the_second()
+    said["blocks"][1]["text"] = QUOTE_SAID
     run.write("u01", citing_the_protected(written.the_first()))
-    run.write("u02", another_title())
+    run.write("u02", said)
     run.drain()
     found, again = Review.objects.order_by("number")
-    # The quotation is proven against the words of the answer it names; the
-    # protected story is found by the code, without a word of the model.
-    assert {row["code"]: (row["origin"], row["proven"]) for row in found.issues} == {
-        "invented_quote": ("model", True),
-        "missing_protected": ("code", True),
-    }
-    assert [row["source_refs"] for row in found.issues if row["code"] == "invented_quote"] == [
-        ["answer:a05"]
-    ]
+    assert {row["code"] for row in found.issues} == {"invented_quote", "missing_protected"}
+    assert all(row["origin"] == "code" and row["proven"] for row in found.issues)
     assert found.missing == ["answer:a04"]
+    [quote_found] = [row for row in found.issues if row["code"] == "invented_quote"]
+    assert (quote_found["unit_ref"], quote_found["text_spec_local_id"]) == (second, "story")
+    assert "«" in quote_found["explanation"] and quote_found["source_refs"] == ["answer:a05"]
     repairs = {job.payload["unit_ref"]: job.payload for job in run.repairs()}
     assert [repairs[ref]["must_cite"] for ref in (first, second)] == [["answer:a04"], []]
     assert [row["code"] for row in repairs[first]["issues"]] == ["missing_protected"]

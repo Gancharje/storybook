@@ -307,9 +307,22 @@ def test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original(
     assert source.originals[A05] == ORIGINAL
     said = for_the(book, review(issue("invented_quote", sources=["answer:a05"])))
     found = reviewing.review_manuscript(book.trip, source, a_review(said))
-    [only] = found.issues
-    assert only["proven"] is proven
-    assert only["proof"] == (reviewing.PROOF_QUOTED if proven else None)
+    [model_found] = [row for row in found.issues if row["origin"] == "model"]
+    assert (model_found["proven"], model_found["proof"]) == (
+        proven,
+        reviewing.PROOF_QUOTED if proven else None,
+    )
+    if proven:
+        # The code says so on its own, whatever the reviewer said.
+        [code_found] = [row for row in found.issues if row["origin"] == "code"]
+        assert (code_found["code"], code_found["proven"], code_found["proof"]) == (
+            "invented_quote",
+            True,
+            reviewing.PROOF_QUOTED,
+        )
+    else:
+        # The words are the traveller's own: the code finds nothing.
+        assert [row for row in found.issues if row["origin"] == "code"] == []
     # Named for the whole unit, the same quote is found in the same way.
     said = for_the(book, review(issue("invented_quote", spec=None)))
     problems, read = reviewing.read_review(said, source)
