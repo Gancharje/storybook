@@ -786,7 +786,11 @@ def resolve(
     being held and the figure becomes spent; an actual above the estimate
     freezes spending, as after any call. The call's row is written with the
     figure, and a decision is written with who ran it, when and why.
-    ``LookupError`` when the call holds nothing to end."""
+
+    A call is resolved once (ruling M1). On a succeeded call -- settled at
+    its cost already -- the figure is written on the row and no money moves;
+    a second resolve of the same call raises ``LookupError`` and moves
+    nothing."""
     with transaction.atomic():
         row = _locked()
         try:
@@ -796,10 +800,32 @@ def resolve(
                 "No model call has this id: its row may be gone with its trip. "
                 "What it holds stays charged."
             ) from None
+        if BudgetDecision.objects.filter(model_call_id=call.id).exists():
+            raise LookupError(
+                "The call was resolved already: its decision stands, nothing moves."
+            )
         reservation = _reservation(call)
-        if reservation is None or (reservation.settled and reservation.actual is not None):
-            raise LookupError("The call holds nothing to resolve: its cost is settled.")
+        if reservation is None:
+            raise LookupError("The call holds nothing to resolve: nothing was reserved for it.")
         actual = None if actual_usd is None else Decimal(actual_usd).quantize(CENTS)
+        if call.status == Status.SUCCEEDED and call.actual_cost_usd is not None:
+            # Settled at a known cost: the person's figure is written on the
+            # row (of the provider, beside what the usage priced out at),
+            # and the money stands as it settled.
+            decision = BudgetDecision.objects.create(
+                command=Decision.RESOLVED_AT_FIGURE if actual is not None
+                else Decision.RESOLVED_UNCHARGED,
+                model_call_id=call.id,
+                amount_usd=actual,
+                reason=reason,
+                actor=actor,
+            )
+            ModelCall.objects.filter(pk=call.id).update(
+                actual_cost_usd=ZERO if actual is None else actual
+            )
+            return decision, row
+        if reservation.settled and call.actual_cost_usd is not None:
+            raise LookupError("The call holds nothing to resolve: its cost is settled.")
         decision = BudgetDecision.objects.create(
             command=(
                 Decision.RESOLVED_AT_FIGURE if actual is not None else Decision.RESOLVED_UNCHARGED

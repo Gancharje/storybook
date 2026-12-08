@@ -219,14 +219,12 @@ def test_resolve_as_uncharged_needs_the_reason(caps):
 
 def test_resolve_refuses_what_is_not_a_decision_and_changes_nothing(caps):
     scenario()
-    settled = ModelCall.objects.get(provider_request_id="req_a")
     lost = ModelCall.objects.get(provider_request_id="req_c1")
     before = money_of(budget.current())
     cases = [
         ([str(lost.id)], "exactly one"),
         ([str(lost.id), "--uncharged", "--actual-usd", "0.02"], "exactly one"),
         (["not-an-id", "--uncharged"], "not the id"),
-        ([str(settled.id), "--actual-usd", "0.02"], "nothing to resolve"),
         ([str(lost.id), "--actual-usd", "much"], "decimal number"),
         ([str(lost.id), "--actual-usd", "-1"], "non-negative"),
         ([str(lost.id), "--actual-usd", "0.123456789"], "eight places"),
@@ -240,6 +238,31 @@ def test_resolve_refuses_what_is_not_a_decision_and_changes_nothing(caps):
     assert money_of(budget.current()) == before
     kept = ModelCall.objects.get(pk=lost.pk)
     assert (kept.status, kept.actual_cost_usd) == ("unknown", None)
+
+
+def test_resolve_writes_the_figure_on_a_succeeded_call_once(caps):
+    """(M1) A succeeded call was settled at its cost: the person's figure is
+    written on the row, the money stands, and a second resolve is refused."""
+    scenario()
+    succeeded = ModelCall.objects.get(provider_request_id="req_a")
+    before = money_of(budget.current())
+
+    out = run(
+        "budget_resolve", str(succeeded.id), "--actual-usd", "0.001", "--reason", "Console figure"
+    )
+
+    assert f"resolved {succeeded.id} at 0.00100000" in out
+    kept = ModelCall.objects.get(pk=succeeded.pk)
+    assert (kept.status, kept.error_category, kept.actual_cost_usd) == (
+        "succeeded",
+        "",
+        D("0.001"),
+    )
+    assert money_of(budget.current()) == before
+    with pytest.raises(CommandError, match="already"):
+        run("budget_resolve", str(succeeded.id), "--actual-usd", "0.002", "--reason", "again")
+    assert BudgetDecision.objects.count() == 1
+    assert ModelCall.objects.get(pk=succeeded.pk).actual_cost_usd == D("0.001")
 
 
 def test_resolve_above_the_estimate_freezes_and_says_so(caps):
