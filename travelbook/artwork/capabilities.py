@@ -6,7 +6,8 @@ is said here, as a profile: the productions that have a producer.
 
 This build writes text -- L5 writes it, ``catalog.services.add_text`` stores
 it -- and makes no file. The photo, cutout and montage producers come with
-PR-20, the vector producers with PR-21 and the generated ones with PR-22.
+PR-20 and the generated ones with PR-22; the vector producers arrive with the
+pull request that adds the producer, of which none exists yet.
 Until then ``current()`` says so. It reads no setting to pretend otherwise: a
 provider that is configured but has no adapter makes nothing, and no
 generated component can come into being through this build.
