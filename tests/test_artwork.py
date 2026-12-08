@@ -617,6 +617,28 @@ def test_a_unit_and_a_period_that_no_record_carries_are_not_available(world, tri
     assert found.inputs_ok is False
 
 
+def test_a_unit_is_grounded_only_where_the_claim_carries_the_same_one():
+    """Grounding compares by value, per cited record: a claim that says EUR
+    does not ground a request that says USD, and a claim of an evening does
+    not ground one that says the whole day. (The fields arrive with PR-13
+    and PR-23; the comparison already holds when they do. ADR-0048.)"""
+    assert reading._ungrounded_members({"unit": "USD"}, {"claim:x": {"unit": "EUR"}}) == ["unit"]
+    assert reading._ungrounded_members({"unit": "EUR"}, {"claim:x": {"unit": "EUR"}}) == []
+    assert reading._ungrounded_members(
+        {"period": "весь день"}, {"claim:x": {"period": "вечер"}}
+    ) == ["period"]
+    assert reading._ungrounded_members(
+        {"period": "вечер"}, {"claim:x": {"period": "вечер"}, "claim:y": {"unit": "EUR"}}
+    ) == []
+    assert reading._ungrounded_members({"scale_min": 1, "scale_max": 5}, {}) == [
+        "scale_min",
+        "scale_max",
+    ]
+    assert reading._ungrounded_members({"scale_min": 1}, {"claim:x": {"scale_min": 1}}) == []
+    # Nothing is asked of a member that says "not given".
+    assert reading._ungrounded_members({"unit": None, "period": None}, {}) == []
+
+
 def test_a_scale_bound_that_no_record_carries_is_not_available(world, trip, r):
     found = artwork.materialize(
         trip, wrong(trip, r, "I01", payloads(r)["I01"] | {"scale_min": 1, "scale_max": 5})

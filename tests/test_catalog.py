@@ -1618,6 +1618,38 @@ def test_source_links_say_what_a_component_was_made_from(world, trip):
     assert list(lifecycle.components_from(another_trip(), "answer:a05")) == []
 
 
+def test_sources_and_components_compare_canonical_references(world, trip):
+    """One record is one reference, however its UUID is spelled: a source
+    named twice in two spellings is named once, and what was made from a
+    reference is found by either spelling of it."""
+    handoff.context(world, trip)
+    canonical = str(knowledge_refs.object_ref(cup(world, trip)))
+    upper = "object:" + str(Ref.parse(canonical).id).upper()
+    payload = {"asset_id": "asset:p01", "object_ref": upper}
+    cutout = knowledge.create_request(
+        trip,
+        item("V02", "detail", payload, source_refs=["asset:p01"]),
+        producer="L1",
+    )
+    assert lifecycle.source_links(cutout) == ["asset:p01", canonical]
+
+    lifecycle.approve(trip, cutout)
+    made = lifecycle.register_file(
+        trip,
+        cutout,
+        stored_file(trip, png("RGBA", transparent=(2, 1, 5, 4)), "png"),
+        origin="photo_crop",
+        made_by="cutout@1",
+        provenance_value=HOST,
+        profile=CUTOUTS,
+    )
+    assert made.source_refs == ["asset:p01", canonical]
+    assert [c.pk for c in lifecycle.components_from(trip, upper)] == [made.pk]
+    assert [c.pk for c in lifecycle.components_from(trip, canonical)] == [made.pk]
+    # And the reference itself, not its spelling, is what is asked for.
+    assert [c.pk for c in lifecycle.components_from(trip, Ref.parse(canonical))] == [made.pk]
+
+
 def test_a_caller_of_another_trip_or_without_a_request_is_a_mistake(world, trip):
     handoff.context(world, trip)
     spec = text_spec(world, trip)
