@@ -29,7 +29,7 @@ from django.db.models import F
 
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.clock import iso
-from travelbook.core.errors import CONFLICT, ApiError, invalid, unprocessable
+from travelbook.core.errors import CONFLICT, ApiError, invalid, not_found, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial import idempotency
 from travelbook.editorial.assembly import PlanInput
@@ -380,16 +380,14 @@ def generate(
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
     fingerprint = idempotency.fingerprint_of(GENERATE, bool(close_interview), expected)
-    earlier = idempotency.answered(user, trip, key)
-    if earlier is not None:
-        return idempotency.replayed(earlier, fingerprint)[1]
     with transaction.atomic():
+        # The row of the trip is locked first: the replay and what follows are
+        # one, so that a request sent again while its first delivery is still
+        # running waits here instead of racing it to the record.
+        revision = trips.revision_in_force(trip, expected_revision=expected)
         earlier = idempotency.answered(user, trip, key)
         if earlier is not None:
             return idempotency.replayed(earlier, fingerprint)[1]
-        # The row of the trip is locked from here to the end of the
-        # transaction: the check and what follows are one.
-        revision = trips.revision_in_force(trip, expected_revision=expected)
         trip.refresh_from_db(fields=["phase"])
         if close_interview and trip.phase == INTERVIEWING:
             _close_interview(trip)
@@ -425,6 +423,8 @@ def manuscript_state(trip) -> dict[str, Any]:
       critical issue is open, and nothing is still to be done about it.
     * ``approval``: the approval of the owner, when they gave it. It is read
       from its own row and from nowhere else: a review is never an approval.
+      ``current`` says whether the text in force is the one that was
+      approved; an approval says nothing of a text that replaced it.
 
     Read only.
     """
@@ -446,14 +446,19 @@ def manuscript_state(trip) -> dict[str, Any]:
     }
     state["flow"] = reported = flow.flow_status(trip)
     approval = Approval.objects.filter(trip_id=trip.pk, revision__number=state["revision"]).first()
-    if approval is not None:
-        state["approval"] = {
-            "revision": approval.revision.number,
-            "approved_at": iso(approval.approved_at),
-            "user_id": str(approval.user_id),
-        }
     if plan is not None:
         units = loaded["units"]
+        in_force = loaded["in_force"]
+        if approval is not None:
+            # ``approved`` is said of this text only while the text in force
+            # is the one the approval named (the hash it kept of it).
+            approved_current = reviewing.text_hash(plan, in_force) == approval.input_hash
+            state["approval"] = {
+                "revision": approval.revision.number,
+                "approved_at": iso(approval.approved_at),
+                "user_id": str(approval.user_id),
+                "current": approved_current,
+            }
         # Every repair of the plan, read once: what was used, and what the
         # last review may decide with.
         rows = flow.repairs_of(units)
@@ -486,7 +491,7 @@ def manuscript_state(trip) -> dict[str, Any]:
                 "missing_protected": review.missing,
             }
         state["ready"] = bool(state["complete"] and settled)
-    if approval is not None:
+    if approval is not None and state["approval"]["current"]:
         state["status"] = "approved"
     elif reported["status"] in ("failed", "running"):
         state["status"] = reported["status"]
@@ -499,30 +504,34 @@ def manuscript_state(trip) -> dict[str, Any]:
     return state
 
 
-def approve(trip, *, idempotency_key, expected_revision: int | None = None) -> dict[str, Any]:
+def approve(trip, *, user, idempotency_key, expected_revision: int | None = None) -> dict[str, Any]:
     """The human gate: the owner approves the text of the revision in force.
 
     Only a text that is ready is approved (409 ``not_ready``): complete, with
     every protected source cited and no critical issue open. What is kept is
     who approved which text of which revision and when (``Approval``): the
     hash of the text, read from the review it follows and never from a review
-    alone. One revision is approved once (409 ``already_approved``). A
-    request sent again under its key gets the answer that was kept.
+    alone. One revision is approved once (409 ``already_approved``); another
+    revision of the trip is approved on its own. ``user`` is the person the
+    request came from: anyone but the owner of the trip finds nothing here
+    (404). A request sent again under its key is read under the lock of the
+    trip and gets the answer that was kept.
     """
     reviewing = _flow()[2]
-    user = trip.owner
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
     fingerprint = idempotency.fingerprint_of(APPROVE, expected)
-    earlier = idempotency.answered(user, trip, key)
-    if earlier is not None:
-        return idempotency.replayed(earlier, fingerprint)[1]
     try:
         with transaction.atomic():
+            # The row of the trip is locked first: the replay, the owner and
+            # what follows are one, so that a request sent again while its
+            # first delivery is still running waits here instead of racing it.
+            revision = trips.revision_in_force(trip, expected_revision=expected)
+            if user is None or trip.owner_id != user.pk:
+                raise not_found()
             earlier = idempotency.answered(user, trip, key)
             if earlier is not None:
                 return idempotency.replayed(earlier, fingerprint)[1]
-            revision = trips.revision_in_force(trip, expected_revision=expected)
             state = manuscript_state(trip)
             if not state["ready"]:
                 raise ApiError(
@@ -537,7 +546,7 @@ def approve(trip, *, idempotency_key, expected_revision: int | None = None) -> d
                         "status": state["status"],
                     },
                 )
-            approved = Approval.objects.filter(trip_id=trip.pk).first()
+            approved = Approval.objects.filter(trip_id=trip.pk, revision=revision).first()
             if approved is not None:
                 raise ApiError(
                     "already_approved",

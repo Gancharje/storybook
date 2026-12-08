@@ -10,9 +10,11 @@ memories, and never the output of a live model.
 """
 
 import json
+import uuid
 from types import SimpleNamespace
 
 import pytest
+from django.contrib.auth import get_user_model
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
@@ -20,7 +22,7 @@ from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, issue, review
 from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
-from travelbook.editorial import flow, manuscript, reviewing, services
+from travelbook.editorial import flow, manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
@@ -664,7 +666,7 @@ def test_approve_is_the_human_gate_of_a_text_that_is_ready_and_is_read_from_its_
     run = runner
     trip = run.trip
     with pytest.raises(ApiError) as caught:
-        services.approve(trip, idempotency_key="ok-1")
+        services.approve(trip, user=trip.owner, idempotency_key="ok-1")
     assert (caught.value.code, caught.value.status) == ("not_ready", 409)
     assert caught.value.details == {
         "revision": 1,
@@ -679,9 +681,9 @@ def test_approve_is_the_human_gate_of_a_text_that_is_ready_and_is_read_from_its_
     run.review(CLEAN)
     run.drain()
     with pytest.raises(ApiError) as caught:
-        services.approve(trip, idempotency_key="ok-2", expected_revision=2)
+        services.approve(trip, user=trip.owner, idempotency_key="ok-2", expected_revision=2)
     assert caught.value.status == 409 and Approval.objects.count() == 0
-    answer = services.approve(trip, idempotency_key="ok-1")
+    answer = services.approve(trip, user=trip.owner, idempotency_key="ok-1")
     found = Review.objects.get()
     approval = Approval.objects.get()
     assert (approval.user_id, approval.revision.number) == (trip.owner_id, 1)
@@ -692,9 +694,9 @@ def test_approve_is_the_human_gate_of_a_text_that_is_ready_and_is_read_from_its_
         "review_id": str(found.id),
         "approved_at": iso(approval.approved_at),
     }
-    assert services.approve(trip, idempotency_key="ok-1") == answer  # sent again
+    assert services.approve(trip, user=trip.owner, idempotency_key="ok-1") == answer  # sent again
     with pytest.raises(ApiError) as caught:
-        services.approve(trip, idempotency_key="ok-3")
+        services.approve(trip, user=trip.owner, idempotency_key="ok-3")
     assert (caught.value.code, caught.value.status) == ("already_approved", 409)
     assert Approval.objects.count() == 1
 
@@ -704,10 +706,72 @@ def test_approve_is_the_human_gate_of_a_text_that_is_ready_and_is_read_from_its_
         "revision": 1,
         "approved_at": iso(approval.approved_at),
         "user_id": str(trip.owner_id),
+        "current": True,
     }
-    # The approval is of one revision: it says nothing of the next.
+    # The approval is of one revision: it says nothing of the next, which is
+    # approved on its own once its own text is ready.
     assert written.next_revision(trip) == 2
     assert run.state()["approval"] is None
+    run.plan(run.material.plan)
+    job = run.stands.jobs.enqueue(trip, operation="l5_plan", revision=2)[0]
+    run.run(job)
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+    for queued in run.jobs("l5_write"):
+        run.run(queued)
+    run.review(CLEAN)
+    run.drain()
+    assert run.state()["ready"] is True
+    second_answer = services.approve(trip, user=trip.owner, idempotency_key="ok-4")
+    assert second_answer["revision"] == 2
+    assert Approval.objects.count() == 2
+    assert {row.revision.number for row in Approval.objects.all()} == {1, 2}
+    assert run.state()["approval"]["revision"] == 2
+
+
+def test_only_the_owner_of_the_trip_approves_it(runner):
+    """The service is told who the request came from: anyone but the owner of
+    the trip finds nothing here, whatever key they bring."""
+    run = runner
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    stranger = get_user_model().objects.create_user(
+        "someone-else", password="a passphrase chosen for a test account"
+    )
+    with pytest.raises(ApiError) as caught:
+        services.approve(run.trip, user=stranger, idempotency_key="ok-theirs")
+    assert caught.value.status == 404
+    assert Approval.objects.count() == 0
+    with pytest.raises(ApiError) as caught:
+        services.approve(run.trip, user=None, idempotency_key="ok-nobody")
+    assert caught.value.status == 404
+
+
+def test_the_approval_is_of_one_text_and_says_nothing_of_a_text_that_replaced_it(runner):
+    run = runner
+    trip = run.trip
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    services.approve(trip, user=trip.owner, idempotency_key="ok-1")
+    assert run.state()["status"] == "approved"
+    # A later write replaces the text in force: it is not the approved text,
+    # and the state says so instead of calling it approved.
+    plan = services.current_plan(trip)
+    units = services.ordered_units(plan)
+    changed = another_title()
+    manuscript.apply_write(
+        trip,
+        handoff.substitute(changed, {"unit:u02": run.ref("u02")}),
+        source=writing.build_write_input(
+            manuscript.brief_of(plan, units[1], units=units), run.material.snapshot
+        ),
+        model_call_id=uuid.uuid4(),
+    )
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert state["approval"]["current"] is False
 
 
 def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(runner):
@@ -722,7 +786,7 @@ def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(r
     assert (state["status"], state["ready"]) == ("failed", False)
     assert state["review"]["issues"][0]["severity"] == "critical"
     with pytest.raises(ApiError) as caught:
-        services.approve(run.trip, idempotency_key="ok-1")
+        services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-1")
     assert (caught.value.code, caught.value.details["status"]) == ("not_ready", "failed")
 
 

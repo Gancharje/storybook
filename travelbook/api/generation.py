@@ -46,6 +46,7 @@ class ApproveView(ApiView):
         trip = trips.get_trip(request.user, trip_id)
         answer = services.approve(
             trip,
+            user=request.user,
             idempotency_key=request.headers.get("Idempotency-Key"),
             expected_revision=request.headers.get("Expected-Revision"),
         )
