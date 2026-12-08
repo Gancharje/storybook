@@ -72,6 +72,10 @@ TEXT: dict[str, dict[str, Any]] = {
             "failed": "The work stopped, and the text is not finished.",
             "ready": "The text is written. Read it: it is yours to judge.",
             "approved": "You approved this text on {date}.",
+            "approved_before": (
+                "You approved an earlier text of this revision on {date}. "
+                "The text in force now is a later one."
+            ),
         },
         "steps": {
             "l5_plan": "making the plan of the book",
@@ -178,6 +182,9 @@ TEXT: dict[str, dict[str, Any]] = {
             "failed": "Работа остановилась, текст не закончен.",
             "ready": "Текст написан. Прочитайте его: судить о нём вам.",
             "approved": "Вы утвердили этот текст: {date}.",
+            "approved_before": (
+                "Вы утвердили более ранний текст этой редакции: {date}. Теперь в силе другой текст."
+            ),
         },
         "steps": {
             "l5_plan": "составляется план книги",
@@ -343,8 +350,15 @@ def narrate(state: dict, text: dict) -> dict:
         step_words = text["steps"].get(step, step)
         remains = text["remains"].format(count=flow.get("pending", 0))
         line = f"{text['now'].format(step=step_words)} {remains}"
+    approval = state.get("approval") or {}
     if status == "approved":
-        line = line.format(date=(state.get("approval") or {}).get("approved_at", ""))
+        line = line.format(date=approval.get("approved_at", ""))
+    # An approval says nothing of a text that replaced the one it named.
+    approved_before = ""
+    if approval and not approval.get("current", True):
+        approved_before = text["status"]["approved_before"].format(
+            date=approval.get("approved_at", "")
+        )
     failed = flow.get("failed") or {}
     said = ""
     failed_line = ""
@@ -381,6 +395,7 @@ def narrate(state: dict, text: dict) -> dict:
         ],
         "failed": failed_line,
         "said": said,
+        "approved_before": approved_before,
         # The one action the page offers for a failed step. A failure that is
         # settled gets no button: trying the step again would change nothing.
         "retry": bool(failed) and not settled,
@@ -438,6 +453,7 @@ def manuscript_page(request, trip_id) -> HttpResponse:
             elif cleaned["action"] == APPROVE:
                 services.approve(
                     owned,
+                    user=request.user,
                     idempotency_key=str(cleaned["key"]),
                     expected_revision=cleaned["revision"],
                 )
