@@ -662,6 +662,57 @@ def test_one_component_is_made_when_two_texts_arrive_at_the_same_moment(world, t
     assert ComponentRequest.objects.get(pk=spec.pk).status == "ready"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
+    """exclude holds the row of the trip and then the row of the request;
+    making a text held them the other way round once, and PostgreSQL killed
+    one side with a deadlock. One order everywhere -- the trip first, the
+    request second -- so the same two moves, at the same moment, take turns.
+    Repeated, and nothing dies and nothing is made twice."""
+    handoff.context(world, trip)
+    for _round in range(4):
+        spec = text_spec(world, trip)
+        outcome: dict[str, object] = {}
+        both_here = threading.Barrier(2)
+
+        def hide():
+            try:
+                both_here.wait(timeout=30)
+                lifecycle.exclude(trip, ComponentRequest.objects.get(pk=spec.pk))
+                outcome["exclude"] = "excluded"
+            except ApiError as error:
+                outcome["exclude"] = error.status
+            finally:
+                # Each thread has its own connection; the test's teardown needs them closed.
+                connection.close()
+
+        def write():
+            try:
+                both_here.wait(timeout=30)
+                held = ComponentRequest.objects.get(pk=spec.pk)
+                outcome["text"] = services.add_text(held, "Текст", provenance_value=HOST).text
+            except ApiError as error:
+                outcome["text"] = error.status
+            finally:
+                connection.close()
+
+        first = threading.Thread(target=hide)
+        second = threading.Thread(target=write)
+        first.start()
+        second.start()
+        first.join(60)
+        second.join(60)
+
+        assert not first.is_alive() and not second.is_alive(), outcome
+        # exclude always went through; the text went through or arrived too
+        # late. A deadlock would have killed one side with a database error
+        # instead of an answer.
+        assert outcome["exclude"] == "excluded", outcome
+        assert outcome["text"] in ("Текст", 409), outcome
+        assert ComponentRequest.objects.get(pk=spec.pk).status == "excluded"
+        assert Component.objects.filter(request_id=spec.pk).count() <= 1
+
+
 # --- Files ----------------------------------------------------------------------
 
 
