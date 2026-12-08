@@ -290,6 +290,19 @@ def png(mode="RGB", size=(8, 6), transparent=None) -> bytes:
     return buffer.getvalue()
 
 
+# A minimal real PDF: a page of its own, a cross-reference table, the start
+# and the end of the document -- what the sanity check of ``files.measure``
+# asks of a document, and no more than that (it is not a parser).
+REAL_PDF = (
+    b"%PDF-1.4\n"
+    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    b"3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n"
+    b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+    b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n9\n%%EOF\n"
+)
+
+
 def jpeg(size=(8, 6)) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size, (10, 20, 30)).save(buffer, format="JPEG")
@@ -933,7 +946,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     }
     spec = services.create_request(trip, item("V11", "map", schematic), producer="host")
     lifecycle.approve(trip, spec)
-    data = b"%PDF-1.4\n%%EOF"
+    data = REAL_PDF
     made = lifecycle.register_file(
         trip,
         spec,
@@ -978,14 +991,27 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
             profile=VECTORS,
         )
 
-    # Junk bytes are not a map, and a head alone is not a PDF either.
+    # Junk bytes are not a map; a head and a tail alone are not a PDF either
+    # (no body: no page, no cross-reference), and neither is a pages tree
+    # without a page of its own.
     assert refused_map(stored_file(trip, b"junk that is no pdf", "pdf")) == [
         {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
     ]
     assert refused_map(stored_file(trip, b"%PDF-1.4\nno end here", "pdf")) == [
         {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
     ]
-    real = b"%PDF-1.4\n%%EOF\n\n "
+    no_body = b"%PDF-1.4\n%%EOF\n\n "
+    assert refused_map(stored_file(trip, no_body, "pdf")) == [
+        {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
+    ]
+    pages_only = (
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 0 >>\nendobj\n"
+        b"xref\n0 1\ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n"
+    )
+    assert refused_map(stored_file(trip, pages_only, "pdf")) == [
+        {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
+    ]
+    real = REAL_PDF + b"\n "
     spec = approved_map()
     made = lifecycle.register_file(
         trip,
@@ -1001,9 +1027,10 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
     stored = files.measure(trip.id, made.file_key, ("pdf",))
     assert stored.size == len(real) and stored.suffix == "pdf"
 
-    # The caps a photo is taken within hold for a document, and for an image.
+    # The caps a photo is taken within hold for a document, and for an image:
+    # the byte cap refuses before anything is hashed.
     monkeypatch.setattr(settings, "MAX_IMAGE_BYTES", 32)
-    assert refused_map(stored_file(trip, b"%PDF-1.4\n%%EOF" + b" " * 40, "pdf")) == [
+    assert refused_map(stored_file(trip, REAL_PDF, "pdf")) == [
         {
             "path": "$.file",
             "code": "file",
@@ -1028,6 +1055,39 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
             "code": "file",
             "message": "a component of the book is at most 4 pixels",
         }
+    ]
+    # The pixel cap is read from the header: a truncated image whose header
+    # opens (the size is in it) is refused for its pixels, not for its body
+    # -- with the cap lifted, the same bytes are refused for the body alone.
+    truncated = png()[:41]
+    assert refused(
+        lifecycle.register_file,
+        trip,
+        lifecycle.approve(trip, services.create_request(trip, item(), producer="host")),
+        stored_file(trip, truncated, "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    ) == [
+        {
+            "path": "$.file",
+            "code": "file",
+            "message": "a component of the book is at most 4 pixels",
+        }
+    ]
+    monkeypatch.setattr(settings, "MAX_IMAGE_PIXELS", 50000000)
+    assert refused(
+        lifecycle.register_file,
+        trip,
+        lifecycle.approve(trip, services.create_request(trip, item(), producer="host")),
+        stored_file(trip, truncated, "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    ) == [
+        {"path": "$.file", "code": "file", "message": "the file does not decode as an image"}
     ]
 
 
