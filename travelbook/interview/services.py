@@ -30,7 +30,10 @@ Nothing here reads a text to decide what it means, and nothing here calls a
 model: what L4 makes of an answer is PR-13.
 """
 
-from __future__ import annotations
+# The import block below is kept un-sorted once: the names of the plan move
+# to ``travelbook.interview`` with PR-10, and they stand on one line of their
+# own so that the rebase is one edit.
+from __future__ import annotations  # noqa: I001
 
 import copy
 import hashlib
@@ -50,7 +53,8 @@ from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unproc
 from travelbook.core.refs import Ref, resolve
 from travelbook.interview import refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import analysis, l3, l4, l4_job, planning
+from travelbook.knowledge import analysis, l4, l4_job
+from travelbook.knowledge import l3, planning
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips
