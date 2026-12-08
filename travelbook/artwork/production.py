@@ -370,7 +370,7 @@ def produce(
             f"The request is {current.status}; it cannot be made now.", {"status": current.status}
         )
     if not found.inputs_ok or not found.capability:
-        problems = services.reasons(found, current)
+        problems = services._reasons(found, current)
         raise conflict(
             "The request cannot be made here and now.",
             {
@@ -475,6 +475,7 @@ def produce(
     )
     try:
         component = lifecycle.register_file(
+            trip,
             current,
             key,
             origin=origin,
@@ -482,6 +483,7 @@ def produce(
             provenance_value=provenance,
             geometry=geometry,
             expected_revision=revision.number,
+            profile=way,
         )
     except (OperationalError, InterfaceError):
         # The outcome of the registration is unknown: the commit may have

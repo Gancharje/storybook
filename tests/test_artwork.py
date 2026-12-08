@@ -18,6 +18,7 @@ materialization repeats here.
 
 import inspect
 import json
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -25,10 +26,11 @@ import pytest
 from tests import handoff
 from tests.test_catalog import (
     A05,
+    ART,
     GEN,
     HOST,
     L1,
-    OPTIONAL,
+    PHOTOS,
     ROLES,
     another_trip,
     codes,
@@ -51,6 +53,7 @@ from travelbook.core.storage import new_key
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Memory, ObjectCandidate
+from travelbook.trips.models import Asset
 
 pytestmark = pytest.mark.django_db
 
@@ -71,11 +74,17 @@ EXAMPLE = {
     "price": "claim:price",
     "note": "claim:note",
     "flag": "claim:flag",
+    "score": "claim:score",
 }
 
-# The types whose period the contract asks for and gives no field: not
-# grounded until PR-21 grounds it (ADR-0015).
-PERIOD_GAP = {"I04", "I09"}
+# The types a number is shown with a unit or a period that no record carries
+# yet: the fields are not on the claims and the requests until PR-13 and
+# PR-23 give them (ADR-0048), so the type takes its fallback until then.
+UNGROUNDED = {
+    "I04": [("$.payload.unit", "ungrounded"), ("$.payload", "period")],
+    "I07": [("$.payload.unit", "ungrounded"), ("$.payload.period", "ungrounded")],
+    "I09": [("$.payload", "period")],
+}
 
 # Where a request of each type is about and belongs, as names of the references.
 ABOUT = {
@@ -154,7 +163,7 @@ def payloads(r: dict[str, str]) -> dict[str, dict]:
             "period": "весь день",
             "items": [
                 {"label": "Кофе", "value": 4, "claim_ref": r["price"]},
-                {"label": "Блин", "value": 4.0, "claim_ref": r["price"]},
+                {"label": "Блин", "value": 4.0, "claim_ref": r["score"]},
             ],
         },
         "I08": {
@@ -212,14 +221,6 @@ def read_again(trip, r: dict[str, str], component_type: str, payload: dict, **ch
             trip, wrong(trip, r, component_type, payload, **changes)
         ).payload
     ]
-
-
-def loosened(request: ComponentRequest, payload: dict) -> ComponentRequest:
-    """The stored request with another payload, written as the row alone: for
-    the one correct payload the services of this branch refuse and main stores
-    (an artifact that names no object). The materialization is what is tested."""
-    ComponentRequest.objects.filter(pk=request.pk).update(payload=payload)
-    return ComponentRequest.objects.get(pk=request.pk)
 
 
 def flagged(found: artwork.Availability) -> dict[str, bool]:
@@ -331,6 +332,31 @@ def test_every_type_validates_with_a_correct_payload(component_type):
     assert [problem.code for problem in payload_problems(component_type, wrong_payload)] == [
         "unknown_field"
     ]
+    # And a wrong value, not only an extra member: a member of a correct
+    # payload given a value of another shape is refused by its name.
+    payload = payloads(EXAMPLE)[component_type]
+    for name, value in payload.items():
+        if name == "type":
+            continue
+        broken = dict(payload)
+        if isinstance(value, str):
+            broken[name] = 12345
+        elif value is None:
+            # A member that may be none says "nothing" with null; the
+            # contract takes a string, a number or a boolean beside -- never
+            # an object.
+            broken[name] = {"not": "there"}
+        elif isinstance(value, bool):
+            broken[name] = "neither"
+        elif isinstance(value, int | float):
+            broken[name] = {"not": "a number"}
+        elif isinstance(value, list):
+            broken[name] = "not a list"
+        else:
+            broken[name] = "not an object"
+        found = payload_problems(component_type, broken)
+        assert found, (component_type, name)
+        assert found[0].path.startswith(f"$.payload.{name}"), (component_type, name)
 
 
 def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
@@ -346,8 +372,8 @@ def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
     assert len(made) == 39
 
     for component_type, found in made.items():
-        if component_type in PERIOD_GAP:
-            assert [problem.code for problem in found.payload] == ["period"], component_type
+        if component_type in UNGROUNDED:
+            assert codes(found.payload) == UNGROUNDED[component_type], component_type
             assert found.inputs_ok is False
         else:
             assert found.payload == () and found.inputs_ok is True, component_type
@@ -382,7 +408,11 @@ def test_a_wrong_role_a_dangling_reference_and_a_wrong_payload_are_refused(world
         "capability": False,
         "component": False,
     }
-    assert codes(found.problems) == [("$.payload.value", "value"), ("$.payload", "period")]
+    assert codes(found.problems) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.value", "value"),
+        ("$.payload", "period"),
+    ]
 
 
 # --- What the records say -------------------------------------------------------
@@ -393,13 +423,24 @@ def test_a_value_shown_is_the_value_of_the_claim_it_cites(world, trip, r):
     found = artwork.materialize(trip, wrong(trip, r, "I04", number | {"value": 5}))
     # The resolved payload is what the record says; the request said 5.
     assert found.resolved["value"] == 4
-    assert codes(found.payload) == [("$.payload.value", "value"), ("$.payload", "period")]
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.value", "value"),
+        ("$.payload", "period"),
+    ]
 
     chart = payloads(r)["I07"]
-    assert read_again(trip, r, "I07", chart) == []
+    assert read_again(trip, r, "I07", chart) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+    ]
     changed = json.loads(json.dumps(chart))
     changed["items"][1]["value"] = 5
-    assert read_again(trip, r, "I07", changed) == [("$.payload.items[1].value", "value")]
+    assert read_again(trip, r, "I07", changed) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+        ("$.payload.items[1].value", "value"),
+    ]
     found = artwork.materialize(trip, wrong(trip, r, "I07", changed))
     assert [entry["value"] for entry in found.resolved["items"]] == [4, 4]
 
@@ -437,11 +478,7 @@ def test_an_object_shown_lies_in_the_photo_it_names_and_was_located(world, trip,
     ]
     # An artifact may name no object at all.
     found = artwork.materialize(
-        trip,
-        loosened(
-            ask(trip, r, "V12"),
-            {"asset_id": r["p01"], "object_ref": None},
-        ),
+        trip, wrong(trip, r, "V12", {"asset_id": r["p01"], "object_ref": None})
     )
     assert (found.payload, found.resolved["object_ref"]) == ((), None)
     assert read_again(trip, r, "V12", {"asset_id": r["p02"], "object_ref": r["cup"]}) == [
@@ -472,6 +509,21 @@ def test_a_scene_is_about_its_memory_and_rests_on_a_confirmed_action(world, trip
     assert read_again(trip, r, "V09", guessed, subject_ref=r["doubt"], scope_ref=r["doubt"]) == [
         ("$.payload.action_claim_refs[0]", "evidence")
     ]
+    # An action shown is one the person confirmed, as a story scene's is: a
+    # claim of the memory that is only observed does not show.
+    observed = knowledge.record_claim(
+        trip,
+        subject_ref=r["vendor"],
+        scope_ref=r["m01"],
+        predicate="asked_again",
+        value=True,
+        certainty="observed",
+        source_refs=["asset:p02"],
+        provenance_value=L4,
+    )
+    knowledge.add_claims(trip, Memory.objects.get(pk=Ref.parse(r["m01"]).id), observed)
+    suppose = panel | {"action_claim_refs": [r["action"], str(knowledge_refs.claim_ref(observed))]}
+    assert read_again(trip, r, "V09", suppose) == [("$.payload.action_claim_refs[1]", "evidence")]
 
 
 def test_a_map_has_no_edge_to_a_node_that_is_not_on_it(world, trip, r):
@@ -517,23 +569,93 @@ def test_a_favorite_and_a_number_on_a_scale_stand_on_what_the_person_said(world,
     assert read_again(trip, r, "I01", rating | {"numeric_value": 4}) == [
         ("$.payload.numeric_value", "value")
     ]
-    # A scale is shown only for what the person said, with the number or without.
-    assert read_again(trip, r, "I01", rating | {"scale_min": 1}) == []
+    # A bound of a scale is a fact the person's answer supplies: one no cited
+    # record carries is invented (ADR-0048: the fields arrive with PR-13 and
+    # PR-23), and the type takes its fallback.
+    assert read_again(trip, r, "I01", rating | {"scale_min": 1}) == [
+        ("$.payload.scale_min", "ungrounded")
+    ]
     unsaid = rating | {"claim_ref": r["price"], "numeric_value": None, "scale_min": 1}
-    assert read_again(trip, r, "I01", unsaid) == [("$.payload.numeric_value", "evidence")]
+    assert read_again(trip, r, "I01", unsaid) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.numeric_value", "evidence"),
+    ]
     scored = rating | {"claim_ref": r["score"], "numeric_value": 4, "scale_min": 1, "scale_max": 5}
-    assert read_again(trip, r, "I01", scored) == []
+    assert read_again(trip, r, "I01", scored) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+    ]
     upside_down = scored | {"scale_min": 5, "scale_max": 1}
     assert read_again(trip, r, "I01", upside_down) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
         ("$.payload.scale_max", "scale"),
         ("$.payload.numeric_value", "scale"),
     ]
     assert read_again(trip, r, "I01", scored | {"scale_max": 3}) == [
-        ("$.payload.numeric_value", "scale")
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+        ("$.payload.numeric_value", "scale"),
     ]
     assert read_again(trip, r, "I01", scored | {"claim_ref": r["price"]}) == [
-        ("$.payload.numeric_value", "evidence")
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+        ("$.payload.numeric_value", "evidence"),
     ]
+
+
+def test_a_unit_and_a_period_that_no_record_carries_are_not_available(world, trip, r):
+    """The chart's unit and its period are facts the person's answer supplies;
+    no cited claim carries one (the fields arrive with PR-13 and PR-23,
+    ADR-0048), so the chart is not made and the book falls back to its text --
+    as the number and the comparison already do (ADR-0015)."""
+    found = artwork.materialize(trip, wrong(trip, r, "I07", payloads(r)["I07"]))
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+    ]
+    assert found.inputs_ok is False
+
+
+def test_a_scale_bound_that_no_record_carries_is_not_available(world, trip, r):
+    found = artwork.materialize(
+        trip, wrong(trip, r, "I01", payloads(r)["I01"] | {"scale_min": 1, "scale_max": 5})
+    )
+    assert codes(found.payload) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+    ]
+    assert found.inputs_ok is False
+
+
+@pytest.mark.parametrize(
+    ("component_type", "entry", "expected"),
+    [
+        (
+            "I07",
+            "items",
+            [
+                ("$.payload.unit", "ungrounded"),
+                ("$.payload.period", "ungrounded"),
+                ("$.payload.items[1].claim_ref", "duplicate"),
+            ],
+        ),
+        ("I08", "steps", [("$.payload.steps[1].claim_ref", "duplicate")]),
+        (
+            "I09",
+            "items",
+            [("$.payload.items[1].claim_ref", "duplicate"), ("$.payload", "period")],
+        ),
+    ],
+)
+def test_one_claim_cited_twice_is_refused(world, trip, r, component_type, entry, expected):
+    """One claim under two labels would show one number as two; the second
+    entry is refused, whatever the labels say."""
+    payload = json.loads(json.dumps(payloads(r)[component_type]))
+    payload[entry][1]["claim_ref"] = payload[entry][0]["claim_ref"]
+    found = artwork.materialize(trip, wrong(trip, r, component_type, payload))
+    assert codes(found.payload) == expected
+    assert found.inputs_ok is False
 
 
 def test_a_callout_points_at_the_subject_its_claim_is_about(world, trip, r):
@@ -566,9 +688,40 @@ def test_the_resolved_payload_is_what_the_records_say(world, trip, r):
         "status": "observed",
     }
     assert found.records == {
-        r["price"]: {k: v for k, v in first["claim_ref"].items() if k not in ("ref", "readable")}
+        r["price"]: {k: v for k, v in first["claim_ref"].items() if k not in ("ref", "readable")},
+        r["score"]: {
+            "subject_ref": "asset:p02",
+            "scope_ref": "topic:food",
+            "predicate": "score",
+            "value": 4,
+            "status": "user_confirmed",
+        },
     }
-    assert found.sources == ("asset:p01", r["price"])
+    assert found.sources == ("asset:p01", r["price"], r["score"])
+
+
+def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
+    """The database reads the id of a record in either spelling of a UUID, so
+    a member that spells it otherwise names the same claim and is compared as
+    it -- not read as a claim nobody can find (ADR-0048)."""
+    upper = "claim:" + str(Ref.parse(r["price"]).id).upper()
+    assert upper != r["price"]
+    found = artwork.materialize(
+        trip, wrong(trip, r, "I04", payloads(r)["I04"] | {"claim_ref": upper})
+    )
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload", "period"),
+    ]
+    assert found.resolved["claim_ref"]["ref"] == upper
+    assert found.resolved["claim_ref"]["readable"] is True
+
+    # And one claim is one claim, however its id is spelled: the same claim
+    # under two labels is still cited twice.
+    chart = json.loads(json.dumps(payloads(r)["I07"]))
+    chart["items"][1]["claim_ref"] = upper
+    found = artwork.materialize(trip, wrong(trip, r, "I07", chart))
+    assert ("$.payload.items[1].claim_ref", "duplicate") in codes(found.payload)
 
     # A photo, an answer and a topic have no model in this build: their
     # references are identities, and nothing is invented in their place.
@@ -586,6 +739,38 @@ def test_the_resolved_payload_is_what_the_records_say(world, trip, r):
     assert photo.resolved["asset_id"] == {"ref": "asset:p01", "readable": False}
     assert photo.records == {} and photo.sources == ("asset:p01",)
     assert evidence.read(trip.id, ["asset:p01", "funnel:trip_context", "claim:option0"], 1) == {}
+
+
+def test_a_photo_is_read_from_its_asset(world, trip):
+    """A photo has a model since PR-04: what a request reads of it is its
+    pixels, its size and its format, and nothing is invented beside (ADR-0048;
+    the review's asset branch)."""
+    handoff.context(world, trip)
+    revision = trip.revisions.get(number=trip.current_revision)
+    asset = Asset.objects.create(
+        trip=trip,
+        revision=revision,
+        ordinal=1,
+        name="p01.jpg",
+        original_key=f"{trip.id}/original/{uuid.uuid4()}.jpg",
+        proxy_key=f"{trip.id}/proxy/{uuid.uuid4()}.jpg",
+        thumbnail_key=f"{trip.id}/thumbnail/{uuid.uuid4()}.jpg",
+        width=4000,
+        height=3000,
+        byte_size=123456,
+        content_hash="a" * 64,
+        format="jpeg",
+    )
+    ref = f"asset:{asset.pk}"
+    request = services.create_request(
+        trip,
+        item("V01", "hero", {"asset_id": ref}, subject_ref=ref, scope_ref=ref, source_refs=[ref]),
+        producer="host",
+    )
+    found = artwork.materialize(trip, request)
+    said = {"width": 4000, "height": 3000, "byte_size": 123456, "format": "jpeg"}
+    assert found.evidence == () and found.records[ref] == said
+    assert found.resolved["asset_id"] == {"ref": ref, "readable": True, **said}
 
 
 # --- The cache key --------------------------------------------------------------
@@ -608,7 +793,11 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     Claim.objects.filter(pk=price).update(value=5)
     changed = artwork.materialize(trip, first)
     assert changed.cache_key != one.cache_key
-    assert [problem.code for problem in changed.payload] == ["value", "value"]
+    assert [problem.code for problem in changed.payload] == [
+        "ungrounded",
+        "ungrounded",
+        "value",
+    ]
     Claim.objects.filter(pk=price).update(value=4)
     assert artwork.materialize(trip, first).cache_key == one.cache_key
 
@@ -637,6 +826,61 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     stale = artwork.materialize(trip, first)
     assert stale.stale is True and stale.inputs_ok is False
     assert ComponentRequest.objects.get(pk=first.pk).cache_key == ""
+
+
+def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip):
+    """The key covers what the request depends on, not the reference strings
+    alone: the dependency's status and its component's facts are key
+    material, so a component that is switched off, or refused by the review,
+    gives another key although nothing the request says changed (ADR-0048)."""
+    handoff.context(world, trip)
+    base = text_spec(world, trip)
+    lifecycle.approve(trip, base)
+    services.add_text(trip, base, "Текст", provenance_value=HOST)
+    dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
+    made = artwork.materialize(trip, dependent).cache_key
+    assert artwork.materialize(trip, dependent).cache_key == made
+
+    Component.objects.filter(request=base).update(active=False)
+    off = artwork.materialize(trip, dependent).cache_key
+    assert off != made
+    Component.objects.filter(request=base).update(active=True, review_status="rejected")
+    review = artwork.materialize(trip, dependent).cache_key
+    assert review not in (made, off)
+    Component.objects.filter(request=base).update(review_status="pending")
+    assert artwork.materialize(trip, dependent).cache_key == made
+
+
+def test_the_claims_of_a_memory_enter_the_key_in_one_order():
+    """The key keeps no order the database happened to return: the claims of
+    a memory are sorted by their reference before they are hashed."""
+
+    def claim(identified) -> SimpleNamespace:
+        return SimpleNamespace(
+            pk=identified,
+            subject_ref="topic:food",
+            scope_ref="topic:food",
+            status="user_confirmed",
+        )
+
+    def view(identified) -> dict:
+        return {
+            "ref": f"claim:{identified}",
+            "subject_ref": "topic:food",
+            "scope_ref": "topic:food",
+            "status": "user_confirmed",
+        }
+
+    first, second = uuid.uuid4(), uuid.uuid4()
+    memory = SimpleNamespace(
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="high",
+        claims=SimpleNamespace(all=lambda: [claim(second), claim(first)]),
+    )
+    found = evidence.facts(Ref("memory", "m"), memory)
+    assert found["claims"] == sorted((view(first), view(second)), key=lambda c: c["ref"])
 
 
 def test_the_key_ignores_the_order_of_keys_and_the_writing_of_numbers():
@@ -671,9 +915,8 @@ def test_the_key_ignores_the_order_of_keys_and_the_writing_of_numbers():
 def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, trip, r):
     story = ask(trip, r, "T07")
     found = artwork.availability(trip, story)
-    assert (found.status, found.necessity, found.fallbacks, found.production) == (
+    assert (found.status, found.fallbacks, found.production) == (
         "candidate",
-        "required",
         (),
         "text",
     )
@@ -700,12 +943,13 @@ def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, tri
     assert artwork.availability(trip, scene, profile=local).producible is False
     assert artwork.availability(trip, scene, profile=capabilities.Profile({"generated"})).producible
 
-    # Required and optional are distinct, with what may take a place.
+    # What may take a place is the rule's, and no necessity is named: whether
+    # a book may go without a type is the chosen variant's business.
     for component_type in component_types():
         found = artwork.availability(trip, ask(trip, r, component_type))
-        assert found.necessity == ("optional" if component_type in OPTIONAL else "required")
         assert found.fallbacks == rules.rule(component_type).fallbacks
         assert found.production == rules.rule(component_type).production
+        assert not hasattr(found, "necessity")
 
 
 def test_a_draft_that_waits_and_a_request_out_of_force_are_not_available(world, trip, r):
@@ -737,9 +981,9 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     error = conflict(artwork.schedule, trip, lifecycle.approve(trip, caption))
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
 
-    services.add_text(first, "Текст", provenance_value=HOST)
+    services.add_text(trip, first, "Текст", provenance_value=HOST)
     assert artwork.availability(trip, caption).producible is True
-    services.add_text(caption, "Подпись", provenance_value=HOST)
+    services.add_text(trip, caption, "Подпись", provenance_value=HOST)
     found = artwork.availability(trip, caption)
     assert (found.ready, found.dependencies, found.problems) == (True, True, ())
 
@@ -753,11 +997,12 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     second = text_spec(world, trip)
     lifecycle.approve(trip, second)
     another = text_spec(world, trip, "T04", "caption", "x", dependencies=(f"request:{second.pk}",))
-    services.add_text(another, "Ещё подпись", provenance_value=HOST)
+    lifecycle.approve(trip, another)
+    services.add_text(trip, another, "Ещё подпись", provenance_value=HOST)
     # The caption was written before what it belongs to was made: it waits.
     waiting = artwork.availability(trip, another)
     assert (waiting.ready, waiting.component, waiting.dependencies) == (False, True, False)
-    services.add_text(second, "Текст", provenance_value=HOST)
+    services.add_text(trip, second, "Текст", provenance_value=HOST)
     assert artwork.availability(trip, another).ready is True
 
     # Switched off, or refused by the review: what it depends on is not in force.
@@ -851,7 +1096,7 @@ def test_nothing_is_scheduled_for_what_is_out_of_force(world, trip, r):
     not_made = [("$.dependencies[0]", "dependency")]
     error = conflict(artwork.schedule, trip, dependent)
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
-    lifecycle.schedule(trip, base, producible=True)
+    lifecycle.schedule(trip, base)
     lifecycle.fail(trip, base)
     assert codes(conflict(artwork.schedule, trip, dependent).details["problems"]) == not_made
     assert ComponentRequest.objects.get(pk=dependent.pk).status == "approved"
@@ -888,23 +1133,27 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     key = stored_file(trip, png("RGBA", transparent=(1, 1, 6, 5)), "png")
     conflict(
         lifecycle.register_file,
+        trip,
         scene,
         key,
         origin="generated",
         made_by="art@1",
         provenance_value=HOST,
         generator=GEN,
+        profile=ART,
     )
     # A file that is not there makes nothing ready either.
     photo = lifecycle.approve(trip, ask(trip, r, "V01"))
     assert codes(
         refused(
             lifecycle.register_file,
+            trip,
             photo,
             new_key(trip.id, "art", "png"),
             origin="document",
             made_by="photo@1",
             provenance_value=HOST,
+            profile=PHOTOS,
         )
     ) == [("$.file", "file")]
     assert Component.objects.count() == 0
@@ -923,15 +1172,20 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
     assert artwork.schedule(trip, scene, profile=stand_in).status == "queued"
     data = png("RGBA", transparent=(1, 1, 6, 5))
     made = lifecycle.register_file(
+        trip,
         scene,
         stored_file(trip, data, "png"),
         origin="generated",
         made_by="art@1",
         provenance_value=HOST,
         generator=GEN,
+        profile=stand_in,
     )
     assert made.origin == Origin.GENERATED and made.generator == GEN
-    assert artwork.availability(trip, scene).ready is True
+    # "Ready" says a producer stands behind the file: under this profile it
+    # does, under the build's own it does not.
+    assert artwork.availability(trip, scene, profile=stand_in).ready is True
+    assert artwork.availability(trip, scene).ready is False
     # Still no producer in this build: nothing else is scheduled.
     conflict(artwork.schedule, trip, lifecycle.approve(trip, ask(trip, r, "V08")))
 

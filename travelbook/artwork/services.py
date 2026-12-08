@@ -26,7 +26,8 @@ from django.db import transaction
 from travelbook.artwork import capabilities, reachability
 from travelbook.artwork import materialize as reading
 from travelbook.catalog import lifecycle, rules
-from travelbook.contracts.problems import Problem
+from travelbook.contracts.problems import MAX_REPORTED, Problem
+from travelbook.core.errors import ApiError, conflict
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -74,13 +75,14 @@ class Availability:
     Each flag says one thing that must hold. ``inputs_ok`` is what the
     evidence says whatever the status; ``producible`` adds a way of making
     the type and a status that has not been made yet; ``ready`` is a
-    component in force. ``necessity`` and ``fallbacks`` come from the
-    registry: an optional type may be missing from a book, visibly; a
-    required one is made, or replaced through a fallback, or the book blocks.
+    component in force, with a producer of this build behind it.
+    ``fallbacks`` come from the registry: what may take the type's place.
+    Whether a book may go without the type at all is not said here: that is
+    the chosen variant's business (PR-23, PR-25; ADR-0048), and the evidence
+    decides what is asked for (ADR-0015).
     """
 
     status: str
-    necessity: str
     fallbacks: tuple[str, ...]
     # The baseline way of making the type (``catalog.rules``).
     production: str
@@ -117,7 +119,10 @@ class Availability:
 
     @property
     def ready(self) -> bool:
-        return self.inputs_ok and self.component and self.status == lifecycle.READY
+        """A component in force, with a producer of this build behind it."""
+        return (
+            self.inputs_ok and self.capability and self.component and self.status == lifecycle.READY
+        )
 
     def as_json(self) -> dict:
         """The availability as the API and the page may show it."""
@@ -125,7 +130,6 @@ class Availability:
             "status": self.status,
             "producible": self.producible,
             "ready": self.ready,
-            "necessity": self.necessity,
             "fallbacks": list(self.fallbacks),
             "production": self.production,
             "flags": {
@@ -197,7 +201,6 @@ def availability(
         raise ValueError(f"{request.type!r} is not a type of the registry")
     return Availability(
         status=request.status,
-        necessity=rule.necessity,
         fallbacks=rule.fallbacks,
         production=rule.production,
         cache_key=made.cache_key,
@@ -212,10 +215,9 @@ def availability(
     )
 
 
-def reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
+def _reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
     """What keeps a request from being made, for the refusal that says so:
-    its problems, and a missing way of making its type. ``production.produce``
-    refuses with the same."""
+    its problems, and a missing way of making its type."""
     reasons = list(found.problems)
     if not found.capability:
         reasons.append(
@@ -228,6 +230,18 @@ def reasons(found: Availability, request: ComponentRequest) -> list[Problem]:
     return reasons
 
 
+def _refused_to_make(found: Availability, request: ComponentRequest) -> ApiError:
+    """The 409 that says why a request cannot be made: its problems, and a
+    missing way of making its type."""
+    return conflict(
+        "The request cannot be made here and now.",
+        {
+            "status": found.status,
+            "problems": [problem.as_json() for problem in _reasons(found, request)[:MAX_REPORTED]],
+        },
+    )
+
+
 def schedule(
     trip: Trip,
     request: ComponentRequest,
@@ -237,15 +251,22 @@ def schedule(
 ) -> ComponentRequest:
     """approved → queued, for a request that can be made here and now. What
     cannot be made, or rests on something out of force, is refused with 409
-    and the availability says why; it is neither queued nor made."""
-    found = availability(trip, request, profile=profile, expected_revision=expected_revision)
-    return lifecycle.schedule(
-        trip,
-        request,
-        producible=found.producible,
-        problems=reasons(found, request),
-        expected_revision=expected_revision,
-    )
+    and the availability says why; it is neither queued nor made. The payload
+    as the records give it and the capability are said again under the lock,
+    about the row as the database holds it: ``producible`` is nobody's word
+    but this build's."""
+    found = profile if profile is not None else capabilities.current()
+    with transaction.atomic():
+        trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request)
+        if current.status == lifecycle.QUEUED:
+            return current
+        said = availability(trip, current, profile=found)
+        if not said.producible:
+            raise _refused_to_make(said, current)
+        queued = lifecycle.schedule(trip, current, expected_revision=expected_revision)
+        request.status = queued.status
+        return queued
 
 
 def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
@@ -260,15 +281,20 @@ def retry(
     profile: capabilities.Profile | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
-    """failed → queued, for what can be made here and now."""
-    found = availability(trip, request, profile=profile, expected_revision=expected_revision)
-    return lifecycle.retry(
-        trip,
-        request,
-        producible=found.inputs_ok and found.capability,
-        problems=reasons(found, request),
-        expected_revision=expected_revision,
-    )
+    """failed → queued, for what can be made here and now, said again under
+    the lock as ``schedule`` says it."""
+    found = profile if profile is not None else capabilities.current()
+    with transaction.atomic():
+        trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request)
+        if current.status == lifecycle.QUEUED:
+            return current
+        said = availability(trip, current, profile=found)
+        if not (said.inputs_ok and said.capability):
+            raise _refused_to_make(said, current)
+        retried = lifecycle.retry(trip, current, expected_revision=expected_revision)
+        request.status = retried.status
+        return retried
 
 
 def reachability_report() -> dict:
@@ -284,7 +310,6 @@ __all__ = [
     "fail",
     "materialize",
     "reachability_report",
-    "reasons",
     "retry",
     "schedule",
 ]

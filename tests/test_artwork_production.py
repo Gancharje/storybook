@@ -559,10 +559,10 @@ def test_a_file_whose_registration_fails_leaves_no_file_behind(world, trip, r, m
     # file of this run is removed -- one component, one file.
     written: list[str] = []
 
-    def racing(current, key, **fields):
+    def racing(trip_of, current, key, **fields):
         written.append(key)
         other = LocalStorage(root()).save(trip.id, "derivative", r["one"], "jpg")
-        real(current, other, **fields)
+        real(trip_of, current, other, **fields)
         raise refuse_state("The request is ready already.", {"status": "ready"})
 
     monkeypatch.setattr(lifecycle, "register_file", racing)
@@ -1149,7 +1149,7 @@ def test_a_cutout_is_made_only_while_a_licensed_local_model_runs_here(
     before = stored()
     assert conflict(production.produce, trip, request).details["status"] == "approved"
     assert Component.objects.count() == 0 and stored() == before
-    assert rules.rule("V02").fallbacks == ("V01", "V03")
+    assert rules.rule("V02").fallbacks == ("V01", "V10")
 
     # A licensed model in the cache and an adapter for it: made, with a real alpha.
     settings.ART_MODEL_CACHE = tmp_path
