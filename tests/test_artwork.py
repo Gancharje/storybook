@@ -842,12 +842,15 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     ).cache_key
     assert four == four_dot_zero
 
-    # A request of an earlier revision keeps the key it had.
-    ComponentRequest.objects.filter(pk=first.pk).update(cache_key="")
+    # A request of an earlier revision keeps the key it had: one that was
+    # never resolved yet keeps "not resolved" too -- an unmade state is left
+    # as it is, and nothing is written beside the services' write.
+    unresolved = wrong(trip, r, "I07", chart)
+    assert ComponentRequest.objects.get(pk=unresolved.pk).cache_key == ""
     next_revision(trip)
-    stale = artwork.materialize(trip, first)
+    stale = artwork.materialize(trip, unresolved)
     assert stale.stale is True and stale.inputs_ok is False
-    assert ComponentRequest.objects.get(pk=first.pk).cache_key == ""
+    assert ComponentRequest.objects.get(pk=unresolved.pk).cache_key == ""
 
 
 def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip):
@@ -866,10 +869,11 @@ def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip)
     Component.objects.filter(request=base).update(active=False)
     off = artwork.materialize(trip, dependent).cache_key
     assert off != made
-    Component.objects.filter(request=base).update(active=True, review_status="rejected")
+    Component.objects.filter(request=base).update(active=True)
+    services.review(trip, Component.objects.get(request=base), "rejected")
     review = artwork.materialize(trip, dependent).cache_key
     assert review not in (made, off)
-    Component.objects.filter(request=base).update(review_status="pending")
+    services.review(trip, Component.objects.get(request=base), "pending")
     assert artwork.materialize(trip, dependent).cache_key == made
 
 
@@ -1030,11 +1034,12 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     assert codes(artwork.availability(trip, another).problems) == [
         ("$.dependencies[0]", "dependency")
     ]
-    Component.objects.filter(request=second).update(active=True, review_status="rejected")
+    Component.objects.filter(request=second).update(active=True)
+    services.review(trip, Component.objects.get(request=second), "rejected")
     assert artwork.availability(trip, another).ready is False
     # Its own component refused by the review is not ready either.
-    Component.objects.filter(request=second).update(review_status="accepted")
-    Component.objects.filter(request=another).update(review_status="rejected")
+    services.review(trip, Component.objects.get(request=second), "accepted")
+    services.review(trip, Component.objects.get(request=another), "rejected")
     found = artwork.availability(trip, another)
     assert (found.ready, found.component, found.dependencies) == (False, False, True)
 

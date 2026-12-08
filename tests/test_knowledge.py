@@ -1090,9 +1090,11 @@ def test_only_a_text_request_takes_a_text(world, trip):
     )
 
     def add(text, provenance_value=L1):
-        return refused(catalog.add_text, trip, spec, text, provenance_value=provenance_value)[0][
-            "message"
-        ]
+        found = refused(catalog.add_text, trip, spec, text, provenance_value=provenance_value)
+        # One cause at a time: the refusal carries the one thing that was
+        # wrong with what was given, not a bundle.
+        assert len(found) == 1, found
+        return found[0]["message"]
 
     assert add("") == "text: the text is empty"
     assert add("x" * (catalog.TEXT_MAX_LENGTH + 1)) == (
