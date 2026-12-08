@@ -925,6 +925,22 @@ def test_golden_bindings_name_the_target_of_every_binding():
     assert found == GOLDEN_BINDINGS
 
 
+def test_the_schema_ranges_agree_with_the_loader():
+    """Found by the second independent review (L4): the schema let a
+    page_count up to 400 and eight pages through while the loader refuses
+    anything but one page, or the two of a spread. The two shapes a
+    ``rect_mm`` can take -- a slot box and the corners of a decoration --
+    are documented where they differ."""
+    schema = json.loads((TEMPLATES_DIR / "library.schema.json").read_bytes())
+    assert schema["$id"] == f"urn:travelbook:template:v{library.VERSION}"
+    assert schema["properties"]["version"]["const"] == library.VERSION
+    page_count = schema["properties"]["page_count"]
+    assert (page_count["minimum"], page_count["maximum"]) == (1, 2)
+    assert schema["properties"]["pages"]["maxItems"] == 2
+    assert "width, height" in schema["$defs"]["slot"]["properties"]["rect_mm"]["description"]
+    assert "two corners" in schema["$defs"]["decoration"]["properties"]["rect_mm"]["description"]
+
+
 # -- the small surface around the library ----------------------------------
 
 
