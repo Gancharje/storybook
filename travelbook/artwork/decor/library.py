@@ -114,18 +114,37 @@ def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
         )
     if any(char.isdigit() for char in inscription):
         raise Refusal("payload", "a stamp is never dated: its inscription carries no digit")
-    # The word is measured in the pinned Lato bold; the rule keeps four
+    # The word is measured in the pinned Lato bold. The rule keeps four
     # millimetres on each side of the slot for the tilt (4 degrees) and the
-    # wobble of the hand-drawn outline, so the word starts inside it.
+    # wobble of the hand-drawn outline -- and the size steps down, inside
+    # the range the style allows, until all four corners of the word's box
+    # lie inside the outline's worst-wobbled ellipse; below the minimum
+    # type the stamp refuses (any slot geometry D05 takes).
     per_em = string_width(inscription, 1.0, bold=True) or len(inscription) * LETTER_MAX
+    cx, cy = w * 0.5, h * 0.5
+    tilt = radians(-4.0)
+    radius_x, radius_y = w * 0.5 - 2.5, h * 0.5 - 2.0
+    cos_t, sin_t = cos(tilt), sin(tilt)
+
+    def corners_inside(size: float) -> bool:
+        half_w = string_width(inscription, size, bold=True) / 2
+        baseline = cy + size * 0.36
+        for dx in (-half_w, half_w):
+            for dy in (baseline - cy - size * 0.8, baseline - cy + size * 0.2):
+                ex = dx * cos_t + dy * sin_t
+                ey = dy * cos_t - dx * sin_t
+                if (ex / (radius_x * 0.945)) ** 2 + (ey / (radius_y * 0.945)) ** 2 > 1.0:
+                    return False
+        return True
+
     size = min(h * 0.32, (w - 8.0) / per_em)
     if size < MIN_TYPE_MM:
         raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
-    cx, cy = w * 0.5, h * 0.5
-    # One outline, tilted: an ellipse whose radius wanders a little, the way
-    # a hand draws one -- fixed arithmetic, the same wander every time.
-    tilt = radians(-4.0)
-    radius_x, radius_y = w * 0.5 - 2.5, h * 0.5 - 2.0
+    while not corners_inside(size):
+        candidate = round(size - 0.1, 2)
+        if candidate < MIN_TYPE_MM:
+            raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
+        size = max(candidate, MIN_TYPE_MM)
     points = []
     for step in range(40):
         angle = step * (2 * pi / 40)

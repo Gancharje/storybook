@@ -121,7 +121,9 @@ def test_a_decoration_draws_no_text():
 
 
 def test_the_stamp_draws_its_word_inside_one_outline():
-    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Прага")
+    # The word is a real one, long enough that the side margins -- not the
+    # slot's height -- limit its size.
+    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Путешествие")
     root = strict.parse(made.svg)
     # the word and one outline, and nothing else: no ring, no tick band, no
     # centre dot
@@ -130,7 +132,7 @@ def test_the_stamp_draws_its_word_inside_one_outline():
     outlines = list(root.iter("{http://www.w3.org/2000/svg}polygon"))
     assert len(outlines) == 1
     words = list(root.iter("{http://www.w3.org/2000/svg}text"))
-    assert [element.text for element in words] == ["Прага"]  # verbatim
+    assert [element.text for element in words] == ["Путешествие"]  # verbatim
     # the word's every corner sits inside the outline: the polygon of the
     # vertices themselves, not their bounding box -- the tilt and the wobble
     # leave corners of a bounding box outside the hand-drawn line
@@ -163,7 +165,38 @@ def test_the_stamp_draws_its_word_inside_one_outline():
     left = min(vertices)
     right = max(vertices)
     assert left[1] != right[1]
+    # the word is limited by the side margins, not by the slot's height
+    assert word.height < SLOT.height_mm * 0.32
     assert_safe(made)
+
+
+def test_the_stamp_word_fits_the_outline_of_a_wider_slot():
+    # The rule holds for any slot geometry D05 takes: the wider slot's word
+    # steps down until all four corners of its box lie inside the outline's
+    # worst-wobbled ellipse (the probe6 test 4 arithmetic).
+    from math import cos, radians, sin
+
+    slot = Slot(80.0, 40.0, "topic:t1")
+    made = placement(decor("D05"), slot, decor("D05").z_order, None, inscription="Путешествие")
+    assert_safe(made)
+    word = made.texts[0]
+    tilt = radians(-4.0)
+    centre = (slot.width_mm * 0.5, slot.height_mm * 0.5)
+    radius_x = slot.width_mm * 0.5 - 2.5
+    radius_y = slot.height_mm * 0.5 - 2.0
+    corners = (
+        (word.x, word.y),
+        (word.x + word.width, word.y),
+        (word.x + word.width, word.y + word.height),
+        (word.x, word.y + word.height),
+    )
+    for corner in corners:
+        dx, dy = corner[0] - centre[0], corner[1] - centre[1]
+        ex = dx * cos(tilt) + dy * sin(tilt)
+        ey = dy * cos(tilt) - dx * sin(tilt)
+        assert (ex / (radius_x * 0.945)) ** 2 + (ey / (radius_y * 0.945)) ** 2 <= 1.0, (
+            f"the corner {corner} of the word leaves the outline"
+        )
 
 
 def test_a_stamp_without_its_word_is_refused_through_the_entry_point():
