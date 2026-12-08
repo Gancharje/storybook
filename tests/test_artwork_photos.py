@@ -205,6 +205,25 @@ def test_what_does_not_decode_or_is_too_large_is_refused():
         images.decode(picture, max_pixels=100)
 
 
+def test_an_mpo_is_read_as_the_photo_it_carries_first():
+    """A JPEG with an embedded second picture (an MPO, as a phone writes one,
+    and as the intake of PR-04 accepts) is the photo, not a refusal."""
+    first = P.picture(size=(120, 80), seed=12, background=(150, 40, 40))
+    second = P.picture(size=(120, 80), seed=13, background=(40, 40, 150))
+    mpo = io.BytesIO()
+    first.save(mpo, "MPO", save_all=True, append_images=[second])
+
+    picture = decoded(mpo.getvalue())
+    assert picture.size == images.Size(120, 80)
+    assert P.close(P.mean(picture.image), P.mean(first), 8)
+
+    # The file made from it is the photo it carries first, made new.
+    made = photos.photo(picture)
+    assert made.suffix == "jpg" and made.width == 120
+    assert P.close(P.mean(P.opened(made.data)), P.mean(first), 8)
+    assert not P.close(P.mean(P.opened(made.data)), P.mean(second), 8)
+
+
 def test_the_same_picture_and_the_same_versions_give_the_same_file(monkeypatch):
     source = P.photo(size=SIZE, seed=13)
     one, two = photos.photo(decoded(source)), photos.photo(decoded(source))

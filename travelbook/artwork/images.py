@@ -46,8 +46,10 @@ except ImportError:  # a Pillow built without littlecms: nothing is converted
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-# The formats an upload may take (PR-04); nothing else is decoded here.
-FORMATS = ("JPEG", "PNG", "WEBP")
+# The formats an upload may take (PR-04); nothing else is decoded here. An MPO
+# is a JPEG that carries a second picture -- what a phone writes for a burst;
+# the first picture is the photo, and it is the one that is decoded.
+FORMATS = ("JPEG", "PNG", "WEBP", "MPO")
 # What a file of a picture takes in the private storage.
 JPEG, PNG = "jpg", "png"
 # Fixed settings of the encoder: they are part of what a content hash means.
