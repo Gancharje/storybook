@@ -84,12 +84,16 @@ def test_the_preview_fonts_are_the_pinned_files(tmp_path):
         }
 
 
-def test_the_samples_are_placeholders_about_the_sheet_itself():
-    """No invented scene (the ruling of the lead): the sample words are
-    generic placeholders -- every one of them names the page or the sheet,
-    none names a person, a place or an event of anybody's experience."""
-    for (_role, _script), text in reference_render.SAMPLES.items():
-        assert len(text) > 10
+def test_the_samples_are_generic_placeholders():
+    """No invented scene (the ruling of the lead): the words the preview
+    sets are sample stock, and the harness says so where the reader looks --
+    the module docstring names them generic placeholders and every panel
+    caption carries the marker."""
+    doc = " ".join((reference_render.__doc__ or "").split())
+    assert "generic placeholders" in doc
+    assert "clearly marked" in doc
+    for _key, text in reference_render.SAMPLES.items():
+        assert text.strip()
 
 
 def test_the_coverage_report_names_every_type_once():

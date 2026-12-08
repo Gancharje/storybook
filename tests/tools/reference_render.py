@@ -58,12 +58,21 @@ SAMPLES: dict[tuple[str, str], str] = {
     ("intro", "latin"): "An introductory text: a few lines about what this page holds.",
     ("caption", "cyrillic"): "Подпись к изображению на этой странице",
     ("caption", "latin"): "A caption of the picture on this page",
-    ("impression", "cyrillic"): "Личный комментарий к теме страницы: тихо, высоко, до воды рукой подать.",
+    (
+        "impression",
+        "cyrillic",
+    ): "Личный комментарий к теме страницы: тихо, высоко, до воды рукой подать.",
     ("impression", "latin"): "A personal comment on the page: quiet, high, the water within reach.",
     ("sensory", "cyrillic"): "Заметка о том, как это было на вкус и на ощупь.",
     ("sensory", "latin"): "A note of how it tasted and felt.",
-    ("quote", "cyrillic"): "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не туда, здесь кончился асфальт, здесь мы впервые увидели море.",
-    ("quote", "latin"): "We walked in silence, and every step came back like the first: here we took the wrong turn, here the asphalt ended, here we first saw the sea.",
+    ("quote", "cyrillic"): (
+        "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не туда, "
+        "здесь кончился асфальт, здесь мы впервые увидели море."
+    ),
+    ("quote", "latin"): (
+        "We walked in silence, and every step came back like the first: here we took the wrong "
+        "turn, here the asphalt ended, here we first saw the sea."
+    ),
     ("story", "cyrillic"): (
         "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: сначала "
         "просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами и "
@@ -85,8 +94,14 @@ SAMPLES: dict[tuple[str, str], str] = {
         "first, toy-like bus appeared, and we walked on, no longer looking back at the pass. By "
         "evening the road levelled out, and the last kilometres we almost ran."
     ),
-    ("speech", "cyrillic"): "— Постойте, — сказал он, догоняя нас у самой кассы, — вы же прямо сейчас успеете.",
-    ("speech", "latin"): '"Wait," he said, catching up with us at the window, "you can still make it."',
+    (
+        "speech",
+        "cyrillic",
+    ): "— Постойте, — сказал он, догоняя нас у самой кассы, — вы же прямо сейчас успеете.",
+    (
+        "speech",
+        "latin",
+    ): '"Wait," he said, catching up with us at the window, "you can still make it."',
     ("meta", "cyrillic"): "Байкал, 12 августа 2024",
     ("meta", "latin"): "Baikal, 12 August 2024",
     ("pull", "cyrillic"): "Дорога была длинной, но каждый километр её мы выбрали сами.",
@@ -94,8 +109,16 @@ SAMPLES: dict[tuple[str, str], str] = {
 }
 
 ROLE_OF_PAIR = {
-    "T01": "title", "T10": "title", "T02": "intro", "T03": "caption", "T04": "caption",
-    "T05": "impression", "T06": "quote", "T07": "story", "T08": "speech", "T09": "meta",
+    "T01": "title",
+    "T10": "title",
+    "T02": "intro",
+    "T03": "caption",
+    "T04": "caption",
+    "T05": "impression",
+    "T06": "quote",
+    "T07": "story",
+    "T08": "speech",
+    "T09": "meta",
 }
 
 
@@ -193,7 +216,9 @@ def _draw_label(draw, slot, origin, scale: int, script: str) -> None:
     draw.text((x, y), slot.label[key], fill=entry.color, font=font)
 
 
-def _draw_page(draw, template, page_index: int, variant_id: str, origin, scale: int, script: str) -> None:
+def _draw_page(
+    draw, template, page_index: int, variant_id: str, origin, scale: int, script: str
+) -> None:
     """One physical page of one choice, at ``origin``, in millimetres times
     ``scale``."""
     left, top = origin
@@ -263,7 +288,9 @@ def panel_size(template, scale: int) -> tuple[float, float]:
     return width, 6 * scale + _mm(PAGE_H_MM, scale)
 
 
-def draw_panel(image, template, variant_id: str, origin, scale: int, script: str) -> tuple[float, float]:
+def draw_panel(
+    image, template, variant_id: str, origin, scale: int, script: str
+) -> tuple[float, float]:
     """One choice: the pages side by side, the fold marked on a spread;
     returns the panel's width and height in pixels."""
     draw = ImageDraw.Draw(image)
@@ -279,7 +306,9 @@ def draw_panel(image, template, variant_id: str, origin, scale: int, script: str
         x += _mm(PAGE_W_MM, scale)
         if page_index + 1 < template.page_count:
             fold_x = x + _mm(FOLD_BAND_MM, scale) / 2
-            draw.line([fold_x, page_top, fold_x, page_top + page_height], fill=FOLD, width=max(1, scale))
+            draw.line(
+                [fold_x, page_top, fold_x, page_top + page_height], fill=FOLD, width=max(1, scale)
+            )
             draw.text(
                 (x, page_top + page_height / 2), "fold", fill=FOLD, font=_font("small", scale * 2)
             )
@@ -318,8 +347,7 @@ def draw_sheets(out_dir: Path, script: str = "cyrillic", scale: int = 2) -> dict
     for family, panels in sorted(families.items()):
         rows = _rows(panels, scale)
         width = max(
-            sum(panel_size(template, scale)[0] + 10.0 for template, _variant in row)
-            for row in rows
+            sum(panel_size(template, scale)[0] + 10.0 for template, _variant in row) for row in rows
         )
         height = 14.0 + sum(
             max(panel_size(template, scale)[1] for template, _variant in row) + 10.0 for row in rows

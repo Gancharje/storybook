@@ -86,7 +86,9 @@ def _draw_panel(draw, template, variant_id, origin):
     for page in template.pages:
         page_left = left + panel_w
         page_top = top + HEADER
-        draw.rectangle([page_left, page_top, page_left + PAGE_W, page_top + PAGE_H], outline=(0, 0, 0), width=2)
+        draw.rectangle(
+            [page_left, page_top, page_left + PAGE_W, page_top + PAGE_H], outline=(0, 0, 0), width=2
+        )
         x0, y0, x1, y1 = (value * SCALE for value in template.content_box)
         draw.rectangle(
             [page_left + x0, page_top + y0, page_left + x1, page_top + y1],
@@ -98,7 +100,11 @@ def _draw_panel(draw, template, variant_id, origin):
             rect = decoration.rect
             ax, ay = rect.x * SCALE, rect.y * SCALE
             bx, by = rect.right * SCALE, rect.bottom * SCALE
-            draw.line([page_left + ax, page_top + ay, page_left + bx, page_top + by], fill=_RULE_COLOR, width=2)
+            draw.line(
+                [page_left + ax, page_top + ay, page_left + bx, page_top + by],
+                fill=_RULE_COLOR,
+                width=2,
+            )
         for slot in page.slots:
             if variant_id != library.DEFAULT_VARIANT and slot not in chosen:
                 continue
@@ -110,7 +116,9 @@ def _draw_panel(draw, template, variant_id, origin):
                 fill = _VECTOR_FILL
             x, y = slot.rect.x * SCALE, slot.rect.y * SCALE
             w, h = slot.rect.w * SCALE, slot.rect.h * SCALE
-            draw.rectangle([page_left + x, page_top + y, page_left + x + w, page_top + y + h], fill=fill)
+            draw.rectangle(
+                [page_left + x, page_top + y, page_left + x + w, page_top + y + h], fill=fill
+            )
             draw.rectangle(
                 [page_left + x, page_top + y, page_left + x + w, page_top + y + h],
                 outline=(60, 60, 60),
@@ -120,7 +128,9 @@ def _draw_panel(draw, template, variant_id, origin):
             pairs = " ".join(f"{pair_type}:{pair_role}" for pair_type, pair_role in slot.pairs)
             size = f"style={slot.style}" if slot.style else f"fit={slot.fit}"
             label = f"{slot.id}{marker}\n{pairs}\n{size}"
-            draw.text((page_left + x + 3, page_top + y + 2), label, fill=(20, 20, 20), font=_font(11))
+            draw.text(
+                (page_left + x + 3, page_top + y + 2), label, fill=(20, 20, 20), font=_font(11)
+            )
         panel_w += PAGE_W + (4 * SCALE if page.index + 1 < template.page_count else 0)
     return panel_w
 

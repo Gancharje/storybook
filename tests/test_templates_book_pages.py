@@ -48,11 +48,17 @@ GENERATED_TYPES = frozenset(
     if rule.production == "generated"
 )
 CONTENT_TYPES = frozenset(registry.entries()) - {
-    "D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08",
+    "D01",
+    "D02",
+    "D03",
+    "D04",
+    "D05",
+    "D06",
+    "D07",
+    "D08",
 }
 OPTIONAL_TYPES = frozenset(
-    component_type
-    for component_type, rule in catalog_rules.rules().items() if rule.optional
+    component_type for component_type, rule in catalog_rules.rules().items() if rule.optional
 )
 DETERMINISTIC_TYPES = frozenset(RENDERERS) | frozenset(
     component_type
@@ -64,118 +70,237 @@ DETERMINISTIC_TYPES = frozenset(RENDERERS) | frozenset(
 # are the pins of the pages, the Latin ones prove the second script the
 # product serves is measured by the same slots.
 CYRILLIC_SAMPLES = (
-    ("S07", "continuation_plain", "literary",
-     "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
-     "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами "
-     "и крошечными домами, за которыми уже угадывалось море. Мы остановились у родника на последнем "
-     "изгибе, где вода была холоднее всякого воображения, и пили долго, по очереди, молча, как пьют "
-     "люди, которые знают, что впереди ещё много часов и никто не торопит. Потом ветер сменился, "
-     "и запах сухой земли стал запахом соли; внизу, на конце серпантина, показался первый, "
-     "похожий на игрушку автобус, и мы пошли дальше, уже не оглядываясь на перевал. К вечеру "
-     "дорога выровнялась, и последние километры мы прошли почти бегом: за поворотом уже слышался "
-     "шум прибоя, тот самый шум, который мы обещали друг другу услышать ещё зимой."),
-    ("S07", "continuation_quote", "literary",
-     "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
-     "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами "
-     "и крошечными домами, за которыми уже угадывалось море."),
-    ("S07", "continuation_speech", "literary",
-     "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
-     "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами "
-     "и крошечными домами, за которыми уже угадывалось море. Мы остановились у родника на последнем "
-     "изгибе, где вода была холоднее всякого воображения, и пили долго, по очереди, молча."),
-    ("S07", "continuation_narrow", "literary",
-     "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
-     "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами "
-     "и крошечными домами, за которыми уже угадывалось море. Родник, тени каштанов, чужой разговор "
-     "за спиной — и запах соли, который стал заметен только у самого обрыва."),
-    ("S07", "quote", "quote",
-     "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не туда, "
-     "здесь кончился асфальт, а здесь мы впервые увидели море."),
-    ("S07", "speech", "episode",
-     "— Постойте, — сказал он, догоняя нас у самой кассы, — вы же прямо сейчас успеете, "
-     "я сам видел, как сюда заходили с вещами за пять минут до отхода."),
-    ("S07", "character_cap", "caption",
-     "Попутчик, который показал нам дорогу и ушёл в туман."),
+    (
+        "S07",
+        "continuation_plain",
+        "literary",
+        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
+        "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, "
+        "дорогами и крошечными домами, за которыми уже угадывалось море. Мы остановились у "
+        "родника на последнем изгибе, где вода была холоднее всякого воображения, и пили "
+        "долго, по очереди, молча, как пьют люди, которые знают, что впереди ещё много часов "
+        "и никто не торопит. Потом ветер сменился, и запах сухой земли стал запахом соли; "
+        "внизу, на конце серпантина, показался первый, похожий на игрушку автобус, и мы пошли "
+        "дальше, уже не оглядываясь на перевал. К вечеру дорога выровнялась, и последние "
+        "километры мы прошли почти бегом: за поворотом уже слышался шум прибоя, тот самый "
+        "шум, который мы обещали друг другу услышать ещё зимой.",
+    ),
+    (
+        "S07",
+        "continuation_quote",
+        "literary",
+        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
+        "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, "
+        "дорогами и крошечными домами, за которыми уже угадывалось море.",
+    ),
+    (
+        "S07",
+        "continuation_speech",
+        "literary",
+        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
+        "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, "
+        "дорогами и крошечными домами, за которыми уже угадывалось море. Мы остановились у "
+        "родника на последнем изгибе, где вода была холоднее всякого воображения, и пили "
+        "долго, по очереди, молча.",
+    ),
+    (
+        "S07",
+        "continuation_narrow",
+        "literary",
+        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
+        "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, "
+        "дорогами и крошечными домами, за которыми уже угадывалось море. Родник, тени "
+        "каштанов, чужой разговор за спиной — и запах соли, который стал заметен только у "
+        "самого обрыва.",
+    ),
+    (
+        "S07",
+        "quote",
+        "quote",
+        "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не "
+        "туда, здесь кончился асфальт, а здесь мы впервые увидели море.",
+    ),
+    (
+        "S07",
+        "speech",
+        "episode",
+        "— Постойте, — сказал он, догоняя нас у самой кассы, — вы же прямо сейчас успеете, "
+        "я сам видел, как сюда заходили с вещами за пять минут до отхода.",
+    ),
+    ("S07", "character_cap", "caption", "Попутчик, который показал нам дорогу и ушёл в туман."),
     ("S08", "title", "title", "Зима на Байкале: лёд, ветер и долгая дорога до самого льда"),
-    ("S08", "story", "literary",
-     "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
-     "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами "
-     "и крошечными домами, за которыми уже угадывалось море. Мы остановились у родника на последнем "
-     "изгибе, где вода была холоднее всякого воображения, и пили долго, по очереди, молча, как пьют "
-     "люди, которые знают, что впереди ещё много часов и никто не торопит."),
-    ("S08", "context_label", "caption",
-     "Пригород в семь утра: чужой дом за чужим забором, первый поезд за спиной."),
-    ("I02P", "note", "body",
-     "Восемь поездок на поезде вместо четырёх самолётов: медленнее на одиннадцать часов, "
-     "дешевле на треть, и вид из окна — весь путь."),
-    ("I03P", "source_cap", "caption",
-     "Тропа к озеру в семь утра — до первой лодки и первого ветра"),
-    ("I03P", "palette_note", "body",
-     "Цвета вынуты из самих кадров: остывший синий воды, тёплый песок дорожной пыли "
-     "и красный брезент утреннего рынка."),
-    ("I03P", "subject_cap", "caption",
-     "Место, где начинается дорога: тихо, высоко, и до воды — рукой подать."),
-    ("I03P", "proc_note", "body",
-     "Шесть шагов, из которых сложился этот день: паром в шесть утра, рынок у пристани, "
-     "дорога вдоль берега, обед в деревне у маяка, вечерний дождь под навесом и последний "
-     "автобус, который мы всё-таки успели."),
-    ("M01", "places", "body",
-     "Маршрут: Владивосток — Находка — паром — Тояма — Канадзава — Киото. Все точки названы "
-     "людьми, с которыми мы говорили по дороге."),
-    ("M01", "notes", "body",
-     "Маршрут мы не считали километрами: сначала паром, потом рынок у пристани, потом долгий "
-     "подъезд к лагуне по единственной дороге вдоль берега."),
-    ("D01P", "artifact_cap", "caption",
-     "Билет на паром, купленный у пристани за час до отплытия."),
-    ("D01P", "note", "body",
-     "Место, где начинается дорога: тихо, высоко, и до воды — рукой подать."),
+    (
+        "S08",
+        "story",
+        "literary",
+        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: "
+        "сначала просто зелёной полосой между двумя хребтами, потом целой страной с рекой, "
+        "дорогами и крошечными домами, за которыми уже угадывалось море. Мы остановились у "
+        "родника на последнем изгибе, где вода была холоднее всякого воображения, и пили "
+        "долго, по очереди, молча, как пьют люди, которые знают, что впереди ещё много "
+        "часов и никто не торопит.",
+    ),
+    (
+        "S08",
+        "context_label",
+        "caption",
+        "Пригород в семь утра: чужой дом за чужим забором, первый поезд за спиной.",
+    ),
+    (
+        "I02P",
+        "note",
+        "body",
+        "Восемь поездок на поезде вместо четырёх самолётов: медленнее на одиннадцать часов, "
+        "дешевле на треть, и вид из окна — весь путь.",
+    ),
+    (
+        "I03P",
+        "source_cap",
+        "caption",
+        "Тропа к озеру в семь утра — до первой лодки и первого ветра",
+    ),
+    (
+        "I03P",
+        "palette_note",
+        "body",
+        "Цвета вынуты из самих кадров: остывший синий воды, тёплый песок дорожной пыли "
+        "и красный брезент утреннего рынка.",
+    ),
+    (
+        "I03P",
+        "subject_cap",
+        "caption",
+        "Место, где начинается дорога: тихо, высоко, и до воды — рукой подать.",
+    ),
+    (
+        "I03P",
+        "proc_note",
+        "body",
+        "Шесть шагов, из которых сложился этот день: паром в шесть утра, рынок у пристани, "
+        "дорога вдоль берега, обед в деревне у маяка, вечерний дождь под навесом и последний "
+        "автобус, который мы всё-таки успели.",
+    ),
+    (
+        "M01",
+        "places",
+        "body",
+        "Маршрут: Владивосток — Находка — паром — Тояма — Канадзава — Киото. Все точки названы "
+        "людьми, с которыми мы говорили по дороге.",
+    ),
+    (
+        "M01",
+        "notes",
+        "body",
+        "Маршрут мы не считали километрами: сначала паром, потом рынок у пристани, потом долгий "
+        "подъезд к лагуне по единственной дороге вдоль берега.",
+    ),
+    ("D01P", "artifact_cap", "caption", "Билет на паром, купленный у пристани за час до отплытия."),
+    (
+        "D01P",
+        "note",
+        "body",
+        "Место, где начинается дорога: тихо, высоко, и до воды — рукой подать.",
+    ),
     ("P01", "subtitle", "intro", "Записки одного лета: дорога, вода и люди вдоль неё"),
     ("P01", "meta", "small", "Байкал, 12 августа 2024"),
-    ("P02", "phrase", "literary",
-     "Дорога была длинной, но каждый её километр мы выбрали сами — и ни одного из них мы "
-     "не отдали бы обратно, даже самого дождливого."),
-    ("P02", "final_quote", "quote",
-     "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не туда, "
-     "здесь кончился асфальт, а здесь мы впервые увидели море."),
-    ("P03", "credits", "small",
-     "Книга собрана из ответов, историй и фотографий одного путешествия. Текст написан по "
-     "словам владельца альбома и сверён с ними дословно там, где приведены цитаты. Сцены, "
-     "восстановленные как иллюстрация, помечены на своих страницах. Тираж — один экземпляр, "
-     "для семьи и для друзей."),
+    (
+        "P02",
+        "phrase",
+        "literary",
+        "Дорога была длинной, но каждый её километр мы выбрали сами — и ни одного из них мы "
+        "не отдали бы обратно, даже самого дождливого.",
+    ),
+    (
+        "P02",
+        "final_quote",
+        "quote",
+        "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не "
+        "туда, здесь кончился асфальт, а здесь мы впервые увидели море.",
+    ),
+    (
+        "P03",
+        "credits",
+        "small",
+        "Книга собрана из ответов, историй и фотографий одного путешествия. Текст написан по "
+        "словам владельца альбома и сверён с ними дословно там, где приведены цитаты. Сцены, "
+        "восстановленные как иллюстрация, помечены на своих страницах. Тираж — один экземпляр, "
+        "для семьи и для друзей.",
+    ),
     ("P03", "edition", "small", "Первое издание: осень 2024, напечатано в одном экземпляре"),
     ("P04", "note", "small", "Между главами"),
     ("P05", "place", "small", "Байкал, 12 августа 2024"),
-    ("P05", "pan_cap", "caption",
-     "Панорама лагуны на рассвете; снято с верхней террасы, пока первый автобус ещё спал в гараже."),
+    (
+        "P05",
+        "pan_cap",
+        "caption",
+        "Панорама лагуны на рассвете; снято с верхней террасы, пока первый автобус ещё спал "
+        "в гараже.",
+    ),
 )
 
 LATIN_SAMPLES = (
-    ("S07", "continuation_plain", "literary",
-     "The road wound down in long loops, and with every turn the valley opened wider: first a green "
-     "strip between two ridges, then a whole country with a river, roads and tiny houses beyond which "
-     "the sea was already guessed. We stopped at a spring on the last bend, where the water was colder "
-     "than anything we had imagined, and drank for a long time, in turn, silently, the way people drink "
-     "when they know many hours are still ahead and nobody is hurrying them. Then the wind changed, and "
-     "the smell of dry earth became the smell of salt; below, at the end of the serpentine, a first, "
-     "toy-like bus appeared, and we walked on, no longer looking back at the pass."),
+    (
+        "S07",
+        "continuation_plain",
+        "literary",
+        "The road wound down in long loops, and with every turn the valley opened wider: "
+        "first a green strip between two ridges, then a whole country with a river, roads "
+        "and tiny houses beyond which the sea was already guessed. We stopped at a spring on "
+        "the last bend, where the water was colder than anything we had imagined, and drank "
+        "for a long time, in turn, silently, the way people drink when they know many hours "
+        "are still ahead and nobody is hurrying them. Then the wind changed, and the smell "
+        "of dry earth became the smell of salt; below, at the end of the serpentine, a "
+        "first, toy-like bus appeared, and we walked on, no longer looking back at the pass.",
+    ),
     ("S08", "title", "title", "A Winter on Baikal: Ice, Wind, and the Long Road to the Water"),
-    ("S08", "context_label", "caption",
-     "A suburb at seven in the morning: a stranger's house behind a stranger's fence."),
-    ("I02P", "note", "body",
-     "Eight train rides instead of four flights: eleven hours slower, a third cheaper, "
-     "and the window the whole way."),
-    ("M01", "places", "body",
-     "Route: Vladivostok - Nakhodka - ferry - Toyama - Kanazawa - Kyoto. Every point was named "
-     "for us by people we spoke with along the way."),
-    ("P01", "subtitle", "intro", "Notes from one summer: the road, the water, and the people along it"),
-    ("P02", "phrase", "literary",
-     "The road was long, but we chose every kilometre of it ourselves, and would not give one of them back."),
-    ("P03", "credits", "small",
-     "This book is assembled from the answers, stories and photographs of one journey. The text is "
-     "written from the owner's own words and checked against them verbatim wherever a quotation appears. "
-     "Scenes recreated as illustrations are marked on their pages. Edition of one copy, for family and friends."),
-    ("P05", "pan_cap", "caption",
-     "The lagoon at dawn, taken from the upper terrace while the first bus was still asleep."),
+    (
+        "S08",
+        "context_label",
+        "caption",
+        "A suburb at seven in the morning: a stranger's house behind a stranger's fence.",
+    ),
+    (
+        "I02P",
+        "note",
+        "body",
+        "Eight train rides instead of four flights: eleven hours slower, a third cheaper, "
+        "and the window the whole way.",
+    ),
+    (
+        "M01",
+        "places",
+        "body",
+        "Route: Vladivostok - Nakhodka - ferry - Toyama - Kanazawa - Kyoto. Every point was named "
+        "for us by people we spoke with along the way.",
+    ),
+    (
+        "P01",
+        "subtitle",
+        "intro",
+        "Notes from one summer: the road, the water, and the people along it",
+    ),
+    (
+        "P02",
+        "phrase",
+        "literary",
+        "The road was long, but we chose every kilometre of it ourselves, and would not give "
+        "one of them back.",
+    ),
+    (
+        "P03",
+        "credits",
+        "small",
+        "This book is assembled from the answers, stories and photographs of one journey. "
+        "The text is written from the owner's own words and checked against them verbatim "
+        "wherever a quotation appears. Scenes recreated as illustrations are marked on their "
+        "pages. Edition of one copy, for family and friends.",
+    ),
+    (
+        "P05",
+        "pan_cap",
+        "caption",
+        "The lagoon at dawn, taken from the upper terrace while the first bus was still asleep.",
+    ),
 )
 
 # The contract's longest titles: one per script, measured to the full four
@@ -183,7 +308,9 @@ LATIN_SAMPLES = (
 # truncation -- the title has a page that takes it whole).
 FOUR_LINE_TITLES = {
     "cyrillic": "Путешествие через восемь стран, две зимы и одну долгую дорогу домой к морю",
-    "latin": "A Journey Across Eight Countries, Two Winters, and One Long Road Back Home to the Sea",
+    "latin": (
+        "A Journey Across Eight Countries, Two Winters, and One Long Road Back Home to the Sea"
+    ),
 }
 THREE_LINE_TITLE = "Зима на Байкале: лёд, ветер и долгая дорога до самого льда"
 
@@ -327,7 +454,11 @@ def test_every_deterministic_type_is_reachable_outright():
 
 @pytest.mark.parametrize(
     "component_type",
-    sorted(OPTIONAL_TYPES - {"V05", "V06", "V11", "V12", "I06"} - {f"D0{index}" for index in range(1, 9)}),
+    sorted(
+        OPTIONAL_TYPES
+        - {"V05", "V06", "V11", "V12", "I06"}
+        - {f"D0{index}" for index in range(1, 9)}
+    ),
 )
 def test_an_optional_type_has_a_gate_and_a_slot(component_type):
     """Every optional content type takes at least one slot, and on each
@@ -344,7 +475,9 @@ def test_an_optional_type_has_a_gate_and_a_slot(component_type):
         if not types <= OPTIONAL_TYPES:
             continue  # a slot that also takes required types is always fillable
         template = next(
-            item for item in library.templates().values() if slot in [s for p in item.pages for s in p.slots]
+            item
+            for item in library.templates().values()
+            if slot in [s for p in item.pages for s in p.slots]
         )
         if template.id not in BOOK_IDS:
             continue  # the golden pages keep their authored shape
@@ -727,7 +860,10 @@ def test_the_spread_slots_are_pinned_in_the_library_tables():
     labels of S08."""
     panorama = library.template("P05")
     assert [slot.id for slot in panorama.variant_slots("plain", page=1)] == ["pan_right", "pan_cap"]
-    assert [slot.id for slot in panorama.variant_slots("with_meta", page=0)] == ["pan_left", "place"]
+    assert [slot.id for slot in panorama.variant_slots("with_meta", page=0)] == [
+        "pan_left",
+        "place",
+    ]
     story = library.template("S08")
     assert [slot.id for slot in story.variant_slots("scene", page=1)] == ["scene", "scene_label"]
     assert [slot.id for slot in story.variant_slots("context_photo", page=1)] == [
