@@ -106,6 +106,19 @@ def _placeholder(value: object) -> bool:
         return False
 
 
+def _written(value: object) -> str | None:
+    """A reference as it is written canonically; None when the member holds
+    no reference at all. A record is one row, and the database reads its id
+    in either spelling of a UUID, so a member that spells it otherwise names
+    the same record and is compared as it (ADR-0048)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(Ref.parse(value))
+    except ValueError:
+        return None
+
+
 def _views(node: object, records: dict, key: str | None = None) -> object:
     """The payload with every reference replaced by what its record says."""
     if isinstance(node, dict):
@@ -113,7 +126,7 @@ def _views(node: object, records: dict, key: str | None = None) -> object:
     if isinstance(node, list):
         return [_views(value, records, key) for value in node]
     if key in PAYLOAD_REFS and isinstance(node, str):
-        said = records.get(node)
+        said = records.get(_written(node))
         return {"ref": node, "readable": said is not None} | (said or {})
     return node
 
@@ -145,10 +158,9 @@ def _compare(
         problem otherwise."""
         if where in reported:
             return None
-        cited_ref = container.get(name)
-        found = records.get(cited_ref) if isinstance(cited_ref, str) else None
+        found = records.get(_written(container.get(name)))
         if found is None:
-            if _placeholder(cited_ref):
+            if _placeholder(container.get(name)):
                 return None
             problems.add(
                 where, "unreadable", f"the record {name} cites cannot be read, so it shows nothing"
@@ -192,22 +204,26 @@ def _compare(
 
     def once(named: object, seen: dict[str, int], index: int, at: str, what: str) -> bool:
         """One claim is cited once inside a table, a chart or a process: the
-        same claim under two labels would show one number as two. False when
-        ``named`` was cited at an earlier entry already."""
-        if not isinstance(named, str):
+        same claim under two labels -- however its id is spelled -- would show
+        one number as two. False when ``named`` was cited at an earlier entry
+        already."""
+        written = _written(named)
+        if written is None:
             return True
-        first = seen.get(named)
+        first = seen.get(written)
         if first is not None:
-            problems.add(f"{at}.claim_ref", "duplicate", f"the claim of {what} {first} is cited again here")
+            problems.add(
+                f"{at}.claim_ref", "duplicate", f"the claim of {what} {first} is cited again here"
+            )
             return False
-        seen[named] = index
+        seen[written] = index
         return True
 
     if component_type in ("V02", "V10", "V12"):
         if payload.get("object_ref") is not None:
             found = facts(payload, "object_ref", "$.payload.object_ref")
             if found is not None:
-                if found["asset_ref"] != payload.get("asset_id"):
+                if found["asset_ref"] != _written(payload.get("asset_id")):
                     problems.add(
                         "$.payload.object_ref", "evidence", "the object is not in the photo named"
                     )
@@ -226,7 +242,7 @@ def _compare(
                 "recorded in this build",
             )
     elif component_type in ("V08", "V09"):
-        if request.subject_ref != payload.get("memory_ref"):
+        if request.subject_ref != _written(payload.get("memory_ref")):
             problems.add("$.subject_ref", "subject", "a scene is about the memory it cites")
         memory = facts(payload, "memory_ref", "$.payload.memory_ref")
         if memory is not None:
@@ -241,7 +257,7 @@ def _compare(
                 for index, action in enumerate(payload.get("action_claim_refs") or []):
                     if _placeholder(action):
                         continue
-                    claim = claims.get(action)
+                    claim = claims.get(_written(action))
                     if claim is None:
                         problems.add(
                             f"$.payload.action_claim_refs[{index}]",
@@ -318,7 +334,7 @@ def _compare(
     elif component_type == "I05":
         claim = facts(payload, "claim_ref", "$.payload.claim_ref")
         if claim is not None:
-            if claim["subject_ref"] != payload.get("subject_ref"):
+            if claim["subject_ref"] != _written(payload.get("subject_ref")):
                 problems.add(
                     "$.payload.subject_ref",
                     "subject",

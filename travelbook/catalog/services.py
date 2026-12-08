@@ -103,6 +103,12 @@ def _read(
     """Check one request item: the problems found, and what was read of it."""
     problems = Problems()
     reading = Reader(trip_id, revision, local, draft, problems)
+    if not isinstance(item, dict):
+        # Something that is not an object is answered with a problem of its
+        # own; nothing of it is read (``request_item_problems`` leaves a
+        # non-object to the caller).
+        problems.add(path, "type", "a request is an object")
+        return problems.items, {"subject": None, "scope": None, "sources": [], "dependencies": []}
     component_type, role = item.get("type"), item.get("role")
     entry = registry.get(component_type)
     if entry is None:

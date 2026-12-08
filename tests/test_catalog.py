@@ -585,6 +585,15 @@ def test_a_producer_that_does_not_exist_is_a_mistake_of_the_caller(world, trip):
         services.create_request(trip, item(), producer="L9")
 
 
+@pytest.mark.parametrize("item", ["a request", ["not", "an", "object"], None, 42])
+def test_something_that_is_not_an_object_is_answered_not_crashed(world, trip, item):
+    handoff.context(world, trip)
+    problem = refused(services.create_request, trip, item, producer="host")[0]
+    assert (problem["path"], problem["code"]) == ("$", "type")
+    assert problem["message"] == "a request is an object"
+    assert trip.component_requests.count() == 0
+
+
 # --- Text -----------------------------------------------------------------------
 
 
