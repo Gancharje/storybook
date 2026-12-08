@@ -11,20 +11,24 @@ The session answers for any trip it is given. The owner check is the caller's
 how, is the contract's list:
 
 * 409 with a barrier code — ``analysis_incomplete``, ``not_grouped``,
-  ``grouping_stale``, ``not_planned``, ``plan_stale`` — from ``interaction``
-  and ``state`` while the session has no question to show (``Session(barrier=
-  ...)``): the questions are not ready yet;
-* 422 ``invalid_input`` — a member of the wrong type or no usable
-  idempotency key (the member is named), a choice the interaction does not
-  offer, text where none was asked for, an answer with nothing in it, an
-  empty story;
+  ``grouping_stale``, ``not_planned``, ``plan_stale`` — from
+  ``interaction`` alone, never from ``state``: of the mode
+  (``Session(barrier=...)``), or because the interview never began (an empty
+  plan). ``answer`` raises the barrier too, after the stopped one and
+  before the stale one, as the real session does;
+* 400 ``invalid`` — a member of the wrong type, or no usable idempotency
+  key (the member is named; the key names ``Idempotency-Key``);
+* 422 ``invalid_input`` — a choice the interaction does not offer, text
+  where none was asked for, an answer with nothing in it, an empty story.
+  Any of the five skip statuses is a way to leave any question;
 * 409 ``stale_interaction`` — ``interaction_id`` or ``question_version`` is
   not the current one;
 * 409 ``stopped`` — an answer for an interview that is stopped, one that was
   kept and sent again after the stop included;
 * 409 ``conflict`` — a stale ``expected_revision`` (the details are those of
   the trips services), a key sent again with another body, or a resume of an
-  interview that is finished, not stopped, or may not be resumed.
+  interview that is not stopped or may not be resumed. A finished interview
+  is not stopped, and a stop of one changes nothing.
 
 The same key with the same body answers the first result again and stores
 nothing twice, marked ``replayed`` — the endpoint answers it with
@@ -45,7 +49,7 @@ from __future__ import annotations
 import copy
 import uuid
 
-from travelbook.core.errors import ApiError, conflict, unprocessable
+from travelbook.core.errors import ApiError, conflict, invalid, unprocessable
 from travelbook.interview import services
 from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
@@ -70,7 +74,6 @@ EMPTY_STORY = "The story is empty."
 STALE = "The question shown is not the current one. Take the current interaction."
 STOPPED = "The interview is stopped."
 NOT_STOPPED = "The interview is not stopped."
-FINISHED = "The interview is finished; it cannot be resumed."
 CANNOT_RESUME = "The interview cannot be resumed."
 NOT_READY = "The questions are not ready yet."
 TRIP_CHANGED = "The trip changed since this result was made."
@@ -81,7 +84,7 @@ def _string(value, name):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_STRING]})
+        raise invalid(MALFORMED, {name: [NOT_A_STRING]})
     return value
 
 
@@ -90,7 +93,7 @@ def _integer(value, name):
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_AN_INTEGER]})
+        raise invalid(MALFORMED, {name: [NOT_AN_INTEGER]})
     return value
 
 
@@ -98,9 +101,9 @@ def _ids(value, name):
     if value is None:
         return []
     if isinstance(value, str) or not isinstance(value, list | tuple):
-        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_LIST]})
+        raise invalid(MALFORMED, {name: [NOT_A_LIST]})
     if not all(isinstance(item, str) and item for item in value):
-        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_LIST]})
+        raise invalid(MALFORMED, {name: [NOT_A_LIST]})
     return list(value)
 
 
@@ -110,7 +113,7 @@ def _key(value):
         or not 1 <= len(value) <= KEY_MAX_LENGTH
         or not all(33 <= ord(char) < 127 for char in value)
     ):
-        raise unprocessable("invalid_input", KEY_MESSAGE, {"idempotency_key": [KEY_MESSAGE]})
+        raise invalid(KEY_MESSAGE, {"Idempotency-Key": [KEY_MESSAGE]})
     return value
 
 
@@ -294,14 +297,17 @@ class Session:
         self.calls.append(("interaction", {"trip": trip.pk}))
         if self.barrier:
             raise ApiError(self.barrier, NOT_READY, 409)
-        if self.stopped or self.finished or not self.steps:
+        if self.stopped or self.finished:
             return None
+        if not self.steps:
+            # Never begun: the barrier of an interview whose questions are not
+            # there, as the real session answers a trip without a plan.
+            raise ApiError("analysis_incomplete", NOT_READY, 409)
         return self._shown(trip)
 
     def state(self, trip):
+        # Reads only, and raises no barrier, as the real session's state does.
         self.calls.append(("state", {"trip": trip.pk}))
-        if self.barrier:
-            raise ApiError(self.barrier, NOT_READY, 409)
         return self._state(trip)
 
     def _state(self, trip):
@@ -313,8 +319,8 @@ class Session:
         return {
             "stopped": self.stopped,
             "finished": self.finished,
-            # A finished interview is not resumed, stopped or not.
-            "resume_allowed": self.stopped and self.resume_allowed and not self.finished,
+            # A stopped interview resumes while a plan is in force.
+            "resume_allowed": self.stopped and self.resume_allowed,
             "progress": {
                 "answered": self.position,
                 "remaining": max(remaining, 0),
@@ -348,9 +354,9 @@ class Session:
             "expected_revision": _integer(expected_revision, "expected_revision"),
         }
         if command["interaction_id"] is None:
-            raise unprocessable("invalid_input", MALFORMED, {"interaction_id": [NOT_A_STRING]})
+            raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
         if command["question_version"] is None:
-            raise unprocessable("invalid_input", MALFORMED, {"question_version": [NOT_AN_INTEGER]})
+            raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
         key = _key(idempotency_key)
         self.calls.append(("answer", {"trip": trip.pk, "idempotency_key": key, **command}))
 
@@ -361,10 +367,15 @@ class Session:
         repeated = self._repeated(trip, "answer", command, key)
         if repeated is not None:
             return repeated
+        # The barrier of a plan that is not in force: of the mode, or of an
+        # interview that never began — before the stale one, as the real
+        # session raises it.
+        if self.barrier or not self.steps:
+            raise ApiError(self.barrier or "analysis_incomplete", NOT_READY, 409)
         self._in_revision(trip, command["expected_revision"])
-        if self.finished or not self.steps:
-            # No interaction is current — finished, or never begun — so the one
-            # sent is not the current one.
+        if self.finished:
+            # No interaction is current — the interview is finished — so the
+            # one sent is not the current one.
             raise _refused("stale_interaction", STALE, None)
         shown = self._shown(trip)
         if (command["interaction_id"], command["question_version"]) != (
@@ -414,7 +425,7 @@ class Session:
             "expected_revision": _integer(expected_revision, "expected_revision"),
         }
         if command["text"] is None:
-            raise unprocessable("invalid_input", MALFORMED, {"text": [NOT_A_STRING]})
+            raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
         key = _key(idempotency_key)
         self.calls.append(("story", {"trip": trip.pk, "idempotency_key": key, **command}))
 
@@ -434,24 +445,24 @@ class Session:
 
     def stop(self, trip, *, expected_revision=None):
         """The contract gives ``stop`` no idempotency key: a stop that comes
-        again finds the interview stopped and changes nothing."""
+        again finds the interview stopped and changes nothing, and a finished
+        interview is not stopped at all."""
         command = {"expected_revision": _integer(expected_revision, "expected_revision")}
         self.calls.append(("stop", {"trip": trip.pk, **command}))
 
         self._in_revision(trip, command["expected_revision"])
-        self.stopped = True
+        if not self.finished:
+            self.stopped = True
         return {"state": self._state(trip)}
 
     def resume(self, trip, *, expected_revision=None):
         """No idempotency key here either: a resume that comes again finds the
         interview running and is refused, changing nothing. A finished
-        interview is not resumed at all — stopped after the finish included."""
+        interview is not stopped, so it is refused as not stopped."""
         command = {"expected_revision": _integer(expected_revision, "expected_revision")}
         self.calls.append(("resume", {"trip": trip.pk, **command}))
 
         self._in_revision(trip, command["expected_revision"])
-        if self.finished:
-            raise conflict(FINISHED)
         if not self.stopped:
             raise conflict(NOT_STOPPED)
         if not self.resume_allowed:
@@ -504,11 +515,13 @@ class Session:
         }
 
     def _acceptable(self, step, command) -> None:
-        """422 for a choice this step does not offer."""
+        """422 for a choice this step does not offer. Any of the five skip
+        statuses is a way to leave any question, as the real session takes
+        them; what the screen names is the plan's suggestion alone."""
         offered = [option["id"] for option in step["options"]]
         photos = [f"asset:{photo['asset']}" for photo in step["photos"]]
         if command["status"] is not None:
-            if command["status"] not in SKIPS or command["status"] != step.get("skip"):
+            if command["status"] not in SKIPS:
                 raise unprocessable("invalid_input", NOT_OFFERED, {"status": [NOT_OFFERED]})
             if (
                 command["option_ids"]

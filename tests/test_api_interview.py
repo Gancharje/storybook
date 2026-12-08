@@ -454,14 +454,14 @@ def test_an_unknown_choice_is_422_invalid_input_naming_the_member(session, en_tr
     [
         {"asset_id": "asset:not-in-the-plan"},
         {"text": "Words the question did not ask for."},
-        {"status": "declined"},
+        {"status": "finish"},
         {"status": "skip", "option_ids": ["light"]},
         {"option_ids": ["light", "walks"]},
     ],
     ids=[
         "a photo it does not offer",
         "text it did not ask for",
-        "a skip it does not offer",
+        "a status that is no way to leave a question",
         "a skip with an answer",
         "two options for one",
     ],
@@ -490,6 +490,36 @@ def test_an_answer_for_a_stopped_interview_is_409_stopped(session, en_trip):
         "retryable": False,
     }
     assert not session.stored
+
+
+def test_any_of_the_five_skips_is_a_way_to_leave_any_question(monkeypatch, en_trip):
+    """The skip a question names is the plan's suggestion alone; the session
+    takes any of the five as the answer to any question, stored as its own
+    status."""
+    session = installed(
+        monkeypatch,
+        steps=tuple(
+            {**standin.PLAN[0], "id": f"00000000-0000-4000-8000-00000000010{number}", "skip": kind}
+            for number, kind in enumerate(standin.SKIPS, start=1)
+        ),
+    )
+    client = api(en_trip.owner)
+    for status in standin.SKIPS:
+        current = shown(client, en_trip)
+        response = post(
+            client,
+            COMMANDS["answer"][0].format(trip=en_trip.id),
+            {
+                "interaction_id": current["interaction_id"],
+                "question_version": current["question_version"],
+                "status": status,
+            },
+            key=f"skip-{status}",
+        )
+        assert response.status_code == 201, status
+    assert [item["status"] for item in session.stored] == list(standin.SKIPS)
+    for item in session.stored:
+        assert (item["option_ids"], item["asset_id"], item["text"]) == ([], None, None)
 
 
 # -------------------------------------------------------------------- story --
@@ -547,10 +577,10 @@ def test_a_story_after_stop_is_saved_and_does_not_resume_the_interview(session, 
 @pytest.mark.parametrize(
     ("text", "status", "code"),
     [
-        (None, 422, "invalid_input"),
+        (None, 400, "invalid"),
         ("", 422, "invalid_input"),
         ("   \n ", 422, "invalid_input"),
-        (5, 422, "invalid_input"),
+        (5, 400, "invalid"),
     ],
     ids=["absent", "empty", "blank", "not a string"],
 )
@@ -640,20 +670,18 @@ def test_a_resume_of_an_interview_that_is_not_stopped_is_409_and_a_stop_may_come
         ("expected_revision", True),
     ],
 )
-def test_a_member_of_the_wrong_type_is_422_invalid_input_naming_the_member(
-    session, en_trip, member, value
-):
-    """A member of the wrong type is the session's refusal (422), with the
-    member named — the same shape as a choice the question does not offer."""
+def test_a_member_of_the_wrong_type_is_400_naming_the_member(session, en_trip, member, value):
+    """A member of the wrong type is 400 ``invalid``, with the member named —
+    the request is malformed, not a choice the question refuses."""
     client = api(en_trip.owner)
     response = post(
         client,
         COMMANDS["answer"][0].format(trip=en_trip.id),
         answer_body(**{member: value}),
     )
-    assert response.status_code == 422
+    assert response.status_code == 400
     body = response.json()
-    assert body["code"] == "invalid_input" and body["message"] == standin.MALFORMED
+    assert body["code"] == "invalid" and body["message"] == standin.MALFORMED
     assert list(body["details"]) == [member] and body["retryable"] is False
     assert not session.stored
 
@@ -794,12 +822,18 @@ def test_a_walk_through_the_four_stages_the_story_stop_and_resume_by_the_api_alo
     assert story.status_code == 201
     assert post(client, COMMANDS["stop"][0].format(trip=en_trip.id), {}).status_code == 200
     state = client.get(READ[0].format(trip=en_trip.id)).json()["state"]
-    assert state["stopped"] is True and state["resume_allowed"] is False
-    # A finished interview is not resumed, stopped after the finish included.
+    # A finished interview is not stopped: the stop of one changes nothing.
+    assert state["finished"] is True and state["stopped"] is False
+    assert state["resume_allowed"] is False
+    # And not being stopped, it is refused as not stopped.
     response = post(client, COMMANDS["resume"][0].format(trip=en_trip.id), {})
     assert response.status_code == 409
-    assert response.json()["code"] == "conflict"
-    assert response.json()["message"] == standin.FINISHED
+    assert response.json() == {
+        "code": "conflict",
+        "message": standin.NOT_STOPPED,
+        "details": None,
+        "retryable": False,
+    }
     assert len(session.stored) == 5
 
 

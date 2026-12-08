@@ -98,7 +98,8 @@ def test_the_barrier_of_the_session_is_the_waiting_screen(en_trip):
 
 def test_a_story_is_saved_on_a_trip_whose_questions_are_not_ready(en_trip):
     """The story stands open where there is no question; saved, the screen
-    says so — and it is still the waiting screen of the barrier."""
+    says so — and it is still the waiting screen of the barrier, whose own
+    notice is said above the story's."""
     client = page_client(en_trip.owner)
     fields = screen_of(client, en_trip).fields("story")
     response = client.post(
@@ -109,21 +110,31 @@ def test_a_story_is_saved_on_a_trip_whose_questions_are_not_ready(en_trip):
     followed = client.get(response.url)
     assert followed.status_code == 409
     page = Screen(followed.content.decode("utf-8"))
-    assert page.notices() == [WORDS["en"]["saved"]]
+    assert page.notices() == [WORDS["en"]["not_ready"], WORDS["en"]["saved"]]
     assert page.said(WORDS["en"]["waiting"], "h1")
 
 
 def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
-    """The four commands posted on a trip whose questions are not ready: each
-    is answered with a redirect to a screen — the barrier, or the state it
+    """The four commands posted on a trip whose questions are not ready, each
+    with the hidden fields its form carries on a screen that has one: each is
+    answered with a redirect to a screen — the barrier, or the state it
     brought about — never to a 500 page (ADR-0041)."""
     client = page_client(en_trip.owner)
     token_ = csrf(client)
     for command, body in (
-        ("answer", {"interaction_id": "00000000-0000-4000-8000-000000000001"}),
-        ("story", {"text": "A story beside the commands."}),
-        ("stop", {}),
-        ("resume", {}),
+        (
+            "answer",
+            {
+                "interaction_id": "00000000-0000-4000-8000-000000000001",
+                "question_version": "1",
+                "revision": "1",
+                "nonce": "a-nonce-of-this-rendering",
+                "option_ids": "light",
+            },
+        ),
+        ("story", {"text": "A story beside the commands.", "revision": "1", "nonce": "a-nonce-of-this-rendering"}),
+        ("stop", {"revision": "1"}),
+        ("resume", {"revision": "1"}),
     ):
         posted = client.post(page_url(en_trip, command), body, HTTP_X_CSRFTOKEN=token_)
         assert posted.status_code == 302, command

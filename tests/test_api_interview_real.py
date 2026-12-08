@@ -119,9 +119,10 @@ def test_the_barrier_of_a_trip_whose_questions_are_not_ready(en_trip):
     assert response["Cache-Control"] == "private, no-store"
 
 
-def test_an_answer_without_a_current_interaction_is_the_session_s_refusal(en_trip):
-    """Nothing is current, so whatever interaction_id is sent is not it:
-    409 stale_interaction, in the error shape."""
+def test_an_answer_on_a_trip_whose_questions_are_not_ready_is_the_barrier(en_trip):
+    """Nothing is current, and the barrier comes before the stale one: on a
+    trip whose questions are not ready, an answer is the barrier's 409, in
+    the error shape — never 500, never 422."""
     client = api(en_trip.owner)
     response = post(
         client,
@@ -130,7 +131,7 @@ def test_an_answer_without_a_current_interaction_is_the_session_s_refusal(en_tri
     )
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] == "stale_interaction" and body["retryable"] is False
+    assert body["code"] in BARRIERS and body["retryable"] is False
 
 
 def test_an_answer_without_a_key_is_the_endpoint_s_400(en_trip):
@@ -159,18 +160,24 @@ def test_a_story_is_kept_verbatim_and_replayed_under_its_key(en_trip):
     assert again.json()["answer_id"] == first.json()["answer_id"]
 
 
-def test_stop_and_resume_change_the_state_and_answer_it(en_trip):
-    """The two commands that take no key: stop keeps everything and answers
-    with the state; resume brings the interview back, explicitly. What PR-11
-    owns beyond the contract — a stop of an interview that never began, a
-    resume that may not happen — is its word; the walk asserts the shape."""
+def test_stop_and_resume_on_a_trip_without_a_plan_in_force(en_trip):
+    """The two commands that take no key. A stop of an interview that never
+    began is the stop that begins it: 200, with the state that says it is
+    stopped and may not be resumed now — no plan of the trip is in force.
+    The resume of it is 409 ``conflict``, saying why. What a resume answers
+    with a plan in force waits for the rebase (the evidence file names it)."""
     client = api(en_trip.owner)
     stopped = post(client, STOP.format(trip=en_trip.id), {})
     assert stopped.status_code == 200, stopped.content
     state = stopped.json()["state"]
-    assert state["stopped"] is True
-    for member in ("finished", "resume_allowed", "progress", "revision"):
+    assert state["stopped"] is True and state["finished"] is False
+    assert state["resume_allowed"] is False
+    for member in ("progress", "revision"):
         assert member in state
+    again = post(client, STOP.format(trip=en_trip.id), {})
+    assert again.status_code == 200 and again.json()["state"]["stopped"] is True
     resumed = post(client, RESUME.format(trip=en_trip.id), {})
-    assert resumed.status_code == 200, resumed.content
-    assert resumed.json()["state"]["stopped"] is False
+    assert resumed.status_code == 409, resumed.content
+    body = resumed.json()
+    assert body["code"] == "conflict" and body["retryable"] is False
+    assert body["details"] == {"reason": "not_allowed_now"}
