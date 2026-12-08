@@ -124,3 +124,80 @@ No live call, no independent review yet (one is asked before the merge, per
 the workflow), no rebase onto `main` — the integration items of the review
 are for the rebase. The reviewer's test commands both pass on the final tree;
 their counts are in section 2.
+
+## 7. Second fix round (after the independent review v2: 1 medium, 5 low, 10 notes)
+
+Seven rulings (X1–X7), one commit each, on top of the first round:
+
+```
+799fc92  one reader of the quotation marks, shared with the review (X1)
+11b3c11  a band never admits fewer than one word (X2)
+098e69d  the version of the text is carried by the write, and no plan row is ever updated (X3)
+c62c041  the trip and the plan in force are checked again before every unit is paid (X4)
+d778dfa  the guard of the unit tie says what refuses, and where (X5)
+4b49ac9  a long quoted passage is named by its first sixty characters (X6)
+91e0419  a drifted replay is a conflict; a verified quote runs forwards in its original (X7)
+```
+
+The records follow in one more commit; they speak of the head at the end.
+
+What changed, in short:
+
+- X1: one `quoted_runs` helper now lives in `travelbook/contracts/quotes.py`
+  (this PR writes it; the review of L5 imports it at the rebase with one
+  shared test table). Five mark pairs — «…», „…“, “…”, ‘…’, straight "…" —; a
+  straight-quoted passage may cross a line break; a run of one word counts
+  when it has a letter; an unclosed mark takes the rest of the block. Before
+  it, the writer saw only «…», „…“ and straight "…", and an English “…”
+  passage was stored unchecked.
+- X2: the tolerance of a band never admits fewer than one word (a non-empty
+  text without a word is refused).
+- X3: `text_version` moved from the plan row to the manuscript row — the
+  write carries the version of the text it supersedes plus one, 1 for the
+  first write; no plan row is ever updated (`_WrittenOnce.update` refuses
+  everything again). The lane's migration `0002` was changed in place: the
+  column is on the manuscript table, nullable, with no version invented for
+  stored rows. The preview states the version per unit; the page shows it in
+  the heading of each unit.
+- X4: the revision in force and the plan in force are checked again before
+  every unit is paid, not once for the job. The handler's protected
+  pre-check stays; its comment says what it is: the plan's own check,
+  repeated on the snapshot of this job.
+- X5: the ADR says the truth about the cross-unit block: refused by the
+  service (on the paths of today by the validator, `unknown_spec`), not by
+  the database in this PR; the trigger is PR-16's to add, queued.
+- X6: a quote refusal names the passage by its first sixty characters.
+- X7: a replayed call for a moved input answers 409 `conflict`
+  (`DRIFTED_CALL`), which the runner classes as final — before, it raised
+  `ValueError`. An exact quote's stored place runs forwards
+  (`end > start`), and a block that is no exact quote carries no place: one
+  database constraint says both. The two fixtures now say the same of the
+  short band of a story: both `sparse_snapshot.json` and `rich_snapshot.json`
+  hold `[8, 40]` — the numbers are the lane's invention, and the low end was
+  moved from 20 to 8 by the first round so that the handoff's own example
+  story, eight words, passes without a test rewriting the band; the high end
+  was brought from 80 to 40 in this round so that both fixtures agree.
+
+Commands of the round (one pytest process at a time), all exit 0:
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_surface.py tests/test_architecture.py tests/test_migrations.py
+255 passed
+
+python -m pytest tests/test_editorial_plan.py tests/test_editorial_input.py \
+  tests/test_contracts.py tests/test_web_pages.py tests/test_api_trips.py
+303 passed, 1 skipped
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI. (A full suite started through the
+wrapper before the rule of 22:10 waited out the shared lock, ran and
+completed with pytest exit 0; no further full suite was run, and none is
+claimed.) The merge gate is the CI run on the pushed head.

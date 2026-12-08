@@ -1009,7 +1009,7 @@ no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
 
-## ADR-0046 — The writing of L5 is checked before it is paid for, and the manuscript is versioned as a whole
+## ADR-0046 — The writing of L5 is checked before it is paid for, and every write carries the version of the text
 
 *Status: accepted (PR-17)*
 
@@ -1033,11 +1033,18 @@ call, and no version of the manuscript as a whole.
    cap is written one unit, or one range of units, per job); a dry
    `build_write_input` for every unit the job wants, so that a unit that
    makes no input fails the job before a word is paid for; and that every
-   source the user protected can be cited by a unit of the job. What the
-   units may cite and none did is found only after the book is written: the
-   job fails 422 `missing_protected`, what was written stays stored.
-   spec/03:25 also allows a bounded L5 rewrite of a unit that may cite the
-   missing source; that is not done here, and the job dead-ends instead.
+   source the user protected can be cited by a unit of the job — the plan's
+   own check, repeated on the snapshot of this job. The trip in force and
+   the plan in force are checked again at the top of every unit, before that
+   unit is paid: a trip that moves, or a plan that is replaced while the
+   earlier units are being written, stops the job before the next call.
+   What the units may cite and none did is found only after the book is
+   written: the job fails 422 `missing_protected`, what was written stays
+   stored. spec/03:25 also allows a bounded L5 rewrite of a unit that may
+   cite the missing source; that is not done here, and the job dead-ends
+   instead. Recorded as it is: "one range of units" is a way to split a plan
+   over several jobs that this PR does not implement — the payload of a job
+   names one unit (`unit_ref`), and a range needs the runner (PR-05).
 2. Evidence fails closed. One lookup decides whether a citable reference has
    a record: the collections of the snapshot first, then the answers of the
    trip's context, looked up where they are, the way an observation is
@@ -1047,42 +1054,70 @@ call, and no version of the manuscript as a whole.
    answer with an original text is refused before anything is paid for:
    every attempt would fail.
 3. The word bands are approximate (spec/03:25). A band admits its range
-   widened on either side by a tenth of the band's width, at least one word
-   (`write_validation.BAND_TOLERANCE`). The band numbers of the synthetic
-   snapshots are the lane's invention; the authoritative bands come with
-   PR-23, and the tolerance and the example texts are re-validated against
-   them at integration.
+   widened on either side by a tenth of the band's width, at least one word,
+   and never admits fewer than one word: a text has at least one
+   (`write_validation.BAND_TOLERANCE`, `band_admits`; the rounding rounds
+   half to even, so a band of width 5 takes a slack of one). The band
+   numbers of the synthetic snapshots are the lane's invention — both
+   fixtures say the same of the short band of a story; the authoritative
+   bands come with PR-23, and the tolerance and the example texts are
+   re-validated against them at integration. Recorded as it is: the runtime
+   prompt tells the model neither the tolerance nor the rule of the quoted
+   passages; the host enforces both after the answer, and the prompts are
+   the imported files (a prompt change is not this PR's).
 4. A passage a block puts in quotes is the words of an answer it cites,
    whether or not the block says `exact_quote` of itself; a quote (T06) and
-   a speech (T08) are exact quotes always. A verified exact quote stores
+   a speech (T08) are exact quotes always. One reader reads the marks, for
+   the writing and for the review alike (`contracts.quotes.quoted_runs`):
+   «…», „…“, “…”, ‘…’ and straight "…"; a straight-quoted passage may run
+   across a line break; a run of one word counts when it has a letter; a
+   mark that is never closed takes the rest of the text; a mark inside a
+   passage belongs to it, and nothing nests. A verified exact quote stores
    where its text lies in the original it was compared with — the first
    place of the normalised text in the normalised original
    (`contracts.quotes.normalize`), two columns of the block, set at apply
-   time. From the stored rows a later reader can compare the quote with its
-   original again. The quoted passages of a block that is no exact quote are
-   verified, but their places are not stored: a block keeps one place, and
-   its text component keeps the words.
+   time; the place runs forwards, and a block that is no exact quote carries
+   none (a constraint of the database). From the stored rows a later reader
+   can compare the quote with its original again. The quoted passages of a
+   block that is no exact quote are verified, but their places are not
+   stored: a block keeps one place, and its text component keeps the words.
+   A refusal names the passage by its first sixty characters, so that a long
+   passage does not make a long failure.
 5. A block of one unit's manuscript never fills the text spec of another
-   unit. The database cannot say this: the unit of a spec lives in another
-   table, and Django's composite foreign keys would need a composite primary
-   key on the plan's text specs, which would remake the models of the plan.
-   The service is the guard (`manuscript.tied_specs`, 422 `invalid_input`)
-   before any block is made.
+   unit. What refuses it, where: on every path of today the writing's
+   validator refuses first (`unknown_spec`, 422 `invalid_contract`) — a
+   block can only be made from a spec the unit has; the service guard behind
+   it (`manuscript.tied_specs`, 422 `invalid_input`) is what a pairing that
+   would reach the blocks some other way would meet. The database says
+   nothing in this PR: the unit of a spec lives in another table, and a
+   composite key would remake the plan's models. The database trigger that
+   ties a block's spec to its manuscript's unit is PR-16's to add; it is
+   queued for its next round.
 6. A call id whose manuscript a later write has superseded is answered 409
    `conflict`: a replayed call never hands back a write that is not in
-   force.
-7. The version of the manuscript as a whole is `EditorialPlan.text_version`:
-   the number of unit writes stored for the plan, 0 until the first write,
-   one more after each. It is incremented inside the transaction of
-   `apply_write`, it is the one field of a plan that changes after the plan
-   is made, and the preview API and the page state it. A write is one
-   manuscript of one unit; a replan makes a new plan with its own version.
+   force. A call replayed for another input — a snapshot that moved on, a
+   prompt that changed — is answered 409 `conflict` as well (`DRIFTED_CALL`),
+   and the runner classes it as final; a call named for another trip or unit
+   is a `ValueError`, for it is not this delivery at all.
+7. The version of the text of a unit is carried by its write in force
+   (`Manuscript.text_version`): the write carries the version of the text it
+   supersedes plus one, and 1 for the first write of the unit. No plan row
+   is ever changed by a write: the query set of the plan refuses every
+   update and every removal, as it always did, and the rows of the plan are
+   the same before and after a whole book is written. The column is nullable
+   in the migration — no version is invented for a row stored before it
+   existed — and the preview API and the page state it per unit. A replan
+   makes a new plan whose units start at 1 again.
 8. "One writer, written once" holds by the services and the ORM guard: the
-   catalog makes a text component only for a request of the producer L5, the
-   query set of the plan refuses every update except the version counter and
-   every removal, and `apply_write` is the only writer of manuscripts. The
-   manuscript rows have no database trigger — the evidence rows have one
-   (ADR-0032), and the plan rows get one in PR-16's round.
+   catalog's `add_text` makes the text component for the request of a text —
+   it stores the text as it was asked for, hashes it, keeps the provenance it
+   was given and leaves the component pending review; it refuses an empty,
+   over-long or unstoreable text, and for a text asked for by L1–L4 it
+   refuses any text but the one the request was checked for. The query set
+   of the plan refuses every update and every removal, and `apply_write` is
+   the only writer of manuscripts. The manuscript rows have no database
+   trigger — the evidence rows have one (ADR-0032), and the plan rows get
+   one in PR-16's round.
 9. The bands of a snapshot are read once, by one reader:
    `snapshot.band_range` says what an offered band admits for a type and a
    role, and `None` when the band is offered without a word range;
@@ -1099,5 +1134,10 @@ The tolerance is a decision to revisit with the measured bands of PR-23; the
 handoff's own example story, eight words, passes under the lane's band as it
 is. The guard of the unit tie is not reachable on the paths of today — the
 validator refuses a spec the unit does not have — it is what a future path
-meets. The version counts writes, not units, and says nothing of the quality
-of a text: the review of L5 (PR-18) and the human gate decide that.
+meets, and the database holds no rule for the tie in this PR. The version
+counts the writes of one unit, not units, and says nothing of the quality of
+a text: the review of L5 (PR-18) and the human gate decide that. What is
+left open: the bounded rewrite of a unit that may cite a protected source
+nobody cited; the range of units per job; the prompt telling the model the
+tolerance and the rule of the quoted passages — with the measured bands of
+PR-23, or in the round that revises the prompts.
