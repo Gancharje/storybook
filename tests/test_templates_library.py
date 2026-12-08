@@ -128,6 +128,35 @@ GOLDEN_META = {
 
 DETAIL_TYPES = ("V01", "V02", "V03", "V04", "V10")
 
+# The narrative unit kinds of the ten templates, pinned per template (L-d).
+GOLDEN_KINDS = {
+    "V00": ("topic", "episode"),
+    "A01": ("topic",),
+    "A02": ("topic",),
+    "A03": ("topic",),
+    "S01": ("topic", "episode"),
+    "S02": ("episode",),
+    "S03": ("episode",),
+    "S04": ("episode",),
+    "S05": ("episode",),
+    "S06": ("episode_group",),
+}
+
+# The section of each template: the token the plan fills and the style it
+# is set in (L-d).
+GOLDEN_SECTIONS = {
+    "V00": ("topic", "small"),
+    "A01": ("topic", "small"),
+    "A02": ("topic", "small"),
+    "A03": ("topic", "small"),
+    "S01": ("topic", "small"),
+    "S02": ("episode", "small"),
+    "S03": ("episode", "small"),
+    "S04": ("episode", "small"),
+    "S05": ("episode", "small"),
+    "S06": ("episode", "small"),
+}
+
 
 def slots_of(template_id):
     return library.template(template_id).page().slots
@@ -231,7 +260,10 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     assert template.style_version == "1"
     assert template.owner == f"{template_id}@1"
     assert template.content_box == (14.0, 14.0, 166.0, 222.0)
-    assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
+    # kinds and sections are pinned per template (L-d): the v0.3 reference
+    # carries neither
+    assert template.kinds == GOLDEN_KINDS[template_id]
+    assert (template.section.token, template.section.style) == GOLDEN_SECTIONS[template_id]
 
 
 def test_the_golden_rectangles_are_the_v03_millimetres():
@@ -913,6 +945,17 @@ def test_a_refusal_names_no_absolute_path(tmp_path):
     assert problem.file == "outside.json"
 
 
+def test_a_document_of_another_version_is_refused(tmp_path):
+    """L-e: the schema pins the version as a constant; a v1 document is a
+    schema violation, never read as current."""
+    document = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    document["id"] = "F86"
+    document["version"] = "1"
+    path = tmp_path / "v1.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["schema_violation"]
+
+
 def test_a_document_that_names_a_member_twice_is_refused(tmp_path):
     """Found by the second independent review (L11): a duplicate key was
     read silently as its last value."""
@@ -1132,6 +1175,14 @@ def test_the_ten_documents_match_the_copied_reference():
                 assert slot.pairs == tuple(
                     (component_type, ref["role"]) for component_type in ref["types"]
                 ), (tref["id"], ref["id"])
+            # the subject bindings are the reference's own (L-d): every
+            # target and its role scope is the v0.3 file's
+            assert slot.same_subject_as == ref.get("same_subject_as"), (tref["id"], ref["id"])
+            only_for = ref.get("same_subject_as_only_for_role")
+            assert slot.same_subject_roles == ((only_for,) if only_for else ()), (
+                tref["id"],
+                ref["id"],
+            )
         rules = {d.id: d for d in template.page().decorations}
         assert len(rules) == len(tref.get("decor", []))
         for index, corners in enumerate(tref.get("decor", []), start=1):
