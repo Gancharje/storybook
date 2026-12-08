@@ -144,7 +144,7 @@ class ComponentRequest(models.Model):
 
 class Origin(models.TextChoices):
     """Where a component comes from. ``text`` is added to the five of spec/02:
-    text is the one component that is neither a file nor a crop (ADR-0035)."""
+    text is the one component that is neither a file nor a crop (ADR-0048)."""
 
     DOCUMENT = "document", "Document"
     PHOTO_CROP = "photo_crop", "Crop of a photo"
