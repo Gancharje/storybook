@@ -17,7 +17,9 @@ every rule is a fact of references, of types and of counts.
   from anywhere else is a new fact, and is refused (N12).
 * A block that says of itself that it is an exact quote is word for word in a
   cited answer. A quote (T06) and a speech (T08) are exact quotes: a paraphrase
-  is written as another type. A quote nobody can compare is not verified.
+  is written as another type. And a passage a block puts in quotes is word for
+  word in a cited answer too, exact_quote or not: quotation marks say that
+  these are somebody's words. A quote nobody can compare is not verified.
 * The length is inside the word band of the text, as the snapshot states it.
 * A protected source that only this unit cites is cited by a block: the
   material the user protected does not vanish between the plan and the text.
@@ -40,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from travelbook.contracts.checks import envelope_problems, members
 from travelbook.contracts.problems import Problem, Problems
-from travelbook.contracts.quotes import quote_problem
+from travelbook.contracts.quotes import holding, quote_problem
 from travelbook.core.refs import Ref
 from travelbook.editorial.snapshot import thaw
 
@@ -80,6 +82,23 @@ _COORDINATES = re.compile(
     r"|\[\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*(?:,\s*-?\d+(?:\.\d+)?\s*){0,2}\]"
     r"|\bbbox\b|\brect_mm\b|\b[xy]_mm\b"
 )
+
+# A passage a text puts in quotes: between «…», between „…", or between two
+# straight double quotes. « and „ are closed by their own mark or by the end
+# of the text; a straight quote is one only when it is closed, since one mark
+# on its own may be an inch or an unfinished sentence.
+_QUOTED = re.compile(r"«([^»]*)|„([^“]*)|\"([^\"]*)\"")
+
+
+def _quoted_runs(text: str) -> list[str]:
+    """The passages a text puts in quotes, whatever mark it quotes with. An
+    empty passage is no passage."""
+    return [
+        run
+        for found in _QUOTED.finditer(text)
+        for run in [next(group for group in found.groups() if group is not None)]
+        if run.strip()
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +204,10 @@ def _quote(
     block: dict, spec: Expected, sources: list[Ref], at: str, source: WriteInput, problems: Problems
 ) -> None:
     """A block that says it is an exact quote is word for word in a cited
-    answer; a quote and a speech say it."""
+    answer; a quote and a speech say it. And whatever the block says of
+    itself, a passage it puts in quotes is somebody's words: word for word in
+    an answer it cites."""
+    originals = [source.originals[ref] for ref in sources if ref in source.originals]
     if not block["exact_quote"]:
         if spec.type in QUOTE_TYPES:
             problems.add(
@@ -194,19 +216,25 @@ def _quote(
                 f"a {spec.type} text is an exact quote: its words are in a cited answer and "
                 "exact_quote is true; a paraphrase is a T05 or T07 text with exact_quote=false",
             )
-        return
-    originals = [source.originals[ref] for ref in sources if ref in source.originals]
-    if not originals:
+    elif not originals:
         problems.add(
             f"{at}.text",
             "quote",
             "the text is marked as an exact quote, but none of its sources is an answer "
             "with an original text",
         )
-        return
-    found = quote_problem(block["text"], f"{at}.text", originals)
-    if found is not None:
-        problems.add(found.path, found.code, found.message)
+    else:
+        found = quote_problem(block["text"], f"{at}.text", originals)
+        if found is not None:
+            problems.add(found.path, found.code, found.message)
+    for run in _quoted_runs(block["text"]):
+        if holding(run, originals) is None:
+            problems.add(
+                f"{at}.text",
+                "quote",
+                f"the text quotes «{run}», and the passage is in no original text of the "
+                f"answers this block cites (text spec {spec.local_id})",
+            )
 
 
 def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:

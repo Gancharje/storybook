@@ -32,7 +32,12 @@ from tests.test_editorial_write_input import (
 from travelbook.catalog import services as catalog
 from travelbook.contracts import reading
 from travelbook.core.refs import Ref
-from travelbook.editorial.write_validation import count_words, read_write, write_validator
+from travelbook.editorial.write_validation import (
+    _quoted_runs,
+    count_words,
+    read_write,
+    write_validator,
+)
 from travelbook.editorial.writing import WrittenText, WrittenUnit
 
 A05 = "Продавец предложил самому приготовить блинчик."
@@ -602,6 +607,80 @@ def test_any_block_that_says_it_is_an_exact_quote_is_checked_as_one():
     output["blocks"][0]["exact_quote"] = True  # the title is nobody's words
     problems, _source = problems_of(output, snapshot=story_admits(8))
     assert codes(problems) == [("$.blocks[0].text", "quote")]
+
+
+# --- A passage in quotes is somebody's words ---------------------------------------
+
+
+def test_quoted_runs():
+    """The passages a text puts in quotes, whatever mark it quotes with."""
+    assert _quoted_runs('Он сказал: «первое», потом „второе“, потом "третье".') == [
+        "первое",
+        "второе",
+        "третье",
+    ]
+    assert _quoted_runs("Без единой кавычки") == []
+    assert _quoted_runs("пустые «» и не считаются") == []
+    # A passage without its closing mark runs to the end of the text; one
+    # straight quote on its own is not a passage, two of them are read as one.
+    assert _quoted_runs("незакрытая «цитата до конца") == ["цитата до конца"]
+    assert _quoted_runs('3" в записи длины') == []
+    assert _quoted_runs('сказал "привет" и ушёл') == ["привет"]
+
+
+def test_a_passage_in_quotes_is_the_words_of_a_cited_answer_even_when_not_exact():
+    """QUOTE_NOT_SAID: quotation marks say "these are somebody's words". A
+    passage in quotes is word for word in an original the block cites, whether
+    or not the block says exact_quote of itself; otherwise the text is
+    refused, the gateway repairs once, and nothing is stored."""
+    said = the_second()
+    said["blocks"][1]["text"] = (
+        "Запомнилось предложение продавца: «предложил самому приготовить блинчик»."
+    )
+    assert count_words(said["blocks"][1]["text"]) == 7
+    assert problems_of(said, snapshot=story_admits(1))[0] == []
+    # The same words under the other marks of a quote.
+    german = the_second()
+    german["blocks"][1]["text"] = (
+        "Запомнилось предложение продавца, „предложил самому приготовить блинчик“, и всё."
+    )
+    assert problems_of(german, snapshot=story_admits(1))[0] == []
+    straight = the_second()
+    straight["blocks"][1]["text"] = (
+        'Запомнилось предложение продавца: "предложил самому приготовить блинчик".'
+    )
+    assert problems_of(straight, snapshot=story_admits(1))[0] == []
+
+
+def test_a_passage_nobody_said_is_refused_and_names_the_passage_and_the_spec():
+    invented = the_second()
+    invented["blocks"][1]["text"] = "Запомнилось предложение продавца: «блинчик был самым вкусным»."
+    problems, _source = problems_of(invented, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote")]
+    assert problems[0].message == (
+        "the text quotes «блинчик был самым вкусным», and the passage is in no original text "
+        "of the answers this block cites (text spec story)"
+    )
+    # Not one passage, but two: each is named.
+    both = the_second()
+    both["blocks"][1]["text"] = "«блинчик был самым вкусным», и «все смеялись»."
+    problems, _source = problems_of(both, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote"), ("$.blocks[1].text", "quote")]
+    assert "все смеялись" in problems[1].message
+
+
+def test_a_quoted_passage_in_a_block_that_cites_no_answer_with_text_is_refused():
+    """A passage in quotes can only be the words of an answer with an original
+    text. A block that cites no such answer cannot quote anybody: whatever it
+    puts in quotes is refused."""
+    stranger = the_second()
+    stranger["blocks"][1]["source_refs"] = ["memory:m01"]  # a memory has no original text
+    stranger["blocks"][1]["text"] = (
+        "Запомнилось предложение продавца: «предложил самому приготовить блинчик»."
+    )
+    problems, _source = problems_of(stranger, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote")]
+    assert "in no original text" in problems[0].message
 
 
 # --- The word band ----------------------------------------------------------------------
