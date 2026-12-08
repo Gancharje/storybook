@@ -80,6 +80,8 @@ DERIVATIVE, ART = "derivative", "art"
 # What the job payload holds: the request and the place its file is made for.
 REQUEST = "request"
 TARGET = "target"
+# This module's operation of the job runner (``travelbook.jobs.registry``).
+OPERATION = "produce_component"
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 
@@ -506,6 +508,23 @@ def _fail(trip: Trip, request: ComponentRequest, revision: int) -> None:
         request.status = current.status
 
 
+def _kept(job: Job, request: ComponentRequest) -> dict | None:
+    """What an earlier attempt of this job kept (``jobs.services.checkpoint``):
+    the component it made. A job delivered twice answers what it kept and
+    makes nothing twice. What it kept counts only while it is still the
+    component of this request, and the request is ready: anything else is a
+    checkpoint of an attempt whose end did not stand, and the job makes its
+    request again (``produce`` decides what that comes to)."""
+    kept = job.result if isinstance(job.result, Mapping) else {}
+    named = kept.get("component")
+    if not isinstance(named, str) or request.status != lifecycle.READY:
+        return None
+    component = lifecycle.component_of(request)
+    if component is None or str(component.pk) != named:
+        return None
+    return dict(kept)
+
+
 def handle(job: Job) -> dict:
     """The handler of the job runner for the production of one request
     (``jobs.interface``): ``job.payload`` names the request and the place its
@@ -522,6 +541,9 @@ def handle(job: Job) -> dict:
     that is not a failed production. A request whose file cannot be made is
     failed here, and its refusal leaves as a 422 with the reason and the path
     that is wrong.
+
+    A job delivered twice (``job.result`` holds what an earlier attempt kept)
+    answers what it kept, and makes nothing twice.
     """
     payload = job.payload if isinstance(job.payload, Mapping) else {}
     try:
@@ -539,6 +561,9 @@ def handle(job: Job) -> dict:
         raise _unacceptable(
             Refused("the job names no request of this trip", path=f"$.payload.{REQUEST}")
         ) from None
+    kept = _kept(job, request)
+    if kept is not None:
+        return kept
     try:
         component = produce(job.trip, request, target=target, expected_revision=job.revision)
     except Refused as error:
@@ -561,6 +586,7 @@ __all__ = [
     "DERIVATIVE",
     "DOCUMENT",
     "MADE_BY",
+    "OPERATION",
     "Photo",
     "Refused",
     "Source",

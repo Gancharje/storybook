@@ -49,6 +49,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.errors import conflict as refuse_state
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage
+from travelbook.jobs import registry as job_registry
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import ObjectCandidate
@@ -833,6 +834,44 @@ def test_the_handler_returns_what_the_job_should_keep(world, trip, r):
     made = lifecycle.component_of(request)
     assert result == {"component": str(made.id), "content_hash": made.content_hash}
     assert status_of(request) == "ready" and Component.objects.count() == 1
+
+
+def test_the_production_is_the_handler_of_its_operation():
+    assert production.OPERATION == "produce_component"
+    assert production.OPERATION in job_registry.OPERATIONS
+    assert job_registry.handler_for(production.OPERATION) is production.handle
+
+
+def test_a_redelivery_answers_what_an_earlier_attempt_kept_and_makes_nothing_twice(
+    world, trip, r, monkeypatch
+):
+    request = queued(trip, ask(trip, r, "V01"))
+    first = production.handle(job_of(trip, request))
+    before = stored()
+    again = job_of(trip, request)
+    again.result = first
+
+    def not_twice(*args, **kwargs):
+        raise AssertionError("a redelivery of a job makes nothing twice")
+
+    monkeypatch.setattr(production, "produce", not_twice)
+    assert production.handle(again) == first
+    assert Component.objects.count() == 1 and stored() == before
+
+
+def test_a_checkpoint_that_stands_no_more_is_not_answered(world, trip, r):
+    # What an attempt kept that did not stand: no component of that name, or
+    # none of this request. The job makes its request.
+    for kept in (
+        {"component": str(uuid.uuid4()), "content_hash": "0" * 64},
+        {"component": "not-an-id"},
+        {},
+    ):
+        request = queued(trip, ask(trip, r, "V01", role="detail"))
+        job = job_of(trip, request)
+        job.result = kept
+        result = production.handle(job)
+        assert result["component"] == str(lifecycle.component_of(request).pk)
 
 
 # --- What a photo record must be ---------------------------------------------------
