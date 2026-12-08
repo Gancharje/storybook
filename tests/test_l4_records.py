@@ -1,0 +1,429 @@
+"""What a run of L4 writes, and what it leaves alone: the claims it applies
+-- a stored selection is not stored again, a contradicting claim is linked to
+the one it corrects --, the memories it creates and extends without taking
+anything away, the requests it asks for as a candidate of its producer, the
+action it keeps and never executes, and the answers that stay uncovered when
+the output is refused or does not fit a call.
+
+The answers are real (``tests.test_interview_kit``, ``tests.l4``); the outputs
+are built here and applied through the handler against a stand-in of the
+gateway, which runs the validators. No model is called.
+"""
+
+import json
+
+import pytest
+from django.test import override_settings
+
+from tests import l4 as mine
+from tests.l1 import Gateway
+from tests.l2 import Model
+from tests.test_interview_kit import Book, new_key
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from travelbook.core.errors import ApiError
+from travelbook.interview import services
+from travelbook.knowledge import l2, l4
+from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory
+
+pytestmark = pytest.mark.django_db
+
+CUE = mine.CUE_TEXT
+
+
+@pytest.fixture
+def book(trip, models_in_settings):
+    """The trip of the kit with the plan of ``pe-07`` in force."""
+    planned = Book(trip).begin()
+    planned.plan(planned.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    return planned
+
+
+@pytest.fixture
+def world(book):
+    """The walked trip, with the references of its answers by their text:
+    four of the funnel, and the story of the example."""
+    mine.walked(book)
+    book.read = mine.pending_of(book)
+    book.entries = {entry.text: entry for entry in book.read.entries if entry.text}
+    return world_fix(book)
+
+
+def world_fix(book):
+    """The answers of the funnel, and the story, apart."""
+    book.in_funnel = [entry for entry in book.read.entries if entry.funnel]
+    book.story = [entry for entry in book.read.entries if not entry.funnel]
+    return book
+
+
+def evening_claim(world, **given) -> dict:
+    """A stated claim about the evening, from the words of the cue, with an
+    exact excerpt of them."""
+    cue = world.entries[CUE]
+    claim = mine.claim_entry(
+        "k01",
+        world.aliases["topic:food"],
+        world.aliases["topic:food"],
+        "led_to_quiet",
+        "yes",
+        sources=[cue.ref],
+        excerpt="длинный вечер",
+    )
+    claim.update(given)
+    return claim
+
+
+def evening_memory(world, **given) -> dict:
+    """A memory of the evening: the words of the cue, the claim of this
+    response, and no photo."""
+    cue = world.entries[CUE]
+    return mine.memory_entry(
+        "m01",
+        [cue.ref],
+        "Вечер у воды, свет и тишина.",
+        claim_refs=["claim:k01"],
+        topic_refs=[world.aliases["topic:food"]],
+        **given,
+    )
+
+
+def the_scene(world) -> dict:
+    """The request of the handoff's example, about the memory of this
+    response, citing the words of the cue."""
+    return mine.scene_entry("r1", "memory:m01", "memory:m01", [world.entries[CUE].ref])
+
+
+def run(world, response, **job) -> dict:
+    return mine.run(world.trip, mine.payload_of(world), Gateway(response), **job)
+
+
+def claim_of(trip, predicate: str) -> Claim:
+    return Claim.objects.get(trip=trip, predicate=predicate)
+
+
+def memory_ref(memory) -> str:
+    from travelbook.knowledge import refs
+
+    return str(refs.memory_ref(memory))
+
+
+# --- What a run writes ----------------------------------------------------------
+
+
+def test_a_run_applies_claims_memories_and_requests_and_keeps_the_action(world):
+    before = mine.counts(world.trip)
+    response = mine.response(
+        claims=[evening_claim(world)],
+        memories=[evening_memory(world)],
+        requests=[the_scene(world)],
+        act=mine.action(
+            "invite_story",
+            target_ref=world.aliases["topic:food"],
+            question="Расскажете, чем вечер закончился?",
+        ),
+        fallbacks=[mine.action("continue_funnel")],
+    )
+    result = run(world, response)
+
+    [entry] = result["extractions"]
+    assert (entry["reused"], entry["covered"]) == (False, 5)
+    extraction = mine.applied(world.trip)
+    assert entry["extraction_id"] == str(extraction.id)
+    assert extraction.answer_refs == [entry.ref for entry in world.read.entries]
+    assert extraction.counts == {
+        "claims": 1,
+        "claims_duplicate": 0,
+        "memories_created": 1,
+        "memories_updated": 0,
+        "requests": 1,
+    }
+    [claim] = Claim.objects.filter(trip=world.trip, predicate="led_to_quiet")
+    assert (claim.status, claim.excerpt) == ("user_confirmed", "длинный вечер")
+    # The excerpt was compared with the answer it cites: its evidence is
+    # verified, not merely recorded.
+    [evidence] = Evidence.objects.filter(
+        trip=world.trip, source_ref=world.entries[CUE].ref, target_ref__startswith="claim:"
+    )
+    assert evidence.status == "verified"
+    [memory] = Memory.objects.filter(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    assert list(memory.claims.all()) == [claim]
+    assert (memory.original_answer_refs, memory.event_asset_ids, memory.context_asset_ids) == (
+        [world.entries[CUE].ref],
+        [],
+        [],
+    )
+    [asked] = world.trip.component_requests.filter(producer="L4")
+    assert (asked.type, asked.role, asked.status) == ("V08", "scene", "candidate")
+    assert asked.payload["memory_ref"] == f"memory:{memory.id}"
+    # The action and its fallbacks are kept exactly as they were proposed,
+    # and nothing of them is executed: the plan and the session stand as they
+    # were, and no funnel was created.
+    assert extraction.action["type"] == "invite_story"
+    assert extraction.action["question"] == "Расскажете, чем вечер закончился?"
+    assert [fallback["type"] for fallback in extraction.fallback_actions] == ["continue_funnel"]
+    assert mine.counts(world.trip) == (
+        before[0] + 1,
+        before[1] + 1,
+        before[2] + 1,
+        before[3] + 1,
+        before[4],
+        before[5] + 2,
+    )
+
+
+def test_a_stored_selection_is_not_stored_again(world):
+    """The claim the interview itself stored -- what the person chose at the
+    second stage -- is not stored again: the response's local ID names the
+    claim that is there, and the run counts it."""
+    stored = claim_of(world.trip, "sensory")
+    cue = world.entries[CUE]
+    duplicate = mine.claim_entry(
+        "k01",
+        stored.subject_ref,
+        stored.scope_ref,
+        "sensory",
+        "some_dishes_too_spicy",
+        sources=[stored.source_refs[0]],
+        excerpt=None,
+    )
+    memory = mine.memory_entry(
+        "m01",
+        [cue.ref],
+        "Вечер у воды.",
+        claim_refs=["claim:k01"],
+        topic_refs=[world.aliases["topic:food"]],
+    )
+    result = run(world, mine.response(claims=[duplicate], memories=[memory]))
+
+    assert result["claims_duplicate"] == 1
+    assert Claim.objects.filter(trip=world.trip, predicate="sensory").count() == 1
+    # The memory cites the claim that was already there.
+    [made] = Memory.objects.filter(trip=world.trip, summary="Вечер у воды.")
+    assert list(made.claims.all()) == [stored]
+
+
+def test_a_contradicting_claim_is_linked_to_the_one_it_corrects(world):
+    stored = claim_of(world.trip, "sensory")
+    contradicts = mine.claim_entry(
+        "k01",
+        stored.subject_ref,
+        stored.scope_ref,
+        "sensory",
+        "all_dishes_too_spicy",
+        sources=[stored.source_refs[0]],
+        excerpt=None,
+    )
+    run(world, mine.response(claims=[contradicts]))
+
+    corrected = Claim.objects.get(pk=stored.pk)
+    assert (corrected.status, corrected.value) == (stored.status, stored.value)
+    correcting = Claim.objects.get(trip=world.trip, value="all_dishes_too_spicy")
+    assert correcting.supersedes == stored
+    # Nothing was erased: the claim that stood keeps its evidence.
+    assert Evidence.objects.filter(trip=world.trip, target_ref=f"claim:{stored.id}")
+
+
+def test_a_memory_is_extended_and_keeps_everything_it_held(world):
+    run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
+    first = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    photo = world.aliases["asset:p02"]
+    Memory.objects.filter(pk=first.pk).update(context_asset_ids=[photo])
+    first.refresh_from_db()
+
+    services.story(world.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    story = mine.pending_of(world).entries[-1]
+    assert story.kind == "story"
+    # The claim of the second run cites the story it was made from: the cue,
+    # covered by the run before, is not what this call was shown.
+    ended = mine.claim_entry(
+        "k02",
+        world.aliases["topic:food"],
+        world.aliases["topic:food"],
+        "ended_quietly",
+        "yes",
+        sources=[story.ref],
+        excerpt=None,
+    )
+    response = mine.response(
+        claims=[ended],
+        memories=[
+            mine.memory_entry(
+                "m01",
+                [story.ref],
+                "Вечер у воды, и он был тихий.",
+                existing=memory_ref(first),
+                claim_refs=["claim:k02"],
+                topic_refs=[world.aliases["topic:street"]],
+                contexts=[world.aliases["asset:p01"]],
+                constraints=["Не изображать последующее действие как факт"],
+                priority="high",
+            )
+        ],
+    )
+    run(world, response)
+
+    kept = Memory.objects.get(pk=first.pk)
+    assert kept.original_answer_refs == [world.entries[CUE].ref, story.ref]
+    assert sorted(kept.context_asset_ids) == sorted([photo, world.aliases["asset:p01"]]), (
+        "the photo it held stays, and the one the story added is joined to it"
+    )
+    assert world.aliases["topic:food"] in kept.topic_refs
+    assert world.aliases["topic:street"] in kept.topic_refs
+    assert sorted(claim.predicate for claim in kept.claims.all()) == [
+        "ended_quietly",
+        "led_to_quiet",
+    ]
+    assert (kept.summary, kept.priority) == ("Вечер у воды, и он был тихий.", "high")
+    assert kept.visual_constraints == ["Не изображать последующее действие как факт"]
+    # The answer the memory was extended with is kept as its evidence.
+    assert Evidence.objects.filter(trip=world.trip, source_ref=story.ref).exists()
+    extraction = (
+        Extraction.objects.filter(trip=world.trip, status="applied").order_by("-created_at").first()
+    )
+    assert extraction.counts["memories_updated"] == 1
+
+
+def test_a_memory_without_a_photo_is_preserved(world):
+    run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
+    kept = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    services.story(world.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    response = mine.response(
+        memories=[
+            mine.memory_entry(
+                "m01",
+                [entry.ref for entry in mine.pending_of(world).entries if entry.kind == "story"],
+                "Другой вечер, у костра.",
+            )
+        ]
+    )
+    run(world, response)
+
+    after = Memory.objects.get(pk=kept.pk)
+    assert (after.summary, after.active, after.event_asset_ids) == (
+        "Вечер у воды, свет и тишина.",
+        True,
+        [],
+    )
+    assert Memory.objects.filter(trip=world.trip).count() == 2
+
+
+def test_an_invalid_request_refuses_the_output_and_keeps_nothing(world):
+    before = mine.counts(world.trip)
+    broken = the_scene(world)
+    broken["payload"]["memory_ref"] = "memory:nowhere"
+    with pytest.raises(ApiError) as caught:
+        run(world, mine.response(claims=[evening_claim(world)], requests=[broken]))
+    assert (caught.value.status, caught.value.code) == (422, "invalid_contract")
+    # The claims and the memories of the refused answer are not stored either:
+    # nothing was kept. The answers wait for the boundary that follows.
+    assert mine.counts(world.trip) == (*before[:4], 1, before[5])
+    assert l4.extraction_state(world.trip)["pending"] == 5
+
+
+# --- When the input does not fit one call --------------------------------------------
+
+
+def per_chunk(prompt) -> dict:
+    """What the model answers for each chunk: nothing but what it must."""
+    return mine.response()
+
+
+def every_chunk(answer) -> Model:
+    """A gateway whose one answer serves every call, as the chunks need."""
+    return Model(answer)
+
+
+def budget_between(world) -> int:
+    """A budget the whole input does not fit and each chunk does: between the
+    largest chunk and the whole input, as the estimate measures them. The read
+    is taken now, with every answer the trip holds."""
+    read = mine.pending_of(world)
+
+    def size(entries, current=None):
+        return l2.estimate_tokens(
+            l4.serialize(read.context(entries=entries, current_funnel=current))
+        )
+
+    base = size(())
+    groups: dict = {}
+    for entry in read.entries:
+        groups.setdefault(entry.funnel, []).append(entry)
+    largest = max(size(entries, name) - base for name, entries in groups.items())
+    whole = size(read.entries)
+    assert largest < whole - base
+    budget = base + largest + (whole - base - largest) // 2
+    with override_settings(L4_INPUT_TOKENS=budget):
+        plan = l4.chunks(read)
+    assert [chunk.funnel for chunk in plan] == list(groups), (base, largest, whole, budget)
+    return budget
+
+
+def widen(world) -> None:
+    """A second story, long enough that the whole input and the largest chunk
+    are comfortably apart."""
+    services.story(
+        world.trip, text="Ещё один рассказ о вечере у воды, " * 80, idempotency_key=new_key()
+    )
+
+
+def test_the_input_is_chunked_by_funnel_and_nothing_is_cut(world, settings):
+    widen(world)
+    settings.L4_INPUT_TOKENS = budget_between(world)
+    read = mine.pending_of(world)
+    result = mine.run(world.trip, mine.payload_of(world), every_chunk(per_chunk))
+
+    assert result["asked"] is True
+    assert result["covered"] == len(read.entries)
+    extractions = list(Extraction.objects.filter(trip=world.trip, status="applied"))
+    assert len(extractions) == 2, "one run, one row per chunk"
+    # Every answer is covered exactly once: nothing was cut, nothing twice.
+    covered = [ref for extraction in extractions for ref in extraction.answer_refs]
+    assert sorted(covered) == sorted(entry.ref for entry in read.entries)
+
+
+def test_each_chunk_is_asked_with_its_own_funnel(world, settings):
+    widen(world)
+    settings.L4_INPUT_TOKENS = budget_between(world)
+    read = mine.pending_of(world)
+    asked = []
+
+    def remember(prompt):
+        asked.append(prompt)
+        return mine.response()
+
+    mine.run(world.trip, mine.payload_of(world), every_chunk(remember))
+    assert len(asked) == 2
+
+    def context_of(prompt) -> dict:
+        return json.loads(prompt.user)
+
+    in_funnel = [entry for entry in read.entries if entry.funnel]
+    stories = [entry for entry in read.entries if not entry.funnel]
+    [funnel_chunk, stories_chunk] = asked
+    assert [entry["id"] for entry in context_of(funnel_chunk)["answers"]] == [
+        entry.ref for entry in in_funnel
+    ]
+    # The chunk names the funnel the answers were asked in, as the plan in
+    # force described it.
+    current = context_of(funnel_chunk)["current_funnel"]
+    assert current["local_id"] == "f01"
+    assert current["scope_ref"] == read.funnels[0]["scope_ref"]
+    assert [entry["id"] for entry in context_of(stories_chunk)["answers"]] == [
+        entry.ref for entry in stories
+    ]
+    assert context_of(stories_chunk)["current_funnel"] is None
+
+
+def test_a_corpus_that_fits_no_chunk_is_refused(world, settings):
+    settings.L4_INPUT_TOKENS = 50
+    with pytest.raises(ApiError) as caught:
+        run(world, per_chunk)
+    assert (caught.value.status, caught.value.code, caught.value.retryable) == (
+        422,
+        "context_exceeded",
+        False,
+    )
+    failure = mine.failed(world.trip)
+    assert failure.failure["code"] == "context_exceeded"
+    # Nothing was cut and nothing was covered: the answers wait for the next
+    # boundary.
+    assert l4.extraction_state(world.trip)["pending"] == 5
