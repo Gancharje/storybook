@@ -95,6 +95,11 @@ STAGE_WORDS = {
     4: ("memory", "A memory", "Воспоминание"),
 }
 
+# The explicitly marked context-only frame (spec/01): a stage that shows the
+# real photos the funnel is built on and makes no hero. Its stage word is its
+# own, and the screen reads the flag next to the photos.
+CONTEXT_WORDS = ("context", "A photo for context", "Фото для контекста")
+
 OPEN, STOPPED, FINISHED = Session.Status.values
 
 
@@ -320,7 +325,10 @@ def _document(
     variant, its options and its photos exactly as the plan holds them, the
     flags the screen needs, and where the person is. Nothing is added,
     reordered or rewritten."""
-    kind, english, russian = STAGE_WORDS[number]
+    if variant.photo_context_only:
+        kind, english, russian = CONTEXT_WORDS
+    else:
+        kind, english, russian = STAGE_WORDS[number]
     label = _in(trip, english, russian)
     return {
         "interaction_id": str(ident),
@@ -330,6 +338,7 @@ def _document(
         "question": variant.question or variant.stage.question or label,
         "options": [{"id": option["id"], "label": option["label"]} for option in variant.options],
         "photos": _photos(trip, variant) if variant.photo_ids else [],
+        "context_only": variant.photo_context_only,
         "multiple": variant.kind == "multiple",
         "skip": "skip",
         "free_text": variant.kind == "cue",

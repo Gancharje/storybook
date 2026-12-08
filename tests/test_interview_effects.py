@@ -209,6 +209,31 @@ def test_a_photo_that_is_not_one_of_the_stage_is_refused(spicy):
     assert current(spicy) == shown
 
 
+def test_a_context_only_frame_is_marked_and_makes_no_hero(book):
+    """The explicitly marked context-only frame (spec/01) shows the real
+    photos the funnel is built on, under its own stage word and with the flag
+    the screen reads. A photo chosen there is a context choice: no hero is
+    set, and nothing is made of it."""
+    funnel = food(book)
+    funnel["steps"][2]["variants"][0]["photo_context_only"] = True
+    staged(book, funnel, drafting("n_one", "Один", scope=book.aliases[TOPIC]))
+
+    option(book, "n_one")
+    skip(book)
+    shown = current(book)
+    assert (shown["stage"], shown["kind"]) == (3, "context")
+    assert (shown["stage_label"], shown["context_only"]) == ("Фото для контекста", True)
+    assert len(shown["photos"]) == 1
+
+    result = say(book, shown, asset_id=shown["photos"][0]["ref"])
+    kept = Answer.objects.get(pk=result["answer_id"])
+    assert (kept.context_ref, kept.hero_ref, kept.status) == (book.aliases[P01], "", "answered")
+    # No hero anywhere, and nothing made of the photo chosen.
+    assert not Answer.objects.filter(trip=book.trip).exclude(hero_ref="").exists()
+    assert evidence_of(book, kept) == []
+    assert current(book)["stage"] == 4
+
+
 # --- A claim stays in the scope of its topic --------------------------------
 
 

@@ -58,6 +58,7 @@ SHOWN = {
     "question",
     "options",
     "photos",
+    "context_only",
     "multiple",
     "skip",
     "free_text",
@@ -129,6 +130,8 @@ def test_what_is_read_is_what_the_session_shows_and_the_state_it_is_in(spicy):
     say(spicy, option_ids=["s2_spicy"])
     hero = current(spicy)
     assert (hero["stage"], hero["stage_label"], hero["kind"]) == (3, "Главное фото", "hero")
+    # A leading-photo stage is not a context-only frame.
+    assert hero["context_only"] is False
     assert len(hero["photos"]) >= 1
     assert [set(photo) for photo in hero["photos"]] == [{"ref", "thumb_url", "alt"}] * len(
         hero["photos"]
