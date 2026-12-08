@@ -27,13 +27,14 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch
 
 from travelbook.catalog.refs import component_ref
 from travelbook.contracts.problems import refusal
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.models import (
+    EditorialPlan,
     Manuscript,
     ManuscriptBlock,
     NarrativeText,
@@ -238,6 +239,9 @@ def manuscript_view(trip) -> dict[str, Any]:
         "motif": plan.motif or None,
         "voice": plan.voice,
         "concept": plan.concept,
+        # The version of the manuscript as a whole: the number of unit writes
+        # stored for this plan (ADR-0046).
+        "text_version": plan.text_version,
     }
     expected = 0
     for unit in units:
@@ -452,6 +456,10 @@ def apply_write(
             ManuscriptBlock.objects.bulk_create(
                 _blocks(trip, specs, source, read, revision.number, model_call_id, manuscript)
             )
+            # The version of the manuscript as a whole: one more write of a
+            # unit stored for this plan (ADR-0046). The counter is the one
+            # field of a plan that changes after the plan is made.
+            EditorialPlan.objects.filter(pk=unit.plan_id).update(text_version=F("text_version") + 1)
             return manuscript
     except IntegrityError:
         earlier = Manuscript.objects.filter(model_call_id=model_call_id).first()

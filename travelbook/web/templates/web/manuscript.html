@@ -8,7 +8,7 @@ becomes one on the page. No identifier and no source is shown here.
 {% block title %}Manuscript · {{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
 {% block content %}
 <h1>{{ manuscript.plan.title|default:"Manuscript" }}</h1>
-<p class="meta">{{ trip.name|default:"Untitled trip" }} · revision {{ manuscript.revision }} · {% if manuscript.complete %}complete{% else %}not complete{% endif %}</p>
+<p class="meta">{{ trip.name|default:"Untitled trip" }} · revision {{ manuscript.revision }} · {% if manuscript.complete %}complete{% else %}not complete{% endif %}{% if manuscript.plan %} · text version {{ manuscript.plan.text_version }}{% endif %}</p>
 {% if manuscript.plan.motif %}<p class="meta">Motif: {{ manuscript.plan.motif }}</p>{% endif %}
 {% for unit in manuscript.units %}
 <section class="panel">

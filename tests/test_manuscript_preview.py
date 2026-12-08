@@ -165,6 +165,9 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
     body = bodies[0]
     assert set(body) == {"trip_id", "revision", "plan", "complete", "units"}
     assert (body["trip_id"], body["revision"], body["complete"]) == (str(trip.id), 1, True)
+    # The text version is the number of unit writes stored for the plan: two
+    # units written once, and one of them written again.
+    assert body["plan"]["text_version"] == 3
     assert body["plan"] == {
         "id": str(book.plan.id),
         "number": 1,
@@ -172,6 +175,7 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
         "motif": PLAN["motif"],
         "voice": PLAN["voice"],
         "concept": PLAN["concept"],
+        "text_version": 3,
     }
     # Every unit of the plan in its order, with the write in force of each.
     units = body["units"]
@@ -332,6 +336,7 @@ def test_the_owner_without_a_plan_sees_that_there_is_no_text_yet(trip):
     content = response.content.decode("utf-8")
     assert "This trip has no literary plan yet, so there is no text to show." in content
     assert "Not written yet." not in content and "revision 1 · not complete" in content
+    assert "text version" not in content  # no plan, no version of a text
 
 
 def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
@@ -342,6 +347,9 @@ def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
     content = response.content.decode("utf-8")
     assert f"<h1>{PLAN['title']}</h1>" in content
     assert "revision 1 · complete" in content
+    # The page states the version of the manuscript as a whole: both units
+    # written once.
+    assert "· text version 2" in content
     assert "Not written yet." not in content and "Motif:" not in content
     first, second = written.the_first(), written.the_second()
     texts = [block["text"] for writing in (first, second) for block in writing["blocks"]]
