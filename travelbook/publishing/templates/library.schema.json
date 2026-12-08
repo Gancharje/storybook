@@ -131,6 +131,7 @@
         },
         "label": {
           "description": "The words of a text slot the template owns -- the label of a generated scene, for one. Both languages are required; the renderer draws them on the slot's rect instead of asking for a component.",
+          "type": "object",
           "additionalProperties": false,
           "required": ["ru", "en"],
           "properties": {

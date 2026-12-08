@@ -364,6 +364,22 @@ def test_a_label_without_one_language_is_a_schema_violation(tmp_path):
     assert codes_of(path) == ["schema_violation"]
 
 
+@pytest.mark.parametrize("value", [None, "words", 3])
+def test_a_label_that_is_not_an_object_is_a_schema_violation(tmp_path, value):
+    """Found by the third review (N1): without a type, the schema ignored a
+    label that is not an object and the loader crashed on it instead of
+    reporting. The null, the string and the number are named at the member,
+    and nothing raises."""
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F76"
+    document["pages"][0]["slots"][2]["label"] = value
+    path = tmp_path / "label.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    (problem,) = library.problems([path])
+    assert problem.code == "schema_violation"
+    assert problem.path == "$.pages[0].slots[2].label"
+
+
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
 
 
