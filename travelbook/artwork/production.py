@@ -39,10 +39,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.db import InterfaceError, OperationalError
+from django.utils import timezone
 
 from travelbook.artwork import capabilities, evidence, images, photos, segmentation, services
 from travelbook.artwork.images import Refused
 from travelbook.catalog import lifecycle
+from travelbook.catalog.models import ComponentRequest
 from travelbook.contracts.problems import MAX_REPORTED
 from travelbook.core import refs
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
@@ -53,7 +56,7 @@ from travelbook.trips import services as trips
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from travelbook.catalog.models import Component, ComponentRequest
+    from travelbook.catalog.models import Component
     from travelbook.jobs.interface import Job
     from travelbook.trips.models import Trip
 
@@ -428,6 +431,13 @@ def produce(
             geometry=geometry,
             expected_revision=revision.number,
         )
+    except (OperationalError, InterfaceError):
+        # The outcome of the registration is unknown: the commit may have
+        # stood, and a component of this trip may name this file. A file a
+        # component names is never taken away -- the file stays, and what no
+        # component names is an orphan that the cleanup of PR-30 finds.
+        logger.warning("The registration of a file ended in a database error; its file stays.")
+        raise
     except BaseException as error:
         # Nothing of a file that is no component stays in the storage.
         try:
@@ -496,16 +506,35 @@ def _unacceptable(error: Refused) -> ApiError:
     )
 
 
-def _fail(trip: Trip, request: ComponentRequest, revision: int) -> None:
-    """queued → failed, for a job that could not make its request. A request
-    that was excluded meanwhile is left as it is."""
-    try:
-        current = _held(trip, request, revision)
-    except ApiError:
-        return  # excluded meanwhile, or not of this revision: nothing to fail
-    if lifecycle.may_move(current.status, lifecycle.FAILED):
-        services.fail(trip, current)
-        request.status = current.status
+def _settle_failed(request: ComponentRequest) -> None:
+    """The job of a request ended without its file: the request does not wait
+    for it any more. queued → failed, with a compare-and-set on the request's
+    revision: only a request that is still queued of the revision it was made
+    in moves. One that was excluded, made or retried meanwhile stays as it is,
+    and so does a request of a revision this job is not for.
+
+    One statement, and no trip lock: the registration this settles against
+    takes the request's row before the trip's (``catalog.lifecycle``), and a
+    second order of the locks here would let the two hold each other. A
+    request that a deleted trip took with it matches nothing, and nothing is
+    written."""
+    moved = ComponentRequest.objects.filter(
+        pk=request.pk,
+        status=lifecycle.QUEUED,
+        revision_id=request.revision_id,
+    ).update(status=lifecycle.FAILED, updated_at=timezone.now())
+    if moved:
+        request.status = lifecycle.FAILED
+
+
+def _lost(error: ApiError) -> bool:
+    """Whether a 409 says this job can never make its request: the trip moved
+    on to another revision, or the request was made in one the job is not
+    for. Such a job settles its request. A 409 about a state the request is
+    in -- a candidate, excluded, made for another place -- leaves it: nothing
+    is waiting that could be left behind."""
+    details = error.details if isinstance(error.details, Mapping) else {}
+    return "revision" in details and "status" not in details
 
 
 def _kept(job: Job, request: ComponentRequest) -> dict | None:
@@ -536,11 +565,13 @@ def handle(job: Job) -> dict:
     would be refused the same way.
 
     The job is made for a revision (``job.revision``). A request that was
-    excluded, or that was made in a later revision, a trip that changed, or a
-    request that is in no state to be made get 409 and are left as they are:
-    that is not a failed production. A request whose file cannot be made is
-    failed here, and its refusal leaves as a 422 with the reason and the path
-    that is wrong.
+    excluded, or that is in no state to be made, gets 409 and is left as it
+    is: that is not a failed production. A job whose trip moved on to another
+    revision, or whose request was made in one the job is not for, settles
+    its request on the way out: a request is never left waiting for a job
+    that cannot make it. A request whose file cannot be made is failed here,
+    and its refusal leaves as a 422 with the reason and the path that is
+    wrong.
 
     A job delivered twice (``job.result`` holds what an earlier attempt kept)
     answers what it kept, and makes nothing twice.
@@ -571,11 +602,14 @@ def handle(job: Job) -> dict:
         # that failed: the request waits for a job that names a place it can
         # be made for. Every other refusal is the request's material.
         if error.path != f"$.payload.{TARGET}":
-            _fail(job.trip, request, job.revision)
+            _settle_failed(request)
         raise _unacceptable(error) from error
     except ApiError as error:
-        if error.status != CONFLICT:
-            _fail(job.trip, request, job.revision)
+        # Every end but a state of the request itself settles it: it is never
+        # left waiting for a job that failed, or one whose revision the trip
+        # has left.
+        if error.status != CONFLICT or _lost(error):
+            _settle_failed(request)
         raise
     return {"component": str(component.id), "content_hash": component.content_hash}
 

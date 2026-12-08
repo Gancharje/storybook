@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.conf import settings
+from django.db import OperationalError
 from PIL import Image
 
 from tests import handoff
@@ -491,6 +492,36 @@ def test_a_file_whose_registration_fails_leaves_no_file_behind(world, trip, r, m
     assert status_of(request) == "ready"
 
 
+def test_a_file_whose_registration_ends_in_a_database_error_stays(world, trip, r, monkeypatch):
+    """The outcome of the commit is unknown: the file may be referenced by a
+    component that was written. It is not removed."""
+    request = queued(trip, ask(trip, r, "V01"))
+    before = stored()
+
+    def broken(*args, **fields):
+        raise OperationalError("the connection to the database dropped")
+
+    monkeypatch.setattr(lifecycle, "register_file", broken)
+    with pytest.raises(OperationalError):
+        production.produce(trip, request, target=(900, 600))
+    monkeypatch.undo()
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert len(stored()) == len(before) + 1
+
+
+def test_a_settle_moves_only_a_request_that_still_waits(world, trip, r):
+    request = queued(trip, ask(trip, r, "V01"))
+    lifecycle.exclude(trip, request)
+    # An excluded request is final: a late report of its job changes nothing.
+    production._settle_failed(request)
+    assert status_of(request) == "excluded"
+    # Nor does one that was made meanwhile.
+    made = queued(trip, ask(trip, r, "V01", role="detail"))
+    production.produce(trip, made, target=(900, 600))
+    production._settle_failed(made)
+    assert status_of(made) == "ready"
+
+
 def test_the_original_is_never_written_to_and_only_derivatives_are_added(world, trip, r):
     keys = [record_of(world, trip, name).original_key for name in ("asset:p01", "asset:p02")]
     before = [(key, P.sha256(read(key))) for key in keys]
@@ -741,7 +772,7 @@ def test_an_excluded_request_is_left_alone_by_a_job(world, trip, r):
     assert conflict(production.produce, trip, request).details == {"status": "excluded"}
 
 
-def test_a_stale_job_leaves_no_component_and_no_file(world, trip, r):
+def test_a_stale_job_settles_its_request_and_leaves_no_component_and_no_file(world, trip, r):
     first = queued(trip, ask(trip, r, "V01"))
     before = stored()
     # The job was made for the first revision; the trip moved on before it ran.
@@ -750,7 +781,9 @@ def test_a_stale_job_leaves_no_component_and_no_file(world, trip, r):
     error = conflict(production.handle, job)
     assert error.message == "The trip changed since this result was made."
     assert error.details == {"revision": 2, "expected_revision": 1}
-    assert status_of(first) == "queued"
+    # The request does not wait for a job of a revision nobody wants: it is
+    # failed, by a compare-and-set on its own revision.
+    assert status_of(first) == "failed"
     assert Component.objects.count() == 0 and stored() == before
 
 
