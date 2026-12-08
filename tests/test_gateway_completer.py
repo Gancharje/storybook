@@ -1,0 +1,850 @@
+"""The completer (PR-06): one logical call, from the configuration to the
+answer, over a scripted transport that stands in for the provider. A script
+here is never live evidence: it shows what the completer does with whatever
+comes back."""
+
+import ast
+import base64
+import json
+import logging
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from tests.test_gateway_transport import Scripted as BaseScripted
+from tests.test_gateway_transport import answer
+from travelbook.contracts.loader import schema_problems
+from travelbook.contracts.problems import Problem
+from travelbook.core.errors import ApiError
+from travelbook.gateway import completer, config
+from travelbook.gateway.completer import make_completer
+from travelbook.gateway.interface import Image, Prompt
+from travelbook.gateway.models import ModelCall
+from travelbook.gateway.transport import FixtureTransport, TransportError, Usage
+from travelbook.jobs.models import Job
+
+HERE = Path(__file__).resolve().parent
+SNAPSHOT = HERE / "fixtures" / "gateway" / "models_synthetic.json"
+# A synthetic output of the handoff's example, valid for the L1 contract.
+L1_TEXT = (HERE / "fixtures" / "handoff" / "examples" / "l1.json").read_text(encoding="utf-8")
+
+FLASH = "deepseek:v4@flash"
+GEMMA = "google:gemma@4-31b"
+GOOD = '{"issues": [], "summary": "A synthetic review written for a test."}'
+NOT_JSON = "This is not JSON, on purpose."
+VERSION = "c" * 64
+CENTS = Decimal("0.00000001")
+
+
+@pytest.fixture
+def snapshot(settings):
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+
+
+def review(**changes) -> Prompt:
+    fields = {
+        "operation": "l5_review",
+        "prompt_version": VERSION,
+        "system": "Return one JSON object.",
+        "user": "Review this synthetic manuscript.",
+    }
+    fields.update(changes)
+    return Prompt(**fields)
+
+
+def cost_of(prompt, *, repair=""):
+    """The estimate as the test computes it on its own: the handoff's reading
+    of a price, USD per million tokens, at the synthetic prices of L5."""
+    used, bound = completer.estimate(prompt, repair=repair)
+    total = used * Decimal("0.5") + bound * Decimal("1.5")
+    return (total / Decimal(1_000_000)).quantize(CENTS)
+
+
+def rows():
+    return list(ModelCall.objects.order_by("created_at", "attempt"))
+
+
+class Guard:
+    """Stands where the budget of PR-07 will: it writes down the order of
+    what it is asked, and refuses the attempts it was told to."""
+
+    def __init__(self, events=None, refuse=()):
+        self.events = events if events is not None else []
+        self.refuse = set(refuse)
+        self.outcomes = []
+
+    def reserve(self, call):
+        self.events.append(f"reserve {call.attempt} {call.status}")
+        if call.attempt in self.refuse:
+            raise ApiError(
+                "budget_exhausted",
+                "The budget has no room for this call.",
+                409,
+                {"attempt": call.attempt},
+                retryable=False,
+            )
+
+    def settle(self, call, outcome):
+        self.events.append(f"settle {call.attempt} {call.status}")
+        self.outcomes.append(outcome)
+
+
+class Scripted(BaseScripted):
+    """The scripted transport, writing ``ask`` into the events of the test."""
+
+    def __init__(self, *script, events=None):
+        super().__init__(*script)
+        self.events = [] if events is None else events
+
+    def complete(self, request):
+        self.events.append("ask")
+        return super().complete(request)
+
+
+def asking(transport, guard=None):
+    return make_completer(transport=transport, guard=guard)
+
+
+# --- 1. A valid answer ---------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_valid_answer_is_one_attempt_prepared_with_the_estimate_and_settled(snapshot):
+    events = []
+    script = Scripted(
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="chatcmpl_1", duration_ms=42)
+    )
+    script.events = events
+    guard = Guard(events)
+    completer_ = asking(script, guard)
+
+    result = completer_(review(), trip=object(), schema="l5_review")
+
+    assert len(script.requests) == 1
+    (row,) = rows()
+    expected = cost_of(review())
+    assert row.status == "succeeded" and row.error_category == ""
+    assert row.operation == "l5_review" and row.attempt == 1 and row.model == FLASH
+    assert row.estimated_cost_usd == expected  # the upper bound, kept apart
+    assert row.input_tokens == 1000 and row.output_tokens == 200 and row.reasoning_tokens is None
+    assert row.actual_cost_usd == Decimal("0.00080000")  # 1000 x 0.5 + 200 x 1.5, per million
+    assert row.actual_cost_usd < row.estimated_cost_usd
+    assert row.prompt_version == VERSION and row.config_version == "synthetic-test-snapshot-1"
+    # The dated price snapshot of the configuration, with its source.
+    assert row.price_snapshot == config.prices(FLASH).snapshot(FLASH)
+    assert row.price_snapshot["source"] == "synthetic test source"
+    assert row.provider_request_id == "chatcmpl_1" and row.duration_ms == 42
+    assert row.started_at is not None and row.finished_at is not None
+    assert len(row.request_fingerprint) == 64
+
+    assert result.data == json.loads(GOOD)
+    assert result.model_call_id == row.id
+    assert result.usage == {
+        "input_tokens": 1000,
+        "output_tokens": 200,
+        "reasoning_tokens": None,
+        "images": 0,
+    }
+    assert result.cost_usd == Decimal("0.00080000")
+
+    # Reserved before the provider was asked, settled after it answered.
+    assert events == ["reserve 1 prepared", "ask", "settle 1 succeeded"]
+    (outcome,) = guard.outcomes
+    assert outcome["status"] == "succeeded" and outcome["error_category"] is None
+    assert outcome["job_id"] is None and outcome["attempt"] == 1 and outcome["model"] == FLASH
+    assert outcome["estimated_cost_usd"] == str(expected)
+    assert outcome["actual_cost_usd"] == "0.00080000" and outcome["cost_known"] is True
+
+
+@pytest.mark.django_db
+def test_the_estimate_is_an_upper_bound_of_tokens_at_the_prices_of_the_snapshot(snapshot):
+    prompt = review(system="Синтетическая системная инструкция", user="Кириллический текст.")
+    used, bound = completer.estimate(prompt)
+    # One token per character (a Cyrillic character is one) and the framing.
+    assert used == len(prompt.system) + 16 + len(prompt.user) + 16
+    assert used == 86 and bound == config.OUTPUT_TOKENS["l5_review"] == 4000
+    assert cost_of(prompt) == Decimal("0.00604300")  # (86 x 0.5 + 4000 x 1.5) / 1e6
+
+    with_picture, _ = completer.estimate(
+        review(system=prompt.system, user=prompt.user, images=(Image(b"x", "image/png"),))
+    )
+    assert with_picture - used == completer.PHOTO_TOKENS == 2270
+
+
+# --- 2. An invalid output and the one repair -----------------------------------------------
+
+
+@pytest.mark.django_db
+def test_invalid_json_is_repaired_once_with_the_problems_added_to_the_same_request(snapshot):
+    events = []
+    script = Scripted(answer(NOT_JSON), answer(GOOD, usage=Usage(1000, 200)))
+    script.events = events
+    guard = Guard(events)
+
+    result = asking(script, guard)(review(), trip=None, schema="l5_review")
+
+    first, second = rows()
+    assert (first.attempt, second.attempt) == (1, 2)
+    assert first.request_fingerprint == second.request_fingerprint
+    assert (first.status, first.error_category) == ("failed", "invalid_output")
+    assert first.actual_cost_usd is None  # the provider reported no usage: nothing is guessed
+    assert second.status == "succeeded" and result.model_call_id == second.id
+    assert second.actual_cost_usd == Decimal("0.00080000")
+
+    assert len(script.requests) == 2
+    original, repair = script.requests
+    assert repair.messages[0] == original.messages[0]  # the same system text
+    text = repair.messages[1]["content"]
+    assert text.startswith(review().user)  # the same user turn...
+    note = text[len(review().user) :]
+    assert "$: not_json: The output is not JSON" in note  # ...with the problems added
+    assert repair.fingerprint == original.fingerprint
+    assert repair.max_output_tokens == original.max_output_tokens == 4000
+    assert repair.response_format is None
+    # The repair reserves more: the note is input too.
+    assert second.estimated_cost_usd > first.estimated_cost_usd
+
+    assert events == [
+        "reserve 1 prepared",
+        "ask",
+        "settle 1 failed",
+        "reserve 2 prepared",
+        "ask",
+        "settle 2 succeeded",
+    ]
+
+
+@pytest.mark.django_db
+def test_invalid_json_twice_is_the_contract_refused_with_no_third_call(snapshot):
+    script = Scripted(answer(NOT_JSON), answer("Still not JSON."), answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=None, schema="l5_review")
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("invalid_contract", 422, False)
+    assert error.details["problems"][0]["path"] == "$"
+    assert error.details["problems"][0]["code"] == "not_json"
+    first, second = rows()
+    assert error.details["model_call_id"] == str(second.id)
+    assert [(row.status, row.error_category) for row in (first, second)] == [
+        ("failed", "invalid_output"),
+        ("failed", "invalid_output"),
+    ]
+    assert len(script.requests) == 2 and ModelCall.objects.count() == 2  # no third call
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bound", [1, 2, 5])
+def test_no_setting_makes_a_third_call(snapshot, settings, bound):
+    settings.MAX_LLM_ATTEMPTS = bound
+    script = Scripted(answer(NOT_JSON), answer(NOT_JSON), answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=None, schema="l5_review")
+    assert caught.value.code == "invalid_contract"
+    assert len(script.requests) == min(bound, 2)
+    assert ModelCall.objects.count() == min(bound, 2)
+
+
+@pytest.mark.django_db
+def test_an_output_the_contract_refuses_is_repaired_once_with_its_problems(snapshot):
+    script = Scripted(answer('{"issues": [], "summary": 5}'), answer(GOOD))
+    result = asking(script)(review(), trip=None, schema="l5_review")
+
+    (first,) = [row for row in rows() if row.status == "failed"]
+    assert first.error_category == "invalid_output"
+    note = script.requests[1].messages[1]["content"][len(review().user) :]
+    assert "$.summary: type: must be a string" in note
+    assert result.data == json.loads(GOOD)
+
+
+@pytest.mark.django_db
+def test_the_contract_refused_twice_names_where(snapshot):
+    script = Scripted(answer('{"issues": []}'), answer('{"issues": [], "summary": null}'))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=None, schema="l5_review")
+
+    assert caught.value.code == "invalid_contract"
+    problems = caught.value.details["problems"]
+    assert problems[0]["path"] == "$.summary" and problems[0]["code"] == "type"
+
+
+def bland(data):
+    if "considered" in data["summary"]:
+        return []
+    return [Problem("$.summary", "bland", "The summary says nothing of the manuscript.")]
+
+
+@pytest.mark.django_db
+def test_what_the_layer_s_validator_refuses_is_repaired_once_and_then_refused(snapshot):
+    assert schema_problems("l5_review", json.loads(GOOD)) == []
+    script = Scripted(answer(GOOD), answer(GOOD.replace("synthetic", "considered")))
+    result = asking(script)(review(), trip=None, schema="l5_review", validate=bland)
+    assert "considered" in result.data["summary"] and len(script.requests) == 2
+
+    twice = Scripted(answer(GOOD), answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(twice)(review(), trip=None, schema="l5_review", validate=bland)
+    (problem,) = caught.value.details["problems"]
+    assert (problem["path"], problem["code"]) == ("$.summary", "bland")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("first_answer", "code", "word"),
+    [
+        (answer(GOOD[:-1], finish_reason="length"), "truncated", "cut off"),
+        (answer(GOOD, finish_reason="content_filter"), "not_completed", "content_filter"),
+        (answer(None, finish_reason="tool_calls", tool_calls=True), "tool_call", "no tool"),
+    ],
+)
+def test_a_cut_off_output_or_a_tool_call_is_refused_like_an_invalid_output_and_repaired_once(
+    snapshot, first_answer, code, word
+):
+    script = Scripted(first_answer, answer(GOOD, usage=Usage(1000, 200)))
+    result = asking(script)(review(), trip=None, schema="l5_review")
+
+    first, second = rows()
+    assert (first.status, first.error_category) == ("failed", "invalid_output")
+    assert second.status == "succeeded" and result.model_call_id == second.id
+    assert word in script.requests[1].messages[1]["content"]
+
+
+@pytest.mark.django_db
+def test_an_output_cut_off_twice_is_refused_and_never_accepted(snapshot):
+    cut = answer(GOOD, finish_reason="length")
+    script = Scripted(cut, cut, answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=None, schema="l5_review")
+    assert caught.value.code == "invalid_contract"
+    assert caught.value.details["problems"][0]["code"] == "truncated"
+    assert len(script.requests) == 2
+
+
+# --- 3. What the transport raises ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raised", "code", "status", "retryable", "row_status", "actual", "known"),
+    [
+        (
+            TransportError("rate_limited", retry_after=7.5),
+            "rate_limited",
+            429,
+            True,
+            "failed",
+            0,
+            True,
+        ),
+        (TransportError("server_error"), "provider_unavailable", 503, True, "unknown", None, False),
+        (TransportError("timeout"), "outcome_unknown", 504, False, "unknown", None, False),
+        (TransportError("connection"), "outcome_unknown", 504, False, "unknown", None, False),
+        (TransportError("refused"), "provider_refused", 502, False, "failed", 0, True),
+        (TransportError("bad_request"), "provider_refused", 502, False, "failed", 0, True),
+        (TransportError("protocol"), "provider_unavailable", 502, False, "failed", None, False),
+        (TransportError("no_fixture"), "no_fixture", 503, False, "failed", 0, True),
+    ],
+)
+@pytest.mark.django_db
+def test_what_the_transport_raises_is_one_attempt_and_a_safe_error(
+    snapshot, raised, code, status, retryable, row_status, actual, known
+):
+    # A valid answer waits behind the failure: it must not be taken.
+    script = Scripted(raised, answer(GOOD))
+    guard = Guard()
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=None, schema="l5_review")
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == (code, status, retryable)
+    # The fixed sentence of the category for the caller, and nothing else.
+    assert error.message == completer.SEEING[raised.category][1]
+    assert error.details["category"] == raised.category
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__ is True
+    assert len(script.requests) == 1  # no repair after any of these
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == (row_status, raised.category)
+    assert row.actual_cost_usd == (None if actual is None else Decimal(actual))
+    # An attempt that may have been billed keeps its estimate as its cost.
+    assert row.estimated_cost_usd == cost_of(review())
+    assert row.input_tokens is None and row.output_tokens is None
+    assert error.details["model_call_id"] == str(row.id)
+
+    (outcome,) = guard.outcomes
+    assert outcome["cost_known"] is known
+    assert outcome["estimated_cost_usd"] == str(row.estimated_cost_usd)
+    assert outcome["actual_cost_usd"] == (None if actual is None else "0.00000000")
+
+
+@pytest.mark.django_db
+def test_the_retry_after_of_a_rate_limit_is_kept(snapshot):
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(TransportError("rate_limited", retry_after=7.5)))(
+            review(), trip=None, schema="l5_review"
+        )
+    assert caught.value.details["retry_after"] == 8  # whole seconds, never rounded down
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(TransportError("rate_limited")))(review(), trip=None, schema="l5_review")
+    assert caught.value.details["retry_after"] is None
+
+
+@pytest.mark.django_db
+def test_the_refusal_of_credentials_says_what_to_check_and_shows_nothing(
+    snapshot, caplog, settings
+):
+    caplog.set_level(logging.DEBUG, logger="travelbook")
+    key = "SENTINEL-LIVE-CREDENTIAL-0123456789"
+    settings.RUNWARE_API_KEY = key
+    script = Scripted(TransportError("refused", provider_request_id="req_1"), answer(GOOD))
+
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=None, schema="l5_review")
+
+    error = caught.value
+    assert (error.code, error.status) == ("provider_refused", 502) and error.retryable is False
+    assert "RUNWARE_API_KEY" in error.message  # the name of the setting to check...
+    assert key not in error.message  # ...never its value
+    assert key not in caplog.text and key not in json.dumps(error.payload())
+    assert "provider" in error.message.lower()
+
+
+@pytest.mark.django_db
+def test_an_answer_that_is_not_what_the_api_documents_is_refused_without_a_repair(snapshot):
+    script = Scripted(answer(GOOD, choices=0), answer(GOOD))
+    guard = Guard()
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=None, schema="l5_review")
+    assert (caught.value.code, caught.value.status) == ("provider_unavailable", 502)
+    assert len(script.requests) == 1
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("failed", "protocol")
+
+
+# --- 4. Usage and cost as the provider reports them ----------------------------------------
+
+
+@pytest.mark.django_db
+def test_no_usage_reported_leaves_the_actual_unknown_and_the_estimate_held(snapshot):
+    guard = Guard()
+    result = asking(Scripted(answer(GOOD)), guard)(review(), trip=None, schema="l5_review")
+
+    (row,) = rows()
+    assert row.status == "succeeded"  # the answer is valid...
+    assert (row.input_tokens, row.output_tokens, row.reasoning_tokens) == (None, None, None)
+    assert row.actual_cost_usd is None  # ...and no number is guessed for it
+    assert row.estimated_cost_usd == cost_of(review())
+    assert result.cost_usd is None
+    assert result.usage == {
+        "input_tokens": None,
+        "output_tokens": None,
+        "reasoning_tokens": None,
+        "images": 0,
+    }
+    (outcome,) = guard.outcomes
+    assert outcome["cost_known"] is False  # the estimate stays what the budget counts
+    assert outcome["estimated_cost_usd"] == str(row.estimated_cost_usd)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("usage", "expected", "actual"),
+    [
+        (Usage(1000, 200), (1000, 200, None), Decimal("0.00080000")),
+        # Reasoning is counted in the completion usage by the API: 800 are billed.
+        (Usage(1000, 800, 300), (1000, 800, 300), Decimal("0.00170000")),
+        (Usage(0, 0), (0, 0, None), Decimal("0.00000000")),
+    ],
+)
+def test_reported_usage_is_kept_as_reported_and_priced_with_the_snapshot(
+    snapshot, usage, expected, actual
+):
+    result = asking(Scripted(answer(GOOD, usage=usage)))(review(), trip=None, schema="l5_review")
+    (row,) = rows()
+    assert (row.input_tokens, row.output_tokens, row.reasoning_tokens) == expected
+    assert row.actual_cost_usd == result.cost_usd == actual
+
+
+@pytest.mark.django_db
+def test_a_cost_the_provider_returns_is_used_only_when_it_reports_no_usage(snapshot):
+    reported = asking(Scripted(answer(GOOD, cost_usd=Decimal("0.00012345"))))(
+        review(), trip=None, schema="l5_review"
+    )
+    assert rows()[0].actual_cost_usd == reported.cost_usd == Decimal("0.00012345")
+
+    both = asking(Scripted(answer(GOOD, usage=Usage(1000, 200), cost_usd=Decimal("9"))))(
+        review(), trip=None, schema="l5_review"
+    )
+    # With a usage, the cost comes from it and the price snapshot.
+    assert rows()[1].actual_cost_usd == both.cost_usd == Decimal("0.00080000")
+
+
+@pytest.mark.django_db
+def test_an_invalid_answer_that_was_billed_is_settled_for_what_it_cost(snapshot):
+    guard = Guard()
+    script = Scripted(
+        answer(NOT_JSON, usage=Usage(1000, 400)), answer(GOOD, usage=Usage(1200, 200))
+    )
+    asking(script, guard)(review(), trip=None, schema="l5_review")
+
+    first, second = rows()
+    assert first.status == "failed" and first.actual_cost_usd == Decimal("0.00110000")
+    assert second.actual_cost_usd == Decimal("0.00090000")
+    assert [outcome["cost_known"] for outcome in guard.outcomes] == [True, True]
+
+
+@pytest.mark.django_db
+def test_the_actual_above_the_estimate_is_recorded_as_it_came(snapshot):
+    # The estimate is an upper bound of the tokens; what the provider reports is
+    # what is kept, even above it.
+    result = asking(Scripted(answer(GOOD, usage=Usage(9_000_000, 9_000_000))))(
+        review(), trip=None, schema="l5_review"
+    )
+    (row,) = rows()
+    assert row.actual_cost_usd == Decimal("18.00000000") > row.estimated_cost_usd
+    assert result.cost_usd == Decimal("18.00000000")
+
+
+# --- 5. The vision request -----------------------------------------------------------------
+
+
+def vision(data, media_type="image/webp", selector="asset:one") -> Prompt:
+    return review(
+        operation="l1",
+        system="Describe only what is visible.",
+        user="asset:one, 100 x 100.",
+        images=(Image(data=data, media_type=media_type),),
+        selector=selector,
+    )
+
+
+def test_the_handoff_example_is_a_valid_l1_output():
+    assert schema_problems("l1", json.loads(L1_TEXT)) == []
+
+
+@pytest.mark.django_db
+def test_the_vision_call_carries_one_picture_as_a_data_uri_of_the_caller_s_bytes(snapshot):
+    import base64
+
+    picture = b"\xff\xd8\xff\xe0 synthetic proxy, oriented and stripped"
+    script = Scripted(answer(L1_TEXT, usage=Usage(2270, 500)))
+    result = asking(script)(vision(picture), trip=None, schema="l1")
+
+    request = script.requests[0]
+    assert request.model == GEMMA and request.operation == "l1" and request.selector == "asset:one"
+    system, user = request.messages
+    assert system == {"role": "system", "content": "Describe only what is visible."}
+    text, image = user["content"]
+    assert text == {"type": "text", "text": "asset:one, 100 x 100."}
+    assert image["type"] == "image_url"
+    url = image["image_url"]["url"]
+    assert url.startswith("data:image/webp;base64,")
+    assert base64.b64decode(url.split(",", 1)[1]) == picture
+    # No address and no path in what is sent.
+    serialized = json.dumps(request.body())
+    assert "http" not in serialized and "private-media" not in serialized and "\\" not in serialized
+
+    (row,) = rows()
+    assert row.status == "succeeded" and row.model == GEMMA
+    used, bound = completer.estimate(vision(picture))
+    gemma = (used * Decimal("1") + bound * Decimal("2")) / Decimal(1_000_000)  # $1 in, $2 out
+    assert row.estimated_cost_usd == gemma.quantize(CENTS)
+    assert result.model_call_id == row.id and result.usage["images"] == 1
+
+
+@pytest.mark.django_db
+def test_the_fingerprint_is_one_for_one_request_and_moves_with_the_picture(snapshot):
+    for data in (b"picture A", b"picture A", b"picture B"):
+        asking(Scripted(answer(L1_TEXT)))(vision(data), trip=None, schema="l1")
+
+    same, again, other = rows()
+    assert same.request_fingerprint == again.request_fingerprint
+    assert other.request_fingerprint != same.request_fingerprint
+    assert len({same.request_fingerprint, other.request_fingerprint}) == 2
+
+
+@pytest.mark.django_db
+def test_a_picture_for_a_model_that_reads_none_is_refused_before_anything_is_written(
+    snapshot, settings
+):
+    settings.RUNWARE_MODEL_L1 = FLASH  # the snapshot lists it as text only
+    script = Scripted(answer(L1_TEXT))
+    with pytest.raises(config.ConfigError, match=r"RUNWARE_MODEL_L1.*reads no image"):
+        asking(script)(vision(b"bytes"), trip=None, schema="l1")
+    assert script.requests == [] and ModelCall.objects.count() == 0
+
+
+def test_the_gateway_reads_no_storage_the_picture_comes_from_the_caller():
+    gateway = Path(config.__file__).resolve().parent
+    for path in gateway.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        typing_only = {
+            id(inner)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)
+            for inner in ast.walk(node)
+        }
+        imported = {
+            node.module or ""
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and id(node) not in typing_only
+        } | {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Import) and id(node) not in typing_only
+            for alias in node.names
+        }
+        assert not any(
+            name.startswith(("travelbook.core.storage", "django.core.files", "travelbook.trips"))
+            for name in imported
+        ), path.name
+        assert "MEDIA_ROOT_PRIVATE" not in path.read_text(encoding="utf-8")
+
+
+# --- The guard of PR-07 --------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_call_the_guard_refuses_is_over_before_anything_is_asked_and_its_record_says_so(snapshot):
+    events = []
+    script = Scripted(answer(GOOD))
+    script.events = events
+    guard = Guard(events, refuse={1})
+
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=None, schema="l5_review")
+
+    assert (caught.value.code, caught.value.status) == ("budget_exhausted", 409)
+    assert script.requests == []
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("failed", "budget")
+    assert row.actual_cost_usd == 0 and row.started_at is None and row.finished_at is not None
+    assert row.estimated_cost_usd == cost_of(review())  # what it would have cost is kept
+    assert events == ["reserve 1 prepared"]  # nothing to settle: nothing was reserved
+
+
+@pytest.mark.django_db
+def test_the_guard_stands_in_front_of_the_repair_too(snapshot):
+    events = []
+    script = Scripted(answer(NOT_JSON), answer(GOOD))
+    script.events = events
+    guard = Guard(events, refuse={2})
+
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=None, schema="l5_review")
+
+    assert caught.value.code == "budget_exhausted"
+    assert len(script.requests) == 1  # the first call was made and paid for
+    first, second = rows()
+    assert (first.status, first.error_category) == ("failed", "invalid_output")
+    assert (second.status, second.error_category) == ("failed", "budget")
+    assert second.actual_cost_usd == 0 and second.started_at is None
+    assert [outcome["status"] for outcome in guard.outcomes] == ["failed"]
+
+
+@pytest.mark.django_db
+def test_a_fault_of_the_guard_leaves_no_prepared_row_and_asks_nothing(snapshot):
+    class Faulty(Guard):
+        def reserve(self, call):
+            raise RuntimeError("guard-fault")
+
+    script = Scripted(answer(GOOD))
+    with pytest.raises(RuntimeError, match="guard-fault"):
+        asking(script, Faulty())(review(), trip=None, schema="l5_review")
+
+    assert script.requests == []
+    (row,) = rows()
+    assert (row.status, row.error_category, row.actual_cost_usd) == ("failed", "internal", 0)
+    assert row.started_at is None and row.finished_at is not None
+
+
+# --- Faults --------------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_fault_of_the_gateway_is_of_unknown_fate_and_its_text_stays_out_of_the_log(
+    snapshot, caplog
+):
+    caplog.set_level(logging.DEBUG, logger="travelbook")
+    private_text = "SENTINEL-RAW-EXCEPTION-MESSAGE with a header and a body"
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(RuntimeError(private_text)))(review(), trip=None, schema="l5_review")
+
+    assert (caught.value.code, caught.value.status) == ("outcome_unknown", 504)
+    assert caught.value.retryable is False and private_text not in caught.value.message
+    (row,) = rows()
+    assert (row.status, row.error_category, row.actual_cost_usd) == ("unknown", "internal", None)
+    assert row.estimated_cost_usd == cost_of(review())
+    # The frames are for the log; the message of the exception is not.
+    assert "RuntimeError" in caplog.text and "test_gateway_completer.py" in caplog.text
+    assert private_text not in caplog.text
+
+
+@pytest.mark.django_db
+def test_a_fault_of_the_layer_s_validator_is_not_hidden_and_the_call_is_settled(snapshot):
+    def broken(data):
+        raise KeyError("validator-fault")
+
+    script = Scripted(answer(GOOD, usage=Usage(1000, 200)))
+    with pytest.raises(KeyError):
+        asking(script)(review(), trip=None, schema="l5_review", validate=broken)
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("failed", "internal")
+    assert row.actual_cost_usd == Decimal("0.00080000")  # the answer was paid for
+
+
+# --- 7. The configuration, before anything is written --------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_model_missing_from_the_snapshot_makes_no_row_and_no_call(snapshot, settings):
+    settings.RUNWARE_MODEL_L5 = "deepseek:v9@not-listed"
+    script = Scripted(answer(GOOD))
+    guard = Guard()
+    with pytest.raises(config.ConfigError, match="RUNWARE_MODEL_L5"):
+        asking(script, guard)(review(), trip=None, schema="l5_review")
+    assert script.requests == [] and ModelCall.objects.count() == 0 and guard.events == []
+    # No other model was taken instead: L5 still names the model that is not listed.
+    assert config.MODEL_SETTINGS["l5_review"] == "RUNWARE_MODEL_L5"
+
+
+@pytest.mark.django_db
+def test_a_model_without_prices_makes_no_call(snapshot, settings):
+    settings.RUNWARE_MODEL_L5 = "deepseek:v4.1@flash"
+    script = Scripted(answer(GOOD))
+    with pytest.raises(config.ConfigError, match="no token prices"):
+        asking(script)(review(), trip=None, schema="l5_review")
+    assert script.requests == [] and ModelCall.objects.count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("prompt", "schema", "reason"),
+    [
+        (review(prompt_version=""), "l5_review", "prompt_version"),
+        (review(operation="art_edit"), "l5_review", "makes no text call"),
+        (review(operation="render"), "l5_review", "makes no text call"),
+        (review(), "no_such_contract", "no such contract"),
+    ],
+)
+def test_what_a_caller_gets_wrong_is_refused_before_anything_is_paid(
+    snapshot, prompt, schema, reason
+):
+    script = Scripted(answer(GOOD))
+    with pytest.raises((ValueError, config.ConfigError), match=reason):
+        asking(script)(prompt, trip=None, schema=schema)
+    assert script.requests == [] and ModelCall.objects.count() == 0
+
+
+# --- 8. The record and the job -------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_no_column_and_no_log_line_holds_the_key_the_prompt_or_the_answer(
+    snapshot, caplog, settings, trip
+):
+    caplog.set_level(logging.DEBUG, logger="travelbook")
+    sentinels = {
+        "credential": "SENTINEL-CREDENTIAL-VALUE-9f3a1c",
+        "system": "SENTINEL-SYSTEM-7b1d",
+        "user": "SENTINEL-USER-5e2f",
+        "answer": "SENTINEL-ANSWER-8a4c",
+        "picture": "SENTINEL-PICTURE-BYTES",
+    }
+    settings.RUNWARE_API_KEY = sentinels["credential"]
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="0" * 64,
+        max_attempts=1,
+    )
+    refused = f'{{"description": "{sentinels["answer"]}", "asset_id": "asset:one"}}'
+    # A text call that is repaired and then refused by the contract; a vision
+    # call that succeeds; a call the provider does not answer.
+    script = Scripted(answer(NOT_JSON), answer(refused), answer(L1_TEXT), TransportError("timeout"))
+    done = asking(script)
+    with pytest.raises(ApiError) as caught:
+        done(
+            review(system=sentinels["system"], user=sentinels["user"]),
+            trip=trip,
+            schema="l5_review",
+            job=job,
+        )
+    assert caught.value.code == "invalid_contract"
+    accepted = done(
+        review(operation="l1", images=(Image(sentinels["picture"].encode(), "image/png"),)),
+        trip=trip,
+        schema="l1",
+        job=job,
+    )
+    assert accepted.data == json.loads(L1_TEXT)
+    with pytest.raises(ApiError) as caught:
+        done(review(), trip=trip, schema="l5_review", job=job)
+    assert caught.value.code == "outcome_unknown"
+    assert caught.value.job_id == str(job.pk)
+    assert caught.value.payload()["job_id"] == str(job.pk)
+
+    assert ModelCall.objects.count() == 4  # two attempts, one vision call, one unanswered
+    assert {row.job_id for row in rows()} == {job.pk}
+    kept = json.dumps(list(ModelCall.objects.values()), default=str)
+    for name, sentinel in sentinels.items():
+        assert sentinel not in kept, name
+        assert sentinel not in caplog.text, name
+    assert base64.b64encode(sentinels["picture"].encode()).decode() not in kept + caplog.text
+
+
+@pytest.mark.django_db
+def test_the_default_completer_is_offline_and_refuses_rather_than_invent(snapshot):
+    with pytest.raises(ApiError) as caught:
+        make_completer()(review(), trip=None, schema="l5_review")
+    assert (caught.value.code, caught.value.status) == ("no_fixture", 503)
+    assert caught.value.retryable is False
+    (row,) = rows()
+    assert (row.status, row.error_category, row.actual_cost_usd) == ("failed", "no_fixture", 0)
+
+
+@pytest.mark.django_db
+def test_the_offline_adapter_answers_a_repair_from_its_fixtures(snapshot):
+    directory = HERE / "fixtures" / "gateway" / "answers"
+    done = make_completer(transport=FixtureTransport.from_directory(directory))
+
+    def call(**changes):
+        return done(review(**changes), trip=None, schema="l5_review")
+
+    chosen = call(selector="review")
+    assert chosen.data["summary"].startswith("A synthetic review")
+    assert call().data["summary"].startswith("The first queued synthetic review")
+
+    # In order: not JSON, then -- the one repair -- the answer behind it.
+    repaired = call()
+    assert repaired.data["summary"].startswith("The second queued synthetic review")
+    accepted = next(row for row in rows() if row.id == repaired.model_call_id)
+    same_call = [row for row in rows() if row.request_fingerprint == accepted.request_fingerprint]
+    history = same_call[-2:]
+    assert [(row.attempt, row.status) for row in history] == [(1, "failed"), (2, "succeeded")]
+
+    # The queue is empty now: nothing is invented.
+    with pytest.raises(ApiError) as caught:
+        call()
+    assert caught.value.code == "no_fixture"
+    assert len(rows()) == 5  # chosen, first, refused, repaired, none left
+
+
+def test_attempts_allowed_is_at_most_two_and_at_least_one(settings):
+    for bound, allowed in ((1, 1), (2, 2), (5, 2), ("many", 2), (0, 1)):
+        settings.MAX_LLM_ATTEMPTS = bound
+        assert completer.attempts_allowed() == allowed
+
+
+def test_the_repair_note_is_concise():
+    problems = [Problem(f"$.issues[{index}]", "type", "must be a string") for index in range(30)]
+    note = completer.repair_note(problems)
+    lines = note.splitlines()
+    assert lines[0] == completer.REPAIR_HEAD
+    assert lines[1] == "- $.issues[0]: type: must be a string"
+    assert (
+        lines[-1] == "- ... and 10 more problems"
+        and len(lines) == completer.MAX_REPAIR_PROBLEMS + 2
+    )
