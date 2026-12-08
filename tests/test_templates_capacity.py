@@ -29,18 +29,10 @@ SPEC = capacity.TextSpec(
     leading_pt=14.0,
 )
 
-# The faces the pinned style table is set in.
-FACES = {
-    "title": "lato/Lato-Regular.ttf",
-    "title_small": "lato/Lato-Regular.ttf",
-    "body": "noto/NotoSerif-Regular.ttf",
-    "intro": "noto/NotoSerif-Italic.ttf",
-    "caption": "lato/Lato-Regular.ttf",
-    "quote": "noto/NotoSerif-Italic.ttf",
-    "literary": "noto/NotoSerif-Regular.ttf",
-    "episode": "noto/NotoSerif-Regular.ttf",
-    "small": "lato/Lato-Regular.ttf",
-}
+# The faces of the pinned style table that are set in Noto Serif: one
+# exact-wrap tripwire per face (Z6).
+NOTO_SERIF_REGULAR = "noto/NotoSerif-Regular.ttf"
+NOTO_SERIF_ITALIC = "noto/NotoSerif-Italic.ttf"
 WORD_OF_SCRIPT = {"latin": "wort", "cyrillic": "слово"}
 
 
@@ -118,32 +110,96 @@ def test_an_unknown_script_is_refused():
         capacity.capacity(SPEC, script="greek")
 
 
-def test_a_prose_text_of_the_estimated_length_fits_every_token_and_script():
-    """N3: for each style token and both scripts, a prose text of exactly
-    ``characters`` characters -- paragraphs included -- sits in the slot the
-    estimate was asked about."""
-    for token, (size, leading) in {
-        "title": (30.0, 34.0),
-        "title_small": (24.0, 29.0),
-        "body": (11.0, 16.0),
-        "intro": (13.0, 18.0),
-        "caption": (9.5, 13.0),
-        "quote": (23.0, 29.0),
-        "literary": (15.0, 23.0),
-        "episode": (13.0, 19.0),
-        "small": (8.5, 11.0),
-    }.items():
+def largest_fitting(script: str, spec: capacity.TextSpec, estimate: int) -> int:
+    """The longest text of the suite's prose family that sits in the slot:
+    the family is walked downward from above the band until one fits."""
+    ceiling = int(1.9 * estimate) + 24
+    length = ceiling
+    while length > estimate and capacity.fits(spec, prose_of(script, length)) != (True, None):
+        length -= 1
+    return length
+
+
+def test_a_prose_text_planned_by_the_estimate_fits_and_the_band_holds():
+    """N3 and Z6: the estimate is a band. For every token of the pinned
+    style table (`library.styles()`, each token in its own face), in both
+    scripts: the text built to the estimate's length fits this text, and
+    the largest text of the family that fits stays inside the band --
+    estimate at the bottom, one and a half times the estimate at the top."""
+    for token, style in library.styles().items():
         for script in ("latin", "cyrillic"):
             spec = capacity.TextSpec(
                 width_mm=60.0,
                 height_mm=40.0,
-                font_file=FACES[token],
-                size_pt=size,
-                leading_pt=leading,
+                font_file=style.file,
+                size_pt=style.pt,
+                leading_pt=style.leading,
             )
-            estimate = capacity.capacity(spec, script=script)
-            text = prose_of(script, estimate.characters)
-            assert capacity.fits(spec, text) == (True, None), (token, script)
+            estimate = capacity.capacity(spec, script=script).characters
+            assert estimate > 0, (token, script)
+            assert capacity.fits(spec, prose_of(script, estimate)) == (True, None), (
+                token,
+                script,
+            )
+            largest = largest_fitting(script, spec, estimate)
+            assert estimate <= largest <= int(1.6 * estimate) + 1, (token, script, largest)
+
+
+def test_the_wrap_of_the_two_noto_faces_is_pinned():
+    """Z6: one exact-wrap tripwire per Noto face -- a changed font, a
+    changed Pillow or a changed scale moves these lines and the suite fails
+    loudly rather than printing a book with other line breaks."""
+    body = capacity.TextSpec(
+        width_mm=60.0,
+        height_mm=40.0,
+        font_file=NOTO_SERIF_REGULAR,
+        size_pt=11.0,
+        leading_pt=16.0,
+    )
+    text = (
+        "Первый абзац с несколькими словами стоит здесь. "
+        "Второй абзац с некоторым числом слов. Третий."
+    )
+    assert capacity.wrap(body, text) == (
+        "Первый абзац с несколькими",
+        "словами стоит здесь. Второй",
+        "абзац с некоторым числом",
+        "слов. Третий.",
+    )
+    intro = capacity.TextSpec(
+        width_mm=60.0,
+        height_mm=40.0,
+        font_file=NOTO_SERIF_ITALIC,
+        size_pt=13.0,
+        leading_pt=18.0,
+    )
+    assert capacity.wrap(intro, text) == (
+        "Первый абзац с",
+        "несколькими словами",
+        "стоит здесь. Второй",
+        "абзац с некоторым",
+        "числом слов. Третий.",
+    )
+
+
+def test_the_estimate_doubles_when_the_slot_doubles():
+    """Z6: two invariants that hold whatever the face: twice the width or
+    twice the height, twice the characters (within one)."""
+    for face, size, leading in (
+        ("lato/Lato-Regular.ttf", 10.0, 14.0),
+        (NOTO_SERIF_REGULAR, 11.0, 16.0),
+    ):
+        spec = dataclasses.replace(SPEC, font_file=face, size_pt=size, leading_pt=leading)
+        doubled_width = dataclasses.replace(spec, width_mm=120.0)
+        doubled_height = dataclasses.replace(spec, height_mm=80.0)
+        for script in ("latin", "cyrillic"):
+            base = capacity.capacity(spec, script=script).characters
+            assert (
+                abs(capacity.capacity(doubled_width, script=script).characters - 2 * base) <= 1
+            ), (face, script)
+            assert (
+                abs(capacity.capacity(doubled_height, script=script).characters - 2 * base) <= 1
+            ), (face, script)
 
 
 def test_forty_words_fit_and_the_forty_first_does_not():

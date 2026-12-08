@@ -52,6 +52,39 @@ three minutes, and the merge requires them anyway -- so no full suite was
 run locally for the fix round of the third review; its CI run is the
 record, and the one failure above is reported as environmental.
 
+## 2b. The measured margins of the style table (PR-26's baseline)
+
+`tests/tools/capacity_table.py` measures, with the pinned fonts, what the
+planning estimate gives every token of the style table in the suite's own
+60 x 40 mm slot: the lines the slot holds and the characters the estimate
+plans with. PR-26 builds `text_capacity_bands` from these numbers; a
+changed font, a changed Pillow or a changed scale moves them, and the
+command to refresh the table is the command below.
+
+```
+python tests/tools/capacity_table.py        (TRAVELBOOK_FONT_ROOT at the pinned fonts)
+token        script    face                           size  leading  lines  characters
+body         latin     noto/NotoSerif-Regular.ttf       11       16      7         154
+body         cyrillic  noto/NotoSerif-Regular.ttf       11       16      7         137
+caption      latin     lato/Lato-Regular.ttf           9.5       13      8         216
+caption      cyrillic  lato/Lato-Regular.ttf           9.5       13      8         201
+episode      latin     noto/NotoSerif-Regular.ttf       13       19      5          93
+episode      cyrillic  noto/NotoSerif-Regular.ttf       13       19      5          83
+intro        latin     noto/NotoSerif-Italic.ttf        13       18      6         114
+intro        cyrillic  noto/NotoSerif-Italic.ttf        13       18      6         102
+literary     latin     noto/NotoSerif-Regular.ttf       15       23      4          64
+literary     cyrillic  noto/NotoSerif-Regular.ttf       15       23      4          57
+quote        latin     noto/NotoSerif-Italic.ttf        23       29      3          32
+quote        cyrillic  noto/NotoSerif-Italic.ttf        23       29      3          28
+small        latin     lato/Lato-Regular.ttf           8.5       11     10         301
+small        cyrillic  lato/Lato-Regular.ttf           8.5       11     10         281
+title        latin     noto/NotoSerif-Regular.ttf       30       34      3          24
+title        cyrillic  noto/NotoSerif-Regular.ttf       30       34      3          21
+title_small  latin     noto/NotoSerif-Regular.ttf       24       29      3          30
+title_small  cyrillic  noto/NotoSerif-Regular.ttf       24       29      3          27
+                                                              exit 0
+```
+
 ## 3. What the tests show
 
 - The ten documents load and equal the copied reference of the handoff
