@@ -237,10 +237,12 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     Without a model given, the setting ``RUNWARE_MODEL_L1`` must name one:
     a blank setting is refused here, when the handler is made -- at the start
     of the worker, before any job, since a failed attempt could not honestly
-    name a model that was never configured.
+    name a model that was never configured. An explicitly blank id given here
+    is refused too, whatever the setting says: a blank is no model.
     """
-    if model_id is None or not str(model_id).strip():
-        # An explicitly blank id is the same blank setting: refused here.
+    if model_id is not None and not str(model_id).strip():
+        raise ValueError("the model id of the analysis is blank")
+    if model_id is None:
         l1.configured_model()
 
     def analyse(job: Job) -> Mapping[str, Any]:
@@ -323,7 +325,9 @@ def make_barrier_handler(*, model_id: str | None = None) -> Handler:
     services, which the runner calls; a layer changes no phase. Without a
     model given, or one that is blank, the setting is refused here, as in
     ``make_handler``."""
-    if model_id is None or not str(model_id).strip():
+    if model_id is not None and not str(model_id).strip():
+        raise ValueError("the model id of the analysis is blank")
+    if model_id is None:
         l1.configured_model()
 
     def count(job: Job) -> Mapping[str, Any]:

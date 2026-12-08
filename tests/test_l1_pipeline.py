@@ -757,18 +757,26 @@ def test_without_a_model_configured_the_handlers_are_refused_when_they_are_made(
     the first job, with nothing kept to say why -- and a failed attempt could
     not honestly name a model that was never configured. The handler makers
     resolve the setting when they are made, where the runner registers the
-    handlers: the deployment is refused at start, before any job. An
-    explicitly blank id given to the maker is the same blank."""
+    handlers: the deployment is refused at start, before any job."""
     gateway = Gateway()
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
         l1_job.make_handler(gateway)
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
         l1_job.make_barrier_handler()
-    for blank in ("", "   "):
-        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
-            l1_job.make_handler(gateway, model_id=blank)
-        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
-            l1_job.make_barrier_handler(model_id=blank)
+    assert gateway.calls == 0
+    assert PhotoAnalysis.objects.count() == 0
+
+
+def test_a_blank_model_id_is_refused_whatever_the_setting_says(trip):
+    """An explicitly blank id is no model, with the setting configured or
+    not: the maker refuses it when it is made, so the job is never run,
+    nothing is paid and nothing is kept."""
+    [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
+    gateway = Gateway(for_photo(handoff.example("l1"), photo["ref"]))
+    with pytest.raises(ValueError, match="blank"):
+        l1_job.make_handler(gateway, model_id="")
+    with pytest.raises(ValueError, match="blank"):
+        l1_job.make_barrier_handler(model_id="   ")
     assert gateway.calls == 0
     assert PhotoAnalysis.objects.count() == 0
 
@@ -959,6 +967,42 @@ def test_a_writer_that_did_not_take_the_lock_keeps_what_the_database_found(
     assert second.analysis.pk == first.analysis.pk and second.reused is True
     # Nothing of the second attempt stayed: the savepoint took it back.
     assert counts(trip) == (1, 1, 2, 2, 1, 0)
+
+
+def test_the_branch_of_a_writer_without_the_lock_sets_the_generation_in_force(
+    world, trip, photos, private_media, monkeypatch
+):
+    """The third return of ``accept`` -- the writer that did not take the
+    lock -- sets the generation it kept in force, as the reuse path above it
+    does. Staged as A, then B (another prompt version), then a writer under A
+    whose read is stale and whose insert hits the constraint: the branch
+    returns A's generation and its records come back into force, B's go out."""
+    real_prompt = l1.PROMPT_VERSION
+    one_photo(world, trip, photos, private_media)
+    first = accept_directly(trip, handoff.example("l1"))
+    monkeypatch.setattr(l1, "PROMPT_VERSION", "b" * 64)
+    second = accept_directly(trip, handoff.example("l1"))
+    monkeypatch.setattr(l1, "PROMPT_VERSION", real_prompt)
+
+    reads = []
+    real_find = analysis.find_accepted
+
+    def stale_until_the_branch(*args, **kwargs):
+        reads.append(1)
+        if len(reads) == 1:
+            return None  # what the read said before the other writer committed
+        return real_find(*args, **kwargs)
+
+    monkeypatch.setattr(analysis, "find_accepted", stale_until_the_branch)
+    third = accept_directly(trip, handoff.example("l1"))
+    assert len(reads) == 2 and third.reused is True
+
+    a1 = PhotoAnalysis.objects.get(pk=first.analysis.pk)
+    b1 = PhotoAnalysis.objects.get(pk=second.analysis.pk)
+    assert [kept.active for kept in a1.observations.all()] == [True]
+    assert [kept.active for kept in a1.object_candidates.all()] == [True]
+    assert [kept.active for kept in b1.observations.all()] == [False]
+    assert [kept.active for kept in b1.object_candidates.all()] == [False]
 
 
 def test_two_handlers_for_one_photo_at_the_same_moment_leave_one_analysis(

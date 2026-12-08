@@ -407,10 +407,12 @@ def accept(
         except IntegrityError:
             # A writer that did not take the lock: the constraint found what
             # the first writer committed, and this attempt -- rolled back with
-            # the savepoint -- keeps nothing of its own.
+            # the savepoint -- keeps nothing of its own. The generation it
+            # kept comes into force here, as in the reuse path above it.
             again = find_accepted(trip, asset_ref, **versions)
             if again is None:
                 raise
+            _chosen(trip, asset_ref, again)
             return Applied(again, LocalIds(), True)
 
 
