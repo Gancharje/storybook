@@ -318,3 +318,14 @@ if (
 # context is smaller. Nothing is ever cut to fit; a corpus that fits no chunk
 # fails with that reason (travelbook/knowledge/l2.py).
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
+
+# Lane B — PR-10
+# L3 plans the interview of a trip in one call (spec/01): the topics with
+# their photos, the observations, the claims and the contract together. This
+# is how many bytes one call may be given, as the gateway will estimate it --
+# the UTF-8 byte length of the data message plus its framing. A message over
+# the budget is compacted, rung by rung, text only and never an identifier
+# (travelbook/knowledge/l3.py), and refused before the call when even the
+# last rung leaves it over. Re-tuned at integration, with the token bound
+# the gateway then measures.
+L3_INPUT_BYTES = env.int("L3_INPUT_BYTES", default=300_000)

@@ -1129,17 +1129,34 @@ that the trip context cost no steps, and that an empty plan was accepted.
 8. The rows of a plan — plan, funnel, stage, variant — are written once:
    the model refuses, and the database refuses again (migrations 0005 and
    0006). Nothing of a stored plan is edited; a new plan supersedes.
-9. The measured size of one call's input (ADR item for the review's
-   finding): at 200 photos in 20 non-overlapping topics on this lane's
-   corpus, 68,454 characters (77,194 bytes); with every description,
-   observation and label at the maximum the contract of L1 allows
-   (2000/800/200), 658,164 characters (1,258,704 bytes), both printed by
-   `tests/test_l3_scale.py` and pinned with headroom. Overlapping topics
-   multiply the per-photo text. The split into per-topic generation that
-   spec/03 names as the remedy is NOT built here — it is a decision for
-   the Lead before the 200-photo gate, taken with these measures; the
-   bound exists so that growth of the message is seen, not to fix a limit
-   of the provider.
+9. The size of one call, and what is sent (the review's finding, decided by
+   the Lead): **one call stays**; the per-topic generation that spec/03
+   names is not built in this MVP. What is built instead: the measure of
+   one call's input is its UTF-8 byte length plus a framing constant of the
+   gateway (512 here, pinned at integration), and the budget is the setting
+   `L3_INPUT_BYTES`, 300,000 bytes by default, validated as a positive
+   integer like its neighbours. A data message over the budget is
+   compacted, deterministically, rung by rung, in this order: first, of
+   each photo, the observations and the object labels are reduced (the
+   first item of each, each cut to its beginning), then the descriptions
+   are cut to a beginning. Never cut: the topics and their summaries, the
+   memories, the trip context, what the host offers and enforces, and every
+   identifier. Every rung keeps each photo a floor of text
+   (`PHOTO_TEXT_FLOOR`, 48 characters), so the plan is never made blind:
+   the model always sees in a few words what each photo is. A message that
+   even the last rung leaves over the budget is refused with 422
+   `invalid_input`, naming the size against the budget, before anything is
+   sent and before anything is paid. Measured at 200 photos in 20
+   non-overlapping topics (`tests/test_l3_scale.py`, printed and pinned):
+   77,194 bytes for the lane's corpus — sent whole, no rung used; with
+   every description, observation and label at the maximum the contract of
+   L1 allows (2000/800/200), 1,258,704 bytes whole, 916,304 after the
+   first rung (72 %), 196,304 after the last (15 %) — within the budget.
+   Overlapping topics multiply the per-photo text. The limitation is
+   stated: one call, nothing split, the compaction is text only; the
+   budget and the framing are re-tuned at integration, when the real token
+   bound of the model is known from the gateway (spec/07), and until then
+   the bound is what the tests pin.
 10. The seam for PR-11: `planning.funnels_of(plan)` maps the two orders to
     the funnel rows they name (and refuses an order naming a funnel the
     plan does not hold); `planning.variant_for(funnel, stage, chosen)`
@@ -1156,7 +1173,8 @@ kept for the trip; the empty answer is refused twice (the one repair) and
 nothing is stored. `variant_for` cannot be sent to a stage that does not
 exist, and the orders of a plan are read as rows by one helper. The size
 of one call at the top of the range is measured, bounded in a test, and
-recorded here for the Lead's decision on per-topic generation; until that
-decision nothing is split and nothing is sent in parts. The rules version
-makes a change of a host rule a new configuration, so plans made under the
-old rules are planned again rather than half-checked.
+compact by rungs: an ordinary trip is sent whole, a trip at the top of the
+range is sent within the budget of one call, and a trip that no rung
+brings within it is refused before the call, with nothing paid. The rules
+version makes a change of a host rule a new configuration, so plans made
+under the old rules are planned again rather than half-checked.

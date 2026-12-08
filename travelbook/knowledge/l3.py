@@ -15,7 +15,9 @@ byte under ``contracts/prompts`` and read through ``contracts.loader.prompt``
 specification names for L3, serialized as one JSON object, with the compact
 contract the answer has to satisfy. A description, an observation or a claim
 in it is the evidence of the trip, as text; nothing of it is an instruction,
-and nothing of it reaches the system message.
+and nothing of it reaches the system message. A trip whose input does not
+fit one call is compacted, rung by rung, text only and never an identifier,
+until it fits -- or refused before the call.
 
 The answer of the model is untrusted data. It is read as one JSON object and
 nothing else, it is checked against the contract of the project first (strict
@@ -76,7 +78,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any
 
@@ -87,6 +89,7 @@ from travelbook.contracts.checks import envelope_problems, members
 from travelbook.contracts.loader import digest, payload_problems, prompt, roles, schema
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, Problems
+from travelbook.core.errors import UNPROCESSABLE, ApiError
 from travelbook.core.refs import TRIP_CONTEXT, Ref
 from travelbook.gateway.interface import Prompt, Validator
 from travelbook.knowledge import l1, services
@@ -559,6 +562,155 @@ def input_hash(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> s
         separators=(",", ":"),
     )
     return _sha256(document.encode("utf-8"))
+
+
+# --- The size of one call, and what is sent ------------------------------------
+
+# The plan of a trip is one call (spec/01). A trip at the top of the range
+# (200 photos in 20 topics, every text as long as the contract of L1 allows)
+# carries more than one call should hold, so what L3 is given is compacted,
+# deterministically, rung by rung -- and nothing else is ever cut.
+BUDGET_SETTING = "L3_INPUT_BYTES"
+# The gateway's estimate of an input is its UTF-8 byte length plus this
+# framing (the envelope of one call); the constant is pinned when the gateway
+# is integrated, together with the real token bound of the model (spec/07).
+FRAMING_BYTES = 512
+# The rungs, in the order of the cuts. The first rung reduces, of each photo,
+# the observations and the object labels: the first ``COMPACT_ITEMS`` items,
+# each cut to its beginning. The last rung cuts the description of each photo
+# to a beginning. The topics and their summaries, the memories, the trip
+# context, what the host offers and enforces, and every identifier are never
+# cut: the model plans from names and choices, and identifiers are what its
+# answer may name.
+COMPACT_ITEMS = 1
+COMPACT_OBSERVATION = 80
+COMPACT_LABEL = 64
+COMPACT_DESCRIPTION = 200
+# The floor of a photo: the least text any rung leaves, so that no rung -- now
+# or after a retuning -- plans blind. The model always sees in a few words
+# what each photo is.
+PHOTO_TEXT_FLOOR = 48
+
+
+def input_budget() -> int:
+    """The most bytes one call of L3 is given: what the gateway estimates for
+    the data message -- its UTF-8 bytes plus the framing. The texts of a
+    trip's input are compacted to fit; what no rung makes fit is refused
+    before anything is sent."""
+    value = getattr(settings, BUDGET_SETTING, None)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{BUDGET_SETTING} is a whole number of bytes, at least 1")
+    return value
+
+
+def input_bytes(context: Mapping[str, Any]) -> int:
+    """The UTF-8 bytes of the data message: what the gateway measures, with
+    the framing of the call added on."""
+    return len(serialize(context).encode("utf-8"))
+
+
+def fits(context: Mapping[str, Any], *, budget: int) -> bool:
+    """Whether the data message is within the budget of one call, as the
+    gateway estimates it."""
+    return input_bytes(context) + FRAMING_BYTES <= budget
+
+
+def _beginning(text: str, at: int) -> str:
+    """The beginning of a text that a rung leaves. Never less than the floor
+    of a photo, whatever the rung's own measure is; what is shorter stays
+    whole."""
+    return text[: max(at, PHOTO_TEXT_FLOOR)]
+
+
+def compact_observations(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The first rung: of each photo, the first ``COMPACT_ITEMS`` observations
+    and the first ``COMPACT_ITEMS`` objects, each observation's text and each
+    label cut to its beginning. The topics with their summaries and their
+    descriptions, and every identifier, are what they were. The lists that
+    leave are rebuilt; nothing is shared with the context given in."""
+    kept: dict[str, int] = {}
+    observations = []
+    for found in context["related_observations"]:
+        seen = kept.get(found["asset_id"], 0)
+        if seen >= COMPACT_ITEMS:
+            continue
+        kept[found["asset_id"]] = seen + 1
+        observations.append({**found, "text": _beginning(found["text"], COMPACT_OBSERVATION)})
+    return {
+        **context,
+        "related_observations": observations,
+        "topics": [
+            {
+                **topic,
+                "photos": [
+                    {
+                        **photo,
+                        "objects": [
+                            {**found, "label": _beginning(found["label"], COMPACT_LABEL)}
+                            for found in photo["objects"][:COMPACT_ITEMS]
+                        ],
+                    }
+                    for photo in topic["photos"]
+                ],
+            }
+            for topic in context["topics"]
+        ],
+    }
+
+
+def compact_descriptions(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The last rung: the description of each photo cut to a beginning, never
+    below the floor. Everything else is what it was."""
+    return {
+        **context,
+        "topics": [
+            {
+                **topic,
+                "photos": [
+                    {**photo, "description": _beginning(photo["description"], COMPACT_DESCRIPTION)}
+                    for photo in topic["photos"]
+                ],
+            }
+            for topic in context["topics"]
+        ],
+    }
+
+
+def compact(context: Mapping[str, Any], *, budget: int) -> dict[str, Any]:
+    """The data message as it is sent when the whole of it does not fit one
+    call: the rungs in the order of the cuts, until the message is within the
+    budget -- or the last rung, and what is over it is refused by the job
+    before the call."""
+    sent = context
+    if not fits(sent, budget=budget):
+        sent = compact_observations(sent)
+        if not fits(sent, budget=budget):
+            sent = compact_descriptions(sent)
+    return dict(sent)
+
+
+def call_within_budget(call: Call) -> Call:
+    """The call as it is sent: the whole of its context when it fits the
+    budget of one call, and otherwise the compacted context -- the answer is
+    validated against what the call was shown, and the compaction cuts text
+    only, never an identifier, so what the answer may name is what it was.
+    ``ApiError`` 422 ``invalid_input`` when even the last rung leaves the
+    message over the budget: nothing is sent and nothing is paid for an
+    input no plan can be asked for."""
+    budget = input_budget()
+    if fits(call.context, budget=budget):
+        return call
+    compacted = compact(call.context, budget=budget)
+    if fits(compacted, budget=budget):
+        return replace(call, context=compacted)
+    size = input_bytes(compacted) + FRAMING_BYTES
+    raise ApiError(
+        "invalid_input",
+        f"The input of the plan does not fit one call: {size} bytes and the budget is "
+        f"{budget} ({BUDGET_SETTING}); the texts of the photos are at their floor already.",
+        UNPROCESSABLE,
+        {"bytes": size, "budget": budget},
+    )
 
 
 # --- What a call was shown ----------------------------------------------------
@@ -1124,11 +1276,18 @@ def validator(shown: Shown) -> Validator:
 
 __all__ = [
     "BRANCH",
+    "BUDGET_SETTING",
+    "COMPACT_DESCRIPTION",
+    "COMPACT_ITEMS",
+    "COMPACT_LABEL",
+    "COMPACT_OBSERVATION",
     "DEFAULT_MAX_INITIAL_FUNNELS",
     "DEFAULT_MAX_SYSTEM_STEPS",
+    "FRAMING_BYTES",
     "MODEL_SETTING",
     "OFFERED_TYPES",
     "OPERATION",
+    "PHOTO_TEXT_FLOOR",
     "PLAN",
     "PROMPT_VERSION",
     "RULES_VERSION",
@@ -1144,10 +1303,17 @@ __all__ = [
     "Versions",
     "build_prompt",
     "call_of",
+    "call_within_budget",
     "claim",
+    "compact",
+    "compact_descriptions",
+    "compact_observations",
     "config_version",
     "configured_model",
     "constraints",
+    "fits",
+    "input_budget",
+    "input_bytes",
     "input_hash",
     "limits",
     "manifest",

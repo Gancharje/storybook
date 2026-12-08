@@ -290,6 +290,17 @@ def test_the_model_in_force_is_the_one_configured():
         l3.Versions.current()
 
 
+def test_the_budget_of_one_call_is_a_whole_number_of_bytes():
+    assert l3.input_budget() == 300_000
+    assert l3.FRAMING_BYTES >= 0
+    for value in (0, -5, True, "many", None):
+        with (
+            override_settings(L3_INPUT_BYTES=value),
+            pytest.raises(ValueError, match="L3_INPUT_BYTES"),
+        ):
+            l3.input_budget()
+
+
 # --- What identifies an input --------------------------------------------------
 
 
