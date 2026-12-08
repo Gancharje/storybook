@@ -19,6 +19,8 @@ from tests import test_editorial_flow as flow_tests
 from tests import test_editorial_review as review_tests
 from tests.test_editorial_review import CLEAN, issue, review
 from travelbook.core.errors import throttled
+from travelbook.editorial import services
+from travelbook.editorial.assembly import build_input
 from travelbook.editorial.models import Approval
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -204,6 +206,32 @@ def test_a_form_sent_for_a_revision_that_moved_on_is_refused_and_the_person_is_t
         "таким, как он теперь, и решите снова." in text_of(response)
     )
     assert run.jobs() == []
+
+
+def test_a_flow_that_waits_for_the_runner_offers_no_form(run, world, trip):
+    """``waiting`` is a flow mid-flight: the next step waits for the runner,
+    and no form of the page starts anything next to it."""
+    services.apply_plan(
+        run.trip,
+        run.material.plan,
+        source=build_input(run.material.snapshot),
+        model_call_id=uuid.uuid4(),
+    )
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Следующий шаг ждёт своей очереди." in content
+    for action in ("generate", "approve", "retry"):
+        assert f'value="{action}"' not in content
+
+
+def test_a_stopped_flow_offers_no_action_at_all(run):
+    """What was stopped is not quietly started again by this page: it has no
+    Generate, no Approve and no retry until something else starts the flow."""
+    run.to_the_review()
+    run.stands.queue.cancel_all(run.trip)
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Работа остановлена, текст не закончен." in content
+    for action in ("generate", "approve", "retry"):
+        assert f'value="{action}"' not in content
 
 
 # --- The issues, the failed step, and the one action ------------------------------------------
