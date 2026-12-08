@@ -1554,3 +1554,77 @@ triggers are specific to PostgreSQL, the database of the project. The tests
 walk real photos through the real jobs of L1 and L2 and a plan of L3 against
 stand-ins of the gateway; no model is called, and nothing in the module calls
 one -- the scheduled boundary of L4 arrives with PR-13.
+
+## ADR-0041 — The interview is one page: one template, a redirect after every change, the nonce as the key
+
+*Status: accepted (PR-12; written against the session contract of PR-11, integrated with it)*
+
+**Context.** The interview web interface (PR-12) shows one question at a
+time, with skip, stop, resume and the voluntary story, in the two languages
+the trips have, against a session that is another pull request's module
+(``travelbook.interview.services``). The screen has four states — a question,
+stopped, finished, and nothing to answer now — and every command can be
+refused, sent twice, or sent from a screen the trip has left behind.
+
+**Decision.**
+
+1. One template for all four states (`web/interview/page.html`), with a
+   partial each for the question, the story, the notices and the progress.
+   What is shown is the session's word alone: the page adds, reorders and
+   rewrites no option, photo or label, and the photo chosen is sent by the
+   reference the plan gave it. What the session adds to its answers stays
+   with the session: page and endpoint hand out the contract's members alone
+   (`travelbook.interview.shape` holds the one list both read).
+2. Every state change is a POST with the CSRF token and ends in a redirect
+   back to the screen (post-redirect-get), so a reload answers nothing
+   twice. The hidden `nonce` of a form — a fresh `secrets.token_hex(16)` per
+   form per rendering — is the idempotency key of its command; `stop` and
+   `resume` take no key in the contract, and one that comes again finds the
+   interview stopped, or running, and changes nothing.
+3. What a form refuses itself — an answer of two kinds, or text longer than
+   the session keeps (`MAX_STORY_CHARS`, on both text fields, with a
+   bilingual hint) — is answered once, directly, with the words still in
+   their field and the refusal said on the field it named. The same direct
+   render keeps the words of a refused answer (the refusal's status) and a
+   refused story; words for a question that is gone, or that asks for no
+   text, are shown once to be copied, never dropped (ADR-0030). A replayed
+   command is answered with the first result and named by the header
+   `Idempotency-Key-Replayed`, as the trips API names one.
+4. The barriers of the session — a read answered with any 4xx that is not
+   the caller's fault (the five codes of a plan not ready or gone stale, the
+   session's 429, anything else of the kind) — are the waiting screen: the
+   notice the code is given, in both languages, a link to the trip, a plain
+   check again, and no form of the interview. That screen is answered 409,
+   with no line in the log: the session's answer is the truth, and a 4xx is
+   not a server fault. A 401, 403 or 404 is the 404 page; a 5xx is raised,
+   for the 500 and its line.
+5. The language of the trip is the language of the page, without a
+   catalogue: every label is written where it is used, in Russian and in
+   English, and one partial (`_t.html`) picks by the language of the trip.
+   This is PR-12's decision, recorded here because ADR-0030 left it to the
+   owner: the catalogue and its tests come with the pull request that takes
+   it, if the owner decides for one.
+6. What the session decides stays with the session: which question is
+   current, what it offers, what is stale, what is stopped, whether the
+   interview may be resumed, and what its commands refuse (409 and 422). The
+   page reads `interaction` once per screen and `state` only when nothing is
+   shown; it checks the shape of what a browser sent (one kind of answer,
+   short ids, a key per rendering) and never the rights of a choice.
+
+**Consequences.** A screen is never a 500 because the session had nothing
+to show: the worst a barrier can do is say why there is no question. The
+page works without JavaScript; the script adds the once-per-form guard,
+keeps unsaved words across the one navigation of "Save text" until they
+have a field to come back to, and says, in the words of the page, what
+"Save text" did instead of sending the pressed button. The replay marker is
+part of what PR-12 expects of the session's `answer` and `story` results
+(`"replayed": true` on a replay); if the session answers a replay with 409
+instead — which the contract allows — the header is simply never set. The
+tests of the page and the endpoint run against a stand-in of the session
+(`tests/interview_standin.py`, its modes held to the contract: barriers
+raise, wrong types are 422, a finished interview is not resumable, a replay
+after a stop is 409 `stopped`); two integration modules walk the page and
+the API against the real service and are skipped, by name, until PR-11 is
+on the branch. The browser pass — the script in a real browser, at the two
+widths, in both languages — is recorded in `docs/evidence/pr-12/` before
+the pull request is opened.

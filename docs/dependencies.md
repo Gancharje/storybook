@@ -74,3 +74,15 @@ What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
 phase check of `resume` against `trips.move_phase` at the entry points of
 PR-12, and the one-record idempotency of the project at the integration of the
 runner.
+
+PR-12 (2026-12-08, fix round): written against the contract stub of PR-11
+(`travelbook/interview/services.py`, untouched), with the stand-in of
+`tests/interview_standin.py` held to that contract. Its integration with the
+real session (PR-11) waits for the rebase: the two `tests/*_real.py` modules
+walk the page and the API against `travelbook.interview.services` and are
+skipped until it is merged. Two contract points the session's fix round is
+expected to mirror: a stage may carry `context_only: true`, and a replay is
+marked (`"replayed": true` on the result, answered by the endpoint as the
+`Idempotency-Key-Replayed` header, as the trips API marks one) — or the
+session answers the replay with 409, which the contract allows, and the
+header is never set.
