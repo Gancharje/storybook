@@ -40,7 +40,7 @@ from travelbook.contracts.problems import Problem
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.snapshot import BANDS, Snapshot, supplied_in
-from travelbook.editorial.write_validation import write_problems
+from travelbook.editorial.write_validation import QUOTE_TYPES, write_problems
 from travelbook.gateway.interface import Prompt
 
 OPERATION = "l5_write"
@@ -348,9 +348,10 @@ def build_write_input(
     Raises 422 ``invalid_input`` for a unit no write can be made for, before
     anything is paid for: the plan cites a source or a visual request the
     snapshot does not supply, a citable source has no record the input could
-    carry, a capacity band names no word range, or the input does not fit
-    ``budget`` characters. A reference that is named in ``may_cite`` is always
-    sent with its record: evidence is never dropped silently.
+    carry, a quote or a speech can cite no answer with an original text, a
+    capacity band names no word range, or the input does not fit ``budget``
+    characters. A reference that is named in ``may_cite`` is always sent with
+    its record: evidence is never dropped silently.
     """
     if not isinstance(budget, int) or budget <= 0:
         raise ValueError("the input bound is a positive number of characters")
@@ -379,6 +380,16 @@ def build_write_input(
         links |= {ref} | {shown for shown in view.shows[ref] if shown.kind in LINK_KINDS}
     links &= view.usable
 
+    originals: dict[Ref, str] = {}
+    evidence: dict[str, list] = {name: [] for name in _ORIGINALS.values()}
+    for ref in sorted(citable, key=str):
+        record = _record_of(view, ref)
+        if not isinstance(record, dict):
+            raise _refused({"unit_ref": str(brief.ref), "no_record": [str(ref)]})
+        evidence[_ORIGINALS[ref.kind]].append(record)
+        if ref.kind == "answer" and isinstance(record.get("text"), str) and record["text"]:
+            originals[ref] = record["text"]
+
     expected = []
     for text in brief.texts:
         words = band_range(view, text.type, text.role, text.word_band)
@@ -392,17 +403,21 @@ def build_write_input(
                     "role": text.role,
                 }
             )
+        # A quote and a speech are exact quotes: without an answer whose
+        # original text was sent, no attempt could say so. Refused here, so
+        # that the unit is never paid for and failed.
+        if text.type in QUOTE_TYPES and not any(
+            ref.kind == "answer" and ref in originals for ref in citable
+        ):
+            raise _refused(
+                {
+                    "unit_ref": str(brief.ref),
+                    "text_spec": text.local_id,
+                    "type": text.type,
+                    "role": text.role,
+                }
+            )
         expected.append(Expected(text.local_id, text.type, text.role, text.word_band, words))
-
-    originals: dict[Ref, str] = {}
-    evidence: dict[str, list] = {name: [] for name in _ORIGINALS.values()}
-    for ref in sorted(citable, key=str):
-        record = _record_of(view, ref)
-        if not isinstance(record, dict):
-            raise _refused({"unit_ref": str(brief.ref), "no_record": [str(ref)]})
-        evidence[_ORIGINALS[ref.kind]].append(record)
-        if ref.kind == "answer" and isinstance(record.get("text"), str) and record["text"]:
-            originals[ref] = record["text"]
 
     sole = tuple(
         ref
