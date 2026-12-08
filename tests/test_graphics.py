@@ -17,6 +17,7 @@ import re
 import struct
 import zlib
 from itertools import combinations
+from math import sqrt
 from types import SimpleNamespace
 
 import pytest
@@ -308,10 +309,9 @@ def test_the_map_draws_the_confirmed_nodes_and_their_relations():
 
 
 def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
-    # Nine nodes and a back edge: the two relations of one pair of nodes
-    # cannot share a point, a label sits on the free part of its edge or off
-    # it, and the boxes are drawn over the labels, never under them -- no
-    # label rectangle meets a node box.
+    # Nine nodes and a back edge: a relation belongs to its own edge -- each
+    # label's centre is nearer its own edge than any other -- and no label
+    # rectangle meets a node box or another label.
     names = (
         "Прага",
         "Вена",
@@ -323,6 +323,7 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
         "Дрезден",
         "Варшава",
     )
+    relations = ("поезд", "машиной", "обратно", "автобус", "пешком")
     payload = {
         "nodes": [
             {"id": f"n{index}", "label": name, "source_refs": [f"claim:n{index}"]}
@@ -330,9 +331,9 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
         ],
         "edges": [
             {"a": "n1", "b": "n2", "relation": "поезд", "source_refs": ["claim:e1"]},
-            {"a": "n2", "b": "n1", "relation": "обратно", "source_refs": ["claim:e2"]},
-            {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e3"]},
-            {"a": "n4", "b": "n7", "relation": "машина", "source_refs": ["claim:e4"]},
+            {"a": "n4", "b": "n5", "relation": "машиной", "source_refs": ["claim:e2"]},
+            {"a": "n5", "b": "n4", "relation": "обратно", "source_refs": ["claim:e3"]},
+            {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e4"]},
             {"a": "n8", "b": "n9", "relation": "пешком", "source_refs": ["claim:e5"]},
         ],
         "schematic": True,
@@ -340,7 +341,7 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
     slot = Slot(120.0, 90.0, "topic:t1")
     made = render(req("V11", payload), slot)
     assert_safe(made)
-    for relation in ("поезд", "обратно", "автобус", "машина", "пешком"):
+    for relation in relations:
         assert relation in made.contents
     boxes = _node_boxes(made)
     assert len(boxes) == 9
@@ -354,6 +355,55 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
     for halo in halos:
         assert halo[0] >= 0 and halo[2] <= slot.width_mm
         assert halo[1] >= 0 and halo[3] <= slot.height_mm
+    # The relations are drawn in the order of the payload, so line i is the
+    # edge of relation i: each label sits nearer its own edge than any other.
+    # The two relations of one pair share their geometry; the test compares
+    # against every distinct geometry.
+    lines = _edge_lines(made)
+    assert len(lines) == len(relations)
+    centres = _label_centres(made)
+    for index, relation in enumerate(relations):
+        own = _distance_to_segment(centres[relation], lines[index])
+        for other, segment in enumerate(lines):
+            if other == index or _same_segment(segment, lines[index]):
+                continue
+            assert own < _distance_to_segment(centres[relation], segment), (
+                f"{relation!r} sits nearer another edge than its own"
+            )
+
+
+def test_each_label_of_the_four_node_sample_is_nearer_its_own_edge():
+    # The sample payload of the visual review: 'поезд' belongs to Прага–Вена
+    # and 'машина' to Будапешт–Любляна, and the drawing says so.
+    payload = {
+        "nodes": [
+            {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
+            {"id": "n2", "label": "Вена", "source_refs": ["claim:n2"]},
+            {"id": "n3", "label": "Будапешт", "source_refs": ["claim:n3"]},
+            {"id": "n4", "label": "Любляна", "source_refs": ["claim:n4"]},
+        ],
+        "edges": [
+            {"a": "n1", "b": "n2", "relation": "поезд", "source_refs": ["claim:e1"]},
+            {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e2"]},
+            {"a": "n3", "b": "n4", "relation": "машина", "source_refs": ["claim:e3"]},
+        ],
+        "schematic": True,
+    }
+    slot = Slot(80.0, 62.0, "topic:t1")
+    made = render(req("V11", payload), slot)
+    assert_safe(made)
+    relations = ("поезд", "автобус", "машина")
+    lines = _edge_lines(made)
+    assert len(lines) == 3
+    centres = _label_centres(made)
+    for index, relation in enumerate(relations):
+        own = _distance_to_segment(centres[relation], lines[index])
+        for other, segment in enumerate(lines):
+            if other == index:
+                continue
+            assert own < _distance_to_segment(centres[relation], segment), (
+                f"{relation!r} sits nearer another edge than its own"
+            )
 
 
 def test_a_map_with_nowhere_for_a_label_is_refused():
@@ -832,6 +882,64 @@ def _node_boxes(graphic: Graphic) -> list[tuple[float, float, float, float]]:
 
 def _label_halos(graphic: Graphic) -> list[tuple[float, float, float, float]]:
     return _rects(graphic, lambda e: e.attrib.get("opacity") == "0.92")
+
+
+def _edge_lines(graphic: Graphic) -> list[tuple[float, float, float, float]]:
+    root = strict.parse(graphic.svg)
+    return [
+        (
+            float(element.attrib["x1"]),
+            float(element.attrib["y1"]),
+            float(element.attrib["x2"]),
+            float(element.attrib["y2"]),
+        )
+        for element in root.iter("{http://www.w3.org/2000/svg}line")
+    ]
+
+
+def _label_centres(graphic: Graphic) -> dict[str, tuple[float, float]]:
+    """The relation labels of a map as ``{content: centre}``: each halo is
+    followed by its text, whose centre the code puts a fixed share of the
+    type size above the baseline."""
+    root = strict.parse(graphic.svg)
+    centres = {}
+    after_halo = False
+    for element in root.iter():
+        tag = element.tag.split("}")[-1]
+        if tag == "rect" and element.attrib.get("opacity") == "0.92":
+            after_halo = True
+        elif tag == "text" and after_halo:
+            size = float(element.attrib["font-size"])
+            centres[element.text] = (
+                float(element.attrib["x"]),
+                float(element.attrib["y"]) - size * 0.36,
+            )
+            after_halo = False
+    return centres
+
+
+def _distance_to_segment(point, segment) -> float:
+    px, py = point
+    x1, y1, x2, y2 = segment
+    dx, dy = x2 - x1, y2 - y1
+    if dx == dy == 0:
+        return sqrt((px - x1) ** 2 + (py - y1) ** 2)
+    share = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)
+    share = max(0.0, min(1.0, share))
+    return sqrt((px - x1 - share * dx) ** 2 + (py - y1 - share * dy) ** 2)
+
+
+def _same_segment(first, second) -> bool:
+    """Whether two drawn lines are one geometry, as the two relations of one
+    pair of nodes are."""
+
+    def close(pair) -> bool:
+        return abs(pair[0] - pair[1]) < 1e-6
+
+    straight = all(close(pair) for pair in zip(first, second, strict=False))
+    flipped = second[2:] + second[:2]
+    reversed_ = all(close(pair) for pair in zip(first, flipped, strict=False))
+    return straight or reversed_
 
 
 def _accent_bars(graphic: Graphic) -> list[float]:

@@ -212,7 +212,8 @@ def test_samples_of_every_family_are_rasterized():
                 "schematic": True,
             },
         ),
-        Slot(80, 55, "topic:t1"),
+        # one row pitch of headroom, so each relation keeps to its own edge
+        Slot(80, 62, "topic:t1"),
     )
     # all eight decorations, for the visual review of the review round
     decor_slot = Slot(60, 40, "topic:t1")
