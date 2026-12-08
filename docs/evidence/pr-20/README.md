@@ -1,72 +1,89 @@
 # PR-20 evidence
 
-Commands run on the development machine (Windows x64, one pytest process at
-a time under the load rules of 2026-12-08) against the lane's own database,
-unless marked "CI". Nothing here contains secrets, server addresses or
-personal paths.
+Commands run on the development machine (Windows x64), one pytest process at
+a time under the load rules of 2026-12-08/09, against the lane's own
+database. Nothing here contains secrets, server addresses or personal
+paths. The branch head of this round is `5881bdc`; the full suite is not
+run locally — it runs in CI, on the head the Lead pushes.
 
 ## 1. Environment
 
-No dependency was added. The lock file is unchanged; the producers of the
-photo types use Pillow alone, as PR-04 already brought it. The registry, the
-schemas and the fixtures of the handoff are unchanged. `docs/dependencies.md`
-already carries the PR-20 row (`Write: 04, 19; Merge after: 19`); nothing
-was added to it by this fix round.
+No dependency was added; the lock file is unchanged. PR-19's fix round
+(`f201e94`) is merged into the lane (no-ff, `feace76`): the catalog's lock
+order, the rules from `components.json`, written-once components, the
+certainty of a located object. The registry, the schemas and the fixtures
+of the handoff are unchanged. `docs/dependencies.md` already carries the
+PR-20 row (`Write: 04, 19; Merge after: 19`); nothing was added to it by
+either fix round.
 
-## 2. Targeted tests (final state of the branch)
+## 2. Tests (final state of the branch)
+
+Every count below is the output of exactly the command printed, in the
+working copy, from `bash lanes/t.sh D <files> -q -p no:cacheprovider`:
 
 ```
-bash lanes/t.sh D tests/test_artwork.py tests/test_artwork_cutout.py
-     tests/test_artwork_photos.py tests/test_artwork_production.py
-     tests/test_architecture.py
-65 + 39 + 38 + 44 passed                            exit 0
-python -m ruff check .
-All checks passed!                                  exit 0
-python -m ruff format --check .
-14 files already formatted                          exit 0
+tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py
+tests/test_artwork_cutout.py tests/test_artwork_photos.py
+tests/test_artwork_production.py tests/test_architecture.py
+tests/test_migrations.py
+→ 416 passed                                            exit 0
 ```
 
-The full suite, `makemigrations --check --dry-run` and the engineering-kit
-checks ran once on the final state; their results are in `PROGRESS.md`.
+"Before" in the sections below counts the same files at the head the
+second review read (`3ce78d3`), after its first fix round: 307 passed.
+The round added the tests of the rulings (Y1–Y17) and re-pinned the ones
+that passed while behaviour was broken.
+
+```
+python -m ruff check .            → All checks passed!      exit 0
+python -m ruff format --check .   → 215 files already formatted   exit 0
+python manage.py makemigrations --check --dry-run
+                                  → No changes detected     exit 0
+python -I tools/test_check_engineering_kit.py
+                                  → OK                      exit 0
+python -I tools/check_engineering_kit.py .
+                                  → engineering kit: PASS   exit 0
+```
 
 ## 3. What the tests show
 
-- The hero is the exact photo the request names: opened by the key of its
-  own `trips.Asset` row, its bytes must carry the hash the record names; a
-  swapped file, a removed file and a removed photo are refused by name, and
-  a look-alike photo of the same trip is never substituted.
-- The photos of every test are real `trips.Asset` rows made through the
-  upload service of PR-04 (`add_assets`); an MPO original -- which the
-  intake accepts -- is uploaded through the service and produced.
-- Every photo type is registered with its origin, its producer, its
-  geometry (place, focal point, subjects, assets, byte size) and its
-  provenance; the file is what the catalog measured, and the original is
-  untouched.
-- A refusal of the production ends the job as a 422 that is never asked
-  again, with the reason and the payload path; a place the type does not
-  take is refused before any file is read, and the request stays queued.
-- A job delivered twice answers its checkpoint and makes nothing twice; a
-  stale job settles its request by a compare-and-set on the request's
-  revision and leaves no component and no file; a registration that ends in
-  a database error leaves its file in place.
-- A protected subject is not cut: a panorama with nothing that says where
-  to cut keeps the whole photo (`fit: contain`, origin document); the frame
-  moves to hold a subject and gives the cut up when it cannot.
-- A montage shows each photo whole in its own cell with a gap; any tile
-  scaled up reports `below_target`; one photo named twice is refused.
-- The cutout is made only while a licensed local model runs here; its alpha
-  is real (opaque subject, transparent around it) and inset by one pixel;
-  a crop wearing a mask is refused.
-- A document (V12) is saved as a PNG; a produced file is under
-  `MAX_IMAGE_BYTES`; a produced file is resampled once or never.
+- One lock order (Y1): a person's exclusion and a job's file registration
+  race on two connections, repeated — the trip's row first, the request's
+  second, and the database ends neither.
+- Every end of a job settles its request (Y2, Y4, Y6): the handler fails it
+  on a refusal, a 422, an unsupported type, a place outside the slot; a
+  worker that lost the lease settles nothing; a retryable failure leaves
+  the request queued; the ends without the handler — a revision advance, a
+  cancel, an exhausted job — are settled by `production.reconcile(trip)` at
+  the next read, and a job still live leaves its request queued.
+- The cutout's alpha is the mask the checks passed (Y3): a rectangle inset
+  by one pixel is refused; the file's alpha is the validated mask, shade
+  for shade. `MemoryError` is never a refusal (Y5).
+- The cut, the document, the sizes (Y8–Y11): a place below the rules'
+  print minimum is refused; an object the analysis only supposes is not
+  scheduled as located; a four-clause BSD text is read as BSD-4 and
+  refused; pixels and bytes are checked again after the decode.
+- The catalog's own measurement (Y12, Y16): a component's byte size is
+  what `files.measure` measured, not the producer's number; a storage
+  trouble is never a refusal; `produce_component` runs through the runner
+  with a real job row, and a redelivered message answers its checkpoint
+  without producing twice.
+- The hero is the exact photo the request names (a real `trips.Asset` made
+  through the upload service of PR-04; an MPO original is one of them, and
+  the tests assert the file is an MPO of two frames); a protected subject
+  is not cut; a panorama with nothing that says where to cut is contained,
+  not cut blind; a montage shows each photo whole in its own cell.
+- The consent of the trip is the rule of record: the service refuses a trip
+  without it, and the production guard stands behind what the service can
+  never hold (Y14; the per-asset flag is OPEN with the owner).
 
-## 4. Decisions of the fix round
+## 4. Decisions of the fix rounds
 
-`docs/decisions.md`, ADR-0049: the refusal that ends a job, the
-compare-and-set that settles a request, the orphans of an unknown commit
-(PR-30), the byte size in the geometry, what is located, the contain
-fallback of the panorama, the consent of the trip, and `production.enqueue`
-awaiting its caller in the layout PRs. Reported to the Lead, not changed
-here: the lock order inside `catalog.lifecycle` (the request row before the
-trip row in `register_file` and its sibling moves), and a `byte_size`
-column of `catalog.Component`, whose geometry carries the size meanwhile.
+`docs/decisions.md`, ADR-0049, as amended in the third round: the ends of a
+job and their settles (items 1 and 4), the checkpoint (3), the one lock
+order (4 and the consequences), no byte-size column and when one is needed
+(6), what is located (7), the contain fallback and the renderer's duty (8),
+the consent of the record and the OPEN per-asset flag (9), and the ask for
+production — its caller and its order (10). Reported upward during the
+second round and settled by the merge: the catalog's lock order is
+PR-19's, trip first.
