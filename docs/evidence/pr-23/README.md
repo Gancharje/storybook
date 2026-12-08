@@ -77,7 +77,9 @@ record, and the one failure above is reported as environmental.
   no binding, over the generated scene it labels under a permit, both
   languages measured with `fits()`; the closure of a variant runs both
   ways through it; `free_area` names the part of the scene no text sits
-  over, and the renderer fits the picture outside that band.
+  over, and the renderer fits the picture outside that band. Because the
+  labels are measured at load, the start needs the pinned fonts: a font
+  root without them is refused by `ready()` itself (`FontMissing`).
 - The estimate measures the average advance of the script's calibration
   sentence with the slot's own face at its own size, times the fill factor
   1.4, so a prose text of exactly `characters` characters -- paragraphs

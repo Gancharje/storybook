@@ -259,6 +259,24 @@ def test_a_file_that_holds_another_id_than_its_name_is_refused(tmp_path, monkeyp
     assert "V99" in found[-1].message and "'V00'" in found[-1].message
 
 
+def test_a_start_without_the_fonts_is_refused(tmp_path, monkeypatch):
+    """Z5: the owned labels are measured at load, so the start needs the
+    pinned fonts: without them ``ready`` raises ``FontMissing`` there and
+    then, it does not start to substitute later."""
+    from django.apps import apps
+    from django.conf import settings
+
+    from travelbook.publishing import capacity
+
+    monkeypatch.setattr(settings, "TRAVELBOOK_FONT_ROOT", str(tmp_path), raising=False)
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(capacity.FontMissing):
+            apps.get_app_config("publishing").ready()
+    finally:
+        library._packaged.cache_clear()
+
+
 def test_the_golden_set_holds_exactly_the_ten_templates():
     """The golden set, not the whole library: a lane that carries more
     documents than the ten breaks none of these tests (L-c, Z1)."""

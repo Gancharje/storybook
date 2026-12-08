@@ -1122,7 +1122,10 @@ what is left to later pull requests.
 10. The validation at start-up. `publishing.ready` reads the library through
     the cached packaged loader: a broken library stops the start, and the
     validated copy is the one every later reader gets, not a fresh read of
-    files that could have moved.
+    files that could have moved. Because the owned labels are measured at
+    load, the start needs the pinned fonts too: a font root without them is
+    refused there and then (`FontMissing` from `ready()`), it is never
+    substituted at run time (Z5).
 11. Gaps, deliberate, left to their pull requests. To PR-25: a page without
     slots, an honest kind for the service and padding pages (v0.3 calculated
     them but carried no kind), and margins of a spread (a verso may want its
