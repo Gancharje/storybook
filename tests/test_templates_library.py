@@ -574,6 +574,7 @@ REFUSED_CASES = (
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
     ("memory_subject_conflict", "memory_subject_conflict"),
+    ("memory_swapped", "memory_subject_conflict"),
     ("label_on_raster", "label_not_text"),
     ("label_over_photo", "label_not_over_generated"),
     ("label_too_long", "label_does_not_fit"),

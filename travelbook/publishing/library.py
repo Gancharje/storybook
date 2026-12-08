@@ -756,22 +756,36 @@ def _template_problems(
                     f"the subject bindings of {sorted(key)} run in a circle",
                 )
 
-    # A slot bound by memory to one story and by subject to another would
+    # Every subject edge that runs from one memory group into another would
     # carry one memory scope into a second story, and two memories would
-    # print as one (found by the second review, L12): both bindings must
-    # land in the same group.
+    # print as one (N4 of the third review: the two bindings may sit on two
+    # slots, so the rule tests every edge, not the slots that carry both
+    # bindings). A slot outside any memory group is on no edge.
+    memory_roots = {
+        root_of(parent, slot.id)
+        for page in found.pages
+        for slot in page.slots
+        if slot.same_memory_as is not None
+    }
+
+    def group_of(slot_id: str) -> str | None:
+        root = root_of(parent, slot_id)
+        return root if root in memory_roots else None
+
     for page in found.pages:
         for index, slot in enumerate(page.slots):
-            if slot.same_memory_as is None or slot.same_subject_as is None:
+            if slot.same_subject_as is None:
                 continue
-            if slot.same_subject_as not in parent or slot.same_memory_as not in parent:
+            if slot.same_subject_as == slot.id or slot.same_subject_as not in parent:
                 continue  # the dangling-target codes name those
-            if root_of(parent, slot.id) != root_of(parent, slot.same_subject_as):
+            mine = group_of(slot.id)
+            theirs = group_of(slot.same_subject_as)
+            if mine is not None and theirs is not None and mine != theirs:
                 refuse(
                     "memory_subject_conflict",
                     f"$.pages[{page.index}].slots[{index}]",
-                    f"the slot {slot.id!r} is bound by memory to {slot.same_memory_as!r} "
-                    f"and by subject to {slot.same_subject_as!r}: two scopes",
+                    f"the subject binding of {slot.id!r} runs from one memory scope "
+                    f"into another: two scopes",
                 )
 
     # A slot id lives once per template: twice on one page, or on two pages
