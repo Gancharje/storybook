@@ -55,6 +55,7 @@ from types import MappingProxyType
 from jsonschema import Draft202012Validator
 
 from travelbook.catalog import registry
+from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity
 
 TEMPLATES = Path(__file__).with_name("templates")
@@ -79,11 +80,32 @@ SECTION_TOKENS = ("topic", "episode")
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
+# The productions of the catalogue that make a raster picture (the pixels a
+# min_dpi warns about). The kind of a slot follows the production the
+# catalogue declares for its types -- travelbook.catalog.rules -- never a
+# prefix of the type id: V11 is a vector map though its id starts with V.
+RASTER_PRODUCTIONS = ("photo", "cutout", "montage", "generated")
 _TEXT_BOUNDS = (
     ("same_subject_as", "same_subject_target_missing"),
     ("same_scope_as", "same_scope_target_missing"),
     ("same_memory_as", "same_memory_target_missing"),
 )
+
+
+def slot_kind(component_type: object) -> str | None:
+    """The kind of slot a component type asks for, by the production the
+    catalogue declares: ``text``, ``raster``, ``vector`` or ``template`` --
+    None for a type the catalogue does not know."""
+    rule = catalog_rules.rule(component_type)
+    if rule is None:
+        return None
+    if rule.production == "text":
+        return "text"
+    if rule.production in RASTER_PRODUCTIONS:
+        return "raster"
+    if rule.production == "vector":
+        return "vector"
+    return "template"
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,21 +207,24 @@ class Slot:
 
     @property
     def is_text(self) -> bool:
-        """Whether every pair asks for a text type (a T type)."""
-        return all(component_type.startswith("T") for component_type, _ in self.pairs)
+        """Whether every pair asks for text, by the production the catalogue
+        declares for its types."""
+        return all(slot_kind(component_type) == "text" for component_type, _ in self.pairs)
 
     @property
     def is_raster(self) -> bool:
-        """Whether every pair asks for a raster picture (a V type)."""
+        """Whether every pair asks for a raster picture -- photo, cutout,
+        montage or generated, by the declared production."""
         return bool(self.pairs) and all(
-            component_type.startswith("V") for component_type, _ in self.pairs
+            slot_kind(component_type) == "raster" for component_type, _ in self.pairs
         )
 
     @property
     def is_vector(self) -> bool:
-        """Whether every pair asks for a vector graphic (an I type)."""
+        """Whether every pair asks for a vector graphic, by the declared
+        production."""
         return bool(self.pairs) and all(
-            component_type.startswith("I") for component_type, _ in self.pairs
+            slot_kind(component_type) == "vector" for component_type, _ in self.pairs
         )
 
     def takes_role(self, role: str) -> bool:
@@ -650,6 +675,13 @@ def _template_problems(
                     f"the subject bindings of {sorted(key)} run in a circle",
                 )
 
+    # A slot id lives once per template: twice on one page, or on two pages
+    # of one template, is the same refusal (found by the second review, L2).
+    pages_of_id: dict[str, list[int]] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            pages_of_id.setdefault(slot.id, []).append(page.index)
+
     for page in found.pages:
         where = f"$.pages[{page.index}]"
         names = [slot.id for slot in page.slots]
@@ -657,6 +689,12 @@ def _template_problems(
             at = f"{where}.slots[{index}]"
             if names.count(slot.id) > 1:
                 refuse("duplicate_slot_id", f"{at}.id", f"the slot {slot.id!r} is declared twice")
+            elif len(pages_of_id[slot.id]) > 1:
+                refuse(
+                    "duplicate_slot_id",
+                    f"{at}.id",
+                    f"the slot {slot.id!r} is declared on more than one page",
+                )
             if not (slot.rect.w > EPS and slot.rect.h > EPS):
                 refuse("bad_rect", f"{at}.rect_mm", "the rect has no positive width and height")
                 continue
@@ -669,15 +707,14 @@ def _template_problems(
                     f"the slot {slot.id!r} lies outside the content box",
                 )
 
-            text_pairs = [pair for pair in slot.pairs if pair[0].startswith("T")]
-            image_pairs = [pair for pair in slot.pairs if not pair[0].startswith("T")]
+            kinds = {slot_kind(component_type) for component_type, _ in slot.pairs}
             for component_type, role in slot.pairs:
                 pair_at = f"{at}.accepted_pairs"
                 entry = registry.get(component_type)
                 if entry is None:
                     refuse("unknown_type", pair_at, f"{component_type!r} is not a component type")
                     continue
-                if component_type.startswith("D"):
+                if slot_kind(component_type) == "template":
                     refuse(
                         "decoration_pair_refused",
                         pair_at,
@@ -691,15 +728,12 @@ def _template_problems(
                         pair_at,
                         f"the catalogue gives {component_type!r} no role {role!r}",
                     )
-            if text_pairs and image_pairs:
-                refuse("mixed_slot_kinds", at, f"the slot {slot.id!r} mixes text and image pairs")
-            raster_pairs = [pair for pair in slot.pairs if pair[0].startswith("V")]
-            vector_pairs = [pair for pair in slot.pairs if pair[0].startswith("I")]
-            if raster_pairs and vector_pairs:
+            content_kinds = kinds - {"template"}
+            if None not in kinds and len(content_kinds) > 1:
                 refuse(
                     "mixed_slot_kinds",
                     at,
-                    f"the slot {slot.id!r} mixes raster and vector pairs",
+                    f"the slot {slot.id!r} mixes slots of different kinds: {sorted(content_kinds)}",
                 )
             if slot.is_text:
                 if slot.style is None:
@@ -713,15 +747,13 @@ def _template_problems(
             elif slot.is_raster:
                 if slot.fit is None:
                     refuse("fit_missing", at, f"the raster slot {slot.id!r} carries no fit")
-                elif slot.fit not in FITS:
-                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
                 if slot.min_dpi is None:
                     refuse("dpi_missing", at, f"the raster slot {slot.id!r} carries no min_dpi")
-            else:
-                # a vector slot needs no fit and no dpi; if it carries a fit
-                # anyway it must still name one of the two
-                if slot.fit is not None and slot.fit not in FITS:
-                    refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
+            # a text or a vector slot needs no fit and no dpi; whatever the
+            # kind, a fit that is carried must name one of the two (L3: on
+            # every slot, a text slot included)
+            if slot.fit is not None and slot.fit not in FITS:
+                refuse("bad_fit", f"{at}.fit", f"{slot.fit!r} is no fit: one of {FITS}")
             for role in slot.same_subject_roles:
                 if not slot.takes_role(role):
                     refuse(

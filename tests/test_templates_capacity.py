@@ -133,6 +133,33 @@ def test_the_font_root_is_the_setting_the_environment_reaches():
     assert capacity.font_root().name == ".fonts"
 
 
+def test_a_present_but_corrupt_font_file_is_an_error(tmp_path, monkeypatch):
+    """Found by the second independent review (L7): a file that is there but
+    is not a font was an opaque Pillow error. It is the same refusal as a
+    missing file."""
+    from django.conf import settings
+
+    monkeypatch.setattr(settings, "TRAVELBOOK_FONT_ROOT", str(tmp_path), raising=False)
+    broken = tmp_path / "lato" / "Lato-Corrupt.ttf"
+    broken.parent.mkdir()
+    broken.write_bytes(b"these bytes are not a font")
+    corrupt = dataclasses.replace(SPEC, font_file="lato/Lato-Corrupt.ttf")
+    with pytest.raises(capacity.FontMissing) as raised:
+        capacity.fits(corrupt, "Слово за словом")
+    assert "Lato-Corrupt.ttf" in str(raised.value)
+    assert "cannot be read" in str(raised.value)
+
+
+def test_a_crlf_break_costs_the_line_it_costs_in_print():
+    assert capacity.wrap(SPEC, "Первый.\r\nВторой.") == ("Первый.", "Второй.")
+    assert capacity.fits(SPEC, "Первый.\r\nВторой.") == capacity.fits(SPEC, "Первый.\nВторой.")
+
+
+def test_a_no_break_space_runs_as_a_space():
+    assert capacity.wrap(SPEC, "слово\u00a0ещё") == ("слово ещё",)
+    assert capacity.fits(SPEC, "слово\u00a0ещё") == (True, None)
+
+
 def test_an_alignment_is_carried_and_an_unknown_one_is_refused():
     justified = capacity.TextSpec(
         width_mm=60.0,

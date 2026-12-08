@@ -473,6 +473,8 @@ REFUSED_CASES = (
     ("fit_missing", "fit_missing"),
     ("dpi_missing", "dpi_missing"),
     ("description_missing", "schema_violation"),
+    ("duplicate_slot_across_pages", "duplicate_slot_id"),
+    ("bad_fit_text", "bad_fit"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -517,6 +519,31 @@ def test_a_decoration_pair_is_refused_and_alone():
 def test_a_slot_of_two_kinds_is_refused_and_alone():
     codes = codes_of(FIXTURES / "case_mixed_slot_kinds.json")
     assert codes == ["mixed_slot_kinds"]
+
+
+def test_the_kind_of_a_slot_follows_the_declared_production_not_the_prefix():
+    """Found by the second independent review (L7): whether a slot demands
+    ``min_dpi`` followed the first letter of the type id. It follows the
+    production the catalogue declares: V11 is a vector map, though its id
+    starts with V, and asks for neither a fit nor a dpi."""
+    path = FIXTURES / "case_vector_map.json"
+    assert library.problems([path]) == ()
+    slot = library.load([path]).get("F60").slot("map")
+    assert slot.is_vector and not slot.is_raster and not slot.is_text
+    assert slot.min_dpi is None and slot.fit is None
+    # the declaration, not the letter, decides for every type
+    from travelbook.catalog import rules as catalog_rules
+
+    for component_type, rule in catalog_rules.rules().items():
+        kind = library.slot_kind(component_type)
+        if rule.production == "text":
+            assert kind == "text", component_type
+        elif rule.production in library.RASTER_PRODUCTIONS:
+            assert kind == "raster", component_type
+        elif rule.production == "vector":
+            assert kind == "vector", component_type
+        else:
+            assert kind == "template", component_type
 
 
 def test_a_broken_style_table_is_refused_with_its_own_code():

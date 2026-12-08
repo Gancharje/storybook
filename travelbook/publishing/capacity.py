@@ -63,13 +63,14 @@ ADVANCES = {"latin": LATIN_ADVANCE_MM_PER_PT, "cyrillic": CYRILLIC_ADVANCE_MM_PE
 
 
 class FontMissing(Exception):
-    """A pinned font file is not at the font root; there is no fallback."""
+    """A pinned font file is missing or cannot be read; there is no fallback."""
 
-    def __init__(self, relative: str, root: Path):
+    def __init__(self, relative: str, root: Path, why: str = "is missing"):
         self.relative = relative
         self.root = root
+        self.why = why
         super().__init__(
-            f"the pinned font file {relative!r} is missing under {root} "
+            f"the pinned font file {relative!r} {why} under {root} "
             "(set TRAVELBOOK_FONT_ROOT or run tools/fetch_fonts.py)"
         )
 
@@ -129,8 +130,12 @@ def _font(font_file: str, size_px: int, root: str) -> ImageFont.FreeTypeFont:
     if not path.is_file():
         raise FontMissing(font_file, Path(root))
     # BASIC, explicitly: the numbers must not depend on whether the wheel
-    # ships the Raqm shaper.
-    return ImageFont.truetype(str(path), size=size_px, layout_engine=ImageFont.Layout.BASIC)
+    # ships the Raqm shaper. A file that is there but not a font is the same
+    # refusal as one that is not there: a substitute face is never read.
+    try:
+        return ImageFont.truetype(str(path), size=size_px, layout_engine=ImageFont.Layout.BASIC)
+    except (OSError, ValueError) as error:
+        raise FontMissing(font_file, Path(root), "cannot be read") from error
 
 
 def _width_mm(text: str, font_file: str, size_pt: float, root: str) -> float:
