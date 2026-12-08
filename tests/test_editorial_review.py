@@ -144,8 +144,13 @@ def test_an_input_that_does_not_fit_the_bound_is_refused_whole(world, trip):
     source = reviewing.build_review_input(book.plan, book.snapshot)
     with pytest.raises(ApiError) as caught:
         reviewing.build_review_input(book.plan, book.snapshot, budget=len(source.user) - 1)
-    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
-    assert caught.value.details == {"characters": len(source.user), "bound": len(source.user) - 1}
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    # It says what does not fit, and never blames the contract for an input
+    # of this size; nothing is cut and nothing is batched.
+    assert error.message == reviewing.TOO_LARGE_MESSAGE
+    assert "contract" not in error.message
+    assert error.details == {"characters": len(source.user), "bound": len(source.user) - 1}
 
 
 # --- Reading a review: what is refused and what is proven ------------------------------------
