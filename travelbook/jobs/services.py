@@ -364,6 +364,19 @@ def jobs_of(trip) -> list[dict]:
     return [_summary(row) for row in rows.order_by("-created_at", "-pk")]
 
 
+def payload_of_latest(trip, operation: str) -> dict:
+    """The payload of the newest job of one operation on the trip, as it was
+    enqueued -- the identifiers a boundary named, never the content of an
+    answer. Empty when the trip has no job of that operation."""
+    row = (
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .order_by("-created_at", "-pk")
+        .values_list("payload", flat=True)
+        .first()
+    )
+    return dict(row) if row is not None else {}
+
+
 def progress(trip) -> dict:
     """Where the jobs of the trip are, read from the database alone: how many
     are in each status, the ones running, the ones failed with what the person
@@ -583,6 +596,7 @@ __all__ = [
     "job_payload",
     "jobs_of",
     "pause",
+    "payload_of_latest",
     "progress",
     "resume",
     "retry",
