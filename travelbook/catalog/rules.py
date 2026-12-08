@@ -13,7 +13,13 @@ the catalog's own columns:
   never generated and a generated scene is never a photo: the real and the
   generated are kept apart by this column;
 * ``formats`` -- the file formats the catalog names for the type;
-* ``fallbacks`` -- the types the catalog permits to take its place.
+* ``fallbacks`` -- the types that may take the type's place. The catalog's
+  own column (``components.json``, hash-checked) is the authority, with two
+  rows where spec/04 is stricter and wins: V02 falls back to V01 or V10 --
+  the same subject, or a detail -- and never to the generated V03, for a
+  real photo is never replaced by art on its own; V12 has no fallback type
+  at all (the artifact is omitted), for a document is never replaced by a
+  photo. One source per row; the test names the source of every row.
 
 Nothing here says whether a book may go without the type. "Required" is a
 property of the chosen variant's slots (spec/04), not of the type: a type
@@ -77,7 +83,7 @@ def _decoration(component_type: str, *formats: str) -> Rule:
 
 _ROWS = (
     Rule("V01", "photo", (Origin.DOCUMENT, Origin.PHOTO_CROP), ("jpg", "jpeg", "png")),
-    Rule("V02", "cutout", (Origin.PHOTO_CROP,), ("png",), ("V01", "V03")),
+    Rule("V02", "cutout", (Origin.PHOTO_CROP,), ("png",), ("V01", "V10")),
     Rule("V03", "generated", (Origin.GENERATED,), ("png", "svg"), ("V02", "V01")),
     Rule("V04", "generated", (Origin.GENERATED,), ("png", "svg"), ("V01",)),
     Rule("V05", "generated", (Origin.GENERATED,), ("png",)),
@@ -103,7 +109,6 @@ _ROWS = (
         "photo",
         (Origin.DOCUMENT, Origin.PHOTO_CROP),
         ("png", "jpg", "jpeg"),
-        ("V01",),
     ),
     Rule("I01", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I02", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
@@ -113,7 +118,7 @@ _ROWS = (
     Rule("I06", "vector", (Origin.DIAGRAM,), ("svg",)),
     Rule("I07", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I08", "vector", (Origin.DIAGRAM,), ("svg",), ("T07",)),
-    Rule("I09", "vector", (Origin.DIAGRAM,), ("svg", "pdf"), ("T05", "T02")),
+    Rule("I09", "vector", (Origin.DIAGRAM,), ("svg", "pdf"), ("T05",)),
     _text("T01"),
     _text("T02"),
     _text("T03"),
