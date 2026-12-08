@@ -58,6 +58,7 @@ check_prerequisites
 require_programs sha256sum
 backup_directory
 state_init
+acquire_lock
 
 on_disk="" # a captured set that is still on disk in plaintext
 complete=no # the reading of that set ended without an error
@@ -85,6 +86,11 @@ finish() {
     exit "$status"
 }
 trap finish EXIT
+# The signals of a dropped connection are turned into exits, so that the EXIT
+# trap still starts web and worker again.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 image_before="$(running_image_id web)"
 image="$image_before"
@@ -104,9 +110,12 @@ case "$mode" in
     backup)
         [ -n "$image_before" ] || die "web is not running: there is nothing here to back up"
         work="$(new_set_directory)"
+        # The application counts as stopped from here: the stop of the worker
+        # waits for its running job, and an interruption in that wait must
+        # still end in the EXIT trap starting it again (found by the review).
+        application_stopped=yes
         say "stopping web and worker (a running job may finish first)"
         stop_application
-        application_stopped=yes
         on_disk="$work"
         backup_capture "$work" "$image"
         complete=yes
@@ -120,6 +129,10 @@ case "$mode" in
     finalize)
         check_set_directory "$captured"
         on_disk="$captured"
+        # A set handed to --finalize was captured completely: if the sealing
+        # fails, the way back is to run --finalize again, never to remove a
+        # complete backup (found by the review).
+        complete=yes
         backup_finalize "$captured" "$copy"
         on_disk=""
         ;;

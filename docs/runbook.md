@@ -241,21 +241,45 @@ nothing. The second command does the same and then:
 4. The stack starts and the probes are checked, inside and through TLS.
 5. Only then the displaced database and the displaced files are dropped.
 
-**When it fails after the swap** (step 2 to 4): the script names what it kept,
-the database `travelbook_displaced_<number>` and the directory
-`.displaced-<time>` in the volume of the private files, and leaves the stack
-stopped. Two ways, by hand, in the checkout:
+**When it fails after the swap** (step 2 to 4): the script names what it
+kept — the database `travelbook_displaced_<number>` and, in the volume of the
+private files, the directory `.displaced-<time>` — and leaves the stack
+stopped; nothing is started on a half-restored state. One sequence brings the
+state from before back, run in the checkout:
 
-* Forward again, after the cause is fixed: there is nothing to undo; remove
-  the kept state when the site answers (below).
-* Back to the state from before: its backup is still a set in plaintext under
-  `/var/backups/travelbook/.set-*`; the failed run names the directory. Seal it
-  first (`bash deploy/backup.sh --finalize <that directory>`), then
-  `bash deploy/restore.sh <the archive it names> --yes`. By hand instead:
-  `ALTER DATABASE travelbook_displaced_<number> RENAME TO travelbook` in
-  `psql` after dropping the restored one, and for the files a container of the
-  image with the volume mounted, moving the entries of `.displaced-<time>` to
-  the root.
+1. **Keep the safety backup.** It is still a set in plaintext under
+   `/var/backups/travelbook/.set-*`; the failed run names the directory.
+   `sudo bash deploy/backup.sh --finalize <that directory> --no-copy` verifies
+   and encrypts it; if the sealing fails, it is run again, not given up.
+2. **Make room for the restore.** A new one refuses to start while a
+   directory of an interrupted run is in the volume. Drop the displaced
+   database (its name is in the output of the failed run):
+
+   ```sh
+   sudo docker compose --file compose.production.yaml \
+     --env-file /etc/travelbook/travelbook.env exec postgres \
+     psql --username travelbook --dbname postgres \
+     --command 'DROP DATABASE travelbook_displaced_<number>'
+   ```
+
+   and delete the directory in the volume:
+
+   ```sh
+   sudo docker run --rm \
+     --mount type=volume,source=travelbook_private-media,target=/restore \
+     <the image of the current release, by digest> \
+     rm -rf -- /restore/.displaced-<time>
+   ```
+
+3. **Restore it.** `sudo bash deploy/restore.sh
+   /var/backups/travelbook/travelbook-<time>.tar.enc --yes`
+
+Or, without an archive, the state from before goes back by hand: `ALTER
+DATABASE travelbook_displaced_<number> RENAME TO travelbook` in `psql` after
+dropping the restored one, and for the files a container of the image with the
+volume mounted, moving the entries of `.displaced-<time>` to the root. Going
+forward again after the cause is fixed is the other way: there is nothing to
+undo; remove the kept state when the site answers (below).
 
 Remove what a failed restore kept, once all is well: drop the database with
 `psql`, and delete `.displaced-<time>` and `.incoming-<time>` from the volume.

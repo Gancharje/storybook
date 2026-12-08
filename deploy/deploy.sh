@@ -54,6 +54,7 @@ check_image_reference "$image"
 
 check_prerequisites
 state_init
+acquire_lock
 backup_directory
 if [ "$check_tls" = yes ]; then require_programs curl; fi
 
@@ -90,6 +91,12 @@ finish() {
     exit "$status"
 }
 trap finish EXIT
+# A dropped SSH line ends this script with a signal, and an EXIT trap does not
+# run on one: the signals of a lost connection are turned into exits, so that
+# the trap still starts the application again.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ---- 1. a backup of what is there, before anything changes --------------------
 if [ -n "$image_before" ]; then stack_down=yes; fi
@@ -98,7 +105,10 @@ if is_running postgres; then
         die "the state could not be backed up: the release stops here and nothing was changed"
     fi
 fi
-stack_down=no
+# The application stays ``stack_down`` here: the capture-only backup left it
+# stopped, and an interruption before the stack starts again must still end in
+# the EXIT trap starting it (found by the review: the flag was cleared while
+# the site was down, and a dropped SSH line left it that way).
 
 # The migrations this release applies: those the database records afterwards
 # that it did not record in the backup before (all of them without a database).
@@ -136,7 +146,16 @@ release_failed() {
         seal_previous_backup || say "ERROR: the backup of before the release could not be sealed"
     else
         say "ERROR: the previous release does not answer either. The application is down."
-        say "Restore the backup read before the release (docs/runbook.md, Restore): deploy/restore.sh <archive>"
+        # The backup read before the release is still the unsealed set: the
+        # archive it becomes does not exist yet, so the next step is the seal,
+        # not a restore of a file that is not there (found by the review).
+        if [ -n "$set_on_disk" ]; then
+            say "The backup read before the release is kept, unsealed, in $set_on_disk."
+            say "Seal it: deploy/backup.sh --finalize $set_on_disk --no-copy"
+            say "Then restore it: deploy/restore.sh <the archive --finalize prints> --yes (docs/runbook.md, Restore)"
+        else
+            say "No backup of the running state was read before the release: there is nothing to restore."
+        fi
     fi
     exit 1
 }

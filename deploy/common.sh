@@ -29,10 +29,12 @@ PROJECT=travelbook # the ``name`` of compose.production.yaml
 : "${TRAVELBOOK_CURL_CACERT:=}"
 
 # The database of the application, the role that owns it, and the scratch
-# database every verification restores into and drops again.
+# database every verification restores into and drops again. The scratch has
+# the time and the process in its name: a leftover from an interrupted run
+# must not collide with the next one.
 DATABASE=travelbook
 DATABASE_USER=travelbook
-SCRATCH_DATABASE="${DATABASE}_restore_check"
+SCRATCH_DATABASE="${DATABASE}_restore_check_$(date -u +%H%M%S)_$$"
 
 # ---- Saying and failing -------------------------------------------------------
 
@@ -82,7 +84,11 @@ require_programs() {
 export TRAVELBOOK_IMAGE="${TRAVELBOOK_IMAGE:-travelbook@sha256:$(printf '%064d' 0)}"
 
 compose() {
-    docker compose --file "$COMPOSE_FILE" --env-file "$TRAVELBOOK_ENV_FILE" "$@"
+    # The project by name and by directory: an exported COMPOSE_PROJECT_NAME
+    # or COMPOSE_PROJECT_NAME-like default must not send the scripts to
+    # another stack, and the Caddyfile mount is read relative to the checkout.
+    docker compose --file "$COMPOSE_FILE" --env-file "$TRAVELBOOK_ENV_FILE" \
+        --project-name "$PROJECT" --project-directory "$REPO_ROOT" "$@"
 }
 
 check_prerequisites() {
@@ -312,11 +318,48 @@ state_record() { # $1 = image reference, $2 = image ID, $3 = commit, $4 = backup
     printf 'IMAGE=%s\nIMAGE_ID=%s\nREVISION=%s\nBACKUP=%s\nMIGRATIONS=%s\n' "$1" "$2" "$3" "$4" "$5"
 }
 
-# The migrations the database records as applied, one per line; nothing when
-# the database has no such table yet or is not running.
+# The migrations the database records as applied, one per line. A database
+# error is an error: an empty result would silently switch off the migration
+# guards of restore.sh and of rollback.sh (found by the review). The one
+# special case is a database that has never been migrated: it has no such
+# table yet, and that is not a failure. The rows reach the caller on its
+# standard output; only what the client reports on its error stream is kept
+# back for the message.
 applied_migrations() {
-    sql "$DATABASE" --command "SELECT app || '.' || name FROM django_migrations ORDER BY 1" 2>/dev/null ||
-        true
+    local errors status=0
+    exec 3>&1
+    errors="$(sql "$DATABASE" --command "SELECT app || '.' || name FROM django_migrations ORDER BY 1" 2>&1 1>&3)" ||
+        status=$?
+    exec 3>&-
+    if [ "$status" -eq 0 ]; then
+        return 0
+    fi
+    case "$errors" in
+        *'"django_migrations" does not exist'*) return 0 ;;
+    esac
+    say "the applied migrations cannot be read from $DATABASE: $errors"
+    return 1
+}
+
+# Tables the migrations of a release may change on their own: Django's
+# bookkeeping grows with every applied migration and with every model, so a
+# restore compares them by presence only, and every other table of the backup
+# must still be there with at least its rows (ruling K3).
+BOOKKEEPING_TABLES=" auth_permission django_content_type django_migrations "
+
+# The lines of the recorded counts whose table is gone, or there with fewer
+# rows. $1 = the counts of the backup, $2 = the counts of the database now.
+lost_tables() {
+    comm -23 <(sort "$1") <(printf '%s\n' "$2" | LC_ALL=C sort) |
+        while IFS=" " read -r table rows; do
+            case "$BOOKKEEPING_TABLES" in *" $table "*) continue ;; esac
+            live_rows="$(awk -v name="$table" '$1 == name { print $2 }' <<<"$2")"
+            if [ -z "$live_rows" ]; then
+                printf '%s is missing\n' "$table"
+            elif [ "$live_rows" -lt "$rows" ]; then
+                printf '%s lost rows: %s of %s\n' "$table" "$live_rows" "$rows"
+            fi
+        done
 }
 
 # ---- Database -----------------------------------------------------------------
@@ -455,9 +498,21 @@ backup_capture() {
 # set is complete afterwards. $1 = the directory, $2 = an application image ID.
 seal_backup() {
     local work="$1"
+    check_set_records "$work"
     media_container "$2" rw sh -c "$LIST_ARCHIVE" <"$work/media.tar" >"$work/media.sha256" ||
         die "media.tar cannot be read back"
     (cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256 >SHA256SUMS)
+}
+
+# A set without the migrations or the row counts of its moment cannot be
+# checked by a restore or a rollback: the guards would be silently off. An
+# empty file is refused, never sealed into an archive (found by the review: a
+# database error once emptied migrations.txt).
+check_set_records() { # $1 = the directory
+    [ -s "$1/migrations.txt" ] ||
+        die "the set $1 records no applied migration: the database could not be asked"
+    [ -s "$1/tables.txt" ] ||
+        die "the set $1 records no table: the database could not be asked"
 }
 
 # Verifies a set by restoring it: the dump into the scratch database, the files
@@ -467,6 +522,7 @@ backup_verify() {
     local work="$1"
     (cd "$work" && sha256sum --check --quiet SHA256SUMS) ||
         die "a file of the set does not match its sum"
+    check_set_records "$work"
     # Every client runs as the role of the application: the default user of
     # the container (root) is no role of this database.
     compose exec -T postgres pg_restore --username "$DATABASE_USER" --list <"$work/database.dump" >/dev/null ||
