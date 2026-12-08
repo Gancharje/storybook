@@ -50,7 +50,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
 from travelbook.core.storage import InvalidKey, LocalStorage
 from travelbook.gateway.interface import Image
-from travelbook.knowledge import analysis, l1, l1_job
+from travelbook.knowledge import analysis, l1, l1_job, overlay
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
@@ -568,6 +568,46 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     # The reuse key still finds the newest: another run asks nothing.
     again = run(trip, Gateway())
     assert again["analysis_id"] == str(new.pk) and again["reused"] is True
+
+
+def test_when_an_earlier_version_comes_back_its_generation_is_in_force_again(
+    two_photos, trip, monkeypatch
+):
+    """Analysed under prompt A, then under prompt B, then A is deployed again:
+    every photo now hits the reuse key of A -- and the generation A selected
+    comes back into force, its records active, the generation B's out of
+    force. Whichever version is back, exactly one generation answers for the
+    photo, and no photo but this one is touched."""
+    real_prompt = l1.PROMPT_VERSION
+    first = run(trip, Gateway(handoff.example("l1")))
+    run(trip, Gateway(handoff.example("l1_second")), asset_ref=P02)
+    monkeypatch.setattr(l1, "PROMPT_VERSION", "b" * 64)
+    second = run(trip, Gateway(handoff.example("l1")))
+    monkeypatch.setattr(l1, "PROMPT_VERSION", real_prompt)
+
+    again = run(trip, Gateway())  # any call would fail the test
+    assert again["analysis_id"] == first["analysis_id"] and again["reused"] is True
+
+    a1 = PhotoAnalysis.objects.get(pk=first["analysis_id"])
+    b1 = PhotoAnalysis.objects.get(pk=second["analysis_id"])
+    assert [kept.active for kept in a1.observations.all()] == [True]
+    assert [kept.active for kept in a1.object_candidates.all()] == [True]
+    assert [kept.active for kept in b1.observations.all()] == [False]
+    assert [kept.active for kept in b1.object_candidates.all()] == [False]
+    standing = core_refs.resolve(
+        trip.id, knowledge_refs.observation_ref(a1.observations.get()), revision=1
+    )
+    assert standing.verdict is Verdict.RESOLVED and standing.ok
+    superseded = core_refs.resolve(
+        trip.id, knowledge_refs.observation_ref(b1.observations.get()), revision=1
+    )
+    assert superseded.verdict is Verdict.INACTIVE
+    # What the overlay of the analysis in force draws: its own box.
+    assert [candidate.label for candidate in overlay.boxes_of(a1)] == ["чашка кофе"]
+    # The photo next to it is untouched by the switch back.
+    other = PhotoAnalysis.objects.get(asset_ref=P02)
+    assert [kept.active for kept in other.observations.all()] == [True]
+    assert [kept.active for kept in other.object_candidates.all()] == [True]
 
 
 def test_the_database_refuses_a_second_accepted_analysis_for_the_same_photo_and_versions(

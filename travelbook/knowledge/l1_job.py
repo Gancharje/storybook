@@ -248,7 +248,10 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         versions = l1.Versions.current(model_id)
         asset = analysis.active_asset(trip, asset_ref)
         content_hash = analysis.content_hash_of(asset)
-        again = analysis.find_accepted(
+        # A photo already accepted under these versions is not asked of the
+        # model again: what the versions select is found under the lock and its
+        # generation is set in force -- no call, no second record.
+        again = analysis.generation_in_force(
             trip,
             asset_ref,
             content_hash=content_hash,

@@ -201,6 +201,47 @@ class Applied:
     reused: bool
 
 
+def generation_in_force(
+    trip,
+    asset_ref: str,
+    *,
+    content_hash: str,
+    prompt_version: str,
+    config_version: str,
+) -> PhotoAnalysis | None:
+    """The accepted analysis of the photo that these versions select, with its
+    generation set in force: its records are the active ones and every other
+    accepted generation's are not -- whichever version is back (a rollback
+    re-activates an earlier generation). None when the photo has no accepted
+    analysis under these versions. The one-writer lock is taken for the photo,
+    so a job delivered twice answers the same and changes nothing else."""
+    with transaction.atomic(), _one_writer(trip, asset_ref):
+        kept = find_accepted(
+            trip,
+            asset_ref,
+            content_hash=content_hash,
+            prompt_version=prompt_version,
+            config_version=config_version,
+        )
+        if kept is not None:
+            _chosen(trip, asset_ref, kept)
+        return kept
+
+
+def _chosen(trip, asset_ref: str, chosen: PhotoAnalysis) -> None:
+    """``chosen`` is the generation the versions in force select: its records
+    are the ones in force and every other accepted generation's are not --
+    whichever version is back (a rollback re-activates an earlier generation).
+    The rows themselves are written once; only the flag moves, under the
+    one-writer lock, and no photo but this one is touched."""
+    others = PhotoAnalysis.objects.filter(trip=trip, asset_ref=asset_ref, status=ACCEPTED).exclude(
+        pk=chosen.pk
+    )
+    for model in (Observation, ObjectCandidate):
+        model.objects.filter(analysis__in=others, active=True).update(active=False)
+        model.objects.filter(analysis=chosen, active=False).update(active=True)
+
+
 @contextmanager
 def _one_writer(trip, asset_ref: str) -> Iterator[None]:
     """A lock of the database on one photo, held until the transaction around
@@ -240,12 +281,14 @@ def accept(
     transaction that inserts the analysis, and two runs that come back
     together are taken one after the other. A second accepted analysis is made
     only under other versions (another prompt, registry or model), and it
-    supersedes the earlier generation of the photo: its observations and
-    object candidates are deactivated in the same transaction, so that
-    exactly one generation is in force. The analysis rows and the evidence
-    are written once and stay as they were; the request for the photo itself
-    is not made again, and ending the requests an earlier generation made
-    waits for the lifecycle of the catalog (PR-19).
+    supersedes the earlier generation of the photo; when the versions in
+    force select an earlier generation again, that one comes back into force.
+    In both paths, under the lock, the records of the generation the versions
+    select are active and every other accepted generation's are not, so that
+    exactly one generation is in force, whichever version is back. The
+    analysis rows and the evidence are written once and stay as they were;
+    ending the requests a superseded generation made waits for the lifecycle
+    of the catalog (PR-19).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -275,17 +318,8 @@ def accept(
             with _one_writer(trip, asset_ref), transaction.atomic():
                 again = find_accepted(trip, asset_ref, **versions)
                 if again is not None:
+                    _chosen(trip, asset_ref, again)
                     return Applied(again, LocalIds(), True)
-                # The generation this one replaces: whatever is still accepted
-                # for the photo was made under other versions, and goes out of
-                # force here, so that one generation answers for the photo.
-                earlier = PhotoAnalysis.objects.filter(
-                    trip=trip, asset_ref=asset_ref, status=ACCEPTED
-                )
-                Observation.objects.filter(analysis__in=earlier, active=True).update(active=False)
-                ObjectCandidate.objects.filter(analysis__in=earlier, active=True).update(
-                    active=False
-                )
                 request = _photo_request(trip, response["description"], asset_ref)
                 analysis = PhotoAnalysis.objects.create(
                     trip=trip,
@@ -299,6 +333,9 @@ def accept(
                     photo_request=request,
                     **versions,
                 )
+                # This generation is the one the versions select: what the
+                # earlier generations had in force goes out of force here.
+                _chosen(trip, asset_ref, analysis)
                 local = LocalIds()
                 for item in response["observations"]:
                     record = _linked(
