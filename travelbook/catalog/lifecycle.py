@@ -31,9 +31,10 @@ request (editorial, knowledge, interview, the pages). ``schedule``, ``fail``
 and ``retry`` are called through ``artwork.services``, which alone knows
 whether a way of making the type exists. ``add_text`` and ``register_file``
 are where a component comes into being, and they end in ``made``. The
-database repeats the table for every other path (migration ``0002``): an
-``UPDATE`` to a status that does not follow from the last one is refused, and
-so is ``ready`` for a request that has no component.
+database repeats the table for every other path (migration ``0003``): a
+request is born a candidate, an ``UPDATE`` to a status that does not follow
+from the last one is refused, and so is ``ready`` for a request that has no
+component.
 """
 
 from __future__ import annotations

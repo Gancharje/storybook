@@ -745,8 +745,10 @@ def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
     found = artwork.materialize(trip, wrong(trip, r, "I07", chart))
     assert ("$.payload.items[1].claim_ref", "duplicate") in codes(found.payload)
 
-    # A photo, an answer and a topic have no model in this build: their
-    # references are identities, and nothing is invented in their place.
+    # An answer and a topic have no model in this build: their references are
+    # identities, and nothing is invented in their place. A readable id of a
+    # photo is an identity here too: the test supplies it, and the record a
+    # real photo is is read by its own test.
     scene = artwork.materialize(trip, ask(trip, r, "V08"))
     assert scene.resolved["memory_ref"]["claims"] == [
         {
