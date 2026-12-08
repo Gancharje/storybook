@@ -1164,6 +1164,26 @@ that the trip context cost no steps, and that an empty plan was accepted.
     instead of a bare error; `planning.barrier` and `planning.overview`
     read the revision in force from the database first, so a caller's
     stale trip instance cannot read another revision's limits.
+11. The layout is the agreed one (the architecture review): the plan of the
+    interview belongs to the `interview` app. `interview.l3`,
+    `interview.planning` and `interview.l3_job` are the three modules; the
+    rows are `interview_plan`, `interview_funnel`, `interview_stage` and
+    `interview_questionvariant` — the model of a question variant is
+    `QuestionVariant` — under the app's migrations `0001_plan_funnels` and
+    `0002_plan_tables_written_once` (the written-once function of this app,
+    with its own search path). The records of what L1 and L2 made, and of
+    claims and memories, stay in `knowledge`, and the plan reads them only
+    through `knowledge.services` (the module map: `knowledge` never imports
+    `interview`). The handler of the operation `l3` is registered by
+    `interview.apps` when the runner of PR-05 and the gateway of PR-06 are
+    integrated. The authority of the phase move
+    `planning_interview -> interviewing` is
+    `interview.services.planning.complete`: it runs inside the transaction
+    that wrote the plan, and a trip that is not waiting for its plan stays
+    where it is. The steps of a funnel may come in any order in the answer:
+    they are stored keyed by their stage number, and the records of a stage
+    carry their number, so the order of the output is never a fact the plan
+    depends on.
 
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the

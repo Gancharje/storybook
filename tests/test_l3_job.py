@@ -35,8 +35,9 @@ from tests.l3 import models_in_settings as models_in_settings
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
-from travelbook.knowledge import analysis, grouping, l3, l3_job, planning
-from travelbook.knowledge.models import Plan
+from travelbook.interview import l3, l3_job, planning
+from travelbook.interview.models import Plan
+from travelbook.knowledge import analysis, grouping
 from travelbook.trips import services as trips_services
 
 pytestmark = pytest.mark.django_db

@@ -21,8 +21,10 @@ from tests.l3 import Grouped, about, counts
 from tests.l3 import models_in_settings as models_in_settings
 from tests.l3 import run as run_l3
 from travelbook.core.errors import UNPROCESSABLE, ApiError
-from travelbook.knowledge import grouping, l3, planning
-from travelbook.knowledge.models import ObjectCandidate, Observation, PhotoAnalysis, Plan
+from travelbook.interview import l3, planning
+from travelbook.interview.models import Plan
+from travelbook.knowledge import grouping
+from travelbook.knowledge.models import ObjectCandidate, Observation, PhotoAnalysis
 
 pytestmark = pytest.mark.django_db
 

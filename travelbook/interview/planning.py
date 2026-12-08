@@ -6,13 +6,16 @@ force and in one transaction: the plan -- versioned as a grouping is --, its
 funnels, their stages, their variants and the two orders. A result made for
 another revision gets 409 and nothing is stored. The output is checked here
 again, against what the trip holds now and not against what a caller says was
-shown: every rule of ``knowledge.l3``, and then every reference of a draft
+shown: every rule of ``interview.l3``, and then every reference of a draft
 against the records of the trip.
 
 The barriers come first. A plan is made for accepted analyses and an accepted
 grouping: ``snapshot`` passes the barrier of L1 and the barrier of L2
 (``knowledge.analysis``, ``knowledge.grouping``) before it reads anything, and
-``barrier`` here is what the interview waits for (spec/01).
+``barrier`` here is what the interview waits for (spec/01). The records of
+what L1 and L2 made, and of the claims and the memories, are read through the
+services of ``knowledge`` (the module map: another module's models are
+reached only through its services).
 
 Which plan is in force is not written in a row. It is the accepted plan whose
 input is what the trip holds now, under the versions in force: identified by
@@ -49,17 +52,9 @@ from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core.errors import CONFLICT, ApiError
 from travelbook.core.refs import KINDS, Ref
-from travelbook.knowledge import analysis, grouping, l1, l2, l3, refs, services
-from travelbook.knowledge.models import (
-    Claim,
-    Funnel,
-    Memory,
-    ObjectCandidate,
-    Observation,
-    Plan,
-    Stage,
-    Variant,
-)
+from travelbook.interview import l3
+from travelbook.interview.models import Funnel, Plan, QuestionVariant, Stage
+from travelbook.knowledge import analysis, grouping, l1, l2, refs, services
 from travelbook.trips import services as trips
 
 PRODUCER = "L3"
@@ -144,25 +139,8 @@ def snapshot(
     held = grouping.barrier(trip, l2_versions, l1_versions=l1_versions)
     kept = analysis.accepted_in_force(trip, l1_versions)
     analyses = list(kept.values())
-    seen: dict[str, list[dict]] = {}
-    for row in Observation.objects.filter(analysis__in=analyses, active=True).order_by(
-        "created_at", "pk"
-    ):
-        seen.setdefault(row.asset_ref, []).append(
-            l3.observation(
-                str(refs.observation_ref(row)),
-                asset_ref=row.asset_ref,
-                text=row.text,
-                certainty=row.certainty,
-            )
-        )
-    found: dict[str, list[dict]] = {}
-    for row in ObjectCandidate.objects.filter(analysis__in=analyses, active=True).order_by(
-        "created_at", "pk"
-    ):
-        found.setdefault(row.asset_ref, []).append(
-            {"id": str(refs.object_ref(row)), "label": row.label}
-        )
+    seen = services.observation_inputs(trip, analyses)
+    found = services.object_inputs(trip, analyses)
     topics = tuple(
         l3.topic(
             str(refs.topic_ref(topic)),
@@ -172,7 +150,10 @@ def snapshot(
                 l3.photo(
                     member.asset_ref,
                     description=kept[member.asset_ref].description,
-                    objects=found.get(member.asset_ref, ()),
+                    objects=[
+                        {"id": row["ref"], "label": row["label"]}
+                        for row in found.get(member.asset_ref, ())
+                    ],
                 )
                 for member in topic.members
                 if not member.object_ref
@@ -185,15 +166,20 @@ def snapshot(
     for asset in analysis.active_assets(trip):
         asset_ref = analysis.asset_ref_of(asset)
         assets.append(asset_ref)
-        related.extend(seen.get(asset_ref, ()))
+        related.extend(
+            l3.observation(
+                row["ref"],
+                asset_ref=row["asset_ref"],
+                text=row["text"],
+                certainty=row["certainty"],
+            )
+            for row in seen.get(asset_ref, ())
+        )
     heroes = tuple(selected_heroes)
     unknown = [hero for hero in heroes if hero not in assets]
     if unknown:
         raise ValueError("a hero chosen is an active photo of the trip: " + ", ".join(unknown))
-    memories = frozenset(
-        str(refs.memory_ref(memory))
-        for memory in Memory.objects.filter(trip_id=trip.id, active=True)
-    )
+    memories = frozenset(services.memory_refs(trip))
     wanted = scope if scope is not None else l3.Scope.trip()
     if wanted.kind == "topic" and wanted.ref not in {topic["id"] for topic in topics}:
         raise ValueError(f"{wanted.ref} is not a topic in force")
@@ -206,42 +192,17 @@ def snapshot(
             scope=wanted,
             topics=topics,
             related_observations=tuple(related),
-            known_claims=tuple(_claims(trip)),
+            known_claims=tuple(l3.claim(**given) for given in services.claim_inputs(trip)),
             selected_heroes=heroes,
-            available_requests=tuple(_requests(trip)),
+            available_requests=tuple(
+                l3.request(**given) for given in services.request_inputs(trip)
+            ),
             budget=l3.Budget(limits.max_system_steps, spent_steps, limits.max_initial_funnels),
         ),
         grouping=held,
         assets=frozenset(assets),
         memories=memories,
     )
-
-
-def _claims(trip) -> Iterator[dict]:
-    for claim in (
-        Claim.objects.filter(trip_id=trip.id)
-        .exclude(status=Claim.Status.RETRACTED)
-        .order_by("created_at", "pk")
-    ):
-        yield l3.claim(
-            str(refs.claim_ref(claim)),
-            subject_ref=claim.subject_ref,
-            scope_ref=claim.scope_ref,
-            predicate=claim.predicate,
-            value=claim.value,
-            status=claim.status,
-        )
-
-
-def _requests(trip) -> Iterator[dict]:
-    for asked in trip.component_requests.order_by("created_at", "pk"):
-        yield l3.request(
-            str(services.ref_of(asked)),
-            component_type=asked.type,
-            role=asked.role,
-            subject_ref=asked.subject_ref,
-            scope_ref=asked.scope_ref,
-        )
 
 
 def request_input(
@@ -316,7 +277,7 @@ def find_accepted(
 
 def output_problems(trip, revision: int, response: object, found: Snapshot) -> list[Problem]:
     """What is wrong with an output of L3 for the trip at the revision, against
-    the input in force ``found``: every rule of ``knowledge.l3``, and then
+    the input in force ``found``: every rule of ``interview.l3``, and then
     every reference of a draft against the records of the trip -- a subject and
     a scope that exist, a payload that agrees with the evidence. Read-only: a
     repair gets the chance to fix what would have been refused only after the
@@ -326,10 +287,10 @@ def output_problems(trip, revision: int, response: object, found: Snapshot) -> l
 
 def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Problem]:
     """What is wrong with an output of L3 for the trip at the revision, for
-    what the call was shown (``shown``): every rule of ``knowledge.l3``, and
+    what the call was shown (``shown``): every rule of ``interview.l3``, and
     then -- only when those pass, so that the paths name what is there -- the
     references of every draft against the records of the trip. The service
-    validators of the job are this (``knowledge.l3_job.make_validator``)."""
+    validators of the job are this (``interview.l3_job.make_validator``)."""
     problems = Problems()
     problems.extend(l3.output_problems(response, shown=shown))
     if problems or not isinstance(response, dict):
@@ -439,6 +400,10 @@ def apply(
                     supersedes=latest(trip),
                 )
                 _write(trip, plan, revision, response)
+                # The plan is persisted and validated: the interview may
+                # begin. Inside the transaction that wrote the plan, so that
+                # the phase and the plan are one.
+                complete(trip)
                 return Applied(plan, False)
         except IntegrityError:
             # A writer that did not take the lock: the database still allows
@@ -458,7 +423,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
     references, and one record has one spelling."""
     funnels: list[Funnel] = []
     stages: list[Stage] = []
-    variants: list[Variant] = []
+    variants: list[QuestionVariant] = []
     for position, item in enumerate(response["funnels"]):
         funnel = Funnel(
             trip=trip,
@@ -486,7 +451,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
             stages.append(stage)
             for place, variant in enumerate(step["variants"]):
                 variants.append(
-                    Variant(
+                    QuestionVariant(
                         trip=trip,
                         revision=revision,
                         funnel=funnel,
@@ -507,7 +472,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
                 )
     Funnel.objects.bulk_create(funnels)
     Stage.objects.bulk_create(stages)
-    Variant.objects.bulk_create(variants)
+    QuestionVariant.objects.bulk_create(variants)
 
 
 def record_failure(
@@ -683,7 +648,7 @@ def _why(trip, newest: Plan | None) -> dict[str, Any] | None:
 # --- What the interview reads ------------------------------------------------
 
 
-def variant_data(variant: Variant) -> dict[str, Any]:
+def variant_data(variant: QuestionVariant) -> dict[str, Any]:
     """One variant as the interview reads it (PR-11): ``{id, guard_option_ids,
     kind, question, options, photo_ids, photo_context_only, next_stage}``,
     with each option as the validated response gave it. The drafts are data:
@@ -700,8 +665,10 @@ def variant_data(variant: Variant) -> dict[str, Any]:
     }
 
 
-def _variants(funnel: Funnel, stage: int) -> list[Variant]:
-    return list(Variant.objects.filter(funnel=funnel, stage__stage=stage).order_by("position"))
+def _variants(funnel: Funnel, stage: int) -> list[QuestionVariant]:
+    return list(
+        QuestionVariant.objects.filter(funnel=funnel, stage__stage=stage).order_by("position")
+    )
 
 
 def stage_data(funnel: Funnel, stage: int) -> list[dict[str, Any]]:
@@ -710,7 +677,7 @@ def stage_data(funnel: Funnel, stage: int) -> list[dict[str, Any]]:
     return [variant_data(variant) for variant in _variants(funnel, stage)]
 
 
-def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) -> Variant:
+def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) -> QuestionVariant:
     """The variant of ``stage`` that the interview asks a person who chose
     ``chosen_option_ids`` in the earlier stages of the same funnel: the first
     variant of the stage whose guard is fully satisfied by what was chosen,
@@ -719,12 +686,12 @@ def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) ->
     Only what the person chose among the options of the stages before this one
     in this funnel counts, so an option of another funnel or of a later stage
     satisfies no guard. That two variants of one stage guard on the same
-    options cannot happen: ``knowledge.l3`` refuses it before a plan is
+    options cannot happen: ``interview.l3`` refuses it before a plan is
     stored. A stage the plan does not hold is 409 ``no_such_stage`` -- a
     caller's mistake, never guessed at.
     """
     earlier: set[str] = set()
-    for variant in Variant.objects.filter(funnel=funnel, stage__stage__lt=stage).order_by(
+    for variant in QuestionVariant.objects.filter(funnel=funnel, stage__stage__lt=stage).order_by(
         "stage__stage", "position"
     ):
         earlier.update(option["id"] for option in variant.options)
@@ -737,7 +704,7 @@ def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) ->
             CONFLICT,
             {"stage": stage},
         )
-    default: Variant | None = None
+    default: QuestionVariant | None = None
     for variant in rows:
         if variant.guard_option_ids:
             if set(variant.guard_option_ids) <= chosen:
@@ -770,6 +737,19 @@ def funnels_of(plan: Plan) -> dict[str, list[Funnel]]:
     return held
 
 
+def complete(trip) -> None:
+    """The plan is persisted and validated: the interview begins. The trip
+    leaves ``planning_interview``, and this function is the authority of the
+    move (the architecture review, section 4). The phase is read from the
+    row of the trip, not from the instance in the hand. A trip that is not
+    waiting for its plan -- the interview has begun, or a replan is written
+    while a person answers -- stays where it is: no phase moves twice."""
+    if trips.phase_of(trip) == trips.Phase.PLANNING_INTERVIEW:
+        trip.phase = trips.Phase.PLANNING_INTERVIEW
+        trips.move_phase(trip, "planning", trips.Phase.INTERVIEWING)
+        trip.save(update_fields=["phase"])
+
+
 __all__ = [
     "ACCEPTED",
     "FAILED",
@@ -780,6 +760,7 @@ __all__ = [
     "Snapshot",
     "apply",
     "barrier",
+    "complete",
     "find_accepted",
     "funnels_of",
     "in_force",

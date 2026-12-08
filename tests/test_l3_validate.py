@@ -37,7 +37,7 @@ from tests.l3 import (
 from travelbook.contracts.parsing import DEFAULT_LIMIT, NotAnObject, parse_output
 from travelbook.contracts.problems import Problem
 from travelbook.core.refs import TRIP_CONTEXT
-from travelbook.knowledge import l3
+from travelbook.interview import l3
 
 THE = "$.funnels[0]"
 FIRST = f"{THE}.steps[0].variants[0]"
