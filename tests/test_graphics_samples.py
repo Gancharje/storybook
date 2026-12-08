@@ -98,6 +98,40 @@ def raster_font():
     return _register_raster_font()
 
 
+# The slot of every sample family, a shape the type's contract names
+# (contracts/01_components.md): the ratio of each is asserted against its
+# range, so the samples cannot drift out of the shapes again.
+SAMPLE_SLOTS = {
+    "I01": Slot(70, 20),  # 3.5:1, within 3:1-5:1
+    "I02": Slot(70, 26),  # 2.7:1, within 1:1-3:1
+    "I03": Slot(70, 18),  # 3.9:1, within 3:1-5:1
+    "I04": Slot(60, 40),  # 1.5:1, within 1:1-3:1
+    "I06": Slot(60, 12),  # 5:1, within 4:1-6:1
+    "I07": Slot(80, 54),  # 1.48:1, not above 3:2
+    "I08": Slot(90, 30),  # 3:1, the shape the contract names
+    "I09": Slot(70, 47),  # 1.49:1, not above 3:2
+    "V11": Slot(80, 62),  # 1.29:1, within 1:1-3:2
+}
+SLOT_RANGES = {
+    "I01": (3, 5),
+    "I02": (1, 3),
+    "I03": (3, 5),
+    "I04": (1, 3),
+    "I06": (4, 6),
+    "I07": (1, 1.5),
+    "I08": (3, 3),
+    "I09": (1, 1.5),
+    "V11": (1, 1.5),
+}
+
+
+def test_every_sample_slot_is_a_contract_shape():
+    for kind, slot in SAMPLE_SLOTS.items():
+        low, high = SLOT_RANGES[kind]
+        ratio = slot.width_mm / slot.height_mm
+        assert low <= ratio <= high, f"{kind}: {ratio:.2f} is outside {low}:{high}"
+
+
 def test_samples_of_every_family_are_rasterized():
     made = {}
     made["i01-rating-scale"] = render(
@@ -112,21 +146,21 @@ def test_samples_of_every_family_are_rasterized():
                 "unit": "из 10",
             },
         ),
-        Slot(70, 26, "claim:c1"),
+        SAMPLE_SLOTS["I01"],
     )
     made["i01-rating-category"] = render(
         req(
             "I01",
             {
                 "claim_ref": "claim:c1",
-                "label": "Впечатление: тихо и тепло",
+                "label": "Тихо и тепло",
                 "numeric_value": None,
                 "scale_min": None,
                 "scale_max": None,
                 "unit": None,
             },
         ),
-        Slot(70, 26, "claim:c1"),
+        SAMPLE_SLOTS["I01"],
     )
     made["i02-pictogram"] = render(
         req(
@@ -137,7 +171,7 @@ def test_samples_of_every_family_are_rasterized():
                 "label": "Горы",
             },
         ),
-        Slot(70, 26, "claim:c1"),
+        SAMPLE_SLOTS["I02"],
     )
     made["i03-favorite"] = render(
         req(
@@ -147,7 +181,7 @@ def test_samples_of_every_family_are_rasterized():
                 "label": "Любимое место!",
             },
         ),
-        Slot(70, 18, "claim:c1"),
+        SAMPLE_SLOTS["I03"],
     )
     made["i04-number"] = render(
         req(
@@ -160,7 +194,7 @@ def test_samples_of_every_family_are_rasterized():
             },
             producer="L1",
         ),
-        Slot(60, 40, "claim:c2"),
+        SAMPLE_SLOTS["I04"],
     )
     made["i05-callout"] = render(
         req(
@@ -187,7 +221,7 @@ def test_samples_of_every_family_are_rasterized():
                 ],
             },
         ),
-        Slot(80, 50, "claim:c4"),
+        SAMPLE_SLOTS["I07"],
     )
     made["i08-process"] = render(
         req(
@@ -201,7 +235,7 @@ def test_samples_of_every_family_are_rasterized():
             },
             producer="L4",
         ),
-        Slot(90, 30, "memory:m1"),  # 3:1, the shape the contract names
+        SAMPLE_SLOTS["I08"],
     )
     made["i09-comparison"] = render(
         req(
@@ -216,7 +250,7 @@ def test_samples_of_every_family_are_rasterized():
                 ],
             },
         ),
-        Slot(70, 45, "claim:c5"),
+        SAMPLE_SLOTS["I09"],
     )
     made["v11-map"] = render(
         req(
@@ -236,8 +270,7 @@ def test_samples_of_every_family_are_rasterized():
                 "schematic": True,
             },
         ),
-        # one row pitch of headroom, so each relation keeps to its own edge
-        Slot(80, 62, "topic:t1"),
+        SAMPLE_SLOTS["V11"],  # one row pitch of headroom, per ADR-0050 9(h)
     )
     # all eight decorations, for the visual review of the review round; the
     # stamp draws its template's word, which the library of PR-23 hands over
@@ -264,7 +297,7 @@ def test_samples_of_every_family_are_rasterized():
     image.save(buffer, format="PNG")
     made["i06-palette"] = render(
         req("I06", {"asset_ids": ["asset:a1"], "count": 4}, producer="L1"),
-        Slot(60, 18, "asset:a1"),
+        SAMPLE_SLOTS["I06"],
         sources={"asset:a1": buffer.getvalue()},
     )
 
