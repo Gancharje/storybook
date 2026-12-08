@@ -675,6 +675,32 @@ def test_the_handoff_example_is_a_valid_l1_output():
 
 
 @pytest.mark.django_db
+def test_an_envelope_the_schema_cannot_see_is_repaired_once_then_refused(snapshot):
+    """Ruling E: the whole contract is checked before an answer is accepted.
+    The handoff's L1 example with an inverted box passes the schema and fails
+    the envelope: it gets the one repair, and then ``invalid_contract`` names
+    the box -- the layer is never handed an output its own rules refuse."""
+    inverted = json.loads(L1_TEXT)
+    inverted["objects"][0]["bbox_xyxy"] = [0.8, 0.2, 0.1, 0.7]
+    text = json.dumps(inverted, ensure_ascii=False)
+    script = Scripted(answer(text), answer(text))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(vision(b"RIFF\x24\x00\x00\x00WEBPsynthetic-proxy"), trip=None, schema="l1")
+
+    assert caught.value.code == "invalid_contract"
+    (problem,) = caught.value.details["problems"]
+    assert (problem["path"], problem["code"]) == ("$.objects[0].bbox_xyxy", "bbox")
+    assert "xmin" in problem["message"]
+    assert len(script.requests) == 2  # the one repair, with the problems in it
+    note = script.requests[1].messages[1]["content"][-1]["text"]
+    assert "bbox_xyxy" in note and "xmin" in note
+    assert [(row.status, row.error_category) for row in rows()] == [
+        ("failed", "invalid_output"),
+        ("failed", "invalid_output"),
+    ]
+
+
+@pytest.mark.django_db
 def test_the_vision_call_carries_one_picture_as_a_data_uri_of_the_caller_s_bytes(snapshot):
     import base64
 

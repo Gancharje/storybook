@@ -68,6 +68,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from travelbook.contracts import loader
+from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
@@ -403,10 +404,11 @@ def judge(
     response: Response, schema: str, validate: Validator | None
 ) -> tuple[dict[str, Any] | None, list[Problem]]:
     """``(data, problems)`` of an answer. Accepted only when the finish reason
-    says the answer is complete, the content is one JSON object, the contract
-    accepts it and so does the layer's validator. The first stage that refuses
-    names the problems; the validator of the layer runs only on an output the
-    contract accepted (it assumes that shape)."""
+    says the answer is complete, the content is one JSON object, the whole
+    contract accepts it -- its schema and the envelope rules of
+    ``contracts.checks`` -- and so does the layer's validator. The first stage
+    that refuses names the problems; the validator of the layer runs only on
+    an output the contract accepted (it assumes that shape)."""
     if response.tool_calls:
         return None, [Problem("$", "tool_call", TOOL_CALL_MESSAGE)]
     if response.finish_reason != "stop":
@@ -428,7 +430,12 @@ def judge(
         data = parse_output(content)
     except NotAnObject as error:
         return None, list(error.problems)
-    found = loader.schema_problems(schema, data)
+    # The whole contract, before the answer is accepted (ruling E): the
+    # schema, and what the schema cannot say -- a local ID used once, a
+    # reference written correctly, the rules of the layer. An output that
+    # fails here gets the one repair, instead of being recorded as succeeded
+    # and refused by the layer afterwards.
+    found = envelope_problems(schema, data)
     if found:
         return None, found
     if validate is not None:
