@@ -335,10 +335,11 @@ def test_every_slot_of_a_pr24_page_lies_in_the_content_box(template_id):
 
 
 @pytest.mark.parametrize("template_id", NEW_IDS)
-def test_no_choice_of_a_pr24_template_overlaps_or_leaves_a_slot_unfilled(template_id):
-    """A chosen variant is a whole page: its slots stay apart (no permits are
-    needed on these pages), and every slot of the template belongs to a
-    declared variant, so no choice carries a blank region."""
+def test_no_two_slots_of_a_choice_overlap(template_id):
+    """A chosen variant keeps its slots apart: no two slots of one choice
+    share area, and no permit is needed on these pages. That every choice is
+    a whole page with no blank band is the span test's own assertion; that
+    every slot belongs to a variant is the loader's."""
     template = library.template(template_id)
     for variant_id in choice_ids(template):
         slots = template.variant_slots(variant_id)
@@ -451,13 +452,80 @@ def test_v02_carries_the_two_three_and_four_photo_choices():
         "p4",
         "p4_cap",
     ]
-    # every choice fills the page downward from the title band: no grid hole
-    # is left for a photo the unit does not have
+    # every choice tiles the picture area below the title band in full-width
+    # rows: no grid cell of the choice is left as a hole for a photo the unit
+    # does not have
     for variant_id in choice_ids(template):
-        pictures = [slot for slot in template.variant_slots(variant_id) if slot.is_raster]
-        assert pictures
-        assert all(slot.rect.y >= 58 for slot in pictures)
-        assert max(slot.rect.bottom for slot in pictures) >= 200, variant_id
+        rows = grid_rows(template.variant_slots(variant_id))
+        assert rows, variant_id
+        for low, high, spans in rows:
+            assert low >= 52, (variant_id, low)  # below the title band
+            assert spans, (variant_id, low, high)
+
+
+def grid_rows(slots, gutter: float = 4.0):
+    """The full-width rows the slots of a choice tile: y-bands in which the
+    covered x-union runs across the content width (the authored gutters
+    excepted). A band whose pictures stop short of one side is a grid hole;
+    returns ``[(low, high, spans)]`` for every band below y 52."""
+    bands = []
+    for slot in sorted((item for item in slots if item.rect.y >= 52), key=lambda s: s.rect.y):
+        for row in bands:
+            if slot.rect.y - row["high"] <= gutter:
+                row["high"] = max(row["high"], slot.rect.bottom)
+                row["intervals"].append((slot.rect.x, slot.rect.right))
+                break
+        else:
+            bands.append(
+                {
+                    "low": slot.rect.y,
+                    "high": slot.rect.bottom,
+                    "intervals": [(slot.rect.x, slot.rect.right)],
+                }
+            )
+    rows = []
+    for row in bands:
+        intervals = sorted(row["intervals"])
+        merged: list[list[float]] = []
+        for low, high in intervals:
+            if merged and low - merged[-1][1] <= gutter:
+                merged[-1][1] = max(merged[-1][1], high)
+            else:
+                merged.append([low, high])
+        spans = (
+            len(merged) == 1
+            and merged[0][0] <= 14 + gutter / 2
+            and merged[0][1] >= 166 - gutter / 2
+        )
+        rows.append((row["low"], row["high"], spans))
+    return rows
+
+
+def test_a_four_that_leaves_one_cell_empty_is_a_grid_hole(tmp_path):
+    """M5, the mutation: the real property of the grid check is full-width
+    rows. A `four` whose bottom row keeps only the bottom-left cell passes
+    the loader but leaves the bottom-right cell empty, and the row check
+    names it."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "V02.json").read_bytes())
+    document["id"] = "F82"
+    document["description"] = "SYNTHETIC TEST ONLY: V02 with a grid-hole variant."
+    document["variants"][2]["slots"] = [
+        "title",
+        "p1",
+        "p1_cap",
+        "p2",
+        "p2_cap",
+        "p3",
+        "p3_cap",
+    ]
+    path = tmp_path / "grid_hole.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()
+    record = library.load([path]).get("F82")
+    rows = grid_rows(record.variant_slots("four"))
+    assert any(not spans for _low, _high, spans in rows), rows
 
 
 def test_a08_gives_the_no_header_choice_so_no_page_forces_a_header_asset():
@@ -660,10 +728,12 @@ def test_a_cover_slot_of_the_new_pages_accepts_only_the_photo_or_the_wide_photo(
                     assert low <= aspect <= high, (template_id, slot.id, pair_type)
 
 
-def test_a_sparse_topic_of_hero_and_title_reaches_a_whole_page():
-    """A unit that carries only a title and a hero fills a declared variant
-    that asks for nothing else; the page shows no blank region for a missing
-    caption."""
+def test_a_sparse_topic_of_hero_and_title_is_reachable_by_role_set():
+    """A unit that carries only a title and a hero has a declared variant
+    whose role set is exactly the unit's: every slot of the choice takes one
+    of the unit's roles and no other. This is the role-set reading of
+    reachability, the part a table can know; the matcher of PR-25 weighs
+    photo count, aspect, fit and producers, and decides the real fit."""
     matches = []
     for template, variant_id in choices():
         slots = template.variant_slots(variant_id)
@@ -674,11 +744,11 @@ def test_a_sparse_topic_of_hero_and_title_reaches_a_whole_page():
     assert ("A08", "no_header") in matches
 
 
-def test_a_full_topic_of_hero_impression_details_and_captions_reaches_a_page():
-    """A unit with a title, a hero, an impression, details and captions fills
-    every slot of a page that asks for nothing beyond those roles -- no slot
-    waits for a component the unit does not have, and the page still uses the
-    whole unit."""
+def test_a_full_topic_of_hero_impression_details_and_captions_is_reachable_by_role_set():
+    """A unit with a title, a hero, an impression, details and captions has
+    a declared variant whose every slot takes one of the unit's roles, and
+    whose page uses the whole unit. Reachable by role set; the matcher of
+    PR-25 decides the real fit."""
     unit_roles = {"title", "hero", "impression", "detail", "caption"}
     wanted = {"hero", "impression", "detail", "caption"}
     matches = []
