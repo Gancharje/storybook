@@ -485,23 +485,61 @@ def manuscript_state(trip) -> dict[str, Any]:
         review = reviewing.latest_review(plan)
         settled = False
         if review is not None:
+            # What no text cites now, read from the writes in force: a source
+            # a repair has since cited is not missing any more, whatever the
+            # review's own record says.
+            cited = {
+                Ref.parse(ref)
+                for row in in_force.values()
+                for block in row.blocks.all()
+                for ref in block.component.request.source_refs
+            }
+            still_missing = [ref for ref in review.missing if Ref.parse(ref) not in cited]
+            standing = [
+                issue
+                for issue in review.issues
+                if issue.get("code") != reviewing.MISSING_PROTECTED
+                or bool(set(issue.get("source_refs") or ()) & set(still_missing))
+                or (not issue.get("source_refs") and bool(still_missing))
+            ]
             decision = flow.decide(
                 plan,
                 review,
                 units=units,
                 repairs=flow.count_repairs(rows, before=review),
+                missing=still_missing,
                 replans=state["rounds"]["replans"]["used"],
                 repair_limit=flow.repair_limit(),
                 replan_limit=flow.replan_limit(),
             )
-            settled = not decision.repairs and not decision.replan and decision.blocked is None
+            if decision.repairs and flow.pending_repairs(decision, review, in_force):
+                settled = False  # the round is writing itself out
+            elif reviewing.text_hash(plan, in_force) == review.manuscript_hash:
+                # The text in force is the very text the review read, and its
+                # repairs have their text: the same text is not reviewed
+                # again, and what its decision cannot cure, the text keeps.
+                decision = flow.decide(
+                    plan,
+                    review,
+                    units=units,
+                    repairs=flow.count_repairs(rows),
+                    missing=still_missing,
+                    replans=state["rounds"]["replans"]["used"],
+                    repair_limit=flow.repair_limit(),
+                    replan_limit=flow.replan_limit(),
+                )
+                settled = not decision.repairs and not decision.replan and decision.blocked is None
+            else:
+                settled = False  # the text changed since: a further review is to come
             state["review"] = {
                 "id": str(review.id),
                 "number": review.number,
                 "created_at": iso(review.created_at),
                 "summary": review.summary,
-                "issues": review.issues,
-                "missing_protected": review.missing,
+                # The review as it stands now: what a repair has cured is
+                # cured, and the row keeps what the review said when it ran.
+                "issues": standing,
+                "missing_protected": still_missing,
             }
         state["ready"] = bool(state["complete"] and settled)
     if approval is not None and state["approval"]["current"]:
