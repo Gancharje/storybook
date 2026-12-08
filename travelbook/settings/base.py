@@ -364,3 +364,12 @@ JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
 # context is smaller. Nothing is ever cut to fit; a corpus that fits no chunk
 # fails with that reason (travelbook/knowledge/l2.py).
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
+
+# Lane B — PR-13
+# L4 extracts the answers of a boundary of the interview: whole when the input
+# fits one call, in chunks by funnel when it does not. This is how many
+# estimated tokens one call may hold -- the instructions, the answers with
+# their original text and their context, and the contract together. An
+# estimate and not a provider limit; nothing is ever cut to fit, and a corpus
+# that fits no chunk fails with that reason (travelbook/knowledge/l4.py).
+L4_INPUT_TOKENS = env.int("L4_INPUT_TOKENS", default=200_000)

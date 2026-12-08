@@ -50,7 +50,7 @@ from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unproc
 from travelbook.core.refs import Ref, resolve
 from travelbook.interview import refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import analysis, l3, planning
+from travelbook.knowledge import analysis, l3, l4, l4_job, planning
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips
@@ -583,13 +583,15 @@ def _receipt(trip, key: str) -> Answer | None:
     return Answer.objects.filter(trip_id=trip.pk, idempotency_key=key).first()
 
 
-def _replayed(earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
+def _replayed(trip, earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
     """The first result of a command sent again under its key, when it asked
-    the same; 409 ``conflict`` when it asked something else."""
+    the same; 409 ``conflict`` when it asked something else. The story answers
+    with the first story it kept, and with the extractions of the trip as they
+    stand now -- a reading, not a stored result (PR-13)."""
     if earlier.request_hash != fingerprint or earlier.kind != kind:
         raise conflict(KEY_REUSE)
     if kind == Answer.Kind.STORY:
-        return {"answer_id": str(earlier.id)}
+        return {"answer_id": str(earlier.id), "job_state": l4.extraction_state(trip)}
     nxt = Interaction.objects.filter(after=earlier).first()
     return {
         "answer_id": str(earlier.id),
@@ -822,8 +824,10 @@ def answer(
 ) -> dict[str, Any]:
     """Store one answer to the current interaction and answer
     ``{"answer_id", "next", "job_state"}``: ``next`` is the prompt displayed
-    after it, or None when the interview ended. ``job_state`` is None here:
-    what L4 makes of an answer is PR-13.
+    after it, or None when the interview ended. ``job_state`` is where the
+    extractions of the trip stand when the answer ended a boundary of the
+    interview -- a funnel of it ended here, or the person gave words of their
+    own --, and None when it did not (PR-13).
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
     wrong type or a key that is not a key; 409 ``stopped`` after a stop; 409
@@ -851,13 +855,13 @@ def answer(
     fingerprint = _digest("answer", command)
     earlier = _receipt(trip, key)
     if earlier is not None:
-        return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
+        return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
     with transaction.atomic():
         revision, session = _locked(trip, command["expected_revision"])
         # Stored while this one read its members: the receipt is asked again.
         earlier = _receipt(trip, key)
         if earlier is not None:
-            return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
+            return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
         if session is not None and session.status == STOPPED:
             raise _refused("stopped", STOPPED, None)
         plan = planning.barrier(trip, planning.versions_in_force())
@@ -922,10 +926,19 @@ def _store(
         session.stage = following
     session.save()
     shown = _next_prompt(trip, revision, limits, session, plan, after=answer)
+    # The boundary of L4 (PR-13): a funnel of the interview ended here, or the
+    # person gave words of their own. A structured click alone -- an option
+    # chosen or a photo picked, with nothing said -- starts no extraction; its
+    # answers are covered by the boundary that ends their funnel, or by this
+    # one when words came with it. The job is asked for inside this
+    # transaction; its message leaves at the commit.
+    job_state = None
+    if following is None or choice.text:
+        job_state = l4_job.boundary(trip, session)
     return {
         "answer_id": str(answer.id),
         "next": dict(shown.shown) if shown is not None else None,
-        "job_state": None,
+        "job_state": job_state,
     }
 
 
@@ -979,10 +992,12 @@ def story(
     expected_revision=None,
 ) -> dict[str, Any]:
     """Keep a story the person gave freely, exactly as it was typed, and
-    answer ``{"answer_id"}``. It counts as no question: nothing is reserved
-    and nothing displayed. It may arrive while the interview is stopped --
-    before it began or after it ended as well -- and is kept then too, without
-    resuming anything.
+    answer ``{"answer_id", "job_state"}``, where ``job_state`` is where the
+    extractions of the trip stand now (PR-13): the story is extracted, and
+    nothing of the interview is resumed for it. It counts as no question:
+    nothing is reserved and nothing displayed. It may arrive while the
+    interview is stopped -- before it began or after it ended as well -- and
+    is kept then too, without resuming anything.
 
     Refused: 400 ``invalid`` (a member of the wrong type, no key); 409
     ``conflict`` (a stale ``expected_revision``, a key sent again with another
@@ -1002,12 +1017,12 @@ def story(
     fingerprint = _digest("story", command)
     earlier = _receipt(trip, key)
     if earlier is not None:
-        return _replayed(earlier, fingerprint, Answer.Kind.STORY)
+        return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
     with transaction.atomic():
         revision, session = _locked(trip, command["expected_revision"])
         earlier = _receipt(trip, key)
         if earlier is not None:
-            return _replayed(earlier, fingerprint, Answer.Kind.STORY)
+            return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
         limits = trips.limits_of(trip)
         _story_problems(command["text"], limits)
         _about(trip, revision, command)
@@ -1035,7 +1050,11 @@ def story(
             idempotency_key=key,
             request_hash=fingerprint,
         )
-        return {"answer_id": str(stored.id)}
+        # A story is voluntary: it is what L4 reads, and it is extracted
+        # whether the interview runs, stands stopped or is over (PR-13). The
+        # job is asked for inside this transaction; nothing is resumed.
+        job_state = l4_job.boundary(trip, session)
+        return {"answer_id": str(stored.id), "job_state": job_state}
 
 
 __all__ = ["answer", "interaction", "resume", "state", "stop", "story"]
