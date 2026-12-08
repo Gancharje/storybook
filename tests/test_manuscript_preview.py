@@ -60,6 +60,7 @@ UNIT = {
     "written",
     "manuscript_id",
     "number",
+    "text_version",
     "blocks",
 }
 
@@ -165,9 +166,6 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
     body = bodies[0]
     assert set(body) == {"trip_id", "revision", "plan", "complete", "units"}
     assert (body["trip_id"], body["revision"], body["complete"]) == (str(trip.id), 1, True)
-    # The text version is the number of unit writes stored for the plan: two
-    # units written once, and one of them written again.
-    assert body["plan"]["text_version"] == 3
     assert body["plan"] == {
         "id": str(book.plan.id),
         "number": 1,
@@ -175,8 +173,9 @@ def test_the_owner_reads_the_manuscript_in_the_order_of_the_plan(sparse_book):
         "motif": PLAN["motif"],
         "voice": PLAN["voice"],
         "concept": PLAN["concept"],
-        "text_version": 3,
     }
+    # Each unit names the version of its text: written once, then once more.
+    assert [unit["text_version"] for unit in body["units"]] == [1, 2]
     # Every unit of the plan in its order, with the write in force of each.
     units = body["units"]
     assert [set(unit) for unit in units] == [UNIT, UNIT]
@@ -230,9 +229,18 @@ def test_a_unit_that_was_not_written_is_said_so_and_the_book_is_not_complete(spa
     assert body["complete"] is False
     unwritten, written = body["units"]
     assert (unwritten["order"], unwritten["written"], unwritten["blocks"]) == (0, False, [])
-    assert (unwritten["manuscript_id"], unwritten["number"]) == (None, None)
+    assert (unwritten["manuscript_id"], unwritten["number"], unwritten["text_version"]) == (
+        None,
+        None,
+        None,
+    )
     assert unwritten["text_specs"] == ["title", "note"]  # what the unit expects
-    assert (written["written"], written["number"], len(written["blocks"])) == (True, 1, 2)
+    assert (
+        written["written"],
+        written["number"],
+        written["text_version"],
+        len(written["blocks"]),
+    ) == (True, 1, 1, 2)
 
 
 def test_after_the_trip_moved_on_the_manuscript_is_read_in_the_revision_in_force(sparse_book):
@@ -347,9 +355,8 @@ def test_the_owner_sees_the_manuscript_in_the_order_of_the_plan(sparse_book):
     content = response.content.decode("utf-8")
     assert f"<h1>{PLAN['title']}</h1>" in content
     assert "revision 1 · complete" in content
-    # The page states the version of the manuscript as a whole: both units
-    # written once.
-    assert "· text version 2" in content
+    # Each unit states the version of its text: both written once.
+    assert content.count("· text version 1</h2>") == 2
     assert "Not written yet." not in content and "Motif:" not in content
     first, second = written.the_first(), written.the_second()
     texts = [block["text"] for writing in (first, second) for block in writing["blocks"]]

@@ -97,14 +97,10 @@ class InputMode(models.TextChoices):
 class _WrittenOnce(models.QuerySet):
     """The query set of a plan, a unit or a text spec: no update, no removal
     of its own. A plan is superseded by a later one; the rows leave with the
-    trip, which Django deletes without asking the query set. The one counter
-    a write of the manuscript advances -- the version of the text of the plan
-    -- is advanced through this query set, and through nothing else."""
+    trip, which Django deletes without asking the query set."""
 
     def update(self, **kwargs):
-        if set(kwargs) != {"text_version"}:
-            raise RuntimeError("A plan is written once and is not changed.")
-        return super().update(**kwargs)
+        raise RuntimeError("A plan is written once and is not changed.")
 
     def bulk_update(self, *args, **kwargs):
         raise RuntimeError("A plan is written once and is not changed.")
@@ -148,11 +144,6 @@ class EditorialPlan(_PlanRecord):
     and a job delivered twice is answered from the database, without a second
     call. ``model_call_id`` names the call the gateway made (PR-06); one call
     makes at most one plan, which is the second guard.
-
-    ``text_version`` is the version of the manuscript as a whole (ADR-0046):
-    the number of unit writes stored for this plan. It is 0 until the first
-    write, one more after each, and it is the only field of a plan that
-    changes after the plan is made; only the writing of a unit changes it.
     """
 
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="editorial_plans")
@@ -162,7 +153,6 @@ class EditorialPlan(_PlanRecord):
     number = models.PositiveSmallIntegerField()
     # The id of the job of the plan; None for a plan made outside a job.
     job_id = models.UUIDField(null=True, unique=True)
-    text_version = models.PositiveSmallIntegerField(default=0)
     model_call_id = models.UUIDField()
     title = models.CharField(max_length=TITLE_MAX_LENGTH)
     motif = models.CharField(max_length=MOTIF_MAX_LENGTH, blank=True)
@@ -190,9 +180,6 @@ class EditorialPlan(_PlanRecord):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(number__gte=1), name="editorial_plan_number_gte_1"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(text_version__gte=0), name="editorial_plan_text_version"
             ),
             models.CheckConstraint(condition=~models.Q(title=""), name="editorial_plan_title"),
             models.CheckConstraint(
@@ -343,10 +330,17 @@ class Manuscript(_PlanRecord):
     the versions of the two prompt files it was sent with. ``model_call_id``
     names the call the gateway made: one call makes at most one manuscript,
     which is what makes a repeated delivery harmless.
+
+    ``text_version`` is the version of the text of the unit (ADR-0046): the
+    write carries the version of the text it supersedes plus one, and 1 for
+    the first write of the unit. No plan row is ever changed by a write.
     """
 
     unit = models.ForeignKey(NarrativeUnit, on_delete=models.CASCADE, related_name="manuscripts")
     number = models.PositiveSmallIntegerField()
+    # Nullable, and set by every write: a row stored before the column existed
+    # carries no invented version.
+    text_version = models.PositiveSmallIntegerField(null=True, blank=True)
     model_call_id = models.UUIDField()
     input_hash = models.CharField(max_length=HASH_LENGTH)
     prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)
@@ -365,6 +359,9 @@ class Manuscript(_PlanRecord):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(number__gte=1), name="editorial_manuscript_number_gte_1"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(text_version__gte=1), name="editorial_manuscript_text_version"
             ),
             models.CheckConstraint(
                 condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
