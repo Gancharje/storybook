@@ -441,6 +441,33 @@ def test_plans_of_another_revision_are_not_superseded(trip):
     assert first.superseded_by.count() == 0
 
 
+def test_the_current_plan_is_read_without_a_lock(trip):
+    """A read takes nothing: one query per read, no ``FOR UPDATE`` -- the row
+    of the trip is never held for asking which plan is current."""
+    only = apply(trip, handoff.example("l5_plan"))
+    with CaptureQueriesContext(connection) as captured:
+        assert services.current_plan(trip) == only
+        assert services.current_plan(trip, revision=only.revision.number) == only
+    assert len(captured) == 2, [query["sql"][:90] for query in captured.captured_queries]
+    assert all(
+        "for update" not in query["sql"].lower() for query in captured.captured_queries
+    )
+
+
+def test_the_current_plan_of_an_inactive_trip_is_none(trip):
+    """The plans of a deleted trip are history: a read of what is gone
+    answers None -- 404 by the rule of inaccessible objects, never 409 -- and
+    the instance the caller holds cannot make a stale plan current."""
+    apply(trip, handoff.example("l5_plan"))
+    next_revision(trip)
+    stale = EditorialPlan.objects.order_by("number").first()
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    trip.current_revision = 1  # what a caller may believe, from memory
+    assert services.current_plan(trip) is None
+    assert services.current_plan(trip, revision=1) is None
+    assert stale.title == SPARSE_PLAN  # the row is there; nothing hands it back as current
+
+
 # --- Refused -----------------------------------------------------------------------
 
 
@@ -467,9 +494,18 @@ def test_a_plan_made_for_an_earlier_revision_is_refused(trip):
 
 
 def test_a_plan_for_a_deleted_trip_is_refused(trip):
+    """The service refuses on its own, whatever the handler checked: the
+    runner may reach it directly. Nothing is stored."""
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     with pytest.raises(ApiError) as caught:
-        apply(trip, handoff.example("l5_plan"))
+        services.apply_plan(
+            trip,
+            handoff.example("l5_plan"),
+            source=source,
+            model_call_id=CALL,
+            expected_revision=1,
+        )
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert EditorialPlan.objects.count() == 0
 

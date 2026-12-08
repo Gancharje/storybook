@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from django.db import IntegrityError, transaction
+from django.db.models import F
 
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import unprocessable
@@ -229,15 +230,21 @@ def make_plan(
 
 def current_plan(trip, *, revision: int | None = None) -> EditorialPlan | None:
     """The plan no later plan supersedes: in the revision in force, or in the
-    one named. The revision in force is read from the database, not from the
-    instance: a plan of a trip that moved on is not handed back as current."""
-    number = trips.revision_in_force(trip).number if revision is None else revision
-    return (
-        EditorialPlan.objects.select_related("revision")
-        .filter(trip_id=trip.pk, revision__number=number)
-        .order_by("-number")
-        .first()
+    one named. One query, no lock -- a read takes nothing. The trip must be
+    there and active, and its plan must be of the revision in force, read
+    from the database and not from the instance; a trip that was deleted
+    answers None: its plans are history, and a read of what is gone is 404
+    by the rule of inaccessible objects, never 409."""
+    plans = EditorialPlan.objects.select_related("revision").filter(
+        trip_id=trip.pk, trip__active=True
     )
+    if revision is None:
+        plans = plans.annotate(in_force=F("trip__current_revision")).filter(
+            revision__number=F("in_force")
+        )
+    else:
+        plans = plans.filter(revision__number=revision)
+    return plans.order_by("-number").first()
 
 
 def ordered_units(plan: EditorialPlan) -> list[NarrativeUnit]:
