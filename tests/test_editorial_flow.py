@@ -22,7 +22,7 @@ from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, issue, review
 from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
-from travelbook.editorial import flow, manuscript, reviewing, services, writing
+from travelbook.editorial import flow, manuscript, services, writing
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
@@ -139,6 +139,15 @@ def another_title() -> dict:
     return later
 
 
+def a_third_title() -> dict:
+    """The second unit with a third title: another text again, so that a
+    second repair does not write the very words the first did -- the same
+    words written again are not reviewed again."""
+    later = written.the_second()
+    later["blocks"][0]["text"] = "Еда, улицы и люди"
+    return later
+
+
 class Fresh:
     """A completer that answers every question anew: a new call with a new id
     each time, never a replay of a stored answer. A redelivered job that
@@ -199,10 +208,7 @@ def test_the_flow_from_the_plan_to_a_ready_text_asks_each_step_once_and_nothing_
     assert run.asked("l5_write") == [first, second]
     plan = services.current_plan(run.trip)
     (review_job,) = run.reviews()
-    assert review_job.payload == {
-        "plan_id": str(plan.id),
-        "text": reviewing.text_hash(plan, manuscript.manuscripts_in_force(plan)),
-    }
+    assert review_job.payload == {"plan_id": str(plan.id), "after": 0}
     # The review is asked only now that every unit has its text.
     assert run.asked("l5_review") == []
     run.review(CLEAN)
@@ -369,6 +375,35 @@ def test_an_issue_that_is_not_critical_and_cannot_be_repaired_any_more_stays_a_w
     assert len(run.repairs()) == 1 and [job.status for job in run.reviews()] == [DONE, DONE]
 
 
+def test_a_review_with_minor_issues_alone_buys_no_rewrite_and_one_review(runner):
+    """A minor remark never buys a rewrite of its unit: the text was ready
+    already, with the remark left as a warning for the human gate."""
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("voice", severity="minor")))
+    run.drain()
+    assert run.repairs() == []
+    assert run.asked("l5_review") == ["global"]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert [row["severity"] for row in state["review"]["issues"]] == ["minor"]
+    assert Manuscript.objects.count() == 2
+
+
+def test_a_repair_that_writes_the_very_same_text_is_not_reviewed_again(runner):
+    """text_hash names the text itself, not the write that holds it: the same
+    words written again are the same text, and are not reviewed twice."""
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("repetition", severity="major")), CLEAN)
+    run.write("u02", written.the_second())  # the repair writes the very same words
+    run.drain()
+    assert run.asked("l5_review") == ["global"] and Review.objects.count() == 1
+    assert Manuscript.objects.count() == 3  # written once, written again the same way
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 1)
+
+
 # --- Protected content ------------------------------------------------------------------------
 
 
@@ -403,6 +438,8 @@ def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_
     plan = services.current_plan(trip)
     assert manuscript.uncited_protected(plan, run.material.snapshot) != []
     run.review(CLEAN, CLEAN)
+    before = run.state()
+    assert before["review"] is None
     run.write("u01", citing_the_protected(written.the_first()))
     run.drain()
     state = run.state()
@@ -410,7 +447,7 @@ def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_
     (repair,) = run.repairs()
     assert (repair.payload["unit_ref"], repair.payload["must_cite"]) == (first, ["answer:a04"])
     assert [row["code"] for row in repair.payload["issues"]] == ["missing_protected"]
-    told = json.loads(run.model.prompts[-2].user)
+    told = json.loads(run.model.prompts[-1].user)
     assert told["must_cite"] == ["answer:a04"]
     found = Review.objects.order_by("number").first()
     [issue_found] = found.issues
@@ -419,7 +456,11 @@ def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_
         True,
         ["answer:a04"],
     )
-    assert state["review"]["missing_protected"] == [] and state["review"]["number"] == 2
+    # The repair cites the answer without changing the words of the text: the
+    # same text is not reviewed again, and the state says what still stands --
+    # nothing -- while the row keeps what the review said when it ran.
+    assert state["review"]["missing_protected"] == [] and state["review"]["number"] == 1
+    assert found.missing == ["answer:a04"] and before["ready"] is False
 
 
 def test_a_repair_that_does_not_cite_what_it_must_fails_and_is_not_stored(world, trip, stands):
@@ -439,15 +480,13 @@ def test_a_repair_that_does_not_cite_what_it_must_fails_and_is_not_stored(world,
 
 def to_the_replan(run: Run) -> None:
     """Both units are repaired once for an issue of their own, and the repair
-    of the second unit leaves the protected answer out. No unit has a repair
-    left, so only a new plan can cure it: the plan is made again and written
-    with the answer cited."""
+    of the second unit leaves the protected answer out. The repairs write the
+    very words their review had read, so the same text is not asked again:
+    the review's own decision, read with its repairs made, sends the protected
+    answer to a new plan, which no unit may repair for."""
     run.plan(run.material.plan, run.material.plan)
     to_a_written_book(run, second=citing_the_protected())
-    run.review(
-        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
-        CLEAN,
-    )
+    run.review(review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")))
     run.run(run.reviews()[0])
     both_repaired(run)
     for job in run.repairs():
@@ -472,15 +511,18 @@ def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_te
     run.drain()
     first_plan, second_plan = EditorialPlan.objects.order_by("number")
     (replan,) = [job for job in run.jobs("l5_plan") if "replan_of" in job.payload]
-    second_review = Review.objects.filter(plan=first_plan).order_by("number")[1]
-    assert replan.payload == {"replan_of": str(second_review.id)}
+    # The repairs wrote the very words their review had read: the same text is
+    # not reviewed again, so the review that asked for the new plan is the one
+    # review the first plan had.
+    (first_review,) = Review.objects.filter(plan=first_plan).order_by("number")
+    assert replan.payload == {"replan_of": str(first_review.id)}
     assert (second_plan.number, second_plan.supersedes_id) == (2, first_plan.id)
     assert replan.result["replan_of"] == replan.payload["replan_of"]
     state = run.state()
     assert (state["status"], state["ready"], state["plan"]["number"]) == ("ready", True, 2)
     assert state["rounds"]["replans"] == {"used": 1, "limit": 1}
     assert set(state["rounds"]["repairs"]["units"].values()) == {0}  # new units, none repaired
-    assert Review.objects.count() == 3 and EditorialPlan.objects.count() == 2
+    assert Review.objects.count() == 2 and EditorialPlan.objects.count() == 2
 
 
 def test_the_second_time_only_a_replan_would_cure_it_the_flow_fails_with_the_source_named(
@@ -569,10 +611,13 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
     run.drain()
     repairs = {job.payload["unit_ref"]: job for job in run.repairs()}
     assert (repairs[first].status, repairs[run.ref("u02")].status) == (FAILED, DONE)
-    first_review, waiting = run.reviews()
-    assert (first_review.status, waiting.status) == (DONE, DONE)
-    assert (waiting.result["state"], waiting.result["units"]) == ("waiting", [first])
-    assert run.asked("l5_review") == ["global"]  # the second review asked nothing yet
+    # The review of the round was delivered while the repair of the first unit
+    # was still out: that delivery ends stale, and asks nothing -- the step
+    # that ends the waiting asks for the review again under the same key.
+    first_review, early = run.reviews()
+    assert (first_review.status, early.status) == (DONE, STALE)
+    assert early.result is None
+    assert run.asked("l5_review") == ["global"]  # the second delivery asked nothing yet
     state = run.state()
     assert (state["status"], state["ready"]) == ("failed", False)
     assert state["flow"]["failed"]["operation"] == "l5_write"
@@ -620,7 +665,7 @@ def test_the_bounds_are_the_values_of_the_specification_and_are_settings(runner,
         review(issue("contradiction")),
         review(issue("scope_error", severity="minor")),
     )
-    run.write("u02", another_title(), another_title())
+    run.write("u02", another_title(), a_third_title())
     run.drain()
     state = run.state()
     assert (state["status"], state["ready"]) == ("ready", True)
@@ -817,8 +862,13 @@ def test_the_approval_is_of_one_text_and_says_nothing_of_a_text_that_replaced_it
         model_call_id=uuid.uuid4(),
     )
     state = run.state()
-    assert (state["status"], state["ready"]) == ("ready", True)
+    # The text in force is not the one the review read: it is not ready until
+    # a review reads it, and the approval kept says nothing of it.
+    assert (state["status"], state["ready"]) == ("waiting", False)
     assert state["approval"]["current"] is False
+    with pytest.raises(ApiError) as caught:
+        services.approve(trip, user=trip.owner, idempotency_key="ok-2")
+    assert (caught.value.code, caught.value.status) == ("not_ready", 409)
 
 
 def test_a_text_with_an_open_critical_issue_or_a_missing_source_is_never_ready(runner):
