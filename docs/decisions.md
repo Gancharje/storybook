@@ -1582,22 +1582,32 @@ refused, sent twice, or sent from a screen the trip has left behind.
    `resume` take no key in the contract, and one that comes again finds the
    interview stopped, or running, and changes nothing.
 3. What a form refuses itself — an answer of two kinds, or text longer than
-   the session keeps (`MAX_STORY_CHARS`, on both text fields, with a
-   bilingual hint) — is answered once, directly, with the words still in
-   their field and the refusal said on the field it named. The same direct
-   render keeps the words of a refused answer (the refusal's status) and a
-   refused story; words for a question that is gone, or that asks for no
-   text, are shown once to be copied, never dropped (ADR-0030). A replayed
+   the revision keeps (`trips.limits_of(trip).max_story_chars`, the same
+   snapshot the session checks, on both text fields, with a bilingual
+   hint) — is answered once, directly, with the words still in their field
+   and the refusal said on the field it named. The same direct render keeps
+   the words of a refused answer (the refusal's status) and a refused
+   story; words for a question that is gone, or that asks for no text, are
+   shown once to be copied, never dropped (ADR-0030). Invisible formatting
+   characters — Unicode category `Cf`, a soft hyphen, a zero-width space —
+   a person can neither see nor remove: the page takes them out before
+   anything is sent, stores the words as they look, and says so once; a
+   text that is nothing but them is an empty answer. The page holds that
+   character set locally until the rebase replaces it by the shared
+   `unstorable()`. A replayed
    command is answered with the first result and named by the header
    `Idempotency-Key-Replayed`, as the trips API names one.
 4. The barriers of the session — a read answered with any 4xx that is not
    the caller's fault (the five codes of a plan not ready or gone stale, the
-   session's 429, anything else of the kind) — are the waiting screen: the
-   notice the code is given, in both languages, a link to the trip, a plain
-   check again, and no form of the interview. That screen is answered 409,
-   with no line in the log: the session's answer is the truth, and a 4xx is
-   not a server fault. A 401, 403 or 404 is the 404 page; a 5xx is raised,
-   for the 500 and its line.
+   session's 429, anything else of the kind) — are the waiting screen: each
+   code its own truthful sentence, what happened and what the person can do
+   (the analysis and the grouping are run again from the trip page; the
+   plan is being made again; the 429 says to wait a moment), in both
+   languages, with a link to the trip and a plain check again, and no form
+   of the interview. That screen is answered 409, with no line in the log:
+   the session's answer is the truth, and a 4xx is not a server fault. A
+   401, 403 or 404 is the 404 page; a 5xx is raised, for the 500 and its
+   line.
 5. The language of the trip is the language of the page, without a
    catalogue: every label is written where it is used, in Russian and in
    English, and one partial (`_t.html`) picks by the language of the trip.
@@ -1606,23 +1616,30 @@ refused, sent twice, or sent from a screen the trip has left behind.
    it, if the owner decides for one.
 6. What the session decides stays with the session: which question is
    current, what it offers, what is stale, what is stopped, whether the
-   interview may be resumed, and what its commands refuse (409 and 422). The
-   page reads `interaction` once per screen and `state` only when nothing is
-   shown; it checks the shape of what a browser sent (one kind of answer,
-   short ids, a key per rendering) and never the rights of a choice.
+   interview may be resumed, and what its commands refuse (400 a malformed
+   member, 409, 422). The page reads `interaction` once per screen and
+   `state` only when nothing is shown; it checks the shape of what a browser
+   sent (one kind of answer, short ids, a key per rendering) and never the
+   rights of a choice.
 
 **Consequences.** A screen is never a 500 because the session had nothing
 to show: the worst a barrier can do is say why there is no question. The
 page works without JavaScript; the script adds the once-per-form guard,
-keeps unsaved words across the one navigation of "Save text" until they
-have a field to come back to, and says, in the words of the page, what
-"Save text" did instead of sending the pressed button. The replay marker is
-part of what PR-12 expects of the session's `answer` and `story` results
+holds a submission in the first moments of a freshly loaded screen (the
+second click of a real double click lands there; only a restoration from
+the back/forward cache releases the forms again), keeps unsaved words
+across the one navigation of "Save text" until they have a field of their
+own question to come back to, and says, in the words of the page, what
+"Save text" did instead of sending the pressed button — a notice that
+survives the load it was written on. The replay marker is part of what
+PR-12 expects of the session's `answer` and `story` results
 (`"replayed": true` on a replay); if the session answers a replay with 409
 instead — which the contract allows — the header is simply never set. The
 tests of the page and the endpoint run against a stand-in of the session
-(`tests/interview_standin.py`, its modes held to the contract: barriers
-raise, wrong types are 422, a finished interview is not resumable, a replay
+(`tests/interview_standin.py`, its modes held to the real session: the
+barriers raise from `interaction`, wrong types are 400, any of the five
+skips is a way to leave any question, a stop of a finished interview
+changes nothing, a finished interview is refused as not stopped, a replay
 after a stop is 409 `stopped`); two integration modules walk the page and
 the API against the real service and are skipped, by name, until PR-11 is
 on the branch. The browser pass — the script in a real browser, at the two

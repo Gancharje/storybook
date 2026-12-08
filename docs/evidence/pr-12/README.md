@@ -3,13 +3,14 @@
 What was verified with Django's test client on the development machine
 (Windows x64) on 2026-12-08, against the lane's own PostgreSQL database
 (`lane_e`). The session is the stand-in of `tests/interview_standin.py`,
-held to the contract of PR-11 (barriers raise 409 by code, wrong member
-types are 422 `invalid_input` naming the member, a finished interview is not
-resumable, a replay after a stop is 409 `stopped`, a context-only stage
-carries `context_only`); the two `_real` modules run the same walk against
-`travelbook.interview.services` itself and are skipped, by name, until PR-11
-is on the branch. Nothing here contains secrets or personal data; every
-string on a screen is synthetic.
+held to the real session of PR-11 (the barriers raise 409 by code from
+`interaction`, wrong member types are 400 `invalid` naming the member, a
+finished interview is refused as not stopped, a replay after a stop is
+409 `stopped`, any of the five skips is a way to leave any question, a
+context-only stage carries `context_only`); the two `_real` modules run the
+same walk against `travelbook.interview.services` itself and are skipped,
+by name, until PR-11 is on the branch. Nothing here contains secrets or
+personal data; every string on a screen is synthetic.
 
 ## The screen and its four states
 
@@ -63,14 +64,24 @@ string on a screen is synthetic.
 - The barriers (parametrised over `analysis_incomplete`, `not_grouped`,
   `grouping_stale`, `not_planned`, `plan_stale`, the session's 429 and an
   unknown 4xx code, raised from `interaction` and from `state`): the waiting
-  screen with the notice in both languages, answered 409, with no
-  `django.request` ERROR record, and each of the four commands lands on it
-  after its redirect. A refused answer over a barrier keeps its words (shown
-  once, to be copied); a refused story keeps its text in its form.
-- The limits are on the page: `maxlength` = `MAX_STORY_CHARS` on both text
-  fields with a bilingual hint; a story one character over the limit is
-  refused on the page (422) in both languages, with the notice on the field
-  and nothing sent to the session.
+  screen with each code's own truthful sentence — what happened and what the
+  person can do — in both languages, answered 409, with no `django.request`
+  ERROR record, and each of the four commands lands on it after its
+  redirect. A refused answer over a barrier keeps its words (shown once, to
+  be copied); a refused story keeps its text in its form.
+- The limits are on the page: `maxlength` = the revision's
+  `trips.limits_of(trip).max_story_chars` — the same snapshot the session
+  checks — on both text fields with a bilingual hint; a story one character
+  over the limit is refused on the page (422) in both languages, with the
+  notice on the field and nothing sent to the session.
+- What nobody can see: a soft hyphen and a zero-width space are removed from
+  an answer and from a story before anything is sent, the words are stored
+  as they look, and the screen says so once in both languages; visible text
+  goes as typed; a text that is nothing but such characters is refused as
+  an empty answer, the session not asked.
+- A stage the plan marks context-only says so next to its photos, in both
+  languages ("A photo for context" / "Фото для контекста"); a stage without
+  the flag says nothing.
 
 ## What is on the page, and what is not
 
@@ -89,12 +100,44 @@ string on a screen is synthetic.
   for every refusal, with 401/403/404/405 and malformed bodies as elsewhere.
 - The script's static checks: its text holds no `innerHTML`,
   `insertAdjacentHTML` or `eval`; every guarded form carries the hidden
-  input that holds the pressed action for an old browser; the stylesheet's
-  colours live in the tokens; the trip page links to the interview.
+  input that holds the pressed action for an old browser; the pageshow
+  handler returns unless the screen came back from the back/forward cache
+  (the "was not sent" notice survives the load); a submission in the first
+  moments of a fresh screen sends nothing (`performance.now() < 400`); kept
+  words carry the question they were typed for; a selected chip carries a
+  non-colour cue (a 2 px edge and bold words); the stylesheet's colours
+  live in the tokens; the trip page links to the interview.
 - The real-session modules: `tests/test_web_interview_real.py` and
   `tests/test_api_interview_real.py` — 9 tests, all skipped on this branch
   with the reason naming the six functions that raise
-  `NotImplementedError`; they run unskipped when PR-11 is merged.
+  `NotImplementedError`; they run unskipped when PR-11 is merged. What they
+  hold on this branch is what a trip without a plan gives: the barrier's
+  waiting screen beside the saved story, the barrier of an answer, the stop
+  that begins the interview and the 409 `conflict`
+  `{"reason": "not_allowed_now"}` of its resume.
+
+## At the rebase onto PR-11
+
+Three tests are written at the rebase, with the kit of PR-11's lane
+(`tests/test_interview_kit.py` of that lane), and the two `_real` modules
+are unskipped:
+
+1. The resume of a stopped interview answers 200 with the state when a plan
+   of the trip is in force — on this branch's fresh trip it is 409
+   `conflict` `{"reason": "not_allowed_now"}`, which is what the module
+   asserts here.
+2. The stop test with valid bodies across a real plan: a stop of a running
+   interview stops it and keeps every answer; a stop of a finished
+   interview changes nothing.
+3. The four-stage walk of the page against the real service — a question
+   per screen, the photo chosen by its reference, skip, stop, resume and
+   the story, the way the stand-in tests walk it here.
+
+Two contract points move with the rebase: the page's local set of invisible
+characters is replaced by the shared `unstorable()` of
+`travelbook.contracts.checks`; and PR-11 adds `"replayed": True` in
+`_replayed`, which sets the `Idempotency-Key-Replayed` header the endpoint
+already answers with (the stand-in marks its replays the same way).
 
 ## Commands (final state of the branch)
 
@@ -102,10 +145,12 @@ string on a screen is synthetic.
 bash lanes/t.sh E tests/test_web_interview.py tests/test_api_interview.py
      tests/test_web_interview_real.py tests/test_api_interview_real.py
      tests/test_surface.py tests/test_architecture.py
-     → 221 passed, 9 skipped (the nine real-session tests)      exit 0
+     → 232 passed, 9 skipped (the nine real-session tests)      exit 0
 bash lanes/t.sh E tests/test_web_interview.py tests/test_api_interview.py
-     → 171 passed (113 before the fix round)                    exit 0
-bash lanes/t.sh E -q -p no:cacheprovider      (the full suite)   exit 0
+     → 182 passed (113 before the first fix round)              exit 0
+bash lanes/t.sh E -q -p no:cacheprovider      (the full suite,
+     once, under the shared lock of the machine)
+     → 1387 passed, 19 skipped, 184 subtests passed in 846 s    exit 0
 python -m ruff check .                                           exit 0
 python -m ruff format --check .                                  exit 0
 python manage.py makemigrations --check --dry-run                exit 0
