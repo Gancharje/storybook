@@ -286,13 +286,42 @@ def test_n11_a_request_draft_on_an_option_of_a_photo_variant_is_refused():
         ]
 
     where = f"{THIRD}.options[0].request_drafts"
-    assert changed(on_the_hero) == [(where, "draft")]
+    claims = f"{THIRD}.options[0].claim_drafts"
+    assert changed(on_the_hero) == [(claims, "draft"), (where, "draft")]
 
 
 def test_the_same_draft_is_asked_for_on_an_option_that_asks():
     """The draft of N11 on an option of a question of the same plan: asked
     for, as the example carries it."""
     assert problems_of(pe07()) == []
+
+
+def test_n11_a_claim_draft_on_an_option_of_a_photo_variant_is_refused():
+    """N11 is about the claim as much as the request: a claimed favorite hung
+    on the hero selection states nothing that the choice of a photo does not
+    state already."""
+
+    def on_the_hero(response):
+        hero = response["funnels"][0]["steps"][2]["variants"][0]
+        hero["options"] = [
+            {
+                "id": "hero_extra",
+                "label": "Ещё",
+                "status": "answered",
+                "claim_drafts": [
+                    {
+                        "subject_ref": TOPIC,
+                        "scope_ref": TOPIC,
+                        "predicate": "impression",
+                        "value": "yes",
+                    }
+                ],
+                "request_drafts": [],
+            }
+        ]
+
+    where = f"{THIRD}.options[0].claim_drafts"
+    assert changed(on_the_hero) == [(where, "draft")]
 
 
 def test_the_second_claim_draft_of_an_option_is_named_by_its_index():

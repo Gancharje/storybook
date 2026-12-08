@@ -1013,8 +1013,8 @@ def _request_problems(
 def _option(option: Mapping, at: str, kind: object, shown: Shown, problems: Problems) -> None:
     """An option with its drafts. The drafts of an option that states nothing
     are refused; a variant that shows photos asks no question, so an option
-    of one asks for nothing; the drafts of any other option are checked as
-    data."""
+    of one states and asks for nothing; the drafts of any other option are
+    checked as data."""
     status = option.get("status")
     claims = option.get("claim_drafts")
     claims = claims if isinstance(claims, list) else []
@@ -1034,6 +1034,13 @@ def _option(option: Mapping, at: str, kind: object, shown: Shown, problems: Prob
                 f"an option with the status {status} carries no request draft: "
                 "nothing is asked for from it",
             )
+    if kind == "photo" and claims:
+        problems.add(
+            f"{at}.claim_drafts",
+            "draft",
+            "an option of a variant that shows photos carries no claim draft: "
+            "the choice is the photo, and nothing is stated from it (N11)",
+        )
     if kind == "photo" and drafts:
         problems.add(
             f"{at}.request_drafts",

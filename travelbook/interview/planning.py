@@ -308,6 +308,18 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
                     at = f"$.funnels[{f}].steps[{s}].variants[{v}].options[{o}]"
                     for c, draft in enumerate(option["claim_drafts"]):
                         _claim_problems(trip, revision, draft, f"{at}.claim_drafts[{c}]", problems)
+                        if funnel["scope_kind"] in ("topic", "memory") and not subject_in_scope(
+                            trip,
+                            revision,
+                            funnel["scope_kind"],
+                            funnel["scope_ref"],
+                            draft.get("subject_ref"),
+                        ):
+                            problems.add(
+                                f"{at}.claim_drafts[{c}].subject_ref",
+                                "scope",
+                                f"{draft.get('subject_ref')} lies outside the scope of this funnel",
+                            )
                     for r, draft in enumerate(option["request_drafts"]):
                         problems.extend(
                             services.request_problems(
@@ -320,6 +332,62 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
                             )
                         )
     return problems.items
+
+
+def subject_in_scope(
+    trip, revision: int, scope_kind: str, scope_ref: str, subject_ref: object
+) -> bool:
+    """Whether the subject of a claim draft lies in the scope of its funnel.
+    One rule judges it on both sides: the session applies it when it stores
+    a chosen answer (PR-11), and the validation of a plan applies it here,
+    before anything is stored. For a topic funnel the subject is the topic
+    itself, a member photo of it, an object that lies in a member photo, or
+    an observation made on a member photo; for a memory funnel, the memory
+    itself, a topic it stands on, the photos it stands on -- its event and
+    context photos and the member photos of its topics -- and the objects
+    and the observations on those photos. The reserved trip scope, another
+    topic, and a memory outside the funnel are outside. What the trip-scope
+    funnel of the trip context drafts is the session's rule to govern (the
+    context asks nothing of a photo)."""
+    if scope_kind == "trip":
+        return True
+    try:
+        subject = Ref.parse(subject_ref)
+        scope = Ref.parse(scope_ref)
+    except ValueError:
+        return False  # the reference checks refuse it elsewhere
+    if subject.kind == "topic" or (scope_kind == "memory" and subject.kind == "memory"):
+        return subject == scope
+    photos = _scope_photos(trip, revision, scope_kind, scope)
+    if subject.kind == "asset":
+        return str(subject) in photos
+    if subject.kind in ("object", "observation"):
+        found = resolve(trip.id, subject, revision=revision)
+        return found.ok and getattr(found.record, "asset_ref", None) in photos
+    return False
+
+
+def _scope_photos(trip, revision: int, scope_kind: str, scope: Ref) -> set[str]:
+    """The photos a funnel's scope stands on: the member photos of the topic,
+    or of a memory -- its event and context photos and the member photos of
+    the topics it stands on."""
+    if scope_kind == "topic":
+        for topic in grouping.topics_in_force(trip):
+            if str(refs.topic_ref(topic)) == str(scope):
+                return {member.asset_ref for member in topic.members}
+        return set()
+    memory = resolve(trip.id, scope, revision=revision)
+    if not memory.ok:
+        return set()
+    photos = {
+        entry if str(entry).startswith("asset:") else f"asset:{entry}"
+        for entry in [*memory.record.event_asset_ids, *memory.record.context_asset_ids]
+    }
+    standing = set(memory.record.topic_refs)
+    for topic in grouping.topics_in_force(trip):
+        if str(refs.topic_ref(topic)) in standing:
+            photos |= {member.asset_ref for member in topic.members}
+    return photos
 
 
 def _claim_problems(trip, revision: int, draft: Mapping, at: str, problems: Problems) -> None:

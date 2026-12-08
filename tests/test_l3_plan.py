@@ -439,6 +439,60 @@ def test_a_made_up_answer_is_no_subject_of_a_claim_draft(book):
     )
 
 
+def test_a_claim_draft_is_refused_when_its_subject_lies_outside_the_funnel(book):
+    """One rule judges the subject of a claim draft on both sides: the
+    validation of a plan (here) and the storing of a chosen answer (the
+    session of PR-11) call the same ``planning.subject_in_scope``. A member
+    photo of the topic is inside; the reserved trip scope, another topic and
+    a memory outside the funnel are outside."""
+    trip = book.trip
+    response = about_prompt(book)
+    draft = response["funnels"][1]["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0]
+    book.remember("m01")  # a memory the funnel does not stand on
+    shown = book.snapshot().shown
+    where = f"{TOPIC_FUNNEL}.steps[0].variants[0].options[0].claim_drafts[0].subject_ref"
+
+    # The funnel's own topic and a member photo of it are inside.
+    assert planning.validate(trip, 1, response, shown) == []
+    draft["subject_ref"] = book.aliases[P01]
+    assert planning.validate(trip, 1, response, shown) == []
+
+    # The reserved trip scope, another topic, a memory outside the funnel.
+    for outside in ("funnel:trip_context", book.aliases[STREET], book.aliases["memory:m01"]):
+        draft["subject_ref"] = outside
+        found = codes(planning.validate(trip, 1, response, shown))
+        assert (where, "scope") in found, (outside, found)
+
+
+def test_a_claim_draft_of_a_memory_funnel_names_what_the_memory_stands_on(book):
+    """The memory itself, the photos it stands on -- its event photos and
+    the member photos of its topics -- and the observations on them are
+    inside; a photo of no topic of the trip and another memory are
+    outside."""
+    trip = book.trip
+    memory = book.remember("m01")
+    # The memory stands on its event photo alone: a member photo of another
+    # topic is outside it.
+    Memory.objects.filter(pk=memory.pk).update(event_asset_ids=[book.aliases[P01]], topic_refs=[])
+    book.remember("m02")
+    response = planned(book)
+    funnel = response["funnels"][2]
+    draft = funnel["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0]
+    shown = book.snapshot().shown
+    where = "$.funnels[2].steps[0].variants[0].options[0].claim_drafts[0].subject_ref"
+
+    # The memory itself and its event photo are inside.
+    assert planning.validate(trip, 1, response, shown) == []
+    draft["subject_ref"] = book.aliases[P01]
+    assert planning.validate(trip, 1, response, shown) == []
+
+    # A photo the memory does not stand on, and another memory: outside.
+    draft["subject_ref"] = book.aliases[P02]
+    assert (where, "scope") in codes(planning.validate(trip, 1, response, shown))
+    draft["subject_ref"] = book.aliases["memory:m02"]
+    assert (where, "scope") in codes(planning.validate(trip, 1, response, shown))
+
+
 def test_a_scope_of_kind_funnel_other_than_the_trip_context_names_nothing(book):
     draft = {
         "local_id": "scoped",
