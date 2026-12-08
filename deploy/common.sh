@@ -232,7 +232,10 @@ check_https() {
             say "https://${domain}/${path} did not answer over TLS (name, certificate or proxy)"
             return 1
         fi
-        printf '%s' "$body" | grep -q '"status": "ok"' || {
+        # The body is read from the variable: a pipe under ``pipefail`` ends
+        # with 141 when ``grep`` stops early, and a page of a few dozen
+        # kilobytes is enough for that.
+        grep -q '"status": "ok"' <<<"$body" || {
             say "https://${domain}/${path} answered: $body"
             return 1
         }
@@ -259,6 +262,38 @@ stack_state() {
 state_init() {
     mkdir -p "$TRAVELBOOK_STATE_DIR"
     chmod 700 "$TRAVELBOOK_STATE_DIR"
+}
+
+# ---- One run at a time ---------------------------------------------------------
+#
+# The scripts stop the application and start it again, and two of them at once
+# undo each other half-way: the watchdog once restarted web while a backup had
+# stopped it on purpose, and a release read into a restore. One lock file in
+# the state directory, held on file descriptor 9 for the whole run, keeps them
+# in order. It is released when the process exits, after every trap has run.
+
+# Opens the lock file; the state directory is made when it is missing, so the
+# first run of a script needs no other preparation. A host without flock is
+# refused: a run that cannot be ordered is not started. ``flock`` lives in
+# util-linux on the server (docs/runbook.md, prerequisites).
+open_lock() {
+    require_programs flock
+    state_init
+    exec 9>"$TRAVELBOOK_STATE_DIR/travelbook.lock"
+}
+
+# Waits for the lock: the run of deploy.sh, rollback.sh, backup.sh or
+# restore.sh holds it from here to the end of the process.
+acquire_lock() {
+    open_lock
+    flock 9 || die "another script of deploy/ holds the lock in $TRAVELBOOK_STATE_DIR: nothing was changed; run again when it is done"
+}
+
+# Only tries: the watchdog stays out of the way of a run and comes back with
+# its next timer tick. Returns 1 when a run holds the lock.
+try_lock() {
+    open_lock
+    flock --nonblock 9
 }
 
 state_read() { # $1 = current|previous, $2 = name; nothing when there is neither

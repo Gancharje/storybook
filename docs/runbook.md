@@ -38,7 +38,8 @@ In this order; each one blocks what comes after it.
    over SSH. Its clock must be right (TLS and certificates need it).
 2. **On the host:** `git`, `python3` (step 4 below makes the secrets with it),
    Docker Engine with the Compose plugin (`docker compose` version 2 or later),
-   `curl`, `openssl`, `awk`, `rsync`, and the standard `tar`, `sha256sum`,
+   `curl`, `openssl`, `awk`, `rsync`, `flock` (in `util-linux`; the scripts
+   refuse to run without it), and the standard `tar`, `sha256sum`,
    `find`. `rsync` is needed only when a backup target is configured.
 3. **A host name** that resolves to the public address of the server (an A or
    AAAA record), final and correct before the first release: the certificate is

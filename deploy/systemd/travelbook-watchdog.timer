@@ -6,7 +6,9 @@ Description=TravelBook: health of the production stack every minute
 
 [Timer]
 OnBootSec=10min
-OnUnitActiveSec=1min
+# From the end of one run, not from its start: on a ``Type=oneshot`` unit
+# ``OnUnitActiveSec`` may not re-arm after a failed first run.
+OnUnitInactiveSec=1min
 AccuracySec=15s
 
 [Install]

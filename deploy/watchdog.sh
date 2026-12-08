@@ -7,14 +7,20 @@
 #   web       not running, or hung (unhealthy and its liveness probe does not
 #             answer): started again
 #   worker    not running, or unhealthy: restarted
-#   postgres, redis, caddy   not running or unhealthy: reported. A database or
-#             a broker is not restarted by a script.
-#   disk of the Docker directory below 10 % free or below 5 GB: reported
+#   postgres, redis, caddy   not running, unhealthy or still starting after
+#             that: reported. A database or a broker is not restarted by a
+#             script, and the watchdog starts none of the three.
+#   disk of the Docker directory and of the backup directory below 10 % free
+#             or below 5 GB: reported
 #   newest backup older than 26 hours, no backup at all, or a backup set left
 #   in plaintext: reported
 #
 # Readiness that fails (database or private storage) is not cured by a
 # restart: web is then reported as not ready and left alone.
+#
+# While a run of deploy.sh, rollback.sh, backup.sh or restore.sh holds the
+# lock, the application is the way that run left it, stopped on purpose or
+# half-way through a change: the watchdog says so and watches nothing.
 #
 # Docker itself restarts a container that exits (restart policy of the
 # Compose file). It does not restart a container whose health check fails:
@@ -34,6 +40,10 @@ require_programs timeout
 current_image="$(state_read current IMAGE)"
 if [ -z "$current_image" ]; then
     say "no release is recorded on this host: nothing to watch"
+    exit 0
+fi
+if ! try_lock; then
+    say "a run of deploy.sh, rollback.sh, backup.sh or restore.sh holds the lock: nothing is watched this minute"
     exit 0
 fi
 
@@ -56,6 +66,23 @@ state_of() { # $1 = service
 
 LIVENESS="import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=10)"
 
+# Starts one application service again, without its dependencies. Only web or
+# worker is ever started here: postgres, redis and caddy are started by the
+# stack, and a person decides about them.
+start_service() { # $1 = web|worker
+    TRAVELBOOK_IMAGE="$current_image" compose up --detach --no-deps --wait --wait-timeout 300 "$1" 1>&2
+}
+
+# Asks the liveness probe of web. The full ``docker compose`` command line
+# stands under ``timeout`` on purpose: ``timeout`` executes a program and
+# cannot run the shell function ``compose`` -- it exited 127, the probe looked
+# dead, and the watchdog then restarted a living web whenever readiness failed.
+liveness() {
+    timeout 40 docker compose --file "$COMPOSE_FILE" --env-file "$TRAVELBOOK_ENV_FILE" \
+        --project-name "$PROJECT" --project-directory "$REPO_ROOT" \
+        exec -T web python -c "$LIVENESS" >/dev/null 2>&1
+}
+
 postgres_state="$(state_of postgres)"
 redis_state="$(state_of redis)"
 caddy_state="$(state_of caddy)"
@@ -67,12 +94,12 @@ for service in web worker; do
     case "$state" in
         running | starting) ;;
         exited | absent)
-            report "$service is $state: starting the stack again on the current release"
-            start_stack "$current_image" >/dev/null 2>&1 || report "the stack did not come up"
+            report "$service is $state: starting it again on the current release"
+            start_service "$service" || report "$service did not come up"
             ;;
         unhealthy)
             if [ "$service" = web ]; then
-                if timeout 40 compose exec -T web python -c "$LIVENESS" >/dev/null 2>&1; then
+                if liveness; then
                     report "web is not ready (its log says why). Not restarted: it is alive."
                 else
                     report "web is hung (unhealthy, no answer to liveness): restarting it"
@@ -91,22 +118,33 @@ for service in web worker; do
     esac
 done
 
-# A database, a broker or a proxy is never restarted by a script: a person decides.
-if [ "$postgres_state" != running ]; then report "postgres is $postgres_state"; fi
-if [ "$redis_state" != running ]; then report "redis is $redis_state"; fi
-if [ "$caddy_state" != running ]; then report "caddy is $caddy_state"; fi
+# A database, a broker or a proxy is never restarted by a script: a person
+# decides. ``starting`` is the health check of a container in its start
+# period, not an outage; it is reported only when it ends in something else.
+for pair in "postgres $postgres_state" "redis $redis_state" "caddy $caddy_state"; do
+    set -- $pair
+    case "$2" in
+        running | starting) ;;
+        *) report "$1 is $2" ;;
+    esac
+done
 
 # ---- disk ---------------------------------------------------------------------
-docker_root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || printf '/var/lib/docker')"
 # Nothing measured is nothing reported: a host that cannot be asked is not
-# a reason to fail here.
-available="$(df -P "$docker_root" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
-size="$(df -P "$docker_root" 2>/dev/null | awk 'NR == 2 { print $2 }' || true)"
-if [ -n "$available" ] && [ -n "$size" ] && [ "$size" -gt 0 ]; then
+# a reason to fail here. The backup directory can be another mount than the
+# Docker directory, so both are watched.
+watch_disk() { # $1 = directory, $2 = what it is called in the report
+    local available size
+    available="$(df -P "$1" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
+    size="$(df -P "$1" 2>/dev/null | awk 'NR == 2 { print $2 }' || true)"
+    [ -n "$available" ] && [ -n "$size" ] && [ "$size" -gt 0 ] || return 0
     if [ "$available" -lt 5242880 ] || [ $((available * 10)) -lt "$size" ]; then
-        report "little space left on $docker_root: $((available / 1024)) MB free of $((size / 1024)) MB"
+        report "little space left on $2 ($1): $((available / 1024)) MB free of $((size / 1024)) MB"
     fi
-fi
+}
+docker_root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || printf '/var/lib/docker')"
+watch_disk "$docker_root" "the Docker directory"
+watch_disk "$TRAVELBOOK_BACKUP_DIR" "the backup directory"
 
 # ---- backups ------------------------------------------------------------------
 if [ ! -d "$TRAVELBOOK_BACKUP_DIR" ]; then

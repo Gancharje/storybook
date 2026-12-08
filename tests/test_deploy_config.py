@@ -30,6 +30,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -100,6 +101,24 @@ def run_bash(*arguments: str, environment=None) -> subprocess.CompletedProcess:
         encoding="utf-8",
         timeout=180,
     )
+
+
+def stand_in_path(tmp_path: Path, programs: dict[str, str], environment: dict) -> dict[str, str]:
+    """The environment with a directory first on ``PATH`` whose scripts stand
+    in for programs this machine may not have (``flock``, ``rsync``, a
+    ``docker`` that answers). Each stand-in is written to the temporary
+    directory of the test and nowhere else."""
+    bin_dir = tmp_path / "stand-ins"
+    bin_dir.mkdir(exist_ok=True)
+    for name, body in programs.items():
+        path = bin_dir / name
+        path.write_text(
+            "#!/usr/bin/env bash\nset -eu\n" + body.rstrip() + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.chmod(path, 0o755)
+    return {**environment, "PATH": f"{bin_dir}{os.pathsep}{environment.get('PATH', '')}"}
 
 
 def _construct_mapping_without_duplicates(loader, node, deep=False):
@@ -816,44 +835,257 @@ def test_a_worker_that_does_not_answer_is_reported():
     assert "the worker does not answer celery inspect ping" in result.stderr
 
 
+# ---- The watchdog: the lock, the restarts, the disk ----------------------------
+#
+# Docker is stood in for. Every invocation of the stand-in is logged, and the
+# environment of the test decides what it answers: HEALTH_<SERVICE> the health
+# of a container, RUNNING_SERVICES the services ``compose ps`` finds running,
+# LIVENESS_RC the exit status of the liveness probe. ``flock`` is not on every
+# development machine (Git Bash): the tests that need a really held lock skip
+# there and the ``production-smoke`` job of CI proves them.
+
+DOCKER_WATCHDOG = r"""
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+if [ "$1" = compose ]; then
+    case "$*" in
+        *" exec "*) exit "${LIVENESS_RC:-0}" ;;
+        *" restart "* | *" up "*) exit 0 ;;
+        *"ps --all"*) printf 'c-%s\n' "${*: -1}" ;;
+        *"ps --status running"*)
+            case " ${RUNNING_SERVICES:-web worker postgres redis caddy} " in
+                *" ${*: -1} "*) printf 'c-%s\n' "${*: -1}" ;;
+            esac ;;
+        *) exit 0 ;;
+    esac
+    exit 0
+fi
+case "$1" in
+    inspect)
+        case "${*: -1}" in
+            c-web) printf '%s\n' "${HEALTH_WEB:-healthy}" ;;
+            c-worker) printf '%s\n' "${HEALTH_WORKER:-healthy}" ;;
+            c-postgres) printf '%s\n' "${HEALTH_POSTGRES:-healthy}" ;;
+            c-redis) printf '%s\n' "${HEALTH_REDIS:-healthy}" ;;
+            c-caddy) printf '%s\n' "${HEALTH_CADDY:-healthy}" ;;
+        esac
+        ;;
+    info) printf '/var/lib/docker\n' ;;
+esac
+"""
+
+
+def watchdog_environment(tmp_path: Path, programs: dict[str, str] | None = None, **extra):
+    """A recorded release, an empty environment file and the docker stand-in:
+    everything the watchdog reads, under the paths of one test."""
+    backups = tmp_path / "backups"
+    backups.mkdir(exist_ok=True)
+    # A backup of today, so that the tests of the restarts and of the disk are
+    # not also reports about backups (the leftover test makes its own).
+    (backups / "travelbook-20261207T120000Z.tar.enc").write_bytes(os.urandom(64))
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    (state / "current").write_text("IMAGE=sha256:" + "0" * 64 + "\n", encoding="utf-8")
+    env_file = tmp_path / "travelbook.env"
+    env_file.write_text("", encoding="utf-8")
+    log = tmp_path / "docker.log"
+    environment = {
+        **os.environ,
+        "LC_ALL": "C",
+        "TRAVELBOOK_ENV_FILE": env_file.as_posix(),
+        "TRAVELBOOK_STATE_DIR": state.as_posix(),
+        "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+        "DOCKER_LOG": log.as_posix(),
+        **extra,
+    }
+    with_flock = {"flock": 'exit "${FLOCK_RC:-0}"'} if shutil.which("flock") is None else {}
+    return (
+        stand_in_path(tmp_path, {**{"docker": DOCKER_WATCHDOG}, **with_flock, **(programs or {})}, environment),
+        log,
+    )
+
+
+def docker_calls(log: Path) -> list[str]:
+    return log.read_text(encoding="utf-8").splitlines()
+
+
+def test_the_watchdog_waits_while_a_run_holds_the_lock(tmp_path):
+    """Found by the review: the watchdog ran every minute without the lock and
+    restarted web and worker while a backup, a release or a restore had
+    stopped them on purpose. With the lock held it starts nothing (H1)."""
+    environment, log = watchdog_environment(tmp_path)
+    holder = None
+    if shutil.which("flock") is None:
+        environment["FLOCK_RC"] = "1"
+    else:
+        # A real holder: a process that has the lock for a minute.
+        lock = tmp_path / "state" / "travelbook.lock"
+        holder = subprocess.Popen(
+            [bash(), "-c", f'exec 9>>"{lock.as_posix()}" && flock --nonblock 9 && sleep 60'],
+            cwd=ROOT,
+        )
+        time.sleep(1)  # the holder has the lock before the watchdog runs
+    try:
+        result = run_bash("deploy/watchdog.sh", environment=environment)
+    finally:
+        if holder is not None:
+            holder.terminate()
+            holder.wait()
+    assert result.returncode == 0, result.stderr
+    assert "holds the lock" in result.stderr
+    assert "PROBLEM" not in result.stderr
+    started = [line for line in docker_calls(log) if " up " in line or " restart " in line]
+    assert started == [], started
+
+
+def test_the_watchdog_starts_one_service_and_never_the_data_ones(tmp_path):
+    """web was left exited. Only web is started, without its dependencies:
+    postgres, redis and caddy are never started by the watchdog."""
+    environment, log = watchdog_environment(tmp_path, RUNNING_SERVICES="worker postgres redis caddy")
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    ups = [line for line in docker_calls(log) if " up " in line]
+    assert len(ups) == 1, docker_calls(log)
+    assert "--no-deps" in ups[0]
+    assert ups[0].endswith(" web")
+    assert not [line for line in docker_calls(log) if " restart " in line]
+    problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 1, result.stderr
+    assert "web is exited" in problems[0]
+
+
+def test_a_living_web_is_reported_not_ready_and_not_restarted(tmp_path):
+    """Found by the review: ``timeout`` cannot run the shell function
+    ``compose``; it exited 127, the probe looked dead, and the watchdog
+    restarted a living web whenever readiness failed. The full ``docker
+    compose`` command line stands under ``timeout`` (H4), and a web that
+    answers its liveness probe is left alone."""
+    environment, log = watchdog_environment(tmp_path, HEALTH_WEB="unhealthy", LIVENESS_RC="0")
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    assert "web is not ready" in result.stderr
+    assert not [line for line in docker_calls(log) if " restart " in line]
+
+
+def test_a_web_that_answers_nothing_is_restarted(tmp_path):
+    """Unhealthy and without an answer to liveness is the one state a restart
+    can cure."""
+    environment, log = watchdog_environment(tmp_path, HEALTH_WEB="unhealthy", LIVENESS_RC="1")
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    assert "web is hung" in result.stderr
+    restarts = [line for line in docker_calls(log) if " restart " in line]
+    assert len(restarts) == 1, docker_calls(log)
+    assert restarts[0].endswith(" web")
+
+
+def test_a_data_service_that_is_still_starting_is_not_an_outage(tmp_path):
+    """``starting`` is the health check of a container inside its start
+    period; the watchdog must not report it (review, L3)."""
+    environment, _log = watchdog_environment(
+        tmp_path,
+        HEALTH_WEB="starting",
+        HEALTH_WORKER="starting",
+        HEALTH_POSTGRES="starting",
+        HEALTH_REDIS="starting",
+        HEALTH_CADDY="starting",
+    )
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 0, result.stderr
+    assert "watchdog: all is well" in result.stderr
+
+
+def test_the_backup_directory_is_watched_for_space_too(tmp_path):
+    """The backup directory can be another mount than the Docker directory;
+    both are watched (review, L3)."""
+    backups = tmp_path / "backups"
+    df = r"""
+case "$2" in
+    "$DF_SMALL"*)
+        printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n'
+        printf 'df 100000000 99000000 1000000 99%% /small\n'
+        ;;
+    *)
+        printf 'Filesystem 1024-blocks Used Available Capacity Mounted\n'
+        printf 'df 100000000 1000000 99000000 1%% /big\n'
+        ;;
+esac
+"""
+    environment, _log = watchdog_environment(
+        tmp_path, {"df": df}, DF_SMALL=(tmp_path / "backups").as_posix()
+    )
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 1, result.stderr
+    assert "backup directory" in problems[0]
+
+
+def test_the_watchdog_timer_re_arms_after_a_failed_run():
+    """On a ``Type=oneshot`` unit ``OnUnitActiveSec`` counts from the start of
+    a run and may not re-arm after a failed first one; the timer counts from
+    the end (review, L3)."""
+    text = text_of("deploy/systemd/travelbook-watchdog.timer")
+    assert "OnUnitInactiveSec=1min" in text
+    assert not re.search(r"^OnUnitActiveSec", text, re.MULTILINE)
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None,
+    reason="flock is not installed here; the production-smoke job of CI proves the lock",
+)
+def test_the_lock_is_exclusive_and_released_with_the_process(tmp_path):
+    """The second script of deploy/ is held off while one runs, and goes
+    through once the holder releases the lock (H1)."""
+    program = """
+source deploy/common.sh
+open_lock
+flock --nonblock 9 || exit 3
+( source deploy/common.sh; open_lock; flock --nonblock 9 ) && exit 4
+flock -u 9
+( source deploy/common.sh; open_lock; flock --nonblock 9 ) || exit 5
+"""
+    environment = {
+        **os.environ,
+        "LC_ALL": "C",
+        "TRAVELBOOK_STATE_DIR": (tmp_path / "state").as_posix(),
+    }
+    result = run_bash("-c", program, environment=environment)
+    assert result.returncode == 0, (result.returncode, result.stderr)
+
+
+def test_the_tls_check_reads_a_long_page_without_a_broken_pipe(tmp_path):
+    """Found by the review: the answer of a probe was searched through a pipe,
+    and under ``pipefail`` a page whose ``ok`` comes before its last bytes
+    ended the pipeline with 141 (SIGPIPE); a healthy site was reported as
+    broken (L2)."""
+    env_file = tmp_path / "travelbook.env"
+    env_file.write_text("TRAVELBOOK_DOMAIN=travelbook.example\n", encoding="utf-8")
+    curl = """
+printf '"status": "ok"'
+head -c 200000 /dev/zero | tr '\\0' 'x'
+"""
+    program = "source deploy/common.sh\ncheck_https && echo check-passed\n"
+    environment = stand_in_path(
+        tmp_path,
+        {"curl": curl},
+        {**os.environ, "LC_ALL": "C", "TRAVELBOOK_ENV_FILE": env_file.as_posix()},
+    )
+    result = run_bash("-c", program, environment=environment)
+    assert result.returncode == 0, result.stderr
+    assert "check-passed" in result.stdout
+
+
 def test_the_watchdog_reports_a_backup_set_left_in_plaintext(tmp_path):
     """Three sets were left behind. The first is named and the script reports
     instead of dying: the listing is read to its end, where a ``head`` would
     stop at the first line and end ``find`` with SIGPIPE under ``pipefail``."""
     backups = tmp_path / "backups"
-    (backups / "travelbook-20261206T120000Z.tar.enc").parent.mkdir(parents=True)
+    backups.mkdir()
     (backups / "travelbook-20261206T120000Z.tar.enc").write_bytes(os.urandom(64))
     for name in (".set-b", ".set-a", ".set-c"):
         (backups / name).mkdir()
-    state = tmp_path / "state"
-    state.mkdir()
-    (state / "current").write_text("IMAGE=sha256:" + "0" * 64 + "\n", encoding="utf-8")
-    env_file = tmp_path / "travelbook.env"
-    env_file.write_text("", encoding="utf-8")
-    # Every service runs and is healthy; nothing of Docker is asked for real.
-    program = """
-docker() {
-    case "$1" in
-        inspect) printf 'healthy\\n' ;;
-        info) printf '/var/lib/docker\\n' ;;
-    esac
-    if [ "${6:-}" = ps ]; then printf 'c-%s\\n' "${10}"; fi
-    return 0
-}
-export -f docker
-bash deploy/watchdog.sh
-"""
-    result = run_bash(
-        "-c",
-        POSIX_PATHS + program,
-        environment={
-            **os.environ,
-            "LC_ALL": "C",
-            "TRAVELBOOK_ENV_FILE": env_file.as_posix(),
-            "TRAVELBOOK_STATE_DIR": state.as_posix(),
-            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
-        },
-    )
+    environment, _log = watchdog_environment(tmp_path)
+    result = run_bash("deploy/watchdog.sh", environment=environment)
     assert result.returncode == 1, result.stderr
     problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
     assert len(problems) == 1, result.stderr
