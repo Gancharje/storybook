@@ -608,15 +608,14 @@ def test_chart_labels_below_the_minimum_type_are_refused():
     assert raised.value.code == "does_not_fit"
 
 
-def test_an_icon_keeps_the_corner_radius_of_its_rects():
-    heated = render(
-        req("I02", {"claim_ref": "claim:c1", "icon_key": "heat", "label": "Жара"}), SLOT
-    )
-    assert 'rx="0.7"' in heated.svg
-    bus = render(
-        req("I02", {"claim_ref": "claim:c1", "icon_key": "bus", "label": "Автобус"}), SLOT
-    )
-    assert 'rx="0.6"' in bus.svg
+@pytest.mark.parametrize(
+    ("icon_key", "radius"),
+    [("heat", "0.7"), ("bus", "0.6"), ("train", "0.9"), ("photo", "0.5")],
+)
+def test_an_icon_keeps_the_corner_radius_of_its_rects(icon_key, radius):
+    payload = {"claim_ref": "claim:c1", "icon_key": icon_key, "label": "Транспорт"}
+    made = render(req("I02", payload), SLOT)
+    assert f'rx="{radius}"' in made.svg
 
 
 def test_ids_of_two_documents_cannot_collide():

@@ -367,7 +367,7 @@ def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
     made = {}
     for component_type in component_types():
         # A favorite exists for a request of L3 alone: the one producer whose
-        # request speaks for an explicit preference (ADR-0033).
+        # request speaks for an explicit preference (ADR-0050).
         producer = "L3" if component_type == "I03" else "host"
         request = ask(trip, r, component_type, producer=producer)
         assert (request.status, request.cache_key) == ("candidate", "")
