@@ -1221,6 +1221,7 @@ def problems(
 
     collected = list(style_problems)
     seen_ids: dict[str, TemplateRecord] = {}
+    id_of_stem: dict[str, str] = {}
     for path in _template_paths(paths):
         document, error = _read(path)
         if error is not None:
@@ -1232,6 +1233,7 @@ def problems(
         if schema_problems:
             continue
         template = _document(document, path)
+        id_of_stem[path.stem] = template.id
         if template.id in seen_ids:
             collected.append(
                 TemplateProblem(
@@ -1247,18 +1249,25 @@ def problems(
     if paths is None:
         # the packaged library is the whole book's palette: a file that fell
         # away stops the start, not a page that plans without it (L-k). A
-        # file that is there but was refused is named by its own refusal.
+        # file that is there but was refused is named by its own refusal;
+        # a file whose stem names one golden id while the document inside
+        # carries another is a missing file with a false name on it (Z3).
         seen_files = {path.stem for path in _template_paths(paths)}
         for golden_id in GOLDEN_IDS:
-            if golden_id not in seen_ids and golden_id not in seen_files:
-                collected.append(
-                    TemplateProblem(
-                        "missing_template_file",
-                        TEMPLATES.name,
-                        "$",
-                        f"the packaged library carries no file for {golden_id!r}",
-                    )
+            if golden_id in seen_ids:
+                continue
+            if golden_id not in seen_files:
+                sentence = f"the packaged library carries no file for {golden_id!r}"
+            elif id_of_stem.get(golden_id) not in (None, golden_id):
+                sentence = (
+                    f"the file {golden_id}.json of the packaged library carries "
+                    f"{id_of_stem[golden_id]!r}, not {golden_id!r}"
                 )
+            else:
+                continue
+            collected.append(
+                TemplateProblem("missing_template_file", TEMPLATES.name, "$", sentence)
+            )
     return tuple(collected)
 
 

@@ -243,6 +243,21 @@ def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatc
         library._packaged.cache_clear()
 
 
+def test_a_file_that_holds_another_id_than_its_name_is_refused(tmp_path, monkeypatch):
+    """Z3: the file of a golden id holds that id. A document renamed inside
+    its file leaves the golden id without a file under a false name, and
+    the packaged library is refused for it."""
+    for template_id in library.GOLDEN_IDS:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    renamed = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    renamed["id"] = "V99"
+    (tmp_path / "V00.json").write_bytes(json.dumps(renamed, ensure_ascii=False).encode("utf-8"))
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert "V99" in found[-1].message and "'V00'" in found[-1].message
+
+
 def test_the_golden_set_holds_exactly_the_ten_templates():
     """The golden set, not the whole library: a lane that carries more
     documents than the ten breaks none of these tests (L-c, Z1)."""
