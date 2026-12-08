@@ -1555,6 +1555,7 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     lifecycle.exclude(trip, dependency)
     assert codes(refused(lifecycle.schedule, trip, dependent)) == [("$.dependencies[0]", "ref")]
 
+
     number = next_revision(trip)
     error = conflict(lifecycle.schedule, trip, earlier, expected_revision=1)
     assert error.details == {"revision": number, "expected_revision": 1}
@@ -1584,6 +1585,51 @@ def test_a_move_answers_for_an_earlier_revision_even_where_it_would_change_nothi
     next_revision(trip)
     conflict(lifecycle.retry, trip, again)
     assert ComponentRequest.objects.get(pk=again.pk).status == "queued"
+
+
+def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_and_make(
+    world, trip
+):
+    """What a request depends on is said again when it is made, under the
+    lock: a dependency excluded after the production was scheduled leaves
+    nothing to make, for a text and for a file alike (ADR-0048)."""
+    handoff.context(world, trip)
+    base = text_spec(world, trip)
+    lifecycle.approve(trip, base)
+    services.add_text(trip, base, "Текст", provenance_value=HOST)
+    dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
+    lifecycle.approve(trip, dependent)
+    artwork.schedule(trip, dependent)
+    assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
+    lifecycle.exclude(trip, base)
+
+    problem = refused(services.add_text, trip, dependent, "Текст", provenance_value=HOST)[0]
+    assert (problem["path"], problem["code"]) == ("$.dependencies[0]", "ref")
+    assert Component.objects.count() == 1  # only the base's own
+    assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
+
+    other = text_spec(world, trip)
+    lifecycle.approve(trip, other)
+    services.add_text(trip, other, "Текст", provenance_value=HOST)
+    photo = services.create_request(
+        trip, item(), producer="host", dependencies=(f"request:{other.pk}",)
+    )
+    lifecycle.approve(trip, photo)
+    artwork.schedule(trip, photo, profile=PHOTOS)
+    lifecycle.exclude(trip, other)
+    problem = refused(
+        lifecycle.register_file,
+        trip,
+        photo,
+        stored_file(trip, png(), "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )[0]
+    assert (problem["path"], problem["code"]) == ("$.dependencies[0]", "ref")
+    assert Component.objects.count() == 2  # the two dependencies' own
+    assert ComponentRequest.objects.get(pk=photo.pk).status == "queued"
 
 
 def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):

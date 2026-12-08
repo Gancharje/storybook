@@ -1016,14 +1016,14 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
 
     second = text_spec(world, trip)
     lifecycle.approve(trip, second)
+    services.add_text(trip, second, "Текст", provenance_value=HOST)
     another = text_spec(world, trip, "T04", "caption", "x", dependencies=(f"request:{second.pk}",))
     lifecycle.approve(trip, another)
     services.add_text(trip, another, "Ещё подпись", provenance_value=HOST)
-    # The caption was written before what it belongs to was made: it waits.
+    # A caption is written only for what its dependency already is: make time
+    # says its dependencies again, so what it waits for exists (ADR-0048).
     waiting = artwork.availability(trip, another)
-    assert (waiting.ready, waiting.component, waiting.dependencies) == (False, True, False)
-    services.add_text(trip, second, "Текст", provenance_value=HOST)
-    assert artwork.availability(trip, another).ready is True
+    assert (waiting.ready, waiting.component, waiting.dependencies) == (True, True, True)
 
     # Switched off, or refused by the review: what it depends on is not in force.
     Component.objects.filter(request=second).update(active=False)

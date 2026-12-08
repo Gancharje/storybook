@@ -315,6 +315,7 @@ def text_target(
     _made_for(current, revision)
     problems = [
         *in_force_problems(trip.id, revision.number, current),
+        *dependency_problems(trip.id, revision.number, current.dependencies),
         *waiting_problems(current),
     ]
     if problems:
@@ -508,6 +509,7 @@ def register_file(
         _made_for(current, revision)
         found = [
             *in_force_problems(trip.id, revision.number, current),
+            *dependency_problems(trip.id, revision.number, current.dependencies),
             *waiting_problems(current),
         ]
         if found:
