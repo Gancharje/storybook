@@ -113,23 +113,24 @@ SAMPLE_SLOTS = {
     "V11": Slot(80, 62),  # 1.29:1, within 1:1-3:2
 }
 SLOT_RANGES = {
-    "I01": (3, 5),
-    "I02": (1, 3),
-    "I03": (3, 5),
-    "I04": (1, 3),
-    "I06": (4, 6),
-    "I07": (1, 1.5),
-    "I08": (3, 3),
-    "I09": (1, 1.5),
-    "V11": (1, 1.5),
+    "I01": ((3, 5),),
+    "I02": ((1, 3),),
+    "I03": ((3, 5),),
+    "I04": ((1, 3),),
+    "I06": ((4, 6),),
+    "I07": ((1, 1.5),),
+    "I08": ((3, 3), (0.5, 0.5)),  # the contract names 3:1 or 1:2
+    "I09": ((1, 1.5),),
+    "V11": ((1, 1.5),),
 }
 
 
 def test_every_sample_slot_is_a_contract_shape():
     for kind, slot in SAMPLE_SLOTS.items():
-        low, high = SLOT_RANGES[kind]
         ratio = slot.width_mm / slot.height_mm
-        assert low <= ratio <= high, f"{kind}: {ratio:.2f} is outside {low}:{high}"
+        assert any(low <= ratio <= high for low, high in SLOT_RANGES[kind]), (
+            f"{kind}: {ratio:.2f} is outside the shapes of its contract"
+        )
 
 
 def test_samples_of_every_family_are_rasterized():

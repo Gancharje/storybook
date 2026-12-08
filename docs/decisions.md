@@ -1864,6 +1864,15 @@ pull request did not give them.
    per-character bound stays only as the fallback when the font files or
    fonttools are absent. The style is fixed, so there is no step-down: a
    line that does not fit at the style's size refuses.
+   *Amended (seventh round, 2026-12-08):* the measure runs through
+   ReportLab's own metrics of the same pinned files
+   (`reportlab.pdfbase.pdfmetrics`), the engine the PDF is drawn with --
+   what is measured is what is drawn, in CI and in the image alike, and a
+   system check (`artwork.E001`) errors under the production settings when
+   the measure cannot be had. ReportLab measures and draws without kerning
+   by default, so the two agree by construction; if PR-28 ever draws with
+   kerning, it must measure with the same pairs. fonttools stays in the
+   development group.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
    request and slot give byte-identical SVG. The ids of a document are
    handed out by a counter under the id prefix the caller gave the

@@ -32,9 +32,7 @@ def test_measured_widths_are_reportlab_widths_with_the_margin():
     from reportlab.pdfbase import pdfmetrics
 
     made = measure.string_width("Шли лесом", 10.0)  # registers the face
-    assert made == pytest.approx(
-        pdfmetrics.stringWidth("Шли лесом", "Lato-Regular", 10.0) * 1.02
-    )
+    assert made == pytest.approx(pdfmetrics.stringWidth("Шли лесом", "Lato-Regular", 10.0) * 1.02)
     assert made > 0
 
 
