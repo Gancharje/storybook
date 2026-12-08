@@ -22,7 +22,7 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway import completer, config, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
-from travelbook.gateway.models import ModelCall, Status
+from travelbook.gateway.models import ErrorCategory, ModelCall, Status
 from travelbook.gateway.transport import (
     FixtureTransport,
     RunwareTransport,
@@ -1145,17 +1145,34 @@ def test_a_fault_of_the_gateway_is_of_unknown_fate_and_its_text_stays_out_of_the
 
 
 @pytest.mark.django_db
-def test_a_fault_of_the_layer_s_validator_is_not_hidden_and_the_call_is_settled(snapshot):
+def test_a_fault_of_the_layer_s_validator_ends_the_row_and_is_not_asked_again(snapshot, trip):
+    """A validator of the layer that raises instead of returning problems
+    ends the row ``failed`` for what the answer cost, and the caller sees a
+    non-retryable ``validator_fault`` with the id of the row: the runner
+    does not ask the job again, for asking again would raise the same
+    fault."""
+
     def broken(data):
         raise KeyError("validator-fault")
 
+    job = a_job(trip)
     script = Scripted(answer(GOOD, usage=Usage(1000, 200)))
-    with pytest.raises(KeyError):
-        asking(script)(review(), trip=None, schema="l5_review", validate=broken)
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", validate=broken, job=job)
 
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("validator_fault", 422, False)
+    assert error.details["model_call_id"] == str(rows()[0].id)
     (row,) = rows()
     assert (row.status, row.error_category) == ("failed", "internal")
     assert row.actual_cost_usd == Decimal("0.00080000")  # the answer was paid for
+    # The runner's verdict: failed once, never queued again.
+    verdict = runner._verdict(job, error, timezone.now())
+    assert (verdict["status"], verdict["retryable"], verdict["retry_after"]) == (
+        Status.FAILED,
+        False,
+        None,
+    )
 
 
 # --- No settle hangs (ruling I) ------------------------------------------------------------
@@ -1181,20 +1198,55 @@ def test_a_base_exception_from_the_transport_ends_the_row_and_tells_the_guard(sn
 
 
 @pytest.mark.django_db
-def test_a_guard_that_faults_while_settling_leaves_the_row_ended_and_is_told_once(snapshot):
+def test_a_guard_that_faults_while_settling_leaves_the_answer_and_is_told_once(snapshot, caplog):
+    """The settlement stands even when the guard's own bookkeeping raises:
+    the row is written once, the answer goes back to the layer, and the
+    guard is told exactly once -- the fault is logged, not raised."""
+    told = []
+
     class Faulty(Guard):
         def settle(self, call, outcome):
+            told.append(outcome["status"])
             raise RuntimeError("guard-fault")
 
-    with pytest.raises(ApiError) as caught:
-        asking(Scripted(answer(GOOD, usage=Usage(1000, 200))), Faulty())(
-            review(), trip=None, schema="l5_review"
-        )
-    assert (caught.value.code, caught.value.retryable) == ("outcome_unknown", False)
+    caplog.set_level(logging.DEBUG, logger="travelbook")
+    result = asking(Scripted(answer(GOOD, usage=Usage(1000, 200))), Faulty())(
+        review(), trip=None, schema="l5_review"
+    )
+    assert result.cost_usd == Decimal("0.00080000")
     (row,) = rows()
     # The row keeps its own settlement: the answer was accepted and priced.
     assert (row.status, row.actual_cost_usd) == ("succeeded", Decimal("0.00080000"))
     assert row.finished_at is not None
+    assert told == ["succeeded"]  # told exactly once
+    assert "RuntimeError" in caplog.text  # the fault of the guard is logged
+
+
+@pytest.mark.django_db
+def test_two_ends_of_one_row_settle_the_guard_once(snapshot):
+    """``_end`` is write-once: the statement holds to the row it saw, so a
+    second end of the same row writes nothing and tells the guard nothing."""
+    guard = Guard()
+    done = make_completer(transport=Scripted(answer(GOOD)), guard=guard)
+    model = config.model_for("l5_review")
+    call = ModelCall.objects.create(
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint="a" * 64,
+        prompt_version=VERSION,
+        config_version="synthetic-test-snapshot-1",
+        price_snapshot=config.prices(model).snapshot(model),
+        input_bound=100,
+        output_bound=config.output_bound("l5_review"),
+        estimated_cost_usd=cost_of(review()),
+    )
+    done._end(call, None, Status.SUCCEEDED, "", Usage(), Decimal("0.00080000"), "", source="usage")
+    done._end(call, None, Status.FAILED, ErrorCategory.TIMEOUT, Usage(), None, "")
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("succeeded", "")  # the first end stands
+    assert [outcome["status"] for outcome in guard.outcomes] == ["succeeded"]  # told once
 
 
 @pytest.mark.django_db

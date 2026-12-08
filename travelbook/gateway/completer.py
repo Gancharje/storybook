@@ -33,13 +33,19 @@ all three -- or an ``ApiError``. In order:
    it may be asked again, after the wait the provider named, within the
    attempts of the same logical call.
 5. Every row is settled with what the provider reported; then the guard is
-   told (``guard.settle``). A settle never hangs: any exception of the
+   told (``guard.settle``). The settlement is written once: the statement
+   holds to the row it saw, so of two ends of one row the first writes and
+   only it tells the guard. A settle never hangs: any exception of the
    attempt -- ``BaseException`` included -- ends the row (``unknown`` when
    what the attempt did is not known) and tells the guard before the caller
-   sees a non-retryable ``outcome_unknown`` in its place. Every figure the
-   gateway writes -- an estimate, a usage count, a cost -- is bounded: a
-   finite decimal of at most 12 integer digits, and an absurd figure is a
-   fault of the gateway, never a settlement.
+   sees a non-retryable ``outcome_unknown`` in its place, and a fault of
+   the guard's own bookkeeping is logged where the settlement stands. Every
+   figure the gateway writes -- an estimate, a usage count, a cost -- is
+   bounded: a finite decimal of at most 12 integer digits, and an absurd
+   figure is a fault of the gateway, never a settlement. A validator of the
+   layer that raises instead of returning problems ends the row ``failed``
+   for what the answer cost and is raised as a non-retryable
+   ``validator_fault``: asking the job again would raise the same fault.
 6. The answer of the accepted attempt goes back to the layer.
 
 An estimate is an upper bound and never an actual (ruling G): one token per
@@ -145,16 +151,6 @@ class _AbsurdFigure(ValueError):
     """A figure the provider reported that no column of the gateway keeps."""
 
 
-class _Settled(Exception):
-    """A fault the attempt settled for already: the row is ended, and the
-    fault itself -- a validator of the layer, most often -- is what the
-    caller must see."""
-
-    def __init__(self, error: BaseException):
-        super().__init__(error)
-        self.error = error
-
-
 def _figure(value: Decimal | None, what: str) -> Decimal | None:
     """A figure the gateway may write: a finite decimal of at most 12 integer
     digits, to eight places, never rounded down. None stays None."""
@@ -222,8 +218,19 @@ PAID_ATTEMPTS = 2
 # again would be a third paid attempt. A person decides, not the worker.
 ATTEMPTS_EXHAUSTED = "attempts_exhausted"
 ATTEMPTS_EXHAUSTED_MESSAGE = (
-    "Every attempt of this call is used (the call and its one repair). "
-    "A person decides whether it is asked again."
+    "Every attempt of this call is used (the call and its one repair). Asking the "
+    "job again does not give the call a new attempt: a retry does not reset the "
+    "count. To ask the call again, make a new revision of the input -- that is "
+    "another logical call -- or have a person authorize one more attempt "
+    "(a capability of the jobs runner, PR-05)."
+)
+
+# What the caller sees when a validator of the layer raises instead of
+# returning problems: the answer is refused, and asking the job again would
+# raise the same fault, so the error is not retryable.
+VALIDATOR_FAULT = "validator_fault"
+VALIDATOR_FAULT_MESSAGE = (
+    "The validator of the layer raised instead of returning problems; the answer is refused."
 )
 
 
@@ -709,29 +716,25 @@ class _Completer:
         job_id: str | None,
     ) -> tuple[Answer | None, list[Problem]]:
         """4 and 5: one attempt, judged, settled and told to the guard. Raises
-        the ``ApiError`` of a transport that gave no answer, or the fault of
-        the layer's validator itself. Any other fault -- ``BaseException``
-        included, and a settlement that could not be written or told -- ends
-        the row (``unknown``, nothing of it guessed), tells the guard once,
-        and is raised again as a non-retryable ``outcome_unknown`` (ruling I):
-        a settle never hangs, and nothing is left ``prepared``."""
-        started = timezone.now()
-        ModelCall.objects.filter(pk=call.pk).update(started_at=started)
-        call.started_at = started
+        the ``ApiError`` of a transport that gave no answer, or the
+        ``validator_fault`` of a validator of the layer that raised. Any
+        other fault -- ``BaseException`` included, and a settlement that
+        could not be written or told -- ends the row (``unknown``, nothing
+        of it guessed), tells the guard once, and is raised again as a
+        non-retryable ``outcome_unknown`` (ruling I): a settle never hangs,
+        and nothing is left ``prepared``."""
         try:
-            return self._ask(request, call, price, schema, validate, job_id, started)
-        except _Settled as settled:
-            # The row is ended; the fault itself is what the caller must see.
-            raise settled.error from None
+            return self._ask(request, call, price, schema, validate, job_id)
         except ApiError:
             raise  # settled where it was raised
         except BaseException as error:
-            # A fault between the reservation and the settlement, of any kind.
-            # The row is ended where the fault left it prepared -- unknown:
-            # what the attempt did is not known -- and the guard is told
-            # once. What the caller sees is a non-retryable ``outcome_unknown``.
+            # A fault between the reservation and the settlement, of any kind
+            # -- the write that starts the attempt included. The row is ended
+            # where the fault left it prepared -- unknown: what the attempt
+            # did is not known -- and the guard is told once. What the caller
+            # sees is a non-retryable ``outcome_unknown``.
             if ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).exists():
-                self._settle_unknown(call, started)
+                self._settle_unknown(call)
             self._fault(call, error)
             raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
@@ -743,12 +746,16 @@ class _Completer:
         schema: str,
         validate: Validator | None,
         job_id: str | None,
-        started: Any,
     ) -> tuple[Answer | None, list[Problem]]:
         """One attempt, from the transport to the settlement. Every exit
         settles the row here, or leaves it to ``_attempt``'s settlement of
         last resort."""
         try:
+            # The write that starts the attempt is inside the guarded block:
+            # a fault there is a fault of the attempt, settled like one.
+            started = timezone.now()
+            ModelCall.objects.filter(pk=call.pk).update(started_at=started)
+            call.started_at = started
             response = self.transport.complete(request)
         except TransportError as error:
             status, owed = ended(error.category)
@@ -814,9 +821,11 @@ class _Completer:
             )
             raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
         except Exception as error:
-            # The validator of the layer is its own: its fault is not hidden,
-            # and the call it came after is settled for what it cost. The
-            # fault itself is raised, after the settlement, to the caller.
+            # The validator of the layer is its own: the answer it came after
+            # is settled for what it cost, and its fault is raised as what a
+            # caller acts on -- a non-retryable ``validator_fault`` with the
+            # id of the row. The runner does not ask the job again for it:
+            # asking again would raise the same fault.
             self._end(
                 call,
                 started,
@@ -830,7 +839,14 @@ class _Completer:
                 source=source,
             )
             self._fault(call, error)
-            raise _Settled(error) from error
+            raise ApiError(
+                VALIDATOR_FAULT,
+                VALIDATOR_FAULT_MESSAGE,
+                UNPROCESSABLE,
+                {"model_call_id": str(call.id)},
+                retryable=False,
+                job_id=job_id,
+            ) from None
 
         if data is None:
             self._end(
@@ -868,50 +884,12 @@ class _Completer:
             [],
         )
 
-    def _settle_unknown(self, call: ModelCall, started: Any) -> None:
+    def _settle_unknown(self, call: ModelCall) -> None:
         """The settlement of last resort (ruling I): the row is still
-        ``prepared``, so nothing of the attempt is known for certain. The row
-        is ended unknown -- no usage, no actual cost, its estimate stays what
-        the budget counts -- and the guard is told. A settlement that cannot
-        be written is logged and left: the fault already in flight is the one
-        the caller sees."""
-        finished = timezone.now()
-        fields: dict[str, Any] = {
-            "status": Status.UNKNOWN,
-            "error_category": ErrorCategory.INTERNAL,
-            "input_tokens": None,
-            "output_tokens": None,
-            "reasoning_tokens": None,
-            "actual_cost_usd": None,
-            "provider_cost_usd": None,
-            "cost_source": "unknown",
-            "duration_ms": max(0, int((finished - started).total_seconds() * 1000)),
-            "provider_request_id": "",
-            "finished_at": finished,
-        }
-        try:
-            settled = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(**fields)
-        except BaseException as error:
-            self._fault(call, error)
-            return
-        if not settled:
-            return  # settled meanwhile: a row is never settled twice
-        for name, value in fields.items():
-            setattr(call, name, value)
-        logger.warning(
-            "gateway: %s attempt %d ended unknown: %s (model call %s)",
-            call.operation,
-            call.attempt,
-            ErrorCategory.INTERNAL,
-            call.id,
-        )
-        if self.guard is not None:
-            try:
-                self.guard.settle(call, outcome_of(call))
-            except BaseException as error:
-                # Told once: a guard that faults is logged, and the fault in
-                # flight is the one raised.
-                self._fault(call, error)
+        ``prepared``, so nothing of the attempt is known for certain. The
+        same settlement as any other, through ``_end``: written once, the
+        guard told once, a guard that faults logged and left."""
+        self._end(call, None, Status.UNKNOWN, ErrorCategory.INTERNAL, Usage(), None, "")
 
     def _end(
         self,
@@ -928,12 +906,15 @@ class _Completer:
         provider: Decimal | None = None,
         source: str = "unknown",
     ) -> None:
-        """5. The settlement: one statement, then the guard. ``duration`` is
-        how long the transport measured the attempt; without one it is what
-        the gateway clocked. A succeeded attempt has no category; one that
-        gave no answer has its status -- ``unknown`` for a call whose fate is
-        unknown, which then has no actual cost and keeps its estimate as what
-        the budget counts. ``provider`` is the cost the provider itself
+        """5. The settlement: one statement, then the guard -- written once.
+        The statement holds to the row it saw (``status=prepared``), so of
+        two ends of one row only the first writes anything and only it tells
+        the guard: money moves once per attempt. ``duration`` is how long
+        the transport measured the attempt; without one it is what the
+        gateway clocked. A succeeded attempt has no category; one that gave
+        no answer has its status -- ``unknown`` for a call whose fate is
+        unknown, which then has no actual cost and keeps its estimate as
+        what the budget counts. ``provider`` is the cost the provider itself
         returned, kept beside ``actual``; ``source`` is where ``actual``
         comes from -- empty for the structural zero of an attempt that never
         ran, else one of ``usage``, ``provider``, ``unknown``."""
@@ -954,7 +935,16 @@ class _Completer:
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
         }
-        ModelCall.objects.filter(pk=call.pk).update(**fields)
+        settled = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(**fields)
+        if not settled:
+            # Settled already, by a race that lost: nothing is written twice
+            # and the guard is told nothing the second time.
+            logger.warning(
+                "gateway: %s attempt %d was settled already; the second end wrote nothing",
+                call.operation,
+                call.attempt,
+            )
+            return
         for name, value in fields.items():
             setattr(call, name, value)
         if status == Status.SUCCEEDED:
@@ -975,7 +965,14 @@ class _Completer:
                 call.id,
             )
         if tell and self.guard is not None:
-            self.guard.settle(call, outcome_of(call))
+            try:
+                self.guard.settle(call, outcome_of(call))
+            except BaseException as error:
+                # The guard is told once; its own bookkeeping is not the
+                # attempt's. A guard that faults is logged -- the settlement
+                # above stands, and what the caller sees is the settlement's
+                # own verdict (the answer, or the refusal), never the fault.
+                self._fault(call, error)
 
     def _fault(self, call: ModelCall, error: BaseException) -> None:
         """A fault of the gateway, for the log: the type and the frames of the
@@ -1042,6 +1039,8 @@ __all__ = [
     "TRUNCATED_MESSAGE",
     "UNAVAILABLE_MESSAGE",
     "UNKNOWN_MESSAGE",
+    "VALIDATOR_FAULT",
+    "VALIDATOR_FAULT_MESSAGE",
     "actual_cost",
     "api_error",
     "attempts_allowed",
