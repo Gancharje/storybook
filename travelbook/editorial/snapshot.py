@@ -3,8 +3,9 @@
 The snapshot is built by ``knowledge.snapshots.build`` (PR-15) and is handed
 over as it is: a read-only mapping of twelve keys. Nothing here reads the
 database. It is read twice: before the call, to refuse a snapshot a plan
-cannot be made from (nothing protected is missing, the bands can be read);
-and after it, to check the plan against what the model was given.
+cannot be made from (nothing protected is missing, everything protected can
+be carried, the bands can be read); and after it, to check the plan against
+what the model was given.
 
 Two things are needed for that check, and both come from the snapshot alone:
 
@@ -29,7 +30,7 @@ from typing import Any
 
 from travelbook.contracts.checks import REF_KEYS, members
 from travelbook.contracts.loader import component_types, roles
-from travelbook.contracts.problems import Problems
+from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import KINDS, Ref, valid_id
 
@@ -210,6 +211,43 @@ def subject_of(record: object) -> Ref | None:
     return ref_of(value, "subject_ref") if isinstance(value, str) else None
 
 
+def _unsatisfiable(protected, shows) -> list[Problem]:
+    """The protected references that no plan can carry: a component is never
+    carried (visuals are requests only), a unit is made by the plan itself,
+    and a hero is carried only by an available request whose subject it is.
+    Refused here, before anything is paid for."""
+    found = []
+    for ref in protected:
+        if ref.kind == "component":
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, but a component is never carried by a plan: "
+                    "a plan names visual requests, not components",
+                )
+            )
+        elif ref.kind == "unit":
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, but a unit is made by the plan itself: "
+                    "no plan can carry it",
+                )
+            )
+        elif ref.kind in ("asset", "object") and not any(ref in shown for shown in shows.values()):
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, and no available request shows it: a hero is "
+                    "carried by a request whose subject it is",
+                )
+            )
+    return found
+
+
 def _refused(problems: Problems):
     """The 422 of a snapshot no plan can be made from, in the shape of a
     refusal under a code of its own."""
@@ -277,8 +315,6 @@ class Snapshot:
                 "value",
                 "no capacity band is named; it is one of: " + ", ".join(BANDS),
             )
-        if problems:
-            raise _refused(problems)
 
         self.requests = {
             ref: record for ref, record in self.records.items() if ref.kind == "request"
@@ -297,6 +333,9 @@ class Snapshot:
                 if subject is not None
                 else frozenset({ref}) | supplied_in(record)
             )
+        problems.extend(_unsatisfiable(self.protected, self.shows))
+        if problems:
+            raise _refused(problems)
 
     def bands_for(self, component_type: str, role: str) -> frozenset[str]:
         """The capacity bands offered for a text of this type in this role."""

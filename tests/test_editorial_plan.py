@@ -179,10 +179,14 @@ def test_the_sparse_snapshot_is_the_context_of_the_handoff():
 
 def test_a_request_without_a_subject_shows_everything_it_names():
     """A request record that offers no ``subject_ref`` keeps the wider rule:
-    every record it names is shown by it."""
+    every record it names is shown by it. The hero photo is unprotected
+    here: with its subject gone, no request would carry it any more."""
     nameless = mutated(
         sparse(),
-        lambda s: s["available_component_requests"][0].pop("subject_ref"),
+        lambda s: (
+            s["available_component_requests"][0].pop("subject_ref"),
+            s.update(protected_refs=["memory:m01"]),
+        ),
     )
     view = Snapshot(nameless)
     assert view.shows[Ref("request", "hero")] == {
@@ -251,6 +255,56 @@ def test_a_snapshot_no_plan_can_be_made_from_is_refused(change, path):
 def test_a_snapshot_that_is_not_an_object_is_refused():
     assert refused_snapshot([]) == [
         {"path": "$", "code": "type", "message": "the snapshot is not an object"}
+    ]
+
+
+def test_a_protected_hero_no_request_is_the_subject_of_is_refused():
+    """A hero the snapshot supplies but that no available request carries is
+    refused here, before the model is paid: every plan of it would fail."""
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s.update(protected_refs=["asset:p02"]))
+    )
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "asset:p02 is protected, and no available request shows it: "
+            "a hero is carried by a request whose subject it is",
+        }
+    ]
+
+
+def test_a_protected_component_is_refused():
+    """A component is never carried: visuals are requests only, so every plan
+    of this snapshot would fail."""
+    supplied = mutated(
+        sparse(),
+        lambda s: s["available_component_requests"][0].update(component_refs=["component:cup"]),
+    )
+    problems = refused_snapshot(
+        mutated(supplied, lambda s: s["protected_refs"].append("component:cup"))
+    )
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "component:cup is protected, but a component is never carried by a "
+            "plan: a plan names visual requests, not components",
+        }
+    ]
+
+
+def test_a_protected_unit_is_refused_and_not_skipped_in_silence():
+    """A unit of a plan can never be protected: the plan makes its units."""
+    supplied = mutated(rich(), lambda s: s.update(units=[{"id": "unit:u01"}]))
+    problems = refused_snapshot(mutated(supplied, lambda s: s["protected_refs"].append("unit:u01")))
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "unit:u01 is protected, but a unit is made by the plan itself: "
+            "no plan can carry it",
+        }
     ]
 
 
