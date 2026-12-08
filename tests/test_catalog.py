@@ -818,6 +818,69 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
         assert Component.objects.filter(request_id=spec.pk).count() <= 1
 
 
+@pytest.mark.django_db(transaction=True)
+def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, trip):
+    """The same race with a file on the other side (PR-20): a person's
+    exclusion and a job's registration of one request, at the same moment,
+    repeated -- the trip's row first, the request's second, and the database
+    ends neither (no SQLSTATE 40P01)."""
+    handoff.context(world, trip)
+    for _round in range(4):
+        photo = services.create_request(trip, item(), producer="host")
+        lifecycle.approve(trip, photo)
+        artwork.schedule(trip, photo)
+        key = stored_file(trip, png(), "png")
+        outcome: dict[str, object] = {}
+        both_here = threading.Barrier(2)
+
+        def hide(this_photo=photo, this_outcome=outcome, this_barrier=both_here):
+            try:
+                this_barrier.wait(timeout=30)
+                lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_photo.pk))
+                this_outcome["exclude"] = "excluded"
+            except ApiError as error:
+                this_outcome["exclude"] = error.status
+            finally:
+                # Each thread has its own connection; the test's teardown needs them closed.
+                connection.close()
+
+        def register(this_photo=photo, this_key=key, this_outcome=outcome, this_barrier=both_here):
+            try:
+                this_barrier.wait(timeout=30)
+                held = ComponentRequest.objects.get(pk=this_photo.pk)
+                made = lifecycle.register_file(
+                    trip,
+                    held,
+                    this_key,
+                    origin="document",
+                    made_by="photo@1",
+                    provenance_value=HOST,
+                    profile=PHOTOS,
+                )
+                this_outcome["file"] = str(made.pk)
+            except ApiError as error:
+                this_outcome["file"] = error.status
+            finally:
+                connection.close()
+
+        first = threading.Thread(target=hide)
+        second = threading.Thread(target=register)
+        first.start()
+        second.start()
+        first.join(60)
+        second.join(60)
+
+        assert not first.is_alive() and not second.is_alive(), outcome
+        # Either the exclusion won and the registration was refused, or the
+        # file was registered and the exclusion moved the ready request to
+        # excluded. A deadlock would have killed one side instead.
+        assert outcome["exclude"] == "excluded", outcome
+        made = Component.objects.filter(request_id=photo.pk).first()
+        assert outcome["file"] in (409, None if made is None else str(made.pk)), outcome
+        assert ComponentRequest.objects.get(pk=photo.pk).status == "excluded"
+        assert Component.objects.filter(request_id=photo.pk).count() <= 1
+
+
 # --- Files ----------------------------------------------------------------------
 
 

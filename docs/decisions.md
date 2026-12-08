@@ -1434,9 +1434,12 @@ record is where they are decided.
 
 1. A refusal is final. The handler converts it to a 422 that the runner
    never asks again (`invalid_input`, or the refusal's own code), with the
-   reason and the path of the payload that is wrong. A place the type does
-   not take is the job's input, not a production that failed: the request
-   stays queued for a job that names a place it can be made for.
+   reason and the path of the payload that is wrong. A type this build does
+   not make is refused the same way at the first attempt; a place outside
+   what the type takes fails its request too, with the reason named --
+   nothing re-enqueues a corrected job, so "queued" would be a promise
+   nobody keeps. A failure that another attempt may pass is not final: the
+   request waits for the runner's retry.
 2. The payload is read before any work: the job names a request, and the
    place is exactly two whole numbers of a pixel or more, within the limits
    the type takes, before any file is opened.
@@ -1446,12 +1449,19 @@ record is where they are decided.
    again.
 4. Every end of a job settles its request with one compare-and-set on the
    request's own revision: only a request still queued of the revision it
-   was made in moves to failed. A 409 that says the job can never make its
-   request (the trip moved on, the request was made in another revision)
-   settles it too; a 409 about a state of the request itself leaves it. The
-   settle is one statement and takes no trip lock: `catalog.lifecycle`
-   locks the request's row before the trip's, and a second order of the
-   locks would let the two hold each other.
+   was made in moves to failed, and only while this worker still holds the
+   job's lease. In the handler the handler settles it, on a 422 or another
+   non-retryable error; the ends that happen without the handler -- a job
+   staled by an advance of the revision, cancelled, ended by the reconciler,
+   its attempts used up -- are settled by the owner's reconciliation:
+   `production.reconcile(trip)` fails every queued request whose
+   `produce_component` job is no longer live, and it runs at the top of
+   `artwork.services.availability` and inside `production.enqueue` before a
+   job is made. The settle is one statement and takes no lock: the one
+   order of the project is the trip's row, then the job's, then the
+   request's (ADR-0048, item 10), and an update of one row closes no cycle.
+   The order is held against a person's exclusion and a job's registration
+   racing on two connections: no deadlock is detected, repeated.
 5. A file whose registration ends in a database error
    (`OperationalError`, `InterfaceError`) is not deleted: the outcome of
    that commit is unknown and a component may name the file. What no
@@ -1474,25 +1484,38 @@ record is where they are decided.
    of the template. A montage (V06) that scales a tile up at all says
    `below_target`. A document (V12) is saved as a PNG.
 9. A photo is produced only while the consent of its trip is on record
-   (`Trip.consent_at`, spec/02). `trips.Asset` carries no rights flag of
-   its own; when PR-04 or a later pull request adds one, the per-asset
-   check is made there -- an integration item.
+   (`Trip.consent_at`, spec/00:14, 02:8,34, 06:10; `create_trip` refuses
+   anything but `true`). The trip's consent is the rule of record for
+   processing: `trips.Asset` carries no rights flag of its own, and until a
+   pull request adds the per-asset one (the contract names it, spec
+   `02_data_api.md:9`; no lane has), V12's `rights` stay `not_recorded` and
+   the gap is carried as OPEN with the owner -- never as closed.
 10. The production of a request is asked for as one job:
     `production.enqueue(trip, request, target)` through
     `jobs.services.enqueue`, with the trip, the operation, the request and
-    the place as the logical key. The place comes from the layout of a
-    book, which no lane computes yet: the first caller is an integration
-    item of the layout PRs (PR-23 onward).
+    the place as the logical key. It takes a request of the revision in
+    force, schedules it first and asks for the job in the same transaction,
+    and passes that revision to the job. The place comes from the layout of
+    a book, which no lane computes yet: the first caller is the layout --
+    schedule first, then enqueue, in one transaction -- an integration item
+    of the layout PRs (PR-23 onward).
 11. The tests of this module make the photos the way the product makes
     them: `trips.Asset` rows through the upload service of PR-04, never
     records of an agreed shape. What a photo is named by is the reference
     the upload answer declares.
 
-**Consequences.** `catalog.lifecycle` locks the request's row before the
-trip's in `register_file` and in its sibling moves -- the reverse of
-PR-05's order -- which this lane may not change; no cycle exists while no
-path takes the trip's row and then a request's, and the Lead holds the
-fix. A produced file of an unknown-outcome commit may stay unreferenced
-until PR-30. The consent check can never fail today (the column is not
-nullable); it bites when the field of an asset, or a nullable consent,
-exists. The layout owes `production.enqueue` its caller.
+**Consequences.** The lock order is one everywhere -- the trip's row, then
+the job's, then the request's (ADR-0048, item 10, in the code since
+PR-19's fix round) -- and artwork's settle locks nothing: a person's
+exclusion and a job's registration take turns on the same two rows without
+the database ending either, repeated on two connections. No `byte_size`
+column exists in PR-20: the quota counts the originals of a trip and the
+cleanup of PR-30 sweeps the produced files by their keys; a column is
+catalog's to add when a total of produced bytes must be aggregated or
+enforced (PR-30, PR-35) -- the geometry carries the size meanwhile, as the
+catalog itself measured it. A produced file of an unknown-outcome commit
+may stay unreferenced until PR-30. The consent check can never fail today
+(the column is not nullable); it bites when the field of an asset, or a
+nullable consent, exists. The layout owes `production.enqueue` its caller,
+and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
+the slot's own fit.
