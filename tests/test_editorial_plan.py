@@ -514,7 +514,10 @@ def test_a_protected_hero_that_is_marked_but_not_shown_is_refused():
 
 def test_a_protected_story_marked_by_a_unit_that_does_not_carry_it_is_refused():
     def elsewhere(plan):
-        unit(plan, "turn")["scope_ref"] = "topic:food"
+        turn = unit(plan, "turn")
+        turn["scope_ref"] = "topic:food"
+        turn["texts"][0]["subject_ref"] = "topic:food"
+        turn["texts"][0]["scope_ref"] = "topic:food"
 
     assert codes(plan_problems(mutated(rich_plan(), elsewhere), rich())) == [
         ("$.units[2].protected_refs[0]", "protected")
@@ -526,6 +529,32 @@ def test_a_protected_story_marked_by_a_unit_that_does_not_carry_it_is_refused():
     assert codes(plan_problems(mutated(rich_plan(), mute), rich())) == [
         ("$.units[2].protected_refs[0]", "protected")
     ]
+
+
+def test_a_protected_story_is_carried_by_a_text_that_is_about_it():
+    """A text whose subject or scope is the protected story carries it, even
+    when the unit itself is scoped elsewhere and no text cites the story."""
+    def about_it(plan):
+        turn = unit(plan, "turn")
+        turn["scope_ref"] = "topic:food"
+
+    assert plan_problems(mutated(rich_plan(), about_it), rich()) == []
+
+
+def test_a_local_id_declared_twice_in_two_spellings_is_a_problem_at_the_second():
+    """One id in two spellings is one unit declared twice: a problem at the
+    second declaration, refused with the plan -- never an error of the host
+    after the call was paid."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+
+    def twice(plan):
+        food = unit(plan, "food")
+        food["local_id"] = f"unit:{uuid.UUID(hex_id)}".partition(":")[2]
+        food["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+        unit(plan, "vendor")["local_id"] = hex_id
+
+    problems = plan_problems(mutated(rich_plan(), twice), rich())
+    assert codes(problems) == [("$.units[4].local_id", "duplicate_local_id")]
 
 
 def test_a_protected_hero_the_user_excluded_is_no_longer_required():
