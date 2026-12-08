@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from travelbook.contracts.checks import envelope_problems, members
 from travelbook.contracts.problems import Problem, Problems
-from travelbook.contracts.quotes import holding, normalize, quote_problem
+from travelbook.contracts.quotes import holding, normalize, quote_problem, quoted_runs
 from travelbook.core.refs import Ref
 from travelbook.editorial.snapshot import thaw
 
@@ -82,23 +82,6 @@ _COORDINATES = re.compile(
     r"|\[\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*(?:,\s*-?\d+(?:\.\d+)?\s*){0,2}\]"
     r"|\bbbox\b|\brect_mm\b|\b[xy]_mm\b"
 )
-
-# A passage a text puts in quotes: between «…», between „…", or between two
-# straight double quotes. « and „ are closed by their own mark or by the end
-# of the text; a straight quote is one only when it is closed, since one mark
-# on its own may be an inch or an unfinished sentence.
-_QUOTED = re.compile(r"«([^»]*)|„([^“]*)|\"([^\"]*)\"")
-
-
-def _quoted_runs(text: str) -> list[str]:
-    """The passages a text puts in quotes, whatever mark it quotes with. An
-    empty passage is no passage."""
-    return [
-        run
-        for found in _QUOTED.finditer(text)
-        for run in [next(group for group in found.groups() if group is not None)]
-        if run.strip()
-    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +223,7 @@ def _quote(
             start = normalize(holding(block["text"], originals)).find(said)
             if start >= 0:
                 place = (start, start + len(said))
-    for run in _quoted_runs(block["text"]):
+    for run in quoted_runs(block["text"]):
         if holding(run, originals) is None:
             problems.add(
                 f"{at}.text",
