@@ -1099,9 +1099,7 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
         made_by="photo@1",
         provenance_value=HOST,
         profile=PHOTOS,
-    ) == [
-        {"path": "$.file", "code": "file", "message": "the file does not decode as an image"}
-    ]
+    ) == [{"path": "$.file", "code": "file", "message": "the file does not decode as an image"}]
 
 
 def test_the_origin_must_be_one_the_type_may_have(world, trip):
@@ -1556,7 +1554,6 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     lifecycle.exclude(trip, dependency)
     assert codes(refused(lifecycle.schedule, trip, dependent)) == [("$.dependencies[0]", "ref")]
 
-
     number = next_revision(trip)
     error = conflict(lifecycle.schedule, trip, earlier, expected_revision=1)
     assert error.details == {"revision": number, "expected_revision": 1}
@@ -1588,9 +1585,7 @@ def test_a_move_answers_for_an_earlier_revision_even_where_it_would_change_nothi
     assert ComponentRequest.objects.get(pk=again.pk).status == "queued"
 
 
-def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_and_make(
-    world, trip
-):
+def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_and_make(world, trip):
     """What a request depends on is said again when it is made, under the
     lock: a dependency excluded after the production was scheduled leaves
     nothing to make, for a text and for a file alike (ADR-0048)."""
@@ -1645,18 +1640,18 @@ def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(wor
 
     def inserted(**bent) -> str:
         made = text_spec(world, trip)
-        fields = dict(
-            request=made,
-            type="T07",
-            role="story",
-            subject_ref=made.subject_ref,
-            origin=Origin.TEXT,
-            text="Другой текст",
-            content_hash=services.hash_text("Другой текст"),
-            provenance={},
-            production_version="text@1",
-            review_status="pending",
-        )
+        fields = {
+            "request": made,
+            "type": "T07",
+            "role": "story",
+            "subject_ref": made.subject_ref,
+            "origin": Origin.TEXT,
+            "text": "Другой текст",
+            "content_hash": services.hash_text("Другой текст"),
+            "provenance": {},
+            "production_version": "text@1",
+            "review_status": "pending",
+        }
         with pytest.raises(IntegrityError) as caught, transaction.atomic():
             Component.objects.create(**(fields | bent))
         return str(caught.value)

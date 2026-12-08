@@ -91,7 +91,21 @@ result is in `PROGRESS.md`.
 One read-only review before the fix round (GLM-5.4, nothing executed):
 verdict FIX FIRST — 2 high, 6 medium, 17 low; no owner-isolation hole, no
 reachable paid or generated path. Every finding is answered above; the
-review's integration items (a bulk reference read, the model-call binding of
-PR-22, the unit/period/scale fields of PR-13 and PR-23, the reachability
-report of PR-25) are recorded in ADR-0048. A second review is the Lead's to
-call.
+review's integration items are recorded in ADR-0048: a bulk reference read
+(L8 — the resolvers answer one reference at a time, so the cost of one
+resolver call per distinct reference stands until a bulk read exists), the
+model-call binding of PR-22, the unit/period/scale fields of PR-13 and
+PR-23, and the reachability report of PR-25. The retry attempt cap, the
+budget hook and contract versioning are out of this pull request's scope
+(L11, recorded in the same ADR).
+
+A second read-only review of the fixed head (GLM-5.4): verdict MERGE —
+0 high, 0 medium, 10 low. Its lows are taken in a small round on top of
+`f201e94`, one commit each, in the order of the review's rulings (P1…P10):
+grounding by value per cited record, the caps before hashing and decoding
+with the PDF sanity check that is not a parser, the lock of the request's
+row alone with the revision in hand, migration `0003`'s reverse restoring
+what `0002` made, the dependencies said again at make time, canonical
+reference comparison, the profile port as a Protocol of the catalog and
+nothing stored ready without a producer, each named test proving its name,
+and the docstrings as the code is now.
