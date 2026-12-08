@@ -627,9 +627,12 @@ def test_a_unit_is_grounded_only_where_the_claim_carries_the_same_one():
     assert reading._ungrounded_members(
         {"period": "весь день"}, {"claim:x": {"period": "вечер"}}
     ) == ["period"]
-    assert reading._ungrounded_members(
-        {"period": "вечер"}, {"claim:x": {"period": "вечер"}, "claim:y": {"unit": "EUR"}}
-    ) == []
+    assert (
+        reading._ungrounded_members(
+            {"period": "вечер"}, {"claim:x": {"period": "вечер"}, "claim:y": {"unit": "EUR"}}
+        )
+        == []
+    )
     assert reading._ungrounded_members({"scale_min": 1, "scale_max": 5}, {}) == [
         "scale_min",
         "scale_max",
