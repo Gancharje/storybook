@@ -321,7 +321,8 @@ def test_a_story_is_kept_as_typed_and_counts_as_no_question(book):
     before = counts(book.trip)
     kept = services.story(book.trip, text=STORY, idempotency_key=new_key())
     uuid.UUID(kept["answer_id"])
-    assert set(kept) == {"answer_id"}
+    assert set(kept) == {"answer_id", "job_state"}
+    assert kept["job_state"]["pending"] == 1
     (row,) = Answer.objects.filter(trip=book.trip)
     assert (row.kind, row.status, row.text) == ("story", "answered", STORY)
     assert (row.interaction_id, row.hero_ref, row.option_ids) == (None, "", [])

@@ -329,3 +329,12 @@ L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
 # last rung leaves it over. Re-tuned at integration, with the token bound
 # the gateway then measures.
 L3_INPUT_BYTES = env.int("L3_INPUT_BYTES", default=300_000)
+
+# Lane B — PR-13
+# L4 extracts the answers of a boundary of the interview: whole when the input
+# fits one call, in chunks by funnel when it does not. This is how many
+# estimated tokens one call may hold -- the instructions, the answers with
+# their original text and their context, and the contract together. An
+# estimate and not a provider limit; nothing is ever cut to fit, and a corpus
+# that fits no chunk fails with that reason (travelbook/knowledge/l4.py).
+L4_INPUT_TOKENS = env.int("L4_INPUT_TOKENS", default=200_000)

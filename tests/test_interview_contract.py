@@ -435,7 +435,10 @@ def test_an_answer_for_a_stopped_interview_is_409_stopped(spicy):
 def test_a_story_is_kept_verbatim_and_answered_with_its_id(spicy):
     text = "  We sat by the water\nuntil the light went.  "
     kept = story(spicy.trip, text=text, expected_revision=spicy.trip.current_revision)
-    assert set(kept) == {"answer_id"}
+    # The story is kept and named, and the state of the extractions comes with
+    # it (PR-13): the story itself is what waits to be extracted.
+    assert set(kept) == {"answer_id", "job_state"}
+    assert kept["job_state"]["pending"] == 1
     assert Answer.objects.get(id=kept["answer_id"]).text == text
 
 
@@ -450,7 +453,7 @@ def test_a_story_may_name_a_topic_and_a_memory(book):
 def test_a_story_after_stop_is_kept_and_does_not_resume_the_interview(spicy):
     services.stop(spicy.trip)
     kept = story(spicy.trip, text="Told later.")
-    assert set(kept) == {"answer_id"}
+    assert set(kept) == {"answer_id", "job_state"}
     assert session_of(spicy).status == STOPPED
     assert services.interaction(spicy.trip) is None
 
@@ -560,7 +563,12 @@ def test_a_walk_through_the_four_stages_then_a_story(spicy):
             choice = {"asset_id": heroes[-1]}
         else:
             choice = first_option(shown)
-        assert say(spicy, shown, **choice)["job_state"] is None
+        # A structured click starts no extraction (PR-13); the words of the
+        # last stage, and the funnel they end, do.
+        if shown["free_text"]:
+            assert say(spicy, shown, **choice)["job_state"]["pending"] == 4
+        else:
+            assert say(spicy, shown, **choice)["job_state"] is None
     assert len(seen) == len(set(seen)) == 4
 
     answers = Answer.objects.filter(trip=spicy.trip, kind=Answer.Kind.QUESTION).order_by(
@@ -573,7 +581,8 @@ def test_a_walk_through_the_four_stages_then_a_story(spicy):
     assert state["progress"] == {"answered": 4, "remaining": 0, "stage": ""}
 
     kept = story(spicy.trip, text="And then.")
-    assert set(kept) == {"answer_id"}
+    assert set(kept) == {"answer_id", "job_state"}
+    assert kept["job_state"]["pending"] == 5
     assert Answer.objects.filter(trip=spicy.trip).count() == 5
 
     # Here the functions part ways with the stand-in, which lets a stop and a
