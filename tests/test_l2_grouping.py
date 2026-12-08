@@ -791,6 +791,21 @@ def test_a_second_attempt_is_kept_on_the_grouping(
 
 
 @runs_the_handler
+def test_a_failed_attempt_keeps_its_number(analysed, trip):
+    """A failed attempt is a row of its own that keeps the number of the
+    attempt that failed, as an accepted grouping keeps its: a third failed
+    attempt does not read like a first (ADR-0038)."""
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))), attempts=3)
+    [kept] = Grouping.objects.filter(trip=trip, status=FAILED)
+    assert (kept.status, kept.attempt, kept.failure["code"]) == (FAILED, 3, "invalid_contract")
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))))
+    [first] = Grouping.objects.filter(trip=trip, status=FAILED).order_by("created_at")[1:]
+    assert first.attempt is None
+
+
+@runs_the_handler
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     """An artifact asked from a photo for an object that lies in another: the
     validators say so before the call counts, and the failure kept names the

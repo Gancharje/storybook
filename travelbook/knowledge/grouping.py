@@ -538,12 +538,14 @@ def record_failure(
     failure: Mapping[str, Any],
     input_hash: str | None = None,
     model_call_ids: Sequence = (),
+    attempt: int | None = None,
     expected_revision: int | None = None,
 ) -> Grouping:
     """Keep why one attempt on the photos of a trip failed, in the revision in
     force. A failure is a row of its own and never touches an accepted
-    grouping. What was sent is kept when something was sent; None means
-    nothing was."""
+    grouping, and it keeps the number of the attempt that failed, as an
+    accepted grouping keeps its. What was sent is kept when something was
+    sent; None means nothing was."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         return Grouping.objects.create(
@@ -555,6 +557,7 @@ def record_failure(
             model_id=model_id,
             prompt_version=prompt_version,
             config_version=config_version,
+            attempt=attempt if isinstance(attempt, int) and attempt > 1 else None,
             failure=dict(failure),
         )
 

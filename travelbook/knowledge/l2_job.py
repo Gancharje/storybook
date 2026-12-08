@@ -170,9 +170,11 @@ def _keep_failure(
     *,
     input_hash: str | None,
     model_call_ids: list,
+    attempt: int | None,
     expected_revision: int | None,
 ) -> None:
-    """Keep why an attempt failed, for the trip and under the versions.
+    """Keep why an attempt failed, for the trip and under the versions, with
+    the number of the attempt that failed, as an accepted grouping keeps its.
 
     A conflict is not a failure of the grouping: the photos are not all
     analysed yet, the revision moved on or the trip went, and nothing is kept
@@ -191,6 +193,7 @@ def _keep_failure(
             failure=failure_of(error),
             input_hash=input_hash,
             model_call_ids=model_call_ids,
+            attempt=attempt,
             expected_revision=expected_revision,
         )
 
@@ -306,6 +309,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 error,
                 input_hash=sent,
                 model_call_ids=calls,
+                attempt=job.attempts,
                 expected_revision=job.revision,
             )
             if isinstance(error, NotAnObject):

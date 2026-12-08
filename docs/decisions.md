@@ -1829,7 +1829,8 @@ promised without one.
    422 a refused answer leaves as, so a runner does not pay for the same cut
    output once more. The attempt of the job is kept on the grouping it made
    when there was more than one, on a column of its own that is not part of
-   what identifies a grouping; the first attempt is not kept.
+   what identifies a grouping, and a failed attempt keeps the number of the
+   attempt that failed the same way; the first attempt is not kept.
 5. The one rule of a text. What a title, a summary, a relation description
    or the texts of a request may hold as characters is one rule
    (`travelbook.contracts.checks.unstorable`): it refuses exactly a lone
