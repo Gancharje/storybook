@@ -17,11 +17,14 @@ ending the requests of the earlier generation waits for PR-19.
 ``coverage`` counts the active photos against their accepted analyses. The
 barrier passes only when every active photo has one (spec/01): 17 of 18 and
 199 of 200 block, and what is run again is the photos that are not accepted,
-never one that is.
+never one that is. A photo that is not ready yet (still being normalised) is
+counted among the waiting: the barrier refuses while any active photo of the
+trip is not ready.
 
-The active photos come from the trips module (``trips.services.assets_ready``:
-active, normalised, oldest first). This module never looks at an asset record
-itself and names a photo by its typed reference only.
+The photos come from the trips module (``trips.services.assets_ready``, the
+ones it may analyse, and ``trips.services.assets_active``, every one it
+counts). This module never looks at an asset record itself and names a photo
+by its typed reference only.
 """
 
 from __future__ import annotations
@@ -99,12 +102,23 @@ def active_assets(trip) -> list:
 
 
 def active_asset(trip, asset_ref: str) -> object:
-    """The one of them that ``asset_ref`` names; 409 when the trip no longer
-    waits for an analysis of it."""
+    """The one of them that ``asset_ref`` names. 409 ``conflict`` that says
+    which when the trip no longer waits for an analysis of it: the photo was
+    removed, or is not removed but not ready to be analysed yet (still being
+    normalised). The details let the runner tell the two apart, and both from
+    a stale revision, which names the revision instead."""
     for asset in active_assets(trip):
         if asset_ref_of(asset) == asset_ref:
             return asset
-    raise conflict("The photo is no longer waiting for an analysis.")
+    if trips.asset_waiting(trip, str(Ref.parse(asset_ref).id)):
+        raise conflict(
+            "The photo is not ready to be analysed yet.",
+            {"asset_ref": asset_ref, "reason": "not_ready"},
+        )
+    raise conflict(
+        "The photo is no longer waiting for an analysis.",
+        {"asset_ref": asset_ref, "reason": "removed"},
+    )
 
 
 def private_storage() -> LocalStorage:
@@ -477,8 +491,10 @@ def _under(trip, versions: l1.Versions, status: str):
 
 
 def coverage(trip, versions: l1.Versions) -> Coverage:
-    """The state of every active photo under the versions in force. Two queries:
-    what is accepted, and the last failure per photo."""
+    """The state of every active photo under the versions in force, the ones
+    still being normalised among them (waiting, so that the barrier cannot
+    pass while a photo is not ready): what is accepted and the last failure
+    per photo, in two queries, and the readiness from the trips services."""
     accepted = set(_under(trip, versions, ACCEPTED).values_list("asset_ref", "content_hash"))
     failures = dict(
         _under(trip, versions, FAILED)
@@ -486,10 +502,13 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
         .distinct("asset_ref")
         .values_list("asset_ref", "failure")
     )
+    ready = {asset_ref_of(asset) for asset in active_assets(trip)}
     states = []
-    for asset in active_assets(trip):
+    for asset in trips.assets_active(trip):
         asset_ref = asset_ref_of(asset)
-        if (asset_ref, content_hash_of(asset)) in accepted:
+        if asset_ref not in ready:
+            states.append(AssetState(asset_ref, "pending"))
+        elif (asset_ref, content_hash_of(asset)) in accepted:
             states.append(AssetState(asset_ref, ACCEPTED))
         elif asset_ref in failures:
             states.append(AssetState(asset_ref, FAILED, failures[asset_ref]))

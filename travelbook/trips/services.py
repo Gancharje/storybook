@@ -607,6 +607,28 @@ def assets_ready(trip: Trip):
     return trip.assets.filter(active=True, status=AssetStatus.READY).order_by("ordinal")
 
 
+def assets_active(trip: Trip):
+    """Every photo of the trip that is not removed, whatever its readiness —
+    oldest first. The analysis counts a photo that is not ready yet (still
+    being normalised) among the waiting, so that its barrier cannot pass
+    behind its back; what it may analyse stays ``assets_ready``."""
+    if not trip.active:
+        return Asset.objects.none()
+    return trip.assets.filter(active=True).order_by("ordinal")
+
+
+def asset_waiting(trip: Trip, asset_id) -> bool:
+    """Whether ``asset_id`` names a photo of the trip that is not removed and
+    not ready yet — still being normalised. The analysis answers 409 that
+    says so for such a photo, and the runner can tell it from a removed one
+    and from a stale revision."""
+    ident = _asset_id(asset_id)
+    if ident is None:
+        return False
+    row = trip.assets.filter(active=True, pk=ident).only("id").first()
+    return row is not None and row.pk not in {ready.pk for ready in assets_ready(trip)}
+
+
 def add_assets(user, trip_id, uploads, *, idempotency_key, expected_revision=None) -> Answer:
     """Add photos to the caller's trip, one file at a time: a batch of 1 to
     ``UPLOAD_BATCH_MAX_FILES`` files. Each file is judged alone and gets its
@@ -857,7 +879,9 @@ __all__ = [
     "answer_request",
     "asset_payload",
     "assets_page",
+    "assets_active",
     "assets_ready",
+    "asset_waiting",
     "create_trip",
     "file_url",
     "get_trip",

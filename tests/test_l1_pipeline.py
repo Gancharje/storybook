@@ -703,7 +703,29 @@ def test_a_photo_that_is_no_longer_active_is_not_analysed(two_photos, trip, phot
     with pytest.raises(ApiError) as caught:
         run(trip, gateway)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The details say which photo and why: the runner tells a removed photo
+    # from one that is not ready yet, and both from a stale revision.
+    assert caught.value.details == {"asset_ref": P01, "reason": "removed"}
     assert gateway.calls == 0 and counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+def test_a_photo_that_is_not_ready_yet_is_refused_as_waiting_not_removed(trip, monkeypatch):
+    """A photo still being normalised (PR-05's in-between state, simulated
+    here at the one seam the analysis reads) is not the analysis's to do: the
+    handler refuses it before anything is paid, and the 409 says the photo
+    waits -- not that it was removed."""
+    [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
+    monkeypatch.setattr(
+        trips_services, "assets_ready", lambda trip: trips_services.Asset.objects.none()
+    )
+    gateway = Gateway()
+    revision = trips_services.revision_in_force(trip).number
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, asset_ref=photo["ref"], revision=revision)
+    assert gateway.calls == 0
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details == {"asset_ref": photo["ref"], "reason": "not_ready"}
+    assert PhotoAnalysis.objects.count() == 0
 
 
 @pytest.mark.parametrize("payload", [{}, {"asset_ref": "object:cup"}, {"asset_ref": "p01"}])

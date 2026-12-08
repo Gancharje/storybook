@@ -54,6 +54,12 @@ def ref_of(number: int) -> str:
     return f"asset:a{number:03d}"
 
 
+def the_ref(asset) -> str:
+    """The reference of a photo, as the real road names it (``ref``) or as the
+    stand-in does (an id)."""
+    return asset["ref"] if "ref" in asset else f"asset:{asset['id']}"
+
+
 def trip_with(world, trip, photos, total: int, root=None) -> list[dict]:
     """``total`` active photos, oldest first, with no analysis. With ``root``
     each has its proxy stored for real."""
@@ -67,7 +73,7 @@ def rows(trip, assets, *, status, **changes) -> list[PhotoAnalysis]:
         PhotoAnalysis(
             trip=trip,
             revision=revision,
-            asset_ref=f"asset:{asset['id']}",
+            asset_ref=the_ref(asset),
             content_hash=asset["content_hash"],
             status=status,
             description="Чашка" if status == "accepted" else "",
@@ -210,12 +216,41 @@ def test_a_photo_the_owner_removed_is_not_counted(world, trip, photos):
 def test_coverage_costs_two_queries_whatever_the_number_of_photos(
     world, trip, photos, django_assert_num_queries
 ):
+    """Whatever the number of photos: what is accepted and the last failure
+    per photo, in two queries (the photos come from the stand-in here; on the
+    real road the readiness adds two constant queries, never one per photo)."""
     assets = trip_with(world, trip, photos, 200)
     store(*rows(trip, assets[:199], status="accepted"))
     store(*rows(trip, assets[199:], status="failed"))
     with django_assert_num_queries(2):
         found = analysis.coverage(trip, versions())
     assert len(found.accepted) == 199
+
+
+def test_the_barrier_blocks_while_a_photo_is_not_ready_yet(trip, monkeypatch):
+    """A photo still being normalised (PR-05's in-between state, simulated
+    here at the one seam the analysis reads) is a photo waiting: the barrier
+    refuses while it is not ready, whatever the accepted analyses of the
+    others, and counts it among the pending."""
+    added = add_photos(
+        trip,
+        Upload("landscape.jpg", make_photos.fixture("landscape.jpg")),
+        Upload("portrait.png", make_photos.fixture("portrait.png")),
+    )
+    store(*rows(trip, added, status="accepted"))
+    assert analysis.barrier(trip, versions()).complete is True
+
+    monkeypatch.setattr(
+        trips_services, "assets_ready", lambda trip: trips_services.Asset.objects.none()
+    )
+    with pytest.raises(analysis.AnalysisBlocked) as caught:
+        analysis.barrier(trip, versions())
+    assert caught.value.details == {
+        "total": 2,
+        "accepted": 0,
+        "failed": [],
+        "pending": [photo["ref"] for photo in added],
+    }
 
 
 # --- What is run again -----------------------------------------------------------

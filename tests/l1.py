@@ -165,11 +165,14 @@ class Photos:
         self.by_trip[trip.id].remove(asset)
 
     def install(self, monkeypatch) -> None:
-        """Answer for ``trips.services.assets_ready`` for the time of the
-        test. The real function exists on this lane (PR-04); the stand-in
-        stays for the readable ids of the fixtures and for the scale tests,
-        and the real road is tested where real ``Asset`` rows are made."""
+        """Answer for ``trips.services.assets_ready`` and for
+        ``trips.services.assets_active`` (every photo of the stand-in is a
+        ready one) for the time of the test. The real functions exist on this
+        lane (PR-04); the stand-in stays for the readable ids of the fixtures
+        and for the scale tests, and the real road is tested where real
+        ``Asset`` rows are made."""
         monkeypatch.setattr(trips_services, "assets_ready", self.ready)
+        monkeypatch.setattr(trips_services, "assets_active", self.ready)
 
 
 class Gateway:
