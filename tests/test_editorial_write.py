@@ -452,13 +452,13 @@ def test_a_reference_is_checked_against_the_input_and_never_against_the_registry
 
 def test_a_block_may_link_the_visuals_of_its_unit_and_what_they_show():
     output = copy.deepcopy(THE_FIRST)
-    output["blocks"][0]["visual_links"] = ["request:hero", "asset:p02"]
-    output["blocks"][1]["visual_links"] = ["asset:p01"]
+    output["blocks"][0]["visual_links"] = ["request:hero", "asset:p01"]
+    output["blocks"][1]["visual_links"] = ["request:header"]
     assert problems_of(output, "u01")[0] == []
     read = read_write(output, a_write("u01"))[1]
     assert [tuple(map(str, item.visuals)) for item in read.blocks] == [
-        ("request:hero", "asset:p02"),
-        ("asset:p01",),
+        ("request:hero", "asset:p01"),
+        ("request:header",),
     ]
 
 

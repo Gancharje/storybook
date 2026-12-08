@@ -90,14 +90,22 @@ def write_handler(
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
-        # Check first, pay second: the trip of the job must still exist, be
-        # active and be in the revision the job was made for. Outside a
-        # transaction, so it holds the check without holding the row.
-        trips.revision_in_force(job.trip, expected_revision=job.revision)
+        # Check first, pay second: the plan in force is read first, without a
+        # lock of its own, for the revision of the job; the trip in force is
+        # read after it. A trip that was deleted, removed or moved since the
+        # job was made is refused before anything is asked of the model.
         plan = current_plan(job.trip, revision=job.revision)
         if plan is None:
             raise unprocessable("invalid_input", NO_PLAN, {"revision": job.revision})
-        snapshot = build_snapshot(job.trip, job.revision)
+        trips.revision_in_force(job.trip, expected_revision=job.revision)
+        # The snapshot is stamped with what it was built for, as the plan
+        # handler stamps its: the store refuses a view built for another trip
+        # or revision.
+        snapshot = Snapshot(
+            build_snapshot(job.trip, job.revision),
+            trip_id=job.trip.pk,
+            revision=job.revision,
+        )
         units = ordered_units(plan)
         wanted = [unit for unit in units if unit.texts.all()]
         named = job.payload.get("unit_ref") if isinstance(job.payload, Mapping) else None

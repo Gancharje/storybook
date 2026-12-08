@@ -505,9 +505,10 @@ def test_the_visual_requests_go_with_their_descriptions_and_say_what_may_be_link
     data = json.loads(a_write("u01").user)
     requests = sparse()["available_component_requests"]
     assert data["unit"]["visual_requests"] == requests[:2]  # the hero and the header, as they are
+    # A request puts on the page itself and its subject: the hero is a photo,
+    # the header is a topic.
     assert data["unit"]["may_link"] == [
         "asset:p01",
-        "asset:p02",
         "request:header",
         "request:hero",
     ]
