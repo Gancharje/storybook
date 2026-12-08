@@ -13,6 +13,18 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.AddField(
+            model_name="editorialplan",
+            name="text_version",
+            field=models.PositiveSmallIntegerField(default=0),
+        ),
+        migrations.AddConstraint(
+            model_name="editorialplan",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("text_version__gte", 0)),
+                name="editorial_plan_text_version",
+            ),
+        ),
         migrations.CreateModel(
             name="Manuscript",
             fields=[
