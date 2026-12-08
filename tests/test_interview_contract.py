@@ -201,7 +201,7 @@ def test_the_members_a_command_leaves_out_reach_the_service_empty(spicy):
 
 @pytest.mark.parametrize(
     "key",
-    [None, "", "x" * 201, "a key with spaces", "clé"],
+    [None, "", "x" * 129, "a key with spaces", "clé"],
     ids=["absent", "empty", "too long", "a space", "not ASCII"],
 )
 def test_the_idempotency_key_must_be_a_key(spicy, key):
@@ -214,6 +214,18 @@ def test_the_idempotency_key_must_be_a_key(spicy, key):
             {"Idempotency-Key": [services.KEY_MESSAGE]},
         )
     assert counts(spicy.trip) == before
+
+
+def test_a_key_of_128_characters_is_a_key_and_one_command(spicy):
+    """The cap is the one of the whole project (``trips.rules``): a key of
+    exactly 128 characters is taken, and is the same command sent again."""
+    shown = current(spicy)
+    key = "k" * 128
+    body = {**sent(shown), "option_ids": ["s1_taste"], "expected_revision": shown["revision"]}
+    first = answer(spicy.trip, key=key, **body)
+    assert answer(spicy.trip, key=key, **body) == first
+    (stored,) = Answer.objects.filter(trip=spicy.trip)
+    assert stored.idempotency_key == key
 
 
 # ---------------------------------------------------------- a second request --
@@ -244,6 +256,20 @@ def test_a_second_story_under_the_same_key_is_one_story(spicy):
     first = story(spicy.trip, text="Told once.")
     assert story(spicy.trip, text="Told once.") == first
     assert [row.text for row in Answer.objects.filter(trip=spicy.trip)] == ["Told once."]
+
+
+def test_an_expected_revision_of_the_empty_text_names_no_revision(spicy):
+    """``""`` names no revision, the way the trips service reads it: the
+    command is taken, in the revision the trip is in."""
+    shown = current(spicy)
+    given = answer(spicy.trip, **sent(shown), option_ids=["s1_taste"], expected_revision="")
+    kept = Answer.objects.get(pk=uuid.UUID(given["answer_id"]))
+    assert kept.revision.number == spicy.trip.current_revision
+
+    kept_story = story(
+        spicy.trip, key=new_key(), text="Told without a revision.", expected_revision=""
+    )
+    assert Answer.objects.get(pk=uuid.UUID(kept_story["answer_id"])).text.startswith("Told")
 
 
 # ----------------------------------------------------------------- refusals --

@@ -66,7 +66,7 @@ MALFORMED = "The request is malformed."
 NOT_A_STRING = "Send a string."
 NOT_AN_INTEGER = "Send a whole number of 1 or more."
 NOT_A_LIST = "Send a list of ids."
-KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 200 characters, no spaces."
+KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {rules.KEY_MAX_LENGTH} characters, no spaces."
 NOT_OFFERED = "That is not one of the answers this question offers."
 ONLY_STATUS = "A skip status is the whole answer: send nothing else with it."
 ONE_OPTION = "This question takes one option."
@@ -116,6 +116,14 @@ def _integer(value, name) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise invalid(MALFORMED, {name: [NOT_AN_INTEGER]})
     return value
+
+
+def _revision(value) -> int | None:
+    """The revision the caller saw, as a number; None when the caller names
+    none -- an empty text names none, as the trips service reads it too."""
+    if value is None or value == "":
+        return None
+    return _integer(value, "expected_revision")
 
 
 def _ids(value, name) -> list[str]:
@@ -246,7 +254,7 @@ def stop(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
     is 409 ``stopped``. A stop that comes again finds the interview stopped
     and changes nothing; a finished interview is not stopped. 409 ``conflict``
     when the trip is not at ``expected_revision``."""
-    expected = _integer(expected_revision, "expected_revision")
+    expected = _revision(expected_revision)
     with transaction.atomic():
         revision, session = _locked(trip, expected)
         if session is None:
@@ -265,7 +273,7 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
     explicit command of a person, and the only thing that does. 409
     ``conflict`` for an interview that is not stopped, and for one that may
     not be resumed now -- no plan of the trip is in force."""
-    expected = _integer(expected_revision, "expected_revision")
+    expected = _revision(expected_revision)
     with transaction.atomic():
         revision, session = _locked(trip, expected)
         if session is None or session.status != STOPPED:
@@ -840,7 +848,7 @@ def answer(
         "asset_id": _string(asset_id, "asset_id"),
         "text": _string(text, "text"),
         "status": _string(status, "status"),
-        "expected_revision": _integer(expected_revision, "expected_revision"),
+        "expected_revision": _revision(expected_revision),
     }
     if command["interaction_id"] is None:
         raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
@@ -996,7 +1004,7 @@ def story(
         "text": _string(text, "text"),
         "topic_ref": _string(topic_ref, "topic_ref"),
         "memory_ref": _string(memory_ref, "memory_ref"),
-        "expected_revision": _integer(expected_revision, "expected_revision"),
+        "expected_revision": _revision(expected_revision),
     }
     if command["text"] is None:
         raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
