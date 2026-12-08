@@ -993,6 +993,68 @@ def test_a_fault_of_the_layer_s_validator_is_not_hidden_and_the_call_is_settled(
     assert row.actual_cost_usd == Decimal("0.00080000")  # the answer was paid for
 
 
+# --- No settle hangs (ruling I) ------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_base_exception_from_the_transport_ends_the_row_and_tells_the_guard(snapshot):
+    """Ruling I: even a ``BaseException`` -- an interrupt, an exit -- between
+    the reservation and the settlement ends the row (unknown: what the
+    attempt did is not known), tells the guard once, and is raised again as
+    a non-retryable ``outcome_unknown``. Nothing stays ``prepared``."""
+    guard = Guard()
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(KeyboardInterrupt()), guard)(review(), trip=None, schema="l5_review")
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("unknown", "internal")
+    assert row.actual_cost_usd is None and row.finished_at is not None
+    (outcome,) = guard.outcomes  # told exactly once
+    assert outcome["status"] == "unknown" and outcome["cost_known"] is False
+
+
+@pytest.mark.django_db
+def test_a_guard_that_faults_while_settling_leaves_the_row_ended_and_is_told_once(snapshot):
+    class Faulty(Guard):
+        def settle(self, call, outcome):
+            raise RuntimeError("guard-fault")
+
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(answer(GOOD, usage=Usage(1000, 200))), Faulty())(
+            review(), trip=None, schema="l5_review"
+        )
+    assert (caught.value.code, caught.value.retryable) == ("outcome_unknown", False)
+    (row,) = rows()
+    # The row keeps its own settlement: the answer was accepted and priced.
+    assert (row.status, row.actual_cost_usd) == ("succeeded", Decimal("0.00080000"))
+    assert row.finished_at is not None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "answer_",
+    [
+        answer(GOOD, cost_usd=Decimal("1E+300")),  # a cost no column keeps
+        answer(GOOD, usage=Usage(10**400, 10**400)),  # counts no column keeps
+    ],
+)
+def test_an_absurd_figure_is_a_fault_of_the_gateway_and_not_a_settlement(snapshot, answer_):
+    guard = Guard()
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(answer_), guard)(review(), trip=None, schema="l5_review")
+    error = caught.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("unknown", "internal")
+    assert row.actual_cost_usd is None
+    assert row.input_tokens is None and row.output_tokens is None  # nothing absurd is written
+    (outcome,) = guard.outcomes  # told exactly once
+    assert outcome["cost_known"] is False and outcome["actual_cost_usd"] is None
+
+
 # --- 7. The configuration, before anything is written --------------------------------------
 
 

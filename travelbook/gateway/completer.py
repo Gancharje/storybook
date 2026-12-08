@@ -32,7 +32,13 @@ an answer that satisfies all three -- or an ``ApiError``. In order:
    it may be asked again, after the wait the provider named, within the
    attempts of the same logical call.
 5. Every row is settled with what the provider reported; then the guard is
-   told (``guard.settle``).
+   told (``guard.settle``). A settle never hangs: any exception of the
+   attempt -- ``BaseException`` included -- ends the row (``unknown`` when
+   what the attempt did is not known) and tells the guard before the caller
+   sees a non-retryable ``outcome_unknown`` in its place. Every figure the
+   gateway writes -- an estimate, a usage count, a cost -- is bounded: a
+   finite decimal of at most 12 integer digits, and an absurd figure is a
+   fault of the gateway, never a settlement.
 6. The answer of the accepted attempt goes back to the layer.
 
 An estimate is an upper bound and never an actual. Actual usage is only what
@@ -54,7 +60,7 @@ import re
 import traceback
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
 from django.conf import settings
@@ -120,6 +126,57 @@ REPAIR_HEAD = (
 
 # Eight places: the precision of the cost of a call.
 CENTS = Decimal("0.00000001")
+# The widest figure the gateway keeps: a finite decimal of at most 12 integer
+# digits -- the width of a cost column. Anything wider, or not finite, is a
+# fault of the gateway, never a settlement.
+FIGURE_DIGITS = 12
+
+
+class _AbsurdFigure(ValueError):
+    """A figure the provider reported that no column of the gateway keeps."""
+
+
+class _Settled(Exception):
+    """A fault the attempt settled for already: the row is ended, and the
+    fault itself -- a validator of the layer, most often -- is what the
+    caller must see."""
+
+    def __init__(self, error: BaseException):
+        super().__init__(error)
+        self.error = error
+
+
+def _figure(value: Decimal | None, what: str) -> Decimal | None:
+    """A figure the gateway may write: a finite decimal of at most 12 integer
+    digits, to eight places, never rounded down. None stays None."""
+    if value is None:
+        return None
+    if not value.is_finite() or value.adjusted() + 1 > FIGURE_DIGITS:
+        raise _AbsurdFigure(f"the {what} reported is not a figure the gateway keeps")
+    return value.quantize(CENTS, rounding=ROUND_CEILING)
+
+
+def _count(value: int | None, what: str) -> int | None:
+    """A token count the gateway may write: a whole number that is not
+    negative (the transport already reads only those) and not wider than the
+    columns. None stays None."""
+    if value is None:
+        return None
+    if value >= 10**FIGURE_DIGITS:
+        raise _AbsurdFigure(f"the {what} reported is not a count the gateway keeps")
+    return value
+
+
+def reported(response: Response, price: config.Prices) -> tuple[Usage, Decimal | None]:
+    """The usage and the actual cost of an answer, every figure bounded: an
+    absurd one raises ``_AbsurdFigure`` and nothing of it is written."""
+    usage = Usage(
+        input_tokens=_count(response.usage.input_tokens, "input tokens"),
+        output_tokens=_count(response.usage.output_tokens, "output tokens"),
+        reasoning_tokens=_count(response.usage.reasoning_tokens, "reasoning tokens"),
+    )
+    return usage, actual_cost(response, price)
+
 
 # The statuses of the errors that speak for the provider (``core.errors``
 # names none for these): a gateway of the application.
@@ -214,13 +271,17 @@ def ended(category: str) -> tuple[str, Decimal | None]:
 def actual_cost(response: Response, price: config.Prices) -> Decimal | None:
     """The actual cost of an attempt, from what the provider reported: the
     usage at the prices of the snapshot, or else a cost the provider returned.
-    None when neither came back: no number is guessed."""
+    None when neither came back: no number is guessed. A figure the gateway
+    cannot keep raises ``_AbsurdFigure``: a fault, never a settlement."""
     usage = response.usage
-    if usage.input_tokens is not None and usage.output_tokens is not None:
-        return price.cost(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
-    if response.cost_usd is not None:
-        return response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
-    return None
+    try:
+        if usage.input_tokens is not None and usage.output_tokens is not None:
+            cost = price.cost(input_tokens=usage.input_tokens, output_tokens=usage.output_tokens)
+        else:
+            cost = response.cost_usd
+    except InvalidOperation:
+        raise _AbsurdFigure("the usage reported prices out beyond what the gateway keeps") from None
+    return _figure(cost, "cost")
 
 
 def _amount(value: Decimal) -> str:
@@ -434,7 +495,8 @@ class _Completer:
                 note = repair_note(problems)
                 built = messages(prompt.system, prompt.user, prompt.images, repair=note)
             input_tokens, output_tokens = estimate(prompt, repair=note)
-            # 2. The row, prepared, with the estimate.
+            # 2. The row, prepared, with the estimate -- bounded like every
+            # figure of the gateway.
             call = ModelCall.objects.create(
                 job_id=job_pk,
                 operation=operation,
@@ -444,8 +506,9 @@ class _Completer:
                 prompt_version=version,
                 config_version=price.version,
                 price_snapshot=snapshots,
-                estimated_cost_usd=price.cost(
-                    input_tokens=input_tokens, output_tokens=output_tokens
+                estimated_cost_usd=_figure(
+                    price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
+                    "estimated cost",
                 ),
             )
             # 3. The guard reserves, in its own transaction.
@@ -572,10 +635,45 @@ class _Completer:
         job_id: str | None,
     ) -> tuple[Answer | None, list[Problem]]:
         """4 and 5: one attempt, judged, settled and told to the guard. Raises
-        the ``ApiError`` of a transport that gave no answer."""
+        the ``ApiError`` of a transport that gave no answer, or the fault of
+        the layer's validator itself. Any other fault -- ``BaseException``
+        included, and a settlement that could not be written or told -- ends
+        the row (``unknown``, nothing of it guessed), tells the guard once,
+        and is raised again as a non-retryable ``outcome_unknown`` (ruling I):
+        a settle never hangs, and nothing is left ``prepared``."""
         started = timezone.now()
         ModelCall.objects.filter(pk=call.pk).update(started_at=started)
         call.started_at = started
+        try:
+            return self._ask(request, call, price, schema, validate, job_id, started)
+        except _Settled as settled:
+            # The row is ended; the fault itself is what the caller must see.
+            raise settled.error from None
+        except ApiError:
+            raise  # settled where it was raised
+        except BaseException as error:
+            # A fault between the reservation and the settlement, of any kind.
+            # The row is ended where the fault left it prepared -- unknown:
+            # what the attempt did is not known -- and the guard is told
+            # once. What the caller sees is a non-retryable ``outcome_unknown``.
+            if ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).exists():
+                self._settle_unknown(call, started)
+            self._fault(call, error)
+            raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
+
+    def _ask(
+        self,
+        request: Request,
+        call: ModelCall,
+        price: config.Prices,
+        schema: str,
+        validate: Validator | None,
+        job_id: str | None,
+        started: Any,
+    ) -> tuple[Answer | None, list[Problem]]:
+        """One attempt, from the transport to the settlement. Every exit
+        settles the row here, or leaves it to ``_attempt``'s settlement of
+        last resort."""
         try:
             response = self.transport.complete(request)
         except TransportError as error:
@@ -592,14 +690,18 @@ class _Completer:
             raise api_error(
                 error.category, call, retry_after=error.retry_after, job_id=job_id
             ) from None
-        except Exception as error:
-            # A fault while asking: whether the request left is not known.
+        except BaseException as error:
+            # A fault while asking, ``BaseException`` included: whether the
+            # request left is not known.
             self._fault(call, error)
             self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, Usage(), None, "")
             raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
-        usage, actual = response.usage, actual_cost(response, price)
+        usage, actual = Usage(), None
         try:
+            # The figures are read inside the guarded block: a fault here is
+            # a fault of the attempt, settled like one (ruling I).
+            usage, actual = reported(response, price)
             if response.choices != 1:
                 raise TransportError(PROTOCOL)
             data, problems = judge(response, schema, validate)
@@ -616,9 +718,26 @@ class _Completer:
                 duration=response.duration_ms,
             )
             raise api_error(error.category, call, job_id=job_id) from None
+        except _AbsurdFigure as error:
+            # An absurd figure is a fault of the gateway, not a settlement:
+            # nothing of it is written, the row ends unknown and the guard is
+            # told (rulings F and I).
+            self._fault(call, error)
+            self._end(
+                call,
+                started,
+                Status.UNKNOWN,
+                ErrorCategory.INTERNAL,
+                Usage(),
+                None,
+                response.provider_request_id,
+                duration=response.duration_ms,
+            )
+            raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
         except Exception as error:
             # The validator of the layer is its own: its fault is not hidden,
-            # and the call it came after is settled for what it cost.
+            # and the call it came after is settled for what it cost. The
+            # fault itself is raised, after the settlement, to the caller.
             self._end(
                 call,
                 started,
@@ -630,7 +749,7 @@ class _Completer:
                 duration=response.duration_ms,
             )
             self._fault(call, error)
-            raise
+            raise _Settled(error) from error
 
         if data is None:
             self._end(
@@ -663,6 +782,49 @@ class _Completer:
             ),
             [],
         )
+
+    def _settle_unknown(self, call: ModelCall, started: Any) -> None:
+        """The settlement of last resort (ruling I): the row is still
+        ``prepared``, so nothing of the attempt is known for certain. The row
+        is ended unknown -- no usage, no actual cost, its estimate stays what
+        the budget counts -- and the guard is told. A settlement that cannot
+        be written is logged and left: the fault already in flight is the one
+        the caller sees."""
+        finished = timezone.now()
+        fields: dict[str, Any] = {
+            "status": Status.UNKNOWN,
+            "error_category": ErrorCategory.INTERNAL,
+            "input_tokens": None,
+            "output_tokens": None,
+            "reasoning_tokens": None,
+            "actual_cost_usd": None,
+            "duration_ms": max(0, int((finished - started).total_seconds() * 1000)),
+            "provider_request_id": "",
+            "finished_at": finished,
+        }
+        try:
+            settled = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(**fields)
+        except BaseException as error:
+            self._fault(call, error)
+            return
+        if not settled:
+            return  # settled meanwhile: a row is never settled twice
+        for name, value in fields.items():
+            setattr(call, name, value)
+        logger.warning(
+            "gateway: %s attempt %d ended unknown: %s (model call %s)",
+            call.operation,
+            call.attempt,
+            ErrorCategory.INTERNAL,
+            call.id,
+        )
+        if self.guard is not None:
+            try:
+                self.guard.settle(call, outcome_of(call))
+            except BaseException as error:
+                # Told once: a guard that faults is logged, and the fault in
+                # flight is the one raised.
+                self._fault(call, error)
 
     def _end(
         self,
