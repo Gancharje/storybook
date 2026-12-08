@@ -1,8 +1,12 @@
 """Helpers of the tests of L1 (PR-08).
 
-The photos are synthetic images made here; the assets service of PR-04 and
-the gateway of PR-06/07 are stood in for, because a lane writes and tests its
-module before they exist:
+The gateway of PR-06/07 is stood in for, because a lane writes and tests its
+module before it exists -- and the assets service too, but only where a test
+needs it: the readable photo ids of the handoff fixtures (``asset:p01``), and
+trips of many photos that are not worth a row and a file each (the 18- and
+200-photo counts of the barrier). The real road of PR-04 exists on this lane
+and is exercised, with real ``Asset`` rows and real bytes, by the tests of the
+real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``):
 
 * ``Photos`` -- the active photos of the trips of a test, as
   ``trips.services.assets_ready`` hands them over (oldest first), installed
@@ -10,7 +14,9 @@ module before they exist:
 * ``Gateway`` -- ``gateway.complete``: it keeps each prompt it was asked, reads
   the answer as the gateway does (one strict JSON object, then the service
   validators it was given) and raises otherwise;
-* ``Task`` -- a job as its handler sees it (``jobs.interface.Job``).
+* ``Task`` -- a job as its handler sees it (``jobs.interface.Job``);
+* ``Upload``, ``add_photos``, ``remove_photo`` -- the real road: files as
+  ``trips.services.add_assets`` reads them, and the service itself.
 
 The outputs under ``fixtures/handoff/l1`` are synthetic too (``cases.json``).
 """
@@ -159,9 +165,11 @@ class Photos:
         self.by_trip[trip.id].remove(asset)
 
     def install(self, monkeypatch) -> None:
-        """Answer for ``trips.services.assets_ready`` -- that one function. It
-        does not exist on this lane yet (PR-04), so it is raised into being."""
-        monkeypatch.setattr(trips_services, "assets_ready", self.ready, raising=False)
+        """Answer for ``trips.services.assets_ready`` for the time of the
+        test. The real function exists on this lane (PR-04); the stand-in
+        stays for the readable ids of the fixtures and for the scale tests,
+        and the real road is tested where real ``Asset`` rows are made."""
+        monkeypatch.setattr(trips_services, "assets_ready", self.ready)
 
 
 class Gateway:
@@ -231,6 +239,37 @@ class Task:
         return {"asset_ref": self.asset_ref}
 
 
+class Upload:
+    """A file as ``trips.services.add_assets`` reads it: a name and its bytes."""
+
+    def __init__(self, name: str, data: bytes):
+        self.name = name
+        self.size = len(data)
+        self._data = data
+
+    def read(self, count=-1):
+        return self._data if count < 0 else self._data[:count]
+
+
+def add_photos(trip, *files: Upload) -> list[dict]:
+    """Photos on the real road of PR-04: ``trips.services.add_assets`` with
+    real bytes. What the answer accepted, in the order of the files."""
+    answer = trips_services.add_assets(
+        trip.owner, trip.id, files, idempotency_key=str(uuid.uuid4())
+    )
+    assert answer.status == 201, answer.body
+    return answer.body["accepted"]
+
+
+def remove_photo(trip, asset_id: str) -> None:
+    """The owner removes one photo on the real road: the row stays and says
+    removed, and the trip gets its next revision."""
+    answer = trips_services.remove_asset(
+        trip.owner, trip.id, asset_id, idempotency_key=str(uuid.uuid4())
+    )
+    assert answer.status == 200, answer.body
+
+
 __all__ = [
     "FIXTURES",
     "MODEL",
@@ -239,6 +278,8 @@ __all__ = [
     "Gateway",
     "Photos",
     "Task",
+    "Upload",
+    "add_photos",
     "case",
     "cases",
     "codes",
@@ -249,4 +290,5 @@ __all__ = [
     "move_on",
     "outside",
     "png",
+    "remove_photo",
 ]

@@ -1,11 +1,13 @@
-"""The job of L1 for one photo, end to end against the stand-ins: what the
-model is asked for a photo, what is stored when its answer is accepted (the
-analysis, the observations and objects, the evidence with its provenance, the
-requests), and that a refused answer, a moved revision or a photo that is gone
-leave nothing behind. The record itself is written once, down to a trigger.
+"""The job of L1 for one photo, end to end: what the model is asked for a
+photo, what is stored when its answer is accepted (the analysis, the
+observations and objects, the evidence with its provenance, the requests),
+and that a refused answer, a moved revision or a photo that is gone leave
+nothing behind. The record itself is written once, down to a trigger.
 
-The assets service and the gateway do not exist on this lane: ``tests.l1``
-stands in for both. No model is called.
+The gateway does not exist on this lane yet: ``tests.l1`` stands in for it,
+and for the assets service where a test needs the readable photo ids of the
+fixtures -- the real road of PR-04 has its own test below, over a real
+``Asset`` row and real bytes. No model is called.
 """
 
 import json
@@ -25,16 +27,20 @@ from tests.l1 import (
     Gateway,
     Photos,
     Task,
+    Upload,
+    add_photos,
     case,
     cases,
     codes,
     counts,
     delete_trip,
+    for_photo,
     key_of,
     move_on,
     outside,
     png,
 )
+from tests.tools import make_photos
 from travelbook.catalog.models import ComponentRequest, Producer
 from travelbook.contracts.loader import PROMPT_DIR
 from travelbook.contracts.parsing import NotAnObject
@@ -260,6 +266,33 @@ def test_the_dimensions_sent_are_those_of_the_proxy_not_of_the_photo(
     assert json.loads(asked.user)["dimensions_px"] == {"width": 1024, "height": 512}
     with LocalStorage(private_media).open(asset["proxy_key"]) as handle:
         assert asked.images == (Image(data=handle.read(), media_type="image/png"),)
+
+
+# --- The real road of the assets ----------------------------------------------------
+
+
+def test_one_photo_end_to_end_through_a_real_asset(trip):
+    """The real road, with nothing stood in for the photo: added through the
+    services of PR-04 with real bytes, named by the reference of its
+    ``Asset`` row, answered for by the application's resolver, its proxy read
+    from the private storage by the key of the row -- and accepted into the
+    revision the add made."""
+    [photo] = add_photos(trip, Upload("wide.jpg", make_photos.fixture("wide.jpg")))
+    asset_ref = photo["ref"]
+    revision = trips_services.revision_in_force(trip).number
+    gateway = Gateway(for_photo(handoff.example("l1"), asset_ref))
+    result = run(trip, gateway, asset_ref=asset_ref, revision=revision)
+
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    row = trips_services.assets_ready(trip).get(pk=photo["asset_id"])
+    assert (kept.asset_ref, kept.status) == (asset_ref, ACCEPTED)
+    assert (kept.content_hash, kept.revision.number) == (row.content_hash, revision)
+    assert l1_job.proxy_image(trip, row) == gateway.asked[0].images[0]
+    (asked,) = gateway.asked
+    assert asked.images[0].media_type == "image/jpeg"
+    # The context names the proxy as it was sent, shrunk to its bound; the
+    # row keeps the size of the photo as it was taken (2400 x 600).
+    assert json.loads(asked.user)["dimensions_px"] == {"width": 2048, "height": 512}
 
 
 def test_the_second_analysis_has_no_requests_and_still_the_photo_request(two_photos, trip):

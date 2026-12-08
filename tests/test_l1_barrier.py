@@ -14,7 +14,19 @@ import uuid
 import pytest
 
 from tests import handoff
-from tests.l1 import MODEL, P01, Gateway, Photos, Task, for_photo, outside
+from tests.l1 import (
+    MODEL,
+    P01,
+    Gateway,
+    Photos,
+    Task,
+    Upload,
+    add_photos,
+    for_photo,
+    outside,
+    remove_photo,
+)
+from tests.tools import make_photos
 from travelbook.core.errors import ApiError
 from travelbook.knowledge import analysis, l1, l1_job
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
@@ -297,6 +309,36 @@ def test_a_retry_of_an_accepted_photo_makes_no_call(world, trip, photos, private
     analyse(Task(trip, ref_of(0)))
     assert analyse(Task(trip, ref_of(0), attempts=2))["reused"] is True
     assert gateway.calls == 1
+
+
+def test_the_barrier_passes_at_the_count_of_the_photos_that_are_left(trip):
+    """The real road of PR-04, with nothing stood in for the photos: two are
+    added through the services with real bytes and one is removed. The one
+    that is left is analysed through its ``Asset`` row -- the real
+    ``trips.services.assets_ready`` -- and the barrier passes at its count:
+    a removed photo is not counted (spec/01)."""
+    added = add_photos(
+        trip,
+        Upload("landscape.jpg", make_photos.fixture("landscape.jpg")),
+        Upload("portrait.png", make_photos.fixture("portrait.png")),
+    )
+    remove_photo(trip, added[0]["asset_id"])
+    remaining = added[1]
+    asset_ref = remaining["ref"]
+    revision = trips_services.revision_in_force(trip).number
+
+    analyse = l1_job.make_handler(
+        Gateway(for_photo(handoff.example("l1"), asset_ref)), model_id=MODEL
+    )
+    analyse(Task(trip, asset_ref, revision=revision))
+    assert l1_job.make_barrier_handler(model_id=MODEL)(
+        Task(trip, asset_ref, revision=revision)
+    ) == {
+        "operation": "l1_barrier",
+        "total": 1,
+        "accepted": 1,
+    }
+    assert PhotoAnalysis.objects.filter(trip=trip, status="accepted").count() == 1
 
 
 # --- What the later roles and the page read ----------------------------------------
