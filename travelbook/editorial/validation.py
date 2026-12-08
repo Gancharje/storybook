@@ -37,7 +37,13 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from travelbook.catalog import registry
-from travelbook.contracts.checks import EVIDENCE_KINDS, envelope_problems, members, named, unstorable
+from travelbook.contracts.checks import (
+    EVIDENCE_KINDS,
+    envelope_problems,
+    members,
+    named,
+    unstorable,
+)
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.contracts.reading import Reader
 from travelbook.core.refs import KINDS, RESERVED, LocalIds, Ref
