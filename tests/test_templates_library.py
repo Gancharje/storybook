@@ -150,14 +150,38 @@ def test_the_packaged_library_loads_with_no_problems():
 
 
 def test_the_library_is_validated_when_the_application_starts(monkeypatch):
+    """Start-up reads the library through the cached packaged loader: it is
+    validated once and the validated copy is the one every reader gets."""
     from django.apps import apps
 
     real_load = library.load
     calls = []
     monkeypatch.setattr(library, "load", lambda *a, **k: (calls.append(1), real_load(*a, **k))[1])
-    apps.get_app_config("publishing").ready()
-    assert calls == [1]
-    assert library.template("V00") is not None
+    library._packaged.cache_clear()
+    try:
+        apps.get_app_config("publishing").ready()
+        assert calls == [1]
+        assert library.template("V00") is not None
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
+    """Found by the second independent review (L6): a start-up that merely
+    validated and threw away would leave a broken packaged library to be
+    met at the first use. ``ready`` fills the cached packaged loader, so a
+    broken library raises there and then."""
+    from django.apps import apps
+
+    (tmp_path / "broken.json").write_bytes(b"{ not json")
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError) as raised:
+            apps.get_app_config("publishing").ready()
+        assert {problem.code for problem in raised.value.problems} == {"unreadable_json"}
+    finally:
+        library._packaged.cache_clear()
 
 
 def test_the_library_holds_exactly_the_ten_golden_templates():
@@ -636,7 +660,7 @@ def test_an_unknown_variant_id_is_an_error_not_an_empty_choice():
     assert "F21" in str(raised.value)
 
 
-def test_a_spread_has_two_pages_and_a_side_has_one():
+def test_a_spread_has_two_pages_and_a_side_has_one(tmp_path):
     spread = FIXTURES / "case_two_page.json"
     assert library.problems([spread]) == ()
     template = library.load([spread]).get("F30")
@@ -645,16 +669,16 @@ def test_a_spread_has_two_pages_and_a_side_has_one():
     document = json.loads(spread.read_bytes())
     document["page_count"] = 1
     with pytest.raises(LibraryError) as raised:
-        library.load([_write_tmp(document)])
+        library.load([_write_tmp(document, tmp_path)])
     assert {p.code for p in raised.value.problems} == {"page_count_mismatch"}
 
 
-def _write_tmp(document, name="broken.json"):
-    import tempfile
-
-    with tempfile.NamedTemporaryFile("w", suffix=name, delete=False, encoding="utf-8") as handle:
-        handle.write(json.dumps(document, ensure_ascii=False))
-        return Path(handle.name)
+def _write_tmp(document, directory, name="broken.json"):
+    """A mutated document, written into the test's own temporary directory
+    and nowhere else."""
+    path = directory / name
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    return path
 
 
 def test_a_variant_selects_slots_across_the_pages_of_a_spread():
