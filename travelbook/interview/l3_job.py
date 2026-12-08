@@ -34,6 +34,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
+from django.db import transaction
+
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
@@ -49,6 +51,9 @@ OPERATION = "l3"
 TARGETED_OPERATION = "l3_targeted"
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
+# How many problems the one repair is handed: the rest waits for the second
+# refusal, whose problems are kept whole for the trip (ADR-0039).
+MAX_REPAIR_PROBLEMS = 20
 
 
 # --- What the gateway is given ----------------------------------------------
@@ -61,11 +66,13 @@ def make_validator(trip, revision: int, shown: l3.Shown) -> Validator:
     shown. Then, for an answer that passes them, every check the planner makes
     when it stores it -- read-only: each reference of a draft against the
     records of the trip. A repair gets the chance to fix what would have been
-    refused only after the call was paid for.
+    refused only after the call was paid for, and it is handed at most
+    ``MAX_REPAIR_PROBLEMS`` problems: a repair that fixes everything it was
+    given has done its work.
     """
 
     def validate(response: Mapping[str, Any]) -> list:
-        return planning.validate(trip, revision, response, shown)
+        return planning.validate(trip, revision, response, shown)[:MAX_REPAIR_PROBLEMS]
 
     return validate
 
@@ -202,19 +209,46 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             steps, heroes = _payload_of(job)
             # Nothing is paid for a result that could not be written any more.
             revision = trips.revision_in_force(trip, expected_revision=job.revision)
+            # The payload is validated against the trip: the steps must be
+            # within the budget its revision keeps, and every hero a photo of
+            # the trip -- or 422 and no call.
+            limits = trips.limits_of(trip)
+            if steps > limits.max_system_steps:
+                raise ApiError(
+                    "invalid_input",
+                    "spent_steps is within the budget of the trip "
+                    f"({limits.max_system_steps} steps).",
+                    errors.UNPROCESSABLE,
+                    {"spent_steps": steps},
+                )
+            ready = {f"asset:{asset['id']}" for asset in trips.assets_ready(trip)}
+            unknown = [hero for hero in heroes if hero not in ready]
+            if unknown:
+                raise ApiError(
+                    "invalid_input",
+                    "selected_heroes names photos of this trip; "
+                    + ", ".join(unknown)
+                    + " is not one.",
+                    errors.UNPROCESSABLE,
+                    {"selected_heroes": unknown},
+                )
             # The barriers of L1 and L2: every active photo analysed, and the
             # photos grouped as they are now -- or 409 and no call.
-            found = planning.snapshot(
-                trip, grouping.versions_in_force(), spent_steps=steps, selected_heroes=heroes
-            )
-            again = planning.find_accepted(
-                trip,
-                input_hash=found.input_hash(),
-                prompt_version=versions.prompt_version,
-                config_version=versions.config_version,
-            )
-            if again is not None:
-                return _result(again, True)
+            with transaction.atomic():
+                found = planning.snapshot(
+                    trip, grouping.versions_in_force(), spent_steps=steps, selected_heroes=heroes
+                )
+                again = planning.find_accepted(
+                    trip,
+                    input_hash=found.input_hash(),
+                    prompt_version=versions.prompt_version,
+                    config_version=versions.config_version,
+                )
+                if again is not None:
+                    # The plan that stands moves the trip out of
+                    # planning_interview on the reuse path too.
+                    planning.complete(trip)
+                    return _result(again, True)
             call = found.call()
             # What was sent is kept under the identity a plan of it would
             # carry: the grouping, the scope and the language.
@@ -282,8 +316,8 @@ def register(registry, completer: Completer, *, model_id: str | None = None) -> 
     """Make the handler of L3 the one the runner runs for ``l3``.
 
     The seam for PR-05 and PR-06: the registry of the runner is given, never
-    imported -- a layer is written before the runner exists. The knowledge app
-    calls this from its ``ready`` with ``jobs.registry`` and
+    imported -- a layer is written before the runner exists. The interview
+    app calls this from its ``ready`` with ``jobs.registry`` and
     ``gateway.complete`` once both are in its base, and until then a test
     passes a stand-in for either.
     """
@@ -292,6 +326,7 @@ def register(registry, completer: Completer, *, model_id: str | None = None) -> 
 
 __all__ = [
     "MAX_KEPT_PROBLEMS",
+    "MAX_REPAIR_PROBLEMS",
     "OPERATION",
     "TARGETED_OPERATION",
     "failure_of",

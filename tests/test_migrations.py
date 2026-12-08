@@ -44,11 +44,11 @@ def test_the_first_account_migration_creates_the_user_table():
 
 @pytest.mark.django_db
 def test_the_tables_of_a_plan_are_written_once_in_the_database():
-    """Migration 0002 of the interview gives the three tables of a plan the
-    trigger the plan row itself has had since the app's 0001: the model
-    refuses a change, and the database repeats it for every other path (an
-    UPDATE is refused, and a DELETE unless the trip of the row was
-    deleted)."""
+    """Migration 0002 of the interview gives the four tables of a plan --
+    the plan, its funnels, its stages and its question variants -- the
+    written-once trigger: the model refuses a change, and the database
+    repeats it for every other path (an UPDATE is refused, and a DELETE
+    unless the trip of the row was deleted)."""
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT tgrelid::regclass::text FROM pg_trigger "

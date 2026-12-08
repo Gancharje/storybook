@@ -523,6 +523,8 @@ def constraints() -> dict[str, Any]:
         "statuses_without_drafts": list(SPECIAL_STATUSES),
         "claim_placeholder": "claim:option<N> names a claim draft of the same option",
         "text_draft_sources": "existing evidence only",
+        "a_photo_variants_options_state_and_ask_for_nothing": True,
+        "a_claim_drafts_subject_and_scope_lie_in_its_funnel_scope": True,
         "every_displayed_funnel_in_exactly_one_order": True,
         "at_least_one_displayed_funnel": True,
         "active_funnels_times_steps_per_funnel_within_remaining_steps": True,
@@ -609,18 +611,19 @@ REPAIR_ALLOWANCE_BYTES = 8192
 FRAMING_BYTES = len(system_prompt().encode("utf-8")) + REPAIR_ALLOWANCE_BYTES
 # The rungs, in the order of the cuts. The first rung reduces, of each photo,
 # the observations and the object labels: the first ``COMPACT_ITEMS`` items,
-# each cut to its beginning. The last rung cuts the description of each photo
-# to a beginning. The topics and their summaries, the memories, the trip
-# context, what the host offers and enforces, and every identifier are never
-# cut: the model plans from names and choices, and identifiers are what its
-# answer may name.
+# each cut to its beginning. The second cuts the description of each photo
+# to a beginning. The last leaves the topics' titles and summaries and the
+# photo identifiers. An identifier is never rewritten; the items a rung does
+# not keep leave whole, and what a call was not sent it may not cite -- what
+# a call was shown is what was sent to it.
 COMPACT_ITEMS = 1
 COMPACT_OBSERVATION = 80
 COMPACT_LABEL = 64
 COMPACT_DESCRIPTION = 200
-# The floor of a photo: the least text any rung leaves, so that no rung -- now
-# or after a retuning -- plans blind. The model always sees in a few words
-# what each photo is.
+# The floor of a photo in the first two rungs: the least text any of them
+# leaves, so that no rung -- now or after a retuning -- plans blind. The
+# model always sees in a few words what each photo is; the last rung is the
+# one before a refusal, and it keeps the topics' words and the identifiers.
 PHOTO_TEXT_FLOOR = 48
 
 
@@ -790,14 +793,15 @@ def within_budget(context: Mapping[str, Any], *, budget: int | None = None) -> S
 class Shown:
     """What one call of L3 was shown, which is what its answer may name: the
     topics in force with the photos that are their members, the observations,
-    the claims, the heroes and the requests, the component types it may draft
-    for, the budget it was told, the scope it was called under -- and, which
-    the context does not carry, every active photo of the trip and the
-    memories the trip holds."""
+    the objects, the claims, the heroes and the requests, the component types
+    it may draft for, the budget it was told, the scope it was called under
+    -- and, which the context does not carry, every active photo of the trip
+    and the memories the trip holds."""
 
     scope: Scope
     topics: Mapping[str, frozenset[str]]
     observations: frozenset[str]
+    objects: frozenset[str]
     claims: frozenset[str]
     heroes: frozenset[str]
     requests: frozenset[str]
@@ -822,6 +826,12 @@ def shown_of(
         scope=Scope(context["scope"]["kind"], context["scope"]["ref"]),
         topics=topics,
         observations=frozenset(found["id"] for found in context["related_observations"]),
+        objects=frozenset(
+            found["id"]
+            for topic in context["topics"]
+            for photo in topic["photos"]
+            for found in photo.get("objects", ())
+        ),
         claims=frozenset(claim["id"] for claim in context["known_claims"]),
         heroes=heroes,
         requests=frozenset(asked["id"] for asked in context["available_requests"]),
@@ -904,6 +914,8 @@ def _grounded(ref: Ref, shown: Shown, at: str, problems: Problems) -> None:
         held = shown.assets
     elif ref.kind == "observation":
         held = shown.observations
+    elif ref.kind == "object":
+        held = shown.objects
     elif ref.kind == "claim":
         held = shown.claims
     elif ref.kind == "memory":

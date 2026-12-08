@@ -413,8 +413,9 @@ def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
 
     with pytest.raises(ApiError) as caught:
         run(trip, Model(cut))
-    # Twelve funnels: one step too few and one stage missing, for each.
-    assert len(caught.value.details["problems"]) == 24
+    # Twelve funnels: one step too few and one stage missing, for each --
+    # but the one repair is handed at most MAX_REPAIR_PROBLEMS of them.
+    assert len(caught.value.details["problems"]) == l3_job.MAX_REPAIR_PROBLEMS == 20
     assert len(failing(trip).failure["problems"]) == l3_job.MAX_KEPT_PROBLEMS == 20
 
 
@@ -536,6 +537,51 @@ def test_the_budget_is_the_one_the_revision_of_the_trip_keeps(world, photos):
     assert message.endswith("and 36 of 36 remain")  # the revision's steps, not the settings' 60
     assert (len(result["active_order"]), result["backlog_order"]) == (8, ["t8", "t9", "t10"])
     assert counts(trip)[:2] == (1, 1)
+
+
+def test_a_plan_over_the_steps_of_the_revision_in_force_is_stale(world, trip, photos):
+    """The staleness of a plan counts the active list against the revision's
+    ``max_system_steps`` as well: seven funnels of four steps fit a revision
+    of forty but not one of twenty-five, though the funnel cap alone would
+    admit them."""
+    user = get_user_model().objects.create_user("stepped", password="a passphrase for a test")
+    with override_settings(MAX_SYSTEM_STEPS=40, MAX_INITIAL_FUNNELS=10):
+        trip = trips_services.create_trip(user, language="ru", consent=True)
+    wide(world, trip, photos)
+
+    first = run(trip, Model(lambda prompt: about(prompt, active=7)))
+    assert (len(first["active_order"]), counts(trip)[:2]) == (7, (1, 0))
+
+    with override_settings(MAX_SYSTEM_STEPS=25, MAX_INITIAL_FUNNELS=10):
+        assert move_on(trip) == 2  # seven funnels of four steps over twenty-five
+
+    assert planning.in_force(trip) is None
+    with pytest.raises(planning.PlanningBlocked) as caught:
+        planning.barrier(trip, planning.versions_in_force())
+    assert caught.value.details == {"reason": "stale", "cause": "cap"}
+    # The funnel cap alone would admit the seven: it was the steps that
+    # made the plan stale.
+    limits = trips_services.limits_of(trip)
+    assert limits.max_initial_funnels >= 7 and limits.max_system_steps < 7 * 4
+
+
+def test_the_payload_is_validated_against_the_trip(book):
+    """The payload is validated against the trip, not only against its shape:
+    steps over the budget the revision keeps, and a hero the trip does not
+    hold, are refused with 422 ``invalid_input`` -- the model asked for
+    nothing."""
+    trip = book.trip
+    payloads = (
+        {"spent_steps": 41},
+        {"selected_heroes": ["asset:nowhere"]},
+    )
+    for payload in payloads:
+        gateway = Model(about)  # asked once, it fails the test
+        with pytest.raises(ApiError) as caught:
+            run(trip, gateway, payload=payload)
+        assert (caught.value.code, caught.value.status) == ("invalid_input", UNPROCESSABLE)
+        assert gateway.asked == []
+    assert counts(trip)[:2] == (0, len(payloads))
 
 
 # --- Twice, and under no lock --------------------------------------------------
