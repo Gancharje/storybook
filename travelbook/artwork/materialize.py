@@ -373,7 +373,9 @@ def _compare(
     return problems.items
 
 
-def _dependency_components(trip_id, revision: int, request: ComponentRequest, records: dict) -> dict:
+def _dependency_components(
+    trip_id, revision: int, request: ComponentRequest, records: dict
+) -> dict:
     """What the components of a request's ready dependencies say. A
     dependency names its request, whose facts alone do not move when the
     component is switched off or refused by the review; the component's

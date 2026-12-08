@@ -777,26 +777,26 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
         outcome: dict[str, object] = {}
         both_here = threading.Barrier(2)
 
-        def hide():
+        def hide(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
             try:
-                both_here.wait(timeout=30)
-                lifecycle.exclude(trip, ComponentRequest.objects.get(pk=spec.pk))
-                outcome["exclude"] = "excluded"
+                this_barrier.wait(timeout=30)
+                lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_spec.pk))
+                this_outcome["exclude"] = "excluded"
             except ApiError as error:
-                outcome["exclude"] = error.status
+                this_outcome["exclude"] = error.status
             finally:
                 # Each thread has its own connection; the test's teardown needs them closed.
                 connection.close()
 
-        def write():
+        def write(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
             try:
-                both_here.wait(timeout=30)
-                held = ComponentRequest.objects.get(pk=spec.pk)
-                outcome["text"] = services.add_text(
+                this_barrier.wait(timeout=30)
+                held = ComponentRequest.objects.get(pk=this_spec.pk)
+                this_outcome["text"] = services.add_text(
                     trip, held, "Текст", provenance_value=HOST
                 ).text
             except ApiError as error:
-                outcome["text"] = error.status
+                this_outcome["text"] = error.status
             finally:
                 connection.close()
 
@@ -988,8 +988,13 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
     real = b"%PDF-1.4\n%%EOF\n\n "
     spec = approved_map()
     made = lifecycle.register_file(
-        trip, spec, stored_file(trip, real, "pdf"),
-        origin="diagram", made_by="vector@1", provenance_value=HOST, profile=VECTORS,
+        trip,
+        spec,
+        stored_file(trip, real, "pdf"),
+        origin="diagram",
+        made_by="vector@1",
+        provenance_value=HOST,
+        profile=VECTORS,
     )
     assert made.content_hash == sha256(real) and made.geometry is None
     assert spec.status == "ready"
@@ -1054,12 +1059,24 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
     )
     with pytest.raises(ValueError, match="V10 is not made as 'document'"):
         lifecycle.register_file(
-            trip, inset, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+            trip,
+            inset,
+            "k",
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
         )
     story = text_spec(world, trip)
     with pytest.raises(ValueError, match="only a request for a file takes a file"):
         lifecycle.register_file(
-            trip, story, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+            trip,
+            story,
+            "k",
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
         )
     with pytest.raises(ValueError, match="only a text request takes a text"):
         services.add_text(trip, photo, "текст", provenance_value=L5)
@@ -1463,9 +1480,7 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     dependent = text_spec(world, trip, dependencies=(str(knowledge.ref_of(dependency)),))
     lifecycle.approve(trip, dependent)
     lifecycle.exclude(trip, dependency)
-    assert codes(refused(lifecycle.schedule, trip, dependent)) == [
-        ("$.dependencies[0]", "ref")
-    ]
+    assert codes(refused(lifecycle.schedule, trip, dependent)) == [("$.dependencies[0]", "ref")]
 
     number = next_revision(trip)
     error = conflict(lifecycle.schedule, trip, earlier, expected_revision=1)
