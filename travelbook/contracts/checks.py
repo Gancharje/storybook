@@ -26,15 +26,16 @@ from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
 
 
 def unstorable(text: object) -> bool:
-    """Whether a text holds a character that cannot be stored: a surrogate,
-    or a control character other than the line breaks a record keeps. The one
-    rule of the records and of the validators of a layer, so that an answer
-    that carries such a character is refused before the call is paid for, and
-    refused again, with the same words, when its records are written."""
+    """Whether a text holds a character that cannot be stored: a surrogate, a
+    format character -- a zero-width or bidirectional control, the soft
+    hyphen among them --, or a control character other than the line breaks a
+    record keeps. The one rule of a storable text of the whole project: the
+    validators of a layer say it of an answer, and the services say it again,
+    with the same words, when they write what the answer asked for."""
     if not isinstance(text, str):
         return False
     return any(
-        (unicodedata.category(char) == "Cs")
+        (unicodedata.category(char) in ("Cs", "Cf"))
         or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
         for char in text
     )

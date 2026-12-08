@@ -613,6 +613,42 @@ def test_the_line_breaks_a_record_keeps_are_allowed():
     assert problems_of(response) == []
 
 
+@pytest.mark.parametrize(
+    ("character", "named"),
+    [
+        ("\x1f", "a control character"),
+        ("\x00", "a NUL byte, which the database refuses"),
+        ("\u200b", "a zero-width space"),
+        ("\xad", "a soft hyphen"),
+        ("\ud800", "a surrogate"),
+    ],
+    ids=["u001f", "u0000", "zero-width", "soft-hyphen", "surrogate"],
+)
+def test_a_request_description_that_cannot_be_stored_is_named_before_the_answer_counts(
+    character, named
+):
+    """The one rule of a storable text (``unstorable``) for what a request
+    itself says: the description of a grouping's request among them."""
+    item = request("V03", "detail", description=f"A picture{character}")
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].description", "text")]
+    assert problems[0].message == "description holds a character that cannot be stored"
+
+
+def test_a_payload_text_that_cannot_be_stored_is_named_where_it_is():
+    item = request("V06", "header_art", MONTAGE | {"description": "A collage\x00"})
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].payload.description", "text")]
+    assert problems[0].message == "description holds a character that cannot be stored"
+
+
+def test_a_visual_constraint_that_cannot_be_stored_is_named():
+    item = request("V03", "detail", visual_constraints=["sharp\x1f"])
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].visual_constraints[0]", "text")]
+    assert problems[0].message == "visual constraint holds a character that cannot be stored"
+
+
 # --- What the contract of L2 has no room for ---------------------------------------
 
 

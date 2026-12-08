@@ -970,6 +970,32 @@ def test_groupings_leave_only_with_a_trip_that_was_deleted(analysed, trip):
     assert Grouping.objects.count() == 0 and trip.topic_set.count() == 0
 
 
+def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the_database(
+    analysed, trip
+):
+    """The description of a request that holds a character no record can keep
+    -- a NUL byte would be refused by the database only when the answer was
+    already stored -- is named by the validators of the answer, and `apply`
+    refuses with the same problems, without reaching the database."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+    for character in ("\x1f", "\x00"):
+        response = grouped(analysed)
+        response["requests"][0]["description"] = f"Коллаж из двух исходных фото{character}"
+        problems = list(l2_job.make_validator(trip, 1, shown)(response))
+        assert [problem.as_json() for problem in problems] == [
+            {
+                "path": "$.requests[0].description",
+                "code": "text",
+                "message": "description holds a character that cannot be stored",
+            }
+        ]
+        with pytest.raises(ApiError) as caught:
+            apply_directly(trip, response)
+        assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
+        assert caught.value.details["problems"] == [problem.as_json() for problem in problems]
+    assert Grouping.objects.filter(trip=trip, status=ACCEPTED).count() == 0
+
+
 def test_a_grouping_with_relations_and_memberships_in_force_leaves_with_the_trip(
     world, trip, photos
 ):

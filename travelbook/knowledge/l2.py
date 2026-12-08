@@ -808,6 +808,23 @@ def _request_problems(
             "it is one of: " + ", ".join(_entry(component_type).slot_roles),
         )
     problems.extend(payload_problems(component_type, item.get("payload"), path=f"{where}.payload"))
+    # The one rule of a storable text (``unstorable``) for what the request
+    # itself says: the gateway runs the validators on the answer, and what
+    # cannot be stored is named before anything is written.
+    if unstorable(item.get("description")):
+        problems.add(
+            f"{where}.description",
+            "text",
+            "description holds a character that cannot be stored",
+        )
+    constraints = item.get("visual_constraints")
+    for index, constraint in enumerate(constraints if isinstance(constraints, list) else []):
+        if unstorable(constraint):
+            problems.add(
+                f"{where}.visual_constraints[{index}]",
+                "text",
+                "visual constraint holds a character that cannot be stored",
+            )
 
     scope = _scope(item.get("scope_ref"), f"{where}.scope_ref", shown, declared, holds, problems)
     # Every photo the request names, and where it names it.
@@ -824,9 +841,14 @@ def _request_problems(
     payload = item.get("payload")
     if isinstance(payload, dict):
         for key, value, at, _container, _draft in members(payload, f"{where}.payload"):
+            # ... and for every string of the payload, a reference among them.
+            listed = value if isinstance(value, list) else [value]
+            for number, text in enumerate(listed):
+                if unstorable(text):
+                    place = f"{at}[{number}]" if isinstance(value, list) else at
+                    problems.add(place, "text", f"{key} holds a character that cannot be stored")
             if key not in PAYLOAD_REFS or value is None:
                 continue
-            listed = value if isinstance(value, list) else [value]
             for number, text in enumerate(listed):
                 place = f"{at}[{number}]" if isinstance(value, list) else at
                 ref = _grounded(text, place, shown, declared, problems)

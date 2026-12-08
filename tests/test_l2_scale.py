@@ -30,6 +30,7 @@ from tests.l2 import (
     failed_of,
     groups_of,
     held,
+    in_threes,
     members_of,
     one_long_topic_per_photo,
     reconciled,
