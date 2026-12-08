@@ -18,11 +18,14 @@ layer keeps is the reason, per photo, for the person to see.
 from __future__ import annotations
 
 import contextlib
+import io
 from collections.abc import Mapping
 from typing import Any
 
 from django.conf import settings
 from django.db import connection
+from PIL import Image as PillowImage
+from PIL import ImageOps
 
 from travelbook.contracts.checks import local_ids
 from travelbook.contracts.parsing import NotAnObject
@@ -102,11 +105,15 @@ def proxy_image(asset) -> Image:
     return Image(data=data, media_type=media_type)
 
 
-def dimensions(asset) -> tuple[int, int]:
-    """The width and height of the oriented proxy, in pixels."""
-    width, height = analysis.field(asset, "width"), analysis.field(asset, "height")
+def dimensions(image: Image) -> tuple[int, int]:
+    """The width and height of the picture that is sent, in pixels: the
+    oriented proxy as it is. The assets service keeps the size of the photo it
+    was shrunk from (the row names the photo as it was taken); the context
+    names the picture the model is shown."""
+    with PillowImage.open(io.BytesIO(image.data)) as opened:
+        width, height = ImageOps.exif_transpose(opened).size
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0):
-        raise ValueError("an asset has the dimensions of its proxy")
+        raise ValueError("the proxy of a photo has no size a picture can be asked in")
     return width, height
 
 
@@ -242,13 +249,14 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             return _result(asset_ref, analysis.Applied(again, LocalIds(), True))
         sent = None
         try:
-            width, height = dimensions(asset)
+            image = proxy_image(asset)
+            width, height = dimensions(image)
             prompt = l1.build_prompt(
                 asset_ref=asset_ref,
                 language=trip.language,
                 width=width,
                 height=height,
-                image=proxy_image(asset),
+                image=image,
             )
             sent = l1.input_hash(prompt)
             answer = completer(

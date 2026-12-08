@@ -226,6 +226,25 @@ def test_the_proxy_is_what_is_sent_never_the_original(two_photos, trip, private_
     assert l1_job.proxy_image(first) == asked.images[0]
 
 
+def test_the_dimensions_sent_are_those_of_the_proxy_not_of_the_photo(
+    world, trip, photos, private_media
+):
+    """A photo larger than the proxy bound is sent shrunk, and the context
+    names the picture the model is shown: the proxy as it is. The size the
+    asset row keeps is the size of the photo as it was taken, not of what was
+    sent -- reporting it would tell the model the wrong picture."""
+    handoff.context(world, trip)
+    asset = photos.add(
+        trip, "p01", root=private_media, data=png(1024, 512), width=4000, height=2000
+    )
+    gateway = Gateway(handoff.example("l1"))
+    run(trip, gateway)
+    (asked,) = gateway.asked
+    assert json.loads(asked.user)["dimensions_px"] == {"width": 1024, "height": 512}
+    with LocalStorage(private_media).open(asset["proxy_key"]) as handle:
+        assert asked.images == (Image(data=handle.read(), media_type="image/png"),)
+
+
 def test_the_second_analysis_has_no_requests_and_still_the_photo_request(two_photos, trip):
     result = run(trip, Gateway(handoff.example("l1_second")), asset_ref=P02)
     kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
