@@ -1839,7 +1839,9 @@ promised without one.
    make text read other than it is; the refusal names the code point. Every
    other format character is kept as it was typed — the zero-width joiner of
    a family emoji, the zero-width non-joiner, the zero-width space, the soft
-   hyphen, the marks U+200E and U+200F. The rule is said by the validators
+   hyphen, the marks U+200E and U+200F — and the carriage return with them:
+   a text with CRLF line endings is a person's text as typed, where the rule
+   of PR-03 refused the carriage return. The rule is said by the validators
    the gateway runs on the answer — so a broken answer is refused before
    anything is written or another call is paid for — and said again by the
    services when they write; the contract bounds and requires the texts
