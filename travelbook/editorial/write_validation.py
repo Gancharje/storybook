@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 
 from travelbook.contracts.checks import envelope_problems, members
 from travelbook.contracts.problems import Problem, Problems
-from travelbook.contracts.quotes import holding, quote_problem
+from travelbook.contracts.quotes import holding, normalize, quote_problem
 from travelbook.core.refs import Ref
 from travelbook.editorial.snapshot import thaw
 
@@ -104,13 +104,15 @@ def _quoted_runs(text: str) -> list[str]:
 @dataclass(frozen=True, slots=True)
 class Block:
     """One block as it was read: the text spec it fills and its references are
-    canonical."""
+    canonical. ``quote_range`` is where a verified exact quote lies in the
+    original it was compared with, to be stored with the block."""
 
     spec: Expected
     text: str
     sources: tuple[Ref, ...]
     visuals: tuple[Ref, ...]
     exact_quote: bool
+    quote_range: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,12 +204,16 @@ def _linked(values: list, at: str, source: WriteInput, problems: Problems) -> li
 
 def _quote(
     block: dict, spec: Expected, sources: list[Ref], at: str, source: WriteInput, problems: Problems
-) -> None:
+) -> tuple[int, int] | None:
     """A block that says it is an exact quote is word for word in a cited
     answer; a quote and a speech say it. And whatever the block says of
     itself, a passage it puts in quotes is somebody's words: word for word in
-    an answer it cites."""
+    an answer it cites. Returns where the verified exact quote lies in its
+    original, to be stored with the block: the first place of the text in the
+    original, as both are normalised; None when the block is not an exact
+    quote, or the quote was not verified."""
     originals = [source.originals[ref] for ref in sources if ref in source.originals]
+    place = None
     if not block["exact_quote"]:
         if spec.type in QUOTE_TYPES:
             problems.add(
@@ -227,6 +233,13 @@ def _quote(
         found = quote_problem(block["text"], f"{at}.text", originals)
         if found is not None:
             problems.add(found.path, found.code, found.message)
+        else:
+            # The quote is verified: keep where it lies, so that a later
+            # reader can compare it with the original from the stored rows.
+            said = normalize(block["text"])
+            start = normalize(holding(block["text"], originals)).find(said)
+            if start >= 0:
+                place = (start, start + len(said))
     for run in _quoted_runs(block["text"]):
         if holding(run, originals) is None:
             problems.add(
@@ -235,6 +248,7 @@ def _quote(
                 f"the text quotes «{run}», and the passage is in no original text of the "
                 f"answers this block cites (text spec {spec.local_id})",
             )
+    return place
 
 
 def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
@@ -321,11 +335,11 @@ def read_write(response: Mapping, source: WriteInput) -> tuple[list[Problem], Re
         at = f"$.blocks[{index}]"
         sources = _cited(block["source_refs"], f"{at}.source_refs", source, problems)
         visuals = _linked(block["visual_links"], f"{at}.visual_links", source, problems)
-        _quote(block, spec, sources, at, source, problems)
+        quote_range = _quote(block, spec, sources, at, source, problems)
         _length(block["text"], spec, at, problems)
         cited.update(sources)
         by_spec[spec.local_id] = Block(
-            spec, block["text"], tuple(sources), tuple(visuals), block["exact_quote"]
+            spec, block["text"], tuple(sources), tuple(visuals), block["exact_quote"], quote_range
         )
     for spec in source.expected:
         if spec.local_id not in places:

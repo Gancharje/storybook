@@ -345,31 +345,37 @@ def _blocks(
     manuscript: Manuscript,
 ) -> list[ManuscriptBlock]:
     """The rows of the blocks of one manuscript, each with the text component
-    made for it, in the order of the text specs."""
+    made for it, in the order of the text specs. A block that is an exact
+    quote keeps where it lies in the original it was verified against."""
     provenance_value = {
         "producer": PRODUCER,
         "model_call": str(call),
         "input_hash": source.input_hash,
         "prompt_version": source.prompt_version,
     }
-    return [
-        ManuscriptBlock(
-            manuscript=manuscript,
-            order=order,
-            spec=specs[block.spec.local_id],
-            component=text_component(
-                trip,
-                block,
-                specs[block.spec.local_id],
-                provenance_value=provenance_value,
-                expected_revision=revision,
-                path=f"$.blocks[{order}]",
-            ),
-            exact_quote=block.exact_quote,
-            visual_links=[str(ref) for ref in block.visuals],
+    rows = []
+    for order, block in enumerate(read.blocks):
+        start, end = block.quote_range or (None, None)
+        rows.append(
+            ManuscriptBlock(
+                manuscript=manuscript,
+                order=order,
+                spec=specs[block.spec.local_id],
+                component=text_component(
+                    trip,
+                    block,
+                    specs[block.spec.local_id],
+                    provenance_value=provenance_value,
+                    expected_revision=revision,
+                    path=f"$.blocks[{order}]",
+                ),
+                exact_quote=block.exact_quote,
+                quote_start=start,
+                quote_end=end,
+                visual_links=[str(ref) for ref in block.visuals],
+            )
         )
-        for order, block in enumerate(read.blocks)
-    ]
+    return rows
 
 
 def apply_write(
