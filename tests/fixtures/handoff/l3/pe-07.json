@@ -1,0 +1,163 @@
+{
+  "funnels": [
+    {
+      "local_id": "f01",
+      "scope_kind": "topic",
+      "scope_ref": "topic:food",
+      "title": "Уличная еда",
+      "information_goal": "Узнать личное впечатление от уличной еды",
+      "steps": [
+        {
+          "stage": 1,
+          "variants": [
+            {
+              "id": "s1",
+              "guard_option_ids": [],
+              "kind": "single",
+              "question": "Что запомнилось в этой теме?",
+              "options": [
+                {
+                  "id": "s1_taste",
+                  "label": "Вкус",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "impression",
+                      "value": "taste"
+                    }
+                  ],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_prices",
+                  "label": "Цены",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "impression",
+                      "value": "prices"
+                    }
+                  ],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_not_tried",
+                  "label": "Не пробовал",
+                  "status": "not_tried",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                },
+                {
+                  "id": "s1_unknown",
+                  "label": "Не помню",
+                  "status": "unknown",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 2
+            }
+          ]
+        },
+        {
+          "stage": 2,
+          "variants": [
+            {
+              "id": "s2",
+              "guard_option_ids": [],
+              "kind": "multiple",
+              "question": "Насколько острой была еда?",
+              "options": [
+                {
+                  "id": "s2_spicy",
+                  "label": "Некоторые блюда слишком острые",
+                  "status": "answered",
+                  "claim_drafts": [
+                    {
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "predicate": "sensory",
+                      "value": "some_dishes_too_spicy"
+                    }
+                  ],
+                  "request_drafts": [
+                    {
+                      "local_id": "spicy_marker",
+                      "type": "I02",
+                      "role": "sensory",
+                      "subject_ref": "topic:food",
+                      "scope_ref": "topic:food",
+                      "description": "Пиктограмма остроты для общей оценки кухни",
+                      "visual_constraints": [
+                        "Не назначать числовую оценку"
+                      ],
+                      "priority": "normal",
+                      "payload": {
+                        "claim_ref": "claim:option0",
+                        "icon_key": "spicy",
+                        "label": "Слишком остро"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "s2_none",
+                  "label": "Ничего особенного",
+                  "status": "none",
+                  "claim_drafts": [],
+                  "request_drafts": []
+                }
+              ],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": 3
+            }
+          ]
+        },
+        {
+          "stage": 3,
+          "variants": [
+            {
+              "id": "s3",
+              "guard_option_ids": [],
+              "kind": "photo",
+              "question": "Какое фото лучше всего представляет эту тему?",
+              "options": [],
+              "photo_ids": [
+                "asset:p01",
+                "asset:p02"
+              ],
+              "photo_context_only": false,
+              "next_stage": 4
+            }
+          ]
+        },
+        {
+          "stage": 4,
+          "variants": [
+            {
+              "id": "s4",
+              "guard_option_ids": [],
+              "kind": "cue",
+              "question": "Что вспоминается, когда смотришь на выбранную фотографию?",
+              "options": [],
+              "photo_ids": [],
+              "photo_context_only": false,
+              "next_stage": null
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "active_order": [
+    "funnel:f01"
+  ],
+  "backlog_order": []
+}

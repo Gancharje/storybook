@@ -1,0 +1,75 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "note": "Outputs of L3 hand-authored for PR-10 from the case specifications of evals/prompt_cases.json. They are not the output of a live model, and not anybody's photo, text or memories. The trip they answer is the one of the handoff's example (context_fixture.json): asset:p01 with the object cup and asset:p02 with the object vendor; the tests give it the topics food (asset:p01, asset:p02) and street (asset:p02), and for PE-09 the memory m01. Each file named under `accepted` satisfies contracts/l3.schema.json and the validators of L3; each file named under `refused` is refused by the host at the path and code given. What no validator can judge -- whether a question presumes a feeling, whether a guarded question is relevant to the answer it hangs on, whether a cue implies an event nobody confirmed -- is left to live and human review and is marked `semantic`.",
+  "cases": [
+    {
+      "id": "PE-07",
+      "split": "dev",
+      "fixture_design": "Visual topic with actual asset choices and no user opinion",
+      "accepted": ["pe-07.json"],
+      "refused": [
+        {
+          "file": "pe-07_refused_draft_on_special.json",
+          "path": "$.funnels[0].steps[0].variants[0].options[1].claim_drafts",
+          "code": "draft",
+          "why": "an option with the status not_tried carries a claim draft"
+        }
+      ],
+      "semantic": "no implied emotion and no forced opinion in the wording: not_run"
+    },
+    {
+      "id": "PE-08",
+      "split": "dev",
+      "fixture_design": "Guard variant plus unknown or not_tried answer",
+      "accepted": ["pe-08.json"],
+      "refused": [
+        {
+          "file": "pe-08_refused_same_stage_guard.json",
+          "path": "$.funnels[0].steps[1].variants[1].guard_option_ids[0]",
+          "code": "guard",
+          "why": "a variant of stage 2 guards on an option of stage 2"
+        },
+        {
+          "file": "pe-08_refused_ambiguous_guard.json",
+          "path": "$.funnels[0].steps[1].variants[2].guard_option_ids",
+          "code": "ambiguous_guard",
+          "why": "two variants of stage 2 guard on the same option"
+        }
+      ],
+      "semantic": "the guarded question is relevant to the answer it hangs on: not_run"
+    },
+    {
+      "id": "PE-09",
+      "split": "holdout",
+      "fixture_design": "No-photo memory and limited remaining global budget",
+      "accepted": ["pe-09.json"],
+      "refused": [
+        {
+          "file": "pe-09_refused_context_frame.json",
+          "path": "$.funnels[0].steps[2].variants[0].photo_context_only",
+          "code": "photo",
+          "why": "a context-only frame of stage 3 shows no real photo"
+        },
+        {
+          "built": "Not a file: tests/l3.py makes eleven visual funnels active while forty steps remain",
+          "path": "$.active_order",
+          "code": "budget_exceeded",
+          "why": "eleven funnels reserve 44 steps and 40 remain"
+        }
+      ],
+      "semantic": "no mandatory story is asked for on a declined option: not_run"
+    }
+  ],
+  "negative_cases": [
+    {
+      "id": "N04",
+      "file": "n04_generated_image.json",
+      "path": "$.funnels[0].steps[2].variants[0].photo_ids[2]",
+      "code": "photo",
+      "why": "asset:gen_hero is not an active photo of the trip"
+    }
+  ],
+  "other": {
+    "context.json": "the trip context next to a topic funnel: accepted, the trip context in no order"
+  }
+}

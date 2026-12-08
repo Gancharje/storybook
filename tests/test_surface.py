@@ -110,3 +110,20 @@ def test_a_visitor_gets_a_successful_answer_from_the_account_pages_and_the_probe
                 assert response.content == b"", (route, response.content)
             else:
                 assert not 200 <= status < 300, (method, route, status)
+
+
+# Lane B — PR-08
+# The progress of L1: the page, and the API route with and without the slash.
+THE_TABLE += [
+    "/trips/<uuid:trip_id>/analysis/l1/",
+    "/api/v1/trips/<uuid:trip_id>/analysis/l1",
+    "/api/v1/trips/<uuid:trip_id>/analysis/l1/",
+]
+
+# Lane B — PR-09
+# The topics of L2: the page, and the API route with and without the slash.
+THE_TABLE += [
+    "/trips/<uuid:trip_id>/topics/",
+    "/api/v1/trips/<uuid:trip_id>/topics",
+    "/api/v1/trips/<uuid:trip_id>/topics/",
+]

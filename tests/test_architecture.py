@@ -660,3 +660,53 @@ def test_no_violation_of_the_module_map():
 
 def test_no_dynamic_import_in_domain_code():
     assert dynamic_imports() == []
+
+
+# Lane B — PR-08
+
+
+def _file_of(module: str) -> Path:
+    return PACKAGE_ROOT.joinpath(*module.split(".")[1:]).with_suffix(".py")
+
+
+@pytest.mark.parametrize("entry", ["travelbook.api.l1", "travelbook.web.l1"])
+def test_an_entry_point_of_l1_reads_what_knowledge_counted_through_its_services(entry):
+    """The progress page and its API route reach knowledge through ``analysis``
+    alone: never the job handlers (the runner registers them), the prompt, or
+    the overlay; and nothing of the gateway."""
+    imported = imports_of(_file_of(entry).read_text(encoding="utf-8"), entry)
+    reached = [pair for pair in imported if pair[0].startswith("travelbook.knowledge")]
+    assert reached == [("travelbook.knowledge", "analysis")]
+    assert not any(base.startswith("travelbook.gateway") for base, _name in imported)
+
+
+# Lane B — PR-09
+
+
+@pytest.mark.parametrize("entry", ["travelbook.api.l2", "travelbook.web.l2"])
+def test_an_entry_point_of_l2_reads_what_knowledge_grouped_through_its_services(entry):
+    """The topics page and its API route reach knowledge through ``grouping``
+    alone: never the job handlers (the runner registers them), the prompt, the
+    snapshot or the services that write; and nothing of the gateway."""
+    imported = imports_of(_file_of(entry).read_text(encoding="utf-8"), entry)
+    reached = [pair for pair in imported if pair[0].startswith("travelbook.knowledge")]
+    assert reached == [("travelbook.knowledge", "grouping")]
+    assert not any(base.startswith("travelbook.gateway") for base, _name in imported)
+
+
+def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
+    """``knowledge.l2``, ``knowledge.grouping`` and ``knowledge.l2_job`` import
+    no service of the gateway and no service of the runner: the completer is an
+    argument, and a job is what ``jobs.interface`` hands over."""
+    for module in (
+        "travelbook.knowledge.l2",
+        "travelbook.knowledge.grouping",
+        "travelbook.knowledge.l2_job",
+    ):
+        imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
+        assert not [pair for pair in imported if pair[0].startswith("travelbook.gateway.services")]
+        assert not [
+            pair
+            for pair in imported
+            if pair[0] in ("travelbook.jobs.services", "travelbook.jobs.registry")
+        ], module

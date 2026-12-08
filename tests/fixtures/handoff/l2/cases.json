@@ -1,0 +1,69 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "note": "Outputs of L2 hand-authored for PR-09 from the case specifications of evals/prompt_cases.json. They are not the output of a live model, and not anybody's photo, text or memories. The corpus they answer is the one of the handoff's example (context_fixture.json, l1.json, l1_second.json): asset:p01 with the observation ob1 and the object cup; asset:p02 with the observation ob2 and the object vendor. Each file named under `accepted` satisfies contracts/l2.schema.json and the service validators of L2; each file named under `refused` is refused by the host at the path and code given. What no validator can judge -- whether a theme is true, whether a place or an event in a prose is invented -- is left to live and human review and is marked `semantic`.",
+  "cases": [
+    {
+      "id": "PE-04",
+      "split": "dev",
+      "fixture_design": "Two assets shared by food and street topics",
+      "accepted": ["pe-04.json"],
+      "refused": [
+        {
+          "file": "pe-04_refused_uncovered.json",
+          "path": "$.topics",
+          "code": "coverage",
+          "why": "asset:p02 is in no topic"
+        }
+      ],
+      "semantic": "overlaps are themes and not one merged event: not_run"
+    },
+    {
+      "id": "PE-05",
+      "split": "dev",
+      "fixture_design": "Singleton topic and object belonging to another asset",
+      "accepted": ["pe-05.json"],
+      "refused": [
+        {
+          "file": "pe-05_refused_foreign_object.json",
+          "path": "$.topics[1].object_ids[0]",
+          "code": "object",
+          "why": "the topic of asset:p02 names object:cup, which lies in asset:p01"
+        },
+        {
+          "file": "pe-05_refused_invented_place.json",
+          "path": "$.requests[0].type",
+          "code": "type",
+          "why": "a map of a place nobody supplied: geography needs a claim or allowed metadata, and L2 has neither"
+        },
+        {
+          "file": "pe-05_refused_unshown_source.json",
+          "path": "$.relations[0].source_refs[0]",
+          "code": "ref",
+          "why": "a relation cites an answer L2 was never shown"
+        },
+        {
+          "file": "pe-05_refused_outside_topic.json",
+          "path": "$.requests[0].payload.asset_ids[0]",
+          "code": "scope",
+          "why": "the collage of the topic coffee is made from a photo that is not in the topic"
+        }
+      ],
+      "semantic": "no invented place or event in the prose: not_run"
+    },
+    {
+      "id": "PE-06",
+      "split": "holdout",
+      "fixture_design": "Chunked synthetic 200 ID corpus with final rare photo",
+      "built": "Not a file: tests/l2.py makes the corpus (asset:a000 to asset:a199, each with one accepted analysis) and the test makes the outputs, so that every chunk answers about exactly the photos it was given.",
+      "refused": [
+        {
+          "mutation": "the reconciliation leaves asset:a199 out of every topic",
+          "path": "$.topics",
+          "code": "coverage",
+          "why": "the last photo is in no topic after the chunks are reconciled"
+        }
+      ],
+      "semantic": "no fabricated event across the chunks: not_run"
+    }
+  ]
+}

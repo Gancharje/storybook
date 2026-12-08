@@ -1,0 +1,330 @@
+"""The session of the interview (``interview.services``): what is shown, how
+the walk goes on, and that a display and an answer are made once -- whatever a
+reload, a second tab or a duplicate click does.
+
+The photos are real uploads, analysed and grouped by the real jobs against
+stand-ins of the gateway; the plan is made through ``planning.apply`` from the
+synthetic outputs of the fixtures (``tests.test_interview_kit``). No model is
+called.
+"""
+
+import uuid
+
+import pytest
+
+from tests.test_interview_kit import (
+    PHOTOS,
+    counts,
+    current,
+    delta,
+    first_option,
+    new_key,
+    option,
+    refused,
+    say,
+    walk,
+)
+from tests.test_interview_kit import (
+    book as book,
+)
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_interview_kit import (
+    spicy as spicy,
+)
+from travelbook.interview import services
+from travelbook.interview.models import Answer, Interaction, Session
+from travelbook.knowledge import analysis
+
+pytestmark = pytest.mark.django_db
+
+STAGES = [(1, "impression"), (2, "attributes"), (3, "hero"), (4, "memory")]
+LABELS = ["Первое впечатление", "Детали", "Главное фото", "Воспоминание"]
+
+
+def held(book) -> Session:
+    """The session of the trip, as the database holds it now."""
+    return Session.objects.get(trip=book.trip)
+
+
+# --- The walk ---------------------------------------------------------------
+
+
+def test_a_person_walks_through_a_funnel_of_its_four_stages(spicy):
+    seen = walk(spicy, first_option)
+
+    assert [(shown["stage"], shown["kind"]) for shown in seen] == STAGES
+    assert [(shown["multiple"], shown["free_text"]) for shown in seen] == [
+        (False, False),
+        (True, False),
+        (False, False),
+        (False, True),
+    ]
+    # The screen is written in the language of the trip and says where it is.
+    assert [shown["stage_label"] for shown in seen] == LABELS
+    assert [shown["progress"] for shown in seen] == [
+        {
+            "answered": number - 1,
+            "remaining": 5 - number,
+            "stage": f"Тема 1 из 1 · этап {number} из 4",
+        }
+        for number in (1, 2, 3, 4)
+    ]
+    assert all(shown["skip"] == "skip" for shown in seen)
+    assert [shown["story_open"] for shown in seen] == [False, False, False, True]
+
+    session = held(spicy)
+    assert (session.status, session.position, session.funnels_started) == ("finished", 1, 1)
+    # Four prompts shown, each charged once; nothing is reserved once all is done.
+    assert (session.steps_displayed, session.steps_reserved) == (4, 0)
+    assert (session.funnel_id, session.stage) == (None, None)
+    assert not session.interactions.filter(pending=True).exists()
+    assert services.state(spicy.trip) == {
+        "stopped": False,
+        "finished": True,
+        "resume_allowed": False,
+        "progress": {"answered": 4, "remaining": 0, "stage": ""},
+        "revision": spicy.trip.current_revision,
+    }
+    assert current(spicy) is None
+
+
+def test_the_options_and_the_photos_are_what_the_plan_holds_in_its_order(spicy):
+    first = current(spicy)
+    assert [(offered["id"], offered["label"]) for offered in first["options"]] == [
+        ("s1_taste", "Вкус"),
+        ("s1_prices", "Цены"),
+        ("s1_not_tried", "Не пробовал"),
+        ("s1_unknown", "Не помню"),
+    ]
+    assert (first["photos"], first["question"]) == ([], "Что запомнилось в этой теме?")
+
+    option(spicy, "s1_taste")
+    option(spicy, "s2_spicy")
+    shown = current(spicy)
+    # Both photos of the topic are offered, by the reference the plan wrote,
+    # each with the thumbnail of the real photo behind an owner-checked path
+    # and with what the analysis of L1 saw in it.
+    photos = list(spicy.photos_of().values())
+    described = analysis.accepted_in_force(spicy.trip, analysis.versions_in_force())
+    assert shown["photos"] == [
+        {
+            "ref": f"asset:{photo.id}",
+            "thumb_url": f"/trips/{spicy.trip.id}/files/{photo.thumbnail_key}",
+            "alt": described[f"asset:{photo.id}"].description,
+        }
+        for photo in photos
+    ]
+    assert (shown["multiple"], shown["free_text"], shown["options"]) == (False, False, [])
+
+
+def test_the_result_of_an_answer_names_what_comes_next(spicy):
+    first = current(spicy)
+    result = option(spicy, "s1_taste")
+
+    assert set(result) == {"answer_id", "next", "job_state"}
+    assert result["job_state"] is None
+    assert result["next"] == current(spicy)
+    assert result["next"]["stage"] == 2
+    assert result["next"]["interaction_id"] != first["interaction_id"]
+    kept = Answer.objects.get(pk=result["answer_id"])
+    assert (kept.kind, kept.status, kept.option_ids) == ("question", "answered", ["s1_taste"])
+    assert kept.interaction_id == uuid.UUID(first["interaction_id"])
+
+
+def test_the_last_answer_ends_the_interview_and_nothing_comes_next(spicy):
+    for _ in range(3):
+        say(spicy, **first_option(current(spicy)))
+    last = say(spicy, text="Помню свет.")
+    assert (last["next"], last["job_state"]) == (None, None)
+    assert services.state(spicy.trip)["finished"] is True
+    assert current(spicy) is None
+
+
+# --- Once -------------------------------------------------------------------
+
+
+def test_a_page_reloaded_ten_times_shows_one_interaction_and_charges_one_display(
+    spicy,
+):
+    first = current(spicy)
+    for _ in range(10):
+        assert current(spicy) == first
+    session = held(spicy)
+    assert session.interactions.count() == 1
+    # The funnel reserved its four stages when its first prompt was displayed.
+    assert (session.steps_reserved, session.steps_displayed) == (3, 1)
+    assert (session.funnels_started, session.position) == (1, 1)
+    # A display is not an answer.
+    assert Answer.objects.filter(trip=spicy.trip).count() == 0
+
+
+def test_two_tabs_answering_the_same_interaction_the_second_is_stale(spicy):
+    shown = current(spicy)
+    say(spicy, shown, option_ids=["s1_taste"], key=new_key())
+    before = counts(spicy.trip)
+    error = refused(
+        lambda: say(spicy, shown, option_ids=["s1_prices"], key=new_key()),
+        "stale_interaction",
+    )
+    # The refusal names what is current, so the second tab can come back to it.
+    now = current(spicy)
+    assert error.details == {
+        "interaction_id": now["interaction_id"],
+        "question_version": now["question_version"],
+    }
+    assert error.details["interaction_id"] != shown["interaction_id"]
+    assert counts(spicy.trip) == before
+    assert (before[2], before[3]) == (1, 1)  # one answer, one claim
+
+
+def test_the_same_command_sent_again_is_answered_as_before_and_stores_nothing_twice(
+    spicy,
+):
+    shown = current(spicy)
+    key = new_key()
+    before = counts(spicy.trip)
+    first = say(spicy, shown, option_ids=["s1_taste"], key=key)
+    after = counts(spicy.trip)
+    again = say(spicy, shown, option_ids=["s1_taste"], key=key)
+
+    assert again == first
+    assert current(spicy)["stage"] == 2
+    # The first command stored one answer, one claim and the evidence row
+    # behind it, and displayed the next prompt; the second stored nothing on
+    # top.
+    assert delta(before, after) == (0, 1, 1, 1, 0, 1)
+    assert counts(spicy.trip) == after
+
+
+def test_the_same_key_with_another_body_is_conflict_and_stores_nothing(spicy):
+    shown = current(spicy)
+    key = new_key()
+    say(spicy, shown, option_ids=["s1_taste"], key=key)
+    before = counts(spicy.trip)
+    error = refused(
+        lambda: say(spicy, shown, option_ids=["s1_prices"], key=key),
+        "conflict",
+    )
+    assert error.details is None
+    assert counts(spicy.trip) == before
+
+
+def test_a_replay_is_answered_as_before_after_the_interview_moved_on(spicy):
+    """A command sent again under its key gets its first result again: the
+    interview has moved on since, and nothing moves further."""
+    shown = current(spicy)
+    key = new_key()
+    first = say(spicy, shown, option_ids=["s1_taste"], key=key)
+    say(spicy, option_ids=["s2_spicy"], key=new_key())
+    before = counts(spicy.trip)
+
+    assert say(spicy, shown, option_ids=["s1_taste"], key=key) == first
+    assert current(spicy)["stage"] == 3
+    assert counts(spicy.trip) == before
+
+
+# --- Nothing is shown before the plan is in force ---------------------------
+
+
+def test_nothing_is_shown_before_the_trip_is_planned(book):
+    error = refused(lambda: current(book), "not_planned")
+    assert error.details == {"reason": "missing"}
+    assert Interaction.objects.filter(trip=book.trip).count() == 0
+    assert not Session.objects.filter(trip=book.trip).exists()
+
+
+def test_a_trip_without_photos_shows_nothing_either(trip):
+    """No photo, so no analysis to wait for and nothing to group or plan: the
+    barrier of L1 says the trip is not ready."""
+    error = refused(lambda: current(trip), "analysis_incomplete")
+    assert error.details == {"total": 0, "accepted": 0, "failed": [], "pending": []}
+    assert not Session.objects.filter(trip=trip).exists()
+
+
+def test_each_barrier_in_turn_refuses_the_display_and_nothing_is_shown(book):
+    """A photo added under way: the analysis of L1, the grouping of L2 and the
+    plan each say in turn that the trip is not as it was, and nothing new is
+    shown until all three are ready."""
+    book.plan(book.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    shown = current(book)
+    assert shown is not None
+
+    added = book.add_photos(PHOTOS[2])
+    refused(lambda: current(book), "analysis_incomplete")
+    book.analyse(added)
+    refused(lambda: current(book), "grouping_stale")
+    book.group([book.uploads])
+    refused(lambda: current(book), "plan_stale")
+
+    # The prompt that waited is still the only one; nothing else was shown.
+    assert [row.id for row in Interaction.objects.filter(trip=book.trip)] == [
+        uuid.UUID(shown["interaction_id"])
+    ]
+
+
+# --- A stale revision, another plan -----------------------------------------
+
+
+def test_a_stale_expected_revision_is_409_conflict_and_nothing_is_stored(spicy):
+    shown = current(spicy)
+    before = counts(spicy.trip)
+    error = refused(
+        lambda: services.answer(
+            spicy.trip,
+            interaction_id=shown["interaction_id"],
+            question_version=shown["question_version"],
+            option_ids=["s1_taste"],
+            idempotency_key=new_key(),
+            expected_revision=99,
+        ),
+        "conflict",
+    )
+    assert error.details == {
+        "revision": shown["revision"],
+        "expected_revision": 99,
+    }
+    assert counts(spicy.trip) == before
+    assert current(spicy) == shown
+
+
+def test_another_plan_under_way_makes_the_old_interaction_stale(spicy):
+    shown = current(spicy)
+    say(spicy, shown, option_ids=["s1_taste"], key=new_key())
+    waiting = current(spicy)
+    assert waiting["stage"] == 2
+    # A photo is added and analysed; the photos are grouped again, and the
+    # trip is planned again: another plan is in force.
+    spicy.extend(PHOTOS[2])
+    spicy.group([spicy.uploads])
+    new = spicy.plan(spicy.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    before = counts(spicy.trip)
+
+    error = refused(
+        lambda: services.answer(
+            spicy.trip,
+            interaction_id=waiting["interaction_id"],
+            question_version=waiting["question_version"],
+            option_ids=["s2_spicy"],
+            idempotency_key=new_key(),
+        ),
+        "stale_interaction",
+    )
+    assert error.details is None
+    assert counts(spicy.trip) == before
+
+    # The interview goes on under the new plan, from its first prompt; the
+    # answer given under the old one is kept, and nothing of the old one waits.
+    fresh = current(spicy)
+    assert (fresh["stage"], fresh["kind"]) == (1, "impression")
+    assert fresh["interaction_id"] not in {shown["interaction_id"], waiting["interaction_id"]}
+    session = held(spicy)
+    assert (session.plan_id, session.status) == (new.id, "open")
+    # Two prompts were displayed under the old plan and are not refunded; the
+    # hold of the old funnel was released and the new funnel reserved four.
+    assert (session.steps_displayed, session.steps_reserved) == (3, 3)
+    assert Interaction.objects.filter(trip=spicy.trip, pending=True).count() == 1
+    # The prompt that waited under the old plan is stale for good: it stopped
+    # waiting and was never answered.
+    stale = Interaction.objects.get(id=waiting["interaction_id"])
+    assert (stale.pending, stale.answered_at) == (False, None)
+    assert Answer.objects.filter(trip=spicy.trip).count() == 1

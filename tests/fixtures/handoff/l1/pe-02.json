@@ -1,0 +1,54 @@
+{
+  "asset_id": "asset:pe02",
+  "description": "Размытый снимок уличной вывески. Одно слово на вывеске читается, остальной текст неразборчив.",
+  "observations": [
+    {
+      "local_id": "ob-sign",
+      "text": "На вывеске читается слово «CAFE»",
+      "certainty": "uncertain"
+    },
+    {
+      "local_id": "ob-rest",
+      "text": "Остальной текст вывески неразборчив",
+      "certainty": "uncertain"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "sign",
+      "label": "вывеска",
+      "bbox_xyxy": [
+        0.1,
+        0.05,
+        0.9,
+        0.4
+      ],
+      "certainty": "visible",
+      "attributes": [
+        "текст"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "r-sign",
+      "type": "V12",
+      "role": "artifact",
+      "subject_ref": "object:sign",
+      "scope_ref": "asset:pe02",
+      "source_refs": [
+        "asset:pe02",
+        "observation:ob-sign"
+      ],
+      "description": "Вывеска как артефакт, только читаемое слово",
+      "visual_constraints": [
+        "Не дополнять неразборчивый текст"
+      ],
+      "priority": "low",
+      "payload": {
+        "asset_id": "asset:pe02",
+        "object_ref": "object:sign"
+      }
+    }
+  ]
+}

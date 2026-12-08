@@ -1,0 +1,241 @@
+"""The job of L3: the plan of the interview of a trip.
+
+A layer never enqueues, claims or retries (``jobs.interface``): the runner
+does. ``make_handler`` is what the runner registers for the job that plans a
+trip -- under the name ``l3`` (``OPERATION``), and ``register`` is the one
+call it takes once the registry of PR-05 and the completer of PR-06 exist.
+It waits for the barrier of L1 and the barrier of L2 -- every active photo
+analysed, and the photos grouped as they are now --, reads the input in force
+(``knowledge.planning.snapshot``), asks the model through the completer it was
+given (``gateway.complete`` in production, a stand-in in a test) and commits
+the answer through ``knowledge.planning`` with the revision in force.
+
+One call, no image. The paid call is made outside any transaction. Nothing is
+paid for a result that could not be written: a job for a revision that is not
+in force, or for a trip that already has its plan for the grouping it holds
+now under the versions in force, makes none. A late answer -- the revision
+moved on during the call -- is refused and nothing is stored; the reason is
+kept for the trip and the error goes on to the runner.
+
+The branch of an interview (``l3_targeted``, PR-14) answers under the same
+contract; nothing here runs it.
+
+Nothing here imports a service of the gateway or of the runner, or Celery:
+registration, enqueueing, leases, pauses and retries are wired when the runner
+and the gateway exist. What a failure means for a job is theirs; what the
+layer keeps is the reason, for the person to see.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import Any
+
+from travelbook.contracts.parsing import NotAnObject
+from travelbook.core import errors
+from travelbook.core.errors import ApiError
+from travelbook.gateway.interface import Completer, Validator
+from travelbook.jobs.interface import Handler, Job
+from travelbook.knowledge import grouping, l3, planning
+from travelbook.trips import services as trips
+
+# The operations as the runner knows them: the plan of the whole trip, and the
+# branch of an interview that PR-14 runs under the same contract.
+OPERATION = "l3"
+TARGETED_OPERATION = "l3_targeted"
+# How many problems of a refused answer a kept failure names.
+MAX_KEPT_PROBLEMS = 20
+
+
+# --- What the gateway is given ----------------------------------------------
+
+
+def make_validator(trip, revision: int, shown: l3.Shown) -> Validator:
+    """The service validators of L3 for one call.
+
+    First the rules that need the answer alone, against what this call was
+    shown. Then, for an answer that passes them, every check the planner makes
+    when it stores it -- read-only: each reference of a draft against the
+    records of the trip. A repair gets the chance to fix what would have been
+    refused only after the call was paid for.
+    """
+
+    def validate(response: Mapping[str, Any]) -> list:
+        return planning.validate(trip, revision, response, shown)
+
+    return validate
+
+
+# --- Why an attempt failed ---------------------------------------------------
+
+
+def _kept(item: object) -> dict[str, str] | None:
+    """A problem as it was reported: where, a code, a message."""
+    if isinstance(item, dict) and all(
+        isinstance(item.get(name), str) for name in ("path", "code", "message")
+    ):
+        return {name: item[name] for name in ("path", "code", "message")}
+    return None
+
+
+def failure_of(error: BaseException) -> dict[str, Any]:
+    """Why an attempt failed, in a shape that is safe to show: a stable code, a
+    sentence, and the problems of a refused answer. Never the text of an
+    unexpected error: it may hold a path, an address or a key -- only the name
+    of its class, for whoever looks after the deployment."""
+    problems: list[dict[str, str]] = []
+    if isinstance(error, ApiError):
+        code, message = error.code, error.message
+        listed = (error.details or {}).get("problems")
+        if isinstance(listed, list):
+            problems = [found for item in listed if (found := _kept(item)) is not None]
+    elif isinstance(error, NotAnObject):
+        code, message = "invalid_output", "The output is not one JSON object."
+        problems = [problem.as_json() for problem in error.problems]
+    else:
+        code, message = "internal_error", "The interview of the trip could not be planned."
+    failure: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "problems": problems[:MAX_KEPT_PROBLEMS],
+    }
+    if not isinstance(error, ApiError | NotAnObject):
+        failure["exception"] = type(error).__name__
+    return failure
+
+
+def _keep_failure(
+    trip,
+    versions: l3.Versions,
+    error: BaseException,
+    *,
+    input_hash: str | None,
+    model_call_ids: list,
+    expected_revision: int | None,
+) -> None:
+    """Keep why an attempt failed, for the trip and under the versions.
+
+    A conflict is not a failure of the plan: the revision moved on or the trip
+    went, and nothing is kept for it. When the reason itself cannot be kept --
+    the database is gone, the revision moved on during the call -- the error
+    still goes to the runner, which keeps its own.
+    """
+    if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    with contextlib.suppress(Exception):
+        planning.record_failure(
+            trip,
+            model_id=versions.model_id,
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+            failure=failure_of(error),
+            input_hash=input_hash,
+            model_call_ids=model_call_ids,
+            expected_revision=expected_revision,
+        )
+
+
+# --- The job ------------------------------------------------------------------
+
+
+def _result(plan, reused: bool) -> dict[str, Any]:
+    """What the job keeps: the plan, how many funnels it holds, and the two
+    orders. No text of the funnels."""
+    return {
+        "operation": OPERATION,
+        "plan_id": str(plan.id),
+        "reused": reused,
+        "funnels": plan.funnels.count(),
+        "active_order": list(plan.active_order),
+        "backlog_order": list(plan.backlog_order),
+    }
+
+
+def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
+    """The handler of the job that plans the interview of a trip.
+
+    The job names the revision it was made for in ``job.revision``; its
+    payload is not read. Nothing is asked of the model when the trip already
+    has an accepted plan for the grouping it holds now under the versions in
+    force. The paid call is made outside any transaction; the answer is
+    committed with the revision in force, or discarded with 409 when the
+    revision moved on. When the attempt fails, the reason is kept for the trip
+    and the error goes on to the runner.
+    """
+
+    def plan(job: Job) -> Mapping[str, Any]:
+        trip = job.trip
+        # Nothing is paid for a result that could not be written any more.
+        revision = trips.revision_in_force(trip, expected_revision=job.revision)
+        versions = planning.versions_in_force(model_id)
+        # The barriers of L1 and L2: every active photo analysed, and the
+        # photos grouped as they are now -- or 409 and no call.
+        found = planning.snapshot(trip, grouping.versions_in_force())
+        again = planning.find_accepted(
+            trip,
+            input_hash=found.input_hash(),
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+        )
+        if again is not None:
+            return _result(again, True)
+        sent, calls = None, []
+        try:
+            call = found.call()
+            sent = l3.input_hash(call.context)
+            answer = completer(
+                l3.build_prompt(call),
+                trip=trip,
+                job=job,
+                schema=l3.SCHEMA,
+                validate=make_validator(trip, revision.number, call.shown),
+            )
+            calls.append(answer.model_call_id)
+            applied = planning.apply(
+                trip,
+                answer.data,
+                model_call_ids=calls,
+                model_id=versions.model_id,
+                prompt_version=versions.prompt_version,
+                config_version=versions.config_version,
+                expected_revision=job.revision,
+            )
+            return _result(applied.plan, applied.reused)
+        except Exception as error:
+            # Kept for the trip, then handed on: what it means for the job --
+            # paused, failed, terminal -- is the runner's decision.
+            _keep_failure(
+                trip,
+                versions,
+                error,
+                input_hash=sent,
+                model_call_ids=calls,
+                expected_revision=job.revision,
+            )
+            raise
+
+    return plan
+
+
+def register(registry, completer: Completer, *, model_id: str | None = None) -> None:
+    """Make the handler of L3 the one the runner runs for ``l3``.
+
+    The seam for PR-05 and PR-06: the registry of the runner is given, never
+    imported -- a layer is written before the runner exists. The knowledge app
+    calls this from its ``ready`` with ``jobs.registry`` and
+    ``gateway.complete`` once both are in its base, and until then a test
+    passes a stand-in for either.
+    """
+    registry.register(OPERATION, make_handler(completer, model_id=model_id))
+
+
+__all__ = [
+    "MAX_KEPT_PROBLEMS",
+    "OPERATION",
+    "TARGETED_OPERATION",
+    "failure_of",
+    "make_handler",
+    "make_validator",
+    "register",
+]

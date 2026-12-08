@@ -1,0 +1,569 @@
+"""The job of L3 for a trip, end to end against the stand-ins: what is stored
+when the model answers, that nothing is asked twice while the plan matches
+the grouping and the versions in force, that a new grouping supersedes, that
+a late answer is refused, and that a failed call keeps its reason and makes no
+plan.
+
+The photos, their analyses, the groupings and the outputs are synthetic
+(``tests.l3``). The assets service and the gateway do not exist on this lane:
+``tests.l1`` and ``tests.l2`` stand in for them. No model is called.
+"""
+
+import json
+import threading
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import override_settings
+
+from tests.l1 import Gateway, Photos, codes, delete_trip
+from tests.l2 import Job, Model, in_threes
+from tests.l2 import run as run_l2
+from tests.l3 import (
+    MODEL,
+    Grouped,
+    Repairing,
+    about,
+    counts,
+    kept_plan,
+    move_on,
+    run,
+)
+from tests.l3 import models_in_settings as models_in_settings
+from travelbook.contracts.parsing import NotAnObject
+from travelbook.contracts.problems import Problem
+from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
+from travelbook.knowledge import analysis, grouping, l3, l3_job, planning
+from travelbook.knowledge.models import Plan
+from travelbook.trips import services as trips_services
+
+pytestmark = pytest.mark.django_db
+
+ACCEPTED, FAILED = "accepted", "failed"
+BACK = "$.funnels[1].steps[2].variants[0].next_stage"
+
+
+@pytest.fixture
+def photos(monkeypatch):
+    """The active photos of the test, and the stand-in for the assets service."""
+    book = Photos()
+    book.install(monkeypatch)
+    return book
+
+
+@pytest.fixture
+def book(world, trip, photos) -> Grouped:
+    """A trip of two analysed photos, grouped into the topics ``food`` and
+    ``street``: what L3 is given."""
+    return Grouped(world, trip, photos)
+
+
+def versions(book):
+    return book.versions()
+
+
+def failing(trip) -> Plan:
+    """The failed attempt of the trip, when it is the only one."""
+    [found] = Plan.objects.filter(trip=trip, status=FAILED)
+    return found
+
+
+def wrong(prompt) -> dict:
+    """An answer the host refuses for a step back: the variant of stage 3 of
+    the topic funnel passes on to stage 2."""
+    response = about(prompt)
+    response["funnels"][1]["steps"][2]["variants"][0]["next_stage"] = 2
+    return response
+
+
+# --- What the job stores ------------------------------------------------------
+
+
+def test_the_job_plans_the_trip_once_and_keeps_the_plan_and_the_orders(book):
+    trip = book.trip
+    gateway = Model(about)
+
+    result = run(trip, gateway)
+
+    plan = Plan.objects.get(pk=result["plan_id"])
+    assert result == {
+        "operation": "l3",
+        "plan_id": str(plan.id),
+        "reused": False,
+        "funnels": 3,
+        "active_order": ["t0"],
+        "backlog_order": ["t1"],
+    }
+    assert (gateway.calls, gateway.schemas) == (1, ["l3"])
+    prompt = gateway.asked[0]
+    assert (prompt.operation, prompt.selector, prompt.prompt_version) == (
+        "l3",
+        l3.PLAN,
+        l3.PROMPT_VERSION,
+    )
+    assert plan.model_call_ids == [str(gateway.answers[0].model_call_id)]
+    assert (plan.status, plan.revision.number, plan.supersedes) == (ACCEPTED, 1, None)
+    assert counts(trip)[:3] == (1, 0, 3)
+    assert planning.in_force(trip) == plan
+
+
+def test_nothing_of_the_plan_the_job_made_is_evidence(book):
+    trip = book.trip
+    before = counts(trip)
+    run(trip, Model(about))
+    after = counts(trip)
+    # Plans accepted, funnels, stages and variants were written; no claim, no
+    # memory, no evidence row and no request.
+    assert after[:2] == (1, 0)
+    assert after[2:5] == (3, 12, 12) and after[5:] == before[5:]
+
+
+def test_a_second_run_for_the_same_grouping_and_versions_makes_no_call(book):
+    trip = book.trip
+    first = run(trip, Model(about))
+    gateway = Gateway()  # no answer left: a call would fail the test
+
+    again = run(trip, gateway)
+
+    assert (again["reused"], again["plan_id"]) == (True, first["plan_id"])
+    assert gateway.calls == 0
+    assert counts(trip)[:3] == (1, 0, 3)
+
+
+def test_a_plan_counts_for_a_later_revision_while_its_grouping_stands(book):
+    """As an analysis of L1 counts for a later revision (spec/01)."""
+    trip = book.trip
+    first = run(trip, Model(about))
+    assert move_on(trip) == 2
+
+    again = run(trip, Gateway(), revision=2)
+
+    assert (again["reused"], again["plan_id"]) == (True, first["plan_id"])
+    assert Plan.objects.get(pk=first["plan_id"]).revision.number == 1
+
+
+def test_what_the_interview_recorded_since_does_not_make_the_model_call_again(book):
+    """A plan is used again while its grouping and its versions are in force:
+    a claim, a hero chosen and steps spent are context, not another plan."""
+    trip = book.trip
+    first = run(trip, Model(about))
+    gateway = Gateway()
+    handler = l3_job.make_handler(gateway, model_id=MODEL)
+
+    again = handler(type("Job", (), {"trip": trip, "revision": 1, "payload": {}, "attempts": 1})())
+
+    assert (again["reused"], again["plan_id"]) == (True, first["plan_id"])
+    assert gateway.calls == 0
+
+
+def test_a_new_grouping_supersedes_the_plan(book):
+    trip = book.trip
+    run(trip, Model(about))
+    old = kept_plan(trip)
+
+    # A photo is added and analysed: the photos are grouped again, and the
+    # plan made for the grouping before is out of force.
+    book.corpus.add(book.world, trip, book.photos, 2)
+    run_l2(trip, Model(in_threes))
+    assert planning.in_force(trip) is None
+    with pytest.raises(planning.PlanningBlocked):
+        planning.barrier(trip, versions(book))
+
+    second = run(trip, Model(about))
+
+    new = Plan.objects.get(pk=second["plan_id"])
+    assert second["reused"] is False
+    assert (new.supersedes, new.supersedes_id) == (old, old.pk)
+    assert (planning.in_force(trip), planning.latest(trip)) == (new, new)
+    # The plan replaced stays as it was, a record of what was planned from
+    # which grouping; it is in no force.
+    assert (old.status, old.superseded_by.count()) == (ACCEPTED, 1)
+    assert counts(trip)[:3] == (2, 0, 5)
+
+
+# --- A late answer, a deleted trip, the barriers ------------------------------
+
+
+def test_a_revision_that_moved_during_the_call_refuses_the_late_answer(book):
+    trip = book.trip
+
+    def late(prompt):
+        assert move_on(trip) == 2
+        return about(prompt)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, Model(late), revision=1)
+
+    assert (caught.value.code, caught.value.status) == ("conflict", CONFLICT)
+    # No plan, and no failure kept: a conflict is not a failure of the plan.
+    assert counts(trip)[:2] == (0, 0)
+
+
+def test_a_job_for_a_revision_that_is_not_in_force_makes_no_call(book):
+    trip = book.trip
+    gateway = Gateway()
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, revision=2)
+    assert caught.value.status == CONFLICT
+    assert gateway.calls == 0
+    assert counts(trip)[:2] == (0, 0)
+
+
+def test_a_job_for_a_trip_that_was_deleted_makes_no_call(book):
+    trip = book.trip
+    gateway = Gateway()
+    delete_trip(trip)
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+    assert caught.value.status == CONFLICT
+    assert gateway.calls == 0
+
+
+def test_the_job_waits_for_every_photo_to_be_analysed_and_keeps_no_failure(book, monkeypatch):
+    trip = book.trip
+    gateway = Gateway()
+    monkeypatch.setattr("travelbook.knowledge.l1.PROMPT_VERSION", "e" * 64)
+    with pytest.raises(analysis.AnalysisBlocked):
+        run(trip, gateway)
+    assert gateway.calls == 0
+    assert counts(trip)[:2] == (0, 0)
+
+
+def test_the_job_waits_for_the_grouping_of_the_photos_as_they_are_now(book, monkeypatch):
+    trip = book.trip
+    gateway = Gateway()
+    run(trip, Model(about))
+    monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
+    with pytest.raises(grouping.GroupingBlocked):
+        run(trip, gateway)
+    assert gateway.calls == 0
+    assert counts(trip)[:2] == (1, 0)
+
+
+# --- Why an attempt failed ----------------------------------------------------
+
+
+def test_a_failed_call_keeps_its_reason_and_makes_no_plan(book):
+    trip = book.trip
+    with pytest.raises(RuntimeError):
+        run(trip, Gateway(RuntimeError("transport down for key=DO-NOT-KEEP")))
+
+    found = failing(trip)
+    assert found.failure == {
+        "code": "internal_error",
+        "message": "The interview of the trip could not be planned.",
+        "problems": [],
+        "exception": "RuntimeError",
+    }
+    # What was sent is kept (the input), and nothing came back: no call.
+    assert (found.model_call_ids, len(found.input_hash)) == ([], 64)
+    assert "DO-NOT-KEEP" not in json.dumps(found.failure)
+    assert (planning.latest(trip), planning.in_force(trip)) == (None, None)
+    assert counts(trip)[:2] == (0, 1)
+
+
+def test_an_invalid_answer_repaired_once_and_then_refused_makes_no_plan(book):
+    """The one repair of the runtime protocol (spec/03), through the completer:
+    the second attempt is given what was wrong, and refused for good."""
+    trip = book.trip
+    gateway = Repairing(wrong, wrong)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+
+    assert (caught.value.code, caught.value.status) == ("invalid_contract", UNPROCESSABLE)
+    assert gateway.calls == 2
+    assert codes(gateway.repairs[0]) == [(BACK, "next_stage")]
+    found = failing(trip)
+    [problem] = caught.value.details["problems"]
+    assert (found.failure["code"], found.failure["problems"]) == ("invalid_contract", [problem])
+    assert (len(found.model_call_ids), counts(trip)[:2]) == (0, (0, 1))
+    assert planning.latest(trip) is None
+
+
+def test_an_invalid_answer_repaired_once_well_is_stored(book):
+    trip = book.trip
+    gateway = Repairing(wrong, about)
+
+    result = run(trip, gateway)
+
+    assert (gateway.calls, len(gateway.repairs)) == (2, 1)
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 0))
+
+
+def test_a_refused_answer_keeps_its_problems_and_nothing_is_stored(book):
+    trip = book.trip
+    before = counts(trip)
+    gateway = Gateway(wrong)  # the stand-in refuses as the gateway does after its repair
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway)
+
+    assert caught.value.status == UNPROCESSABLE
+    assert codes(caught.value.details["problems"]) == [(BACK, "next_stage")]
+    found = failing(trip)
+    assert (found.failure["code"], found.failure["message"]) == (
+        "invalid_contract",
+        "The output does not satisfy the contract.",
+    )
+    assert codes(found.failure["problems"]) == [(BACK, "next_stage")]
+    assert counts(trip)[:2] == (0, 1)
+    assert counts(trip)[5:] == before[5:]
+
+
+def test_an_answer_that_is_not_one_json_object_is_refused_and_kept(book):
+    trip = book.trip
+
+    with pytest.raises(NotAnObject):
+        cut_off = '{"funnels": [{"local_id": "f01", "title": "Вку'
+        run(trip, Gateway(cut_off))
+
+    found = failing(trip)
+    assert (found.failure["code"], found.failure["message"]) == (
+        "invalid_output",
+        "The output is not one JSON object.",
+    )
+    assert [problem["code"] for problem in found.failure["problems"]] == ["not_json"]
+    assert counts(trip)[:2] == (0, 1)
+
+
+def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
+    """A wide plan that is wrong in every funnel: the failure kept names
+    twenty problems, as a failure of L2 does."""
+    every = [f"asset:a{number:03d}" for number in range(11)]
+    Grouped(world, trip, photos, total=11, groups=[[asset] for asset in every])
+
+    def cut(prompt):
+        # Every funnel of the plan is left without its fourth stage.
+        response = about(prompt)
+        for funnel in response["funnels"]:
+            funnel["steps"].pop()
+        return response
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, Model(cut))
+    # Twelve funnels: one step too few and one stage missing, for each.
+    assert len(caught.value.details["problems"]) == 24
+    assert len(failing(trip).failure["problems"]) == l3_job.MAX_KEPT_PROBLEMS == 20
+
+
+def test_a_failure_is_a_row_of_the_trip_under_the_versions_in_force(book):
+    trip = book.trip
+    with pytest.raises(ApiError):
+        run(trip, Gateway(wrong))
+    found = failing(trip)
+    kept = versions(book)
+    assert (found.trip, found.revision.number, found.status) == (trip, 1, FAILED)
+    assert (found.model_id, found.prompt_version, found.config_version) == (
+        kept.model_id,
+        kept.prompt_version,
+        kept.config_version,
+    )
+    # The failure is shown with the plan, and a failure kept before the plan
+    # is not.
+    assert planning.overview(trip, kept)["failure"]["code"] == "invalid_contract"
+    run(trip, Model(about))
+    assert planning.overview(trip, kept)["state"] == "current"
+
+
+# --- The budget, through the job ---------------------------------------------
+
+
+def wide(world, trip, photos, total=11) -> Grouped:
+    """A trip of ``total`` analysed photos, each one a topic of its own."""
+    every = [f"asset:a{number:03d}" for number in range(total)]
+    return Grouped(world, trip, photos, total=total, groups=[[asset] for asset in every])
+
+
+def all_active(prompt) -> dict:
+    return about(prompt, active=11)
+
+
+def test_ten_funnels_are_active_and_the_eleventh_waits_in_the_backlog(world, trip, photos):
+    wide(world, trip, photos)
+
+    result = run(trip, Model(lambda prompt: about(prompt, active=10)))
+
+    assert (result["funnels"], len(result["active_order"])) == (12, 10)
+    assert (result["backlog_order"], counts(trip)[:2]) == (["t10"], (1, 0))
+    # The result the job keeps names the plan and the orders, and no text.
+    assert "Тема" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_eleven_active_funnels_are_refused_by_the_job_and_the_failure_says_why(world, trip, photos):
+    wide(world, trip, photos)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, Model(all_active))
+
+    assert codes(caught.value.details["problems"]) == [("$.active_order", "budget_exceeded")]
+    assert counts(trip)[:2] == (0, 1)
+    assert codes(failing(trip).failure["problems"]) == [("$.active_order", "budget_exceeded")]
+    # The same funnels may all wait in the backlog: nothing was reordered to
+    # make them fit, and none was cut.
+    result = run(trip, Model(lambda prompt: about(prompt, active=0)))
+    assert result["active_order"] == []
+    assert result["backlog_order"] == [f"t{number}" for number in range(11)]
+
+
+def test_the_budget_is_the_one_the_revision_of_the_trip_keeps(world, photos):
+    """The limits a revision was made under rule the work on that revision,
+    not whatever the configuration says by then."""
+    user = get_user_model().objects.create_user("owner", password="a passphrase for a test")
+    with override_settings(MAX_SYSTEM_STEPS=36):
+        trip = trips_services.create_trip(user, language="ru", consent=True)
+    wide(world, trip, photos)
+
+    with override_settings(MAX_SYSTEM_STEPS=60):
+        # Ten funnels need forty steps: more than the revision holds.
+        with pytest.raises(ApiError) as caught:
+            run(trip, Model(lambda prompt: about(prompt, active=10)))
+        # Nine are the most this trip may have active.
+        result = run(trip, Model(lambda prompt: about(prompt, active=9)))
+
+    assert codes(caught.value.details["problems"]) == [("$.active_order", "budget_exceeded")]
+    assert (len(result["active_order"]), result["backlog_order"]) == (9, ["t9", "t10"])
+    assert counts(trip)[:2] == (1, 1)
+
+
+# --- Twice, and under no lock --------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_job_delivered_twice_after_the_model_answered_stores_one_plan(world, trip, photos):
+    """Duplicate delivery, with both workers already back from the model with
+    an answer: one plan is stored, and one job finds it."""
+    Grouped(world, trip, photos)
+    both_back = threading.Barrier(2)
+    outcome = {}
+
+    def answer(prompt):
+        both_back.wait(timeout=30)
+        return about(prompt)
+
+    def attempt(name):
+        try:
+            outcome[name] = run(trip, Model(answer))
+        except Exception as error:  # reported by the assertions below
+            outcome[name] = error
+        finally:
+            # Each thread has its own connection; the test's teardown needs them closed.
+            connection.close()
+
+    workers = [threading.Thread(target=attempt, args=(name,)) for name in ("first", "second")]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(60)
+    assert not any(worker.is_alive() for worker in workers)
+
+    [kept, other] = outcome.values()
+    assert not isinstance(kept, BaseException), outcome
+    assert kept["plan_id"] == other["plan_id"]
+    assert sorted([kept["reused"], other["reused"]]) == [False, True]
+    assert counts(trip)[:3] == (1, 0, 3)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_paid_call_is_made_outside_any_transaction_and_under_no_lock(world, trip, photos):
+    """While the model is asked, the database holds no transaction of this
+    worker: neither the row of the trip nor the lock of the planner is held."""
+    Grouped(world, trip, photos)
+    held = {}
+
+    def answer(prompt):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                [f"travelbook:l3-plan:{trip.id}"],
+            )
+            held["planner"] = cursor.fetchone()[0]
+            cursor.execute("SELECT 1 FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [trip.id])
+            held["trip"] = True
+        held["atomic"] = connection.in_atomic_block
+        return about(prompt)
+
+    result = run(trip, Model(answer))
+
+    assert held == {"planner": True, "trip": True, "atomic": False}
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 0))
+
+
+# --- The seam the runner will use ----------------------------------------------
+
+
+class Registry:
+    """A registry of the runner as PR-05 has it: ``register(operation, handler)``,
+    and nothing else is asked of it."""
+
+    def __init__(self):
+        self.handlers: dict = {}
+
+    def register(self, operation, handler):
+        self.handlers[operation] = handler
+
+
+def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book):
+    registry = Registry()
+    l3_job.register(registry, Model(about), model_id=MODEL)
+
+    assert list(registry.handlers) == [l3_job.OPERATION] == ["l3"]
+    # What is registered is the handler itself: it plans the trip.
+    result = registry.handlers["l3"](Job(book.trip))
+    assert (result["operation"], counts(book.trip)[:2]) == ("l3", (1, 0))
+    # The branch of an interview is an operation of the runner too; nothing
+    # runs it until PR-14.
+    assert l3_job.TARGETED_OPERATION == "l3_targeted"
+    assert l3_job.TARGETED_OPERATION not in registry.handlers
+
+
+def test_the_service_validators_of_the_job_check_the_trip_too(book):
+    trip = book.trip
+    validate = l3_job.make_validator(trip, 1, book.snapshot().shown)
+
+    assert validate(about_prompt_of(book)) == []
+    response = about_prompt_of(book)
+    response["funnels"][1]["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0][
+        "scope_ref"
+    ] = "topic:nowhere"
+    assert codes(validate(response)) == [
+        ("$.funnels[1].steps[0].variants[0].options[0].claim_drafts[0].scope_ref", "ref")
+    ]
+
+
+def about_prompt_of(book) -> dict:
+    return about(type("Prompt", (), {"user": l3.serialize(book.snapshot().context)})())
+
+
+def test_why_an_attempt_failed_is_shown_in_a_shape_that_is_safe():
+    refused = ApiError(
+        "invalid_contract",
+        "Refused.",
+        UNPROCESSABLE,
+        {
+            "problems": [
+                {"path": "$.active_order", "code": "budget_exceeded", "message": "Too much."},
+                {"path": 7, "code": "x", "message": "not kept: no text"},
+                "a string",
+            ]
+        },
+    )
+    assert l3_job.failure_of(refused) == {
+        "code": "invalid_contract",
+        "message": "Refused.",
+        "problems": [{"path": "$.active_order", "code": "budget_exceeded", "message": "Too much."}],
+    }
+    cut = NotAnObject([Problem("$", "not_json", "The output is not JSON.")])
+    assert l3_job.failure_of(cut) == {
+        "code": "invalid_output",
+        "message": "The output is not one JSON object.",
+        "problems": [{"path": "$", "code": "not_json", "message": "The output is not JSON."}],
+    }
+    failure = l3_job.failure_of(OSError("C:/secrets/key.txt is locked"))
+    assert (failure["code"], failure["exception"]) == ("internal_error", "OSError")
+    assert "secrets" not in json.dumps(failure)
+
+
+def test_the_operations_are_named_as_the_runner_names_them():
+    assert (l3_job.OPERATION, l3_job.TARGETED_OPERATION) == ("l3", "l3_targeted")
