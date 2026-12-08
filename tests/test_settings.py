@@ -588,16 +588,20 @@ def test_a_bad_budget_of_l2_stops_the_start_up(tmp_path):
 
 def test_a_budget_of_l2_that_holds_no_call_stops_the_start_up(tmp_path):
     """``L2_INPUT_TOKENS - L2_OUTPUT_TOKENS`` must hold the system message and
-    the contract of one call: when the two settings are equal, the photos of
-    no trip could be grouped, and the process refuses to start naming both
-    (PR-09). The values pass the check of the settings themselves, which
-    refuses only a reserve above the budget."""
+    the contract of one call, and holding exactly them is not enough (what
+    the plan refuses at run time, the start-up refuses too): the process
+    refuses to start naming both settings (PR-09). The values pass the check
+    of the settings themselves, which refuses only a reserve above the
+    budget."""
+    from travelbook.knowledge.apps import tokens_before_any_photo
+
+    needed = tokens_before_any_photo()
     result = check(
         "travelbook.settings.production",
         {
             **PRODUCTION_COMPLETE,
-            "L2_INPUT_TOKENS": "200000",
-            "L2_OUTPUT_TOKENS": "200000",
+            "L2_INPUT_TOKENS": str(needed + 16),
+            "L2_OUTPUT_TOKENS": "16",
             "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
         },
     )

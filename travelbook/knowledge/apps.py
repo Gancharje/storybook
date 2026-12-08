@@ -1,6 +1,16 @@
 from django.apps import AppConfig
 
 
+def tokens_before_any_photo() -> int:
+    """What one call of L2 holds before any photo is in it: the estimated
+    tokens of the system message and of the contract."""
+    from travelbook.knowledge import l2
+
+    return l2.estimate_tokens(l2.system_prompt()) + l2.estimate_tokens(
+        l2.serialize(l2.build_context(language="ru", photos=[]))
+    )
+
+
 class KnowledgeConfig(AppConfig):
     """Knowledge: L1 and L2 results, evidence, claims, memory, topics."""
 
@@ -27,7 +37,8 @@ class KnowledgeConfig(AppConfig):
         contract beside the reserve the answer keeps: a deployment whose
         ``L2_INPUT_TOKENS - L2_OUTPUT_TOKENS`` cannot hold them would group no
         corpus, whatever its size, and is refused here, when Django starts in
-        every process, rather than at the first job."""
+        every process, rather than at the first job. What is refused here is
+        what the plan refuses at run time, the one boundary and no other."""
         from django.conf import settings
         from django.core.exceptions import ImproperlyConfigured
 
@@ -41,11 +52,9 @@ class KnowledgeConfig(AppConfig):
             return
         if not (isinstance(reserve, int) and not isinstance(reserve, bool)):
             return
-        needed = l2.estimate_tokens(l2.system_prompt()) + l2.estimate_tokens(
-            l2.serialize(l2.build_context(language="ru", photos=[]))
-        )
+        needed = tokens_before_any_photo()
         room = budget - reserve
-        if room < needed:
+        if room <= needed:
             raise ImproperlyConfigured(
                 f"Invalid configuration:\n- {l2.BUDGET_SETTING} minus {l2.OUTPUT_SETTING} "
                 f"leaves {room} estimated tokens, and the system message and the contract "
