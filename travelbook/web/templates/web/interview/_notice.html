@@ -20,6 +20,8 @@ lost with it.
     <p>{% include "web/interview/_t.html" with ru="Этот запрос не остановил интервью. Вот оно как есть сейчас." en="This request did not stop the interview. Here is where it is now." %}</p>
   {% elif notice == "not_resumed" %}
     <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью. Вот оно как есть сейчас." en="This request did not resume the interview. Here is where it is now." %}</p>
+  {% elif notice == "running" %}
+    <p>{% include "web/interview/_t.html" with ru="Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас." en="The interview is already running — there was nothing to resume. Here is where it is now." %}</p>
   {% elif notice == "not_ready" %}
     <p>{% include "web/interview/_t.html" with ru="Вопросы ещё не готовы. Проверьте ещё раз чуть позже." en="The questions are not ready yet. Check again in a moment." %}</p>
   {% elif notice == "busy" %}

@@ -11,11 +11,13 @@ this site — the same test the page applies.
 The body of a command holds the members of the service's signature, under
 their own names; the ``Idempotency-Key`` header of a mutation is the service's
 ``idempotency_key``, under the project's rule for a key
-(``travelbook.trips.rules``). The answer is the service's dict as it is. An
-answer and a story are kept under the ID they are answered with, so they are
-201; a stop and a resume change a state and are 200. ``stop`` and ``resume``
-take no idempotency key in the contract: one that comes again finds the
-interview stopped, or running, and changes nothing.
+(``travelbook.trips.rules``). The answer is the service's dict as it is; a
+command sent again under its key answers the first result again, marked as a
+replay (``Idempotency-Key-Replayed``, as the trips API marks one). An answer
+and a story are kept under the ID they are answered with, so they are 201; a
+stop and a resume change a state and are 200. ``stop`` and ``resume`` take no
+idempotency key in the contract: one that comes again finds the interview
+stopped, or running, and changes nothing.
 """
 
 from django.http import JsonResponse
@@ -27,10 +29,20 @@ from travelbook.trips import services as trips
 from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
 KEY_HEADER = "Idempotency-Key"
+REPLAYED_HEADER = "Idempotency-Key-Replayed"
 # A key is an opaque name of a command: printable, no spaces, and as short as
 # the project's rule for one — the same bound the trips API applies.
 KEY_MAX_LENGTH = IDEMPOTENCY_KEY_MAX_LENGTH
 KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {KEY_MAX_LENGTH} characters, no spaces."
+
+
+def kept(result: dict) -> JsonResponse:
+    """201 for what the session kept: the result as it is — the marker of a
+    replay comes out of it, into the header that names one."""
+    headers = {}
+    if result.pop("replayed", None):
+        headers[REPLAYED_HEADER] = "true"
+    return JsonResponse(result, status=201, headers=headers)
 
 
 def idempotency_key(request) -> str:
@@ -80,7 +92,7 @@ class AnswerView(ApiView):
         trip = trips.get_trip(request.user, trip_id)
         data = json_object(request)
         # Created: kept, and known by its ID from now on.
-        return JsonResponse(
+        return kept(
             services.answer(
                 trip,
                 interaction_id=data.get("interaction_id"),
@@ -91,8 +103,7 @@ class AnswerView(ApiView):
                 status=data.get("status"),
                 idempotency_key=idempotency_key(request),
                 expected_revision=data.get("expected_revision"),
-            ),
-            status=201,
+            )
         )
 
 
@@ -102,7 +113,7 @@ class StoryView(ApiView):
     def post(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
         data = json_object(request)
-        return JsonResponse(
+        return kept(
             services.story(
                 trip,
                 text=data.get("text"),
@@ -110,8 +121,7 @@ class StoryView(ApiView):
                 memory_ref=data.get("memory_ref"),
                 idempotency_key=idempotency_key(request),
                 expected_revision=data.get("expected_revision"),
-            ),
-            status=201,
+            )
         )
 
 

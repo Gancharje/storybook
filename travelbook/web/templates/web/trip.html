@@ -13,5 +13,6 @@
 </dl>
 {% include "web/_photos.html" %}
 <script src="{% static 'web/photos.js' %}" defer></script>
+<p><a href="{% url 'interview' trip_id=trip.id %}">Interview</a></p>
 <p><a href="{% url 'trips' %}">Back to your trips</a></p>
 {% endblock %}

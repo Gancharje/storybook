@@ -73,6 +73,8 @@ WORDS = {
         "answers shown.",
         "not_stopped": "This request did not stop the interview. Here is where it is now.",
         "not_resumed": "This request did not resume the interview. Here is where it is now.",
+        "running": "The interview is already running — there was nothing to resume. Here is "
+        "where it is now.",
         "not_ready": "The questions are not ready yet. Check again in a moment.",
         "busy": "Too many requests in a row — try again in a moment.",
         "mixed": "Choose one thing: the options, one photo, a skip, or your own words — and "
@@ -122,6 +124,7 @@ WORDS = {
         "ответов.",
         "not_stopped": "Этот запрос не остановил интервью. Вот оно как есть сейчас.",
         "not_resumed": "Этот запрос не продолжил интервью. Вот оно как есть сейчас.",
+        "running": "Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас.",
         "not_ready": "Вопросы ещё не готовы. Проверьте ещё раз чуть позже.",
         "busy": "Слишком много запросов подряд — попробуйте ещё раз чуть позже.",
         "mixed": "Выберите что-то одно: варианты, одну фотографию, статус или свой текст — "
@@ -724,6 +727,28 @@ def test_the_story_is_never_required_and_is_reachable_on_every_screen(session, e
     assert not [item for item in session.stored if item["function"] == "story"]
 
 
+def test_the_story_opens_for_its_own_draft_only(monkeypatch, session, en_trip):
+    """A refused answer keeps its words, but the story stays shut — the story
+    opens for a story's draft, for the plan, and for what it has to say."""
+    client = page_client(en_trip.owner)
+    fields = screen(en_trip, client).fields("answer")
+    monkeypatch.setattr(services, "answer", refused(unprocessable("invalid_input", "No.", {})))
+    response = client.post(page_url(en_trip, "answer"), {**fields, "text": "Words of an answer."})
+    assert response.status_code == 422
+    page = Screen(response.content.decode("utf-8"))
+    assert page.story() == "closed"
+
+    monkeypatch.setattr(services, "story", refused(unprocessable("invalid_input", "No.", {})))
+    story_fields = page.fields("story")
+    response = client.post(
+        page_url(en_trip, "story"), {**story_fields, "text": "Words of a story."}
+    )
+    assert response.status_code == 422
+    page = Screen(response.content.decode("utf-8"))
+    assert page.story() == "open"
+    assert page.written("textarea", **{"id": "iv-story-text"}) == ["\nWords of a story."]
+
+
 def test_a_story_is_saved_verbatim_and_the_screen_says_so(session, ru_trip):
     client = page_client(ru_trip.owner)
     story = "  У воды мы сидели до темноты.\n\nВторой абзац — с двумя  пробелами.  "
@@ -892,12 +917,32 @@ def test_a_refused_stop_or_resume_comes_back_to_the_screen_with_a_notice(session
     resume = screen(en_trip, client).fields("resume")
     assert client.post(page_url(en_trip, "resume"), resume).status_code == 302
     # The same form sent again: the interview runs, and is not resumed twice.
+    # On a screen that runs, the truth is that there was nothing to resume.
     again = client.post(page_url(en_trip, "resume"), resume)
     assert again.status_code == 302
     assert again.url == page_url(en_trip, "?after=not_resumed")
     page = landed(client, en_trip, again)
     assert page.asking()
+    assert page.notices() == [WORDS["en"]["running"]]
+
+
+def test_a_resume_posted_on_a_finished_interview_changes_nothing_and_says_so(session, en_trip):
+    """A finished interview has no resume form; posted at its route all the
+    same, the resume is refused, and the finished screen says so."""
+    client = page_client(en_trip.owner)
+    while screen(en_trip, client).asking():
+        answer_something(client, en_trip)
+    page = screen(en_trip, client)
+    assert page.said(WORDS["en"]["complete"], "h1")
+    assert not page.has("resume") and not page.has("stop")
+    token = csrf(client)
+    response = client.post(page_url(en_trip, "resume"), {"revision": "1"}, HTTP_X_CSRFTOKEN=token)
+    assert response.status_code == 302
+    assert response.url == page_url(en_trip, "?after=not_resumed")
+    page = landed(client, en_trip, response)
+    assert page.said(WORDS["en"]["complete"], "h1")
     assert page.notices() == [WORDS["en"]["not_resumed"]]
+    assert not session.stopped
 
 
 # ------------------------------------------------------------- the barriers --
@@ -1405,13 +1450,160 @@ def test_nothing_of_the_query_string_is_shown_that_the_screen_did_not_write(
     assert after not in page.html
 
 
-def test_a_state_change_without_the_csrf_token_is_refused(session, ru_trip):
-    client = page_client(ru_trip.owner)
-    fields = screen(ru_trip, client).fields("answer")
+# ------------------------------------------------------- the words of the page --
+
+
+def test_every_notice_is_written_in_the_language_of_the_trip(monkeypatch, session, owner):
+    """One walk in Russian over everything the screen can say of a refusal
+    and of a success: the notice above the screen, the one inside the story,
+    and the words to copy."""
+    trip = trips.create_trip(owner, language="ru", consent=True)
+    client = page_client(trip.owner)
+    words = WORDS["ru"]
+
+    # A choice the question does not offer; and an answer of two kinds.
+    response = send(client, trip, "answer", option_ids="made-up-by-the-browser")
+    assert response.url == page_url(trip, "?after=invalid")
+    assert landed(client, trip, response).notices() == [words["invalid"]]
+    response = send(client, trip, "answer", option_ids="light", status="skip")
+    assert response.url == page_url(trip, "?after=mixed")
+    assert landed(client, trip, response).notices() == [words["mixed"]]
+
+    # The words of the session itself are said in the page's own: a code the
+    # page does not know, and the session's own 429.
+    real = services.answer
+    monkeypatch.setattr(
+        services, "answer", refused(ApiError("made_up_by_the_session", "Слова сессии.", 409))
+    )
+    response = send(client, trip, "answer", option_ids="light")
+    assert landed(client, trip, response).notices() == [words["refused"]]
+    monkeypatch.setattr(services, "answer", refused(ApiError("throttled", "Слова сессии.", 429)))
+    response = send(client, trip, "answer", option_ids="light")
+    assert landed(client, trip, response).notices() == [words["busy"]]
+    monkeypatch.setattr(services, "answer", real)
+
+    # A question that has moved on.
+    old = screen(trip, client).fields("answer")
+    assert send(client, trip, "answer", option_ids="light").status_code == 302
+    response = client.post(
+        page_url(trip, "answer"), {**old, "nonce": fresh_nonce(), "option_ids": "light"}
+    )
+    assert landed(client, trip, response).notices() == [words["stale"]]
+
+    # A trip that changed under the screen.
+    old = screen(trip, client).fields("answer")
+    Trip.objects.filter(pk=trip.pk).update(current_revision=5)
+    response = client.post(page_url(trip, "answer"), {**old, "option_ids": "light"})
+    assert landed(client, trip, response).notices() == [words["conflict"]]
+
+    # An answer for an interview that was stopped in the meantime: the form
+    # was read while it still ran.
+    old = screen(trip, client).fields("answer")
+    session.stopped = True
+    response = client.post(page_url(trip, "answer"), {**old, "option_ids": "light"})
+    assert landed(client, trip, response).notices() == [words["stopped_notice"]]
+    session.stopped = False
+
+    # A stop that did not stop; and a second resume on a screen that runs.
+    stale_stop = {**screen(trip, client).fields("stop"), "revision": "99"}
+    response = client.post(page_url(trip, "stop"), stale_stop)
+    assert landed(client, trip, response).notices() == [words["not_stopped"]]
+    assert send(client, trip, "stop").status_code == 302
+    resume = screen(trip, client).fields("resume")
+    assert client.post(page_url(trip, "resume"), resume).status_code == 302
+    response = client.post(page_url(trip, "resume"), resume)
+    assert landed(client, trip, response).notices() == [words["running"]]
+
+    # A barrier of the session.
+    real_interaction = services.interaction
+    monkeypatch.setattr(
+        services, "interaction", refused(ApiError("plan_stale", "Слова сессии.", 409))
+    )
+    response = client.get(page_url(trip))
+    assert response.status_code == 409
+    assert Screen(response.content.decode("utf-8")).notices() == [words["not_ready"]]
+    monkeypatch.setattr(services, "interaction", real_interaction)
+
+    # The story: saved, empty, refused with its text still in the form.
+    response = send(client, trip, "story", text="История, рассказанная один раз.")
+    assert landed(client, trip, response).notices() == [words["saved"]]
+    response = send(client, trip, "story", text="   ")
+    assert landed(client, trip, response).notices() == [words["empty_story"]]
+    monkeypatch.setattr(services, "story", refused(unprocessable("invalid_input", "Нет.", {})))
+    fields = screen(trip, client).fields("story")
+    response = client.post(page_url(trip, "story"), {**fields, "text": "Не сохранилось."})
+    assert response.status_code == 422
+    assert Screen(response.content.decode("utf-8")).notices() == [words["story_not_saved"]]
+
+
+def test_what_the_session_writes_is_escaped_not_interpreted(monkeypatch, en_trip):
+    """The labels, the question, the alt texts and the references are the
+    session's words: they are shown as written, never interpreted — a tag in
+    any of them stays text, and a reference is sent escaped and arrives whole."""
+    hostile = (
+        {
+            **standin.PLAN[0],
+            "question": {
+                "en": 'What about a "<script>" in the question?',
+                "ru": 'А если в вопросе "<script>"?',
+            },
+            "options": (
+                {
+                    "id": 'o"><script>1</script>',
+                    "label": {"en": "A <b>bold</b> chip", "ru": "Жирная метка"},
+                },
+            ),
+            "photos": (
+                {
+                    "asset": 'one"><script>2</script>',
+                    "alt": {"en": "An <em>alt</em>", "ru": "Подпись"},
+                },
+            ),
+        },
+    )
+    standin.install(monkeypatch, standin.Session(steps=hostile))
+    client = page_client(en_trip.owner)
+    page = screen(en_trip, client)
+    assert "<script>" not in page.html
+    assert "<b>" not in page.html and "<em>" not in page.html
+    assert page.said('What about a "<script>" in the question?', "h1")
+    assert page.said("A <b>bold</b> chip", "label")
+    # The alt of the thumbnail is the session's word, shown as written.
+    ((src, alt),) = page.images()
+    assert alt == "An <em>alt</em>"
+    assert src == thumb_of(en_trip, hostile[0], 0)
+    # A reference is sent escaped and arrives as it was written.
+    (chip,) = page.controls("answer", "input", "option_ids")
+    assert chip["value"] == 'o"><script>1</script>'
+    (photo,) = page.controls("answer", "input", "asset")
+    assert photo["value"] == 'asset:one"><script>2</script>'
+
+
+def test_the_trip_page_links_to_the_interview(session, en_trip):
+    client = page_client(en_trip.owner)
+    response = client.get(f"/trips/{en_trip.id}/")
+    assert response.status_code == 200
+    assert f'<a href="{page_url(en_trip)}">' in response.content.decode("utf-8")
+
+
+@pytest.mark.parametrize("command", PAGE_ROUTES[1:])
+def test_a_state_change_without_the_csrf_token_is_refused_on_every_form(session, en_trip, command):
+    """All four forms of the interview enforce the CSRF check, as the
+    middleware does outside tests; nothing reaches the session."""
+    client = page_client(en_trip.owner)
+    if command == "resume":
+        # The resume form is on the stopped screen alone.
+        assert send(client, en_trip, "stop").status_code == 302
+    fields = screen(en_trip, client).fields(command)
     fields.pop("csrfmiddlewaretoken")
-    response = client.post(page_url(ru_trip, "answer"), {**fields, "option_ids": "light"})
+    if command == "answer":
+        fields["option_ids"] = "light"
+    if command == "story":
+        fields["text"] = "A story that never reaches the session."
+    response = client.post(page_url(en_trip, command), fields)
     assert response.status_code == 403
-    assert not session.stored and not session.stopped
+    assert not session.stored
+    assert session.stopped is (command == "resume")
 
 
 def test_a_trip_of_somebody_else_is_one_404_page_on_every_route_and_the_session_is_not_asked(

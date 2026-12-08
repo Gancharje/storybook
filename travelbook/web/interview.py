@@ -86,6 +86,9 @@ NOTICES = {
 REFUSED = "refused"
 NOT_STOPPED = "not_stopped"
 NOT_RESUMED = "not_resumed"
+# Said when a refused resume comes back to a screen that is running: the
+# truth there is that there was nothing to resume.
+RUNNING = "running"
 SAVED = "saved"
 EMPTY_STORY = "empty_story"
 # Only ever answered directly, with the text still in its form — never brought back by a redirect.
@@ -330,7 +333,15 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
     answer_text = text if placed else ""
     story_text = text if draft_form == "story" else ""
     unsent = text if draft_form == "answer" and not placed else ""
-    story_open = bool(text) or shown is None or bool(story_notice) or bool(shown.get("story_open"))
+    # The story opens for its own draft, for the state that has no question,
+    # for what the plan says, and for what the story form has to say — never
+    # for the draft of an answer.
+    story_open = (
+        (draft_form == "story" and bool(text))
+        or shown is None
+        or bool(story_notice)
+        or bool(shown.get("story_open"))
+    )
 
     return {
         "trip": trip,
@@ -431,6 +442,12 @@ def page(request, trip_id):
         context, status = _screen(trip, story_notice=after)
     else:
         context, status = _screen(trip, notice=after if after in AFTER else None)
+    if context["notice"] == NOT_RESUMED and (
+        context["interaction"] is not None and not context["interaction"].get("stopped")
+    ):
+        # A resume that changed nothing, come back to a screen that runs: the
+        # truth there is that the interview was already running.
+        context["notice"] = RUNNING
     return render(request, TEMPLATE, context, status=status)
 
 

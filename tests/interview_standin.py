@@ -27,8 +27,10 @@ how, is the contract's list:
   interview that is finished, not stopped, or may not be resumed.
 
 The same key with the same body answers the first result again and stores
-nothing twice. ``replay="conflict"`` makes that second request a 409 instead,
-which the contract allows a service to answer.
+nothing twice, marked ``replayed`` — the endpoint answers it with
+``Idempotency-Key-Replayed``, as the trips API marks one.
+``replay="conflict"`` makes that second request a 409 instead, which the
+contract allows a service to answer.
 
 A step of the plan may carry ``context_only``: the photo chosen there is a
 context choice, not the leading photo of a theme; the interaction carries
@@ -538,7 +540,9 @@ class Session:
 
     def _repeated(self, trip, name, command, key):
         """The result of the first command with this key, when the same command
-        comes again; 409 for the key with another body. ``None`` for a new key."""
+        comes again — marked as the replay it is, so the endpoint answers it
+        with ``Idempotency-Key-Replayed``, as the trips API marks one; 409 for
+        the key with another body. ``None`` for a new key."""
         body = (
             name,
             tuple(
@@ -550,7 +554,7 @@ class Session:
         if first is None:
             return None
         if first[0] == body and self.replay == "replay":
-            return copy.deepcopy(first[1])
+            return {**copy.deepcopy(first[1]), "replayed": True}
         raise conflict(KEY_REUSE)
 
     def _keep(self, trip, name, command, key, result) -> None:

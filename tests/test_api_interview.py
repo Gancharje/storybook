@@ -339,6 +339,10 @@ def test_the_same_key_and_body_answer_the_first_result_again_and_store_once(sess
     again = post(client, path, body)
     assert first.status_code == again.status_code == 201
     assert again.content == first.content
+    # The replay is named as one, as the trips API names it; a first answer
+    # carries no such header.
+    assert "Idempotency-Key-Replayed" not in first
+    assert again["Idempotency-Key-Replayed"] == "true"
     assert len(session.stored) == 1
     # Both reached the session; the second was answered from the receipt.
     assert [name for name, _given in session.calls].count("answer") == 2
