@@ -104,7 +104,7 @@ def boundary(trip, session) -> dict[str, Any]:
 # --- What the gateway is given -----------------------------------------------------
 
 
-def make_validator(trip, revision: int, found: l4.Read) -> Validator:
+def make_validator(trip, revision: int, shown: l4.Shown) -> Validator:
     """The service validators of L4 for one call.
 
     First the rules that need the answer alone, against what this call was
@@ -116,7 +116,7 @@ def make_validator(trip, revision: int, found: l4.Read) -> Validator:
     """
 
     def validate(response: Mapping[str, Any]) -> list:
-        return l4.validate(trip, revision, response, found)
+        return l4.validate(trip, revision, response, shown)
 
     return validate
 
