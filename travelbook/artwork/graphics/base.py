@@ -37,10 +37,14 @@ FONT = "Lato, Noto Serif, sans-serif"
 MIN_TYPE_MM = 8.5 * 25.4 / 72
 
 # The measure of a letter, as a share of its size: the estimate the package
-# wraps lines and measures text boxes with. It reads no meaning and measures
-# no font file; a renderer that cannot fit a label under this estimate
-# refuses instead of guessing smaller.
+# wraps lines with. It reads no meaning and measures no font file.
 LETTER = 0.52
+
+# The measure a fit check uses: the widest letter the style was seen to draw
+# (0.64 em in the rendered samples), a little above it, so a text that passes
+# a fit check cannot leave its box by under-measuring. PR-28 measures real
+# glyphs; until then every fit check is done at this bound.
+LETTER_MAX = 0.70
 
 
 @dataclass(frozen=True, slots=True)

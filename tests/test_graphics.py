@@ -39,10 +39,14 @@ def req(component_type: str, payload: dict, *, producer: str = "L3", subject: st
     )
 
 
-# A slot of its own for the families the shared one is too small for: the
-# callout anchors to another subject, and the process draws its numbered
-# circles with the minimum type of spec/04.
-SLOTS = {"I05": Slot(60.0, 30.0, "asset:a1"), "I08": Slot(80.0, 40.0, "topic:t1")}
+# A slot of its own for the families the shared one cannot take: the callout
+# anchors to another subject, the favorite's contract ratio is 3:1 to 5:1,
+# and the process draws its numbered circles at the minimum type of spec/04.
+SLOTS = {
+    "I03": Slot(70.0, 14.0, "claim:c1"),  # 5:1
+    "I05": Slot(64.0, 30.0, "asset:a1"),
+    "I08": Slot(80.0, 40.0, "topic:t1"),
+}
 
 
 def slot_for(component_type: str) -> Slot:
@@ -463,7 +467,8 @@ def test_a_negative_value_is_refused():
 
 
 def test_every_icon_of_the_vocabulary_renders():
-    slot = Slot(30.0, 30.0)
+    # wide enough for the longest name at the fit bound of the style
+    slot = Slot(50.0, 30.0)
     for name in ICONS:
         made = render(
             req("I02", {"claim_ref": "claim:c1", "icon_key": name, "label": name}),
@@ -773,6 +778,21 @@ def test_chart_labels_below_the_minimum_type_are_refused():
     assert raised.value.code == "does_not_fit"
 
 
+def test_a_fit_check_measures_wide_letters_at_the_bound():
+    # The fit measure is an upper bound (0.70 em, above the widest letter the
+    # samples showed), not the average the wrapping packs with: a label the
+    # average calls fitting is refused when the bound puts it past the slot.
+    wide = "а" * 14  # the wrap accepts 14; the bound measures them wider
+    with pytest.raises(Refusal) as raised:
+        render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": wide}), SLOT)
+    assert raised.value.code == "does_not_fit"
+    fitting = "а" * 11
+    made = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": fitting}), SLOT)
+    assert fitting in made.contents
+    for text in made.texts:
+        assert text.x + text.width <= SLOT.width_mm + 0.2
+
+
 @pytest.mark.parametrize(
     ("icon_key", "radius"),
     [("heat", "0.7"), ("bus", "0.6"), ("train", "0.9"), ("photo", "0.5")],
@@ -807,7 +827,8 @@ def test_no_number_is_inferred_from_a_description():
         "scale_max": None,
         "unit": None,
     }
-    made = render(req("I01", payload), SLOT)
+    # a taller card: the long label wraps to four lines at the fit bound
+    made = render(req("I01", payload), Slot(60.0, 44.0))
     for text in (*made.contents, *_text_nodes(made)):
         assert not any(char.isdigit() for char in text)
 

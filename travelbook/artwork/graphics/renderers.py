@@ -32,7 +32,7 @@ from travelbook.artwork.graphics.base import (
     HAIRLINE,
     INK,
     INK_SOFT,
-    LETTER,
+    LETTER_MAX,
     MIN_TYPE_MM,
     PAPER,
     Graphic,
@@ -100,9 +100,7 @@ def _contract(component_type: str, payload: Mapping) -> None:
 
 # -- drawing helpers -------------------------------------------------------
 
-# The measure of a letter, as a share of its size, for wrapping only: the
-# estimate breaks lines; it reads no meaning and drops no word.
-_LETTER = LETTER
+# -- drawing helpers -------------------------------------------------------
 
 
 def _finish(doc: Document, **kwargs: object) -> Graphic:
@@ -125,9 +123,10 @@ def _finish(doc: Document, **kwargs: object) -> Graphic:
 
 
 def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
-    """Break a label over lines of an estimated measure. The lines together
-    carry every character of the label; nothing is rounded to fit."""
-    per_line = max(1, int(width_mm / (size_mm * _LETTER)))
+    """Break a label over lines of an upper-bound measure. The lines together
+    carry every character of the label; a word longer than a line stands
+    alone on it, and the slot check refuses what even that cannot place."""
+    per_line = max(1, int(width_mm / (size_mm * LETTER_MAX)))
     lines: list[str] = []
     for paragraph in content.split("\n"):
         current = ""
@@ -138,9 +137,6 @@ def _wrap(content: str, width_mm: float, size_mm: float) -> list[str]:
                 continue
             if current:
                 lines.append(current)
-            while len(word) > per_line:
-                lines.append(word[:per_line])
-                word = word[per_line:]
             current = word
         lines.append(current)
     return lines
@@ -296,7 +292,7 @@ def _rating(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         # the slot, so the label is clamped inside it -- the marker stays
         # where the scale says, the label does not leave the card. A value
         # too wide for the whole slot is refused below (``does_not_fit``).
-        half = len(value_line) * value_size * _LETTER / 2
+        half = len(value_line) * value_size * LETTER_MAX / 2
         label_x = min(max(marker_x, half + 0.4), slot.width_mm - half - 0.4)
         doc.text(
             label_x,
@@ -403,7 +399,7 @@ def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     )
     value_line = f"{quantity.text(value)} {unit}"
     # the number fits its slot: the estimate is of the measure, not the value
-    fit = slot.width_mm * 0.92 / (len(value_line) * _LETTER)
+    fit = slot.width_mm * 0.92 / (len(value_line) * LETTER_MAX)
     doc.text(
         slot.width_mm * 0.5,
         slot.height_mm * 0.6,
@@ -1059,7 +1055,7 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     placed: list[tuple[float, float, float, float]] = []
     for start, end, relation in relations:
         (x1, y1), (x2, y2) = positions[start], positions[end]
-        halo_w = max(8.0, len(relation) * relation_size * _LETTER + 2.4)
+        halo_w = max(8.0, len(relation) * relation_size * LETTER_MAX + 2.4)
         halo_h = relation_size * 2
         lines = [
             segment

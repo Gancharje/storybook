@@ -20,16 +20,12 @@ from travelbook.artwork.graphics.base import (
     HAIRLINE,
     INK,
     INK_SOFT,
-    LETTER,
+    LETTER_MAX,
     MIN_TYPE_MM,
     PAPER,
     Refusal,
 )
 from travelbook.artwork.graphics.svg import Document, coord
-
-# The measure of a letter for the fit checks of the drawings here, as the
-# graphics package shares it.
-_LETTER = LETTER
 
 # Drawn for this project; no third-party art is imported or bundled. The line
 # is provenance for the release record. It does not reach a page record here:
@@ -116,7 +112,7 @@ def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
         )
     if any(char.isdigit() for char in inscription):
         raise Refusal("payload", "a stamp is never dated: its inscription carries no digit")
-    size = min(h * 0.32, (w - 6.0) / (len(inscription) * _LETTER))
+    size = min(h * 0.32, (w - 6.0) / (len(inscription) * LETTER_MAX))
     if size < MIN_TYPE_MM:
         raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
     cx, cy = w * 0.5, h * 0.5
