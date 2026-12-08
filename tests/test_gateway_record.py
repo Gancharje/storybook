@@ -42,6 +42,8 @@ THE_COLUMNS = {
     "stage",
     "reserved_at",
     "settled_at",
+    # PR-22: the UUID of the provider task of an image attempt.
+    "task_uuid",
 }
 
 # What may hold text: fixed vocabularies, ids, digests, versions -- and one
@@ -88,6 +90,15 @@ def test_the_record_has_exactly_the_agreed_columns():
     key = ModelCall._meta.get_field("job")
     assert key.related_model is Job and key.null is True
     assert key.remote_field.on_delete.__name__ == "CASCADE"
+
+
+@pytest.mark.django_db
+def test_a_task_uuid_is_one_attempts_alone():
+    """PR-22: where a task UUID is written, no other attempt holds it --
+    one task of the provider is one row's, and a recovery polls instead of
+    submitting again."""
+    ModelCall.objects.create(**fields(), task_uuid="00000000-0000-4000-8000-000000000001")
+    refused(task_uuid="00000000-0000-4000-8000-000000000001")
 
 
 @pytest.mark.django_db
