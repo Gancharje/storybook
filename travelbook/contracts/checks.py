@@ -282,28 +282,36 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
 
 
 
-# The bidi controls of Cf: the characters that silently reorder what is
-# shown. Every other format character of Cf is text like any other.
+# The bidirectional controls: they can make text read other than it is, so
+# they are refused where every other format character is kept as typed.
 _BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def unstorable(text: object) -> str | None:
-    """The code point of ``text`` that cannot be stored, named as ``U+202E``,
-    or None. It is a lone surrogate (the category Cs); a control character
-    (Cc) other than tabulator, line break and carriage return; or one of the
-    nine bidi controls of Cf. Every other format character of Cf -- the zero
-    width joiner and non-joiner, the zero width space, the soft hyphen,
-    U+200E and U+200F -- is storable and is kept as typed: a family emoji is
-    joined by U+200D. The one rule of the project: the knowledge services
-    apply it to what they store, the validators of a layer say it before a
-    call is paid for, and the catalog applies it to the text of a component."""
+    """The first character of ``text`` that the records of a trip and the
+    texts of components cannot keep as it was typed, or None when every
+    character can: a lone surrogate, a control character other than the line
+    breaks a record keeps (newline, tabulator, return), or one of the
+    bidirectional controls, which can make text read other than it is. Every
+    other format character is kept as typed -- the zero-width joiner of a
+    family emoji, the zero-width non-joiner, the zero-width space, the soft
+    hyphen, the marks U+200E and U+200F. The validators of a layer say it of
+    an answer, and the services say it again, with the same words, when they
+    write what the answer asked for."""
     if not isinstance(text, str):
         return None
     for char in text:
         category = unicodedata.category(char)
-        if category == "Cs" or (category == "Cc" and char not in "\n\t\r") or char in _BIDI_CONTROLS:
-            return f"U+{ord(char):04X}"
+        if category == "Cs" or char in _BIDI_CONTROLS:
+            return char
+        if category == "Cc" and char not in "\n\t\r":
+            return char
     return None
+
+
+def named(character: str) -> str:
+    """The code point of a refused character, as a refusal of it names it."""
+    return f"U+{ord(character):04X}"
 
 
 __all__ = [
@@ -319,6 +327,7 @@ __all__ = [
     "local_id_problems",
     "local_ids",
     "members",
+    "named",
     "reference_problems",
     "unstorable",
 ]

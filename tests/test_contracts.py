@@ -958,7 +958,7 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
 
 
 @pytest.mark.parametrize(
-    ("text", "named"),
+    ("text", "refused"),
     [
         ("ordinary text", None),
         ("tab\tline\nbreak\rand another", None),
@@ -968,13 +968,13 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
         ("directional marks \u200e and \u200f", None),
         ("a family emoji \U0001F468\u200d\U0001F469", None),
         ("a presentation selector \ufe00", None),
-        ("null \x00", "U+0000"),
-        ("vertical tab \x0b", "U+000B"),
-        ("form feed \x0c", "U+000C"),
-        ("escape \x1b", "U+001B"),
-        ("lone surrogate \ud800", "U+D800"),
-        ("bidi override \u202e", "U+202E"),
-        ("bidi isolate \u2067", "U+2067"),
+        ("null \x00", "\x00"),
+        ("vertical tab \x0b", "\x0b"),
+        ("form feed \x0c", "\x0c"),
+        ("escape \x1b", "\x1b"),
+        ("lone surrogate \ud800", "\ud800"),
+        ("bidi override \u202e", "\u202e"),
+        ("bidi isolate \u2067", "\u2067"),
     ],
     ids=[
         "text",
@@ -994,11 +994,15 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
         "bidi-isolate-refused",
     ],
 )
-def test_the_one_rule_of_a_storable_text(text, named):
-    """``unstorable`` refuses exactly a lone surrogate, a control character
-    other than tabulator, line break and carriage return, and the nine bidi
-    controls of Cf (U+202A–U+202E, U+2066–U+2069), and names the code point.
-    Every other format character of Cf -- the zero width joiner and
-    non-joiner, the zero width space, the soft hyphen, U+200E and U+200F --
-    is storable and is kept as typed: a family emoji is joined by U+200D."""
-    assert checks.unstorable(text) == named
+def test_the_one_rule_of_a_storable_text(text, refused):
+    """``unstorable`` returns the first character it refuses -- exactly a lone
+    surrogate, a control character other than tabulator, line break and
+    carriage return, and the nine bidi controls of Cf (U+202A–U+202E,
+    U+2066–U+2069) -- and None when every character is kept as typed. Every
+    other format character of Cf -- the zero width joiner and non-joiner, the
+    zero width space, the soft hyphen, U+200E and U+200F -- is text like any
+    other: a family emoji is joined by U+200D. ``named`` says the code point
+    a refusal shows."""
+    assert checks.unstorable(text) == refused
+    if refused is not None:
+        assert checks.named(refused) == f"U+{ord(refused):04X}"

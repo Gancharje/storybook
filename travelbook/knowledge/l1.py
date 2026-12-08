@@ -33,7 +33,7 @@ from django.conf import settings
 
 from travelbook.catalog import registry
 from travelbook.catalog.services import PAYLOAD_REFS
-from travelbook.contracts.checks import envelope_problems, local_ids, members, unstorable
+from travelbook.contracts.checks import envelope_problems, local_ids, members, named, unstorable
 from travelbook.contracts.loader import digest, payload_problems, prompt, roles, schema
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import Ref
@@ -295,9 +295,10 @@ def _storable_problems(value: object, at: str, name: str, problems: Problems) ->
     a request -- its description, its visual constraints and the description
     its payload carries. Said here, so that the one repair mends it before the
     call is paid for instead of the answer being thrown away after it."""
-    reason = unstorable(value)
-    if reason:
-        problems.add(at, "text", f"{name} holds {reason}, a character that cannot be stored")
+    if (character := unstorable(value)) is not None:
+        problems.add(
+            at, "text", f"{name} holds {named(character)}, a character that cannot be stored"
+        )
 
 
 def _request_problems(
