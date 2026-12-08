@@ -21,7 +21,7 @@ from travelbook.contracts import loader
 from travelbook.contracts.checks import EVIDENCE_KINDS
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import KINDS, Ref
-from travelbook.editorial.snapshot import Snapshot, thaw
+from travelbook.editorial.snapshot import Snapshot, band_range, thaw
 from travelbook.editorial.writing import (
     INPUT_CHAR_BUDGET,
     LINK_KINDS,
@@ -31,7 +31,6 @@ from travelbook.editorial.writing import (
     TextToWrite,
     WrittenText,
     WrittenUnit,
-    band_range,
     build_write_input,
     prompt_version,
     system_text,
@@ -373,7 +372,7 @@ def test_the_data_is_the_plan_the_unit_and_nothing_else_of_the_trip():
                 "scope_ref": "memory:m01",
                 "source_refs": ["answer:a05"],
                 "word_band": "short",
-                "words": [20, 80],
+                "words": [8, 40],
                 "purpose": "Короткое воспоминание",
             },
         ],
@@ -604,7 +603,7 @@ def test_the_word_range_of_a_text_is_what_the_snapshot_offers_its_band():
         ("T10", "pull", "micro", (1, 12)),
         ("T05", "impression", "short", (10, 40)),
         ("T05", "impression", "medium", (41, 90)),
-        ("T07", "story", "short", (20, 80)),
+        ("T07", "story", "short", (8, 40)),
         ("T07", "story", "medium", (81, 200)),
         ("T07", "story", "long", (201, 500)),
         ("T02", "intro", "short", (15, 40)),
@@ -613,7 +612,7 @@ def test_the_word_range_of_a_text_is_what_the_snapshot_offers_its_band():
     ]:
         assert band in view.bands_for(type_, role)
         assert band_range(view, type_, role, band) == words, (type_, role, band)
-    assert [text.words for text in a_write("u02").expected] == [(1, 6), (20, 80)]
+    assert [text.words for text in a_write("u02").expected] == [(1, 6), (8, 40)]
     assert [text.words for text in a_write("u01").expected] == [(1, 6), (10, 40)]
 
 

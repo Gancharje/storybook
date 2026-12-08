@@ -32,6 +32,7 @@ L5 (PR-18) and the human gate: a valid reference is not proof of a fact.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -43,9 +44,9 @@ from travelbook.contracts.quotes import quote_problem
 from travelbook.core.refs import Ref
 from travelbook.editorial.snapshot import thaw
 
-# The fields of the layout and what a position looks like in words are those
-# of the plan: the same two things are refused here, with the words of a write.
-from travelbook.editorial.validation import _COORDINATES, LAYOUT_FIELDS
+# The fields of the layout are those of the plan: the same fields are refused
+# here, with the words of a write.
+from travelbook.editorial.validation import LAYOUT_FIELDS
 
 if TYPE_CHECKING:
     from travelbook.editorial.writing import Expected, WriteInput
@@ -55,6 +56,30 @@ MESSAGE = "The text does not satisfy the contract."
 
 # The types whose text is an exact quote by what the catalog says of them.
 QUOTE_TYPES = frozenset({"T06", "T08"})
+
+# The word bands are approximate (spec/03): a text within this share of a
+# band's width is admitted on either side of it, by at least one word. The
+# bands in a snapshot are estimates, not the measured ones; those come with
+# the template library (PR-23) and are re-validated against it (ADR-0046).
+BAND_TOLERANCE = 0.1
+
+
+def band_admits(words: tuple[int, int]) -> tuple[int, int]:
+    """What a band admits: ``[low, high]`` widened on either side by the
+    tolerance of the bands -- a tenth of the band's width, at least one word."""
+    low, high = words
+    slack = max(1, round(BAND_TOLERANCE * (high - low)))
+    return (low - slack, high + slack)
+
+
+# A position or a size written in words: an axis with a number, two to four
+# numbers in brackets, the names of a box. The plan is held to the same rule
+# by its own validator; the pattern is stated here for the text of a write.
+_COORDINATES = re.compile(
+    r"\b[xy]\s*[=:]\s*-?\d"
+    r"|\[\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*(?:,\s*-?\d+(?:\.\d+)?\s*){0,2}\]"
+    r"|\bbbox\b|\brect_mm\b|\b[xy]_mm\b"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,14 +210,16 @@ def _quote(
 
 
 def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
-    low, high = spec.words
+    admitted_low, admitted_high = band_admits(spec.words)
     words = count_words(text)
-    if not low <= words <= high:
+    if not admitted_low <= words <= admitted_high:
+        slack = admitted_high - spec.words[1]
         problems.add(
             f"{at}.text",
             "word_band",
             f"the text has {words} words; the {spec.band} band of a {spec.type} {spec.role} "
-            f"text is {low} to {high} words",
+            f"text is {spec.words[0]} to {spec.words[1]} words, and a text within {slack} "
+            f"word{'s' if slack != 1 else ''} of it is accepted",
         )
     if any(unicodedata.category(char) in ("Cc", "Cs") and char not in "\n\t" for char in text):
         problems.add(
@@ -302,11 +329,13 @@ def write_validator(source: WriteInput):
 
 
 __all__ = [
+    "BAND_TOLERANCE",
     "MESSAGE",
     "QUOTE_TYPES",
     "SCHEMA",
     "Block",
     "ReadWrite",
+    "band_admits",
     "count_words",
     "read_write",
     "write_problems",

@@ -28,18 +28,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
 from travelbook.catalog import registry
 from travelbook.contracts.checks import EVIDENCE_KINDS
-from travelbook.contracts.loader import component_types, digest, prompt, roles, schema
+from travelbook.contracts.loader import digest, prompt, schema
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import Ref
-from travelbook.editorial.snapshot import BANDS, Snapshot, supplied_in
+from travelbook.editorial.snapshot import Snapshot, band_range, supplied_in
 from travelbook.editorial.write_validation import QUOTE_TYPES, write_problems
 from travelbook.gateway.interface import Prompt
 
@@ -65,8 +65,6 @@ _ORIGINALS = {
     "asset": "photos",
     "observation": "observations",
 }
-_TYPE_AND_ROLE = ("type", "role")
-_TYPES_AND_ROLES = frozenset((*component_types(), *roles()))
 
 
 @cache
@@ -234,71 +232,6 @@ def _dumps(value: Any) -> str:
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-# --- The word range of a capacity band -------------------------------------------
-
-
-def _selectors(key: object) -> frozenset[str]:
-    """The type or role a key names (``T05``, ``impression``); nothing for any
-    other key."""
-    return frozenset({key}) if isinstance(key, str) and key in _TYPES_AND_ROLES else frozenset()
-
-
-def _range(holder: object) -> tuple[int, int] | None:
-    """``(at least, at most)`` words, read where a band states it: a pair of
-    its own, or under ``words`` as a pair or as ``min`` and ``max``."""
-    words = holder
-    if isinstance(holder, Mapping):
-        words = holder.get("words")
-        if isinstance(words, Mapping):
-            words = [words.get("min"), words.get("max")]
-    if (
-        isinstance(words, list | tuple)
-        and len(words) == 2
-        and all(isinstance(count, int) and not isinstance(count, bool) for count in words)
-        and 1 <= words[0] <= words[1]
-    ):
-        return (words[0], words[1])
-    return None
-
-
-def _offered(node: object, labels: frozenset[str] = frozenset()) -> Iterable:
-    """``(what a band is filed under, the band, where its range is written)``
-    for every capacity band named anywhere in ``text_capacity_bands``, whatever
-    its shape -- read as ``Snapshot`` reads it to say which bands exist."""
-    if isinstance(node, Mapping):
-        row = frozenset(
-            value
-            for key, value in node.items()
-            if key in _TYPE_AND_ROLE and isinstance(value, str) and value in _TYPES_AND_ROLES
-        )
-        for key, value in node.items():
-            if key in BANDS:
-                yield labels | row, key, value if _range(value) else node
-            elif isinstance(value, str) and value in BANDS:
-                yield labels | row, value, node
-            else:
-                yield from _offered(value, labels | row | _selectors(key))
-    elif isinstance(node, list | tuple):
-        for item in node:
-            yield from _offered(item, labels)
-
-
-def band_range(view: Snapshot, component_type: str, role: str, band: str) -> tuple[int, int] | None:
-    """The words a text of this type in this role may have in this band: what
-    every place that offers the band says, intersected. None when the band is
-    offered without a word range, or is not offered at all."""
-    wanted = {component_type, role}
-    spans = [
-        span
-        for labels, name, holder in _offered(view.data["text_capacity_bands"])
-        if name == band and labels <= wanted and (span := _range(holder)) is not None
-    ]
-    if not spans:
-        return None
-    low, high = max(span[0] for span in spans), min(span[1] for span in spans)
-    return (low, high) if low <= high else None
 
 
 # --- What the unit may cite ------------------------------------------------------
@@ -518,7 +451,6 @@ __all__ = [
     "WriteInput",
     "WrittenText",
     "WrittenUnit",
-    "band_range",
     "build_write_input",
     "prompt_version",
     "system_text",

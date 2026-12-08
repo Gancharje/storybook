@@ -235,27 +235,32 @@ def test_pe17_a_photo_without_a_memory_in_a_short_band():
     assert [count_words(item["text"]) for item in THE_FIRST["blocks"]] == [2, 10]
     source = a_write("u01")
     assert source.expected[1].words == (10, 40)
-    # One word fewer is under the band.
+    # A band is approximate (spec/03): what it admits is the band widened by
+    # its tolerance, here three words; below that, the text is refused.
     shorter = copy.deepcopy(THE_FIRST)
-    shorter["blocks"][1]["text"] = "Не все блюда пришлись по вкусу: некоторые показались острыми."
-    assert count_words(shorter["blocks"][1]["text"]) == 9
-    assert codes(problems_of(shorter, "u01")[0]) == [("$.blocks[1].text", "word_band")]
-
-
-def test_the_story_of_the_handoff_has_eight_words_and_the_synthetic_band_begins_at_twenty():
-    """Recorded as it is. The handoff defines no band numbers; the numbers of
-    ``sparse_snapshot.json`` were written for the tests of the plan. Against
-    them the example story is too short, and the refusal says so."""
-    assert count_words(STORY) == 8
-    problems, _source = problems_of(THE_SECOND)
+    shorter["blocks"][1]["text"] = "Не все блюда пришлись по вкусу"
+    assert count_words(shorter["blocks"][1]["text"]) == 6
+    problems = problems_of(shorter, "u01")[0]
     assert codes(problems) == [("$.blocks[1].text", "word_band")]
     assert problems[0].message == (
-        "the text has 8 words; the short band of a T07 story text is 20 to 80 words"
+        "the text has 6 words; the short band of a T05 impression text is 10 to 40 words, "
+        "and a text within 3 words of it is accepted"
     )
 
 
+def test_the_story_of_the_handoff_is_admitted_by_the_band_of_the_fixture():
+    """The handoff defines no band numbers; the numbers of ``sparse_snapshot``
+    are the lane's, and its short story band admits the handoff's own example
+    as it is: eight words, inside a band of eight to forty. Whether the real
+    bands of the templates admit it is known when PR-23 delivers them."""
+    assert count_words(STORY) == 8
+    problems, source = problems_of(THE_SECOND)
+    assert problems == []
+    assert source.expected[1].words == (8, 40)
+
+
 def test_the_second_write_of_the_handoff_is_accepted_where_its_band_admits_it():
-    problems, source = problems_of(THE_SECOND, snapshot=story_admits(8))
+    problems, source = problems_of(THE_SECOND)
     assert problems == []
     read = read_write(THE_SECOND, source)[1]
     assert [(item.spec.local_id, item.spec.type, item.spec.role) for item in read.blocks] == [
@@ -263,10 +268,10 @@ def test_the_second_write_of_the_handoff_is_accepted_where_its_band_admits_it():
         ("story", "T07", "story"),
     ]
     assert all(tuple(map(str, item.sources)) == ("answer:a05",) for item in read.blocks)
-    # One word under: refused by the band it was given.
-    assert codes(problems_of(THE_SECOND, snapshot=story_admits(9))[0]) == [
-        ("$.blocks[1].text", "word_band")
-    ]
+    # Below what the band admits: refused by the band it was given.
+    under = the_second()
+    under["blocks"][1]["text"] = " ".join(["слово"] * 4)
+    assert codes(problems_of(under)[0]) == [("$.blocks[1].text", "word_band")]
 
 
 def test_the_example_is_compared_with_what_its_plan_and_survey_say():
@@ -430,7 +435,9 @@ def test_a_reference_is_checked_against_the_input_and_never_against_the_registry
 
     monkeypatch.setattr(reading, "resolve", asked)
     assert problems_of(THE_FIRST, "u01")[0] == []
-    assert codes(problems_of(THE_SECOND)[0]) == [("$.blocks[1].text", "word_band")]
+    outside = the_second()
+    outside["blocks"][1]["text"] = " ".join(["слово"] * 100)
+    assert codes(problems_of(outside)[0]) == [("$.blocks[1].text", "word_band")]
 
 
 # --- Visual links -----------------------------------------------------------------------
@@ -625,21 +632,25 @@ def test_how_words_are_counted(text, words):
     [
         (0, "length"),  # an empty text: the contract itself refuses it
         (1, "word_band"),
-        (19, "word_band"),
-        (20, None),
-        (80, None),
-        (81, "word_band"),
+        (4, "word_band"),  # one word below what the band admits
+        (5, None),  # low - tolerance: the edge of what the band admits
+        (43, None),  # high + tolerance
+        (44, "word_band"),  # one word beyond it
         (200, "word_band"),
     ],
 )
 def test_the_length_is_inside_the_word_band(count, code):
+    """The band of the fixture is eight to forty words. A band is approximate
+    (spec/03): it admits three words more or fewer, the tolerance of its
+    width, and the edges themselves are tested here."""
     output = the_second()
     output["blocks"][1]["text"] = " ".join(["слово"] * count)
     problems, _source = problems_of(output)
     assert codes(problems) == ([("$.blocks[1].text", code)] if code else [])
     if code == "word_band":
         assert problems[0].message == (
-            f"the text has {count} words; the short band of a T07 story text is 20 to 80 words"
+            f"the text has {count} words; the short band of a T07 story text is 8 to 40 words, "
+            "and a text within 3 words of it is accepted"
         )
 
 
@@ -651,17 +662,18 @@ def test_a_text_outside_its_band_is_refused_whole_and_never_cut():
     problems, source = problems_of(output)
     assert codes(problems) == [("$.blocks[1].text", "word_band")]
     assert problems[0].message == (
-        "the text has 81 words; the short band of a T07 story text is 20 to 80 words"
+        "the text has 81 words; the short band of a T07 story text is 8 to 40 words, "
+        "and a text within 3 words of it is accepted"
     )
-    assert source.expected[1].words == (20, 80)
+    assert source.expected[1].words == (8, 40)
 
 
 def test_the_band_of_each_text_is_the_one_offered_for_its_own_type_and_role():
     view_bands = sparse()["text_capacity_bands"]
     assert view_bands["title"]["micro"]["words"] == [1, 6]
     output = the_second()
-    output["blocks"][0]["text"] = "Один два три четыре пять шесть семь"  # seven words
-    problems, _source = problems_of(output, snapshot=story_admits(8))
+    output["blocks"][0]["text"] = "Один два три четыре пять шесть семь восемь"  # eight words
+    problems, _source = problems_of(output)
     assert codes(problems) == [("$.blocks[0].text", "word_band")]
     assert "the micro band of a T10 title text is 1 to 6 words" in problems[0].message
 

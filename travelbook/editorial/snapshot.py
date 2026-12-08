@@ -161,17 +161,35 @@ def _selectors(key: str) -> frozenset[str]:
     return frozenset({key}) if key in _TYPES_AND_ROLES else frozenset()
 
 
-def _offers(
-    node: object, labels: frozenset[str] = frozenset()
-) -> Iterator[tuple[frozenset[str], str]]:
-    """``(what a band is filed under, the band)`` for every capacity band
-    named anywhere in ``text_capacity_bands``, whatever its shape.
+def _range(holder: object) -> tuple[int, int] | None:
+    """``(at least, at most)`` words, read where a band states it: a pair of
+    its own, or under ``words`` as a pair or as ``min`` and ``max``."""
+    words = holder
+    if isinstance(holder, Mapping):
+        words = holder.get("words")
+        if isinstance(words, Mapping):
+            words = [words.get("min"), words.get("max")]
+    if (
+        isinstance(words, list | tuple)
+        and len(words) == 2
+        and all(isinstance(count, int) and not isinstance(count, bool) for count in words)
+        and 1 <= words[0] <= words[1]
+    ):
+        return (words[0], words[1])
+    return None
+
+
+def _offered(node: object, labels: frozenset[str] = frozenset()) -> Iterator:
+    """``(what a band is filed under, the band, where its range is written)``
+    for every capacity band named anywhere in ``text_capacity_bands``, whatever
+    its shape. This is the one reader of the bands: ``bands_for`` says which
+    are offered, and ``band_range`` says what an offered band admits.
 
     A band is filed under the types and roles on its way: those of the keys it
     is nested in (``{"title": {"micro": …}}``, ``{"T07": {"story": …}}``) and
     those of the ``type`` and ``role`` fields of the row it is written in.
     """
-    if isinstance(node, dict):
+    if isinstance(node, Mapping):
         row = frozenset(
             value
             for key, value in node.items()
@@ -179,14 +197,34 @@ def _offers(
         )
         for key, value in node.items():
             if key in BANDS:
-                yield labels | row, key
+                yield labels | row, key, value if _range(value) else node
+            elif isinstance(value, str) and value in BANDS:
+                yield labels | row, value, node
             else:
-                yield from _offers(value, labels | row | _selectors(key))
-    elif isinstance(node, list):
+                yield from _offered(value, labels | row | _selectors(key))
+    elif isinstance(node, list | tuple):
         for item in node:
-            yield from _offers(item, labels)
+            yield from _offered(item, labels)
     elif isinstance(node, str) and node in BANDS:
-        yield labels, node
+        # A band named bare, in a list: no word range is stated where it is.
+        yield labels, node, node
+
+
+def band_range(view: Snapshot, component_type: str, role: str, band: str) -> tuple[int, int] | None:
+    """The words a text of this type in this role may have in this band, as
+    the one reader of ``text_capacity_bands`` states them: what every place
+    that offers the band says, intersected. None when the band is offered
+    without a word range, or is not offered at all."""
+    wanted = {component_type, role}
+    spans = [
+        span
+        for labels, name, holder in view._bands
+        if name == band and labels <= wanted and (span := _range(holder)) is not None
+    ]
+    if not spans:
+        return None
+    low, high = max(span[0] for span in spans), min(span[1] for span in spans)
+    return (low, high) if low <= high else None
 
 
 def _listed(data: Mapping, key: str, problems: Problems, name: str) -> list[Ref]:
@@ -261,7 +299,9 @@ class Snapshot:
                     "ref",
                     f"{ref} is protected by the user and the snapshot supplies no such record",
                 )
-        self._bands = frozenset(_offers(self.data["text_capacity_bands"]))
+        # The offers are kept as they come: a band may be named in several
+        # places, and ``band_range`` reads what every place says of it.
+        self._bands = tuple(_offered(self.data["text_capacity_bands"]))
         if not self._bands:
             problems.add(
                 "$.text_capacity_bands",
@@ -282,9 +322,11 @@ class Snapshot:
         }
 
     def bands_for(self, component_type: str, role: str) -> frozenset[str]:
-        """The capacity bands offered for a text of this type in this role."""
+        """The capacity bands offered for a text of this type in this role,
+        whether or not a range is written with them: ``band_range`` reads what
+        an offered band admits."""
         wanted = {component_type, role}
-        return frozenset(band for labels, band in self._bands if labels <= wanted)
+        return frozenset(band for labels, band, _holder in self._bands if labels <= wanted)
 
 
 __all__ = [
@@ -295,6 +337,7 @@ __all__ = [
     "MESSAGE",
     "PROTECTED",
     "Snapshot",
+    "band_range",
     "identity_of",
     "ref_of",
     "reference_key",
