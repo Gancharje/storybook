@@ -164,7 +164,11 @@ def test_the_library_holds_exactly_the_ten_golden_templates():
 
 
 def test_the_package_directory_holds_one_file_per_template():
-    expected = {f"{tid}.json" for tid in ALL_IDS} | {"styles.json", "library.schema.json"}
+    expected = {f"{tid}.json" for tid in ALL_IDS} | {
+        "styles.json",
+        "styles.schema.json",
+        "library.schema.json",
+    }
     assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
 
 
@@ -377,7 +381,10 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
     assert len(fixtures) >= 18
     for path in fixtures:
         document = json.loads(path.read_bytes())
-        assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
+        # case_description_missing.json is the one fixture that may not carry
+        # the label: the missing description is the refusal under test
+        if path.name != "case_description_missing.json":
+            assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
 
 
 # Every refusal case: the fixture stem and the one code the validator names.
@@ -424,6 +431,7 @@ REFUSED_CASES = (
     ("bad_binding_role", "bad_binding_role"),
     ("fit_missing", "fit_missing"),
     ("dpi_missing", "dpi_missing"),
+    ("description_missing", "schema_violation"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -478,6 +486,28 @@ def test_a_broken_style_table_is_refused_with_its_own_code():
 def test_a_broken_style_entry_is_refused_with_its_own_code():
     codes = codes_of(FIXTURES / "case_image_only.json", styles=FIXTURES / "bad_styles_entry.json")
     assert codes == ["bad_style_entry"]
+
+
+def test_a_style_entry_of_a_wrong_shape_is_named_and_never_raised(tmp_path):
+    """Found by the second independent review (M3): a string entry, an entry
+    without a file and a non-numeric size crashed the validator instead of
+    reporting. Each is reported as one ``bad_style_entry`` and the table is
+    built from the well-formed entries only."""
+    table = json.loads((library.STYLES).read_bytes())
+    broken = {
+        "a_string_instead_of_an_entry": "Serif",
+        "an_entry_without_a_file": {
+            name: value for name, value in table["styles"]["body"].items() if name != "file"
+        },
+        "a_size_that_is_no_number": table["styles"]["body"] | {"pt": "big"},
+    }
+    for name, entry in broken.items():
+        document = {"version": "1", "styles": table["styles"] | {name: entry}}
+        path = tmp_path / f"{name}.json"
+        path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+        # `problems` reports the entry and builds no Style from it; before the
+        # fix it raised instead of reporting
+        assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_entry"]
 
 
 def test_the_packaged_style_table_validates():

@@ -58,6 +58,7 @@ from travelbook.publishing import capacity
 
 TEMPLATES = Path(__file__).with_name("templates")
 SCHEMA = TEMPLATES / "library.schema.json"
+STYLES_SCHEMA = TEMPLATES / "styles.schema.json"
 STYLES = TEMPLATES / "styles.json"
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -376,6 +377,13 @@ def _read(path: Path) -> tuple[dict | None, TemplateProblem | None]:
 @cache
 def _shape() -> Draft202012Validator:
     document = json.loads(SCHEMA.read_bytes())
+    Draft202012Validator.check_schema(document)
+    return Draft202012Validator(document)
+
+
+@cache
+def _styles_shape() -> Draft202012Validator:
+    document = json.loads(STYLES_SCHEMA.read_bytes())
     Draft202012Validator.check_schema(document)
     return Draft202012Validator(document)
 
@@ -839,18 +847,21 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
             TemplateProblem("bad_style_table", str(path), "$", "the style table is not a table")
         ]
     problems: list[TemplateProblem] = []
-    for token, entry in document["styles"].items():
-        well_formed = isinstance(entry, dict) and all(
-            isinstance(entry.get(name), str) for name in ("font", "file", "color")
+    table = document["styles"]
+    # The shape of the table -- which tokens and which members of an entry
+    # may exist at all -- is the JSON schema's question; the answer is a
+    # ``schema_violation``. What the five members carry is this module's
+    # question; the answer is one ``bad_style_entry`` per broken entry, and
+    # a broken entry builds no Style.
+    for error in sorted(
+        _styles_shape().iter_errors(table), key=lambda item: list(item.absolute_path)
+    ):
+        where = "$" + "".join(
+            f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
-        well_formed = well_formed and all(
-            isinstance(entry.get(name), (int, float)) and entry[name] > 0
-            for name in ("pt", "leading")
-        )
-        well_formed = (
-            well_formed and isinstance(entry.get("color"), str) and entry["color"].startswith("#")
-        )
-        if not well_formed:
+        problems.append(TemplateProblem("schema_violation", str(path), where, error.message))
+    for token, entry in table.items():
+        if not _well_formed(entry):
             problems.append(
                 TemplateProblem(
                     "bad_style_entry",
@@ -862,7 +873,24 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
     return problems
 
 
+def _well_formed(entry: object) -> bool:
+    """Whether an entry of the style table carries a font, a pinned file, a
+    positive size and leading, and a colour."""
+    return (
+        isinstance(entry, dict)
+        and all(isinstance(entry.get(name), str) for name in ("font", "file"))
+        and isinstance(entry.get("color"), str)
+        and entry["color"].startswith("#")
+        and all(
+            isinstance(entry.get(name), (int, float)) and entry[name] > 0
+            for name in ("pt", "leading")
+        )
+    )
+
+
 def _styles_table(document: dict) -> dict[str, Style]:
+    """The well-formed entries only: a broken entry is reported where it
+    stands and never becomes a Style."""
     return {
         token: Style(
             font=entry["font"],
@@ -872,13 +900,14 @@ def _styles_table(document: dict) -> dict[str, Style]:
             color=entry["color"],
         )
         for token, entry in document["styles"].items()
+        if _well_formed(entry)
     }
 
 
 def _template_paths(paths) -> list[Path]:
     if paths is not None:
         return list(paths)
-    skip = {STYLES.name, SCHEMA.name}
+    skip = {STYLES.name, SCHEMA.name, STYLES_SCHEMA.name}
     return sorted(path for path in TEMPLATES.glob("*.json") if path.name not in skip)
 
 

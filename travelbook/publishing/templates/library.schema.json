@@ -9,6 +9,7 @@
     "version",
     "id",
     "family",
+    "description",
     "kinds",
     "page_side",
     "page_count",
