@@ -1583,13 +1583,17 @@ the integration has a contract to be checked against.
    model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` is refused
    when a handler is made, where the runner registers them: a failed attempt
    cannot name a model that was never configured.
-6. A new generation supersedes the earlier one: under other versions,
-   `accept` deactivates the observations and object candidates of the photo's
-   still-accepted analyses in the transaction that writes the new analysis,
-   so that exactly one generation is in force and the reuse key finds the
-   newest. The analysis rows and the evidence are written once and stay as
-   they were; the requests an earlier generation made are not ended here —
-   `RequestStatus` is written by the host only — which waits for the
+6. A new generation supersedes the earlier one, and an earlier version
+   coming back takes its generation back into force: in both reuse paths
+   (the handler's check before anything is paid and `accept`'s under the
+   lock), the records of the generation the versions in force select are set
+   active and every other accepted generation's are set inactive — so that
+   exactly one generation is in force, whichever version is back, and no
+   photo but the analysed one is touched. The analysis rows and the evidence
+   are written once and stay as they were. Each generation makes its own
+   request for the photo itself (V01), so the analysis in force always has
+   one of its own; the requests of a superseded generation are not ended
+   here — `RequestStatus` is written by the host only — which waits for the
    component lifecycle (PR-19).
 7. The prose rules of spec/03 line 13 — no name, no nationality, no
    relationship, no feeling — are prompt-only: the host applies the one

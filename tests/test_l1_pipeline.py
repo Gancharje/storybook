@@ -526,10 +526,11 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     two_photos, trip, monkeypatch
 ):
     """A correction is a new record: another prompt version analyses the photo
-    again, the request for the photo is not made twice, and the earlier
-    generation stops being in force in the transaction that writes the new
-    one. Exactly one generation answers for the photo, and the reuse key
-    finds the newest; the rows of both stay (written once)."""
+    again, each generation makes the request for the photo with its own
+    description, and the earlier generation stops being in force in the
+    transaction that writes the new one. Exactly one generation answers for
+    the photo, and the versions in force select the newest; the rows of both
+    stay (written once)."""
     first = run(trip, Gateway(handoff.example("l1")))
     monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
     second = run(trip, Gateway(handoff.example("l1")))
@@ -538,7 +539,10 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
         "10ae7b9aea31bba27a3dc0736a19c97ada130c3c2b450f134011a2961b638a06",
         "f" * 64,
     ]
-    assert trip.component_requests.filter(type="V01").count() == 1
+    # Every generation makes the request for the photo itself, with its own
+    # description; the older one is left for the lifecycle to end (PR-19).
+    mine = trip.component_requests.filter(type="V01").order_by("created_at")
+    assert [request.description for request in mine] == [DESCRIPTION, DESCRIPTION]
 
     # Both generations are on record; only the newer one is in force.
     old = PhotoAnalysis.objects.get(pk=first["analysis_id"])
@@ -939,12 +943,12 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_output(
     assert trip.component_requests.filter(type="V01").count() == 1
 
 
-def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_make_one_photo_request(
+def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_give_one_generation_a_request(
     world, trip, photos, private_media
 ):
     """Runs that do not take each other's place (another prompt version) still
-    go one after the other for one photo: each makes its own analysis, and the
-    request for the photo itself is not made twice."""
+    go one after the other for one photo: each makes its own analysis, and
+    each generation its own request for the photo itself."""
     one_photo(world, trip, photos, private_media)
 
     made = apply_together(trip, {"prompt_version": "b" * 64}, {"prompt_version": "c" * 64})
@@ -952,8 +956,8 @@ def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_make_one_
     assert not any(isinstance(one, BaseException) for one in made), made
     assert [one.reused for one in made] == [False, False]
     assert len({one.analysis.pk for one in made}) == 2
-    assert counts(trip) == (2, 2, 4, 3, 2, 0)  # two answers; one request for the photo
-    assert trip.component_requests.filter(type="V01").count() == 1
+    assert counts(trip) == (2, 2, 4, 4, 2, 0)  # two answers; a request per generation
+    assert trip.component_requests.filter(type="V01").count() == 2
 
 
 # --- The record is written once ----------------------------------------------------

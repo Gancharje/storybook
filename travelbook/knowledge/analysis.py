@@ -160,13 +160,11 @@ def _provenance(
 
 
 def _photo_request(trip, description: str, asset_ref: str):
-    """The request for the photo itself, made by the host (spec/03): once for
-    a photo, whatever revision analysed it again."""
-    already = PhotoAnalysis.objects.filter(trip_id=trip.id, asset_ref=asset_ref).exclude(
-        photo_request=None
-    )
-    if already.exists():
-        return None
+    """The request for the photo itself, made by the host (spec/03): one per
+    generation, carrying that generation's description, so that the analysis
+    in force always has a request of its own for its observation. The request
+    of a superseded generation is not ended here: ending the requests of a
+    superseded generation waits for the lifecycle of the catalog (PR-19)."""
     item = {
         "type": PHOTO_REQUEST_TYPE,
         "role": PHOTO_REQUEST_ROLE,
@@ -285,10 +283,11 @@ def accept(
     force select an earlier generation again, that one comes back into force.
     In both paths, under the lock, the records of the generation the versions
     select are active and every other accepted generation's are not, so that
-    exactly one generation is in force, whichever version is back. The
-    analysis rows and the evidence are written once and stay as they were;
-    ending the requests a superseded generation made waits for the lifecycle
-    of the catalog (PR-19).
+    exactly one generation is in force, whichever version is back. Each
+    generation makes its own request for the photo itself, so the analysis in
+    force always has one of its own. The analysis rows and the evidence are
+    written once and stay as they were; ending the requests a superseded
+    generation made waits for the lifecycle of the catalog (PR-19).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
