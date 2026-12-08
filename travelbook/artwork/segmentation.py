@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from django.conf import settings
-from PIL import Image, ImageFilter
+from PIL import Image
 
 from travelbook.artwork import images, photos
 from travelbook.artwork.images import Refused, Region, Size
@@ -167,6 +167,17 @@ def alpha_problems(alpha: Image.Image, seed: Region) -> list[str]:
     if sum(alpha.crop(box).histogram()[OPAQUE:]) == box_w * box_h:
         return ["the whole box is opaque: that is a crop, not a cutout"]
 
+    # A rectangle, however thin its transparent ring, is a crop wearing a
+    # mask: a subject that fills the outline of what is in front is not a
+    # subject cut out of a picture (an ellipse fills about 79 hundredths of
+    # its outline's box).
+    outline = alpha.point(lambda value: 255 if value > TRANSPARENT else 0).getbbox()
+    if outline is not None:
+        area = (outline[2] - outline[0]) * (outline[3] - outline[1])
+        filled = _in_front(alpha.crop(outline).histogram())
+        if area and filled * 100 >= area * 97:
+            return ["the subject is a rectangle: that is a crop, not a cutout"]
+
     core = (
         box[0] + math.floor(box_w * (1 - CORE) / 2),
         box[1] + math.floor(box_h * (1 - CORE) / 2),
@@ -232,19 +243,10 @@ def cutout(
     front = part.getchannel("A").point(lambda value: 255 if value > TRANSPARENT else 0).getbbox()
     if front is None:  # told above already; nothing is cut for it here
         raise Refused("the cutout is not a cutout: nothing is in front of the cutout")
+    # What is composed is the mask the checks passed: nothing is laid over it
+    # or taken from it afterwards -- the alpha of the file is the alpha that
+    # was validated.
     part = part.crop(front)
-    # The edge of the mask is interpolated: its outermost ring of pixels is
-    # half-opaque, and printed it reads as a fringe around the subject. The
-    # alpha is eroded by one pixel, so the file carries the subject, not the
-    # edge of the mask that was laid over it. The rank filter replicates the
-    # edge of the picture, so the inset is drawn in by hand.
-    alpha = part.getchannel("A").filter(ImageFilter.MinFilter(3))
-    width, height = alpha.size
-    alpha.paste(0, (0, 0, width, 1))
-    alpha.paste(0, (0, height - 1, width, height))
-    alpha.paste(0, (0, 0, 1, height))
-    alpha.paste(0, (width - 1, 0, width, height))
-    part.putalpha(alpha)
     span_w, span_h = part.width, part.height
 
     framing = images.whole(Size(span_w, span_h), place.aspect)
@@ -302,6 +304,14 @@ def license_named(text: str) -> str | None:
     ):
         return "Apache-2.0"
     if lines[0].startswith("redistribution and use in source and binary forms"):
+        if any(
+            line.startswith("may be used to endorse or promote")
+            or line.startswith("without specific prior written permission")
+            for line in lines
+        ):
+            # The advertising clause of the four-clause license: read as what
+            # it is, and refused below -- it is not one this build may use.
+            return "BSD-4-Clause"
         if any(line.startswith("neither the name of") for line in lines):
             return "BSD-3-Clause"
         return "BSD-2-Clause"

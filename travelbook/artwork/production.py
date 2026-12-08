@@ -189,6 +189,14 @@ def read(trip_id, photo: Photo, *, limit: images.Size | None = None) -> Source:
             f"{photo.ref} is a picture of {picture.size.width} × {picture.size.height} pixels "
             f"after orientation, not of {photo.width} × {photo.height} as its record says"
         )
+    # What a header declares and what a decoder delivers can disagree, and
+    # the caps a photo is taken within are read again over what arrived.
+    if picture.image.width * picture.image.height > settings.MAX_IMAGE_PIXELS:
+        raise Refused(f"{photo.ref} has more pixels than this build reads")
+    if len(data) > settings.MAX_IMAGE_BYTES:
+        raise Refused(
+            f"{photo.ref} is larger than the {settings.MAX_IMAGE_BYTES} bytes an image may take"
+        )
     return Source(photo, data, picture)
 
 

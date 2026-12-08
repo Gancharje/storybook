@@ -495,6 +495,18 @@ def test_a_key_of_another_trip_is_not_read(world, trip, r):
     )
 
 
+def test_the_file_is_measured_again_after_it_is_read(world, trip, r, settings):
+    """What a header declares and what a decoder delivers can disagree: the
+    caps are read again over the bytes that arrived."""
+    request = queued(trip, ask(trip, r, "V01"))
+    settings.MAX_IMAGE_BYTES = len(r["one"]) - 1
+    before = stored()
+    with pytest.raises(images.Refused, match=f"larger than the {settings.MAX_IMAGE_BYTES} bytes"):
+        production.produce(trip, request, target=(900, 600))
+    assert status_of(request) == "queued" and Component.objects.count() == 0
+    assert stored() == before
+
+
 def test_a_speck_the_analysis_located_is_not_a_subject(world, trip, r):
     """A box that spans less than a few pixels of the photo on a side is a
     speck, not a located subject: a detail of it is not made (L3)."""

@@ -303,6 +303,10 @@ def decode(data: bytes, *, limit: Size | None = None, max_pixels: int | None = N
                 image = opened
     except Refused:
         raise
+    except MemoryError:
+        # The server ran out of room: not the file's doing. The attempt fails
+        # and is asked again; nothing is refused.
+        raise
     except Exception as error:
         # Whatever the file does to the decoder is refused -- there is no
         # listed kind of damage a file may count on. The decoder's own error

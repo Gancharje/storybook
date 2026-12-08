@@ -207,7 +207,8 @@ def test_what_does_not_decode_or_is_too_large_is_refused():
 
 def test_whatever_the_decoder_raises_the_file_is_refused(monkeypatch):
     """There is no listed kind of damage a file may count on: anything the
-    decoder raises refuses it, and the error is the refusal's cause."""
+    decoder raises refuses it, and the error is the refusal's cause -- the
+    server running out of room excepted, which is not the file's doing."""
     real = Image.open
 
     def broken(*args, **kwargs):
@@ -217,6 +218,14 @@ def test_whatever_the_decoder_raises_the_file_is_refused(monkeypatch):
     with pytest.raises(images.Refused, match="does not decode") as caught:
         decoded(P.photo(size=(120, 80), seed=12))
     assert type(caught.value.__cause__) is RuntimeError
+    monkeypatch.setattr(Image, "open", real)
+
+    def spent(*args, **kwargs):
+        raise MemoryError()
+
+    monkeypatch.setattr(Image, "open", spent)
+    with pytest.raises(MemoryError):
+        decoded(P.photo(size=(120, 80), seed=12))
     monkeypatch.setattr(Image, "open", real)
 
 

@@ -135,6 +135,21 @@ def test_a_rectangle_is_a_crop_and_is_never_called_a_cutout():
     )
 
 
+def test_a_rectangle_inset_by_a_pixel_is_still_a_crop():
+    """A transparent ring around a solid box does not make a subject: the
+    mask is read by its shape, not by its border."""
+    inset = mask(
+        lambda draw: draw.rectangle((BOX[0] + 1, BOX[1] + 1, BOX[2] - 1, BOX[3] - 1), fill=255)
+    )
+    assert segmentation.alpha_problems(inset, CUP) == [
+        "the subject is a rectangle: that is a crop, not a cutout"
+    ]
+    picture = images.decode(P.photo(size=(400, 300), seed=31))
+    assert refused(segmentation.cutout, picture, P.StandIn(shape="rectangle"), CUP).startswith(
+        "the cutout is not a cutout: "
+    )
+
+
 # --- The cutout -------------------------------------------------------------------
 
 
@@ -161,9 +176,9 @@ def test_a_cutout_is_made_by_the_segmenter_and_its_alpha_is_real():
         assert alpha.getpixel(corner) == 0
     # The subject is the photo's own: the green block the stand-in was pointed at.
     assert P.close(P.mean(shown.convert("RGB"), (30, 43, 58, 83)), P.GREEN, 12)
-    # The alpha is inset by one pixel: the edge of the mask, which is
-    # interpolated and would print as a fringe, is not in the file.
-    assert alpha.getbbox() == (1, 1, made.width - 1, made.height - 1)
+    # The alpha of the file is the alpha that was validated: the mask's own
+    # shade at its own edge, with nothing laid over it afterwards.
+    assert alpha.getpixel((0, made.height // 2)) == 255
 
     assert made.geometry["fit"] == "contain" and made.geometry["crop"] is None
     assert {key: made.geometry[key] for key in ("target", "scale", "below_target")} == {
@@ -211,7 +226,9 @@ class Broken:
     ("shape", "message"),
     [
         ("rectangle", "the whole box is opaque: that is a crop, not a cutout"),
-        ("shifted", "the subject is not opaque through its box"),
+        # The mask is a solid rectangle drawn one box lower: it is read as
+        # what its shape is.
+        ("shifted", "the subject is a rectangle: that is a crop, not a cutout"),
         ("small", "the subject is not opaque through its box"),
         ("nothing", "nothing is in front of the cutout"),
     ],
@@ -247,6 +264,18 @@ def test_a_license_is_read_from_what_its_file_says():
     assert segmentation.license_named("SPDX-License-Identifier: GPL-3.0-only\n") is None
     assert segmentation.license_named("") is None
     assert segmentation.ALLOWED_LICENSES == ("MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause")
+
+
+def test_a_four_clause_license_is_read_as_what_it_is_and_refused():
+    """The advertising clause is the fourth clause: a file that carries it
+    names BSD-4-Clause, and that is not a license this build may use -- a
+    three-clause text with the clause smuggled in is not read as BSD-3."""
+    four = P.BSD_3 + (
+        "may be used to endorse or promote products derived from this software\n"
+        "without specific prior written permission.\n"
+    )
+    named = segmentation.license_named(four)
+    assert named == "BSD-4-Clause" and named not in segmentation.ALLOWED_LICENSES
 
 
 def test_a_license_is_named_at_the_head_of_its_file_and_not_as_a_substring():
