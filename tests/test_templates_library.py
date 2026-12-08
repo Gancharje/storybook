@@ -181,7 +181,10 @@ def test_the_packaged_library_loads_with_no_problems():
 
 def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     """Start-up reads the library through the cached packaged loader: it is
-    validated once and the validated copy is the one every reader gets."""
+    validated once and the validated copy is the one every reader gets. The
+    count is asserted after the first read through it (L-a of the third
+    review), so the test fails against a ``ready`` that merely validated
+    and threw the library away."""
     from django.apps import apps
 
     real_load = library.load
@@ -190,8 +193,8 @@ def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     library._packaged.cache_clear()
     try:
         apps.get_app_config("publishing").ready()
-        assert calls == [1]
         assert library.template("V00") is not None
+        assert calls == [1]
     finally:
         library._packaged.cache_clear()
 
