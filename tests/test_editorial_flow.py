@@ -224,15 +224,76 @@ def test_the_flow_from_the_plan_to_a_ready_text_asks_each_step_once_and_nothing_
     assert review_job.result["state"] == "ready"
     assert (len(run.model.asked), len(run.jobs())) == (4, 4)
 
-    # Every job delivered again: the plan is the one the call made, the units
-    # have their text, the text was reviewed: nothing is asked a second time.
+    # Every job delivered again -- against a completer that answers anew with
+    # a different plan and different words, as a gateway that never replays a
+    # stored answer would: the guards find the effects by their inputs, and
+    # nothing is asked a second time and nothing is stored twice.
+    fresh = Fresh(lambda prompt: a_different_answer(run, prompt))
+    flow.register_handlers(fresh, lambda *_: run.material.snapshot, registry=run.stands.registry)
     for job in list(run.jobs()):
         run.run(job)
-    assert len(run.model.asked) == 4 and len(run.jobs()) == 4
-    assert [job.status for job in run.jobs()] == [DONE] * 4
+    assert fresh.asked == []
+    assert len(run.jobs()) == 4 and [job.status for job in run.jobs()] == [DONE] * 4
     assert (EditorialPlan.objects.count(), Manuscript.objects.count()) == (1, 2)
+    assert Review.objects.count() == 1
     assert written.everything_stored(run.trip) == written.BOTH_UNITS
     assert run.state()["ready"] is True
+
+
+def a_different_answer(run, prompt) -> dict:
+    """A different answer of each kind: a plan under another title, the units
+    written differently, a review that finds a fault. A guard that lets one
+    through asks the model again, and the counts of the rows show it."""
+    if prompt.operation == "l5_plan":
+        return {**run.material.plan, "title": "Другой план книги"}
+    if prompt.operation == "l5_write":
+        units = services.ordered_units(services.current_plan(run.trip))
+        local = f"unit:u{[str(unit_ref(unit)) for unit in units].index(prompt.selector) + 1:02d}"
+        output = written.the_first() if local == "unit:u01" else another_title()
+        return handoff.substitute(output, {local: prompt.selector})
+    return review(issue("voice", severity="minor"))
+
+
+def test_a_plan_job_that_runs_again_pays_for_no_second_plan(runner):
+    """The plan is found by its input before the completer is asked: a job
+    that runs again -- with a completer that answers anew, as a gateway that
+    never replays a stored answer would -- makes one paid call, one plan, and
+    the same write jobs."""
+    run = runner
+    run.plan(run.material.plan)
+    first = run.run(run.start())
+    assert first.status == DONE and len(run.jobs("l5_write")) == 2
+    writes = [job.id for job in run.jobs("l5_write")]
+    assert (EditorialPlan.objects.count(), len(run.model.asked)) == (1, 1)
+
+    fresh = Fresh(lambda _prompt: {**run.material.plan, "title": "Другой план книги"})
+    flow.register_handlers(fresh, lambda *_: run.material.snapshot, registry=run.stands.registry)
+    again = run.run(run.jobs("l5_plan")[0])
+    assert again.result["plan_id"] == first.result["plan_id"]
+    # The units have no text yet: their jobs are still the ones queued, and
+    # asking for them again is one job, as it was.
+    assert again.result["writes"] == [str(job.id) for job in run.jobs("l5_write")]
+    assert fresh.asked == []  # the second plan was never asked for
+    assert EditorialPlan.objects.count() == 1
+    assert [job.id for job in run.jobs("l5_write")] == writes
+
+
+def test_a_replan_job_that_runs_again_makes_no_third_plan(world, trip, stands):
+    """The replan, too, is found by what it names before anything is asked:
+    the plan that superseded the plan of the review the job names is the one
+    it made, and nothing is paid and nothing queued twice."""
+    run = protected_by_both(world, trip, stands)
+    to_the_replan(run)
+    plans_before = list(EditorialPlan.objects.order_by("number"))
+    assert [plan.number for plan in plans_before] == [1, 2]
+    (replan,) = [job for job in run.jobs("l5_plan") if "replan_of" in job.payload]
+    fresh = Fresh(lambda _prompt: {**run.material.plan, "title": "Третий план книги"})
+    flow.register_handlers(fresh, lambda *_: run.material.snapshot, registry=run.stands.registry)
+    again = run.run(replan)
+    assert again.result["replan_of"] == replan.payload["replan_of"]
+    assert again.result["writes"] == []  # the units of the new plan have their text
+    assert fresh.asked == []
+    assert list(EditorialPlan.objects.order_by("number")) == plans_before
 
 
 def test_the_review_is_one_job_for_one_text_and_a_text_is_reviewed_once(runner):
