@@ -130,8 +130,23 @@ def counts(trip) -> tuple[int, ...]:
 
 
 class Photos:
-    """The active photos of the trips of a test: what ``trips.services.assets_ready``
-    returns for a trip (active, normalised, oldest first)."""
+    """The active photos of the trips of a test, as
+    ``trips.services.assets_ready`` and ``trips.services.assets_active`` hand
+    them over (active, normalised, oldest first) -- a stand-in, installed over
+    those two functions with ``monkeypatch``.
+
+    The real road of PR-04 is on this lane and is walked wherever it is
+    cheap: all of ``tests/test_l1_progress.py`` and every small test of
+    ``tests/test_l1_barrier.py`` use real ``Asset`` rows and real bytes. The
+    tests that keep this stand-in need what the real road cannot give:
+
+    * ``tests/test_l1_pipeline.py`` and ``tests/test_l1_overlay.py`` -- the
+      outputs of the fixtures name their photos by readable ids
+      (``asset:p01``, ``asset:pe01``), and an ``Asset`` row is named by its
+      UUID, so the readable id is let to exist here;
+    * ``tests/test_l1_barrier.py`` -- the two scale tests (18 and 200 photos)
+      count rows that nobody reads and nobody opens.
+    """
 
     def __init__(self):
         self.by_trip: dict = {}
