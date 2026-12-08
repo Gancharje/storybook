@@ -334,6 +334,49 @@ def test_every_problem_of_the_envelope_is_kept():
     ]
 
 
+# --- What the services would refuse when they store it ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "at"),
+    [
+        (
+            lambda r: r["observations"][0].__setitem__("text", "Чашка\x0b на столе"),
+            "$.observations[0].text",
+        ),
+        (lambda r: r["objects"][0].__setitem__("label", "чашка\x1c"), "$.objects[0].label"),
+        (
+            lambda r: r["objects"][0].__setitem__("attributes", ["белая\x0c"]),
+            "$.objects[0].attributes[0]",
+        ),
+    ],
+    ids=["vertical-tab-in-text", "file-separator-in-label", "form-feed-in-attribute"],
+)
+def test_a_character_the_services_refuse_is_refused_before_the_call(change, at):
+    """``knowledge.services._text`` refuses a text that holds a control
+    character other than tabulator, line break and carriage return, and a
+    surrogate. The validator says it first, so that the one repair mends the
+    output instead of the answer being thrown away after it was paid for."""
+    assert codes(problems_of(mutated(change))) == [(at, "text")]
+
+
+def test_the_whitespace_a_stored_text_may_hold_still_passes():
+    response = mutated(
+        lambda r: r["observations"][0].__setitem__("text", "Чашка\nстоит\r на\tстоле")
+    )
+    assert problems_of(response) == []
+
+
+def test_the_rule_is_kept_to_the_texts_that_are_stored():
+    """The rule is the services' rule for what they store (observation text,
+    labels, attributes). Anywhere else a control character is the contract's
+    finding, as any other wrong value is; a description is stored as it was
+    written, and whether its words are right is the prompt's and the gates'
+    work, not code's."""
+    response = mutated(lambda r: r["observations"][0].__setitem__("certainty", "visible\x0b"))
+    assert codes(problems_of(response)) == [("$.observations[0].certainty", "value")]
+
+
 # --- The cases of ``evals/prompt_cases.json`` that are L1's ----------------------
 
 

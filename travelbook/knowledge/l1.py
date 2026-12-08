@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -288,6 +289,21 @@ def _grounded(
         )
 
 
+def _storable_problems(value: object, at: str, name: str, problems: Problems) -> None:
+    """The rule ``knowledge.services`` applies when it stores a text: no
+    surrogate, and no control character other than tabulator, line break and
+    carriage return. Said here too, so that the one repair mends it before the
+    call is paid for instead of the answer being thrown away after it."""
+    if not isinstance(value, str):
+        return
+    if any(
+        (unicodedata.category(char) == "Cs")
+        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
+        for char in value
+    ):
+        problems.add(at, "text", f"{name} holds a character that cannot be stored")
+
+
 def _request_problems(
     item: dict, where: str, photo: Ref, declared: set[tuple[str, str]], problems: Problems
 ) -> None:
@@ -348,6 +364,20 @@ def output_problems(response: object, *, asset_ref: str) -> list[Problem]:
         problems.add("$.asset_id", "asset", "is not the photo this analysis was made for")
     photo = Ref.parse(asset_ref)
     declared = {(found.kind, found.token) for found in local_ids(response)}
+    observations = response.get("observations")
+    for index, item in enumerate(observations if isinstance(observations, list) else []):
+        if isinstance(item, dict):
+            _storable_problems(item.get("text"), f"$.observations[{index}].text", "text", problems)
+    objects = response.get("objects")
+    for index, item in enumerate(objects if isinstance(objects, list) else []):
+        if not isinstance(item, dict):
+            continue
+        _storable_problems(item.get("label"), f"$.objects[{index}].label", "label", problems)
+        attributes = item.get("attributes")
+        for number, attribute in enumerate(attributes if isinstance(attributes, list) else []):
+            _storable_problems(
+                attribute, f"$.objects[{index}].attributes[{number}]", "attribute", problems
+            )
     requests = response.get("requests")
     for index, item in enumerate(requests if isinstance(requests, list) else []):
         if isinstance(item, dict):

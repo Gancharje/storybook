@@ -284,11 +284,20 @@ def unknown_object(response):
     response["requests"][0]["subject_ref"] = "object:ghost"
 
 
+def control_character(response):
+    response["observations"][0]["text"] = "Чашка\x0b стоит на столе"
+
+
 REFUSED = [
     pytest.param(mutated(inverted), ("$.objects[0].bbox_xyxy", "bbox"), id="N01-inverted-box"),
     pytest.param(mutated(out_of_range), ("$.objects[0].bbox_xyxy", "bbox"), id="out-of-range-box"),
     pytest.param(mutated(another_photo), ("$.asset_id", "asset"), id="wrong-asset-id"),
     pytest.param(mutated(unknown_object), ("$.requests[0].subject_ref", "ref"), id="unknown-ref"),
+    pytest.param(
+        mutated(control_character),
+        ("$.observations[0].text", "text"),
+        id="control-character",
+    ),
     pytest.param(
         b'{"asset_id": "asset:p01", "description": "trunc',
         None,
@@ -565,25 +574,61 @@ def test_the_reason_of_an_unexpected_failure_names_its_class_and_never_its_text(
     assert "secret-key" not in json.dumps(kept.failure)
 
 
-def test_what_the_validators_accept_is_what_the_services_store(world, trip, photos, private_media):
-    """An artifact that is the whole photo names no object. Whether the
-    services store it is what the validators say first: a repair gets the
-    chance, and no call is paid for an output that would be refused."""
-    one_photo(world, trip, photos, private_media, "asset:pe02")
+def asked_and_stored(trip, asset, output, asset_ref=P01):
+    """What the pre-call validator says, and what ``accept`` then does: the
+    422 it refuses with, or the analysis it stores. ``accept`` is called
+    directly, so the two verdicts compared are the validator's and the
+    writer's own -- never the gateway's echo of the validator."""
+    pre = list(l1_job.make_validator(trip, 1, asset_ref)(output))
+    try:
+        outcome = analysis.accept(
+            trip,
+            output,
+            asset_ref=asset_ref,
+            content_hash=asset["content_hash"],
+            model_call_id=uuid.uuid4(),
+            model_id=MODEL,
+            prompt_version=l1.PROMPT_VERSION,
+            config_version=l1.config_version(MODEL),
+            input_hash="d" * 64,
+        )
+    except ApiError as failure:
+        return pre, failure
+    return pre, outcome
+
+
+@pytest.mark.parametrize("found", cases(), ids=lambda found: found["id"])
+def test_the_validator_and_what_accept_stores_agree_for_every_case(
+    world, trip, photos, private_media, found
+):
+    """For every case of the evaluation kit, accepted or refused, the
+    pre-call validator and the writer give the same verdict, without one
+    branch for each: a disagreement is a call paid for an output that cannot
+    be stored, or a repair of one that could have been stored as it was."""
+    asset = one_photo(world, trip, photos, private_media, found["asset_id"])
+    for name in found["accepted"]:
+        pre, outcome = asked_and_stored(trip, asset, case(name), found["asset_id"])
+        assert pre == [], (found["id"], name, codes(pre))
+        assert outcome.reused is False, (found["id"], name)
+    for refused in found["refused"]:
+        pre, outcome = asked_and_stored(trip, asset, case(refused["file"]), found["asset_id"])
+        assert (refused["path"], refused["code"]) in codes(pre), refused
+        assert isinstance(outcome, ApiError) and outcome.status == 422, refused
+        assert (refused["path"], refused["code"]) in codes(outcome.details["problems"]), refused
+
+
+def test_an_artifact_that_is_the_whole_photo_names_no_object(world, trip, photos, private_media):
+    """V12 without an ``object_ref`` is the whole photo (the payload
+    contract): the validator accepts it, and what the validator accepts is
+    what is stored."""
+    asset = one_photo(world, trip, photos, private_media, "asset:pe02")
     output = case("pe-02.json")
     output["requests"][0]["subject_ref"] = "asset:pe02"
     output["requests"][0]["payload"]["object_ref"] = None
-    problems = list(l1_job.make_validator(trip, 1, "asset:pe02")(output))
-    if problems:
-        with pytest.raises(ApiError):
-            run(trip, Gateway(output), asset_ref="asset:pe02")
-        [kept] = PhotoAnalysis.objects.filter(trip=trip)
-        assert [(problem.path, problem.code) for problem in problems] == codes(
-            kept.failure["problems"]
-        )
-    else:
-        run(trip, Gateway(output), asset_ref="asset:pe02")
-    assert l1.output_problems(output, asset_ref="asset:pe02") == []  # the contract allows it
+    assert l1.output_problems(output, asset_ref="asset:pe02") == []
+    pre, outcome = asked_and_stored(trip, asset, output, "asset:pe02")
+    assert pre == [] and outcome.reused is False
+    assert PhotoAnalysis.objects.get(asset_ref="asset:pe02").status == ACCEPTED
 
 
 # --- Two writers at once ----------------------------------------------------------
