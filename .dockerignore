@@ -14,5 +14,10 @@
 !tools
 tools/*
 !tools/fetch_fonts.py
+# The dated model snapshot the gateway verifies at start-up (PR-06): the one
+# file of the configuration directory the image needs, on the same pattern.
+!config
+config/*
+!config/runware_models.json
 **/__pycache__
 **/*.pyc

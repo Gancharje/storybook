@@ -1,0 +1,66 @@
+{
+  "version": "synthetic-test-snapshot-1",
+  "provider": "runware",
+  "verified_live": false,
+  "api_base": "https://api.runware.ai/v1",
+  "secret_env": "RUNWARE_API_KEY",
+  "note": "SYNTHETIC TEST FIXTURE (PR-06). A stand-in for config/runware_models.json: the shape of the dated snapshot and the candidate AIR ids, with round prices that are not the provider's. Not a verified account configuration, not a price source, never used for a live call.",
+  "llm_default_by_role": {
+    "L1": "google:gemma@4-31b",
+    "L2": "deepseek:v4@flash",
+    "L3": "deepseek:v4@flash",
+    "L4": "deepseek:v4@flash",
+    "L5": "deepseek:v4@flash"
+  },
+  "models": {
+    "google:gemma@4-31b": {
+      "kind": "chat",
+      "modalities": ["text", "image"],
+      "context_tokens_candidate": 262144,
+      "input_per_million_usd": "1",
+      "output_per_million_usd": "2",
+      "source": "synthetic test source"
+    },
+    "deepseek:v4@flash": {
+      "kind": "chat",
+      "modalities": ["text"],
+      "context_tokens_candidate": 1000000,
+      "input_per_million_usd": "0.5",
+      "output_per_million_usd": "1.5",
+      "source": "synthetic test source"
+    },
+    "deepseek:v4.1@flash": {
+      "kind": "chat",
+      "modalities": ["text", "image"],
+      "candidate_only": true,
+      "source": "synthetic test source"
+    },
+    "synthetic:vision-text@1": {
+      "kind": "chat",
+      "modalities": ["text", "image"],
+      "input_per_million_usd": "0.25",
+      "output_per_million_usd": "0.75",
+      "source": "synthetic test source"
+    },
+    "runware:400@4": {
+      "kind": "image",
+      "billing": "compute",
+      "text_to_image": true,
+      "reference_edit": true,
+      "max_refs": 4,
+      "source": "synthetic test source"
+    },
+    "alibaba:qwen-image@2.1-turbo": {
+      "kind": "image",
+      "billing": "fixed_candidate",
+      "output_usd": "0.02",
+      "source": "synthetic test source"
+    }
+  },
+  "art_default_by_profile": {
+    "simple": "runware:400@4",
+    "complex": "alibaba:qwen-image@2.1-turbo"
+  },
+  "defaults": {"max_attempts": 2, "vision_concurrency": 2, "text_concurrency": 2, "art_concurrency": 2},
+  "budget_policy": {"authorized_by_default": false}
+}

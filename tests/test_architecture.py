@@ -10,6 +10,8 @@ hide its origin) and checked against the layered module map:
   for entry points as well;
 * entry points (``api``, ``web``) never import the provider adapter and never
   a task module; tasks are called through ``jobs`` services;
+* outside ``gateway``, only ``gateway.interface`` and ``gateway.runtime`` are
+  imported: every path to a paid transport passes the guard, structurally;
 * ``jobs.tasks``, Celery and its broker library are used only inside ``jobs``;
 * a domain package ``__init__`` imports no project module: no re-exports;
 * domain code makes no dynamic import (``importlib``, ``__import__``, ``exec``,
@@ -76,6 +78,11 @@ ENTRY_MODULES = {"api", "web"}
 DOMAIN_MODULES = set(ALLOWED) | ENTRY_MODULES
 # The provider adapter: entry points call services, never an adapter.
 ADAPTER_MODULES = {"gateway"}
+# The public face of the gateway (ruling D): outside it, only these two files
+# are imported -- the types a layer speaks, and the accessor that hands out a
+# completer. The transport, the completer, the record and the configuration
+# are the gateway's own.
+GATEWAY_PUBLIC = ("interface", "runtime")
 # Files of the project package itself (settings, Celery, root URL, WSGI) may
 # import each other, the entry points and the shared kernel, nothing else.
 PROJECT_FILES = {"", "settings", "apps", "celery", "urls", "wsgi"}
@@ -266,6 +273,21 @@ def violations(scan=None) -> list[str]:
                     f"{module}:{line} imports {written} (entry points never call an "
                     "adapter; call a service)"
                 )
+            elif (
+                own_top != "gateway"
+                and target_top == "gateway"
+                and split(origin)[1] not in GATEWAY_PUBLIC
+            ):
+                # Ruling D: every path to a paid transport passes the guard,
+                # structurally -- a caller outside gateway reaches the types
+                # (``gateway.interface``) and the accessor
+                # (``gateway.runtime``), never a transport, a completer, a
+                # record or the configuration.
+                found.append(
+                    f"{module}:{line} imports {written} (outside gateway only "
+                    "gateway.interface and gateway.runtime are imported; call a "
+                    "service, never an adapter)"
+                )
             elif target_top != own_top and target_top not in ALLOWED.get(own_top, DOMAIN_MODULES):
                 found.append(
                     f"{module}:{line} imports {written} (allowed for {own_top}: "
@@ -441,8 +463,16 @@ def named(*entries) -> dict[str, list[Entry]]:
 
 
 RULES = [
-    # a higher layer may import every module the table lists
-    ("travelbook.knowledge.services", "travelbook.gateway.client", True),
+    # a higher layer may import every module the table lists -- except the
+    # gateway's own files: ruling D leaves it interface and runtime only.
+    ("travelbook.knowledge.services", "travelbook.gateway.client", False),
+    # the gateway's public face is its interface and its runtime, nothing else
+    ("travelbook.knowledge.services", "travelbook.gateway.interface", True),
+    ("travelbook.knowledge.services", "travelbook.gateway.runtime", True),
+    ("travelbook.knowledge.services", "travelbook.gateway.completer", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.transport", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.config", False),
+    ("travelbook.catalog.services", "travelbook.gateway.models", False),
     ("travelbook.trips.services", "travelbook.jobs.services", True),
     ("travelbook.web.views", "travelbook.knowledge.services", True),
     ("travelbook.trips.services", "travelbook.trips.models", True),
@@ -530,10 +560,10 @@ def test_domain_package_init_may_import_nothing_from_the_project():
 
 
 def test_a_module_bound_to_another_name_is_followed_to_its_origin():
-    # artwork/producers binds the provider client to a name; publishing imports
-    # that name, which stands for the whole module.
+    # artwork/producers binds a public gateway module to a name; publishing
+    # imports that name, which stands for the whole module.
     scan = {
-        "travelbook.artwork.producers": [(3, "travelbook.gateway.client", None, "client")],
+        "travelbook.artwork.producers": [(3, "travelbook.gateway.interface", None, "client")],
         "travelbook.publishing.renderer": [(7, "travelbook.artwork.producers", "client", "client")],
     }
     problems = violations(scan)
