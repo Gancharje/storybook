@@ -554,6 +554,27 @@ def test_the_write_of_another_unit_is_not_superseded(sparse_book):
     }
 
 
+def test_a_replayed_call_of_a_superseded_write_is_refused(sparse_book):
+    """A call id delivered again after a later write superseded its
+    manuscript is answered with 409: a replayed call never hands back a write
+    that is not in force, and the write in force stays the later one."""
+    book = sparse_book
+    first_call = uuid.uuid4()
+    first = book.write(the_second(), "u02", call=first_call)
+    changed = the_second()
+    changed["blocks"][0]["text"] = "Другое название"
+    second = book.write(changed, "u02", call=uuid.uuid4())
+    assert second.supersedes == first
+    with pytest.raises(ApiError) as caught:
+        book.write(the_second(), "u02", call=first_call)
+    error = caught.value
+    assert (error.code, error.status) == ("conflict", 409)
+    assert error.message == manuscript.SUPERSEDED_CALL
+    assert error.details == {"manuscript_id": str(first.id)}
+    assert manuscript.manuscript_of(book.unit("u02")) == second
+    assert everything_stored(book.trip) == BOTH_UNITS  # the replay stored nothing
+
+
 # --- Refused -----------------------------------------------------------------------------
 
 

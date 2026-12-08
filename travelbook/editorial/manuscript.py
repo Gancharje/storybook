@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 PLANNED = "The plan this unit belongs to is no longer in force."
 NO_UNIT = "The unit this output was made for is not a record of this trip."
 PROTECTED_MESSAGE = "A source the user protected is cited by no text of the manuscript."
+SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
 
 # The blocks of a manuscript with the text and the sources of each: what every
 # reading of a manuscript needs, read in two queries whatever their number.
@@ -90,7 +91,8 @@ def _texts_of(manuscript: Manuscript) -> tuple[WrittenText, ...]:
 def _again(earlier: Manuscript, trip, source: WriteInput) -> Manuscript:
     """The manuscript this model call already made: the same answer delivered
     twice is one manuscript. A call belongs to one trip, one unit and one
-    input."""
+    input. A call whose manuscript a later write has superseded is answered
+    with 409: a replayed call never hands back a write that is not in force."""
     if (
         earlier.unit.plan.trip_id != trip.pk
         or str(earlier.unit_id) != source.ref.id
@@ -98,6 +100,8 @@ def _again(earlier: Manuscript, trip, source: WriteInput) -> Manuscript:
         or earlier.prompt_version != source.prompt_version
     ):
         raise ValueError("this model call already wrote a manuscript for another trip or input")
+    if earlier.superseded_by.exists():
+        raise conflict(SUPERSEDED_CALL, {"manuscript_id": str(earlier.id)})
     return earlier
 
 
@@ -484,6 +488,7 @@ def write_unit(
 __all__ = [
     "PROTECTED_MESSAGE",
     "SPEC_OF_ANOTHER_UNIT",
+    "SUPERSEDED_CALL",
     "apply_write",
     "brief_of",
     "manuscript_of",
