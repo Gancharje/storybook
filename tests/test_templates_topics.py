@@ -2,36 +2,51 @@
 C01 and C02 and the evaluation page I01P, with their variants.
 
 The coverage rule they are written for (PR-24.md, spec/04 line 32): a sparse
-root topic -- a hero and a title and nothing else -- has a page whose chosen
-variant asks for nothing more, and a full one -- hero, impression, details,
-captions -- has a page every slot of which can be filled; no slot accepts a
-type the catalogue gives no such role; the protected hero stays exact (one
-hero slot per choice, and it accepts the original photo); optional content is
-a separate variant, never a blank region.
+root topic -- a hero and a title and nothing else -- is shown reachable by
+role set: a page whose chosen variant asks for nothing beyond the unit's
+roles; and a full one -- hero, impression, details, captions -- likewise.
+No slot accepts a type the catalogue gives no such role; the protected hero
+occurs once per choice and accepts the original photo; optional content is a
+separate variant, never a blank region. The matcher that really plans these
+pages is PR-25.
 
-The fillability table names, for every new template and variant, which
-component type can fill each slot from the set this lane can produce today:
-the photo producers of PR-20 (V01, V06, V07, V10, V12) and the vector
-renderers of PR-21 (V11, I01-I09), plus every text type (L5 writes text and
-the catalog stores it). A slot whose only pairs name types nobody produces
-yet is named here by its table row -- V02/V03/V04 stay out until PR-22.
+The fillability tables say what fills each slot of every new template and
+variant, split by what this branch really makes and what waits. What the
+branch makes is derived from code, never typed by hand: every text type (L5
+writes text, the catalog stores it) and the graphics renderers of PR-21
+(``graphics.RENDERERS``, I01-I09 and V11). What waits is derived the same
+way: every type whose declared production has no producer on this branch --
+today the photo, cutout and montage types (V01, V06, V07, V10, V12 of
+PR-20) and the generated types of PR-22 (V02, V03, V04 among them).
 """
 
 import pytest
 
 from tests.test_templates_library import ALL_IDS
+from travelbook.artwork.graphics import RENDERERS
 from travelbook.catalog import registry
+from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity, library
 
 NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
 
-# What this lane can produce today (the PR-19 lifecycle, PR-20 photos,
-# PR-21 graphics); the generated types arrive with PR-22.
-TEXT_TYPES = frozenset(f"T{number:02d}" for number in range(1, 11))
-PRODUCIBLE = (
-    TEXT_TYPES
-    | {"V01", "V06", "V07", "V10", "V11", "V12"}
-    | {f"I0{number}" for number in range(1, 10)}
+# What this branch produces, derived from the code: the types the catalogue
+# makes as text, and the families a renderer of PR-21 draws.
+PRODUCIBLE = frozenset(RENDERERS) | frozenset(
+    component_type
+    for component_type, rule in catalog_rules.rules().items()
+    if rule.production == "text"
+)
+
+# What waits, derived the same way: every type whose declared production has
+# no producer on this branch. Today that is the photo, cutout and montage
+# productions of PR-20 (V01, V06, V07, V10, V12) and the generated types of
+# PR-22 (V02, V03, V04 among them). A slot that names one of these says so
+# in its waiting row of the table below.
+WAITING = frozenset(
+    component_type
+    for component_type, rule in catalog_rules.rules().items()
+    if rule.production not in ("text", "vector", "template")
 )
 
 # The floors the shared type table must hold, per style token, measured with
@@ -72,119 +87,142 @@ FITS_SAMPLES = (
     ),
 )
 
-# The fillability table: for every new template and declared variant, the
-# types this lane produces that can fill each slot of the choice.
+# The fillability tables: for every new template and declared variant, the
+# types this branch produces that can fill each slot of the choice; and, per
+# slot of these pages, the types whose producers wait (PR-20 photos, PR-22
+# generated). The pairs themselves are pinned for the whole library in
+# tests/test_templates_library.py.
 _TITLE = ("T01", "T10")
 _CAPTION = ("T03", "T04", "T05")
-_PICTURE = ("V01", "V10")  # V02/V03/V04 wait for PR-22, the table says so
-_EXPECTED_FILLERS = {
+_LEDE = ("T02", "T05")
+_EMPTY: tuple[str, ...] = ()
+_EXPECTED_PRODUCED = {
     "V01": {
-        "no_caption": {"title": _TITLE, "hero_full": ("V01", "V07")},
-        "captioned": {
-            "title": _TITLE,
-            "hero_cap": ("V01", "V07"),
-            "cap": ("T02", "T03", "T04", "T05"),
-        },
+        "no_caption": {"title": _TITLE, "hero_full": _EMPTY},
+        "captioned": {"title": _TITLE, "hero_cap": _EMPTY, "cap": ("T02", "T03", "T04", "T05")},
     },
     "V02": {
         "two": {
             "title": _TITLE,
-            "p1w": _PICTURE,
+            "p1w": _EMPTY,
             "p1w_cap": _CAPTION,
-            "p2w": _PICTURE,
+            "p2w": _EMPTY,
             "p2w_cap": _CAPTION,
         },
         "three": {
             "title": _TITLE,
-            "p1": _PICTURE,
+            "p1": _EMPTY,
             "p1_cap": _CAPTION,
-            "p2": _PICTURE,
+            "p2": _EMPTY,
             "p2_cap": _CAPTION,
-            "p3_wide": _PICTURE,
+            "p3_wide": _EMPTY,
             "p3w_cap": _CAPTION,
         },
         "four": {
             "title": _TITLE,
-            "p1": _PICTURE,
+            "p1": _EMPTY,
             "p1_cap": _CAPTION,
-            "p2": _PICTURE,
+            "p2": _EMPTY,
             "p2_cap": _CAPTION,
-            "p3": _PICTURE,
+            "p3": _EMPTY,
             "p3_cap": _CAPTION,
-            "p4": _PICTURE,
+            "p4": _EMPTY,
             "p4_cap": _CAPTION,
         },
     },
     "A04": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "impression": ("T02", "T05"),
-            "hero": ("V01",),
-            "d1": _PICTURE,
+            "impression": _LEDE,
+            "hero": _EMPTY,
+            "d1": _EMPTY,
             "d1_caption": _CAPTION,
         }
     },
-    "A05": {
-        library.DEFAULT_VARIANT: {
-            "title": _TITLE,
-            "hero": ("V01",),
-            "impression": ("T02", "T05"),
-        }
-    },
+    "A05": {library.DEFAULT_VARIANT: {"title": _TITLE, "hero": _EMPTY, "impression": _LEDE}},
     "A06": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "hero": ("V01",),
-            "d1": _PICTURE,
+            "hero": _EMPTY,
+            "d1": _EMPTY,
             "d1_caption": _CAPTION,
-            "d2": _PICTURE,
+            "d2": _EMPTY,
             "d2_caption": _CAPTION,
         }
     },
     "A07": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "hero": ("V01",),
+            "hero": _EMPTY,
             "cap": _CAPTION,
-            "note": ("T02", "T05"),
+            "note": _LEDE,
             "meta": ("T09",),
         }
     },
     "A08": {
-        "with_header": {"header": ("V06",), "title": _TITLE, "hero": ("V01",)},
-        "no_header": {"title": _TITLE, "hero": ("V01",)},
+        "with_header": {"header": _EMPTY, "title": _TITLE, "hero": _EMPTY},
+        "no_header": {"title": _TITLE, "hero": _EMPTY},
     },
     "C01": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "i1": _PICTURE,
+            "i1": _EMPTY,
             "i1_cap": _CAPTION,
-            "i2": _PICTURE,
+            "i2": _EMPTY,
             "i2_cap": _CAPTION,
         }
     },
     "C02": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "i1": _PICTURE,
+            "i1": _EMPTY,
             "c1": _CAPTION,
-            "i2": _PICTURE,
+            "i2": _EMPTY,
             "c2": _CAPTION,
-            "i3": _PICTURE,
+            "i3": _EMPTY,
             "c3": _CAPTION,
-            "i4": _PICTURE,
+            "i4": _EMPTY,
             "c4": _CAPTION,
         }
     },
     "I01P": {
         library.DEFAULT_VARIANT: {
             "title": _TITLE,
-            "subject": ("V01",),
+            "subject": _EMPTY,
             "subject_cap": _CAPTION,
             "rating": ("I01", "I02", "I03"),
             "impression": ("T05",),
         }
     },
+}
+
+# The waiting rows, per slot that names a waiting type: the photo producers
+# of PR-20 and the generated types of PR-22.
+_WAITING_PHOTOS = ("V01", "V02", "V03", "V04", "V10")  # collection/detail strips
+_EXPECTED_WAITING = {
+    "V01": {"hero_full": ("V01", "V07"), "hero_cap": ("V01", "V07")},
+    "V02": {
+        "p1w": _WAITING_PHOTOS,
+        "p2w": _WAITING_PHOTOS,
+        "p1": _WAITING_PHOTOS,
+        "p2": _WAITING_PHOTOS,
+        "p3_wide": _WAITING_PHOTOS,
+        "p3": _WAITING_PHOTOS,
+        "p4": _WAITING_PHOTOS,
+    },
+    "A04": {"hero": ("V01",), "d1": _WAITING_PHOTOS},
+    "A05": {"hero": ("V01",)},
+    "A06": {"hero": ("V01",), "d1": _WAITING_PHOTOS, "d2": _WAITING_PHOTOS},
+    "A07": {"hero": ("V01",)},
+    "A08": {"header": ("V06",), "hero": ("V01",)},
+    "C01": {"i1": _WAITING_PHOTOS, "i2": _WAITING_PHOTOS},
+    "C02": {
+        "i1": _WAITING_PHOTOS,
+        "i2": _WAITING_PHOTOS,
+        "i3": _WAITING_PHOTOS,
+        "i4": _WAITING_PHOTOS,
+    },
+    "I01P": {"subject": ("V01",)},
 }
 
 
@@ -203,12 +241,17 @@ def choices():
             yield template, variant_id
 
 
-def fillers_of(slot):
-    """The produced types that can fill one slot, sorted."""
+def produced_fillers(slot):
+    """The types this branch produces that can fill one slot, sorted."""
     return tuple(sorted({pair_type for pair_type, _ in slot.pairs if pair_type in PRODUCIBLE}))
 
 
-def fillability_table():
+def waiting_fillers(slot):
+    """The accepted types whose producer waits, sorted."""
+    return tuple(sorted({pair_type for pair_type, _ in slot.pairs if pair_type in WAITING}))
+
+
+def produced_table():
     found = {}
     for template in library.templates().values():
         if template.id not in NEW_IDS:
@@ -216,9 +259,21 @@ def fillability_table():
         rows = {}
         for variant_id in choice_ids(template):
             rows[variant_id] = {
-                slot.id: fillers_of(slot) for slot in template.variant_slots(variant_id)
+                slot.id: produced_fillers(slot) for slot in template.variant_slots(variant_id)
             }
         found[template.id] = rows
+    return found
+
+
+def waiting_table():
+    found = {}
+    for template_id in NEW_IDS:
+        rows = {
+            slot.id: waiting_fillers(slot)
+            for slot in library.template(template_id).page().slots
+            if waiting_fillers(slot)
+        }
+        found[template_id] = rows
     return found
 
 
@@ -365,18 +420,88 @@ def test_a08_gives_the_no_header_choice_so_no_page_forces_a_header_asset():
     assert header.pairs == (("V06", "header_art"),)
 
 
-# -- what fills the slots: the table ----------------------------------------
+# -- what fills the slots: the tables ----------------------------------------
 
 
-def test_the_fillability_table_names_a_producer_for_every_new_slot():
-    found = fillability_table()
-    assert found == _EXPECTED_FILLERS
+def test_the_fillability_table_names_the_producers_of_every_new_slot():
+    found = produced_table()
+    assert found == _EXPECTED_PRODUCED
 
 
-def test_no_new_slot_waits_for_a_type_outside_the_table():
+def test_the_waiting_rows_name_the_types_without_a_producer():
+    found = waiting_table()
+    assert found == _EXPECTED_WAITING
+
+
+def test_producible_names_only_types_the_branch_makes():
+    """H1: the set is derived from the code, so it cannot quietly claim a
+    producer this branch does not have. A member is either a family a
+    renderer of PR-21 draws or a type the catalogue makes as text; nothing
+    whose producer waits is inside."""
+    for component_type in PRODUCIBLE:
+        rule = catalog_rules.rules()[component_type]
+        assert rule.production == "text" or component_type in RENDERERS, component_type
+    assert PRODUCIBLE.isdisjoint(WAITING)
+    # and the waiting side is the complement over the pairs these pages name
     for template_id in NEW_IDS:
         for slot in library.template(template_id).page().slots:
-            assert fillers_of(slot), (template_id, slot.id, slot.pairs)
+            for pair_type, _ in slot.pairs:
+                assert pair_type in PRODUCIBLE or pair_type in WAITING, (
+                    template_id,
+                    slot.id,
+                    pair_type,
+                )
+
+
+def test_the_evaluation_slot_is_drawn_by_the_real_graphics_producer():
+    """H1, the wiring: the I01P rating slot is drawn into by the graphics
+    producer of PR-21, for every family it accepts, at the slot's own size."""
+    from tests.test_graphics import req
+    from travelbook.artwork.graphics import Slot, render
+
+    slot = library.template("I01P").slot("rating")
+    width, height = slot.rect.w, slot.rect.h
+    assert (width, height) == (152.0, 32.0)
+    assert 3.0 <= width / height <= 5.0  # the contract of I01 and I03 (M6)
+    target = Slot(width, height, "claim:c1")
+    made = (
+        render(
+            req(
+                "I01",
+                {
+                    "claim_ref": "claim:c1",
+                    "label": "Дорога",
+                    "numeric_value": 8,
+                    "scale_min": 1,
+                    "scale_max": 10,
+                    "unit": "из 10",
+                },
+            ),
+            target,
+        ),
+        render(
+            req(
+                "I01",
+                {
+                    "claim_ref": "claim:c1",
+                    "label": "Тихо и тепло",
+                    "numeric_value": None,
+                    "scale_min": None,
+                    "scale_max": None,
+                    "unit": None,
+                },
+            ),
+            target,
+        ),
+        render(
+            req("I02", {"claim_ref": "claim:c1", "icon_key": "mountain", "label": "Горы"}), target
+        ),
+        render(req("I03", {"claim_ref": "claim:c1", "label": "Любимое место!"}), target),
+    )
+    assert len(made) == 4
+    for graphic in made:
+        assert graphic.svg
+        assert "viewBox" in graphic.svg
 
 
 # -- the hero stays exact, sparse and full topics stay reachable -------------

@@ -154,7 +154,7 @@ GOLDEN_RECTS = {
     ("I01P", "title"): (14, 21, 152, 28),
     ("I01P", "subject"): (14, 58, 152, 78),
     ("I01P", "subject_cap"): (14, 138, 152, 14),
-    ("I01P", "rating"): (14, 158, 152, 28),
+    ("I01P", "rating"): (14, 156, 152, 32),
     ("I01P", "impression"): (14, 192, 152, 28),
 }
 
@@ -1114,6 +1114,8 @@ GOLDEN_BINDINGS = {
     ("C02", "c3"): ("i3", (), None, None),
     ("C02", "c4"): ("i4", (), None, None),
     ("I01P", "subject_cap"): ("subject", (), None, None),
+    ("I01P", "rating"): ("subject", (), None, None),
+    ("I01P", "impression"): ("subject", (), None, None),
 }
 
 # The six slots that contracts/MIGRATION_NOTES.md moves away from the

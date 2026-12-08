@@ -89,9 +89,9 @@
           "id": "rating",
           "rect_mm": [
             14,
-            158,
+            156,
             152,
-            28
+            32
           ],
           "accepted_pairs": [
             [
@@ -108,7 +108,8 @@
             ]
           ],
           "required": true,
-          "z_index": 10
+          "z_index": 10,
+          "same_subject_as": "subject"
         },
         {
           "id": "impression",
@@ -126,7 +127,8 @@
           ],
           "required": true,
           "z_index": 10,
-          "style": "body"
+          "style": "body",
+          "same_subject_as": "subject"
         }
       ],
       "decorations": [
