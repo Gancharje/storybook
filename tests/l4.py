@@ -80,6 +80,11 @@ def payload_of(book) -> dict:
     return jobs.payload_of_latest(book.trip, l4.OPERATION)
 
 
+def pending_of(book):
+    """What a run covers now, read the way the handler reads it."""
+    return l4.pending(book.trip, payload_of(book), book.trip.current_revision)
+
+
 def counts(trip) -> tuple[int, ...]:
     """How many records a trip has: claims, memories, requests of L4,
     extractions applied, extractions failed, evidence rows."""
@@ -277,6 +282,7 @@ __all__ = [
     "first_option",
     "memory_entry",
     "payload_of",
+    "pending_of",
     "remember",
     "response",
     "run",
