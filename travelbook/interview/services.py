@@ -630,19 +630,27 @@ def _receipt(trip, key: str) -> Answer | None:
     return Answer.objects.filter(trip_id=trip.pk, idempotency_key=key).first()
 
 
-def _replayed(earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
+def _replayed(trip, earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
     """The first result of a command sent again under its key, when it asked
     the same, marked ``"replayed": True`` -- a first result carries no marker
     (the API sets the ``Idempotency-Key-Replayed`` header from it, as the trips
-    API does); 409 ``conflict`` when the command asked something else."""
+    API does); 409 ``conflict`` when the command asked something else. The
+    prompt its ``next`` names is served under the revision in force while it
+    still waits there, as ``interaction`` serves it; one that was answered, or
+    that waits under another plan, is handed back as it was shown."""
     if earlier.request_hash != fingerprint or earlier.kind != kind:
         raise conflict(KEY_REUSE)
     if kind == Answer.Kind.STORY:
         return {"answer_id": str(earlier.id), "replayed": True}
     nxt = Interaction.objects.filter(after=earlier).first()
+    served = dict(nxt.shown) if nxt is not None else None
+    if nxt is not None and nxt.pending:
+        plan = planning.in_force(trip)
+        if plan is not None and nxt.session.plan_id == plan.id:
+            served["revision"] = trips.revision_in_force(trip).number
     return {
         "answer_id": str(earlier.id),
-        "next": dict(nxt.shown) if nxt is not None else None,
+        "next": served,
         "job_state": None,
         "replayed": True,
     }
@@ -968,7 +976,7 @@ def answer(
         raise _refused("stopped", STOPPED_MESSAGE, None)
     earlier = _receipt(trip, key)
     if earlier is not None:
-        return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
+        return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
     with transaction.atomic():
         revision, session = _locked(trip, command["expected_revision"])
         if session is not None and session.status == STOPPED:
@@ -976,7 +984,7 @@ def answer(
         # Stored while this one read its members: the receipt is asked again.
         earlier = _receipt(trip, key)
         if earlier is not None:
-            return _replayed(earlier, fingerprint, Answer.Kind.QUESTION)
+            return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
         plan = planning.barrier(trip, planning.versions_in_force())
         current = _pending(session)
         if current is None or session.plan_id != plan.id:
@@ -1141,12 +1149,12 @@ def story(
     fingerprint = _digest("story", command)
     earlier = _receipt(trip, key)
     if earlier is not None:
-        return _replayed(earlier, fingerprint, Answer.Kind.STORY)
+        return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
     with transaction.atomic():
         revision, session = _locked(trip, command["expected_revision"])
         earlier = _receipt(trip, key)
         if earlier is not None:
-            return _replayed(earlier, fingerprint, Answer.Kind.STORY)
+            return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
         limits = trips.limits_of(trip)
         _text_problems(command["text"], limits)
         _about(trip, revision, command)

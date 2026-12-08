@@ -246,6 +246,27 @@ def test_a_prompt_that_waits_is_served_under_the_revision_in_force(spicy):
     assert answered.revision.number == moved
 
 
+def test_a_replay_hands_back_next_under_the_revision_in_force(spicy):
+    """A command sent again gets its first result again, and the prompt its
+    ``next`` names -- still waiting where the plan is in force -- is served
+    under the revision in force, so the page that lost the first answer goes
+    on from it."""
+    shown = current(spicy)
+    key = new_key()
+    first = say(spicy, shown, option_ids=["s1_taste"], key=key)
+    assert first["next"]["revision"] == shown["revision"]
+    moved = move_on(spicy.trip)
+
+    again = say(spicy, shown, option_ids=["s1_taste"], key=key)
+
+    assert again["replayed"] is True
+    assert again["next"]["interaction_id"] == first["next"]["interaction_id"]
+    assert again["next"]["revision"] == moved
+    assert again["next"] == current(spicy)
+    say(spicy, again["next"], option_ids=["s2_spicy"], key=new_key())
+    assert current(spicy)["stage"] == 3
+
+
 # --- Nothing is shown before the plan is in force ---------------------------
 
 
