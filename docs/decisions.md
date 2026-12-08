@@ -1072,15 +1072,16 @@ what is left to later pull requests.
    lines come from the geometry, the characters from the average advance of
    the script's calibration sentence (`CALIBRATIONS` in
    `travelbook/publishing/capacity.py`), measured with the slot's own face
-   at its own size, times `FILL_FACTOR` (1.4: two fifths of the line are
-   left for the ragged lines a text of paragraphs costs). Measured per face
-   and per script, the estimate is an upper bound of the face it measures
-   -- seven of the nine style tokens are set in Noto Serif, and one Lato
-   number standing for every face was not (N3 of the third review). The
-   product's languages map to scripts in code (`script_of`: `ru` to
-   Cyrillic, `en` to Latin; another language refused). `fits()` with the
-   real fonts stays what decides what prints, and the renderer of PR-28
-   replaces the estimate with its own measurement.
+   at its own size, times `FILL_FACTOR` (1.4: the estimate spends five
+   sevenths of a line and leaves two sevenths for the ragged remainders a
+   text of paragraphs costs). Measured per face and per script, it is a
+   conservative estimate of what fits in the face it measures -- seven of
+   the nine style tokens are set in Noto Serif, and one Lato number
+   standing for every face was not (N3 of the third review). The product's
+   languages map to scripts in code (`script_of`: `ru` to Cyrillic, `en` to
+   Latin; another language refused). `fits()` with the real fonts stays
+   what decides what prints, and the renderer of PR-28 replaces the
+   estimate with its own measurement.
 7. The label of a generated scene. The specification says "S03 scene labeled"
    (AC16: a generated scene is visibly interpretive, never documentary). The
    label is a slot of the page that the template itself owns --

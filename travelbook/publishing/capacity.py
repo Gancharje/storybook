@@ -19,9 +19,9 @@ The interface, in millimetres throughout:
   holds, and an estimate of the characters that is. The estimate measures
   the average advance of the script's calibration sentence with the slot's
   own face at its own size (``CALIBRATIONS``) and leaves ``FILL_FACTOR``
-  of the line for the ragged lines a text of paragraphs costs, so it is an
-  upper bound of that face in that script; what actually fits is what
-  ``fits`` measures;
+  of the line for the ragged lines a text of paragraphs costs, so it is a
+  conservative estimate of what fits in that face in that script; what
+  actually fits is what ``fits`` measures;
 * ``fits(spec, text)`` -- ``(True, None)`` or ``(False, reason)``, the reason
   one of ``word_too_wide`` (a single word cannot sit on any line) or
   ``too_many_lines`` (the wrapped text needs more lines than the slot holds);
@@ -56,11 +56,12 @@ ALIGNMENTS = ("left", "center", "right", "justify")
 # (N3 of the third review: seven of the nine style tokens are set in Noto
 # Serif, and one Lato number stood in for every face). Times
 # ``FILL_FACTOR``: a text of paragraphs wraps into ragged lines and the
-# last line of a paragraph costs the remainder, so the estimate leaves two
-# fifths of the line for that and is an upper bound of the face it
-# measures, in both scripts. It is still an estimate for planning:
-# ``fits`` with the real fonts decides what prints, and the renderer of
-# PR-28 replaces the estimate with its own measurement.
+# last line of a paragraph costs the remainder, so the estimate spends
+# five sevenths of a line and leaves two sevenths for that -- a
+# conservative estimate of what fits in the face it measures, in both
+# scripts. It is still an estimate for planning: ``fits`` with the real
+# fonts decides what prints, and the renderer of PR-28 replaces the
+# estimate with its own measurement.
 CALIBRATIONS = {
     "latin": "the quick brown fox jumps over the lazy dog 0123456789",
     "cyrillic": "съешь же ещё этих мягких французских булок, да выпей чаю",
@@ -208,10 +209,10 @@ def capacity(spec: TextSpec, *, script: str) -> Capacity:
     the slot's lines at the average advance of the script's calibration
     sentence, measured with the slot's own face at its own size
     (``CALIBRATIONS``), times ``FILL_FACTOR`` for the ragged lines a text
-    of paragraphs costs. The estimate is an upper bound of that face in
-    that script, not a measurement of a given text: what actually fits is
-    what ``fits`` measures with the real fonts, and the renderer replaces
-    this estimate with its own measurement."""
+    of paragraphs costs. The estimate is a conservative estimate of what
+    fits in that face in that script, not a measurement of a given text:
+    what actually fits is what ``fits`` measures with the real fonts, and
+    the renderer replaces this estimate with its own measurement."""
     sentence = CALIBRATIONS.get(script)
     if sentence is None:
         raise ValueError(f"{script!r} is no script: one of {sorted(CALIBRATIONS)}")

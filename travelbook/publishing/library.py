@@ -1211,14 +1211,13 @@ def _template_paths(paths) -> list[Path]:
     return sorted(path for path in TEMPLATES.glob("*.json") if path.name not in skip)
 
 
-def problems(
-    paths: list[Path] | tuple[Path, ...] | None = None,
-    styles_path: Path | None = None,
-) -> tuple[TemplateProblem, ...]:
-    """Every refusal of the library the paths hold; the packaged library when
-    no path is given. The style table is read with it either way -- the
-    packaged one unless ``styles_path`` names another: a token a slot names
-    must exist there."""
+def _collect(
+    paths: list[Path] | tuple[Path, ...] | None,
+    styles_path: Path | None,
+) -> tuple[list[TemplateProblem], dict[str, TemplateRecord], dict[str, Style]]:
+    """One read of everything on the paths: the refusals, the records built
+    on the way, and the style table -- what ``problems`` reports and what
+    ``load`` holds, so a file is read once (Z8 of the fourth review)."""
     source = STYLES if styles_path is None else styles_path
     styles_document, styles_error = _read(source)
     style_problems = [] if styles_error is None else [styles_error]
@@ -1277,25 +1276,19 @@ def problems(
             collected.append(
                 TemplateProblem("missing_template_file", TEMPLATES.name, "$", sentence)
             )
-    return tuple(collected)
+    return collected, seen_ids, table
 
 
-def _as_library(
-    paths: list[Path] | tuple[Path, ...] | None,
+def problems(
+    paths: list[Path] | tuple[Path, ...] | None = None,
     styles_path: Path | None = None,
-) -> Library:
-    templates = {}
-    for path in _template_paths(paths):
-        document = json.loads(
-            path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
-        )
-        template = _document(document, path)
-        templates[template.id] = template
-    source = STYLES if styles_path is None else styles_path
-    styles_document = json.loads(
-        source.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
-    )
-    return Library(MappingProxyType(templates), MappingProxyType(_styles_table(styles_document)))
+) -> tuple[TemplateProblem, ...]:
+    """Every refusal of the library the paths hold; the packaged library when
+    no path is given. The style table is read with it either way -- the
+    packaged one unless ``styles_path`` names another: a token a slot names
+    must exist there."""
+    collected, _records, _table = _collect(paths, styles_path)
+    return tuple(collected)
 
 
 def load(
@@ -1304,11 +1297,12 @@ def load(
 ) -> Library:
     """The library the paths hold, validated; ``LibraryError`` names every
     refusal. Called when the application starts: a library that does not
-    validate does not start."""
-    found = problems(paths, styles_path)
+    validate does not start. The files are read once: the records
+    ``problems`` built are the records the library holds."""
+    found, records, table = _collect(paths, styles_path)
     if found:
         raise LibraryError(found)
-    return _as_library(paths, styles_path)
+    return Library(MappingProxyType(records), MappingProxyType(table))
 
 
 @cache

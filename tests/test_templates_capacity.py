@@ -75,8 +75,8 @@ def test_a_60x40_slot_at_10pt_lato_holds_a_known_number_of_lines():
 
 def test_the_estimate_takes_the_language_into_account():
     """N3: the estimate is per script and per face, measured, times the
-    fill factor -- an upper bound of the face it measures. The Cyrillic
-    advance is wider than the Latin one on the same face."""
+    fill factor -- a conservative estimate of the face it measures. The
+    Cyrillic advance is wider than the Latin one on the same face."""
     latin = capacity.capacity(SPEC, script="latin")
     cyrillic = capacity.capacity(SPEC, script="cyrillic")
     assert (latin.lines, cyrillic.lines) == (8, 8)
@@ -125,7 +125,7 @@ def test_a_prose_text_planned_by_the_estimate_fits_and_the_band_holds():
     style table (`library.styles()`, each token in its own face), in both
     scripts: the text built to the estimate's length fits this text, and
     the largest text of the family that fits stays inside the band --
-    estimate at the bottom, one and a half times the estimate at the top."""
+    the estimate at the bottom, 1.6 times the estimate at the top."""
     for token, style in library.styles().items():
         for script in ("latin", "cyrillic"):
             spec = capacity.TextSpec(
@@ -347,7 +347,7 @@ def test_a_nonpositive_rect_or_type_size_is_refused():
 
 
 def test_an_estimate_of_a_library_slot_uses_its_style_token():
-    """N3: the estimate measures the slot's own face -- the story slot of
+    """N3: the estimate measures the slot's own face -- the `cap` slot of
     V00 is set in Noto Serif, not in the Lato the old single advance came
     from."""
     slot = library.template("V00").slot("cap")

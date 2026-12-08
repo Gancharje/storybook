@@ -115,9 +115,11 @@ title_small  cyrillic  noto/NotoSerif-Regular.ttf       24       29      3      
   root without them is refused by `ready()` itself (`FontMissing`).
 - The estimate measures the average advance of the script's calibration
   sentence with the slot's own face at its own size, times the fill factor
-  1.4, so a prose text of exactly `characters` characters -- paragraphs
-  included -- fits in every style token, in both scripts; the languages of
-  the book map to scripts in code; `fits()` decides what prints.
+  1.4. For this text -- the prose built to `characters` characters,
+  paragraphs included -- it fits in every token of the pinned table, in
+  both scripts, and the largest fitting text stays inside the band of one
+  and six tenths times the estimate; the languages of the book map to
+  scripts in code; `fits()` decides what prints.
 - The lows: a slot id on two pages, `bad_fit` on a text slot, every subject
   edge between two memory groups (the cross-wired and the swapped S06), a
   side with two pages, a corrupt font, a no-break space carried literally
@@ -157,7 +159,7 @@ no high, four medium (N1-N5), fifteen low. N1 the `label` member opened
 M3's hole again (a label that is not an object crashed the validator); N2
 made the ownership exclusive and visible (no pairs, no binding, `Slot.owned`,
 generated host only, both texts measured, closure both ways); N3 made the
-estimate a measured upper bound per face and script, with the fill factor
+estimate a measured, conservative per-face and per-script estimate, with the fill factor
 and the language map; N5 made a permitted text reserve its rectangle
 (`free_area`, the rule for PR-28 and the question to PR-22); N4 made every
 subject edge between two memory groups a refusal. The fifteen lows (the
