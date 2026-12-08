@@ -164,14 +164,32 @@ def test_the_sparse_snapshot_is_the_context_of_the_handoff():
     ]
     assert view.excluded == {Ref("request", "detail")}
     assert Ref("request", "detail") not in view.usable
-    # What a visual request puts on the page: itself and every record it names.
+    # What a visual request puts on the page: itself and its subject. The
+    # records the request merely names in its sources are not shown by it.
     assert view.shows[Ref("request", "hero")] == {
         Ref("request", "hero"),
         Ref("asset", "p01"),
+    }
+    assert view.shows[Ref("request", "header")] == {
+        Ref("request", "header"),
+        Ref("topic", "food"),
+    }
+    assert view.protected_records == {Ref("asset", "p01"), Ref("memory", "m01")}
+
+
+def test_a_request_without_a_subject_shows_everything_it_names():
+    """A request record that offers no ``subject_ref`` keeps the wider rule:
+    every record it names is shown by it."""
+    nameless = mutated(
+        sparse(),
+        lambda s: s["available_component_requests"][0].pop("subject_ref"),
+    )
+    view = Snapshot(nameless)
+    assert view.shows[Ref("request", "hero")] == {
+        Ref("request", "hero"),
         Ref("topic", "food"),
         Ref("answer", "a03"),
     }
-    assert view.protected_records == {Ref("asset", "p01"), Ref("memory", "m01")}
 
 
 def test_a_record_is_known_by_the_typed_reference_of_its_own_kind():
@@ -456,6 +474,52 @@ def test_a_protected_answer_is_carried_by_being_cited_in_a_text():
 def test_a_protected_topic_is_carried_by_the_scope_of_a_unit():
     protected = mutated(rich(), lambda s: s["protected_refs"].append("topic:streets"))
     assert plan_problems(rich_plan(), protected) == []
+
+
+def test_a_protected_topic_no_unit_is_scoped_to_is_refused():
+    """The negative of the scope rule: protecting a topic without a unit
+    scoped to it is a plan that drops it."""
+    protected = mutated(rich(), lambda s: s["protected_refs"].append("topic:streets"))
+
+    def unscoped(plan):
+        unit(plan, "streets")["scope_ref"] = "topic:food"
+
+    assert codes(plan_problems(mutated(rich_plan(), unscoped), protected)) == [
+        ("$.units", "missing_protected")
+    ]
+
+
+def test_a_protected_hero_is_not_carried_by_the_sources_of_a_request():
+    """The header collage names the protected photo among its sources, but its
+    subject is the topic: the hero is not shown by it (M1)."""
+    def by_the_header(plan):
+        unit(plan, "u01")["visual_request_refs"] = ["request:header"]
+
+    problems = plan_problems(mutated(sparse_plan(), by_the_header), sparse())
+    assert codes(problems) == [("$.units[0].protected_refs[0]", "protected")]
+    assert problems[0].message.startswith("asset:p01 is marked must-use here")
+
+
+def test_a_protected_story_is_not_carried_by_the_sources_of_its_unit():
+    """A unit that names the protected story among its own sources and marks
+    it must-use does not carry it: no text of the unit is about it (M1)."""
+    def loose(plan):
+        food = unit(plan, "food")
+        food["source_refs"].append("memory:m02")
+        food["protected_refs"] = ["memory:m02"]
+
+    problems = plan_problems(mutated(rich_plan(), loose), rich())
+    assert codes(problems) == [("$.units[1].protected_refs[0]", "protected")]
+
+    def unmarked(plan):
+        turn = unit(plan, "turn")
+        turn["protected_refs"].clear()
+        turn["scope_ref"] = "topic:food"
+        turn["source_refs"].append("memory:m02")
+
+    problems = plan_problems(mutated(rich_plan(), unmarked), rich())
+    assert codes(problems) == [("$.units", "missing_protected")]
+    assert problems[0].message.startswith("memory:m02 is protected by the user")
 
 
 # --- No new fact, no new request ---------------------------------------------
