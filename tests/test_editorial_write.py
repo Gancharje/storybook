@@ -31,9 +31,9 @@ from tests.test_editorial_write_input import (
 )
 from travelbook.catalog import services as catalog
 from travelbook.contracts import reading
+from travelbook.contracts.quotes import quoted_runs
 from travelbook.core.refs import Ref
 from travelbook.editorial.write_validation import (
-    _quoted_runs,
     count_words,
     read_write,
     write_validator,
@@ -613,19 +613,26 @@ def test_any_block_that_says_it_is_an_exact_quote_is_checked_as_one():
 
 
 def test_quoted_runs():
-    """The passages a text puts in quotes, whatever mark it quotes with."""
-    assert _quoted_runs('Он сказал: «первое», потом „второе“, потом "третье".') == [
+    """The passages a text puts in quotes: the one reader of the marks, shared
+    with the review of L5. English curly quotes, single and double; a
+    straight-quoted passage runs across a line break; a quoted single word
+    counts when it has a letter; an unclosed mark takes the rest of the text;
+    one straight mark on its own is no passage."""
+    assert quoted_runs("He said “two words”.") == ["two words"]
+    assert quoted_runs("He said ‘two words’.") == ["two words"]
+    assert quoted_runs('"line one\nline two"') == ["line one\nline two"]
+    assert quoted_runs("«Да»") == ["Да"]
+    assert quoted_runs("Он сказал: «пойдём") == ["пойдём"]
+    assert quoted_runs('Он сказал: «первое», потом „второе“, потом "третье".') == [
         "первое",
         "второе",
         "третье",
     ]
-    assert _quoted_runs("Без единой кавычки") == []
-    assert _quoted_runs("пустые «» и не считаются") == []
-    # A passage without its closing mark runs to the end of the text; one
-    # straight quote on its own is not a passage, two of them are read as one.
-    assert _quoted_runs("незакрытая «цитата до конца") == ["цитата до конца"]
-    assert _quoted_runs('3" в записи длины') == []
-    assert _quoted_runs('сказал "привет" и ушёл') == ["привет"]
+    assert quoted_runs("Без единой кавычки") == []
+    assert quoted_runs("пустые «» и не считаются") == []
+    assert quoted_runs("тире «-- --» и цифры «123» не цитируют") == []
+    assert quoted_runs('3" в записи длины') == []
+    assert quoted_runs('сказал "привет" и ушёл') == ["привет"]
 
 
 def test_a_passage_in_quotes_is_the_words_of_a_cited_answer_even_when_not_exact():
@@ -650,6 +657,22 @@ def test_a_passage_in_quotes_is_the_words_of_a_cited_answer_even_when_not_exact(
         'Запомнилось предложение продавца: "предложил самому приготовить блинчик".'
     )
     assert problems_of(straight, snapshot=story_admits(1))[0] == []
+
+
+def test_an_invented_passage_in_english_quotes_is_refused_as_well():
+    """The English curly marks quote as the Russian ones do: a trip in another
+    language is under the same rule."""
+    invented = the_second()
+    invented["blocks"][1]["text"] = 'Продавец сказал: "two words", и это всё, что известно.'
+    assert count_words(invented["blocks"][1]["text"]) == 9
+    problems, _source = problems_of(invented, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote")]
+    assert "two words" in problems[0].message
+    curly = the_second()
+    curly["blocks"][1]["text"] = "Продавец предложил: “приготовить блинчик самому”, больше ничего."
+    assert count_words(curly["blocks"][1]["text"]) == 7
+    problems, _source = problems_of(curly, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote")]
 
 
 def test_a_passage_nobody_said_is_refused_and_names_the_passage_and_the_spec():
