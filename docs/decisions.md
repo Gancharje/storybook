@@ -1007,3 +1007,82 @@ reported as waiting for integration. The independent review of PR-03 found
 no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
+
+## ADR-0053 — PR-24: the pages around the ten golden templates
+
+*Status: accepted (PR-24)*
+
+**Context.** The library of PR-23 holds the ten v0.3 pages; the card of
+PR-24 names the authored pages still missing for MVP coverage: V01 (a single
+hero and a title, no caption required when none is known), V02 (a visual
+collection of two to four photos), A04-A08 (topic pages: impression as a
+lede, no detail, no impression, a portrait hero, no forced header asset),
+C01/C02 (collections of two and four items) and I01P (an evaluation page
+with a qualifying source and a rating, sensory or favorite mark). Their ids
+are template ids, a separate table from the component types of the same
+letters. The contract stands: all content slots of the chosen variant are
+filled, optional content is a separate variant and never a blank region, no
+runtime coordinate search.
+
+**Decision.**
+
+1. Ten documents join `travelbook/publishing/templates/`, schema version
+   "2", style version "1", one page each, every slot inside the content box
+   x 14..166 y 14..222. V01 carries the variants `no_caption` (a full-height
+   hero to the bottom of the content box) and `captioned` (a shorter hero and
+   a caption band); its two hero slots overlap on the page and live in
+   different variants, which the loader supports explicitly. V02 carries
+   `two` (two wide stacked rows), `three` (a grid of two and one wide row)
+   and `four` (the 2x2 grid), so no choice leaves a grid hole. A08 carries
+   `with_header`/`no_header`: the header art slot is optional, a page never
+   forces a header asset. A04, A05, A06, A07, C01, C02 and I01P declare no
+   variants; every slot is required.
+2. The variant rule of the loader is kept as it is: a required slot must be
+   carried by every declared variant, every slot belongs to at least one
+   variant, a variant is closed under its `same_*` targets, and layout rules
+   hold per declared variant. Nothing was added to the loader and nothing to
+   the schema for this PR: the pages above need no field the schema lacks
+   (no inset inside a slot, no wrap shape, no mirrored margins). No slot
+   carries `permits_overlap_with`: nothing overlaps within a choice.
+3. Coverage is tested, not claimed: `tests/test_templates_topics.py` holds
+   the fillability table that names, per template and variant and slot, the
+   types this lane can produce today (the PR-20 photos V01/V06/V07/V10/V12,
+   the PR-21 graphics V11 and I01-I09, and every text type); a slot whose
+   rows would all name a type nobody produces is named by the failing table.
+   A sparse unit (title, hero) matches V01/`no_caption` and A08/`no_header`;
+   a full unit (hero, impression, details, captions) matches A04 and nothing
+   else. Every choice carries at most one hero slot and it accepts V01: the
+   protected hero stays exact. Text is measured with `capacity()` at the
+   role's pinned type size: floors per style token, named texts that fit the
+   narrowest slots, and a title too long is refused `too_many_lines`.
+4. The library counts 24 distinct usable layouts after this PR -- the ten
+   golden pages plus the fourteen declared choices (V01 2, V02 3, A08 2,
+   seven single-variant pages). The test pins the count at 24, the
+   specification's target for PR-23, PR-24 and PR-25 together; PR-25 raises
+   it, nothing here pads it.
+5. The reference harness `tests/tools/contact_sheet.py` draws one
+   low-resolution PNG per family into `var/samples/templates/`: boxes and
+   labels only, one panel per usable choice, never content. It says in its
+   docstring that it is not the production renderer; it lives under
+   `tests/tools`, which the image allowlist never carries, and nothing under
+   `travelbook/` imports it. PR-28 repeats every proof through the
+   production renderer.
+6. The golden tests of PR-23 are adapted to the larger library, not
+   weakened: the ten golden rectangles, rules, pairs and required-slot
+   pinning stay byte-for-byte and are asserted of the ten; the library-wide
+   assertions learn the new ids; the handoff comparison compares the ten
+   reference pages against the package when the handoff is present.
+
+**Consequences.** A sparse root topic and a full one both reach a whole
+page; the no-caption and no-header cases are explicit variants, so no page
+prints a blank region for content nobody has. The A08/`no_header` choice
+leaves the header strip as a deeper top margin -- the one honest
+fixed-geometry reading of an optional header; the alternative (a hole
+between title and hero) was rejected. `capacity()` is called without a
+language argument in this lane; when the measurement grows a language
+parameter on the base branch, these calls pass it. Left to later PRs: S07,
+S08, I02P, I03P, M01, D01P and the P-pages of spec/04 (PR-25); the matcher
+that chooses among the declared variants and the reachability report
+(PR-25); the decorations D01-D08 on these pages stay plain rules until the
+decor pass (PR-26); every visual proof through the production renderer
+(PR-28).
