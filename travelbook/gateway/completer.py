@@ -78,7 +78,7 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -525,10 +525,16 @@ class _Completer:
         job: Any = None,
         schema: str,
         validate: Validator | None = None,
+        still_held: Callable[[Any], None] | None = None,
     ) -> Answer:
         """The module docstring, in order. ``trip`` is the caller's scope: the
         gateway keeps nothing of it. A record leaves with its job, and a job
-        with its trip."""
+        with its trip. ``still_held``, when the caller hands one in, is run
+        before every attempt of the call -- the repair included -- with the
+        job as its argument: it raises when the job is no longer held or its
+        revision is no longer in force, and the gateway then writes nothing
+        and asks nothing (the handlers of PR-08 and PR-09 pass the runner's
+        read)."""
         operation = prompt.operation
         # 1. The configuration, before anything is written or asked.
         if operation not in config.TEXT_OPERATIONS:
@@ -590,6 +596,13 @@ class _Completer:
         call: ModelCall | None = None
         for offset in range(min(attempts_allowed(), room)):
             attempt = first + offset
+            if still_held is not None:
+                # The caller's check before every paid attempt, the repair
+                # included: a job that is no longer held, or of a revision no
+                # longer in force, pays nothing more. The fault is the
+                # caller's own (the runner's conflict), and it propagates:
+                # nothing was written for this attempt yet.
+                still_held(job)
             if offset > 0:
                 # 4. The one repair: the same request with the problems added.
                 note = repair_note(problems)

@@ -10,6 +10,7 @@ import logging
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -1053,6 +1054,55 @@ def test_the_message_of_exhausted_attempts_says_what_asking_again_takes():
     message = completer.ATTEMPTS_EXHAUSTED_MESSAGE
     assert "a retry does not reset the count" in message
     assert "a new revision" in message
+
+
+@pytest.mark.django_db
+def test_a_check_the_caller_hands_in_runs_before_the_repair_too(snapshot, trip):
+    """Before every paid attempt -- the repair included -- the completer runs
+    the ``still_held`` check the caller handed in, with the job as its
+    argument. The job was canceled between the answers: the repair writes
+    nothing and asks nothing, and the caller's own conflict propagates."""
+    job = a_job(trip)
+    checks: list[Any] = []
+
+    def still_held(checked):
+        checks.append(checked)
+        if len(checks) > 1:
+            raise ApiError(
+                "conflict",
+                "The job is no longer held.",
+                409,
+                {"job_id": str(checked.pk)},
+                retryable=False,
+                job_id=str(checked.pk),
+            )
+
+    script = Scripted(answer(NOT_JSON), answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job, still_held=still_held)
+
+    assert caught.value.code == "conflict"  # the caller's own fault propagates
+    assert len(script.requests) == 1  # the repair was never asked
+    (row,) = rows()
+    assert (row.status, row.error_category, row.attempt) == ("failed", "invalid_output", 1)
+    assert ModelCall.objects.count() == 1  # no row for the repair
+    assert [checked.pk for checked in checks] == [job.pk, job.pk]  # run with the job, both times
+
+
+@pytest.mark.django_db
+def test_a_check_the_caller_hands_in_runs_before_the_first_attempt(snapshot, trip):
+    """The check runs before the first attempt as well: a job that lost its
+    lease before the call pays nothing at all."""
+    job = a_job(trip)
+
+    def still_held(checked):
+        raise ApiError("conflict", "The revision moved on.", 409, retryable=False)
+
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job, still_held=still_held)
+    assert caught.value.code == "conflict"
+    assert script.requests == [] and ModelCall.objects.count() == 0
 
 
 @pytest.mark.django_db
