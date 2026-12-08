@@ -16,19 +16,19 @@ of the screen — not on the header of the site.
 {% block stylesheet %}{{ block.super }}<link rel="stylesheet" href="{% static 'web/interview.css' %}">{% endblock %}
 
 {% block content %}
-<div class="iv" lang="{% if lang == 'ru' %}ru{% else %}en{% endif %}" data-iv data-iv-unsaved="{% if lang == 'ru' %}Текст в поле «{label}» ещё не сохранён.{% else %}Your text in “{label}” is not saved yet.{% endif %}">
+<div class="iv" lang="{% if lang == 'ru' %}ru{% else %}en{% endif %}" data-iv data-iv-unsaved="{% if lang == 'ru' %}Текст в поле «{label}» ещё не сохранён.{% else %}Your text in “{label}” is not saved yet.{% endif %}" data-iv-dropped="{% if lang == 'ru' %}Кнопка «{label}» отправлена не была — нажмите её ещё раз.{% else %}The button “{label}” was not sent — press it again.{% endif %}">
   <div class="iv-strip">
     <div class="iv-strip-row">
       <p class="iv-strip-stage">{% if interaction %}{{ interaction.progress.stage }}{% elif state.stopped %}{% include "web/interview/_t.html" with ru="Остановлено" en="Stopped" %}{% elif state.finished %}{% include "web/interview/_t.html" with ru="Завершено" en="Complete" %}{% else %}{% include "web/interview/_t.html" with ru="Интервью" en="Interview" %}{% endif %}</p>
       {% if stop %}
       <form method="post" action="{% url 'interview_stop' trip_id=trip.id %}" class="iv-stop" data-iv-once>
-        <div class="iv-hidden">{% csrf_token %}{{ stop.revision }}</div>
+        <div class="iv-hidden">{% csrf_token %}{{ stop.revision }}<input type="hidden" data-iv-action></div>
         <button type="submit" class="iv-btn iv-btn-quiet">{% include "web/interview/_t.html" with ru="Остановить интервью" en="Stop the interview" %}</button>
       </form>
       {% endif %}
     </div>
     <div class="iv-keep" id="iv-keep" hidden>
-      <p id="iv-keep-text" role="status"></p>
+      <p id="iv-keep-text" role="status" tabindex="-1"></p>
       <div class="iv-keep-actions">
         <button type="button" class="iv-btn" id="iv-keep-save">{% include "web/interview/_t.html" with ru="Сохранить текст" en="Save text" %}</button>
         <button type="button" class="iv-btn iv-btn-quiet" id="iv-keep-leave">{% include "web/interview/_t.html" with ru="Продолжить без сохранения" en="Continue without saving" %}</button>
@@ -50,7 +50,7 @@ of the screen — not on the header of the site.
     </header>
     {% if resume %}
     <form method="post" action="{% url 'interview_resume' trip_id=trip.id %}" class="iv-form" data-iv-once>
-      <div class="iv-hidden">{% csrf_token %}{{ resume.revision }}</div>
+      <div class="iv-hidden">{% csrf_token %}{{ resume.revision }}<input type="hidden" data-iv-action></div>
       <button type="submit" class="iv-btn">{% include "web/interview/_t.html" with ru="Продолжить интервью" en="Resume the interview" %}</button>
     </form>
     {% endif %}

@@ -2,19 +2,23 @@
    read or to answer: every form works without this file.
 
    1. One submission per form. A second press, or a second Enter, while the
-      first is on its way sends nothing.
+      first is on its way sends nothing. Where the browser has no
+      requestSubmit (Safari before 16), the pressed button's action goes in
+      the form's hidden carrier input, so that a Skip is never sent as a
+      Continue.
    2. Typed words are not left behind by accident. When a form is sent while
       another form of the screen holds text that was not saved, the person is
-      asked what to do with it: save it, or go on without it. "Save text" sends
-      the form of that text first; what the other forms still hold is put back
-      on the screen that follows, so that nothing is lost and nothing is sent
-      twice.
+      asked what to do with it. "Save text" sends the form of that text
+      first — so what was pressed on the other form is not sent, and the next
+      screen says so, in the words of the page, until the button is pressed
+      again. What the other forms still hold is put back on the screen that
+      follows, and stays kept until it has a field to come back to.
    3. Focus lands where the screen begins — a notice, or its heading — and
-      not on the header of the site.
+      the guard's own text is focused when it appears, not a button of it.
 
    No request is made here and nothing is kept beyond the session storage of
-   the tab, which holds unsaved words only across the one navigation of "Save
-   text" and forgets them as the next screen opens. */
+   the tab, which holds unsaved words and one dropped button across the one
+   navigation and forgets them as they are placed or expire. */
 (() => {
   "use strict";
 
@@ -29,15 +33,22 @@
   const leave = root.querySelector("#iv-keep-leave");
   const forms = Array.from(root.querySelectorAll("form[data-iv-once]"));
   const unsavedText = root.dataset.ivUnsaved || "{label}";
+  const droppedText = root.dataset.ivDropped || "{label}";
   // How long a form stays locked while the server has not answered yet.
   const WAIT = 20000;
   // Where words are kept across one navigation, and for how long they may wait.
   const KEPT = "travelbook.iv.kept";
+  const DROPPED = "travelbook.iv.dropped";
   const KEPT_FOR = 10 * 60 * 1000;
   const timers = new WeakMap();
 
   function buttons(form) {
     return Array.from(form.querySelectorAll('button[type="submit"], button:not([type])'));
+  }
+
+  // The words of a button, as one line: what the guard and the next screen name.
+  function label(button) {
+    return button ? button.textContent.replace(/\s+/g, " ").trim() : "";
   }
 
   function release(form) {
@@ -64,9 +75,22 @@
   function send(form, submitter) {
     if (typeof form.requestSubmit === "function") {
       form.requestSubmit(submitter || undefined);
-    } else {
-      form.submit();
+      return;
     }
+    // An old browser submits the form alone and loses the pressed button:
+    // its action goes in the form's carrier input instead, so that a Skip is
+    // never sent as a Continue. The carrier has no name until now, so a
+    // submission without it sends nothing extra.
+    if (form.dataset.ivSent === "1") {
+      return;
+    }
+    const carrier = form.querySelector("input[data-iv-action]");
+    if (submitter && submitter.name && carrier) {
+      carrier.name = submitter.name;
+      carrier.value = submitter.value || "";
+    }
+    form.dataset.ivSent = "1";
+    form.submit();
   }
 
   // Keep what the other forms hold for the screen that comes next; false when
@@ -85,36 +109,90 @@
     }
   }
 
-  // Put back what was kept — once, and only into an empty field.
+  // Remember the action that "Save text" leaves unsent, so the next screen
+  // can say so; nothing when the browser keeps no storage.
+  function drop(form, pressed) {
+    try {
+      window.sessionStorage.setItem(
+        DROPPED,
+        JSON.stringify({ label: label(pressed), at: Date.now() })
+      );
+    } catch (error) {
+      /* nothing kept */
+    }
+  }
+
+  // Put back what was kept. Words are placed once — into the empty field of
+  // the form they were typed in — and stay kept until then: a field that
+  // already holds words, or a form this screen does not have, leaves them
+  // for the screen that follows, until they expire.
   function takeBack() {
     let held;
     try {
       held = JSON.parse(window.sessionStorage.getItem(KEPT) || "{}");
-      window.sessionStorage.removeItem(KEPT);
     } catch (error) {
+      window.sessionStorage.removeItem(KEPT);
       return;
     }
     const now = Date.now();
     forms.forEach((form) => {
       const area = form.querySelector("textarea");
       const words = held[form.action];
-      if (area && area.value === "" && words && now - words.at < KEPT_FOR) {
+      if (!area || !words) {
+        return;
+      }
+      if (area.value === "" && now - words.at < KEPT_FOR) {
+        delete held[form.action];
         area.value = words.text;
       }
     });
+    Object.keys(held).forEach((action) => {
+      if (now - held[action].at >= KEPT_FOR) {
+        delete held[action];
+      }
+    });
+    try {
+      if (Object.keys(held).length) {
+        window.sessionStorage.setItem(KEPT, JSON.stringify(held));
+      } else {
+        window.sessionStorage.removeItem(KEPT);
+      }
+    } catch (error) {
+      /* nothing kept */
+    }
+  }
+
+  // Say what "Save text" did instead of sending the pressed button — once,
+  // on the screen that follows it, in the words of the page.
+  function sayDropped() {
+    let held;
+    try {
+      held = JSON.parse(window.sessionStorage.getItem(DROPPED) || "null");
+      window.sessionStorage.removeItem(DROPPED);
+    } catch (error) {
+      return;
+    }
+    if (!held || !held.label || Date.now() - held.at >= KEPT_FOR) {
+      return;
+    }
+    guardText.textContent = droppedText.replace("{label}", held.label);
+    guard.hidden = false;
   }
 
   function ask(form, area, submitter) {
     const owner = area.form;
-    const label = area.labels && area.labels[0] ? area.labels[0].textContent : "";
-    guardText.textContent = unsavedText.replace("{label}", label.replace(/\s+/g, " ").trim());
+    const name = label(area.labels && area.labels[0] ? area.labels[0] : null);
+    guardText.textContent = unsavedText.replace("{label}", name);
     save.onclick = () => {
       guard.hidden = true;
-      // The form of the text goes first. What the others still hold comes back
-      // on the next screen; where the browser keeps no storage, the next form
-      // asks about it in its own turn.
+      // The form of the text goes first, so the words are saved as they
+      // were typed. What the pressed form would have done is not done —
+      // the next screen says so — and what the other forms still hold
+      // comes back on the screen that follows; where the browser keeps no
+      // storage, the next form asks about it in its own turn.
       const others = unsaved(owner);
       owner.dataset.ivLeave = others.length && keep(others) ? "1" : "";
+      drop(form, submitter || buttons(form)[0]);
       send(owner);
     };
     leave.onclick = () => {
@@ -123,7 +201,7 @@
       send(form, submitter);
     };
     guard.hidden = false;
-    leave.focus();
+    guardText.focus();
   }
 
   forms.forEach((form) => {
@@ -156,6 +234,7 @@
   });
 
   takeBack();
+  sayDropped();
 
   // Back to a screen the browser kept: its forms are as they were drawn.
   window.addEventListener("pageshow", () => {

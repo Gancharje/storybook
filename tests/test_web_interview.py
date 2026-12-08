@@ -12,6 +12,7 @@ import logging
 import re
 import uuid
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -79,6 +80,7 @@ WORDS = {
         "refused": "That could not be saved. Here is the screen as it is now.",
         "hint": "Up to {limit} characters.",
         "too_long": "No more than {limit} characters.",
+        "dropped": "The button “{label}” was not sent — press it again.",
         "unsent": "Your text was not saved. You can copy it from here:",
     },
     "ru": {
@@ -127,6 +129,7 @@ WORDS = {
         "refused": "Не удалось сохранить. Вот экран в его нынешнем виде.",
         "hint": "До {limit} знаков.",
         "too_long": "Не больше {limit} знаков.",
+        "dropped": "Кнопка «{label}» отправлена не была — нажмите её ещё раз.",
         "unsent": "Текст не сохранился. Его можно скопировать отсюда:",
     },
 }
@@ -486,6 +489,9 @@ def test_the_first_screen_is_written_in_the_language_of_the_trip(session, owner,
     (wrapper,) = [attrs for tag, attrs in page.tags if tag == "div" and "data-iv" in attrs]
     assert wrapper["lang"] == language
     assert f'data-iv-unsaved="{words["unsaved"].format(label="{label}")}"' in page.html
+    assert f'data-iv-dropped="{words["dropped"].format(label="{label}")}"' in page.html
+    # The guard's text is focused when it appears, not a button of it.
+    assert 'id="iv-keep-text" role="status" tabindex="-1"' in page.html
 
 
 # What a question may do without, and what the page then does without.
@@ -1491,6 +1497,39 @@ def test_a_mistake_in_the_session_is_a_500_on_a_command_as_well(monkeypatch, ses
     assert b"deliberate" not in response.content
 
 
-def test_the_stylesheet_and_the_script_are_found_by_the_static_files_application():
+def test_the_stylesheet_and_the_script_are_found_and_the_script_writes_no_html():
+    """Static checks of the script — a browser pass is the Lead's, after this
+    round. What a test can read: the files are found, and the script writes
+    with the DOM's own nodes and text, never with HTML made of strings."""
     assert finders.find("web/interview.css") is not None
-    assert finders.find("web/interview.js") is not None
+    script = finders.find("web/interview.js")
+    assert script is not None
+    text = Path(script).read_text(encoding="utf-8")
+    for way in ("innerHTML", "insertAdjacentHTML", "eval("):
+        assert way not in text, way
+
+
+def test_every_guarded_form_carries_the_input_that_holds_the_pressed_action(
+    monkeypatch, session, en_trip
+):
+    """Static, not a browser test: the form an old browser submits alone
+    carries the hidden input the script names after the pressed button, so
+    that a Skip is never sent as a Continue. Inert until then: no name, no
+    value, so no field of its own is ever sent."""
+    client = page_client(en_trip.owner)
+    for command in ("answer", "story", "stop"):
+        page = screen(en_trip, client)
+        (carrier,) = [
+            attrs
+            for tag, attrs in page.form(command)["members"]
+            if tag == "input" and "data-iv-action" in attrs
+        ]
+        assert "name" not in carrier and "value" not in carrier
+    assert send(client, en_trip, "stop").status_code == 302
+    page = screen(en_trip, client)
+    (carrier,) = [
+        attrs
+        for tag, attrs in page.form("resume")["members"]
+        if tag == "input" and "data-iv-action" in attrs
+    ]
+    assert "name" not in carrier and "value" not in carrier

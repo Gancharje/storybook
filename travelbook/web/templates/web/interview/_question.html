@@ -19,7 +19,7 @@ required.
   <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{{ interaction.question }}</h1>
 </header>
 <form method="post" action="{% url 'interview_answer' trip_id=trip.id %}" class="iv-form" data-iv-once>
-  <div class="iv-hidden">{% csrf_token %}{{ answer.interaction_id }}{{ answer.question_version }}{{ answer.revision }}{{ answer.nonce }}</div>
+  <div class="iv-hidden">{% csrf_token %}{{ answer.interaction_id }}{{ answer.question_version }}{{ answer.revision }}{{ answer.nonce }}<input type="hidden" data-iv-action></div>
   {% if interaction.options %}
   <fieldset class="iv-group">
     <legend class="iv-vh">{% include "web/interview/_t.html" with ru="Варианты ответа" en="Answers" %}</legend>

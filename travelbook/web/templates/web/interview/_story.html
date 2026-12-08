@@ -24,7 +24,7 @@ and a refusal is said on the field it named, ADR-0030).
     </div>
     {% endif %}
     <form method="post" action="{% url 'interview_story' trip_id=trip.id %}" class="iv-form" data-iv-once>
-      <div class="iv-hidden">{% csrf_token %}{{ story.revision }}{{ story.nonce }}</div>
+      <div class="iv-hidden">{% csrf_token %}{{ story.revision }}{{ story.nonce }}<input type="hidden" data-iv-action></div>
       <div class="iv-field">
         <label class="iv-label" for="{{ story.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Ваша история" en="Your story" %}</label>
         <p class="help">{% include "web/interview/_t.html" with ru="Напишите о чём угодно из этой поездки — о том, что хочется сохранить. Текст сохранится в точности как написан; его прочитает настроенный для этого путешествия ИИ-провайдер, как вы и соглашались при его создании." en="Write about anything from this trip that you want to keep. It is saved exactly as you write it, and the AI provider configured for this trip reads it, as you agreed when the trip was created." %}</p>
