@@ -20,6 +20,8 @@ today the photo, cutout and montage types (V01, V06, V07, V10, V12 of
 PR-20) and the generated types of PR-22 (V02, V03, V04 among them).
 """
 
+import re
+
 import pytest
 
 from tests.test_templates_library import ALL_IDS
@@ -49,20 +51,26 @@ WAITING = frozenset(
     if rule.production not in ("text", "vector", "template")
 )
 
-# The floors the shared type table must hold, per style token, measured with
-# the Cyrillic estimate of PR-23's capacity() over the narrowest slot each
-# style is set in on these pages. A pin of today's pages, not yet a role
-# contract: M3 of the review derives the floors from the contracts.
-MINIMUM_HOLD = {
-    "title": (2, 50),
-    "caption": (2, 78),
-    "body": (3, 130),
-    "intro": (5, 291),
-    "small": (5, 152),
-}
+# The role floors come from the contracts, not from today's pages: the
+# catalogue names a line range per text type in ``format_geometry`` ("1–3
+# строки" and kin); the role's contract minimum is the lowest bottom of the
+# ranges its accepted types name. Where the contract gives no number ("по
+# бюджету") there is no floor from the contract, and what today's pages
+# hold is pinned as a pin, in the named samples below -- nothing here is
+# silently a pin.
+CONTRACT_RANGE = re.compile(r"(\d+)–(\d+)\s*строк")
+
+
+def contract_range(component_type):
+    """The line range the catalogue names for one text type: (minimum,
+    maximum), or None where the budget is the slot's own."""
+    found = CONTRACT_RANGE.search(registry.get(component_type).format_geometry)
+    return (int(found.group(1)), int(found.group(2))) if found else None
+
 
 # Texts measured to fit, one for the narrowest slot of each kind a page asks
-# for; a drifted font or a shrunk slot breaks the named case loudly.
+# for; a drifted font or a shrunk slot breaks the named case loudly. These
+# are pins of today's pages, not contract floors.
 FITS_SAMPLES = (
     ("V01", "title", "Зима на Байкале: лёд, ветер и три часа до заката"),
     ("V02", "p1_cap", "Утро на перевале, до тумана"),
@@ -689,15 +697,33 @@ def test_a_full_topic_of_hero_impression_details_and_captions_reaches_a_page():
 
 
 @pytest.mark.parametrize("template_id", NEW_IDS)
-def test_a_text_slot_holds_its_role_minimum_measured(template_id):
+def test_a_text_slot_holds_its_role_contract_minimum_measured(template_id):
+    """M3: the floor is the role's contract minimum, parsed from the
+    catalogue's ``format_geometry`` of the types the slot accepts, and the
+    lines are measured per script through PR-23's estimate. The most
+    demanding accepted type's full range is sampled where it matters, in
+    the test below."""
     for slot in library.template(template_id).page().slots:
         if not slot.is_text:
             continue
-        spec = library.text_spec(slot, slot.style)
-        minimum_lines, minimum_characters = MINIMUM_HOLD[slot.style]
-        found = capacity.capacity(spec, script="cyrillic")
-        assert found.lines >= minimum_lines, (template_id, slot.id, found)
-        assert found.characters >= minimum_characters, (template_id, slot.id, found)
+        ranges = [contract_range(pair_type) for pair_type, _ in slot.pairs]
+        minimums = [low for low, _high in (item for item in ranges if item is not None)]
+        if not minimums:
+            continue  # budget types only: the pins below carry the numbers
+        found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
+        assert found.lines >= min(minimums), (template_id, slot.id, found, min(minimums))
+
+
+def test_the_narrowest_caption_slot_holds_its_full_contract_range():
+    """M3, the sample: A04.d1_caption is the narrowest caption slot of these
+    pages (48mm), and it holds the full 1–3 line range of T04, its most
+    demanding accepted type, at the pinned caption size, per script."""
+    slot = library.template("A04").slot("d1_caption")
+    assert (slot.rect.w, slot.rect.h) == (48.0, 24.0)
+    assert slot.pairs == (("T03", "caption"), ("T04", "caption"), ("T05", "caption"))
+    found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
+    assert found.lines >= 3  # T04: 1–3 строки
+    assert found.characters >= 65  # three lines of the Cyrillic estimate
 
 
 @pytest.mark.parametrize(
