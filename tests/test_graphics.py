@@ -613,9 +613,7 @@ def test_an_icon_keeps_the_corner_radius_of_its_rects():
         req("I02", {"claim_ref": "claim:c1", "icon_key": "heat", "label": "Жара"}), SLOT
     )
     assert 'rx="0.7"' in heated.svg
-    bus = render(
-        req("I02", {"claim_ref": "claim:c1", "icon_key": "bus", "label": "Автобус"}), SLOT
-    )
+    bus = render(req("I02", {"claim_ref": "claim:c1", "icon_key": "bus", "label": "Автобус"}), SLOT)
     assert 'rx="0.6"' in bus.svg
 
 
