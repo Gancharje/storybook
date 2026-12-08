@@ -31,7 +31,7 @@ def _expanded(name: str, scope: dict[str, str]) -> str:
         prefix, local = name.split(":", 1)
         uri = scope.get(prefix)
         if uri is None:
-            raise ValueError(f"the prefix {prefix!r} of {name!r} is not declared")
+            raise expat.ExpatError(f"the prefix {prefix!r} of {name!r} is not declared")
         return f"{{{uri}}}{local}"
     uri = scope.get("")
     return f"{{{uri}}}{name}" if uri else name
@@ -71,14 +71,13 @@ def parse(text: str) -> ET.Element:
     def doctype(*_args: object) -> None:
         raise Refused("the document declares a document type")
 
-    def entity(*_args: object) -> None:
-        raise Refused("the document declares an entity")
-
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = characters
     parser.StartDoctypeDeclHandler = doctype
-    parser.EntityDeclHandler = entity
+    # No EntityDeclHandler here: an entity can only be declared inside a
+    # DTD, and the document type declaration above is refused before any of
+    # it is read.
     parser.buffer_text = True
     parser.Parse(text.encode("utf-8"), True)
     return builder.close()

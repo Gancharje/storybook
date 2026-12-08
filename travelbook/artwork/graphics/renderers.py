@@ -424,6 +424,7 @@ def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
         raise Refusal("payload", "claim_ref is a reference")
     _contract("I05", payload)
     doc = Document(slot.width_mm, slot.height_mm)
+    _card(doc)
     margin = 2.0
     box_x, box_w = slot.width_mm * 0.44, slot.width_mm * 0.54 - margin
     box_y, box_h = slot.height_mm * 0.18, slot.height_mm * 0.64
@@ -484,10 +485,13 @@ def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
     _contract("I06", payload)
     doc = Document(slot.width_mm, slot.height_mm)
     _card(doc)
-    width = slot.width_mm / len(colors)
+    # The swatches stand inside the card, so its hairline stays visible
+    # around them.
+    inset = 0.7
+    width = (slot.width_mm - inset * 2) / len(colors)
     for index, color in enumerate(colors):
         doc.rect(
-            index * width,
+            inset + index * width,
             slot.height_mm * 0.25,
             width,
             slot.height_mm * 0.5,
@@ -1009,6 +1013,11 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             raise Refusal(
                 "no_route",
                 f"the edge {start!r} - {end!r} names a node the request does not carry",
+            )
+        if start == end:
+            raise Refusal(
+                "self_route",
+                f"the edge {start!r} - {end!r} leads from a node to itself",
             )
         if not isinstance(relation, str) or not relation:
             raise Refusal("payload", "every edge names its relation")

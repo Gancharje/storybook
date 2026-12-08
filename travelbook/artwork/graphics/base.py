@@ -131,6 +131,7 @@ class Refusal(ValueError):
     the subject;
     ``too_many_steps`` more process steps than the fixed maximum;
     ``no_route`` an edge of the map names a node the request does not carry;
+    ``self_route`` an edge of the map leads from a node to itself;
     ``not_schematic`` a map that does not declare itself schematic;
     ``duplicate`` the same node id twice in one map;
     ``missing_sources`` the palette names no asset this call carries bytes

@@ -26,7 +26,7 @@ from PIL import Image
 from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
-from travelbook.artwork.graphics.base import ACCENT, MIN_TYPE_MM, PAPER, Graphic
+from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, MIN_TYPE_MM, PAPER, Graphic
 from travelbook.artwork.graphics.icons import ICONS
 from travelbook.artwork.graphics.quantity import text as quantity_text
 from travelbook.artwork.graphics.svg import Document
@@ -209,6 +209,7 @@ def test_the_callout_is_anchored_to_the_subject_of_its_slot():
     made = render(req("I05", payload, subject="asset:a1"), slot)
     assert_safe(made)
     assert "Костёр" in made.contents
+    assert HAIRLINE in made.svg  # the callout sits on the same card as the rest
     for value in _numbers_of_first_path(made):  # the leader stays inside the slot
         assert 0 <= value <= 50
 
@@ -410,10 +411,9 @@ def test_each_label_of_the_four_node_sample_is_nearer_its_own_edge():
             )
 
 
-def test_a_map_with_nowhere_for_a_label_is_refused():
-    # An edge from a node to itself has no free part and no other side: the
-    # relation has nowhere to go, and the map is refused, not drawn over the
-    # box.
+def test_an_edge_to_itself_is_refused():
+    # A route from a node to itself is not a relation the map can draw; it
+    # carries its own refusal, not the fit refusal of a label without room.
     payload = {
         "nodes": [
             {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
@@ -424,7 +424,7 @@ def test_a_map_with_nowhere_for_a_label_is_refused():
     }
     with pytest.raises(Refusal) as raised:
         render(req("V11", payload), SLOT)
-    assert raised.value.code == "does_not_fit"
+    assert raised.value.code == "self_route"
 
 
 def test_the_chart_draws_bars_proportional_to_their_values():
@@ -479,15 +479,26 @@ def test_every_icon_of_the_vocabulary_renders():
 
 def test_the_palette_is_measured_from_the_pixels():
     sources = {"asset:a1": _png_bytes()}
+    slot = Slot(60.0, 20.0)
     made = render(
         req("I06", {"asset_ids": ["asset:a1"], "count": 4}, producer="L1"),
-        Slot(60.0, 20.0),
+        slot,
         sources=sources,
     )
     assert_safe(made)
     assert made.sources == ("asset:a1",)
     assert made.texts == ()  # a palette draws colors, never names them
     assert 'fill="#' in made.svg
+
+    # the swatches stand inside the card, so its hairline stays visible
+    def a_swatch(element) -> bool:
+        fill = element.attrib.get("fill", "")
+        return fill.startswith("#") and fill != PAPER
+
+    swatches = _rects(made, a_swatch)
+    assert swatches
+    assert min(swatch[0] for swatch in swatches) >= 0.6
+    assert max(swatch[2] for swatch in swatches) <= slot.width_mm - 0.6
 
 
 def test_the_palette_of_the_same_image_is_the_same_twice():

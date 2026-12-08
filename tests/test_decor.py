@@ -285,7 +285,9 @@ def assert_safe(graphic: Graphic) -> None:
             if bare == "href":
                 if key != XLINK_HREF or tag != "image" or not value.startswith("data:image/"):
                     problems.append(f"reference {key}={value[:40]}")
-            elif "http" in value and key != f"{SVG_NS}xmlns" and key != "xmlns:xlink":
+            elif "http" in value:
+                # namespace declarations are dropped by the strict reader, so
+                # any http value left is an external reference
                 problems.append(f"external value in {key}: {value[:40]}")
             if bare == "id":
                 ids.append(value)

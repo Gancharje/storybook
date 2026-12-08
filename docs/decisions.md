@@ -1846,6 +1846,12 @@ pull request did not give them.
    returning one that does not. PR-27 and PR-28 read these fields; their
    logic is not built here. A decoration's drawing records the
    `template_id` of its payload on `Graphic.template`.
+   *Amended (second fix round of PR-21, 2026-12-08):* every fit check --
+   the boxes, the wrapping, the sizes a renderer computes to make a label
+   fit -- is measured at an upper bound, `LETTER_MAX`, 0.70 em, a little
+   above the widest letter the rendered samples showed (0.64 em); an
+   average under-measures wide letters, the unsafe direction for a check
+   that gates the slot. PR-28 measures real glyphs.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
    request and slot give byte-identical SVG. The ids of a document are
    handed out by a counter under the id prefix the caller gave the
@@ -1855,12 +1861,19 @@ pull request did not give them.
    a process-wide document number in every id, which made a clipped
    placement's bytes depend on how many documents came before it; the
    prefix is the caller's now, and the counter is the document's own.
-4. *The map.* A relation label sits on the free part of its edge -- the
-   part outside the node boxes grown by a margin, where no label was
-   placed before -- and otherwise is offset perpendicular to the edge,
-   alternating sides, by a bounded deterministic search; the node boxes
-   are drawn last, so a label can never erase a border; a map on which
-   nothing fits is refused (`does_not_fit`).
+4. *The map.* A relation label belongs to its own edge: on the free part of
+   the edge first -- the part outside the node boxes grown by a margin,
+   where no label was placed before -- then on one side and the other of
+   the edge's midpoint, each at the smallest offset that clears the boxes,
+   in steps of one label height. The lines of the other edges are obstacles
+   like the boxes are; the node boxes are drawn last, so a label can never
+   erase a border; a label that cannot stay within one row or column pitch
+   of its own edge refuses the map (`does_not_fit`), and an edge from a
+   node to itself is refused for its own (`self_route`).
+   *Amended (second fix round of PR-21, 2026-12-08):* the first writing let
+   the search wander several pitch lengths away, where a label stated the
+   relation of the wrong edge; the placement now keeps every label tied to
+   its own edge.
 5. *The favorite is explicit or nothing (product ruling).* An I03 request
    counts as an explicit preference only when its producer is `L3`. The
    contract activates I03 for L3 alone, and a request of L3 exists only
@@ -1881,17 +1894,47 @@ pull request did not give them.
    the decorations is provenance for the release record; the page record
    that carries it per placed decoration is work of PR-28. (e) A
    decoration's payload names its style key and template id; the contract
-   gives it no text field for D05's lettering.
+   gives it no field for the stamp's inscription, so a payload that
+   carries one does not pass the contract yet -- the renderer reads the
+   text field the moment the contract names it. (f) The top-level `unit`
+   of I07 and I09 is compared with nothing: a claim record carries no
+   unit, so nothing in this build can confirm that a shown unit is the
+   unit of the claim's value.
 7. *D05 is the stamp the handoff names.* `contracts/01_components.md` calls
    D05 `Штамп` with a decorative inscription as its input, and nothing that
-   could be mistaken for an official document. The plainest reading with no
-   payload field for text: a round stamp whose inscription band is drawn as
-   abstract strokes of no language, around an empty centre -- no wording,
-   no date, no notched border.
+   could be mistaken for an official document. The stamp draws one slightly
+   irregular, tilted outline with the inscription inside, verbatim -- no
+   ring, no tick band, no centre dot, no date: an inscription with a digit
+   is refused. The word is template-owned, per language, and comes from the
+   template library (PR-23); until then the payload's text field is its
+   source. Without an inscription the stamp refuses
+   (`missing_inscription`) and the type takes its contract fallback, skip,
+   as I09 does for booleans; a word that does not fit refuses
+   `does_not_fit`. A stamp is never placed over a V12 artifact or a
+   document photo -- a placement rule for PR-27 to apply. Whether a drawn
+   stamp reads as an official mark stays a human visual check (G4); the
+   renderer guarantees only what it can prove.
+   *Amended (second fix round of PR-21, 2026-12-08):* the first reading
+   drew the inscription as abstract strokes along a ring, which reads as a
+   postmark more strongly than plain ticks would; the word is the reading
+   the contract's input names.
 8. *Capabilities.* `capabilities.current()` stays text-only in PR-21: the
    vector producers arrive with the pull request that adds the producer,
    and switching them on before would mark requests producible with
    nothing to make them.
+9. *Records for later pull requests (second fix round of PR-21,
+   2026-12-08).* (a) D07 repeats its whole tile PNG in every tile of the
+   drawing -- about forty copies of a small image in a 60 by 40 slot, more
+   on a full content area. A `<pattern>` would carry it once; whether the
+   strict test reader and svglib with reportlab render one correctly is
+   unmeasured, so the cost stands and PR-28 measures it. (b) D04's
+   contract input is "геометрия маски", and its payload has no field for
+   one: implement when the contract names it, else it stays two rings and
+   a dot (PR-27). (c) D02 is a route idiom when placed between two
+   subjects; the placement rule is PR-27's. (d) Whether the host rejects
+   an I03 draft that rides a photo-choice option was not verifiable here
+   and is passed to PR-10's review. (e) `Slot` carries no style token; the
+   page pull requests decide it (PR-28).
 
 **Consequences.** Renderers refuse more and draw less: a slot too small for
 the minimum type is a refusal the planner sees, not small print. The page

@@ -6,12 +6,15 @@ PNG by pypdfium2 (also of the lock; ``renderPM`` needs the ``rlPyCairo``
 backend, which the lock does not carry). The test asserts each sample
 produced a nonempty PNG; a person reads the pictures and judges them.
 
-For the raster only, a system font is registered under the style's family
-names so the sample shows text, not boxes; the SVG itself always carries the
-family names as text and never embeds or fetches a font.
+For the raster only, a font is registered under the style's family names so
+the sample shows text, not boxes: the pinned Lato and Noto Serif of
+ADR-0004 from ``TRAVELBOOK_FONT_ROOT`` (bold from the real bold file), and
+a system font where the pinned ones are not fetched. The SVG itself always
+carries the family names as text and never embeds or fetches a font.
 """
 
 import glob
+import os
 from pathlib import Path
 
 import pytest
@@ -21,6 +24,15 @@ from travelbook.artwork.decor import decor, placement
 from travelbook.artwork.graphics import Slot, render
 
 SAMPLES = Path(__file__).resolve().parents[1] / "var" / "samples"
+
+# The pinned files of ADR-0004, below TRAVELBOOK_FONT_ROOT, per family:
+# (regular, bold).
+PINNED_FONTS = {
+    "Lato": ("lato/Lato-Regular.ttf", "lato/Lato-Bold.ttf"),
+    "Noto Serif": ("noto/NotoSerif-Regular.ttf", "noto/NotoSerif-Bold.ttf"),
+    "sans-serif": ("lato/Lato-Regular.ttf", "lato/Lato-Bold.ttf"),
+    "serif": ("noto/NotoSerif-Regular.ttf", "noto/NotoSerif-Bold.ttf"),
+}
 
 # The rasterizer's candidates for the two families of the v0.3 style; the
 # runtime never reads any of these -- the vector text keeps its family names.
@@ -36,6 +48,18 @@ FONT_CANDIDATES = (
 def _register_raster_font() -> str | None:
     from svglib.svglib import register_font
 
+    pinned = os.environ.get("TRAVELBOOK_FONT_ROOT")
+    if pinned:
+        registered = 0
+        for family, (regular, bold) in PINNED_FONTS.items():
+            regular_path = Path(pinned) / regular
+            bold_path = Path(pinned) / bold
+            if regular_path.exists() and bold_path.exists():
+                register_font(family, str(regular_path), weight="normal")
+                register_font(family, str(bold_path), weight="bold")
+                registered += 1
+        if registered:
+            return pinned
     for candidate in FONT_CANDIDATES:
         found = glob.glob(candidate)
         if found:
