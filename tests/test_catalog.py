@@ -1,9 +1,10 @@
 """The component registry and the records: what the catalog holds and refuses.
 
 The registry is the handoff's own file, byte for byte, and the 39 ids and
-their roles are pinned here as they are there. What code adds to it -- how a
-type is made, which origin it may have, what takes its place, whether a book
-may go without it -- is checked against it type by type.
+the roles are pinned here as they are there. What code adds to it -- how a
+type is made, which origin it may have, what takes its place -- is checked
+against it type by type. Whether a book may go without a type is said by no
+rule: that is the chosen variant's business (ADR-0048).
 
 A request is a plan and a component is a thing. The services are where the
 two are kept apart, so they are where that is tested: a status is written by
@@ -22,6 +23,7 @@ import io
 import threading
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from django.conf import settings
@@ -131,23 +133,6 @@ FALLBACKS = {
     "T06": ("T05",),
     "T08": ("T07",),
     "T10": ("T01",),
-}
-
-# What a book may go without; every other type is required.
-OPTIONAL = {
-    "V05",
-    "V06",
-    "V11",
-    "V12",
-    "I06",
-    "T02",
-    "T09",
-    "D01",
-    "D02",
-    "D05",
-    "D06",
-    "D07",
-    "D08",
 }
 
 # What a model or a client never sends with a request: the host alone sets it.
@@ -303,10 +288,33 @@ def test_every_type_has_one_production_rule():
         assert set(rule.fallbacks) <= set(table)
         assert component_type not in rule.fallbacks
         assert rule.fallbacks == FALLBACKS.get(component_type, ()), component_type
-        assert rule.optional == (component_type in OPTIONAL), component_type
-        assert rule.necessity == ("optional" if component_type in OPTIONAL else "required")
         text = component_type.startswith("T")
         assert bool(rule.formats) is not text, component_type
+
+
+def test_no_rule_carries_a_type_level_necessity(monkeypatch):
+    """Nothing in the table says whether a book may go without a type. "Required"
+    is the chosen variant's business (spec/04), not the type's: a story is asked
+    for when the evidence for it is there, and a slot is required where the
+    template variant says so. A rule that carries a necessity of its own does
+    not start (ADR-0048); the flags arrive with PR-23 and PR-25."""
+    original = rules._ROWS
+    one = SimpleNamespace(component_type="X99", optional=True)
+
+    def complaint(rows) -> str:
+        monkeypatch.setattr(rules, "_ROWS", rows)
+        rules._load.cache_clear()
+        with pytest.raises(ValueError) as caught:
+            rules.load()
+        return str(caught.value)
+
+    assert "no type is required or optional of its own" in complaint((*original, one))
+    assert "no type is required or optional of its own" in complaint(
+        (*original, SimpleNamespace(component_type="X99", necessity="required"))
+    )
+    monkeypatch.setattr(rules, "_ROWS", original)
+    rules._load.cache_clear()
+    assert set(rules.load()) == set(registry.entries())
 
 
 def test_the_real_and_the_generated_are_kept_apart_by_origin():
@@ -326,20 +334,17 @@ def test_the_real_and_the_generated_are_kept_apart_by_origin():
     assert rules.rule("X99") is None and rules.rule(None) is None
 
 
-def test_required_and_optional_are_the_handoffs_own_words_for_decorations():
+def test_the_decorations_take_the_place_of_nothing():
     table = rules.rules()
     for number in range(1, 9):
         component_type = f"D0{number}"
-        # A decoration nothing replaces is required where the template has it.
-        assert table[component_type].optional is (registry.get(component_type).fallback != "нет")
-    assert {component_type for component_type in OPTIONAL if component_type[0] == "D"} == {
-        "D01",
-        "D02",
-        "D05",
-        "D06",
-        "D07",
-        "D08",
-    }
+        # What the template brings it may leave out; no type takes a
+        # decoration's place, and no necessity of a type is said anywhere.
+        assert table[component_type].fallbacks == ()
+        assert table[component_type].production == "template"
+        assert not hasattr(table[component_type], "optional")
+        assert not hasattr(table[component_type], "necessity")
+    assert rules.rule("V01").formats == ("jpg", "jpeg", "png") and rules.rule("T01").formats == ()
 
 
 def test_rules_that_do_not_fit_the_registry_do_not_start(monkeypatch):

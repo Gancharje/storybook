@@ -13,10 +13,14 @@ the catalog's own columns:
   never generated and a generated scene is never a photo: the real and the
   generated are kept apart by this column;
 * ``formats`` -- the file formats the catalog names for the type;
-* ``fallbacks`` -- the types the catalog permits to take its place;
-* ``optional`` -- whether a book may go without the type at all. A required
-  type is made, or replaced through one of its fallbacks, or the book says
-  so and blocks; an optional one may be missing, visibly.
+* ``fallbacks`` -- the types the catalog permits to take its place.
+
+Nothing here says whether a book may go without the type. "Required" is a
+property of the chosen variant's slots (spec/04), not of the type: a type
+is asked for when the evidence for it exists, and a slot is required where
+the template variant says so. The flags arrive with the template library
+(PR-23) and the layout planning (PR-25); a rule that carries a necessity
+of its own does not start (ADR-0048).
 
 The ids and the roles are not repeated here: they stay in ``registry``. A
 row for a type the registry does not have, or none for one it has, is
@@ -42,9 +46,6 @@ FORMATS = ("jpg", "jpeg", "png", "svg", "pdf")
 # The version of this table: it changes when a row changes what a type is.
 VERSION = "1"
 
-REQUIRED = "required"
-OPTIONAL = "optional"
-
 
 @dataclass(frozen=True, slots=True)
 class Rule:
@@ -55,12 +56,6 @@ class Rule:
     origins: tuple[str, ...]
     formats: tuple[str, ...]
     fallbacks: tuple[str, ...] = ()
-    optional: bool = False
-
-    @property
-    def necessity(self) -> str:
-        """``required`` or ``optional``: whether a book may go without it."""
-        return OPTIONAL if self.optional else REQUIRED
 
     def allows_origin(self, origin: object) -> bool:
         """Whether a component of this type may come from ``origin``."""
@@ -71,13 +66,13 @@ class Rule:
         return suffix in self.formats
 
 
-def _text(component_type: str, *fallbacks: str, optional: bool = False) -> Rule:
-    return Rule(component_type, "text", (Origin.TEXT,), (), fallbacks, optional)
+def _text(component_type: str, *fallbacks: str) -> Rule:
+    return Rule(component_type, "text", (Origin.TEXT,), (), fallbacks)
 
 
-def _decoration(component_type: str, optional: bool, *formats: str) -> Rule:
+def _decoration(component_type: str, *formats: str) -> Rule:
     formats = formats or ("svg",)
-    return Rule(component_type, "template", (Origin.DECORATIVE,), formats, (), optional)
+    return Rule(component_type, "template", (Origin.DECORATIVE,), formats, ())
 
 
 _ROWS = (
@@ -85,13 +80,12 @@ _ROWS = (
     Rule("V02", "cutout", (Origin.PHOTO_CROP,), ("png",), ("V01", "V03")),
     Rule("V03", "generated", (Origin.GENERATED,), ("png", "svg"), ("V02", "V01")),
     Rule("V04", "generated", (Origin.GENERATED,), ("png", "svg"), ("V01",)),
-    Rule("V05", "generated", (Origin.GENERATED,), ("png",), optional=True),
+    Rule("V05", "generated", (Origin.GENERATED,), ("png",)),
     Rule(
         "V06",
         "montage",
         (Origin.DOCUMENT, Origin.PHOTO_CROP, Origin.GENERATED),
         ("png", "svg"),
-        optional=True,
     ),
     Rule(
         "V07",
@@ -103,42 +97,41 @@ _ROWS = (
     Rule("V08", "generated", (Origin.GENERATED,), ("png", "svg"), ("V01", "T07")),
     Rule("V09", "generated", (Origin.GENERATED,), ("png", "svg"), ("V08", "T07")),
     Rule("V10", "photo", (Origin.PHOTO_CROP,), ("jpg", "jpeg", "png"), ("V01",)),
-    Rule("V11", "vector", (Origin.DIAGRAM,), ("svg", "pdf"), optional=True),
+    Rule("V11", "vector", (Origin.DIAGRAM,), ("svg", "pdf")),
     Rule(
         "V12",
         "photo",
         (Origin.DOCUMENT, Origin.PHOTO_CROP),
         ("png", "jpg", "jpeg"),
         ("V01",),
-        optional=True,
     ),
     Rule("I01", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I02", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I03", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I04", "vector", (Origin.DIAGRAM,), ("svg",), ("T05", "T09")),
     Rule("I05", "vector", (Origin.DIAGRAM,), ("svg",), ("T04",)),
-    Rule("I06", "vector", (Origin.DIAGRAM,), ("svg",), optional=True),
+    Rule("I06", "vector", (Origin.DIAGRAM,), ("svg",)),
     Rule("I07", "vector", (Origin.DIAGRAM,), ("svg",), ("T05",)),
     Rule("I08", "vector", (Origin.DIAGRAM,), ("svg",), ("T07",)),
     Rule("I09", "vector", (Origin.DIAGRAM,), ("svg", "pdf"), ("T05", "T02")),
     _text("T01"),
-    _text("T02", optional=True),
+    _text("T02"),
     _text("T03"),
     _text("T04", "T03"),
     _text("T05"),
     _text("T06", "T05"),
     _text("T07"),
     _text("T08", "T07"),
-    _text("T09", optional=True),
+    _text("T09"),
     _text("T10", "T01"),
-    _decoration("D01", True),
-    _decoration("D02", True),
-    _decoration("D03", False),
-    _decoration("D04", False),
-    _decoration("D05", True),
-    _decoration("D06", True),
-    _decoration("D07", True, "svg", "png"),
-    _decoration("D08", True),
+    _decoration("D01"),
+    _decoration("D02"),
+    _decoration("D03"),
+    _decoration("D04"),
+    _decoration("D05"),
+    _decoration("D06"),
+    _decoration("D07", "svg", "png"),
+    _decoration("D08"),
 )
 
 
@@ -147,6 +140,13 @@ def _load() -> dict[str, Rule]:
     known = registry.entries()
     rows: dict[str, Rule] = {}
     for rule in _ROWS:
+        # No type is required or optional of its own: whether a book may go
+        # without it is the chosen variant's business (ADR-0048).
+        if hasattr(rule, "optional") or hasattr(rule, "necessity"):
+            raise ValueError(
+                f"{rule.component_type}: no type is required or optional of its own; "
+                "the slots of the chosen variant say so (PR-23, PR-25)"
+            )
         if rule.component_type in rows:
             raise ValueError(f"the production rules name {rule.component_type} twice")
         rows[rule.component_type] = rule
@@ -211,9 +211,7 @@ def allows_origin(component_type: object, origin: object) -> bool:
 
 __all__ = [
     "FORMATS",
-    "OPTIONAL",
     "PRODUCTIONS",
-    "REQUIRED",
     "VERSION",
     "Rule",
     "allows_origin",
