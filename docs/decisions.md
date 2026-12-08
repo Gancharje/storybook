@@ -1964,11 +1964,16 @@ that the trip context cost no steps, and that an empty plan was accepted.
    `budget_exceeded`) when the answer does not fit. The backlog is not
    capped.
 5. The input manifest that identifies a plan is the grouping in force —
-   each topic with its photos and objects —, the language, the scope, and
-   the memories the trip holds active, sorted, identifiers only. The
-   memories are identity because a funnel may stand on one: a memory that
-   leaves the trip takes the plan out of force with it. Claims, heroes,
-   requests and the budget are context, not identity.
+   each topic with its photos and objects —, the language and the scope,
+   sorted, identifiers only. The memories are not identity: the interview
+   records them at its own boundaries while the plan stands (by design,
+   spec/01), and what takes a plan out of force is a memory the plan itself
+   stands on — a funnel scoped to one, or a reference inside one of its
+   drafts — going or being corrected, checked against the rows. Claims,
+   heroes, requests and the budget are context. The steps spent and the
+   heroes chosen so far are read from the job's payload when a replan names
+   them (PR-11, an integration item), validated before anything is sent,
+   default zero and none.
 6. Writing a plan takes the row of the trip
    (`trips.services.revision_in_force`) and then one advisory lock
    (`travelbook:l3-plan:<trip>`); the paid call is made outside both. Under

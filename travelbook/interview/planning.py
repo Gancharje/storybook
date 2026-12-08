@@ -47,11 +47,11 @@ from typing import Any
 
 from django.db import IntegrityError, connection, transaction
 
-from travelbook.contracts.checks import SCOPE_KINDS
+from travelbook.contracts.checks import REF_KEYS, SCOPE_KINDS, members
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core.errors import CONFLICT, ApiError
-from travelbook.core.refs import KINDS, Ref
+from travelbook.core.refs import KINDS, Ref, resolve
 from travelbook.interview import l3
 from travelbook.interview.models import Funnel, Plan, QuestionVariant, Stage
 from travelbook.knowledge import analysis, grouping, l1, l2, refs, services
@@ -99,9 +99,10 @@ class Snapshot:
         return l3.shown_of(self.context, assets=self.assets, memories=self.memories)
 
     def input_hash(self) -> str:
-        """What identifies the input of a plan, with its scope, language and
-        the memories the answer may stand a funnel on."""
-        return l3.input_hash(self.context, memories=self.memories)
+        """What identifies the input of a plan, with its scope and language.
+        The memories are not identity: the plan is checked against the ones
+        it stands on, not against all the trip holds."""
+        return l3.input_hash(self.context)
 
     def call(self) -> l3.Call:
         """The one call of L3 this input is sent in."""
@@ -525,11 +526,51 @@ def _over_the_cap(trip, plan: Plan | None) -> bool:
     return plan is not None and len(plan.active_order) > trips.limits_of(trip).max_initial_funnels
 
 
+def _standing(trip, ref: str, plan: Plan) -> bool:
+    """Whether the reference is a record of the trip, in force and made no
+    later than the revision the plan was written in."""
+    return resolve(trip.id, Ref.parse(ref), revision=plan.revision.number).ok
+
+
+def _standing_memories(trip, plan: Plan) -> bool:
+    """Whether every memory the plan stands on is still in force: a funnel
+    scoped to one, or a reference inside one of its drafts. A memory that is
+    gone or was corrected takes the plan out of force; the memories the
+    interview records after the plan do not -- they arrive at the boundaries
+    of the interview by design (spec/01), and new material is added by a
+    targeted call of L3, not by a replan."""
+    for funnel in plan.funnels.all():
+        if funnel.scope_kind == "memory" and not _standing(trip, funnel.scope_ref, plan):
+            return False
+        for option in (
+            variant.options for stage in funnel.stages.all() for variant in stage.variants.all()
+        ):
+            for key, value, _at, _container, _draft in members(option):
+                if key not in REF_KEYS:
+                    continue
+                for text in value if isinstance(value, list) else [value]:
+                    if not isinstance(text, str):
+                        continue
+                    if Ref.parse(text).kind == "memory" and not _standing(trip, text, plan):
+                        return False
+    return True
+
+
+def _out_of_force(trip, plan: Plan | None) -> bool:
+    """Whether a written plan may not be the one in force any more: it holds
+    more funnels active than the revision in force admits, or it stands on a
+    memory that is gone or was corrected."""
+    if plan is None:
+        return False
+    return _over_the_cap(trip, plan) or not _standing_memories(trip, plan)
+
+
 def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | None] | None:
     """The input in force and the accepted plan that was made for it under
     ``versions``; None when the grouping in force cannot be established -- a
     photo is not analysed, or the photos are not grouped as they are now. A
-    plan over the cap of the revision in force is out of force."""
+    plan over the cap of the revision in force, or one that stands on a
+    memory that is gone or was corrected, is out of force."""
     try:
         found = snapshot(trip, grouping.versions_in_force(), **given)
     except (analysis.AnalysisBlocked, grouping.GroupingBlocked):
@@ -540,7 +581,7 @@ def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | No
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    return found, (None if _over_the_cap(trip, plan) else plan)
+    return found, (None if _out_of_force(trip, plan) else plan)
 
 
 def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
@@ -587,7 +628,7 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    if plan is None or _over_the_cap(trip, plan):
+    if plan is None or _out_of_force(trip, plan):
         raise PlanningBlocked("missing" if latest(trip) is None else "stale")
     return plan
 
