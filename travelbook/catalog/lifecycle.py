@@ -11,7 +11,10 @@ private storage. The two are kept apart here:
   is real: a text that was checked, or a file that was opened, hashed,
   decoded and measured (``catalog.files``) -- never what a producer claims;
 * every move re-reads the request under a lock, in the revision in force: a
-  result made for another revision gets 409 and nothing is stored.
+  result made for another revision gets 409 and nothing is stored. The row
+  of the trip is locked first, the row of the request second -- one order
+  for every move, so that two writers take turns instead of each holding
+  what the other waits for (ADR-0048).
 
 The table of moves::
 
@@ -276,6 +279,7 @@ def text_target(
         found = [f"text: {problem}" for problem in quote_problems(request, text, original_text)]
         if found:
             raise refusal([Problem("$", "content", problem) for problem in found])
+    revision = trips.revision_in_force(request.trip, expected_revision=expected_revision)
     current = _locked(request.trip, request)
     if current.status == READY:
         component = component_of(current)
@@ -284,7 +288,7 @@ def text_target(
         raise _status_conflict(current)
     if current.status not in TEXT_FROM:
         raise _status_conflict(current)
-    revision = _revision(request.trip, current, expected_revision)
+    _made_for(current, revision)
     problems = [
         *in_force_problems(request.trip_id, revision.number, current),
         *waiting_problems(current),
@@ -441,11 +445,12 @@ def register_file(
         measured["alpha"] = stored.alpha
 
     with transaction.atomic():
+        revision = trips.revision_in_force(request.trip, expected_revision=expected_revision)
         current = _locked(request.trip, request)
         again = _admitted(current, origin, key)
         if again is not None:
             return again
-        revision = _revision(request.trip, current, expected_revision)
+        _made_for(current, revision)
         found = [
             *in_force_problems(request.trip_id, revision.number, current),
             *waiting_problems(current),
@@ -495,16 +500,17 @@ def _locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
         raise ValueError("the request is not a request of this trip") from None
 
 
-def _revision(trip: Trip, current: ComponentRequest, expected_revision: int | None):
-    """The revision in force, which must be the one the request was made in:
-    a request of an earlier revision is not approved, made or scheduled."""
-    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+def _made_for(current: ComponentRequest, revision) -> None:
+    """The request must have been made for the revision in force: a request
+    of an earlier revision is not approved, made or scheduled. The revision
+    was read -- and the row of the trip locked -- before the request's row
+    was: one order everywhere, so that two writers take turns instead of
+    waiting for each other (ADR-0048)."""
     if current.revision_id != revision.pk:
         raise conflict(
             "The request was made for an earlier revision.",
             {"revision": revision.number, "request_revision": current.revision.number},
         )
-    return revision
 
 
 def _status_conflict(current: ComponentRequest) -> ApiError:
@@ -575,12 +581,13 @@ def approve(trip: Trip, request: ComponentRequest, *, expected_revision: int | N
     Nothing is produced by an approval; approving again changes nothing.
     """
     with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         current = _locked(trip, request)
         if current.status == APPROVED:
             return current
         if current.status != CANDIDATE:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
+        _made_for(current, revision)
         problems = [
             *in_force_problems(trip.id, revision.number, current),
             *waiting_problems(current),
@@ -628,12 +635,13 @@ def schedule(
     runner's (PR-05): this moves the record and nothing else.
     """
     with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         current = _locked(trip, request)
         if current.status == QUEUED:
             return current
         if current.status != APPROVED:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
+        _made_for(current, revision)
         _may_be_made(trip, current, revision, producible, problems or ())
         _move(current, QUEUED)
         request.status = current.status
@@ -667,12 +675,13 @@ def retry(
     """failed → queued, under what ``schedule`` asks: a failed production is
     tried again only for what can be made now."""
     with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         current = _locked(trip, request)
         if current.status == QUEUED:
             return current
         if current.status != FAILED:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
+        _made_for(current, revision)
         _may_be_made(trip, current, revision, producible, problems or ())
         _move(current, QUEUED)
         request.status = current.status
