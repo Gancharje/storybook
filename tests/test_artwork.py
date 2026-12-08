@@ -1170,6 +1170,33 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     assert artwork.availability(trip, scene).ready is False
 
 
+def test_nothing_is_stored_ready_where_the_profile_has_no_producer(world, trip, r):
+    """Ready follows the capability, not the caller's word: a generated
+    component whose profile says it cannot be made is not stored, and its
+    request is not ready -- whatever the producer that made the file says
+    (ADR-0048)."""
+    scene = ask(trip, r, "V03")
+    lifecycle.approve(trip, scene)
+    key = stored_file(trip, png("RGBA", transparent=(1, 1, 6, 5)), "png")
+
+    error = conflict(
+        lifecycle.register_file,
+        trip,
+        scene,
+        key,
+        origin="generated",
+        made_by="art@1",
+        provenance_value=HOST,
+        generator=GEN,
+        profile=capabilities.current(),
+    )
+    assert error.details == {"type": "V03", "production": "generated"}
+    assert Component.objects.count() == 0
+    assert lifecycle.component_of(scene) is None
+    assert ComponentRequest.objects.get(pk=scene.pk).status == "approved"
+    assert artwork.availability(trip, scene).ready is False
+
+
 def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(world, trip, r):
     """A stand-in, to show the one way in: no such producer exists in this
     build (the test above), and a profile is a thing of code -- nothing a

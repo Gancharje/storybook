@@ -66,7 +66,6 @@ from travelbook.core.refs import KINDS, Ref, resolve
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
-    from travelbook.artwork.capabilities import Profile
     from travelbook.contracts.checks import Expected
     from travelbook.trips.models import Trip
 
@@ -389,7 +388,7 @@ def register_file(
     geometry: dict | None = None,
     generator: dict | None = None,
     expected_revision: int | None = None,
-    profile: Profile,
+    profile: rules.Capabilities,
 ) -> Component:
     """The file component made for a request of ``trip``, and the request is
     then ready.
@@ -406,7 +405,7 @@ def register_file(
     must have real transparency with something in front of it.
 
     ``profile`` is the ways of making a component that have a producer in
-    this build and configuration (``artwork.capabilities``): ready means a
+    this build and configuration (``rules.Capabilities``): ready means a
     producer stands behind the file, and a file for a production with none is
     refused, whatever the producer that made it says (ADR-0048). The type,
     the origin and the producer are said again, under the lock, about the row

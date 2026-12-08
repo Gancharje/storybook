@@ -40,6 +40,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cache
 from types import MappingProxyType
+from typing import Protocol
 
 from travelbook.catalog import registry
 from travelbook.catalog.models import Origin
@@ -51,6 +52,17 @@ PRODUCTIONS = ("photo", "cutout", "montage", "generated", "vector", "template", 
 FORMATS = ("jpg", "jpeg", "png", "svg", "pdf")
 # The version of this table: it changes when a row changes what a type is.
 VERSION = "1"
+
+
+class Capabilities(Protocol):
+    """What a build can make, as the catalog asks it of a caller: whether a
+    way of making a type has a producer there and now. The profile of a
+    build is its owner's notion -- nothing of it is imported here; whoever
+    registers a file hands the catalog one of these."""
+
+    def can(self, production: str) -> bool:
+        """Whether ``production`` (a ``Rule.production``) has a producer."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +230,7 @@ __all__ = [
     "FORMATS",
     "PRODUCTIONS",
     "VERSION",
+    "Capabilities",
     "Rule",
     "allows_origin",
     "load",
