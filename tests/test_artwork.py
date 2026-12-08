@@ -751,7 +751,7 @@ def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip)
     handoff.context(world, trip)
     base = text_spec(world, trip)
     lifecycle.approve(trip, base)
-    services.add_text(base, "Текст", provenance_value=HOST)
+    services.add_text(trip, base, "Текст", provenance_value=HOST)
     dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
     made = artwork.materialize(trip, dependent).cache_key
     assert artwork.materialize(trip, dependent).cache_key == made
@@ -894,9 +894,9 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     error = conflict(artwork.schedule, trip, lifecycle.approve(trip, caption))
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
 
-    services.add_text(first, "Текст", provenance_value=HOST)
+    services.add_text(trip, first, "Текст", provenance_value=HOST)
     assert artwork.availability(trip, caption).producible is True
-    services.add_text(caption, "Подпись", provenance_value=HOST)
+    services.add_text(trip, caption, "Подпись", provenance_value=HOST)
     found = artwork.availability(trip, caption)
     assert (found.ready, found.dependencies, found.problems) == (True, True, ())
 
@@ -910,11 +910,11 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     second = text_spec(world, trip)
     lifecycle.approve(trip, second)
     another = text_spec(world, trip, "T04", "caption", "x", dependencies=(f"request:{second.pk}",))
-    services.add_text(another, "Ещё подпись", provenance_value=HOST)
+    services.add_text(trip, another, "Ещё подпись", provenance_value=HOST)
     # The caption was written before what it belongs to was made: it waits.
     waiting = artwork.availability(trip, another)
     assert (waiting.ready, waiting.component, waiting.dependencies) == (False, True, False)
-    services.add_text(second, "Текст", provenance_value=HOST)
+    services.add_text(trip, second, "Текст", provenance_value=HOST)
     assert artwork.availability(trip, another).ready is True
 
     # Switched off, or refused by the review: what it depends on is not in force.
@@ -1033,6 +1033,7 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     key = stored_file(trip, png("RGBA", transparent=(1, 1, 6, 5)), "png")
     conflict(
         lifecycle.register_file,
+        trip,
         scene,
         key,
         origin="generated",
@@ -1046,6 +1047,7 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     assert codes(
         refused(
             lifecycle.register_file,
+            trip,
             photo,
             new_key(trip.id, "art", "png"),
             origin="document",
@@ -1070,6 +1072,7 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
     assert artwork.schedule(trip, scene, profile=stand_in).status == "queued"
     data = png("RGBA", transparent=(1, 1, 6, 5))
     made = lifecycle.register_file(
+        trip,
         scene,
         stored_file(trip, data, "png"),
         origin="generated",

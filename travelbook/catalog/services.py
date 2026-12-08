@@ -303,6 +303,7 @@ def hash_text(text: str) -> str:
 
 
 def add_text(
+    trip,
     request: ComponentRequest,
     text: str,
     *,
@@ -310,12 +311,16 @@ def add_text(
     original_text: Expected | None = None,
     expected_revision: int | None = None,
 ) -> Component:
-    """The text component made for a text request (T01–T10)."""
+    """The text component made for a text request (T01–T10) of ``trip``.
+
+    What the text is (never empty, no control character, the quote an
+    L1–L4 request was checked for) is said here; everything the row can
+    contradict is said by the lifecycle about the request as the database
+    holds it, under the lock -- the row of the trip first, the row of the
+    request second (``catalog.lifecycle``)."""
     if not request.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     found = [f"text: {problem}" for problem in text_problems(text)]
-    if request.producer in LAYER_PRODUCERS and text != request.payload.get("text"):
-        found.append("text: a text asked for by L1–L4 is the quote the request was checked for")
     found.extend(f"provenance.{problem}" for problem in provenance.problems(provenance_value))
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
@@ -325,6 +330,7 @@ def add_text(
         from travelbook.catalog import lifecycle
 
         current, existing = lifecycle.text_target(
+            trip,
             request,
             text,
             original_text=original_text,
@@ -333,10 +339,10 @@ def add_text(
         if existing is not None:
             return existing
         component = Component.objects.create(
-            request=request,
-            type=request.type,
-            role=request.role,
-            subject_ref=request.subject_ref,
+            request=current,
+            type=current.type,
+            role=current.role,
+            subject_ref=current.subject_ref,
             origin=Origin.TEXT,
             text=text,
             content_hash=hash_text(text),
