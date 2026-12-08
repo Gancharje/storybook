@@ -20,6 +20,7 @@ from typing import Any
 
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
 from travelbook.editorial.services import make_plan, plan_for_job, plan_result
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.gateway.interface import Completer
 from travelbook.jobs.interface import Handler, Job
 from travelbook.trips import services as trips
@@ -50,7 +51,14 @@ def plan_handler(
         # anything is asked of the model. The service keeps the authoritative
         # check inside its own transaction, under the row lock.
         trips.revision_in_force(job.trip, expected_revision=job.revision)
-        source = build_input(build_snapshot(job.trip, job.revision), budget=input_budget)
+        # The snapshot is stamped with what it was built for, so that the
+        # service can refuse one made for another trip or revision.
+        view = Snapshot(
+            build_snapshot(job.trip, job.revision),
+            trip_id=job.trip.pk,
+            revision=job.revision,
+        )
+        source = build_input(view, budget=input_budget)
         plan = make_plan(job.trip, source, complete, job=job, expected_revision=job.revision)
         return plan_result(plan)
 

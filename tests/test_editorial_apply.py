@@ -5,6 +5,13 @@ nobody's memories, and not the output of a live model. ``apply_plan`` is
 called here with the input of a snapshot; the handler is called with a
 stand-in job and a stand-in completer, because the job runner (PR-05), the
 gateway (PR-06) and the snapshot of a revision (PR-15) do not exist yet.
+
+The snapshots a job is given are stamped with their trip and revision, and
+the owners are asked about the records they answer for. The synthetic
+snapshots name records no database row of this branch stands for, so an
+``owners`` stand-in answers for those kinds here: every record a fixture
+names exists for the trip of the test and is in force. A test that needs an
+owner to refuse registers its own answer over it.
 """
 
 import copy
@@ -23,12 +30,13 @@ from tests import handoff
 from travelbook.contracts.problems import refusal
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
-from travelbook.core.refs import Ref, Verdict
+from travelbook.core.refs import Ref, Target, Verdict
 from travelbook.editorial import refs as editorial_refs
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input, prompt_version
 from travelbook.editorial.handlers import plan_handler
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.gateway.interface import Answer
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Revision, Trip
@@ -39,6 +47,9 @@ FIXTURES = handoff.FIXTURES / "editorial"
 CALL = uuid.UUID("79f1e8d2-6f6a-4d0b-9d3e-0f4c1f2a5b01")
 PHRASE = "a passphrase chosen for a test account"
 SPARSE_PLAN = "Вкусы и маленькие встречи"
+# The kinds that have an owner on this branch; PR-15 names no record of the
+# others in its snapshots either.
+OWNED_KINDS = ("observation", "object", "claim", "memory", "request", "component")
 
 
 def fixture(name: str) -> dict:
@@ -105,11 +116,16 @@ def codes(problems) -> list[tuple[str, str]]:
 
 def apply(trip, plan, snapshot=None, *, call=CALL, expected_revision=None, budget=None):
     """Store a plan made for a snapshot, as the handler of the job would. The
-    revision is required: without one, the revision in force now."""
+    snapshot is stamped with what it was built for; the revision is required,
+    and without one, the revision in force now."""
     if expected_revision is None:
         expected_revision = trips_services.revision_in_force(trip).number
     options = {} if budget is None else {"budget": budget}
-    source = build_input(snapshot if snapshot is not None else sparse(), **options)
+    data = snapshot if snapshot is not None else sparse()
+    view = data if isinstance(data, Snapshot) else Snapshot(
+        data, trip_id=trip.pk, revision=expected_revision
+    )
+    source = build_input(view, **options)
     return services.apply_plan(
         trip,
         plan,
@@ -141,6 +157,21 @@ def stand_in_job(trip) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(), trip=trip, revision=trip.current_revision, payload={}, attempts=1
     )
+
+
+@pytest.fixture(autouse=True)
+def owners(trip, registry):
+    """Stand-in owners for the kinds that have a real one: every record a
+    synthetic snapshot names exists for the trip of the test and is in
+    force. A test registers its own answer over one of these kinds to see
+    what an owner that refuses changes."""
+    def in_force(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, True) if trip_id == trip.pk else None
+
+    for kind in OWNED_KINDS:
+        registry._resolvers.pop(kind, None)
+        refs.register(kind, in_force)
+    return registry
 
 
 class Completer:
@@ -185,7 +216,7 @@ class EveryCallNew(Completer):
 
 
 def test_a_plan_is_stored_as_the_model_made_it(trip):
-    source = build_input(sparse())
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
     plan = services.apply_plan(
         trip, handoff.example("l5_plan"), source=source, model_call_id=CALL, expected_revision=1
     )
@@ -410,7 +441,7 @@ def test_plans_of_another_revision_are_not_superseded(trip):
 
 
 def test_a_plan_made_for_an_earlier_revision_is_refused(trip):
-    source = build_input(sparse())
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
     assert next_revision(trip) == 2
     with pytest.raises(ApiError) as caught:
         services.apply_plan(
@@ -446,7 +477,7 @@ def test_a_plan_the_validators_refuse_stores_nothing(trip):
         services.apply_plan,
         trip,
         without_protected_hero(),
-        source=build_input(sparse()),
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
         model_call_id=CALL,
         expected_revision=1,
     )
@@ -461,7 +492,7 @@ def test_a_plan_with_a_template_id_stores_nothing(trip):
         services.apply_plan,
         trip,
         plan_made,
-        source=build_input(sparse()),
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
         model_call_id=CALL,
         expected_revision=1,
     )
@@ -472,11 +503,50 @@ def test_a_plan_with_a_template_id_stores_nothing(trip):
 # --- One call, one plan --------------------------------------------------------------
 
 
-def test_one_model_call_makes_one_plan(trip):
+def test_a_snapshot_made_for_another_trip_or_revision_stores_nothing(trip):
+    """The snapshot names what it was built for. One made for another trip
+    is refused when it is read: its records are not of this trip. One made
+    for another revision, or that names nothing at all, is refused by the
+    service before anything is read. Nothing is stored in either case."""
+    other = another_trip()
+    with pytest.raises(ApiError) as caught:
+        Snapshot(sparse(), trip_id=other.pk, revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["code"] == "ref"
+
+    for view in (
+        Snapshot(sparse(), trip_id=trip.pk, revision=2),
+        Snapshot(sparse()),
+    ):
+        source = build_input(view)
+        with pytest.raises(ApiError) as refusal_caught:
+            services.apply_plan(
+                trip,
+                handoff.example("l5_plan"),
+                source=source,
+                model_call_id=CALL,
+                expected_revision=1,
+            )
+        error = refusal_caught.value
+        assert (error.code, error.status) == ("invalid_input", 422), error.payload()
+        assert error.details["expected"] == {"trip_id": str(trip.pk), "revision": 1}
+        assert EditorialPlan.objects.count() == 0
+        assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_one_model_call_makes_one_plan(trip, owners):
     first = apply(trip, handoff.example("l5_plan"))
     assert apply(trip, handoff.example("l5_plan")) == first
     assert EditorialPlan.objects.count() == 1
     assert NarrativeUnit.objects.count() == 2
+    # The owners answer for the other trip as well, so that its snapshot can
+    # be read and the guard of the call itself is what refuses.
+    def in_force_anywhere(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, True)
+
+    for kind in OWNED_KINDS:
+        owners._resolvers.pop(kind, None)
+        refs.register(kind, in_force_anywhere)
     # A call belongs to one trip and one input; the refusal names the path.
     strangers = [(another_trip(), handoff.example("l5_plan"), None), (trip, rich_plan(), rich())]
     for stranger_trip, plan, snapshot in strangers:
@@ -493,8 +563,8 @@ def test_two_deliveries_of_one_job_at_the_same_moment_make_one_plan(trip):
     answers each of their calls with a call id of its own. The job is the
     identity of the plan: one plan is stored, and the delivery that lost the
     race gets that plan back."""
-    source = build_input(sparse())
     job = stand_in_job(trip)
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=job.revision))
     both_here = threading.Barrier(2)
     outcome = {}
 
@@ -842,6 +912,71 @@ def test_the_handler_refuses_a_snapshot_no_plan_can_satisfy_before_the_model_is_
     assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
     assert completer.asked == []
     assert EditorialPlan.objects.count() == 0
+
+
+def test_a_record_its_owner_reports_inactive_or_foreign_is_not_usable_nor_sent(trip, registry):
+    """The owners are asked about the records of the kinds they answer for:
+    one that is inactive, or that belongs to another trip, is not usable and
+    is not sent. A kind without an owner is left as it is. The story is left
+    unprotected here: a protected record the owner refuses is the refusal of
+    the next test."""
+    unprotected = rich() | {"protected_refs": ["asset:p03"]}
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, False)  # inactive
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", gone)
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert Ref("memory", "m01") not in view.usable
+    assert Ref("memory", "m02") not in view.usable
+    assert [item["memory_ref"] for item in view.data["memories"]] == []
+    assert "memory:m0" not in json.dumps(view.data)
+    # A kind without an owner is left as it is.
+    assert Ref("asset", "p03") in view.usable
+    assert "asset:p03" in json.dumps(view.data)
+
+    def stranger(trip_id, ref_id):
+        return None if ref_id == "m02" else Target(SimpleNamespace(ref=ref_id), 1, True)
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", stranger)
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert Ref("memory", "m01") in view.usable
+    assert Ref("memory", "m02") not in view.usable
+    assert [item["memory_ref"] for item in view.data["memories"]] == ["memory:m01"]
+
+
+def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry):
+    """The owner of the protected story reports it as not of this trip: the
+    snapshot cannot supply it, and no plan can be made from that."""
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", lambda trip_id, ref_id: None)
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: rich())(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_the_handler_sends_no_record_its_owner_reports_inactive(trip, registry):
+    """What an owner refuses is not sent: the observation is taken out of the
+    photo it belonged to, and the photo stays."""
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, False)  # every observation
+
+    registry._resolvers.pop("observation", None)
+    registry.register("observation", gone)
+    completer = Completer(rich_plan(), CALL)
+    plan_handler(completer, lambda *_: rich())(stand_in_job(trip))
+    ((prompt, _asked_trip, _job, _schema, _validate),) = completer.asked
+    assert "observation:ob1" not in prompt.user
+    assert "observation_ref" not in prompt.user
+    # The records the owner did not refuse are still sent.
+    assert "asset:p01" in prompt.user
+    sent = json.loads(prompt.user)
+    assert sent["photo_descriptions"][0]["observations"] == []
 
 
 def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
