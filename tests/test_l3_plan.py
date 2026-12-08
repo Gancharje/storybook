@@ -745,11 +745,9 @@ def test_the_written_once_proof_of_the_plan_tables_covers_every_path(book):
     path the query sets and the trigger name: an instance change and delete,
     the query set's ``update`` and ``bulk_update``, a query-set delete, and
     an upsert -- which is an update once the row is there."""
-    plan = applied(book, about_prompt(book)).plan
+    plan = applied(book, about_prompt(book)).plan  # the rows the proof walks
     trip = book.trip
-    funnel = plan.funnels.get(local_id="t0")
-    stage = funnel.stages.get(stage=1)
-    variant = stage.variants.get()
+    assert plan.status == ACCEPTED
     for model, column in (
         (Plan, "input_hash"),
         (Funnel, "title"),
@@ -775,13 +773,17 @@ def test_the_written_once_proof_of_the_plan_tables_covers_every_path(book):
             # not conditional (the accepted-plan constraint is partial).
             unique, updates = ["id"], ["status"]
         with (
-            pytest.raises((RuntimeError, DatabaseError), match="written once|evidence"),
+            pytest.raises((RuntimeError, DatabaseError), match=r"written once|evidence"),
             transaction.atomic(),
         ):
             model.objects.bulk_create(
                 [rows.first()], update_conflicts=True, unique_fields=unique, update_fields=updates
             )
-        with pytest.raises(DatabaseError, match="evidence"), transaction.atomic(), connection.cursor() as cursor:
+        with (
+            pytest.raises(DatabaseError, match="evidence"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
             cursor.execute(f"DELETE FROM {model._meta.db_table} WHERE trip_id = %s", [trip.pk])
 
 
