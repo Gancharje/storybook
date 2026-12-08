@@ -723,14 +723,27 @@ def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
-def test_the_handler_refuses_to_store_a_plan_made_for_an_earlier_revision(trip):
+def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     job = stand_in_job(trip)
     assert next_revision(trip) == 2  # the trip moved on after the job was made
     with pytest.raises(ApiError) as caught:
         plan_handler(completer, lambda *_: sparse())(job)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
-    assert len(completer.asked) == 1  # the model was asked; nothing was stored
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert completer.asked == []  # nothing was built, nothing was paid
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip):
+    """A trip removed after the job was made: deletion is the trip going
+    inactive, and it blocks new work at once (spec/01)."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: sparse())(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert completer.asked == []
     assert EditorialPlan.objects.count() == 0
 
 
