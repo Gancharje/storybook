@@ -470,15 +470,14 @@ _A_WORD = re.compile(r"[a-z_]{1,32}")
 _A_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
-def judge(
-    response: Response, schema: str, validate: Validator | None
-) -> tuple[dict[str, Any] | None, list[Problem]]:
+def judge(response: Response, schema: str) -> tuple[dict[str, Any] | None, list[Problem]]:
     """``(data, problems)`` of an answer. Accepted only when the finish reason
-    says the answer is complete, the content is one JSON object, the whole
-    contract accepts it -- its schema and the envelope rules of
-    ``contracts.checks`` -- and so does the layer's validator. The first stage
-    that refuses names the problems; the validator of the layer runs only on
-    an output the contract accepted (it assumes that shape)."""
+    says the answer is complete, the content is one JSON object, and the
+    whole contract accepts it -- its schema and the envelope rules of
+    ``contracts.checks``. The first stage that refuses names the problems.
+    The validator of the layer is not run here: the completer runs it apart,
+    on an output the contract accepted (it assumes that shape), so that a
+    fault of the validator alone is a ``validator_fault``."""
     if response.tool_calls:
         return None, [Problem("$", "tool_call", TOOL_CALL_MESSAGE)]
     if response.finish_reason != "stop":
@@ -508,10 +507,6 @@ def judge(
     found = envelope_problems(schema, data)
     if found:
         return None, found
-    if validate is not None:
-        found = list(validate(data))
-        if found:
-            return None, found
     return data, []
 
 
@@ -704,23 +699,25 @@ class _Completer:
         """``(first attempt of this call, how many it may still make)`` for the
         logical call named by the job, the operation and the fingerprint.
 
-        Only rows that were sent count as paid attempts: a row that ended
-        ``failed`` before the request ran -- a rate limit, a 503, a refusal
-        of the credentials or of the request, no fixture, the budget -- is a
-        record, not an attempt. Two sent rows are the most one logical call
-        may ever have (the call and the one repair), across the re-runs of
-        the job.
+        A row is an attempt when it was started -- it has a ``started_at`` --
+        and it is not a refusal before the request ran (`failed` of a
+        ``NOT_RUN`` category). A row that was never started is never an
+        attempt, in this run or in a later one. Two started rows are the
+        most one logical call may ever have (the call and the one repair),
+        across the re-runs of the job.
 
         A row of the key that still stands ``prepared`` always blocks the
-        new call, and nothing is asked while it stands. With a
-        ``started_at`` inside the timeout of the transport the row may still
+        new call, and nothing is asked while it stands: the wait is counted
+        from ``started_at`` when the row has one, from ``created_at`` when
+        it does not. Inside the timeout of the transport the row may still
         be answered by its worker: the refusal is retryable and names what
         is left of the timeout, and the re-run after the wait finds the row
-        settled -- or past the timeout, where it is settled ``unknown`` (its
-        estimate stays charged, the guard is told) and the new call is
-        refused ``outcome_unknown``, not retryable. A ``prepared`` row
-        without a ``started_at`` was never started: it is settled
-        ``unknown`` and is not an attempt."""
+        settled -- or past the timeout. Past the timeout a row that was
+        started is settled ``unknown`` (its estimate stays charged, the
+        guard is told) and the new call is refused ``outcome_unknown``, not
+        retryable; a row that was never started is settled ``failed`` at
+        the known cost of 0, the guard told as for any end, and the call
+        goes on -- it is not an attempt."""
         if job is None:
             return 1, PAID_ATTEMPTS
         previous = list(
@@ -731,20 +728,32 @@ class _Completer:
         now = timezone.now()
         timeout = timedelta(seconds=self._attempt_timeout(images))
         blocking = [row for row in previous if row.status == Status.PREPARED]
-        never_started: list[Any] = []
         if blocking:
             # A prepared row of the key always blocks: the new call writes
-            # nothing and asks nothing while it stands.
-            for row in blocking:
+            # nothing and asks nothing while it stands. The moment the wait
+            # is counted from is the row's own: ``started_at`` when the
+            # attempt was started, ``created_at`` when it never was.
+            expired = [
+                row for row in blocking if (row.started_at or row.created_at) + timeout < now
+            ]
+            for row in expired:
                 if row.started_at is None:
                     # Never started: nothing was sent, nothing can come back.
-                    # Settled unknown, and not an attempt.
-                    self._end(row, None, Status.UNKNOWN, ErrorCategory.INTERNAL, Usage(), None, "")
-                    never_started.append(row.pk)
-            started = [row for row in blocking if row.started_at is not None]
-            expired = [row for row in started if row.started_at + timeout < now]
-            if expired:
-                for row in expired:
+                    # Settled failed at the known cost of 0, the guard told
+                    # as for any end -- and not an attempt.
+                    self._end(
+                        row,
+                        None,
+                        Status.FAILED,
+                        ErrorCategory.INTERNAL,
+                        Usage(),
+                        Decimal(0),
+                        "",
+                        source="",
+                    )
+                else:
+                    # Sent and never answered: the fate of the call is not
+                    # known. Settled unknown, its estimate stays charged.
                     self._end(
                         row,
                         row.started_at,
@@ -754,18 +763,21 @@ class _Completer:
                         None,
                         "",
                     )
+            if any(row.started_at is not None for row in expired):
                 raise api_error(TIMEOUT, expired[0], job_id=job_id)
-            if started:
+            standing = [row for row in blocking if row not in expired]
+            if standing:
                 # Inside the timeout: the worker may still answer the row.
-                latest = max(row.started_at for row in started)
+                latest = max((row.started_at or row.created_at) for row in standing)
                 remaining = (latest + timeout - now).total_seconds()
+                holder = max(standing, key=lambda row: row.started_at or row.created_at)
                 raise ApiError(
                     ATTEMPT_UNDERWAY,
                     ATTEMPT_UNDERWAY_MESSAGE,
                     THROTTLED,
                     {
-                        "attempt": started[-1].attempt,
-                        "model_call_id": str(started[-1].id),
+                        "attempt": holder.attempt,
+                        "model_call_id": str(holder.id),
                         "retry_after_seconds": max(remaining, 0.0),
                     },
                     retryable=True,
@@ -774,11 +786,8 @@ class _Completer:
         sent = [
             row
             for row in previous
-            if row.pk not in never_started
-            and not (
-                row.status == Status.FAILED
-                and (row.error_category in NOT_RUN or row.error_category == ErrorCategory.BUDGET)
-            )
+            if row.started_at is not None
+            and not (row.status == Status.FAILED and row.error_category in NOT_RUN)
         ]
         if len(sent) >= PAID_ATTEMPTS:
             # 422: the service refuses the call itself, so the runner ends the
@@ -821,11 +830,12 @@ class _Completer:
             # -- the write that starts the attempt included. The row is ended
             # where the fault left it prepared -- unknown: what the attempt
             # did is not known -- and the guard is told once. What the caller
-            # sees is a non-retryable ``outcome_unknown``.
+            # sees is a non-retryable ``outcome_unknown``, chained to the
+            # fault that raised it: the fault keeps its own cause.
             if ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).exists():
                 self._settle_unknown(call)
             self._fault(call, error)
-            raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
+            raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from error
 
     def _ask(
         self,
@@ -840,10 +850,16 @@ class _Completer:
         settles the row here, or leaves it to ``_attempt``'s settlement of
         last resort."""
         try:
-            # The write that starts the attempt is inside the guarded block:
-            # a fault there is a fault of the attempt, settled like one.
+            # The write that starts the attempt is inside the guarded block,
+            # and holds to the row it saw: a row that was settled meanwhile
+            # (a concurrent pass, a person) is no longer ours to ask, and no
+            # request is sent.
             started = timezone.now()
-            ModelCall.objects.filter(pk=call.pk).update(started_at=started)
+            begun = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(
+                started_at=started
+            )
+            if not begun:
+                raise RuntimeError("the model call was settled before the attempt began")
             call.started_at = started
             response = self.transport.complete(request)
         except TransportError as error:
@@ -877,7 +893,7 @@ class _Completer:
             usage, actual, provider, source = reported(response, price)
             if response.choices != 1:
                 raise TransportError(PROTOCOL)
-            data, problems = judge(response, schema, validate)
+            data, problems = judge(response, schema)
         except TransportError as error:
             status, _owed = ended(error.category)
             self._end(
@@ -909,33 +925,41 @@ class _Completer:
                 duration=response.duration_ms,
             )
             raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
-        except Exception as error:
-            # The validator of the layer is its own: the answer it came after
-            # is settled for what it cost, and its fault is raised as what a
-            # caller acts on -- a non-retryable ``validator_fault`` with the
-            # id of the row. The runner does not ask the job again for it:
-            # asking again would raise the same fault.
-            self._end(
-                call,
-                started,
-                Status.FAILED,
-                ErrorCategory.INTERNAL,
-                usage,
-                actual,
-                response.provider_request_id,
-                duration=response.duration_ms,
-                provider=provider,
-                source=source,
-            )
-            self._fault(call, error)
-            raise ApiError(
-                VALIDATOR_FAULT,
-                VALIDATOR_FAULT_MESSAGE,
-                UNPROCESSABLE,
-                {"model_call_id": str(call.id)},
-                retryable=False,
-                job_id=job_id,
-            ) from None
+
+        if data is not None and validate is not None:
+            # The validator of the layer, apart from the gateway's own
+            # checks: a fault of the validator alone is a
+            # ``validator_fault`` -- the row is settled for what the answer
+            # cost, and the fault is raised chained to the fault that
+            # raised it, with the id of the row. The runner does not ask
+            # the job again for it: asking again would raise the same
+            # fault. Any other fault of this block keeps its own label.
+            try:
+                found = list(validate(data))
+            except Exception as error:
+                self._end(
+                    call,
+                    started,
+                    Status.FAILED,
+                    ErrorCategory.INTERNAL,
+                    usage,
+                    actual,
+                    response.provider_request_id,
+                    duration=response.duration_ms,
+                    provider=provider,
+                    source=source,
+                )
+                self._fault(call, error)
+                raise ApiError(
+                    VALIDATOR_FAULT,
+                    VALIDATOR_FAULT_MESSAGE,
+                    UNPROCESSABLE,
+                    {"model_call_id": str(call.id)},
+                    retryable=False,
+                    job_id=job_id,
+                ) from error
+            if found:
+                data, problems = None, found
 
         if data is None:
             self._end(

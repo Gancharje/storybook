@@ -1250,13 +1250,15 @@ def test_the_re_run_after_the_wait_finds_the_row_past_its_timeout(snapshot, trip
 
 
 @pytest.mark.django_db
-def test_a_prepared_row_without_a_started_at_is_settled_and_is_not_an_attempt(snapshot, trip):
-    """A ``prepared`` row without a ``started_at`` was written and never
-    started: nothing was sent, so it is settled ``unknown`` and is not an
-    attempt -- the call is made, as attempt one."""
+def test_a_never_started_row_within_its_timeout_blocks_and_names_the_wait(snapshot, trip):
+    """A ``prepared`` row without a ``started_at`` blocks exactly like a
+    started one: the worker that wrote it may still be about to ask. The
+    refusal is retryable, the wait is counted from ``created_at``, and the
+    row stands untouched -- nothing settled, nothing asked."""
     job = a_job(trip)
     model = config.model_for("l5_review")
-    ModelCall.objects.create(
+    age = 2
+    row = ModelCall.objects.create(
         job=job,
         operation="l5_review",
         attempt=1,
@@ -1269,17 +1271,101 @@ def test_a_prepared_row_without_a_started_at_is_settled_and_is_not_an_attempt(sn
         price_snapshot=config.prices(model).snapshot(model),
         estimated_cost_usd=cost_of(review()),
     )
+    # ``created_at`` is ``auto_now_add``: the age of the row is written here.
+    ModelCall.objects.filter(pk=row.pk).update(created_at=timezone.now() - timedelta(seconds=age))
     guard = Guard()
-    script = Scripted(answer(GOOD, usage=Usage(1000, 200)))
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    left = transport.TEXT_TIMEOUT_SECONDS - age
+    assert 0 < error.details["retry_after_seconds"] <= left
+    assert error.details["model_call_id"] == str(rows()[0].id)
+    assert script.requests == []  # nothing was asked while the row stands
+    assert ModelCall.objects.count() == 1
+    (row,) = rows()
+    assert (row.status, row.started_at) == ("prepared", None)  # untouched, never started
+    assert guard.outcomes == []  # and nothing was settled
+
+
+@pytest.mark.django_db
+def test_a_never_started_row_past_its_timeout_is_settled_and_the_call_gets_its_repair(
+    snapshot, trip
+):
+    """Past the timeout a row that was never started is settled ``failed``
+    at the known cost of 0 -- nothing was sent -- and the guard is told as
+    for any end. It is not an attempt, in this run or a later one: the call
+    goes on as attempt one and still gets the one repair."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    row = ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=completer.logical_key(
+            review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+        ),
+        prompt_version=VERSION,
+        config_version="synthetic-test-snapshot-1",
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+    )
+    ModelCall.objects.filter(pk=row.pk).update(
+        created_at=timezone.now() - timedelta(seconds=transport.TEXT_TIMEOUT_SECONDS + 5)
+    )
+    guard = Guard()
+    script = Scripted(answer(NOT_JSON), answer(GOOD, usage=Usage(1000, 200)))
     result = asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
 
-    unstated, made = rows()
-    assert (unstated.status, unstated.error_category) == ("unknown", "internal")
+    unstated, first, second = rows()
+    assert (unstated.status, unstated.error_category) == ("failed", "internal")
     assert unstated.started_at is None  # it never started
-    assert made.attempt == 1  # the settled row was not an attempt
-    assert made.status == "succeeded" and result.model_call_id == made.id
-    assert len(script.requests) == 1
-    assert [outcome["status"] for outcome in guard.outcomes] == ["unknown", "succeeded"]
+    assert unstated.actual_cost_usd == 0  # nothing ran: the known cost of 0
+    assert unstated.finished_at is not None
+    assert [outcome["status"] for outcome in guard.outcomes] == ["failed", "failed", "succeeded"]
+    assert (guard.outcomes[0]["cost_known"], guard.outcomes[0]["actual_cost_usd"]) == (
+        True,
+        "0.00000000",
+    )
+    # The settled row was not an attempt: the call is numbered from one and
+    # the valid answer still gets the one repair.
+    assert (first.attempt, first.error_category) == (1, "invalid_output")
+    assert (second.attempt, second.status) == (2, "succeeded")
+    assert second.id == result.model_call_id
+    note = script.requests[1].messages[1]["content"]
+    assert note.startswith(review().user) and "not JSON" in note
+
+
+@pytest.mark.django_db
+def test_a_row_settled_between_the_reserve_and_the_request_is_not_asked(snapshot, trip):
+    """The write that starts the attempt holds to the row it saw: a row that
+    was settled meanwhile is no longer ours to ask, and no request is
+    sent."""
+    job = a_job(trip)
+
+    class Settling(Guard):
+        def reserve(self, call):
+            # Another settler (a concurrent pass, a person) ends the row
+            # while the attempt stands ready.
+            ModelCall.objects.filter(pk=call.pk).update(
+                status=Status.FAILED,
+                error_category=ErrorCategory.BUDGET,
+                actual_cost_usd=0,
+                cost_source="",
+                finished_at=timezone.now(),
+            )
+
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script, Settling())(review(), trip=trip, schema="l5_review", job=job)
+
+    assert caught.value.code == "outcome_unknown"
+    assert script.requests == []  # no request was sent on a row not ours
+    (row,) = rows()
+    assert row.status == "failed"  # it keeps the settlement the other settler wrote
 
 
 # --- The guard of PR-07 --------------------------------------------------------------------
