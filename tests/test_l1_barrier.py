@@ -14,13 +14,14 @@ import uuid
 import pytest
 
 from tests import handoff
-from tests.l1 import MODEL, P01, Gateway, Photos, Task, for_photo
+from tests.l1 import MODEL, P01, Gateway, Photos, Task, for_photo, outside
 from travelbook.core.errors import ApiError
 from travelbook.knowledge import analysis, l1, l1_job
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
 
-pytestmark = pytest.mark.django_db
+# The retry tests run the handler: outside a transaction, as it demands.
+pytestmark = outside
 
 REFUSED_BOX = "xmin must be smaller than xmax (xmin 0.8, xmax 0.1)"
 
@@ -153,7 +154,6 @@ def test_a_photo_nobody_has_got_to_yet_blocks_the_barrier_too(world, trip, photo
     }
 
 
-@pytest.mark.django_db(transaction=True)
 def test_the_failure_shown_is_the_last_one(world, trip, photos):
     """Two attempts on one photo are two transactions in production, each with
     its own moment; here too."""

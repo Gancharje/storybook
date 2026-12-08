@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pytest
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image
@@ -44,6 +45,12 @@ FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l1"
 MODEL = "fixture:l1"
 
 P01, P02 = "asset:p01", "asset:p02"
+
+# The analysis of one photo runs outside any transaction -- a paid call must
+# not hold the row lock of the trip (spec/01) -- and the handler refuses one.
+# Every test that runs a handler, the barrier or the overlay command opens its
+# own transaction: one marker here, so that the rule is written once.
+outside = pytest.mark.django_db(transaction=True)
 
 
 def cases() -> list[dict]:
@@ -240,5 +247,6 @@ __all__ = [
     "for_photo",
     "key_of",
     "move_on",
+    "outside",
     "png",
 ]

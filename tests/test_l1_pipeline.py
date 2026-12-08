@@ -31,6 +31,7 @@ from tests.l1 import (
     counts,
     delete_trip,
     move_on,
+    outside,
     png,
 )
 from travelbook.catalog.models import ComponentRequest, Producer
@@ -44,7 +45,9 @@ from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+# Every test here runs the handler (or calls ``accept`` as it does): outside
+# a transaction, as the handler demands.
+pytestmark = outside
 
 ACCEPTED, FAILED = "accepted", "failed"
 DESCRIPTION = "На столе стоит чашка кофе. Рядом видна ложка."
@@ -631,10 +634,28 @@ def test_an_artifact_that_is_the_whole_photo_names_no_object(world, trip, photos
     assert PhotoAnalysis.objects.get(asset_ref="asset:pe02").status == ACCEPTED
 
 
+# --- The paid call is made outside a transaction -----------------------------------
+
+
+@pytest.mark.django_db
+def test_a_handler_called_inside_a_transaction_is_refused_before_anything_is_paid(
+    two_photos, trip
+):
+    """The read of the revision in force locks the row of the trip until the
+    caller's transaction ends (ADR-0032, item 8); a paid call behind that lock
+    would hold the database hostage to the provider (spec/01). The handler
+    refuses before it reads the revision, so no lock is taken, no call is
+    made and nothing is kept."""
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(RuntimeError, match="transaction"):
+        run(trip, gateway)
+    assert gateway.calls == 0
+    assert PhotoAnalysis.objects.count() == 0
+
+
 # --- Two writers at once ----------------------------------------------------------
 
 
-@pytest.mark.django_db(transaction=True)
 def test_two_handlers_for_one_photo_at_the_same_moment_leave_one_analysis(
     world, trip, photos, private_media
 ):
@@ -714,8 +735,6 @@ def apply_together(trip, *differences) -> list:
     assert not any(worker.is_alive() for worker in workers)
     return outcome
 
-
-@pytest.mark.django_db(transaction=True)
 def test_a_job_delivered_twice_after_the_model_answered_stores_one_output(
     world, trip, photos, private_media
 ):
@@ -738,8 +757,6 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_output(
     assert counts(trip) == (1, 1, 2, 2, 1, 0)
     assert trip.component_requests.filter(type="V01").count() == 1
 
-
-@pytest.mark.django_db(transaction=True)
 def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_make_one_photo_request(
     world, trip, photos, private_media
 ):

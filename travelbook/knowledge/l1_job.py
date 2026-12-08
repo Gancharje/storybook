@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from django.conf import settings
+from django.db import connection
 
 from travelbook.contracts.checks import local_ids
 from travelbook.contracts.parsing import NotAnObject
@@ -206,13 +207,23 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     The job names its photo in ``payload["asset_ref"]`` and the revision it was
     made for in ``job.revision``. Nothing is asked of the model when the photo
     already has an accepted analysis for its content and the versions in
-    force. The paid call is made outside any transaction; the answer is
+    force. The paid call is made outside any transaction -- the handler
+    refuses to run inside one, where the read of the revision in force would
+    hold the row lock of the trip over the call (spec/01) -- and the answer is
     committed with the revision in force, or discarded with 409 when the
     revision moved on. When the attempt fails, the reason is kept for the
     photo and the error goes on to the runner.
     """
 
     def analyse(job: Job) -> Mapping[str, Any]:
+        if connection.in_atomic_block:
+            # The read of the revision in force locks the row of the trip
+            # until the caller's transaction ends; a paid call behind that
+            # lock would hold the database hostage to the provider.
+            raise RuntimeError(
+                "the analysis of a photo is not run inside a transaction: "
+                "a paid call must not hold the row lock of the trip"
+            )
         trip = job.trip
         asset_ref = _asset_ref(job)
         # Nothing is paid for a result that could not be written any more.

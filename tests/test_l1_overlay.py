@@ -18,11 +18,15 @@ from django.test import override_settings
 from PIL import Image
 
 from tests import handoff
-from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, png
+from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, outside, png
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import l1, l1_job, overlay
 from travelbook.knowledge.overlay import COLOURS, PAPER
+
+# The command's setup analyses photos through the handler: outside a
+# transaction, as the handler demands.
+pytestmark = outside
 
 PHOTO = (118, 136, 96)
 SURE = overlay.Candidate("чашка", "visible", (0.1, 0.2, 0.5, 0.8))
