@@ -608,6 +608,116 @@ def record_memory(
         return memory
 
 
+def merge_memory(
+    trip,
+    memory: Memory,
+    *,
+    answer_refs: list,
+    claims: list,
+    topic_refs: list,
+    event_asset_ids: list,
+    context_asset_ids: list,
+    provenance_value: dict,
+    summary: str | None = None,
+    priority: str | None = None,
+    visual_constraints: list | None = None,
+    original_text: Expected | None = None,
+    expected_revision: int | None = None,
+) -> Memory:
+    """Extend a memory that was made before with what an answer added to it
+    (PR-13). The answers, the claims, the topics and the photos given are
+    added to what the memory holds, and nothing of what it holds is taken
+    away: the original answer refs keep their place and order, the claims it
+    linked stay linked, and a photo that was an event photo stays one. The
+    summary, the priority and the visual constraints are the newest word of
+    the person about the episode: they are replaced when given, and stand as
+    they were when not.
+
+    Every reference given must exist, be in force and belong to the trip, as
+    ``record_memory`` reads them; the original of every answer given must be
+    readable, and its text is kept as evidence with the memory as its target.
+    Event photos and context photos do not overlap -- over what the memory
+    holds now and what is added to it together. 422 ``invalid_contract``
+    names every problem; 409 when the trip is not at ``expected_revision``.
+    """
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        problems = Problems()
+        reader = Reader(trip.id, revision.number, None, False, problems)
+        kept = Memory.objects.filter(pk=memory.pk, trip_id=trip.id)
+        if not kept.exists():
+            problems.add("$.memory", "ref", "is not a memory of this trip")
+        elif not kept.filter(active=True).exists():
+            problems.add("$.memory", "ref", "is a memory that was excluded")
+        answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
+        topics = reader.listed(topic_refs, ("topic",), "$.topic_refs")
+        events = reader.listed(event_asset_ids, ("asset",), "$.event_asset_ids")
+        contexts = reader.listed(context_asset_ids, ("asset",), "$.context_asset_ids")
+        held_events = set(memory.event_asset_ids)
+        held_contexts = set(memory.context_asset_ids)
+        added_events = [str(ref) for ref in events if str(ref) not in held_events]
+        added_contexts = [str(ref) for ref in contexts if str(ref) not in held_contexts]
+        if set(held_events | {str(ref) for ref in events}) & set(
+            held_contexts | {str(ref) for ref in contexts}
+        ):
+            problems.add(
+                "$.event_asset_ids",
+                "overlap",
+                "a photo is not both an event photo and a context photo",
+            )
+        _check_claims(trip, claims, problems, "$.claims")
+        if summary is not None:
+            _text(summary, "$.summary", "summary", MEMORY_SUMMARY_MAX_LENGTH, problems)
+        if priority is not None and priority not in Priority.values:
+            problems.add("$.priority", "value", "priority is one of: " + ", ".join(Priority.values))
+        if visual_constraints is not None:
+            _texts(
+                visual_constraints,
+                "$.visual_constraints",
+                "visual_constraints",
+                CONSTRAINTS_MAX,
+                CONSTRAINT_MAX_LENGTH,
+                problems,
+            )
+        _provenance(provenance_value, problems)
+
+        read = _original_text(trip.id, revision.number, original_text)
+        originals = {ref: read(ref) for ref in answers}
+        for ref, text in originals.items():
+            if not isinstance(text, str) or not text:
+                problems.add(
+                    "$.original_answer_refs", "source", f"the original of {ref} cannot be read"
+                )
+        if problems:
+            raise refusal(problems)
+
+        memory.original_answer_refs = list(
+            dict.fromkeys([*memory.original_answer_refs, *(str(ref) for ref in answers)])
+        )
+        memory.topic_refs = list(dict.fromkeys([*memory.topic_refs, *(str(ref) for ref in topics)]))
+        memory.event_asset_ids = [*memory.event_asset_ids, *added_events]
+        memory.context_asset_ids = [*memory.context_asset_ids, *added_contexts]
+        if visual_constraints is not None:
+            memory.visual_constraints = list(visual_constraints)
+        if summary is not None:
+            memory.summary = summary
+        if priority is not None:
+            memory.priority = priority
+        memory.save()
+        memory.claims.add(*claims)
+        for answer, text in originals.items():
+            _evidence(
+                trip,
+                revision,
+                Problems(),
+                source_ref=answer,
+                target_ref=refs.memory_ref(memory),
+                provenance_value=provenance_value,
+                original_text=text,
+            )
+        return memory
+
+
 def add_claims(
     trip, memory: Memory, *claims: Claim, expected_revision: int | None = None
 ) -> Memory:
@@ -918,6 +1028,7 @@ __all__ = [
     "claim_inputs",
     "create_request",
     "memory_refs",
+    "merge_memory",
     "object_inputs",
     "observation_inputs",
     "record_claim",
