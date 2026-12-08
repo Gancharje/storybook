@@ -13,9 +13,10 @@ the answer through ``knowledge.planning`` with the revision in force.
 One call, no image. The paid call is made outside any transaction. Nothing is
 paid for a result that could not be written: a job for a revision that is not
 in force, or for a trip that already has its plan for the grouping it holds
-now under the versions in force, makes none. A late answer -- the revision
-moved on during the call -- is refused and nothing is stored; the reason is
-kept for the trip and the error goes on to the runner.
+now under the versions in force, makes none -- and neither does a job whose
+input no rung of the compaction brings within the budget of one call. A late
+answer -- the revision moved on during the call -- is refused and nothing is
+stored; the reason is kept for the trip and the error goes on to the runner.
 
 The branch of an interview (``l3_targeted``, PR-14) answers under the same
 contract; nothing here runs it.
@@ -184,8 +185,15 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         try:
             call = found.call()
             # What was sent is kept under the identity a plan of it would
-            # carry: the grouping, and the memories the answer may name.
+            # carry: the grouping, and the memories the answer may name. The
+            # compaction of a message that is over the budget cuts text only,
+            # never an identifier, so the identity is the compacted one too.
             sent = l3.input_hash(call.context, memories=call.shown.memories)
+            # One call, within the budget of one call (spec/01): the rungs of
+            # the compaction run before anything is sent, and what even the
+            # last rung leaves over is refused here -- nothing is paid for an
+            # input no plan can be asked for.
+            call = l3.call_within_budget(call)
             answer = completer(
                 l3.build_prompt(call),
                 trip=trip,
