@@ -43,7 +43,7 @@ from travelbook.interview import services as interview
 from travelbook.interview.models import Answer
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Claim, Evidence, Memory
+from travelbook.knowledge.models import Claim, Evidence, Memory, ObjectCandidate, Observation, TopicMembership
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
@@ -518,7 +518,8 @@ def test_a_draft_scoped_to_the_whole_trip_inside_a_topic_funnel_refuses_the_answ
             }
         ],
     }
-    assert "never to the whole trip" in error.details["problems"][0]["message"]
+    # The message names the cause: it is the whole trip the draft is about.
+    assert "the whole trip" in error.details["problems"][0]["message"]
     assert counts(book.trip) == before
 
     # The claim of the second stage is about the topic, but its request is
@@ -625,21 +626,132 @@ def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
     )
     assert current(book)["stage"] == 1
 
-    for ident, path in (
-        ("out_there", "$.options[0].claim_drafts[0].subject_ref"),
-        ("out_other_topic", "$.options[1].claim_drafts[0].subject_ref"),
-        ("out_memory", "$.options[2].claim_drafts[0].subject_ref"),
-        ("out_request", "$.options[3].request_drafts[0].subject_ref"),
+    for ident, path, cause in (
+        ("out_there", "$.options[0].claim_drafts[0].subject_ref", "the whole trip"),
+        ("out_other_topic", "$.options[1].claim_drafts[0].subject_ref", "another topic"),
+        ("out_memory", "$.options[2].claim_drafts[0].subject_ref", "another memory"),
+        ("out_request", "$.options[3].request_drafts[0].subject_ref", "the whole trip"),
     ):
         before = counts(book.trip)
         error = refused(lambda ident=ident: option(book, ident), "invalid_contract", 422)
         assert error.details["option_id"] == ident
         assert error.details["problems"][0]["path"] == path
-        assert "never to the whole trip" in error.details["problems"][0]["message"]
+        # The message names what was wrong.
+        assert cause in error.details["problems"][0]["message"]
         # Nothing was stored, and the question still waits for an answer.
         assert counts(book.trip) == before
         assert current(book)["stage"] == 1
     assert not Claim.objects.filter(trip=book.trip).exists()
+
+
+def test_a_subject_that_lies_inside_a_topic_funnel_is_made(book):
+    """The scope rule admits what lies inside the funnel: a member photo, an
+    object that is a member of the topic, an object that lies in a member
+    photo, an observation made on a member photo. Each becomes the claim the
+    plan drafted, about exactly what the plan named."""
+    scope = book.aliases[TOPIC]
+    photo = book.uploads[0]
+    candidate = ObjectCandidate.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
+    seen = Observation.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
+    # The object becomes a member of the topic, as the grouping writes it.
+    TopicMembership.objects.create(
+        trip=book.trip,
+        revision=trips.revision_in_force(book.trip),
+        topic=book.topics[0],
+        asset_ref=photo,
+        object_ref=str(known.object_ref(candidate)),
+    )
+
+    def chip(ident: str, subject: str) -> dict:
+        return {
+            "id": ident,
+            "label": ident,
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": subject, "scope_ref": scope, "predicate": ident, "value": 1}
+            ],
+            "request_drafts": [],
+        }
+
+    funnel = food(book)
+    funnel["steps"][0]["variants"][0]["kind"] = "multiple"
+    staged(
+        book,
+        funnel,
+        chip("in_photo", photo),
+        chip("in_object_member", str(known.object_ref(candidate))),
+        chip("in_observation", str(known.observation_ref(seen))),
+    )
+    assert current(book)["stage"] == 1
+    say(book, option_ids=["in_photo", "in_object_member", "in_observation"])
+
+    made = {claim.predicate: claim for claim in claims_of(book)}
+    assert set(made) == {"in_photo", "in_object_member", "in_observation"}
+    assert made["in_photo"].subject_ref == photo
+    assert made["in_object_member"].subject_ref == str(known.object_ref(candidate))
+    assert made["in_observation"].subject_ref == str(known.observation_ref(seen))
+
+
+def test_a_memory_funnel_admits_what_it_stands_on(book):
+    """For a memory funnel the memory itself, the photos it stands on, the
+    objects that lie in them and the observations made on them are inside;
+    another memory of the trip is not, and the refusal names it."""
+    scope = book.aliases[TOPIC]
+    book.remember()  # a memory that is about the topic, not this funnel's
+    photo = book.uploads[0]
+    told = interview.story(book.trip, text="Улица и жаровня.", idempotency_key=new_key())
+    stood = knowledge.record_memory(
+        book.trip,
+        summary="Дорога",
+        answer_refs=[f"answer:{told['answer_id']}"],
+        claims=[],
+        topic_refs=[scope],
+        event_asset_ids=[photo],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    stood_ref = str(known.memory_ref(stood))
+    candidate = ObjectCandidate.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
+    seen = Observation.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
+
+    def chip(ident: str, subject: str) -> dict:
+        return {
+            "id": ident,
+            "label": ident,
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": subject, "scope_ref": stood_ref, "predicate": ident, "value": 1}
+            ],
+            "request_drafts": [],
+        }
+
+    funnel = visual("m", stood_ref, [photo])
+    funnel["steps"][0]["variants"][0]["kind"] = "multiple"
+    funnel["steps"][1]["variants"][0]["options"] = [chip("out_memory", book.aliases[MEMORY])]
+    staged(
+        book,
+        funnel,
+        chip("in_itself", stood_ref),
+        chip("in_photo", photo),
+        chip("in_object", str(known.object_ref(candidate))),
+        chip("in_observation", str(known.observation_ref(seen))),
+    )
+    assert current(book)["stage"] == 1
+    say(book, option_ids=["in_itself", "in_photo", "in_object", "in_observation"])
+
+    made = {claim.predicate: claim for claim in claims_of(book)}
+    assert set(made) == {"in_itself", "in_photo", "in_object", "in_observation"}
+    assert all(claim.scope_ref == stood_ref for claim in made.values())
+
+    # The second stage offers the chip about the other memory: refused, and
+    # nothing is stored.
+    assert current(book)["stage"] == 2
+    before = counts(book.trip)
+    error = refused(lambda: option(book, "out_memory"), "invalid_contract", 422)
+    assert "another memory" in error.details["problems"][0]["message"]
+    assert counts(book.trip) == before
 
 
 def excluding(book, memory) -> None:

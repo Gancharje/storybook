@@ -714,31 +714,44 @@ def _record(trip, revision, ref: Ref):
 
 def _inside(trip, revision, funnel, scope_ref: str) -> bool:
     """Whether a draft of ``funnel`` may name ``scope_ref`` -- as its scope,
-    or as its subject. The whole trip takes anything; a topic or a memory
-    takes itself and what lies inside it, and never the whole trip, another
-    topic or another memory. The references are compared as the references
-    they write, not as the strings: the same scope in another spelling of its
-    UUID is the same scope."""
+    or as its subject. The whole trip takes anything; a topic takes itself,
+    its member photos, the objects that lie in them and the observations made
+    on them, and the memories that are about it; a memory takes itself, the
+    photos it stands on with the objects and observations on them, and the
+    topics it is about. Never the whole trip, another topic or another
+    memory. The references are compared as the references they write, not as
+    the strings: the same scope in another spelling of its UUID is the same
+    scope."""
     scope, own = Ref.parse(scope_ref), Ref.parse(funnel.scope_ref)
     if funnel.scope_kind == "trip" or scope == own:
         return True
     held = _record(trip, revision, own)
     if held is None:
         return False
+    # What the funnel's scope stands on: the member photos of a topic, the
+    # photos a memory was made of.
     if funnel.scope_kind == "topic":
-        if scope.kind == "asset":
-            members = {Ref.parse(member.asset_ref).id for member in held.members.all()}
-            return scope.id in members
-        if scope.kind == "memory":
-            memory = _record(trip, revision, scope)
-            return memory is not None and own in {Ref.parse(text) for text in memory.topic_refs}
-        return False
-    # A memory: its topics and its own photos.
-    if scope.kind == "topic":
-        return scope in {Ref.parse(text) for text in held.topic_refs}
+        photos = {Ref.parse(member.asset_ref) for member in held.memberships.all()}
+    else:
+        photos = {Ref.parse(text) for text in (*held.event_asset_ids, *held.context_asset_ids)}
     if scope.kind == "asset":
-        photos = (*held.event_asset_ids, *held.context_asset_ids)
-        return scope.id in {Ref.parse(text).id for text in photos}
+        return scope in photos
+    if scope.kind in ("object", "observation"):
+        # An object that lies in a photo the funnel stands on; an observation
+        # made on one.
+        found = _record(trip, revision, scope)
+        return found is not None and Ref.parse(found.asset_ref) in photos
+    if scope.kind == "memory":
+        memory = _record(trip, revision, scope)
+        return (
+            funnel.scope_kind == "topic"
+            and memory is not None
+            and own in {Ref.parse(text) for text in memory.topic_refs}
+        )
+    if scope.kind == "topic":
+        return funnel.scope_kind == "memory" and scope in {
+            Ref.parse(text) for text in held.topic_refs
+        }
     return False
 
 
@@ -752,9 +765,14 @@ def _option_problem(option_id: str, problems: list[dict]) -> ApiError:
 
 def _scope_problem(option_id: str, where: str, member: str, draft: dict, funnel) -> ApiError:
     """422 ``invalid_contract``: a draft of the option is scoped to, or is
-    about, something outside the funnel -- the reserved trip scope, another
-    topic or a memory. Nothing is stored."""
+    about, something outside the funnel. The message names what it is: the
+    whole trip, another topic, another memory."""
     role = "scoped to" if member == "scope_ref" else "about"
+    cause = {
+        "funnel": "the whole trip",
+        "topic": "another topic",
+        "memory": "another memory",
+    }.get(Ref.parse(draft[member]).kind, "something outside the funnel")
     return _option_problem(
         option_id,
         [
@@ -763,7 +781,7 @@ def _scope_problem(option_id: str, where: str, member: str, draft: dict, funnel)
                 "code": "scope",
                 "message": (
                     f"{draft[member]} is outside {funnel.scope_ref}: a draft of this funnel is "
-                    f"{role} it or to what lies inside it, never to the whole trip"
+                    f"{role} {cause}, never {role} {funnel.scope_ref} or what lies inside it"
                 ),
             }
         ],
