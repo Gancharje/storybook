@@ -68,10 +68,11 @@ BAND_TOLERANCE = 0.1
 
 def band_admits(words: tuple[int, int]) -> tuple[int, int]:
     """What a band admits: ``[low, high]`` widened on either side by the
-    tolerance of the bands -- a tenth of the band's width, at least one word."""
+    tolerance of the bands -- a tenth of the band's width, at least one word.
+    A text has at least one word: nothing is admitted below that."""
     low, high = words
     slack = max(1, round(BAND_TOLERANCE * (high - low)))
-    return (low - slack, high + slack)
+    return (max(1, low - slack), high + slack)
 
 
 # A position or a size written in words: an axis with a number, two to four
