@@ -1,8 +1,9 @@
 # PR-09 evidence
 
-Commands run on the development machine (Windows x64) in lane B against its
-own PostgreSQL database (`lane_b`), 2026-12-08, unless marked otherwise.
-Nothing here contains secrets, server addresses or personal paths.
+Commands run on the development machine (Windows x64, the private PostgreSQL
+cluster the repository names at `127.0.0.1:5433`) on 2026-12-08, unless
+marked otherwise. Nothing here contains secrets, credentials or personal
+paths.
 
 ## 1. Environment
 
@@ -14,33 +15,40 @@ uploaded rows (`tests/test_l2_with_photos.py`). The runtime prompts are the
 v1.3 baseline byte for byte; `tests/test_l2_prompt.py` pins
 `BASELINE_PROMPT_VERSION` to their SHA-256.
 
+Every command below runs from the repository with the environment
+`DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/<database>` and
+`DJANGO_SETTINGS_MODULE=travelbook.settings.local`, as "Environment and run
+commands" of `PROGRESS.md` names them; the round ran against the lane's own
+database on the same cluster.
+
 ## 2. Targeted tests (final state of the branch)
 
 ```
-bash lanes/t.sh B tests/test_l2_grouping.py tests/test_l2_records.py
-     tests/test_l2_scale.py tests/test_l2_topics.py tests/test_l2_validate.py
-     tests/test_l2_prompt.py tests/test_l1_with_photos.py
-     tests/test_l2_with_photos.py tests/test_architecture.py
-     tests/test_knowledge.py tests/test_settings.py -q
-497 passed, 1 skipped                                 exit 0
-bash lanes/t.sh B -q -p no:cacheprovider        (the full suite, once)
-1640 passed, 10 skipped, 184 subtests passed in 305.80s   exit 0
+DATABASE_URL=… DJANGO_SETTINGS_MODULE=travelbook.settings.local \
+python -m pytest tests/test_l2_grouping.py tests/test_l2_records.py \
+    tests/test_l2_scale.py tests/test_l2_topics.py tests/test_l2_validate.py \
+    tests/test_l2_prompt.py tests/test_l1_with_photos.py \
+    tests/test_l2_with_photos.py tests/test_architecture.py \
+    tests/test_knowledge.py tests/test_settings.py -q
+499 passed, 1 skipped                                 exit 0
 python -m ruff check .
 All checks passed!                                    exit 0
 python -m ruff format --check .
 205 files already formatted                           exit 0
-DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b
 python manage.py makemigrations --check --dry-run
 No changes detected                                   exit 0
 python -I tools/test_check_engineering_kit.py         exit 0
 python -I tools/check_engineering_kit.py .            exit 0
 ```
 
-Collected, per module of this pull request: `tests/test_l2_grouping.py` 51
+The full suite: not run locally, for CI — in CI on the head the Lead pushes
+(the merge requires its six green checks).
+
+Collected, per module of this pull request: `tests/test_l2_grouping.py` 53
 tests; `tests/test_l2_records.py` 21; `tests/test_l2_scale.py` 11;
 `tests/test_l2_topics.py` 19; `tests/test_l2_validate.py` 103;
 `tests/test_l2_prompt.py` 36; `tests/test_l2_with_photos.py` 2. The branch
-carries two fix rounds after independent reviews; every finding was fixed
+carries three fix rounds after independent reviews; every finding was fixed
 with the test the fix names.
 
 ## 3. What the tests show
@@ -64,11 +72,17 @@ with the test the fix names.
 - The grouping is written once: one transaction under the advisory lock and
   the unique constraint of the database, duplicate delivery stores one
   grouping, a refused or conflicting answer stores nothing, the rows leave
-  only with a deleted trip.
-- The one rule of a storable text (`contracts.checks.unstorable`) is said by
-  the validators of an answer and again by the services when they write, for
-  the texts of the grouping and of its requests; the parity is compared with
-  the writers of the records themselves.
+  only with a deleted trip. The barrier reads the revision and looks for the
+  grouping in one transaction under the trip row lock — a second connection
+  that holds the row holds the barrier back.
+- The one rule of a storable text (`contracts.checks.unstorable`) refuses
+  exactly a lone surrogate, a control character other than newline, tabulator
+  and return, and the bidirectional controls, named by code point; every
+  other format character — the zero-width joiner of a family emoji, the soft
+  hyphen among them — and a CRLF ending are kept as typed, in a title, in an
+  analysis description and in a component text. It is said by the validators
+  of an answer and again by the services when they write; the parity is
+  compared with the writers of the records themselves.
 - Two tests drive the seam with PR-04 on real uploaded rows: the grouping
   reads the photos the trip really holds through `trips.services.assets_ready`
   and adds a member by the reference of a real row.
@@ -93,6 +107,7 @@ with the test the fix names.
 ## 5. Records
 
 `docs/decisions.md`, ADR-0038 (chunks and the manifest, one transaction
-under the trip row lock, reuse before any call, superseding, the barrier,
-the estimator and its limits, the one rule of a text, the versions, the
-reserve and the gateway's maximum output, and what waits for integration).
+under the trip row lock, reuse before any call, superseding, the barrier
+under the lock, the estimator and its limits, the one rule of a text with
+its code points and its kept format characters, the versions, the reserve
+and the gateway's maximum output, and what waits for integration).

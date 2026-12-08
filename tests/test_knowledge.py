@@ -1134,9 +1134,10 @@ def test_only_a_text_request_takes_a_text(world, trip):
 
     family = "семья 👨\u200d👩\u200d👧"
     assert catalog.add_text(a_text_request(), family, provenance_value=L1).text == family
-    assert catalog.add_text(
-        a_text_request(), "первая строка\r\nвторая", provenance_value=L1
-    ).text == "первая строка\r\nвторая"
+    assert (
+        catalog.add_text(a_text_request(), "первая строка\r\nвторая", provenance_value=L1).text
+        == "первая строка\r\nвторая"
+    )
 
 
 def test_the_database_wants_either_a_text_or_a_file(world, trip):
