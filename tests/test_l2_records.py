@@ -377,6 +377,37 @@ def test_the_topics_in_force_are_the_ones_of_the_grouping_applied_last(
     assert [topic.retracted for topic in first.topics.order_by("position")] == [False, False]
 
 
+def test_a_grouping_whose_topics_are_all_retracted_is_not_the_one_in_force(
+    world, trip, photos, monkeypatch
+):
+    """The grouping that is found again under its versions is not the one in
+    force while another grouping holds the topics of the trip: it counts again
+    when it is put back in force (ADR-0038)."""
+    first, _ = grouped(world, trip, photos, 3)
+    baseline = l2.PROMPT_VERSION
+    old_versions = l2.Versions(MODEL, baseline, l2.config_version(MODEL))
+    assert grouping.grouping_in_force(trip, old_versions) == first
+
+    monkeypatch.setattr(l2, "PROMPT_VERSION", "f" * 64)
+    run(trip, Model(in_threes))
+    second = newest(trip)
+    # Under the first versions the grouping of the first versions is found --
+    # and is not in force, for the topics of the second are the only ones held.
+    assert grouping.grouping_in_force(trip, old_versions) is None
+    assert [topic.grouping for topic in grouping.topics_in_force(trip)] == [second] * len(
+        grouping.topics_in_force(trip)
+    )
+    with pytest.raises(grouping.GroupingBlocked) as caught:
+        grouping.barrier(trip, old_versions)
+    assert caught.value.details == {"reason": "stale"}
+
+    # Back under the first versions, it is found again and in force again.
+    monkeypatch.setattr(l2, "PROMPT_VERSION", baseline)
+    again = run(trip, Model(in_threes))
+    assert (again["grouping_id"], again["reused"]) == (str(first.id), True)
+    assert grouping.grouping_in_force(trip, old_versions) == first
+
+
 # --- What a person is told -------------------------------------------------------
 
 
@@ -455,6 +486,36 @@ def test_the_overview_names_the_objects_a_topic_holds(world, trip, photos):
     [found] = overview_of(trip)["topics"]
     assert found["objects"] == [objects[ref_of(number)] for number in range(3)]
     assert counts(trip) == (1, 6, 0, 0, 1, 0)
+
+
+def test_the_overview_of_a_topic_of_each_photo(world, trip, photos):
+    """Each topic of the overview holds its own members alone, whatever the
+    number of the topics, and the relations between them are listed."""
+    Corpus(world, trip, photos, 4)
+    every = [ref_of(number) for number in range(4)]
+
+    def one_topic_each(prompt):
+        return cover(
+            held(prompt),
+            [[asset] for asset in held(prompt)],
+            relations=[
+                {
+                    "left_ref": "topic:t0",
+                    "right_ref": "topic:t1",
+                    "kind": "shared_subject",
+                    "source_refs": [every[0]],
+                    "description": "Together",
+                }
+            ],
+        )
+
+    run(trip, Model(one_topic_each))
+    found = overview_of(trip)
+    assert [topic["assets"] for topic in found["topics"]] == [
+        [{"asset_id": asset, "uncertain": False}] for asset in every
+    ]
+    assert [topic["objects"] for topic in found["topics"]] == [[], [], [], []]
+    assert len(found["relations"]) == 1
 
 
 def test_a_grouping_that_is_not_about_the_photos_of_now_is_stale(world, trip, photos):
