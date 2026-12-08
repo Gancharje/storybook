@@ -155,6 +155,44 @@ def test_the_hero_is_the_photo_chosen_and_nothing_is_made_of_it(spicy, place):
     assert current(spicy)["stage"] == 4
 
 
+def test_a_photo_offered_on_a_question_is_a_context_choice_never_the_hero(book):
+    """A photo shown on a stage that asks something is there for the context:
+    chosen, it is kept as a context reference on the answer and never as the
+    hero of the funnel; the leading photo of the funnel stays the hero."""
+    funnel = food(book)
+    funnel["steps"][1]["variants"][0]["photo_ids"] = [book.aliases[P01]]
+    staged(book, funnel, drafting("n_one", "Один", scope=book.aliases[TOPIC]))
+
+    option(book, "n_one")
+    shown = current(book)
+    assert (shown["stage"], shown["kind"]) == (2, "attributes")
+    after_first = counts(book.trip)
+    result = say(book, shown, asset_id=shown["photos"][0]["ref"])
+
+    kept = Answer.objects.get(pk=result["answer_id"])
+    assert (kept.context_ref, kept.hero_ref, kept.status) == (book.aliases[P01], "", "answered")
+    # The photo chosen made nothing: no claim, no request, no evidence row --
+    # only its answer row, and the prompt displayed after it.
+    after = counts(book.trip)
+    assert tuple(later - earlier for later, earlier in zip(after[2:], after_first[2:])) == (
+        1,
+        0,
+        0,
+        0,
+    )
+    assert evidence_of(book, kept) == []
+
+    # The leading photo of the funnel is still a hero, and only it is.
+    hero = current(book)
+    assert (hero["stage"], hero["kind"]) == (3, "hero")
+    say(book, hero, asset_id=hero["photos"][0]["ref"])
+    answers = Answer.objects.filter(trip=book.trip).order_by("created_at", "id")
+    # The option, the context choice, the hero: one photo is a context
+    # reference and one is the hero, and they never trade places.
+    assert [row.context_ref for row in answers] == ["", book.aliases[P01], ""]
+    assert [row.hero_ref for row in answers] == ["", "", book.aliases[P01]]
+
+
 def test_a_photo_that_is_not_one_of_the_stage_is_refused(spicy):
     """A photo that is not of the stage, a photo of somebody else's trip (a
     real one), and something that is not a reference: none is a hero."""

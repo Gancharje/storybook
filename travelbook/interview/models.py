@@ -232,9 +232,11 @@ class Answer(_OfTrip):
     is ``answered``, or one of the ways of not answering: a way sent on its own
     (``skip`` and the others), or an option that states nothing, which keeps
     its id in ``option_ids``. A status that is not ``answered`` carries no
-    photo and no words, and makes no claim and no request. A photo chosen is
-    ``hero_ref``, a reference to a real photo of the trip. It is the hero of
-    what the funnel is about, never a favorite and never a claim.
+    photo and no words, and makes no claim and no request. A photo chosen on
+    the leading-photo stage is ``hero_ref``, a reference to a real photo of
+    the trip: the hero of what the funnel is about, never a favorite and never
+    a claim. A photo chosen on any other stage -- or on a context-only frame
+    -- is ``context_ref``: a context choice, never the hero.
 
     ``idempotency_key`` and ``request_hash`` make the row the receipt of its
     command: sent again under the key with the same body, the first result is
@@ -263,6 +265,9 @@ class Answer(_OfTrip):
     option_ids = models.JSONField()
     # Empty means "no photo was chosen".
     hero_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    # A photo chosen for the context, on a stage that asks something or on a
+    # context-only frame; empty means none was chosen. Never the hero.
+    context_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
     # Empty means "no text was given".
     text = models.TextField(blank=True)
     # A story may say what it is about; empty when it does not.
@@ -295,6 +300,10 @@ class Answer(_OfTrip):
                 name="interview_answer_hero",
             ),
             models.CheckConstraint(
+                condition=Q(context_ref="") | db.ref_syntax("context_ref", kinds=("asset",)),
+                name="interview_answer_context",
+            ),
+            models.CheckConstraint(
                 condition=Q(topic_ref="") | db.ref_syntax("topic_ref", kinds=("topic",)),
                 name="interview_answer_topic",
             ),
@@ -321,7 +330,7 @@ class Answer(_OfTrip):
             # A status that is not ``answered`` carries no photo and no words
             # (the option that states nothing keeps its id).
             models.CheckConstraint(
-                condition=Q(status="answered") | (Q(hero_ref="") & Q(text="")),
+                condition=Q(status="answered") | (Q(hero_ref="") & Q(text="") & Q(context_ref="")),
                 name="interview_answer_nothing_else",
             ),
         ]

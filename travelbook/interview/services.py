@@ -588,6 +588,7 @@ class _Choice:
     status: str
     option_ids: list[str]
     hero_ref: str = ""
+    context_ref: str = ""
     text: str = ""
 
 
@@ -640,7 +641,7 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
         raise unprocessable("invalid_input", ONE_OPTION, {"option_ids": [ONE_OPTION]})
     if len(ids) > 1 and any(offered[ident]["status"] in EXCLUSIVE for ident in ids):
         raise unprocessable("invalid_input", ALONE, {"option_ids": [ALONE]})
-    hero = ""
+    hero, context = "", ""
     if asset is not None:
         try:
             ref = Ref.parse(asset) if isinstance(asset, str) else None
@@ -648,7 +649,13 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
             ref = None
         if ref is None or ref.kind != "asset" or str(ref) not in photos:
             raise unprocessable("invalid_input", NOT_OFFERED, {"asset_id": [NOT_OFFERED]})
-        hero = str(ref)
+        # Only the leading photo of the funnel is a hero. A photo shown on any
+        # other stage is there for the context: chosen, it is kept as a
+        # context reference on the answer, never as the hero.
+        if shown["kind"] == "hero":
+            hero = str(ref)
+        else:
+            context = str(ref)
     if text is not None and not shown["free_text"]:
         raise unprocessable("invalid_input", NO_TEXT, {"text": [NO_TEXT]})
     if text is not None:
@@ -658,7 +665,9 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
     # answered.
     stated = {offered[ident]["status"] for ident in ids}
     special = next(iter(stated)) if len(stated) == 1 else None
-    return _Choice(OPTION_TO_ANSWER_STATUS.get(special, ANSWERED), list(ids), hero, text or "")
+    return _Choice(
+        OPTION_TO_ANSWER_STATUS.get(special, ANSWERED), list(ids), hero, context, text or ""
+    )
 
 
 def _record(trip, revision, ref: Ref):
@@ -935,6 +944,7 @@ def _store(
         status=choice.status,
         option_ids=choice.option_ids,
         hero_ref=choice.hero_ref,
+        context_ref=choice.context_ref,
         text=choice.text,
         idempotency_key=key,
         request_hash=fingerprint,
