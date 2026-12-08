@@ -1101,10 +1101,10 @@ that the trip context cost no steps, and that an empty plan was accepted.
    costs the same four steps of the same global budget without standing in
    an order; and `max_initial_funnels` of the revision caps the displayed
    funnels that may be active — 8 by default — so the effective count is
-   `min(remaining_steps // 4, max_initial_funnels)`, told to the model in
-   the budget and refused with fixed codes (`too_many_funnels`,
-   `budget_exceeded`) when the answer does not fit. The backlog is not
-   capped.
+   `min((remaining_steps - the trip context's four steps when the call
+   plans it) // 4, max_initial_funnels)`, told to the model in the budget
+   and refused with fixed codes (`too_many_funnels`, `budget_exceeded`)
+   when the answer does not fit. The backlog is not capped.
 5. The input manifest that identifies a plan is the grouping in force —
    each topic with its photos and objects —, the language and the scope,
    sorted, identifiers only. The memories are not identity: the interview
@@ -1131,9 +1131,13 @@ that the trip context cost no steps, and that an empty plan was accepted.
    three cached documents the context carries. The cached documents are
    deep-copied into every message, so one call of a worker cannot edit the
    next one's context.
-8. The rows of a plan — plan, funnel, stage, variant — are written once:
-   the model refuses, and the database refuses again (migrations 0005 and
-   0006). Nothing of a stored plan is edited; a new plan supersedes.
+8. The rows of a plan — plan, funnel, stage, question variant — are
+   written once: the model refuses, and the database refuses again
+   (`interview/migrations/0002_plan_tables_written_once`, whose function
+   `travelbook_plan_written_once` sets its own search path; the tables come
+   from `0001_plan_funnels`, and the compaction record of item 9 from
+   `0003_plan_compaction`). Nothing of a stored plan is edited; a new plan
+   supersedes.
 9. The size of one call, and what is sent (the review's finding, decided by
    the Lead): **one call stays**; the per-topic generation that spec/03
    names is not built in this MVP. What is built instead: the measure of
@@ -1169,12 +1173,15 @@ that the trip context cost no steps, and that an empty plan was accepted.
    sent once as a type with its references: not built — the runtime prompt
    of L3 names its input ("topics/objects/descriptions, known claims,
    capability summary …") without describing the list of what the trip has
-   asked for already, so there is no wording that stays true while the
-   shape changes; it is left to integration, where the prompt is versioned
-   deliberately. The limitation is stated: one call, nothing split, the
+   asked for already — deduplicating it would change the serialized input
+   that the baseline evaluation keeps — and nothing needs it: the pinned
+   sizes leave the room. The limitation is stated: one call, nothing split, the
    compaction is text and whole items; for the person a refusal means the
-   trip holds more than one call of L3 can plan, and the operator lowers
-   what is asked of a plan or raises the budget; the budget, the framing
+   trip holds more than one call of L3 can plan, and it waits in
+   `planning_interview` until the operator acts — the one real knob is the
+   setting `L3_INPUT_BYTES`; the one repair is handed at most twenty
+   problems (`MAX_REPAIR_PROBLEMS` in `interview.l3_job`), and the failure
+   keeps at most twenty as it did; the budget, the framing
    and the rung measures are re-tuned at integration, when the real token
    bound of the model is known from the gateway (spec/07, whose units are
    estimated tokens, not bytes — the reconciliation is the integration's),
@@ -1205,7 +1212,9 @@ that the trip context cost no steps, and that an empty plan was accepted.
     where it is. The steps of a funnel may come in any order in the answer:
     they are stored keyed by their stage number, and the records of a stage
     carry their number, so the order of the output is never a fact the plan
-    depends on.
+    depends on. The abstract bases `Stamped` and `_AppendOnly` are copied
+    into `interview.models` rather than imported across apps; they are
+    lifted to `core` only if a third app needs them.
 12. The subject of a claim draft lies in the scope of its funnel, and a
     variant that shows photos drafts nothing: one rule judges the subject on
     both sides — `interview.planning.subject_in_scope`, which the
@@ -1223,8 +1232,8 @@ that the trip context cost no steps, and that an empty plan was accepted.
 
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the
-grouping, of the memories or of the versions takes it out of force without
-a row being changed. A refusal of the model names its path and code and is
+grouping, of the memories it stands on or of the versions takes it out of
+force without a row being changed (item 5). A refusal of the model names its path and code and is
 kept for the trip; the empty answer is refused twice (the one repair) and
 nothing is stored. `variant_for` cannot be sent to a stage that does not
 exist, and the orders of a plan are read as rows by one helper. The size
