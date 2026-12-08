@@ -294,9 +294,7 @@ def test_what_is_not_a_path_or_a_url_is_left_alone():
 def test_a_protected_hero_no_request_is_the_subject_of_is_refused():
     """A hero the snapshot supplies but that no available request carries is
     refused here, before the model is paid: every plan of it would fail."""
-    problems = refused_snapshot(
-        mutated(sparse(), lambda s: s.update(protected_refs=["asset:p02"]))
-    )
+    problems = refused_snapshot(mutated(sparse(), lambda s: s.update(protected_refs=["asset:p02"])))
     assert problems == [
         {
             "path": "$.protected_refs",
@@ -428,9 +426,10 @@ def test_the_messages_say_what_is_wrong_and_nothing_of_the_inside():
 
 
 def test_the_negative_cases_of_the_handoff_assigned_to_this_pull_request_are_run():
-    """N07 and N08 are assigned to PR-16 by ``tests/test_contracts.py``. The
-    mutations are prose; each is carried out here by hand, against the
-    snapshot of the example."""
+    """N07 is assigned to PR-16 by ``tests/test_contracts.py``; N08 belongs
+    to PR-03 and is run there, and once more here against the snapshot of
+    the example. The mutations are prose; each is carried out here by
+    hand."""
     cases = {case["id"]: case for case in handoff.example("negative_cases")}
     assert (cases["N07"]["base"], cases["N08"]["base"]) == ("l5_plan", "l5_plan")
     assert cases["N07"]["mutation"] == "remove protected asset:p01 from all units"
@@ -579,6 +578,7 @@ def test_a_protected_topic_no_unit_is_scoped_to_is_refused():
 def test_a_protected_hero_is_not_carried_by_the_sources_of_a_request():
     """The header collage names the protected photo among its sources, but its
     subject is the topic: the hero is not shown by it (M1)."""
+
     def by_the_header(plan):
         unit(plan, "u01")["visual_request_refs"] = ["request:header"]
 
@@ -590,6 +590,7 @@ def test_a_protected_hero_is_not_carried_by_the_sources_of_a_request():
 def test_a_protected_story_is_not_carried_by_the_sources_of_its_unit():
     """A unit that names the protected story among its own sources and marks
     it must-use does not carry it: no text of the unit is about it (M1)."""
+
     def loose(plan):
         food = unit(plan, "food")
         food["source_refs"].append("memory:m02")
