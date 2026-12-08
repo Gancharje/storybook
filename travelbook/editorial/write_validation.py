@@ -226,10 +226,13 @@ def _quote(
                 place = (start, start + len(said))
     for run in quoted_runs(block["text"]):
         if holding(run, originals) is None:
+            # The refusal names the passage, and only its start: a long
+            # passage does not make a long failure.
+            shown = run if len(run) <= 60 else run[:60] + "…"
             problems.add(
                 f"{at}.text",
                 "quote",
-                f"the text quotes «{run}», and the passage is in no original text of the "
+                f"the text quotes «{shown}», and the passage is in no original text of the "
                 f"answers this block cites (text spec {spec.local_id})",
             )
     return place

@@ -1026,14 +1026,28 @@ def test_the_cases_of_the_evaluation_kit_for_this_operation_are_named():
 
 def test_the_messages_say_what_is_wrong_and_nothing_of_the_inside():
     wrong = the_second()
-    wrong["blocks"][1].update(text="Слово " * 5, source_refs=["answer:z99"], exact_quote=True)
+    invented = "словоизобретение " * 6
+    wrong["blocks"][1].update(
+        text="Слово " * 5 + f"«{invented.strip()}»",
+        source_refs=["answer:z99"],
+        exact_quote=True,
+    )
     wrong["blocks"][0]["visual_links"] = ["request:hero"]  # a visual of another unit
     problems, _source = problems_of(wrong, snapshot=story_admits(4))
     assert codes(problems) == [
         ("$.blocks[0].visual_links[0]", "visual"),
         ("$.blocks[1].source_refs[0]", "new_ref"),
         ("$.blocks[1].text", "quote"),
+        ("$.blocks[1].text", "quote"),
     ]
+    # The long invented passage is named by its start, and no message grows
+    # with it.
+    shown = "словоизобретение " * 3 + "словоизоб"
+    assert problems[3].message == (
+        f"the text quotes «{shown}…», and the passage is in no original text of the "
+        "answers this block cites (text spec story)"
+    )
     for problem in problems:
         assert len(problem.message) < 240 and "travelbook" not in problem.message
         assert problem.path.startswith("$.blocks")
+        assert invented.strip() not in problem.message.replace(shown, "")
