@@ -62,7 +62,8 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import BigIntegerField, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from travelbook.core.errors import INVALID, THROTTLED, ApiError
@@ -525,20 +526,40 @@ class BudgetGuard:
             if stage not in caps.stage_usd:
                 raise refuse("stage_unknown", STAGES)
         estimate = self._priced(call, refuse)
+        # What the calls still in flight were reserved for in tokens: their
+        # bounds, held against the cap until they settle and what the provider
+        # reported takes their place. Read inside the lock, so that two
+        # concurrent reserves cannot oversubscribe the token cap.
+        held_bounds = 0
+        if caps.max_tokens is not None:
+            held_bounds = (
+                ModelCall.objects.filter(reserved_at__isnull=False, settled_at__isnull=True)
+                .exclude(pk=call.pk)
+                .aggregate(
+                    held=Coalesce(Sum("input_bound"), 0, output_field=BigIntegerField())
+                    + Coalesce(Sum("output_bound"), 0, output_field=BigIntegerField())
+                )["held"]
+            )
         # Every cap but the stages this call is not of.
         wanted = {PROJECT, DEVELOPMENT, CALLS, TOKENS, f"stage:{stage}"}
         for stand in _stands(row, caps):
             if stand.name not in wanted:
                 continue
             # What this call adds to a counter: a first attempt is one logical
-            # call more (a repair is not); any call reports a token at least.
+            # call more (a repair is not); the call's own estimate in tokens
+            # (M2) -- the bounds on its row, never a flat one.
             if stand.unit == "usd":
                 share: Decimal | int = estimate
             elif stand.unit == "calls":
                 share = 1 if call.attempt == 1 else 0
             else:
-                share = 1
-            if stand.used + share > stand.limit:
+                share = (call.input_bound or 0) + (call.output_bound or 0)
+                stand = _Stand(stand.name, stand.limit, stand.used + held_bounds, stand.unit)
+            if stand.used + share > stand.limit or (
+                # A call whose bounds are missing adds nothing to the count:
+                # once the reported tokens have reached the cap, nothing fits.
+                stand.unit == "tokens" and stand.used >= stand.limit
+            ):
                 raise _refusal(
                     row,
                     caps,

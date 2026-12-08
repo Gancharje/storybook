@@ -670,6 +670,32 @@ def test_the_token_counter_refuses_once_the_reported_tokens_reached_it(caps):
     assert totals(budget.current()) == before
 
 
+def test_the_token_cap_counts_the_bounds_of_the_calls_in_flight(caps):
+    """(M2) The share of the token cap is the call's own estimate -- the
+    bounds on its row -- never a flat one, and what the calls still in
+    flight were reserved for counts too: a call larger than what is left of
+    MAX_PROJECT_TOKENS is refused before any request."""
+    caps.MAX_PROJECT_TOKENS = 5000
+    guard = budget.BudgetGuard()
+    in_flight = row(input_bound=2000, output_bound=1000)
+    guard.reserve(in_flight)  # 3000 of the cap, nothing reported yet
+
+    error = refused(guard, row(input_bound=1500, output_bound=1000))  # 2500 more: over the cap
+
+    assert error.details["cap"] == "MAX_PROJECT_TOKENS"
+    assert error.details["counter"] == {
+        "name": "MAX_PROJECT_TOKENS",
+        "limit": 5000,
+        "used": 3000,
+        "remaining": 2000,
+    }
+    # Settled, what the provider reported takes the place of the bounds.
+    end(guard, in_flight, actual="0.01000000", tokens=(600, 300, None))
+    guard.reserve(row(input_bound=1500, output_bound=1000))  # 900 reported and 2500: room
+    assert budget.current().paid_attempts == 2
+    assert budget.current().input_tokens == 600
+
+
 # --- The rows of the ledger, and what a person writes --------------------------------------
 
 
