@@ -1832,8 +1832,14 @@ promised without one.
    what identifies a grouping; the first attempt is not kept.
 5. The one rule of a text. What a title, a summary, a relation description
    or the texts of a request may hold as characters is one rule
-   (`travelbook.contracts.checks.unstorable`), said by the validators the
-   gateway runs on the answer — so a broken answer is refused before
+   (`travelbook.contracts.checks.unstorable`): it refuses exactly a lone
+   surrogate, a control character other than newline, tabulator and return,
+   and the bidirectional controls (U+202A–U+202E, U+2066–U+2069), which can
+   make text read other than it is; the refusal names the code point. Every
+   other format character is kept as it was typed — the zero-width joiner of
+   a family emoji, the zero-width non-joiner, the zero-width space, the soft
+   hyphen, the marks U+200E and U+200F. The rule is said by the validators
+   the gateway runs on the answer — so a broken answer is refused before
    anything is written or another call is paid for — and said again by the
    services when they write; the contract bounds and requires the texts
    themselves.

@@ -56,7 +56,7 @@ from django.conf import settings
 
 from travelbook.catalog import registry
 from travelbook.catalog.services import PAYLOAD_REFS
-from travelbook.contracts.checks import envelope_problems, local_ids, members, unstorable
+from travelbook.contracts.checks import envelope_problems, local_ids, members, named, unstorable
 from travelbook.contracts.loader import (
     digest,
     payload_problems,
@@ -677,11 +677,17 @@ def _topics(
         # What a record refuses about its texts, said by the validators of the
         # answer: the contract bounds and requires a title and a summary (the
         # envelope says so), and nothing that cannot be stored goes in one.
-        if unstorable(item.get("title")):
-            problems.add(f"{where}.title", "text", "title holds a character that cannot be stored")
-        if unstorable(item.get("summary")):
+        if character := unstorable(item.get("title")):
             problems.add(
-                f"{where}.summary", "text", "summary holds a character that cannot be stored"
+                f"{where}.title",
+                "text",
+                f"title holds {named(character)}, which cannot be stored",
+            )
+        if character := unstorable(item.get("summary")):
+            problems.add(
+                f"{where}.summary",
+                "text",
+                f"summary holds {named(character)}, which cannot be stored",
             )
         photos = set()
         for number, text in enumerate(item.get("asset_ids") or []):
@@ -753,11 +759,11 @@ def _relations(
             continue
         where = f"$.relations[{index}]"
         # The same storage rule the record of the relation applies.
-        if unstorable(item.get("description")):
+        if character := unstorable(item.get("description")):
             problems.add(
                 f"{where}.description",
                 "text",
-                "description holds a character that cannot be stored",
+                f"description holds {named(character)}, which cannot be stored",
             )
         left = _endpoint(item.get("left_ref"), f"{where}.left_ref", declared, problems)
         right = _endpoint(item.get("right_ref"), f"{where}.right_ref", declared, problems)
@@ -812,52 +818,54 @@ def _request_problems(
     # The one rule of a storable text (``unstorable``) for what the request
     # itself says: the gateway runs the validators on the answer, and what
     # cannot be stored is named before anything is written.
-    if unstorable(item.get("description")):
+    if character := unstorable(item.get("description")):
         problems.add(
             f"{where}.description",
             "text",
-            "description holds a character that cannot be stored",
+            f"description holds {named(character)}, which cannot be stored",
         )
     constraints = item.get("visual_constraints")
     for index, constraint in enumerate(constraints if isinstance(constraints, list) else []):
-        if unstorable(constraint):
+        if character := unstorable(constraint):
             problems.add(
                 f"{where}.visual_constraints[{index}]",
                 "text",
-                "visual constraint holds a character that cannot be stored",
+                f"visual constraint holds {named(character)}, which cannot be stored",
             )
 
     scope = _scope(item.get("scope_ref"), f"{where}.scope_ref", shown, declared, holds, problems)
     # Every photo the request names, and where it names it.
-    named: list[tuple[str, str]] = []
+    named_photos: list[tuple[str, str]] = []
     subject = _grounded(item.get("subject_ref"), f"{where}.subject_ref", shown, declared, problems)
     if subject is not None and (photo := shown.photo_of(subject)) is not None:
-        named.append((photo, f"{where}.subject_ref"))
+        named_photos.append((photo, f"{where}.subject_ref"))
     sources = item.get("source_refs")
     for index, source in enumerate(sources if isinstance(sources, list) else []):
         at = f"{where}.source_refs[{index}]"
         ref = _grounded(source, at, shown, declared, problems)
         if ref is not None and (photo := shown.photo_of(ref)) is not None:
-            named.append((photo, at))
+            named_photos.append((photo, at))
     payload = item.get("payload")
     if isinstance(payload, dict):
         for key, value, at, _container, _draft in members(payload, f"{where}.payload"):
             # ... and for every string of the payload, a reference among them.
             listed = value if isinstance(value, list) else [value]
             for number, text in enumerate(listed):
-                if unstorable(text):
+                if character := unstorable(text):
                     place = f"{at}[{number}]" if isinstance(value, list) else at
-                    problems.add(place, "text", f"{key} holds a character that cannot be stored")
+                    problems.add(
+                        place, "text", f"{key} holds {named(character)}, which cannot be stored"
+                    )
             if key not in PAYLOAD_REFS or value is None:
                 continue
             for number, text in enumerate(listed):
                 place = f"{at}[{number}]" if isinstance(value, list) else at
                 ref = _grounded(text, place, shown, declared, problems)
                 if ref is not None and (photo := shown.photo_of(ref)) is not None:
-                    named.append((photo, place))
+                    named_photos.append((photo, place))
     if scope is not None:
         photos_of_scope, name = scope
-        for photo, at in named:
+        for photo, at in named_photos:
             if photo not in photos_of_scope:
                 problems.add(
                     at, "scope", f"{photo} is named by the request but is not a photo of {name}"

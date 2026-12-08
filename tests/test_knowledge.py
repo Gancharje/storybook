@@ -1117,9 +1117,22 @@ def test_only_a_text_request_takes_a_text(world, trip):
         f"text: the text is longer than {catalog.TEXT_MAX_LENGTH} characters"
     )
     assert add("текст\x00") == "text: the text holds U+0000, a character that cannot be stored"
+    assert add("текст\u202e") == "text: the text holds U+202E, a character that cannot be stored"
     assert add("text", {"producer": "L5", "prompt": "You are …"}) == (
         "provenance.'prompt' is not part of a provenance"
     )
+
+    # A format character is a person's text as typed (PR-09, ADR-0038): it is
+    # kept as it was written.
+    def a_text_request():
+        return services.create_request(
+            trip,
+            item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}),
+            producer="L5",
+        )
+
+    family = "семья 👨\u200d👩\u200d👧"
+    assert catalog.add_text(a_text_request(), family, provenance_value=L1).text == family
 
 
 def test_the_database_wants_either_a_text_or_a_file(world, trip):

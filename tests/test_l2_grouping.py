@@ -823,9 +823,9 @@ def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
 
 def test_the_text_rule_of_the_records_is_the_validators_before_anything_is_paid(analysed, trip):
     """A title, a summary or a relation description that a record refuses is
-    refused by the validator the gateway is given, before the call is paid
-    for: what ``apply`` refuses when it writes, the validator says first, word
-    for word (ADR-0038)."""
+    refused by the validator the gateway runs on the answer, before anything
+    is written or another call is paid for: what ``apply`` refuses when it
+    writes, the validator says first, word for word (ADR-0038)."""
     shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
 
     def with_title() -> dict:
@@ -938,7 +938,7 @@ def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
     assert (refused["code"], refused["message"]) == (problem.code, problem.message)
     assert (refused["code"], refused["message"]) == (
         "text",
-        f"{field} holds a character that cannot be stored",
+        f"{field} holds U+{ord(character):04X}, which cannot be stored",
     )
     assert refused["path"] == where
 
@@ -1129,7 +1129,7 @@ def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the
     already stored -- is named by the validators of the answer, and `apply`
     refuses with the same problems, without reaching the database."""
     shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
-    for character in ("\x1f", "\x00"):
+    for character, code_point in (("\x1f", "U+001F"), ("\x00", "U+0000")):
         response = grouped(analysed)
         response["requests"][0]["description"] = f"Коллаж из двух исходных фото{character}"
         problems = list(l2_job.make_validator(trip, 1, shown)(response))
@@ -1137,7 +1137,7 @@ def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the
             {
                 "path": "$.requests[0].description",
                 "code": "text",
-                "message": "description holds a character that cannot be stored",
+                "message": f"description holds {code_point}, which cannot be stored",
             }
         ]
         with pytest.raises(ApiError) as caught:
