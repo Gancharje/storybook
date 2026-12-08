@@ -479,6 +479,9 @@ def register_file(
                 ]
             )
         measured["alpha"] = stored.alpha
+    # What the file takes is the catalog's own measurement, never the
+    # producer's number (ADR-0049, item 6).
+    measured["byte_size"] = stored.size
 
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)

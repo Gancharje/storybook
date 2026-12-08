@@ -378,11 +378,16 @@ def test_a_file_that_was_swapped_or_removed_is_never_replaced(world, trip, r):
     assert status_of(hero) == "failed"
     assert Component.objects.count() == 0 and stored() == before
     assert artwork.availability(trip, hero).ready is False
-    # Gone altogether: named the same way.
+    # Gone altogether: a trouble of the storage, never a refusal. The next
+    # attempt may pass where this one failed, so the request waits, queued.
     (root() / key).unlink()
     again = queued(trip, ask(trip, r, "V01", role="detail"))
-    assert refusal(production.produce, trip, again) == (f"{r['p01']} is not in the private storage")
-    assert Component.objects.count() == 0
+    with pytest.raises(OSError):
+        production.produce(trip, again)
+    assert status_of(again) == "queued" and Component.objects.count() == 0
+    with pytest.raises(OSError):
+        production.handle(job_of(trip, again))
+    assert status_of(again) == "queued"
 
 
 def test_a_photo_stored_turned_is_read_the_way_it_was_taken(world, trip, r):
@@ -409,6 +414,8 @@ def test_an_mpo_original_is_produced_not_refused(world, trip):
     second = P.picture(size=(640, 427), seed=62, background=(40, 40, 150))
     mpo = io.BytesIO()
     first.save(mpo, "MPO", save_all=True, append_images=[second])
+    with Image.open(mpo) as said:
+        assert said.format == "MPO" and getattr(said, "n_frames", 1) == 2
     world.add("topic", "food", trip)
     (ref,) = add_photos(trip, mpo.getvalue())
     request = queued(
@@ -437,9 +444,13 @@ def test_an_mpo_original_is_produced_not_refused(world, trip):
 
 
 def test_no_photo_is_made_without_the_consent_of_the_trip(world, trip, r):
-    """The consent a trip carries (spec/02) is verified before a photo of it
-    is produced. The row of a trip cannot hold "no consent" today -- the
-    column is not nullable -- so the test says so on the instance only."""
+    """The consent of the trip is the rule of record for processing, and the
+    service refuses to make a trip without it: every trip a trip row carries
+    has its consent on record. The guard stands behind what the service can
+    never hold -- a row without the record -- for the day one can exist."""
+    with pytest.raises(ApiError) as refused_trip:
+        trip_services.create_trip(trip.owner, language="ru", consent=False)
+    assert refused_trip.value.code == "invalid" and "consent" in refused_trip.value.details
     request = queued(trip, ask(trip, r, "V01"))
     before = stored()
     trip.consent_at = None
@@ -894,13 +905,14 @@ def test_a_montage_is_made_of_the_photos_it_names_in_order(world, trip, r):
     assert all(
         P.mean(shown, (column, 0, column + 1, 598)) != (255, 255, 255) for column in (400, 1300)
     )
-    # One of the photos is no longer a photo that can be made: nothing is made.
+    # One of the photos is no longer a photo that can be made: nothing is
+    # made. A photo the storage cannot hand over right now is a trouble of
+    # the storage, not a refusal -- the attempt is asked again.
     gone = asset_row(trip, r["p02"]).original_key
     (root() / gone).unlink()
     another = queued(trip, ask(trip, r, "V06"))
-    assert refusal(production.produce, trip, another, target=(1800, 600)) == (
-        f"{r['p02']} is not in the private storage"
-    )
+    with pytest.raises(OSError):
+        production.produce(trip, another, target=(1800, 600))
     assert Component.objects.count() == 1
     assert not set(stored()) - set(after_first) and gone not in stored()
 
@@ -1200,20 +1212,48 @@ def test_a_job_is_asked_for_a_queued_request_of_the_revision_in_force(world, tri
     assert made is True and job.revision == trip.current_revision
 
 
+def test_the_runner_makes_the_component_of_a_real_job(world, trip, r):
+    """The whole road: the request scheduled, the job asked for, the runner
+    claims it, the handler makes the file and fails the request's waiting,
+    the runner keeps what the handler returned."""
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    outcome = job_runner.execute(job.id)
+    assert outcome == "succeeded"
+    made = lifecycle.component_of(request)
+    assert made is not None and status_of(request) == "ready"
+    assert Job.objects.get(pk=job.pk).result == {
+        "component": str(made.id),
+        "content_hash": made.content_hash,
+    }
+    assert Job.objects.get(pk=job.pk).status == "succeeded"
+
+
 def test_a_redelivery_answers_what_an_earlier_attempt_kept_and_makes_nothing_twice(
     world, trip, r, monkeypatch
 ):
+    """A redelivered message for a job whose earlier attempt had already made
+    the component: the handler answers what the checkpoint kept, and makes
+    nothing twice. The checkpoint is written the way
+    ``jobs.services.checkpoint`` writes it -- nothing of this build's own
+    roads writes one before a file today (ADR-0049, item 3)."""
     request = queued(trip, ask(trip, r, "V01"))
-    first = production.handle(job_of(trip, request))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    component = production.produce(trip, request, target=(900, 600))
+    record = job_runner.claim(job.id, "worker-a")
+    job_services.checkpoint(
+        record, {"component": str(component.pk), "content_hash": component.content_hash}
+    )
     before = stored()
-    again = job_of(trip, request)
-    again.result = first
 
     def not_twice(*args, **kwargs):
         raise AssertionError("a redelivery of a job makes nothing twice")
 
     monkeypatch.setattr(production, "produce", not_twice)
-    assert production.handle(again) == first
+    assert production.handle(record) == {
+        "component": str(component.pk),
+        "content_hash": component.content_hash,
+    }
     assert Component.objects.count() == 1 and stored() == before
 
 

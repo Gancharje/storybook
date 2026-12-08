@@ -896,8 +896,10 @@ def test_a_file_is_measured_not_believed(world, trip):
     )
 
     assert (component.content_hash, component.file_key, component.text) == (sha256(data), key, "")
+    # The byte size is the catalog's own measurement, not the producer's
+    # number (ADR-0049, item 6).
     assert (component.geometry, component.generator, component.production_version) == (
-        {"width": 8, "height": 6, "alpha": False},
+        {"width": 8, "height": 6, "alpha": False, "byte_size": len(data)},
         None,
         "photo@1",
     )
@@ -935,7 +937,13 @@ def test_a_file_is_measured_not_believed(world, trip):
         profile=PHOTOS,
     )
     assert made.content_hash == sha256(landscape)
-    assert made.geometry == {"focal": [0.5, 0.5], "width": 12, "height": 4, "alpha": False}
+    assert made.geometry == {
+        "focal": [0.5, 0.5],
+        "width": 12,
+        "height": 4,
+        "alpha": False,
+        "byte_size": len(landscape),
+    }
 
 
 def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
@@ -1009,7 +1017,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     )
     assert (made.content_hash, made.geometry, made.origin) == (
         sha256(data),
-        None,
+        {"byte_size": len(data)},
         Origin.DIAGRAM,
     )
     assert spec.status == "ready"
@@ -1060,7 +1068,7 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
         provenance_value=HOST,
         profile=VECTORS,
     )
-    assert made.content_hash == sha256(real) and made.geometry is None
+    assert made.content_hash == sha256(real) and made.geometry == {"byte_size": len(real)}
     assert spec.status == "ready"
     stored = files.measure(trip.id, made.file_key, ("pdf",))
     assert stored.size == len(real) and stored.suffix == "pdf"

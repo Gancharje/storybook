@@ -52,8 +52,6 @@ from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.jobs import services as jobs
-from travelbook.jobs.models import Job as JobRow
-from travelbook.jobs.models import Status
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -176,8 +174,13 @@ def read(trip_id, photo: Photo, *, limit: images.Size | None = None) -> Source:
     try:
         with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(photo.key) as handle:
             data = handle.read()
-    except (InvalidKey, OSError):
-        raise Refused(f"{photo.ref} is not in the private storage") from None
+    except InvalidKey as error:
+        raise Refused(f"{photo.ref} names no file of the private storage") from error
+    # What the storage raises beside a bad key -- a disk that did not answer,
+    # a file that vanished mid-read -- is its own trouble, and the next
+    # attempt may pass where this one failed: it is never a refusal. It
+    # leaves the handler as the retryable failure it is, and the runner asks
+    # again; the request waits, queued.
     if images.digest(data) != photo.content_hash:
         raise Refused(f"{photo.ref} is not the file its record names: the bytes differ")
     try:
@@ -338,9 +341,11 @@ def produce(
     A request that is ready already is not made twice: its component is
     returned when it was made for the same place. A request that is stale, was
     excluded, rests on something out of force, or is of a type that has no
-    producer here, gets 409 and nothing is made. A photo that is missing,
-    changed or not what its record says refuses the file (``Refused``): it is
-    never replaced by another.
+    producer here, gets 409 and nothing is made. A photo that is changed or
+    not what its record says refuses the file (``Refused``): it is never
+    replaced by another. A photo the storage cannot hand over right now is
+    not a refusal: the trouble of the storage is raised as it is, and the
+    attempt is asked again.
 
     Nothing is made for a candidate: the request must have been selected
     (``services.schedule``).
@@ -541,7 +546,7 @@ def enqueue(
     trip: Trip,
     request: ComponentRequest,
     target: images.Size | tuple[int, int] | None = None,
-) -> tuple[JobRow, bool]:
+) -> tuple[jobs.Job, bool]:
     """The production of one request as a job of the runner, through
     ``jobs.services.enqueue``: the logical key is the trip, the operation, the
     request and the place -- two asks for the same work of one revision are
@@ -634,10 +639,12 @@ def _still_held(job: Job) -> bool:
     """Whether this worker still holds the job: the row as the database has
     it is running under this worker's lease. A job that no row carries --
     the handler asked directly, as a test does -- is fenced by nobody."""
-    row = JobRow.objects.filter(pk=job.id).only("status", "lease_owner").first()
+    row = jobs.Job.objects.filter(pk=job.id).only("status", "lease_owner").first()
     if row is None:
         return True
-    return row.status == Status.RUNNING and row.lease_owner == getattr(job, "lease_owner", "")
+    return row.status == jobs.Status.RUNNING and row.lease_owner == getattr(
+        job, "lease_owner", ""
+    )
 
 
 def _settle(job: Job, request: ComponentRequest) -> None:
@@ -664,7 +671,7 @@ def reconcile(trip: Trip) -> int:
         trip_id=trip.pk, status=lifecycle.QUEUED
     ).only("pk", "revision_id")
     for request in waiting:
-        mine = JobRow.objects.filter(
+        mine = jobs.Job.objects.filter(
             trip_id=trip.pk,
             operation=OPERATION,
             payload__contains={REQUEST: str(request.pk)},
@@ -672,8 +679,8 @@ def reconcile(trip: Trip) -> int:
         if not mine.exists():
             continue
         if mine.filter(
-            Q(status__in=(Status.QUEUED, Status.RUNNING, Status.PAUSED))
-            | Q(status=Status.FAILED, retry_after__isnull=False)
+            Q(status__in=(jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED))
+            | Q(status=jobs.Status.FAILED, retry_after__isnull=False)
         ).exists():
             continue  # live: its handler, or the runner's retry, settles it
         moved = lifecycle.ComponentRequest.objects.filter(
