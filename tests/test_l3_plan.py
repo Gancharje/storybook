@@ -238,13 +238,17 @@ def shouted(reference: str) -> str:
 def test_what_is_stored_is_canonical_whatever_the_spelling_of_the_answer(book):
     """The answer was matched on the references it named, read through
     ``Ref.parse``; what is stored is those references, not the spelling the
-    model happened to write. The topic is a record with a UUID id, so its
+    model happened to write -- the scope of a funnel, the photos of a stage,
+    and the references inside the drafts of an option, which PR-11 reads as
+    they are kept here. The topic is a record with a UUID id, so its
     reference has the two spellings; the photos of the synthetic trip are
     named by readable ids, for which ``Ref.parse`` is the identity -- the
     stored photo IDs are the same one mapping."""
     response = about_prompt(book)
     response["funnels"][1]["scope_ref"] = shouted(book.aliases[TOPIC])
     response["funnels"][1]["steps"][2]["variants"][0]["photo_ids"] = [book.aliases[P01]]
+    draft = response["funnels"][1]["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0]
+    draft["scope_ref"] = shouted(book.aliases[TOPIC])
 
     plan = applied(book, response).plan
 
@@ -252,6 +256,8 @@ def test_what_is_stored_is_canonical_whatever_the_spelling_of_the_answer(book):
     assert shouted(book.aliases[TOPIC]) != book.aliases[TOPIC]  # another spelling came in
     assert funnel.scope_ref == book.aliases[TOPIC]
     assert funnel.stages.get(stage=3).variants.get().photo_ids == [book.aliases[P01]]
+    kept = funnel.stages.get(stage=1).variants.get().options[0]
+    assert kept["claim_drafts"][0]["scope_ref"] == book.aliases[TOPIC]
 
 
 # --- What is checked against the trip ------------------------------------------
