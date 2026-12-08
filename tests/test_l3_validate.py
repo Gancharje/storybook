@@ -13,6 +13,7 @@ question, the grounding of a cue -- is not judged here at all.
 
 import copy
 import json
+import uuid
 
 import pytest
 
@@ -246,6 +247,25 @@ def test_the_local_id_of_the_reserved_scope_names_no_funnel():
     assert changed(lambda r: r["funnels"][0].__setitem__("local_id", "trip_context"))[:1] == [
         (f"{THE}.local_id", "reserved_local_id")
     ]
+
+
+def test_a_local_id_that_reads_as_another_spelling_is_refused():
+    """A funnel id written as a UUID in the upper-case, unhyphenated spelling
+    reads as another string: the orders could not name the funnel and its
+    row under one spelling. Refused whatever the order writes -- the same
+    spelling, which found nothing, or the canonical one, which would have
+    been stored under another name than the order gives."""
+    shouted = "F" * 32
+    canonical = str(uuid.UUID(shouted))
+    assert canonical != shouted
+    same = answer([visual(shouted, TOPIC, [P01])], active=[shouted])
+    assert ("$.funnels[0].local_id", "local_id") in codes(problems_of(same))
+    other = answer([visual(shouted, TOPIC, [P01])], active=[canonical])
+    # The order is refused with the funnel: it names no funnel of the answer
+    # under the id the funnel was given.
+    found = codes(problems_of(other))
+    assert found[0] == ("$.funnels[0].local_id", "local_id")
+    assert ("$.active_order[0]", "ref") in found
 
 
 def test_a_variant_id_used_twice_in_one_funnel_is_refused():

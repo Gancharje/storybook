@@ -258,6 +258,43 @@ def test_an_answered_option_may_carry_a_claim_draft_and_a_request_draft():
     assert problems_of(pe07()) == []
 
 
+def test_n11_a_request_draft_on_an_option_of_a_photo_variant_is_refused():
+    """``negative_cases.json`` N11: "attach claimed favorite to hero
+    selection" -- a pictogram citing a claim draft, hung on an option of the
+    hero selection. A variant that shows photos asks no question: the choice
+    is the photo, and nothing is drafted from an option of it."""
+    i03 = copy.deepcopy(spicy(pe07()))
+    i03["local_id"] = "hero_pictogram"
+
+    def on_the_hero(response):
+        hero = response["funnels"][0]["steps"][2]["variants"][0]
+        hero["options"] = [
+            {
+                "id": "hero_extra",
+                "label": "Ещё",
+                "status": "answered",
+                "claim_drafts": [
+                    {
+                        "subject_ref": TOPIC,
+                        "scope_ref": TOPIC,
+                        "predicate": "impression",
+                        "value": "yes",
+                    }
+                ],
+                "request_drafts": [i03],
+            }
+        ]
+
+    where = f"{THIRD}.options[0].request_drafts"
+    assert changed(on_the_hero) == [(where, "draft")]
+
+
+def test_the_same_draft_is_asked_for_on_an_option_that_asks():
+    """The draft of N11 on an option of a question of the same plan: asked
+    for, as the example carries it."""
+    assert problems_of(pe07()) == []
+
+
 def test_the_second_claim_draft_of_an_option_is_named_by_its_index():
     response = pe07()
     spicy(response)["payload"]["claim_ref"] = "claim:option1"
@@ -317,6 +354,17 @@ def test_a_placeholder_in_the_subject_of_a_payload_is_ranged_too():
 
     where = f"{FIRST}.options[0].request_drafts[0].payload.subject_ref"
     assert changed(seventh) == [(where, "placeholder")]
+
+
+def test_a_placeholder_in_the_subject_of_the_draft_is_ranged_too():
+    """The subject of the draft itself, not only the members of its payload:
+    a subject written as the placeholder of another option is refused, and a
+    stored draft carries no claim out of range."""
+
+    def seventh(response):
+        spicy(response)["subject_ref"] = "claim:option7"
+
+    assert changed(seventh) == [(f"{SPICY}.subject_ref", "placeholder")]
 
 
 def test_a_placeholder_outside_a_request_draft_is_refused():

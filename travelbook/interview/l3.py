@@ -27,7 +27,10 @@ can prove, each problem with the place in the answer and a stable code:
 * four steps in every funnel, the stages 1 to 4 each once (``stage``);
 * local IDs unique in the answer, option IDs and variant IDs unique inside a
   funnel (``duplicate_option_id``, ``duplicate_variant_id``), and
-  ``trip_context`` reserved (``reserved_local_id``);
+  ``trip_context`` reserved (``reserved_local_id``); a local ID that reads as
+  another spelling of itself -- a UUID written upper-case or unhyphenated --
+  is refused (``local_id``), for the orders name a funnel by the id it was
+  given;
 * the scope exists and belongs to the trip: a topic of the grouping in force,
   a memory of the trip, or the one reserved trip scope, once, and only from
   the plan of the whole trip (``ref``, ``scope``, ``duplicate_scope``);
@@ -44,10 +47,13 @@ can prove, each problem with the place in the answer and a stable code:
   context-only frame is of kind ``photo`` and shows the real photos it is
   built on (``kind``, ``photo``);
 * an option with the status ``unknown``, ``not_tried``, ``declined`` or
-  ``none`` carries no claim draft and no request draft (``draft``);
+  ``none`` carries no claim draft and no request draft (``draft``); an
+  option of a variant that shows photos carries no request draft either --
+  the choice there is the photo (``draft``, N11);
 * ``claim:option<N>`` names a claim draft of the same option, zero-based and
-  in range, wherever in the payload of a draft it is written
-  (``placeholder``); a text draft cites existing evidence only (``source``);
+  in range, wherever in a draft it is written -- its subject and every
+  member of its payload (``placeholder``); a text draft cites existing
+  evidence only (``source``);
 * a request draft asks for a type the call was allowed (``type``), under a
   role that type has, with a payload that passes the payload contract;
 * every displayed funnel stands in exactly one of the two orders, and the
@@ -861,12 +867,27 @@ def _request_problems(
         CONSTRAINT_MAX_LENGTH,
         problems,
     )
+    # The subject of the draft is ranged like the members of its payload: a
+    # placeholder names a claim draft of the same option, wherever in the
+    # draft it is written. (The sources of a text draft are refused below as
+    # evidence, not ranged; the payload follows.)
+    subject = _read(item.get("subject_ref"))
+    if (
+        subject is not None
+        and subject.placeholder_index is not None
+        and subject.placeholder_index >= claims
+    ):
+        problems.add(
+            f"{where}.subject_ref",
+            "placeholder",
+            f"{subject} is not a claim draft of the same option: it holds {claims} "
+            "(claim:option0 is the first)",
+        )
     if not isinstance(payload, dict):
         return
     # A placeholder names a claim draft of the same option, wherever in the
     # payload it is written -- in the members that cite a claim and in every
-    # other member that admits one. (The sources of a text draft are refused
-    # below as evidence, not ranged.)
+    # other member that admits one.
     for key, value, at, _container, _draft in members(payload, f"{where}.payload"):
         if key == "source_refs":
             continue
@@ -898,9 +919,11 @@ def _request_problems(
                 )
 
 
-def _option(option: Mapping, at: str, shown: Shown, problems: Problems) -> None:
+def _option(option: Mapping, at: str, kind: object, shown: Shown, problems: Problems) -> None:
     """An option with its drafts. The drafts of an option that states nothing
-    are refused; the drafts of any other option are checked as data."""
+    are refused; a variant that shows photos asks no question, so an option
+    of one asks for nothing; the drafts of any other option are checked as
+    data."""
     status = option.get("status")
     claims = option.get("claim_drafts")
     claims = claims if isinstance(claims, list) else []
@@ -920,6 +943,13 @@ def _option(option: Mapping, at: str, shown: Shown, problems: Problems) -> None:
                 f"an option with the status {status} carries no request draft: "
                 "nothing is asked for from it",
             )
+    if kind == "photo" and drafts:
+        problems.add(
+            f"{at}.request_drafts",
+            "draft",
+            "an option of a variant that shows photos carries no request draft: "
+            "the choice is the photo, and nothing is asked for from it (N11)",
+        )
     for index, claim in enumerate(claims):
         if not isinstance(claim, dict):
             continue
@@ -1095,7 +1125,7 @@ def _funnel_steps(
                         )
                     else:
                         options[option_id] = option_at
-                _option(option, option_at, shown, problems)
+                _option(option, option_at, variant.get("kind"), shown, problems)
             for index, text in enumerate(ids):
                 if not isinstance(text, str):
                     continue
@@ -1143,6 +1173,18 @@ def _funnels(response: Mapping, shown: Shown, problems: Problems) -> dict[str, t
                 f"{where}.local_id",
                 "reserved_local_id",
                 "trip_context is the id of the reserved trip scope and names no funnel",
+            )
+        elif (
+            isinstance(local, str)
+            and (read := _read(f"funnel:{local}")) is not None
+            and read.id != local
+        ):
+            problems.add(
+                f"{where}.local_id",
+                "local_id",
+                f"{local} reads as {read.id}: a funnel is named by the orders under "
+                "the id it was given, written the same way (a UUID is spelled "
+                "lower-case and hyphenated)",
             )
         kind = funnel.get("scope_kind")
         ref = _read(funnel.get("scope_ref"))
