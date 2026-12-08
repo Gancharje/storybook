@@ -38,7 +38,6 @@ from __future__ import annotations  # noqa: I001
 import copy
 import hashlib
 import json
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -46,6 +45,7 @@ from typing import Any
 from django.db import transaction
 
 from travelbook.catalog import services as catalog
+from travelbook.contracts.checks import named, unstorable
 from travelbook.contracts.problems import Problems
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
@@ -960,12 +960,12 @@ def _story_problems(text: str, limits) -> None:
             STORY_TOO_LONG.format(limit=limits.max_story_chars),
             {"text": [STORY_TOO_LONG.format(limit=limits.max_story_chars)]},
         )
-    if any(
-        unicodedata.category(char) == "Cs"
-        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
-        for char in text
-    ):
-        raise unprocessable("invalid_input", STORY_UNSTORABLE, {"text": [STORY_UNSTORABLE]})
+    if (character := unstorable(text)) is not None:
+        raise unprocessable(
+            "invalid_input",
+            STORY_UNSTORABLE,
+            {"text": [f"{STORY_UNSTORABLE} ({named(character)})"]},
+        )
 
 
 def _about(trip, revision, command: dict) -> None:
