@@ -292,13 +292,21 @@ def test_the_model_in_force_is_the_one_configured():
 
 def test_the_budget_of_one_call_is_a_whole_number_of_bytes():
     assert l3.input_budget() == 300_000
-    assert l3.FRAMING_BYTES >= 0
     for value in (0, -5, True, "many", None):
         with (
             override_settings(L3_INPUT_BYTES=value),
             pytest.raises(ValueError, match="L3_INPUT_BYTES"),
         ):
             l3.input_budget()
+
+
+def test_the_framing_carries_the_system_message_and_the_repair():
+    """The gateway estimates an input as the bytes of the data message plus
+    the framing: the framing carries the system message that travels with
+    it, byte for byte, and an allowance for the problem list of the one
+    repair."""
+    assert len(l3.system_prompt().encode("utf-8")) + l3.REPAIR_ALLOWANCE_BYTES == l3.FRAMING_BYTES
+    assert len(l3.system_prompt().encode("utf-8")) < l3.FRAMING_BYTES
 
 
 # --- What identifies an input --------------------------------------------------

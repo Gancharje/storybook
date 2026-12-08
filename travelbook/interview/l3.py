@@ -84,7 +84,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
@@ -598,9 +598,13 @@ def input_hash(context: Mapping[str, Any]) -> str:
 # deterministically, rung by rung -- and nothing else is ever cut.
 BUDGET_SETTING = "L3_INPUT_BYTES"
 # The gateway's estimate of an input is its UTF-8 byte length plus this
-# framing (the envelope of one call); the constant is pinned when the gateway
-# is integrated, together with the real token bound of the model (spec/07).
-FRAMING_BYTES = 512
+# framing: the system message that travels with the data message, and an
+# allowance for the problem list of the one repair. The number is pinned
+# when the gateway is integrated, together with the real token bound of the
+# model (spec/07) -- and the units differ from L2's, whose budget is in
+# estimated tokens; that reconciliation is the integration's too.
+REPAIR_ALLOWANCE_BYTES = 8192
+FRAMING_BYTES = len(system_prompt().encode("utf-8")) + REPAIR_ALLOWANCE_BYTES
 # The rungs, in the order of the cuts. The first rung reduces, of each photo,
 # the observations and the object labels: the first ``COMPACT_ITEMS`` items,
 # each cut to its beginning. The last rung cuts the description of each photo
@@ -685,8 +689,8 @@ def compact_observations(context: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def compact_descriptions(context: Mapping[str, Any]) -> dict[str, Any]:
-    """The last rung: the description of each photo cut to a beginning, never
-    below the floor. Everything else is what it was."""
+    """The second rung: the description of each photo cut to a beginning,
+    never below the floor. Everything else is what it was."""
     return {
         **context,
         "topics": [
@@ -702,41 +706,79 @@ def compact_descriptions(context: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def compact(context: Mapping[str, Any], *, budget: int) -> dict[str, Any]:
-    """The data message as it is sent when the whole of it does not fit one
-    call: the rungs in the order of the cuts, until the message is within the
-    budget -- or the last rung, and what is over it is refused by the job
-    before the call."""
-    sent = context
-    if not fits(sent, budget=budget):
-        sent = compact_observations(sent)
+def compact_topics(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The last rung, before a refusal: of each topic, the title, the summary
+    and the photo identifiers -- no photo texts, no observations, no
+    objects. What the answer may name is still named: every identifier is
+    here, and what a rung dropped the answer may not cite, for what a call
+    was shown is what was sent to it."""
+    return {
+        **context,
+        "related_observations": [],
+        "topics": [
+            {
+                "id": topic["id"],
+                "title": topic["title"],
+                "summary": topic["summary"],
+                "photos": [{"asset_id": photo["asset_id"]} for photo in topic["photos"]],
+            }
+            for topic in context["topics"]
+        ],
+    }
+
+
+# The rungs, in the order of the cuts. Each is tried once; the first that
+# brings the message within the budget is the one sent.
+RUNGS = (
+    (1, compact_observations),
+    (2, compact_descriptions),
+    (3, compact_topics),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Sent:
+    """What one call of L3 was sent as: the context after the rungs, how far
+    they went to bring it within the budget (0 when it fitted whole), and
+    the three sizes in bytes -- what the input was whole, what was sent, and
+    the budget of one call. Kept with the plan: nothing of an input is
+    silently truncated (spec/07)."""
+
+    context: dict[str, Any]
+    rung: int
+    whole_bytes: int
+    sent_bytes: int
+    budget_bytes: int
+
+
+def within_budget(context: Mapping[str, Any], *, budget: int | None = None) -> Sent:
+    """The data message as it is sent: whole when it fits the budget of one
+    call, and otherwise compacted, rung by rung in the order of the cuts,
+    until one leaves it within the budget. ``ApiError`` 422 ``invalid_input``
+    when even the last rung leaves it over: nothing is sent and nothing is
+    paid for an input no plan can be asked for, and the reason is kept for
+    the trip -- for the person it means the trip holds more than one call of
+    L3 can plan, and the operator lowers what is sent or raises the budget."""
+    budget = input_budget() if budget is None else budget
+    whole = input_bytes(context)
+    rung, sent = 0, context
+    if not fits(context, budget=budget):
+        for number, cut in RUNGS:
+            sent = cut(sent)
+            rung = number
+            if fits(sent, budget=budget):
+                break
         if not fits(sent, budget=budget):
-            sent = compact_descriptions(sent)
-    return dict(sent)
-
-
-def call_within_budget(call: Call) -> Call:
-    """The call as it is sent: the whole of its context when it fits the
-    budget of one call, and otherwise the compacted context -- the answer is
-    validated against what the call was shown, and the compaction cuts text
-    only, never an identifier, so what the answer may name is what it was.
-    ``ApiError`` 422 ``invalid_input`` when even the last rung leaves the
-    message over the budget: nothing is sent and nothing is paid for an
-    input no plan can be asked for."""
-    budget = input_budget()
-    if fits(call.context, budget=budget):
-        return call
-    compacted = compact(call.context, budget=budget)
-    if fits(compacted, budget=budget):
-        return replace(call, context=compacted)
-    size = input_bytes(compacted) + FRAMING_BYTES
-    raise ApiError(
-        "invalid_input",
-        f"The input of the plan does not fit one call: {size} bytes and the budget is "
-        f"{budget} ({BUDGET_SETTING}); the texts of the photos are at their floor already.",
-        UNPROCESSABLE,
-        {"bytes": size, "budget": budget},
-    )
+            size = input_bytes(sent) + FRAMING_BYTES
+            raise ApiError(
+                "invalid_input",
+                f"The input of the plan does not fit one call: {size} bytes and the "
+                f"budget is {budget} ({BUDGET_SETTING}); the last rung of the "
+                "compaction leaves the topics and the identifiers only.",
+                UNPROCESSABLE,
+                {"bytes": size, "budget": budget},
+            )
+    return Sent(dict(sent), rung, whole, input_bytes(sent), budget)
 
 
 # --- What a call was shown ----------------------------------------------------
@@ -1357,7 +1399,9 @@ __all__ = [
     "PHOTO_TEXT_FLOOR",
     "PLAN",
     "PROMPT_VERSION",
+    "REPAIR_ALLOWANCE_BYTES",
     "RULES_VERSION",
+    "RUNGS",
     "SCHEMA",
     "SPECIAL_STATUSES",
     "STEPS_PER_FUNNEL",
@@ -1366,15 +1410,15 @@ __all__ = [
     "Call",
     "Input",
     "Scope",
+    "Sent",
     "Shown",
     "Versions",
     "build_prompt",
     "call_of",
-    "call_within_budget",
     "claim",
-    "compact",
     "compact_descriptions",
     "compact_observations",
+    "compact_topics",
     "config_version",
     "configured_model",
     "constraints",
@@ -1398,4 +1442,5 @@ __all__ = [
     "system_prompt",
     "topic",
     "validator",
+    "within_budget",
 ]

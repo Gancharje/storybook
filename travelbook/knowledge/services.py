@@ -890,11 +890,11 @@ def claim_inputs(trip) -> list[dict]:
 
 def request_inputs(trip) -> list[dict]:
     """The component requests the trip holds, each as the planner is given
-    it: canonical reference, type, role, subject, scope."""
+    it: canonical reference, component type, role, subject, scope."""
     return [
         {
             "ref": str(ref_of(asked)),
-            "type": asked.type,
+            "component_type": asked.type,
             "role": asked.role,
             "subject_ref": asked.subject_ref,
             "scope_ref": asked.scope_ref,

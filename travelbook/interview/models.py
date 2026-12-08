@@ -111,6 +111,12 @@ class Plan(Stamped):
     config_version = models.CharField(max_length=HEX_LENGTH)
     active_order = models.JSONField(default=list)
     backlog_order = models.JSONField(default=list)
+    # What the input was sent as (spec/07: nothing is silently truncated):
+    # how far the rungs of the compaction went -- 0 when the message fitted
+    # whole -- and the three sizes in bytes, what the input was whole, what
+    # was sent, and the budget of one call. None for a failed attempt and
+    # for a plan that answered instead of being written.
+    compaction = models.JSONField(null=True, blank=True)
     # None for an accepted plan.
     failure = models.JSONField(null=True, blank=True)
     # The plan this one took the place of; None for the first plan. A plan

@@ -345,6 +345,7 @@ def apply(
     expected_revision: int | None = None,
     spent_steps: int = 0,
     selected_heroes: Sequence[str] = (),
+    compaction: Mapping[str, int] | None = None,
 ) -> Applied:
     """Store one output of L3 for the trip, in the revision in force.
 
@@ -403,6 +404,7 @@ def apply(
                     config_version=config_version,
                     active_order=_local(response["active_order"]),
                     backlog_order=_local(response["backlog_order"]),
+                    compaction=dict(compaction) if compaction else None,
                     supersedes=latest(trip),
                 )
                 _write(trip, plan, revision, response)
@@ -467,10 +469,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
                         guard_option_ids=list(variant["guard_option_ids"]),
                         kind=variant["kind"],
                         question=variant["question"] or "",
-                        options=[
-                            {name: option[name] for name in OPTION_MEMBERS}
-                            for option in variant["options"]
-                        ],
+                        options=[_written_option(option) for option in variant["options"]],
                         photo_ids=[str(Ref.parse(photo)) for photo in variant["photo_ids"]],
                         photo_context_only=variant["photo_context_only"],
                         next_stage=variant["next_stage"],
@@ -479,6 +478,29 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
     Funnel.objects.bulk_create(funnels)
     Stage.objects.bulk_create(stages)
     QuestionVariant.objects.bulk_create(variants)
+
+
+def _written(value: object, ref: bool) -> object:
+    """The value as it is stored: under a member that names references
+    (``contracts.checks.REF_KEYS``), a string is a reference, and is stored
+    canonical (``Ref.parse``) -- here, not at the choice of the option
+    (PR-11). Every other string is text, and stays what it was. The
+    references were validated, and every one of them parses."""
+    if isinstance(value, dict):
+        return {key: _written(item, key in REF_KEYS) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_written(item, ref) for item in value]
+    if ref and isinstance(value, str):
+        return str(Ref.parse(value))
+    return value
+
+
+def _written_option(option: Mapping) -> dict:
+    """The option as it is stored: the members the validated response gave
+    (``OPTION_MEMBERS``), with the references of its drafts canonical."""
+    return {
+        name: _written(option[name], name in REF_KEYS) for name in OPTION_MEMBERS if name in option
+    }
 
 
 def record_failure(
@@ -658,6 +680,7 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
         "active_order": [],
         "backlog_order": [],
         "scopes": [],
+        "compaction": None,
         "failure": _why(trip, newest),
     }
     if newest is None:
@@ -677,6 +700,7 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
             "funnels": len(funnels),
             "active_order": list(plan.active_order),
             "backlog_order": list(plan.backlog_order),
+            "compaction": plan.compaction,
             "scopes": [
                 {
                     "local_id": funnel.local_id,

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from travelbook.contracts.parsing import NotAnObject
@@ -196,7 +197,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     def plan(job: Job) -> Mapping[str, Any]:
         trip = job.trip
         versions = planning.versions_in_force(model_id)
-        sent, calls = None, []
+        identity, calls = None, []
         try:
             steps, heroes = _payload_of(job)
             # Nothing is paid for a result that could not be written any more.
@@ -217,12 +218,15 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             call = found.call()
             # What was sent is kept under the identity a plan of it would
             # carry: the grouping, the scope and the language.
-            sent = l3.input_hash(call.context)
+            identity = l3.input_hash(call.context)
             # One call, within the budget of one call (spec/01): the rungs of
             # the compaction run before anything is sent, and what even the
             # last rung leaves over is refused here -- nothing is paid for an
-            # input no plan can be asked for.
-            call = l3.call_within_budget(call)
+            # input no plan can be asked for. How far the rungs went, and the
+            # three sizes, are kept with the plan (spec/07: nothing is
+            # silently truncated).
+            carried = l3.within_budget(call.context)
+            call = replace(call, context=carried.context)
             answer = completer(
                 l3.build_prompt(call),
                 trip=trip,
@@ -241,6 +245,12 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 expected_revision=job.revision,
                 spent_steps=steps,
                 selected_heroes=heroes,
+                compaction={
+                    "rung": carried.rung,
+                    "whole_bytes": carried.whole_bytes,
+                    "sent_bytes": carried.sent_bytes,
+                    "budget_bytes": carried.budget_bytes,
+                },
             )
             return _result(applied.plan, applied.reused)
         except Exception as error:
@@ -250,7 +260,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 trip,
                 versions,
                 error,
-                input_hash=sent,
+                input_hash=identity,
                 model_call_ids=calls,
                 expected_revision=job.revision,
             )

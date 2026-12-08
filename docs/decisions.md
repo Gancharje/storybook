@@ -1995,31 +1995,48 @@ that the trip context cost no steps, and that an empty plan was accepted.
 9. The size of one call, and what is sent (the review's finding, decided by
    the Lead): **one call stays**; the per-topic generation that spec/03
    names is not built in this MVP. What is built instead: the measure of
-   one call's input is its UTF-8 byte length plus a framing constant of the
-   gateway (512 here, pinned at integration), and the budget is the setting
-   `L3_INPUT_BYTES`, 300,000 bytes by default, validated as a positive
-   integer like its neighbours. A data message over the budget is
-   compacted, deterministically, rung by rung, in this order: first, of
-   each photo, the observations and the object labels are reduced (the
-   first item of each, each cut to its beginning), then the descriptions
-   are cut to a beginning. Never cut: the topics and their summaries, the
-   memories, the trip context, what the host offers and enforces, and every
-   identifier. Every rung keeps each photo a floor of text
-   (`PHOTO_TEXT_FLOOR`, 48 characters), so the plan is never made blind:
-   the model always sees in a few words what each photo is. A message that
-   even the last rung leaves over the budget is refused with 422
-   `invalid_input`, naming the size against the budget, before anything is
-   sent and before anything is paid. Measured at 200 photos in 20
-   non-overlapping topics (`tests/test_l3_scale.py`, printed and pinned):
-   77,194 bytes for the lane's corpus — sent whole, no rung used; with
-   every description, observation and label at the maximum the contract of
-   L1 allows (2000/800/200), 1,258,704 bytes whole, 916,304 after the
-   first rung (72 %), 196,304 after the last (15 %) — within the budget.
-   Overlapping topics multiply the per-photo text. The limitation is
-   stated: one call, nothing split, the compaction is text only; the
-   budget and the framing are re-tuned at integration, when the real token
-   bound of the model is known from the gateway (spec/07), and until then
-   the bound is what the tests pin.
+   one call's input is its UTF-8 byte length plus a framing computed from
+   the real system message — the two prompt files, 3,447 bytes — plus an
+   allowance of 8,192 bytes for the problem list of the one repair; and the
+   budget is the setting `L3_INPUT_BYTES`, 300,000 bytes by default,
+   validated as a positive integer at start-up. A data message over the
+   budget is compacted, deterministically, rung by rung, in this order:
+   first, of each photo, the observations and the object labels are reduced
+   (the first item of each, each cut to its beginning — 1 of them, to 80
+   and 64 characters); then the descriptions are cut to a beginning (200
+   characters); then — the last rung, before a refusal — the topics' titles
+   and summaries and the photo identifiers only: no photo texts, no
+   observations, no objects. The rung measures are placeholders chosen for
+   the shapes at hand, not measured optima. Never rewritten: the topics and
+   their summaries, the memories, the trip context, what the host offers
+   and enforces, and every identifier — the items a rung does not keep
+   leave whole, and what a call was not sent it may not cite (`shown` is
+   what was sent). The first two rungs keep each photo a floor of text
+   (`PHOTO_TEXT_FLOOR`, 48 characters), so the plan is never made blind.
+   A message that even the last rung leaves over the budget is refused with
+   422 `invalid_input`, naming the size against the budget, before anything
+   is sent and before anything is paid; how far the rungs went and the
+   three sizes are kept with the plan (spec/07: nothing is silently
+   truncated). Measured with a corpus shaped like production — the
+   42-character references, one collection (V01) asked for per analysed
+   photo, forty claims of a replan, the topics overlapping at 1.4
+   memberships per photo, the longest texts (`tests/test_l3_scale.py`,
+   printed and pinned) — 1,686,152 bytes whole, 1,321,992 after the first
+   rung, 78,913 at the last, which alone fits the default budget: the
+   second rung, 313,992, is over it. What identical request blocks may be
+   sent once as a type with its references: not built — the runtime prompt
+   of L3 names its input ("topics/objects/descriptions, known claims,
+   capability summary …") without describing the list of what the trip has
+   asked for already, so there is no wording that stays true while the
+   shape changes; it is left to integration, where the prompt is versioned
+   deliberately. The limitation is stated: one call, nothing split, the
+   compaction is text and whole items; for the person a refusal means the
+   trip holds more than one call of L3 can plan, and the operator lowers
+   what is asked of a plan or raises the budget; the budget, the framing
+   and the rung measures are re-tuned at integration, when the real token
+   bound of the model is known from the gateway (spec/07, whose units are
+   estimated tokens, not bytes — the reconciliation is the integration's),
+   and until then the bound is what the tests pin.
 10. The seam for PR-11: `planning.funnels_of(plan)` maps the two orders to
     the funnel rows they name (and refuses an order naming a funnel the
     plan does not hold); `planning.variant_for(funnel, stage, chosen)`
