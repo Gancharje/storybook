@@ -49,7 +49,21 @@ def registry():
 
 # Lane A — PR-04
 def kinds_resolved_by_this_pull_request():
-    return "asset", "observation", "object", "claim", "memory", "request", "component"
+    # The census of this branch: knowledge answers for the records it writes
+    # (the topic with PR-09, the claim and the memory with PR-10), the
+    # interview for the answer (PR-11), the catalog for the request and the
+    # component.
+    return (
+        "asset",
+        "observation",
+        "object",
+        "topic",
+        "answer",
+        "claim",
+        "memory",
+        "request",
+        "component",
+    )
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
