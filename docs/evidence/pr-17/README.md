@@ -77,11 +77,13 @@ engineering kit: PASS                                 exit 0
   positive integer with the neighbouring limits (`core.config`), named in
   `.env.example` and read in `travelbook/settings/base.py`.
 - `editorial/migrations/0002_manuscript.py` was changed in place (it is not on
-  `main`): `quote_start`/`quote_end` on the manuscript block with their two
-  check constraints, and `text_version` on the plan with its check. No
-  migration numbered 0003 was added — PR-18 owns that number downstream.
-  `makemigrations --check` passes; the test database is created through the
-  changed migration on every run.
+  `main`): `quote_start`/`quote_end` on the manuscript block, with the
+  constraint that an exact quote carries its place and it runs forwards, and
+  that a block that is no exact quote carries none. No migration numbered
+  0003 was added — PR-18 owns that number downstream. The lane's database is
+  rebuilt from zero after the restack: PR-16's round edited `0001` in place
+  on its side, and the tests create the database through the migrations on
+  every run. `makemigrations --check` passes.
 
 ## 4. What the tests show
 
@@ -99,24 +101,30 @@ engineering kit: PASS                                 exit 0
   a verified exact quote stores its place in the original, and the stored
   rows are enough to compare the two again.
 - A replayed call of a superseded write is answered 409; the write in force
-  stays the later one. The text version of the plan counts the unit writes
-  stored for it, one more after each write, and the preview API and the page
-  state it.
-- Format characters (zero width, bidi, the soft hyphen) are refused where
-  control characters are, in the writing's validator and in the catalog's
-  `text_problems`.
+  stays the later one. The number of the write in force is the version of
+  the text of the unit, and the preview API and the page state it.
+- What the records of a trip and the texts of components cannot keep as it
+  was typed is refused twice, in the same words: a lone surrogate, a control
+  character, and the bidirectional controls. Every other format character is
+  kept as it was typed — the zero-width joiner of a family emoji, the
+  zero-width space, the soft hyphen — and the comparison of a quote drops
+  the format characters from both sides, while the word count reads the
+  zero-width marks U+200B–U+200D as separators.
 
 ## 5. Decisions recorded, and what is left open
 
-ADR-0046 records the choices: the checks before the first paid call; evidence
-fail-closed; the tolerance of the bands (re-validated with PR-23); the rule of
-quoted passages and the offsets of an exact quote; the service guard of the
-unit tie (no database constraint is possible without remaking the plan's
-models); the 409 of a replayed superseded call; the protected pre-check and
-the `missing_protected` dead end (the bounded rewrite of spec/03:25 is not
-done); "one writer, written once" by the services and the ORM guard, with no
-trigger on the manuscript rows; the definition of `text_version`; the one
-reader of the capacity bands.
+ADR-0046 records the choices: the checks before the first paid call, and
+again before every unit; evidence fail-closed; the tolerance of the bands
+(re-validated with PR-23); the rule of quoted passages, the offsets of an
+exact quote, and the one reader of the quotation marks; the unit tie refused
+by the service — on the paths of today by the validator — and by nothing in
+the database of this PR (the trigger is PR-16's to add, queued); the 409 of a
+replayed superseded call and of a replay for a moved input; the protected
+pre-check and the `missing_protected` dead end (the bounded rewrite of
+spec/03:25 is not done); "one writer, written once" by the services and the
+ORM guard, with no trigger on the manuscript rows and the plan rows with one
+(ADR-0045); the version of the text of a unit is the number of its write in
+force; the one reader of the capacity bands.
 
 ## 6. Not done here
 

@@ -41,7 +41,12 @@ _QUOTED = re.compile(
 
 
 def normalize(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """The text as the comparison reads it: one Unicode form, and one space
+    wherever a run of whitespace stands. Every format character is dropped
+    from both sides -- a soft hyphen or a zero-width mark inside a word does
+    not make the word another; the stored text keeps what was typed."""
+    without = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    return " ".join(unicodedata.normalize("NFC", without).split())
 
 
 def is_exact(quote: str, original: str) -> bool:
