@@ -34,6 +34,7 @@ from travelbook.contracts import reading
 from travelbook.contracts.quotes import quoted_runs
 from travelbook.core.refs import Ref
 from travelbook.editorial.write_validation import (
+    band_admits,
     count_words,
     read_write,
     write_validator,
@@ -769,6 +770,23 @@ def test_a_text_outside_its_band_is_refused_whole_and_never_cut():
         "and a text within 3 words of it is accepted"
     )
     assert source.expected[1].words == (8, 40)
+
+
+def test_a_band_never_admits_fewer_than_one_word():
+    """A band begins at one word, and what its tolerance widens stays at one:
+    a non-empty text without a word is refused, never accepted for a band
+    that starts at one."""
+    assert band_admits((1, 6)) == (1, 7)
+    assert band_admits((1, 2)) == (1, 3)
+    assert band_admits((8, 40)) == (5, 43)
+    output = the_second()
+    output["blocks"][0]["text"] = "…"  # not empty, and not one word
+    problems, _source = problems_of(output)
+    assert codes(problems) == [("$.blocks[0].text", "word_band")]
+    assert problems[0].message == (
+        "the text has 0 words; the micro band of a T10 title text is 1 to 6 words, "
+        "and a text within 1 word of it is accepted"
+    )
 
 
 def test_the_band_of_each_text_is_the_one_offered_for_its_own_type_and_role():
