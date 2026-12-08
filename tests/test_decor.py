@@ -131,20 +131,37 @@ def test_the_stamp_draws_its_word_inside_one_outline():
     assert len(outlines) == 1
     words = list(root.iter("{http://www.w3.org/2000/svg}text"))
     assert [element.text for element in words] == ["Прага"]  # verbatim
-    # the word's whole extent sits inside the outline
-    coordinates = [
+    # the word's every corner sits inside the outline: the polygon of the
+    # vertices themselves, not their bounding box -- the tilt and the wobble
+    # leave corners of a bounding box outside the hand-drawn line
+    vertices = [
         tuple(float(value) for value in point.split(","))
         for point in outlines[0].attrib["points"].split()
     ]
-    xs = [pair[0] for pair in coordinates]
-    ys = [pair[1] for pair in coordinates]
     assert len(made.texts) == 1
     word = made.texts[0]
-    assert min(xs) <= word.x and word.x + word.width <= max(xs)
-    assert min(ys) <= word.y and word.y + word.height <= max(ys)
+    corners = [
+        (word.x, word.y),
+        (word.x + word.width, word.y),
+        (word.x + word.width, word.y + word.height),
+        (word.x, word.y + word.height),
+    ]
+
+    def inside(point) -> bool:
+        x, y = point
+        crossings = 0
+        for (x1, y1), (x2, y2) in zip(vertices, vertices[1:] + vertices[:1]):
+            if (y1 > y) != (y2 > y):
+                where = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                if where > x:
+                    crossings += 1
+        return crossings % 2 == 1
+
+    for corner in corners:
+        assert inside(corner), f"the corner {corner} of the word leaves the outline"
     # tilted: the leftmost and rightmost points of the outline are not level
-    left = min(coordinates)
-    right = max(coordinates)
+    left = min(vertices)
+    right = max(vertices)
     assert left[1] != right[1]
     assert_safe(made)
 
