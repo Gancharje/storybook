@@ -356,6 +356,23 @@ def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
         assert halo[1] >= 0 and halo[3] <= slot.height_mm
 
 
+def test_a_map_with_nowhere_for_a_label_is_refused():
+    # An edge from a node to itself has no free part and no other side: the
+    # relation has nowhere to go, and the map is refused, not drawn over the
+    # box.
+    payload = {
+        "nodes": [
+            {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
+            {"id": "n2", "label": "Вена", "source_refs": ["claim:n2"]},
+        ],
+        "edges": [{"a": "n1", "b": "n1", "relation": "поезд", "source_refs": ["claim:e1"]}],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), SLOT)
+    assert raised.value.code == "does_not_fit"
+
+
 def test_the_chart_draws_bars_proportional_to_their_values():
     payload = {
         "unit": "km",
