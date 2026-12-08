@@ -572,6 +572,47 @@ def test_an_output_over_what_the_host_reads_is_refused_and_not_read_in_part():
     assert parse_output(big, limit=DEFAULT_LIMIT)["topics"]  # the same output, whole, is read
 
 
+# --- The rule of the records for the texts an output carries ---------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        (lambda r: r["topics"][0].__setitem__("title", "Еда\x00"), "$.topics[0].title"),
+        (
+            lambda r: r["topics"][0].__setitem__("summary", "Что объединяет\x1f"),
+            "$.topics[0].summary",
+        ),
+        (
+            lambda r: r["relations"].append(relation(description="Одна и та же чашка\x1f")),
+            "$.relations[0].description",
+        ),
+        # A surrogate cannot be stored, and comes back from a cut output.
+        (
+            lambda r: r["topics"][0].__setitem__("summary", "Что объединяет \ud800 снимки"),
+            "$.topics[0].summary",
+        ),
+    ],
+    ids=["title", "summary", "relation description", "surrogate"],
+)
+def test_a_text_that_cannot_be_stored_is_named_before_the_answer_counts(change, path):
+    """The rule the records apply when they write a title, a summary or a
+    relation description is said here as well (ADR-0038): an answer that
+    carries such a character is refused before the call is paid for, not only
+    when its topics are written."""
+    problems = problems_of(mutated(change, base=two_topics(handoff.example("l2"))))
+    [found] = [problem for problem in problems if problem.path == path]
+    assert found.code == "text"
+    assert found.message.endswith("holds a character that cannot be stored")
+
+
+def test_the_line_breaks_a_record_keeps_are_allowed():
+    response = mutated(
+        lambda r: r["topics"][0].__setitem__("summary", "Кофе\nулица\tпродавец\r"),
+    )
+    assert problems_of(response) == []
+
+
 # --- What the contract of L2 has no room for ---------------------------------------
 
 

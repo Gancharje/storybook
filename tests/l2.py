@@ -65,6 +65,16 @@ def models_in_settings():
         yield
 
 
+@pytest.fixture(autouse=True)
+def paid_calls_outside_a_transaction(transactional_db):
+    """The job of L2 is run outside any transaction: its handler refuses to
+    pay for a call inside one (``l2_job._ask``), as the gateway requires of a
+    paid call. A test module that runs the handler imports this fixture (an
+    autouse fixture of a helper module is one the module collects by
+    importing), and ``transactional_db`` takes precedence over a plain
+    ``django_db`` mark (pytest-django)."""
+
+
 def cases() -> list[dict]:
     """The case specifications as the fixtures carry them."""
     book = json.loads((FIXTURES / "cases.json").read_bytes())
@@ -420,12 +430,19 @@ def failed_of(trip) -> Grouping:
 
 def budget_of(trip, *, parts: int) -> int:
     """A budget of one call under which the corpus of the trip -- photos of
-    one size -- is split into ``parts`` chunks: room for a ``parts`` of the
-    photos and one more."""
+    one size -- is split into ``parts`` chunks: the system message, the
+    reserve for the answer, the contract, a ``parts`` of the photos, and room
+    for one more."""
     found = grouping.snapshot(trip, analysis.versions_in_force())
     sizes = [l2.estimate_tokens(l2.serialize(entry)) + 1 for entry in found.photos]
     empty = l2.estimate_tokens(l2.serialize(l2.build_context(language=LANGUAGE, photos=[])))
-    return empty + sum(sizes) // parts + max(sizes)
+    return (
+        l2.estimate_tokens(l2.system_prompt())
+        + l2.output_reserve()
+        + empty
+        + sum(sizes) // parts
+        + max(sizes)
+    )
 
 
 def split_of(trip) -> list[list[str]]:

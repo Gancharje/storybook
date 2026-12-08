@@ -15,6 +15,7 @@ reference is read with ``core.refs.Ref.parse`` here, which does not.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -22,6 +23,22 @@ from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
+
+
+def unstorable(text: object) -> bool:
+    """Whether a text holds a character that cannot be stored: a surrogate,
+    or a control character other than the line breaks a record keeps. The one
+    rule of the records and of the validators of a layer, so that an answer
+    that carries such a character is refused before the call is paid for, and
+    refused again, with the same words, when its records are written."""
+    if not isinstance(text, str):
+        return False
+    return any(
+        (unicodedata.category(char) == "Cs")
+        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
+        for char in text
+    )
+
 
 # The members of an output that hold a typed reference, or a list of them.
 # Names that end in ``_ref`` or ``_refs`` are references everywhere in the

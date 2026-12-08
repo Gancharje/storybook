@@ -28,6 +28,8 @@ import contextlib
 from collections.abc import Mapping
 from typing import Any
 
+from django.db import connection
+
 from travelbook.contracts.checks import local_ids
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problems
@@ -44,6 +46,23 @@ from travelbook.trips import services as trips
 OPERATION = "l2"
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
+
+
+class TooManyChunks(ApiError):
+    """The corpus does not fit one call and its plan is split into more
+    chunks than ``l2.max_chunks`` allows: the grouping fails with this reason
+    and no further call is paid for. Not retryable: nothing is cut to make
+    the corpus fit, so running the job again plans the same chunks."""
+
+    def __init__(self, chunks: int, allowed: int):
+        super().__init__(
+            "too_many_chunks",
+            f"The photos of the trip do not fit one call and their plan is split into "
+            f"{chunks} chunks; at most {allowed} are allowed ({l2.CHUNKS_SETTING}).",
+            errors.UNPROCESSABLE,
+            {"chunks": chunks, "allowed": allowed},
+            retryable=False,
+        )
 
 
 # --- What the gateway is given ----------------------------------------------
@@ -83,16 +102,24 @@ def make_validator(trip, revision: int, shown: l2.Shown) -> Validator:
     return validate
 
 
-def _ask(
-    completer: Completer, call: l2.Call, *, trip, job: Job, revision: int, calls: list
-) -> Answer:
-    """One call of L2 through the completer; its id is kept with the others."""
+def _ask(completer: Completer, call: l2.Call, *, trip, job: Job, calls: list) -> Answer:
+    """One call of L2 through the completer; its id is kept with the others.
+
+    The revision is read again under the lock of the trip row before the
+    money is spent: an edit of the trip while an earlier chunk was on its way
+    stops the job here, before the next call. The call itself is made outside
+    any transaction, as the gateway requires of a paid call."""
+    if connection.in_atomic_block:
+        raise RuntimeError(
+            "a call of L2 is paid for outside any transaction; the handler was entered inside one"
+        )
+    revision = trips.revision_in_force(trip, expected_revision=job.revision)
     answer = completer(
         l2.build_prompt(call),
         trip=trip,
         job=job,
         schema=l2.SCHEMA,
-        validate=make_validator(trip, revision, call.shown),
+        validate=make_validator(trip, revision.number, call.shown),
     )
     calls.append(answer.model_call_id)
     return answer
@@ -188,16 +215,21 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     The job names the revision it was made for in ``job.revision``; its
     payload is not read. Nothing is asked of the model when the trip already
     has an accepted grouping for its photos and analyses under the versions in
-    force. The paid calls are made outside any transaction; the answer is
-    committed with the revision in force, or discarded with 409 when the
-    revision moved on. When the attempt fails, the reason is kept for the trip
-    and the error goes on to the runner.
+    force. The revision is read again under the lock of the trip row before
+    every call, so an edit of the trip stops the job between two paid calls;
+    a plan that needs more chunks than ``L2_MAX_CHUNKS`` allows is refused
+    before the first one. The paid calls are made outside any transaction;
+    the answer is committed with the revision in force, or discarded with 409
+    when the revision moved on. When the attempt fails, the reason is kept for
+    the trip and the error goes on to the runner -- an output that is not one
+    JSON object goes on as the 422 of a refused answer, which no runner
+    retries.
     """
 
     def group(job: Job) -> Mapping[str, Any]:
         trip = job.trip
         # Nothing is paid for a result that could not be written any more.
-        revision = trips.revision_in_force(trip, expected_revision=job.revision)
+        trips.revision_in_force(trip, expected_revision=job.revision)
         versions = grouping.versions_in_force(model_id)
         # The barrier of L1: every active photo analysed, or 409 and no call.
         found = grouping.snapshot(trip, analysis.versions_in_force())
@@ -213,14 +245,14 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         sent, calls = None, []
         try:
             plan = l2.plan(found.photos, language=trip.language)
+            if len(plan.chunks) > (allowed := l2.max_chunks()):
+                raise TooManyChunks(len(plan.chunks), allowed)
             sent = found.input_hash(trip.language)
             answers = []
             for number, chunk in enumerate(plan.chunks, start=1):
                 selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
                 call = l2.call_of(trip.language, chunk, selector=selector)
-                answers.append(
-                    _ask(completer, call, trip=trip, job=job, revision=revision.number, calls=calls)
-                )
+                answers.append(_ask(completer, call, trip=trip, job=job, calls=calls))
             if plan.chunked:
                 index = l2.index_of(plan.chunks, [answer.data for answer in answers])
                 answers.append(
@@ -229,7 +261,6 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                         l2.reconciliation_of(trip.language, found.photos, index),
                         trip=trip,
                         job=job,
-                        revision=revision.number,
                         calls=calls,
                     )
                 )
@@ -249,7 +280,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             }
         except Exception as error:
             # Kept for the trip, then handed on: what it means for the job --
-            # paused, failed, terminal -- is the runner's decision.
+            # paused, failed, terminal -- is the runner's decision. An output
+            # that is not one JSON object is a refusal and not a failure to
+            # run again: handed on as it is, a runner would retry it and pay
+            # for the same cut output once more, so it leaves as the 422 a
+            # refused answer leaves as.
             _keep_failure(
                 trip,
                 versions,
@@ -258,6 +293,15 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 model_call_ids=calls,
                 expected_revision=job.revision,
             )
+            if isinstance(error, NotAnObject):
+                failure = failure_of(error)
+                raise ApiError(
+                    failure["code"],
+                    failure["message"],
+                    errors.UNPROCESSABLE,
+                    {"problems": failure["problems"]},
+                    retryable=False,
+                ) from error
             raise
 
     return group
@@ -266,6 +310,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
 __all__ = [
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
+    "TooManyChunks",
     "failure_of",
     "make_handler",
     "make_validator",

@@ -33,17 +33,21 @@ An object a topic names lies in a photo of that topic. A relation links two
 topics of the same answer, and its sources are photos or observations of the
 corpus that lie in one of the two. A request asks for a component type a
 grouping may ask for, names nothing outside what the call was shown, and
-takes its material from its own scope. What a title or a summary means, and
-whether a place or an event in them is invented, is not for the host to
-judge: that is left to the review of a person (spec/05).
+takes its material from its own scope. What a title, a summary or a relation
+description may hold as characters is the rule of the records, said here as
+well, so that an answer that breaks it is refused before the call is paid
+for. What a title or a summary means, and whether a place or an event in
+them is invented, is not for the host to judge: that is left to the review
+of a person (spec/05).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
 
@@ -51,7 +55,7 @@ from django.conf import settings
 
 from travelbook.catalog import registry
 from travelbook.catalog.services import PAYLOAD_REFS
-from travelbook.contracts.checks import envelope_problems, local_ids, members
+from travelbook.contracts.checks import envelope_problems, local_ids, members, unstorable
 from travelbook.contracts.loader import (
     digest,
     payload_problems,
@@ -92,12 +96,25 @@ RECONCILIATION = "reconciliation"
 # The model L2 runs under, as configured; the gateway verifies it (spec/07).
 MODEL_SETTING = "RUNWARE_MODEL_L2"
 # How many estimated tokens one call of L2 may hold (spec/01: the whole corpus
-# when it fits, chunks when it does not).
+# when it fits, chunks when it does not). The call holds the system message,
+# the data message and the contract, and the answer is reserved
+# OUTPUT_SETTING of the same budget.
 BUDGET_SETTING = "L2_INPUT_TOKENS"
-# The estimate is an upper bound and not a count: a token is taken to be at
-# most two characters of ASCII -- identifiers and references cost about that
-# -- and one character of anything else.
+# How many estimated tokens the answer of one call is reserved before the
+# input is planned. An estimate and not a provider limit; the measured numbers
+# come with the live gate of PR-32.
+OUTPUT_SETTING = "L2_OUTPUT_TOKENS"
+# How many chunks the corpus may be split into, at most: a plan that needs
+# more than this would be paid for call after call, so it fails with that
+# reason instead (nothing is cut to make it fit).
+CHUNKS_SETTING = "L2_MAX_CHUNKS"
+# The estimate is not a count of tokens: a run of characters that are an
+# ASCII letter or digit -- an identifier or a reference is one -- costs one
+# token between two of its characters, and every other character one token of
+# its own, which is the conservative side for the punctuation of JSON. It is
+# not a proven upper bound (see ``estimate_tokens``).
 ASCII_CHARS_PER_TOKEN = 2
+_PLAIN = re.compile(r"[0-9A-Za-z]+")
 # How many references a problem names; the rest is counted.
 MAX_NAMED = 20
 
@@ -129,12 +146,43 @@ PROMPT_VERSION = _sha256(system_prompt().encode("utf-8"))
 
 
 def context_budget() -> int:
-    """How many estimated tokens one call of L2 may hold: the system message,
-    the data message and the contract together."""
+    """How many estimated tokens one call of L2 may hold in all: the system
+    message, the data message, the contract and the reserve for the answer."""
     value = getattr(settings, BUDGET_SETTING, None)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{BUDGET_SETTING} is a whole number of tokens, at least 1")
     return value
+
+
+def output_reserve() -> int:
+    """How many estimated tokens the answer of one call is reserved (``OUTPUT_SETTING``)."""
+    value = getattr(settings, OUTPUT_SETTING, None)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{OUTPUT_SETTING} is a whole number of tokens, at least 1")
+    return value
+
+
+def max_chunks() -> int:
+    """How many chunks the corpus of one grouping may be split into (``CHUNKS_SETTING``)."""
+    value = getattr(settings, CHUNKS_SETTING, None)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{CHUNKS_SETTING} is a whole number of chunks, at least 1")
+    return value
+
+
+def _room_for_data() -> int:
+    """What is left of the budget of one call for the data message: the budget
+    holds the system message, the data message and the contract, and the
+    answer of the call is reserved ``OUTPUT_SETTING`` of it. ``DoesNotFit``
+    when even the fixed parts alone are over the budget: nothing is then sent,
+    whatever the photos."""
+    room = context_budget() - estimate_tokens(system_prompt()) - output_reserve()
+    if room < 1:
+        raise DoesNotFit(
+            "The instructions and the reserve for the answer alone exceed the context of "
+            f"one call ({BUDGET_SETTING}, {OUTPUT_SETTING})."
+        )
+    return room
 
 
 def config_version(model_id: str) -> str:
@@ -321,10 +369,18 @@ def serialize(context: Mapping[str, Any]) -> str:
 
 
 def estimate_tokens(text: str) -> int:
-    """An upper bound of the tokens of ``text``, not a count of them: no
-    tokenizer of a provider runs here."""
-    ascii_chars = sum(map(str.isascii, text))
-    return -(-ascii_chars // ASCII_CHARS_PER_TOKEN) + len(text) - ascii_chars
+    """An estimate of the tokens of ``text``, and not a count of them: no
+    tokenizer of a provider runs here. It is not a proven upper bound either:
+    a tokenizer may spend more tokens than this on text it has never seen, and
+    the measured numbers for the model in use come with the live gate of
+    PR-32. A character that is not an ASCII letter or digit -- the punctuation
+    and the whitespace of JSON among them, which tokenizers cut finely -- is
+    taken to cost one token of its own, and a run of ASCII letters or digits
+    -- an identifier or a reference is one -- one token between two of its
+    characters, rounded up."""
+    runs = _PLAIN.findall(text)
+    plain = sum(len(run) for run in runs)
+    return sum(-(-len(run) // ASCII_CHARS_PER_TOKEN) for run in runs) + len(text) - plain
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,15 +398,17 @@ class Plan:
 def plan(photos: Sequence[Mapping], *, language: str) -> Plan:
     """The whole corpus in one call when it fits the budget; otherwise chunks
     in the order of the photos, each as full as the budget allows, so that
-    every photo is in exactly one chunk.
+    every photo is in exactly one chunk. The system message and the reserve
+    for the answer are subtracted first: the budget of a call holds them too.
 
-    ``DoesNotFit`` when nothing is sent: a call that would hold only the
-    system message and the contract is already over the budget, or the entry
-    of one photo alone is. Nothing is shortened or left out to fit."""
-    budget = context_budget()
-    if estimate_tokens(serialize(build_context(language=language, photos=photos))) <= budget:
+    ``DoesNotFit`` when nothing is sent: the instructions and the reserve for
+    the answer alone over the budget, or a call that would hold only the
+    system message and the contract, or the entry of one photo alone. Nothing
+    is shortened or left out to fit."""
+    room = _room_for_data()
+    if estimate_tokens(serialize(build_context(language=language, photos=photos))) <= room:
         return Plan((tuple(dict(entry) for entry in photos),))
-    room = budget - estimate_tokens(serialize(build_context(language=language, photos=[])))
+    room -= estimate_tokens(serialize(build_context(language=language, photos=[])))
     if room <= 0:
         raise DoesNotFit(
             "The instructions and the contract of L2 alone exceed the context of one call "
@@ -434,12 +492,19 @@ class Shown:
     assets: tuple[str, ...]
     observations: Mapping[str, str]
     objects: Mapping[str, str]
+    # The same photos as a set beside the tuple: the tuple is what was sent,
+    # in order; whether a photo was shown is asked of the set, not of the
+    # tuple, which a corpus of 200 would make a scan.
+    asset_set: frozenset[str] = field(init=False, default=frozenset())
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "asset_set", frozenset(self.assets))
 
     def photo_of(self, ref: Ref) -> str | None:
         """The photo a reference names, or the one it lies in; None for a
         reference that is not a photo, an observation or an object shown."""
         if ref.kind == "asset":
-            return str(ref) if str(ref) in self.assets else None
+            return str(ref) if str(ref) in self.asset_set else None
         return self.observations.get(str(ref)) or self.objects.get(str(ref))
 
 
@@ -489,9 +554,11 @@ def call_of(language: str, photos: Sequence[Mapping], *, selector: str) -> Call:
 
 def reconciliation_of(language: str, photos: Sequence[Mapping], index: Mapping[str, Any]) -> Call:
     """The call that reconciles the chunks. ``DoesNotFit`` when the complete
-    index does not fit one call: the corpus is then not grouped at all."""
+    index does not fit one call -- the budget of a call holds the system
+    message and the reserve for the answer as well --: the corpus is then not
+    grouped at all."""
     context = build_reconciliation(language=language, index=index)
-    if estimate_tokens(serialize(context)) > context_budget():
+    if estimate_tokens(serialize(context)) > _room_for_data():
         raise DoesNotFit(
             "The complete index of the topics of the chunks exceeds the context of one call "
             f"({BUDGET_SETTING}); the corpus is not grouped in parts of it."
@@ -574,7 +641,7 @@ def _scope(
             problems.add(at, "ref", f"{ref} is not a topic this answer declares")
             return None
         return holds.get(ref.id, frozenset()), str(ref)
-    if str(ref) in shown.assets:
+    if str(ref) in shown.asset_set:
         return frozenset({str(ref)}), str(ref)
     problems.add(at, "scope", f"{ref} is not a topic this answer declares nor a photo shown to L2")
     return None
@@ -591,6 +658,15 @@ def _topics(
         if not isinstance(item, dict):
             continue
         where = f"$.topics[{index}]"
+        # What a record refuses about its texts, said before the call is paid
+        # for: the contract bounds and requires a title and a summary (the
+        # envelope says so), and nothing that cannot be stored goes in one.
+        if unstorable(item.get("title")):
+            problems.add(f"{where}.title", "text", "title holds a character that cannot be stored")
+        if unstorable(item.get("summary")):
+            problems.add(
+                f"{where}.summary", "text", "summary holds a character that cannot be stored"
+            )
         photos = set()
         for number, text in enumerate(item.get("asset_ids") or []):
             ref = _read(text)
@@ -660,6 +736,13 @@ def _relations(
         if not isinstance(item, dict):
             continue
         where = f"$.relations[{index}]"
+        # The same storage rule the record of the relation applies.
+        if unstorable(item.get("description")):
+            problems.add(
+                f"{where}.description",
+                "text",
+                "description holds a character that cannot be stored",
+            )
         left = _endpoint(item.get("left_ref"), f"{where}.left_ref", declared, problems)
         right = _endpoint(item.get("right_ref"), f"{where}.right_ref", declared, problems)
         if left is None or right is None:
@@ -787,11 +870,13 @@ def validator(shown: Shown) -> Validator:
 __all__ = [
     "ASCII_CHARS_PER_TOKEN",
     "BUDGET_SETTING",
+    "CHUNKS_SETTING",
     "CORPUS",
     "HEADER_TYPE",
     "MODEL_SETTING",
     "OFFERED_TYPES",
     "OPERATION",
+    "OUTPUT_SETTING",
     "PROMPT_VERSION",
     "RECONCILIATION",
     "SCHEMA",
@@ -811,10 +896,12 @@ __all__ = [
     "estimate_tokens",
     "index_of",
     "limits",
+    "max_chunks",
     "offered",
     "offered_roles",
     "output_contract",
     "output_problems",
+    "output_reserve",
     "photo",
     "plan",
     "reconciliation_of",

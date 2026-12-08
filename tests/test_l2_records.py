@@ -30,6 +30,7 @@ from tests.l2 import (
     the_accepted,
 )
 from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.core import refs as core
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Verdict

@@ -31,10 +31,23 @@ from tests.l1 import (
     for_photo,
     move_on,
 )
-from tests.l2 import MODEL, Corpus, case, counts, cover, run
+from tests.l2 import (
+    MODEL,
+    Corpus,
+    Model,
+    answering,
+    budget_of,
+    case,
+    counts,
+    cover,
+    failed_of,
+    held,
+    ref_of,
+    run,
+)
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.catalog.models import Producer
 from travelbook.contracts.loader import PROMPT_DIR
-from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import refs as registry
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
@@ -330,7 +343,7 @@ def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, outp
     else:
         output = output(grouped(analysed))
     gateway = Gateway(output)
-    with pytest.raises((ApiError, NotAnObject)) as caught:
+    with pytest.raises(ApiError) as caught:
         run(trip, gateway)
     assert gateway.calls == 1
     [kept] = Grouping.objects.filter(trip=trip)
@@ -338,9 +351,13 @@ def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, outp
     assert kept.input_hash == grouping.snapshot(trip, analysis.versions_in_force()).input_hash("ru")
     assert kept.model_call_ids == []  # nothing that counts was answered
     if refused is None:
-        assert isinstance(caught.value, NotAnObject)
+        # An output that is not one JSON object is a refusal, not a failure to
+        # run again: the runner is given the 422 a refused answer is given, so
+        # that it does not pay for the same cut output once more.
+        error = caught.value
+        assert (error.code, error.status, error.retryable) == ("invalid_output", 422, False)
         assert kept.failure["code"] == "invalid_output"
-        assert kept.failure["problems"] == [problem.as_json() for problem in caught.value.problems]
+        assert kept.failure["problems"] == error.details["problems"]
     else:
         error = caught.value
         assert (error.code, error.status) == ("invalid_contract", 422)
@@ -559,6 +576,66 @@ def test_a_job_made_for_a_revision_that_is_not_in_force_makes_no_call(analysed, 
     assert gateway.calls == 0 and Grouping.objects.count() == 0
 
 
+# --- Between two paid calls -------------------------------------------------------
+
+
+def test_an_edit_between_two_chunks_stops_the_job_before_the_next_call(world, trip, photos):
+    """The revision is read again under the lock of the trip row before every
+    call: an edit of the trip while a chunk was on its way stops the job
+    before the second call is paid for, and nothing is kept (ADR-0038)."""
+    Corpus(world, trip, photos, 12)
+    moved = False
+
+    def edit_meanwhile(prompt):
+        nonlocal moved
+        if not moved:
+            move_on(trip)
+            moved = True
+        return cover(held(prompt))
+
+    gateway = Model(answering(chunk=edit_meanwhile))
+    with (
+        override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)),
+        pytest.raises(ApiError) as caught,
+    ):
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "conflict",
+        409,
+        False,
+    )
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert gateway.calls == 1
+    assert Grouping.objects.filter(trip=trip).count() == 0
+
+
+def test_a_plan_of_more_chunks_than_allowed_is_refused_before_the_first_call(world, trip, photos):
+    """Nothing caps the number of calls a plan would be paid for but
+    ``L2_MAX_CHUNKS``: a corpus that needs more chunks than it allows fails
+    with that reason before the first call, and nothing is cut to fit."""
+    Corpus(world, trip, photos, 12)
+    gateway = Gateway()
+    with (
+        override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3), L2_MAX_CHUNKS=2),
+        pytest.raises(l2_job.TooManyChunks) as caught,
+    ):
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "too_many_chunks",
+        422,
+        False,
+    )
+    assert caught.value.details == {"chunks": 3, "allowed": 2}
+    assert gateway.calls == 0
+    kept = failed_of(trip)
+    assert (kept.failure["code"], kept.model_call_ids, kept.input_hash == "") == (
+        "too_many_chunks",
+        [],
+        True,
+    )
+    assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
 def test_a_deleted_trip_takes_no_result(analysed, trip):
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     gateway = Gateway(grouped(analysed))
@@ -582,6 +659,31 @@ def test_the_barrier_of_l1_blocks_l2_when_an_analysis_is_missing(world, trip, ph
     assert caught.value.details["pending"] == ["asset:a017"]
     assert gateway.calls == 0
     assert Grouping.objects.filter(trip=trip).count() == 0
+
+
+def test_a_removed_photo_drops_out_of_the_barrier(world, trip, photos):
+    """A photo the person removed is no longer one the barrier waits for, and
+    no longer one the corpus holds: what is grouped is what the trip holds
+    now."""
+    corpus = Corpus(world, trip, photos, 3)
+    run(trip, Gateway(cover([ref_of(0), ref_of(1), ref_of(2)])))
+    photos.remove(trip, corpus.assets[1])
+    # The barrier of L1 passes without it: a removed photo waits no more.
+    found = grouping.snapshot(trip, analysis.versions_in_force())
+    assert [entry["asset_id"] for entry in found.photos] == [ref_of(0), ref_of(2)]
+    # And the grouping of three is not the one in force: a later role waits.
+    with pytest.raises(grouping.GroupingBlocked) as caught:
+        grouping.barrier(trip, in_force(trip))
+    assert caught.value.details == {"reason": "stale"}
+    # The two that are left are grouped as a corpus of two.
+    run(trip, Gateway(cover([ref_of(0), ref_of(2)])))
+    [old, kept] = Grouping.objects.filter(trip=trip, status=ACCEPTED).order_by("created_at")
+    assert [item["asset_id"] for item in kept.snapshot["assets"]] == [ref_of(0), ref_of(2)]
+    assert [topic.retracted for topic in (old.topics.first(), kept.topics.first())] == [
+        True,
+        False,
+    ]
+    assert counts(trip) == (2, 5, 0, 0, 2, 0)
 
 
 def test_a_corpus_that_fits_no_call_fails_with_that_reason_and_nothing_is_stored(analysed, trip):
@@ -612,6 +714,48 @@ def test_the_reason_of_an_unexpected_failure_names_its_class_and_never_its_text(
     assert "secret-key" not in json.dumps(kept.failure)
 
 
+def test_the_handler_refuses_to_pay_inside_a_transaction(analysed, trip):
+    """The paid calls are made outside any transaction (spec/01): asked from
+    inside one, the handler says so before any call, whoever entered it. The
+    transaction of the caller is broken by the refusal, not used."""
+    gateway = Gateway(grouped(analysed))
+    with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
+        run(trip, gateway)
+    assert gateway.calls == 0
+    assert Grouping.objects.count() == 0
+
+
+def test_a_second_attempt_is_named_in_the_provenance(analysed, trip, monkeypatch):
+    """``attempts > 1``: the attempt of the job is what the service is given,
+    and the provenance of the records names it only when there was more than
+    one (ADR-0038)."""
+    seen = {}
+    real = grouping.apply
+
+    def apply_spy(trip_, response, **given):
+        seen["attempt"] = given.get("attempt")
+        return real(trip_, response, **given)
+
+    monkeypatch.setattr(grouping, "apply", apply_spy)
+    run(trip, Gateway(grouped(analysed)), attempts=3)
+    assert seen["attempt"] == 3
+    named = grouping._provenance(
+        model_call_id=uuid.uuid4(),
+        model_id=MODEL,
+        prompt_version="a" * 64,
+        input_hash="b" * 64,
+        attempt=3,
+    )
+    assert named["attempt"] == "3"
+    assert "attempt" not in grouping._provenance(
+        model_call_id=uuid.uuid4(),
+        model_id=MODEL,
+        prompt_version="a" * 64,
+        input_hash="b" * 64,
+        attempt=1,
+    )
+
+
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     """An artifact asked from a photo for an object that lies in another: the
     validators say so before the call counts, and the failure kept names the
@@ -640,6 +784,39 @@ def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     [kept] = Grouping.objects.filter(trip=trip)
     assert [(problem.path, problem.code) for problem in problems] == codes(kept.failure["problems"])
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+def test_the_text_rule_of_the_records_is_the_validators_before_anything_is_paid(analysed, trip):
+    """A title, a summary or a relation description that a record refuses is
+    refused by the validator the gateway is given, before the call is paid
+    for: what ``apply`` refuses when it writes, the validator says first, word
+    for word (ADR-0038)."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+
+    def with_title() -> dict:
+        response = grouped(analysed)
+        response["topics"][0]["title"] = "Еда\x00"
+        return response
+
+    def with_summary() -> dict:
+        response = grouped(analysed)
+        response["topics"][0]["summary"] = "Кофе и уличная еда\x1f"
+        return response
+
+    def with_description() -> dict:
+        response = fixtured(analysed, "pe-04.json")  # the fixture with a relation
+        response["relations"][0]["description"] = "Одна чашка\x1f"
+        return response
+
+    for response in (with_title(), with_summary(), with_description()):
+        problems = list(l2_job.make_validator(trip, 1, shown)(response))
+        assert [problem.code for problem in problems] == ["text"], problems
+        with pytest.raises(ApiError) as caught:
+            apply_directly(trip, response)
+        assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
+        # Parity: the validator and the service that writes refuse the same
+        # output with the same problems; either alone would fail this test.
+        assert [problem.as_json() for problem in problems] == caught.value.details["problems"]
 
 
 # --- What is in force ------------------------------------------------------------
@@ -791,6 +968,23 @@ def test_groupings_leave_only_with_a_trip_that_was_deleted(analysed, trip):
         Trip.objects.filter(pk=trip.pk).delete()  # the trip still exists
     delete_trip(trip)
     assert Grouping.objects.count() == 0 and trip.topic_set.count() == 0
+
+
+def test_a_grouping_with_relations_and_memberships_in_force_leaves_with_the_trip(
+    world, trip, photos
+):
+    """The deletion of the trip takes the topics, their members, the relations
+    between them and the requests with it, whatever is in force."""
+    Corpus(world, trip, photos, 6)
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=2)):
+        run(trip, Model(answering()))
+    assert counts(trip) == (3, 6, 1, 1, 1, 0)
+    delete_trip(trip)
+    assert Grouping.objects.count() == 0
+    assert trip.topic_set.count() == 0
+    assert trip.topicmembership_set.count() == 0
+    assert trip.relation_set.count() == 0
+    assert trip.component_requests.count() == 0
 
 
 def test_the_database_refuses_a_grouping_that_is_not_shaped(world, trip):

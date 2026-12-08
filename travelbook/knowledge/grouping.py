@@ -599,15 +599,25 @@ def grouping_in_force(
     trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None
 ) -> Grouping | None:
     """The accepted grouping of the trip that was made for exactly the photos
-    and analyses the trip has now, under the versions in force; None when
-    there is none. ``AnalysisBlocked`` when a photo has no accepted analysis."""
+    and analyses the trip has now, under the versions in force, and whose
+    topics are the ones in force; None when there is none. A grouping whose
+    every topic another grouping has taken the place of is on record and is
+    not in force: it counts again when it is put back in force (``in_force``,
+    or the run that finds it under its versions again). ``AnalysisBlocked``
+    when a photo has no accepted analysis."""
     found = snapshot(trip, l1_versions or analysis.versions_in_force())
-    return find_accepted(
+    grouping = find_accepted(
         trip,
         input_hash=found.input_hash(trip.language),
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
+    if grouping is None:
+        return None
+    held = Topic.objects.filter(trip_id=trip.id, retracted=False)
+    if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
+        return None
+    return grouping
 
 
 class GroupingBlocked(ApiError):
@@ -701,6 +711,11 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
 
     topics = list(grouping.topics.filter(retracted=False).order_by("position"))
     members = list(TopicMembership.objects.filter(topic__in=topics).order_by("created_at", "pk"))
+    # Indexed once by topic, as ``topics_in_force`` does: a topic reads its
+    # own members instead of the page scanning every member for every topic.
+    by_topic: dict[uuid.UUID, list[TopicMembership]] = {}
+    for member in members:
+        by_topic.setdefault(member.topic_id, []).append(member)
     analyses = {
         entry["asset_id"]: uuid.UUID(entry["analysis_id"]) for entry in grouping.snapshot["assets"]
     }
@@ -722,7 +737,7 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
     )
     union: set[str] = set()
     for topic in topics:
-        mine = [member for member in members if member.topic_id == topic.pk]
+        mine = by_topic.get(topic.pk, [])
         photos = [member for member in mine if not member.object_ref]
         union.update(member.asset_ref for member in photos)
         payload["topics"].append(

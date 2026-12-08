@@ -38,6 +38,7 @@ from tests.l2 import (
     union,
 )
 from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.core.errors import ApiError
 from travelbook.knowledge import grouping, l2
 from travelbook.knowledge.models import Grouping
@@ -127,7 +128,9 @@ def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, tri
         ]
         for number, answer in enumerate(gateway.answers[:4], start=1)
     ]
-    assert [len(answer.data["topics"]) for answer in gateway.answers[:4]] == [17] * 4
+    assert [len(answer.data["topics"]) for answer in gateway.answers[:4]] == [
+        len(groups_of(chunk)) for chunk in split
+    ]
     assert [chunk["topics"][0]["id"] for chunk in index["chunks"]] == [
         "topic:c1_t0",
         "topic:c2_t0",
