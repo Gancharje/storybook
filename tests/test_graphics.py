@@ -13,11 +13,14 @@ and slot draw the same bytes twice.
 """
 
 import io
+import math
+import os
 import re
 import struct
 import zlib
 from itertools import combinations
 from math import sqrt
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -26,7 +29,14 @@ from PIL import Image
 from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
-from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, MIN_TYPE_MM, PAPER, Graphic
+from travelbook.artwork.graphics.base import (
+    ACCENT,
+    HAIRLINE,
+    LETTER_MAX,
+    MIN_TYPE_MM,
+    PAPER,
+    Graphic,
+)
 from travelbook.artwork.graphics.icons import ICONS
 from travelbook.artwork.graphics.quantity import text as quantity_text
 from travelbook.artwork.graphics.svg import Document
@@ -44,7 +54,7 @@ def req(component_type: str, payload: dict, *, producer: str = "L3", subject: st
 # the process is drawn at 3:1 or 1:2, the shapes its contract names.
 SLOTS = {
     "I03": Slot(70.0, 14.0, "claim:c1"),  # 5:1
-    "I05": Slot(64.0, 30.0, "asset:a1"),
+    "I05": Slot(69.0, 30.0, "asset:a1"),
     "I08": Slot(90.0, 30.0, "topic:t1"),  # 3:1
 }
 
@@ -841,11 +851,45 @@ def test_chart_labels_below_the_minimum_type_are_refused():
     assert raised.value.code == "does_not_fit"
 
 
+def test_the_fit_bound_is_the_measured_figure():
+    # The bound was measured in the pinned Lato of ADR-0004: the widest
+    # average advance per character over the Cyrillic and Latin letters and
+    # the digits, in both weights the styles use (the Cyrillic capitals in
+    # the bold weight, 0.7508 em), rounded up to 0.01 em.
+    assert LETTER_MAX == 0.76
+
+
+def test_the_pinned_fonts_measure_to_the_bound():
+    default = Path(__file__).resolve().parents[1] / ".fonts"
+    fonts = Path(os.environ.get("TRAVELBOOK_FONT_ROOT", default))
+    files = (fonts / "lato" / "Lato-Regular.ttf", fonts / "lato" / "Lato-Bold.ttf")
+    if not all(file.exists() for file in files):
+        pytest.skip("the pinned fonts are not fetched on this machine")
+    from fontTools.ttLib import TTFont
+
+    classes = (
+        "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ",
+        "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "abcdefghijklmnopqrstuvwxyz",
+        "0123456789",
+    )
+    widest = 0.0
+    for file in files:
+        font = TTFont(str(file))
+        upm = font["head"].unitsPerEm
+        cmap = font.getBestCmap()
+        hmtx = font["hmtx"]
+        for text in classes:
+            advances = [hmtx[cmap[ord(char)]][0] for char in text]
+            widest = max(widest, sum(advances) / len(advances) / upm)
+    assert math.ceil(widest * 100) / 100 == LETTER_MAX
+
+
 def test_a_fit_check_measures_wide_letters_at_the_bound():
-    # The fit measure is an upper bound (LETTER_MAX em), not the average the
-    # wrapping packs with. A line longer than its box steps the size down
-    # inside the style's range -- and what cannot fit even at the minimum
-    # type is refused, never drawn over its box.
+    # A line longer than its box steps the size down inside the style's
+    # range -- and what cannot fit even at the minimum type is refused,
+    # never drawn over its box.
     impossible = "а" * 17  # wider than the box even at the minimum type
     with pytest.raises(Refusal) as raised:
         render(req("I02", {"claim_ref": "claim:c1", "icon_key": "sun", "label": impossible}), SLOT)

@@ -40,11 +40,15 @@ MIN_TYPE_MM = 8.5 * 25.4 / 72
 # wraps lines with. It reads no meaning and measures no font file.
 LETTER = 0.52
 
-# The measure a fit check uses: the widest letter the style was seen to draw
-# (0.64 em in the rendered samples), a little above it, so a text that passes
-# a fit check cannot leave its box by under-measuring. PR-28 measures real
-# glyphs; until then every fit check is done at this bound.
-LETTER_MAX = 0.70
+# The measure a fit check uses, measured in the pinned Lato of ADR-0004: the
+# widest average advance per character of the style's letters and digits --
+# the Cyrillic capitals, 0.7508 em in the bold weight -- rounded up to
+# 0.01 em. A run drawn from one class (capitals, lowercase, digits) or a mix
+# of them stays under it, so a text that passes a fit check cannot leave its
+# box by under-measuring. The widest single letter is wider still (the Cyrillic
+# Щ is 1.134 em in the bold weight) and a run of nothing but wide capitals can
+# pass the bound and overrun: PR-28 measures real glyphs per label.
+LETTER_MAX = 0.76
 
 
 @dataclass(frozen=True, slots=True)
