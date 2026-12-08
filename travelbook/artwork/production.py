@@ -51,6 +51,7 @@ from travelbook.core import refs
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
+from travelbook.jobs import services as jobs
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
 
     from travelbook.catalog.models import Component
     from travelbook.jobs.interface import Job
+    from travelbook.jobs.models import Job as JobRow
     from travelbook.trips.models import Trip
 
 logger = logging.getLogger(__name__)
@@ -482,6 +484,27 @@ def _input_hash(sources: Sequence[Source]) -> str:
 # --- The job ----------------------------------------------------------------------
 
 
+def enqueue(
+    trip: Trip,
+    request: ComponentRequest,
+    target: images.Size | tuple[int, int] | None = None,
+) -> tuple[JobRow, bool]:
+    """The production of one request as a job of the runner, through
+    ``jobs.services.enqueue``: the logical key is the trip, the operation, the
+    request and the place -- two asks for the same work of one revision are
+    one row, and the message to a worker goes at the commit that made it.
+
+    The place is checked here, before a job is asked for: a place the type
+    does not take makes no job. The place of a component comes from the
+    layout of a book, which no lane of this build computes yet (ADR-0049):
+    the call stands here, and its first caller is an integration item of the
+    layout PRs.
+    """
+    place = photos.place_of(request.type, target)[1]
+    payload = {REQUEST: str(request.pk), TARGET: [place.width, place.height]}
+    return jobs.enqueue(trip, operation=OPERATION, payload=payload)
+
+
 def _target(payload: Mapping) -> tuple[int, int] | None:
     """The place the job names, checked before anything is read: exactly two
     whole numbers of at least one pixel. Anything else is refused. Whether the
@@ -633,6 +656,7 @@ __all__ = [
     "Photo",
     "Refused",
     "Source",
+    "enqueue",
     "handle",
     "photo_of",
     "produce",

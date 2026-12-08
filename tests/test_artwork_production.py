@@ -51,6 +51,7 @@ from travelbook.core.errors import conflict as refuse_state
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage
 from travelbook.jobs import registry as job_registry
+from travelbook.jobs.models import Job
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import ObjectCandidate
@@ -930,6 +931,25 @@ def test_the_production_is_the_handler_of_its_operation():
     assert production.OPERATION == "produce_component"
     assert production.OPERATION in job_registry.OPERATIONS
     assert job_registry.handler_for(production.OPERATION) is production.handle
+
+
+def test_the_production_of_a_request_is_one_job_for_one_work(world, trip, r):
+    request = queued(trip, ask(trip, r, "V07"))
+    job, made = production.enqueue(trip, request, (1600, 400))
+    assert made is True
+    assert (job.operation, job.revision, job.trip_id) == (
+        production.OPERATION,
+        trip.current_revision,
+        trip.pk,
+    )
+    assert job.payload == {"request": str(request.pk), "target": [1600, 400]}
+    # The same ask again is the same job: one row, made once.
+    again, made_again = production.enqueue(trip, request, (1600, 400))
+    assert again.pk == job.pk and made_again is False
+    # A place the type does not take makes no job.
+    with pytest.raises(images.Refused, match="V07 is made from"):
+        production.enqueue(trip, request, (900, 900))
+    assert Job.objects.filter(operation=production.OPERATION).count() == 1
 
 
 def test_a_redelivery_answers_what_an_earlier_attempt_kept_and_makes_nothing_twice(
