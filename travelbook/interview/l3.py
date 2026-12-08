@@ -205,14 +205,16 @@ class Scope:
 @dataclass(frozen=True, slots=True)
 class Budget:
     """What the interview may still spend (spec/01): the global limit of
-    system steps, how many were spent before this call, and the most
-    displayed funnels the plan may hold active (spec/00: the base plan is
-    8 funnels by default). The trip context is within the same steps, not
-    within that count."""
+    system steps, how many were spent before this call, the most displayed
+    funnels the plan may hold active (spec/00: the base plan is 8 funnels by
+    default), and whether this call plans the trip context -- which the same
+    steps carry, so a call that plans it admits one funnel fewer. The number
+    the model is told is the number the host admits."""
 
     max_system_steps: int
     spent_steps: int = 0
     max_initial_funnels: int = DEFAULT_MAX_INITIAL_FUNNELS
+    trip_context: bool = False
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -227,6 +229,8 @@ class Budget:
             or self.max_initial_funnels < 1
         ):
             raise ValueError("max_initial_funnels is a whole number of funnels, at least 1")
+        if not isinstance(self.trip_context, bool):
+            raise ValueError("trip_context says whether this call plans the trip context")
         if self.max_system_steps < 1:
             raise ValueError("max_system_steps is a whole number of steps, at least 1")
         if self.spent_steps > self.max_system_steps:
@@ -239,11 +243,14 @@ class Budget:
 
     @property
     def max_active_funnels(self) -> int:
-        """How many displayed funnels the budget reserves: as many as fit in
-        the steps that remain, and never more than the plan may hold active."""
-        return min(self.remaining // STEPS_PER_FUNNEL, self.max_initial_funnels)
+        """How many displayed funnels the budget admits: as many as fit in
+        the steps that remain -- less the steps of the trip context this
+        call plans, if it plans one -- and never more than the plan may
+        hold active."""
+        steps = self.remaining - (STEPS_PER_FUNNEL if self.trip_context else 0)
+        return min(max(steps, 0) // STEPS_PER_FUNNEL, self.max_initial_funnels)
 
-    def data(self) -> dict[str, int]:
+    def data(self) -> dict[str, int | bool]:
         return {
             "max_system_steps": self.max_system_steps,
             "spent_steps": self.spent_steps,
@@ -251,6 +258,7 @@ class Budget:
             "steps_per_funnel": STEPS_PER_FUNNEL,
             "max_initial_funnels": self.max_initial_funnels,
             "max_active_funnels": self.max_active_funnels,
+            "trip_context": self.trip_context,
         }
 
 
@@ -780,7 +788,12 @@ def shown_of(
 
 
 def _budget_of(value: Mapping) -> Budget:
-    return Budget(value["max_system_steps"], value["spent_steps"], value["max_initial_funnels"])
+    return Budget(
+        value["max_system_steps"],
+        value["spent_steps"],
+        value["max_initial_funnels"],
+        value["trip_context"],
+    )
 
 
 @dataclass(frozen=True, slots=True)

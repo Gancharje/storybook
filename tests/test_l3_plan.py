@@ -660,6 +660,33 @@ def test_a_funnel_a_stage_and_a_variant_are_written_once_in_the_model(book):
 # --- The phase of the trip ----------------------------------------------------
 
 
+def test_a_plan_over_the_cap_of_the_revision_in_force_is_out_of_force(book):
+    """A plan made under a richer revision -- eight active funnels -- is out
+    of force when the revision the trip moves into keeps a lower cap: the
+    interview starts only from a plan that fits the budget its revision
+    keeps (ADR-0039). The rows stay as they were."""
+    trip, versions = book.trip, book.versions()
+    response = answer(
+        [visual(f"f{number}", book.aliases[TOPIC], [book.aliases[P01]]) for number in range(8)],
+        active=[f"f{number}" for number in range(8)],
+    )
+    plan = applied(book, response).plan
+    assert planning.in_force(trip) == plan  # revision 1 admits the eight
+
+    with override_settings(MAX_INITIAL_FUNNELS=3):
+        assert move_on(trip) == 2  # revision 2 keeps three
+    assert planning.in_force(trip) is None
+    with pytest.raises(planning.PlanningBlocked) as caught:
+        planning.barrier(trip, versions)
+    assert caught.value.details == {"reason": "stale"}
+    assert planning.overview(trip, versions)["state"] == "stale"
+    assert Plan.objects.get(pk=plan.pk).status == ACCEPTED
+    # In the revision that admits them, the eight are in force again.
+    with override_settings(MAX_INITIAL_FUNNELS=8):
+        assert move_on(trip) == 3
+    assert planning.in_force(trip) == plan
+
+
 def test_the_persisted_plan_moves_the_trip_into_the_interview(book):
     """``planning.complete`` is the authority of the phase move (the
     architecture review, section 4): the trip that was waiting for its plan

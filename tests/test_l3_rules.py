@@ -582,11 +582,35 @@ def test_the_budget_the_model_is_told_is_the_one_that_is_checked():
         "steps_per_funnel": 4,
         "max_initial_funnels": 8,
         "max_active_funnels": 8,
+        "trip_context": False,
     }
     assert l3.Budget(40, 4, 10).data()["max_active_funnels"] == 9
     assert l3.Budget(40, 4).data()["remaining_steps"] == 36
     assert l3.DEFAULT_MAX_SYSTEM_STEPS == 40
     assert l3.DEFAULT_MAX_INITIAL_FUNNELS == 8
+
+
+def test_the_number_told_is_the_number_admitted():
+    """The budget counts the trip context the call plans: the plan of the
+    whole trip carries it, so it admits one funnel fewer within the same
+    steps; a call about a branch plans none and admits what the steps hold.
+    The number the model is told is the number the host admits, whatever it
+    answers."""
+    whole = l3.Budget(40, max_initial_funnels=10, trip_context=True)
+    assert (whole.remaining, whole.max_active_funnels) == (40, 9)
+    branch = l3.Budget(40, max_initial_funnels=10)
+    assert (branch.remaining, branch.max_active_funnels) == (40, 10)
+    # Nine funnels and the trip context fill the forty steps exactly; ten
+    # funnels without one do too.
+    assert problems_of(many(9), shown(budget=whole)) == []
+    assert problems_of(many(10), shown(budget=branch)) == []
+    assert codes(problems_of(many(10), shown(budget=whole)))[0] == (
+        "$.active_order",
+        "too_many_funnels",
+    )
+    # The cap of the plan binds before the steps do.
+    assert l3.Budget(40, trip_context=True).max_active_funnels == 8
+    assert l3.Budget(4, trip_context=True).max_active_funnels == 0
 
 
 @pytest.mark.parametrize(
