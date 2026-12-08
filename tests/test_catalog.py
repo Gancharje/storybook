@@ -30,6 +30,7 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from PIL import Image, ImageDraw
 
 from tests import handoff
@@ -774,6 +775,18 @@ def test_one_component_is_made_when_two_texts_arrive_at_the_same_moment(world, t
     assert len(made) == 1 and set(outcome.values()) - set(made) == {409}, outcome
     assert Component.objects.filter(request_id=spec.pk).count() == 1
     assert ComponentRequest.objects.get(pk=spec.pk).status == "ready"
+
+
+def test_the_lock_of_a_move_names_one_table(world, trip):
+    """The lock of a move is of the request's row alone: a revision written
+    meanwhile waits its turn instead of the two rows holding each other."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    with CaptureQueriesContext(connection) as captured:
+        lifecycle.approve(trip, spec)
+    for_update = [q["sql"] for q in captured.captured_queries if "FOR UPDATE" in q["sql"]]
+    assert any('FOR UPDATE OF "catalog_componentrequest"' in sql for sql in for_update)
+    assert all('FOR UPDATE OF "trips_revision"' not in sql for sql in for_update)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1549,6 +1562,28 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     assert error.message == "The request was made for an earlier revision."
     assert error.details == {"revision": number, "request_revision": 1}
     assert ComponentRequest.objects.get(pk=earlier.pk).status == "approved"
+
+
+def test_a_move_answers_for_an_earlier_revision_even_where_it_would_change_nothing(world, trip):
+    """A request of a revision the trip left answers 409 as every other
+    status does -- also where the move would have changed nothing, as a
+    second schedule or retry would not (ADR-0048)."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    lifecycle.approve(trip, spec)
+    lifecycle.schedule(trip, spec)
+    number = next_revision(trip)
+    error = conflict(lifecycle.schedule, trip, spec)
+    assert error.message == "The request was made for an earlier revision."
+    assert error.details == {"revision": number, "request_revision": 1}
+    assert ComponentRequest.objects.get(pk=spec.pk).status == "queued"
+
+    again = text_spec(world, trip)
+    lifecycle.approve(trip, again)
+    lifecycle.schedule(trip, again)
+    next_revision(trip)
+    conflict(lifecycle.retry, trip, again)
+    assert ComponentRequest.objects.get(pk=again.pk).status == "queued"
 
 
 def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):

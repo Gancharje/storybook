@@ -288,7 +288,7 @@ def text_target(
     makes the component and calls ``made``.
     """
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-    current = locked(trip, request)
+    current = locked(trip, request, revision)
     if not current.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     if current.producer in services.LAYER_PRODUCERS and text != current.payload.get("text"):
@@ -485,7 +485,7 @@ def register_file(
 
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
         # The row as the database holds it is what counts: the type, the
         # origin and the producer are said again about it.
         locked_rule = rules.rule(current.type)
@@ -542,14 +542,17 @@ def may_move(from_status: object, to_status: object) -> bool:
     return from_status != to_status and to_status in TRANSITIONS.get(from_status, ())
 
 
-def locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
+def locked(trip: Trip, request: ComponentRequest, revision) -> ComponentRequest:
     """The request as the database holds it now, locked for the transaction.
-    A request of another trip, or none, is a mistake of the caller. The row
-    of the trip is locked first (``trips.services.revision_in_force``), this
-    row second: one order everywhere."""
+    ``revision`` is the one ``trips.services.revision_in_force`` returned:
+    the row of the trip is locked before the row of the request, by
+    construction -- there is no lock of a request without it. The lock is of
+    the request's row alone, so a revision written meanwhile waits its turn
+    instead of the two rows holding each other. A request of another trip,
+    or none, is a mistake of the caller."""
     try:
         return (
-            ComponentRequest.objects.select_for_update()
+            ComponentRequest.objects.select_for_update(of=("self",))
             .select_related("revision")
             .get(pk=request.pk, trip_id=trip.id)
         )
@@ -626,7 +629,7 @@ def approve(trip: Trip, request: ComponentRequest, *, expected_revision: int | N
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
         if current.status == APPROVED:
             return current
         if current.status != CANDIDATE:
@@ -649,8 +652,8 @@ def exclude(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     in the same transaction: what was excluded is not rendered. An excluded
     request is not brought back; a new revision asks again."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status == EXCLUDED:
             return current
         _move(current, EXCLUDED)
@@ -679,12 +682,12 @@ def schedule(
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != APPROVED:
             raise _status_conflict(current)
-        _made_for(current, revision)
         _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
@@ -696,8 +699,8 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     or was excluded meanwhile, is left as it is -- a late report of a job
     finds nothing to change. A request that is ready does not fail."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status in (FAILED, EXCLUDED):
             return current
         if current.status != QUEUED:
@@ -718,12 +721,12 @@ def retry(
     says under this lock."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != FAILED:
             raise _status_conflict(current)
-        _made_for(current, revision)
         _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
