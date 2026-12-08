@@ -569,9 +569,57 @@ def test_a_snapshot_made_for_another_trip_or_revision_stores_nothing(trip):
             )
         error = refusal_caught.value
         assert (error.code, error.status) == ("invalid_input", 422), error.payload()
-        assert error.details["expected"] == {"trip_id": str(trip.pk), "revision": 1}
+        # The error says which revision the snapshot named; it names no trip
+        # id -- the caller knows the trip it asked for.
+        assert "trip" not in json.dumps(error.details)
+        assert error.details["expected_revision"] == 1
         assert EditorialPlan.objects.count() == 0
         assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_make_plan_refuses_an_unstamped_snapshot_before_the_model_is_asked(trip):
+    """The stamp is checked before the call as well: an input whose snapshot
+    names nothing is refused without asking the model."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    source = build_input(Snapshot(sparse()))
+    with pytest.raises(ApiError) as caught:
+        services.make_plan(trip, source, completer, expected_revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["revision"] is None
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_a_redelivery_with_another_input_answers_the_plan_of_the_job(trip):
+    """The job is the identity of the plan: a redelivery whose input hashes
+    differently is answered with the plan the job made, and nothing new is
+    stored or paid."""
+    job = stand_in_job(trip)
+    first = services.apply_plan(
+        trip,
+        handoff.example("l5_plan"),
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
+        model_call_id=CALL,
+        expected_revision=1,
+        job_id=job.id,
+    )
+    other = build_input(
+        Snapshot(
+            sparse() | {"editorial_preferences": ["Тон суше"]}, trip_id=trip.pk, revision=1
+        )
+    )
+    assert other.input_hash != build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)).input_hash
+    second = services.apply_plan(
+        trip,
+        handoff.example("l5_plan"),
+        source=other,
+        model_call_id=uuid.uuid4(),
+        expected_revision=1,
+        job_id=job.id,
+    )
+    assert second == first
+    assert EditorialPlan.objects.count() == 1
+    assert NarrativeUnit.objects.count() == 2
 
 
 def test_one_model_call_makes_one_plan(trip, owners):
