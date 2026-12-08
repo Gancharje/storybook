@@ -1064,3 +1064,124 @@ deleted after a removal is logged and left, and a crash between the commit
 and the deletion leaves a file without a row: both wait for the cleanup
 job of PR-30. The own-trip prefix of a storage key is enforced by the
 service and the storage, not by a constraint of the table.
+
+## ADR-0040 — PR-11: the interview session, what is shown and what an answer makes
+
+*Status: accepted (PR-11)*
+
+**Context.** After the plan of L3 is in force (PR-10), the person answers
+questions one at a time. A page is reloaded, two tabs may be open, a command
+may be sent again after a lost connection, the plan may be replaced while a
+question waits, and the person may stop and come back. Every prompt shown is
+a step of a bounded budget and what a person states becomes evidence: neither
+may be charged or made twice, and nothing is charged or made for a question
+left unanswered. PR-12 writes the pages against the service contract in
+parallel; L4 and the adaptive branches come later.
+
+**Decision.**
+
+1. The rows. `interview.Session` is one per trip and the one record here that
+   changes: `status` (open, stopped, finished), the plan it runs on, the
+   position in the active order, the funnel and stage in progress, and the
+   counters of the budget -- the ledger of spec/02 (`steps_reserved`,
+   `steps_displayed`, `funnels_started`, `branches_started`, `branch_depth`,
+   `extra_steps_started`, `clarifications_started`). It changes only under
+   the row lock of the trip (ADR-0032, item 8), so two requests to one trip
+   take turns. `interview.Interaction` is one displayed prompt: exactly what
+   was shown (`shown`, `shown_at`), its digest and the `question_version` an
+   answer must name, the answer it followed (`after`), and `pending`.
+   `interview.Answer` is what the person answered, written once (the trigger
+   of the evidence store, ADR-0032 item 6; the model and its query set refuse
+   as well): `kind` (question or story), `status`, `option_ids`, `hero_ref`,
+   `text`, the topic and memory a story names, and `idempotency_key` with
+   `request_hash` -- the row is the receipt of its command. Triggers of the
+   database repeat the rules of the models: nothing of what was shown changes
+   (migration `0001`), and `answered_at` is written once, as the prompt stops
+   waiting (`0003`).
+2. The six functions of the contract and their codes. `interaction(trip)`,
+   `answer(...)`, `story(...)`, `stop(...)`, `resume(...)`, `state(trip)` are
+   the whole surface of `interview.services` (`__all__`). Every refusal is an
+   `ApiError` that is not retryable: 400 `invalid` for a member of the wrong
+   type or a key that is not a key; 409 `stopped`, 409 `conflict` (a stale
+   `expected_revision`, or a key sent again with another body), 409
+   `stale_interaction` (another interaction or version than the current one,
+   a finished interview, or another plan under way), 422 `invalid_input` (a
+   choice the prompt does not offer), 422 `invalid_contract` (a draft the
+   plan wrote cannot be stored). `answer` returns `{answer_id, next,
+   job_state}` -- `job_state` is None until PR-13 --, `story` returns
+   `{answer_id}`, and `stop`, `resume` and `state` return the state document.
+   A command sent again under its key with the same body is answered with its
+   first result and stores nothing twice.
+3. Nothing is shown before the plan is in force: the barriers are 409s.
+   `interaction` and `answer` raise the barriers of L1 (`analysis_incomplete`),
+   L2 (`not_grouped`, `grouping_stale`) and the plan (`not_planned`,
+   `plan_stale`) as 409, not retryable. `state` reads only and raises no
+   barrier. Ruling of the Lead, binding: `interaction` keeps raising these
+   409s -- PR-12's page turns them into a waiting screen at integration.
+4. The five ways of not answering -- `skip`, `unknown`, `declined`,
+   `not_tried`, `not_applicable`, sent on their own (anything sent with one
+   is 422 `invalid_input`) -- are stored as their status on the answer and
+   make no claim, no request and no evidence row. An option that states
+   nothing (`none`, `unknown` of L3) is stored as an answer that says so: it
+   keeps its id in `option_ids` and stands alone in a multiple choice.
+5. Stop and resume. A stop is written before anything else is answered or
+   shown: after it, `interaction` shows nothing and `answer` is 409
+   `stopped`; a stop that comes again changes nothing; a finished interview
+   is not stopped. A prompt that waits stays pending through a stop and is
+   answered after the resume. `resume` is the only thing that opens a stopped
+   interview again; it is 409 for a finished interview -- the specification
+   says a finished interview is not resumable; the stand-in of PR-12 allowed
+   it, and its test is corrected at integration -- and 409 with
+   `{"reason": "not_allowed_now"}` when no plan of the trip is in force. A
+   story is kept while stopped and resumes nothing.
+6. A re-plan. When another plan has taken the place of the one the session
+   runs on, the session follows the new plan at the next display: what was
+   reserved and not shown is released, the funnels of this plan start from
+   the first, the prompt that waited is stale for good (it stops waiting and
+   was never answered), and everything that was answered stays. Displayed
+   steps are not refunded: `steps_displayed` counts every prompt shown, once,
+   and never gives one back.
+7. Effects only for the answer chosen. Only the drafts of the option the
+   person chose are made, through `knowledge.services`, with the answer as
+   their source and its original as the text quoted; the placeholders
+   `claim:option<N>` of a request draft become the claims made from the
+   drafts of the same option. Every scope is checked before anything is
+   written; a draft scoped outside its funnel, or one `knowledge.services`
+   refuses, refuses the answer as a whole -- 422 `invalid_contract` naming
+   the option and its problems, and the transaction of the answer stores
+   nothing, not even what an earlier draft of the same option had already
+   made. A photo chosen is the hero of what the funnel is about, kept on the
+   answer alone: not a favorite, and it makes no claim.
+8. The evidence text of a structured choice is the labels of the options
+   chosen, as they were shown, joined by line breaks (`Answer.original`);
+   `Answer.kind` tells it from the person's own words. PR-13 must read
+   `kind` when it quotes an answer.
+9. The budget hold. A funnel reserves its four steps (`steps_reserved`) in
+   the same transaction that displays its first prompt; a display charges one
+   step (`steps_displayed`); a stage the plan passes over is charged nothing
+   and its step is released; the interview ends when nothing is left to show
+   or the budget admits no next funnel (`admits`, asked under the lock, so
+   two funnels started at once cannot pass the cap together). Nothing is
+   reserved for a story, and a story counts as no question.
+10. `answered_at` is when the answer was written, on the prompt, once, saved
+    together with `pending`; a prompt that went stale, and one that waits
+    still, keep it empty. The answer itself carries `created_at`; no row
+    needed a backfill.
+11. Not here. What L4 makes of an answer -- the job behind `job_state`, the
+    dispatch after a story, corrections of an answer -- is PR-13. The
+    adaptive counters (`branches_started`, `branch_depth`,
+    `extra_steps_started`, `clarifications_started`) are checked in `admits`,
+    and nothing raises them yet: raising them is PR-14.
+12. For PR-12 at integration: the barrier 409s of item 3 would reach its
+    page as a 500 today and become a waiting screen there; its stub
+    `travelbook/interview/services.py` is replaced by this file at the
+    merge; its tests that stand on the stand-in are corrected at integration
+    (item 5: a finished interview is not resumable).
+
+**Consequences.** The six functions are the whole surface PR-12 calls; the
+pages stay free of the interview's rules. Duplicate clicks and reloads charge
+nothing twice: a prompt is displayed once and a command stores once. The
+triggers are specific to PostgreSQL, the database of the project. The tests
+walk real photos through the real jobs of L1 and L2 and a plan of L3 against
+stand-ins of the gateway; no model is called, and nothing in the module calls
+one -- the scheduled boundary of L4 arrives with PR-13.
