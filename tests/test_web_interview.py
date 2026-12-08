@@ -8,22 +8,23 @@ enforce the CSRF check; a token is read from the form of the page it belongs
 to, as a browser sends it.
 """
 
+import logging
 import re
 import uuid
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
 from django.test import Client
 
 from tests import interview_standin as standin
 from travelbook.core.errors import ApiError, unprocessable
-from travelbook.interview import services
+from travelbook.interview import services, shape
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
-from travelbook.web import interview
 
 pytestmark = pytest.mark.django_db
 
@@ -71,6 +72,13 @@ WORDS = {
         "answers shown.",
         "not_stopped": "This request did not stop the interview. Here is where it is now.",
         "not_resumed": "This request did not resume the interview. Here is where it is now.",
+        "not_ready": "The questions are not ready yet. Check again in a moment.",
+        "busy": "Too many requests in a row — try again in a moment.",
+        "mixed": "Choose one thing: the options, one photo, a skip, or your own words — and "
+        "send that.",
+        "refused": "That could not be saved. Here is the screen as it is now.",
+        "hint": "Up to {limit} characters.",
+        "too_long": "No more than {limit} characters.",
         "unsent": "Your text was not saved. You can copy it from here:",
     },
     "ru": {
@@ -112,9 +120,34 @@ WORDS = {
         "ответов.",
         "not_stopped": "Этот запрос не остановил интервью. Вот оно как есть сейчас.",
         "not_resumed": "Этот запрос не продолжил интервью. Вот оно как есть сейчас.",
+        "not_ready": "Вопросы ещё не готовы. Проверьте ещё раз чуть позже.",
+        "busy": "Слишком много запросов подряд — попробуйте ещё раз чуть позже.",
+        "mixed": "Выберите что-то одно: варианты, одну фотографию, статус или свой текст — "
+        "и отправьте.",
+        "refused": "Не удалось сохранить. Вот экран в его нынешнем виде.",
+        "hint": "До {limit} знаков.",
+        "too_long": "Не больше {limit} знаков.",
         "unsent": "Текст не сохранился. Его можно скопировать отсюда:",
     },
 }
+
+# The notice a barrier code is answered with on the waiting screen.
+BARRIER_NOTICES = {
+    "analysis_incomplete": "not_ready",
+    "not_grouped": "not_ready",
+    "grouping_stale": "not_ready",
+    "not_planned": "not_ready",
+    "plan_stale": "not_ready",
+    "throttled": "busy",
+    "made_up_by_the_session": "refused",
+}
+
+
+def limit_of(language: str) -> str:
+    """The limit of a story, grouped as the page says it in each language."""
+    number = f"{settings.MAX_STORY_CHARS:,}"
+    return number.replace(",", " ") if language == "ru" else number
+
 
 SKIP_WORDS = {
     "skip": ("Skip this question", "Пропустить вопрос"),
@@ -319,9 +352,17 @@ def screen(trip, client, suffix="") -> Screen:
 def landed(client, trip, response) -> Screen:
     """The screen a redirect leads back to: the interview page, read with
     whatever its query string says."""
+    return follow(client, trip, response, status=200)
+
+
+def follow(client, trip, response, status=200) -> Screen:
+    """The screen a redirect leads back to, answered with ``status`` — the
+    409 of a barrier included, which a plain ``landed`` does not take."""
     url = urlsplit(response.url)
     assert url.path == page_url(trip)
-    return screen(trip, client, f"?{url.query}" if url.query else "")
+    gotten = client.get(page_url(trip, f"?{url.query}" if url.query else ""))
+    assert gotten.status_code == status, (gotten.status_code, status)
+    return Screen(gotten.content.decode("utf-8"))
 
 
 def csrf(client) -> str:
@@ -638,6 +679,21 @@ def test_no_secondary_choice_is_drawn_when_the_plan_offers_none(monkeypatch, en_
     assert not [button for button in page.buttons() if button[0] == "status"]
 
 
+def test_an_unknown_skip_status_is_not_drawn_and_not_sent(monkeypatch, session, en_trip):
+    """A status the page does not know draws no button and is not the page's
+    word to send: the form refuses it, and the session is not asked."""
+    installed(monkeypatch, steps=({**standin.PLAN[0], "skip": "finish"},))
+    client = page_client(en_trip.owner)
+    page = screen(en_trip, client)
+    assert page.buttons("answer") == [(None, None, WORDS["en"]["continue"])]
+    assert 'name="status"' not in page.html
+    fields = page.fields("answer")
+    response = client.post(page_url(en_trip, "answer"), {**fields, "status": "finish"})
+    assert response.status_code == 302
+    assert response.url == page_url(en_trip, "?after=invalid")
+    assert "answer" not in [name for name, _given in session.calls]
+
+
 # --------------------------------------------------------------------- the story --
 
 
@@ -688,6 +744,53 @@ def test_an_empty_story_is_no_story_and_is_said_to_be_so(session, en_trip):
             WORDS["en"]["empty_story"]
         ]
     assert not [item for item in session.stored if item["function"] == "story"]
+
+
+# ---------------------------------------------------------------- the limits --
+
+
+def test_the_length_limits_are_on_the_page(monkeypatch, session, en_trip):
+    """Both text fields carry the limit the session keeps: the browser may
+    not type past it, and the hint says it in the language of the trip."""
+    installed(monkeypatch, steps=({**standin.PLAN[0], "free_text": True},))
+    client = page_client(en_trip.owner)
+    page = screen(en_trip, client)
+    limit = str(settings.MAX_STORY_CHARS)
+    (area,) = page.controls("answer", "textarea", "text")
+    assert area.get("maxlength") == limit
+    assert area.get("aria-describedby") == "iv-answer-hint"
+    assert page.said(
+        WORDS["en"]["hint"].format(limit=limit_of("en")), "p", **{"id": "iv-answer-hint"}
+    )
+    (story_area,) = page.controls("story", "textarea", "text")
+    assert story_area.get("maxlength") == limit
+    assert story_area.get("aria-describedby") == "iv-story-hint"
+    assert page.said(
+        WORDS["en"]["hint"].format(limit=limit_of("en")), "p", **{"id": "iv-story-hint"}
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, owner, language):
+    """The form refuses before the session is asked; the words are not
+    dropped: they come back once, in their field, with the notice on it."""
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    fields = screen(trip, client).fields("story")
+    story = "И" * (settings.MAX_STORY_CHARS + 1)
+    response = client.post(page_url(trip, "story"), {**fields, "text": story})
+    assert response.status_code == 422
+    assert "story" not in [name for name, _given in session.calls]
+    page = Screen(response.content.decode("utf-8"))
+    assert page.story() == "open"
+    assert page.written("textarea", **{"id": "iv-story-text"}) == ["\n" + story]
+    assert page.said(
+        WORDS[language]["too_long"].format(limit=limit_of(language)),
+        "p",
+        **{"class": "iv-field-notice"},
+    )
+    # There is a fresh key to send it again with.
+    assert page.fields("story")["nonce"] != fields["nonce"]
 
 
 def test_a_story_after_stop_is_saved_and_does_not_resume_the_interview(session, en_trip):
@@ -791,15 +894,73 @@ def test_a_refused_stop_or_resume_comes_back_to_the_screen_with_a_notice(session
     assert page.notices() == [WORDS["en"]["not_resumed"]]
 
 
-def test_nothing_is_asked_for_before_the_interview_has_begun(monkeypatch, en_trip):
-    installed(monkeypatch, steps=())
-    client = page_client(en_trip.owner)
-    page = screen(en_trip, client)
-    assert page.said(WORDS["en"]["waiting"], "h1")
-    assert page.said(WORDS["en"]["not_yet"], "p")
-    assert page.said(WORDS["en"]["again"], "a", href=page_url(en_trip))
-    assert not page.asking() and not page.has("stop")
+# ------------------------------------------------------------- the barriers --
+
+
+@pytest.mark.parametrize("code", sorted(BARRIER_NOTICES))
+@pytest.mark.parametrize("source", ["interaction", "state"])
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_a_barrier_of_the_session_is_the_waiting_screen_saying_why(
+    monkeypatch, owner, language, source, code, caplog
+):
+    """Any other 4xx of a read is a barrier (ADR-0041): the waiting screen,
+    with the notice the code is given, answered 409 — never a 500 page, and
+    no line in the log. What is said is the page's own, in the language of
+    the trip; the words of the session are not the page's."""
+    status = 429 if code == "throttled" else 409
+    error = ApiError(code, "The words of the session itself.", status)
+    installed(monkeypatch)
+    if source == "interaction":
+        monkeypatch.setattr(services, "interaction", refused(error))
+    else:
+        monkeypatch.setattr(services, "interaction", lambda trip: None)
+        monkeypatch.setattr(services, "state", refused(error))
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    with caplog.at_level(logging.ERROR, logger="django.request"):
+        response = client.get(page_url(trip))
+    assert response.status_code == 409
+    page = Screen(response.content.decode("utf-8"))
+    assert page.said(WORDS[language]["waiting"], "h1")
+    assert page.notices() == [WORDS[language][BARRIER_NOTICES[code]]]
+    assert "The words of the session itself" not in page.html
+    assert page.said(WORDS[language]["again"], "a", href=page_url(trip))
+    assert page.said(WORDS[language]["back"], "a", href=f"/trips/{trip.id}/")
+    assert not page.asking() and not page.has("stop") and not page.has("resume")
     assert page.story() == "open"
+    assert not [record for record in caplog.records if record.name == "django.request"]
+
+
+def test_each_command_lands_on_the_barrier_screen_after_its_redirect(monkeypatch, en_trip):
+    """The four commands are POSTs; what they come back to is a GET of the
+    same screen, and that GET answers the barrier: the waiting screen, 409.
+    The forms are read while the interview still shows a question — behind
+    the barrier there are none."""
+    client = page_client(en_trip.owner)
+    installed(monkeypatch)  # a running interview, to read the forms from
+    choice = first_choice(screen(en_trip, client))
+    forms = {
+        command: screen(en_trip, client).fields(command) for command in ("answer", "story", "stop")
+    }
+    # The resume form is on the stopped screen alone: stop, read it, go back.
+    assert send(client, en_trip, "stop").status_code == 302
+    forms["resume"] = screen(en_trip, client).fields("resume")
+    assert send(client, en_trip, "resume").status_code == 302
+    installed(monkeypatch, barrier="plan_stale")
+    for command in PAGE_ROUTES[1:]:
+        if command == "answer":
+            given = {**forms[command], **choice}
+        elif command == "story":
+            given = {**forms[command], "text": "A story told against a barrier."}
+        else:
+            given = forms[command]
+        response = client.post(page_url(en_trip, command), given)
+        assert response.status_code == 302, command
+        page = follow(client, en_trip, response, status=409)
+        assert page.said(WORDS["en"]["waiting"], "h1"), command
+        assert not page.asking() and not page.has("stop"), command
+        if command != "story":
+            assert page.notices() == [WORDS["en"]["not_ready"]], command
 
 
 # ------------------------------------------------------------- a second press --
@@ -896,6 +1057,61 @@ def test_a_screen_with_nothing_chosen_says_so_without_asking_the_session(session
     assert landed(client, en_trip, response).notices() == [WORDS["en"]["invalid"]]
 
 
+# ------------------------------------------------------- one kind per answer --
+
+
+@pytest.mark.parametrize(
+    ("walked", "extra", "where"),
+    [
+        (3, {"status": "declined", "text": "Words sent beside a skip."}, "field"),
+        (0, {"option_ids": "light", "status": "skip"}, "redirect"),
+        (0, {"option_ids": "light", "text": "Words sent beside a chip."}, "unsent"),
+        (
+            2,
+            {"asset": standin.asset_ref(standin.PLAN[2]), "text": "Words beside a photo."},
+            "unsent",
+        ),
+        (0, {"option_ids": "light", "asset": standin.asset_ref(standin.PLAN[2])}, "redirect"),
+        (2, {"status": "not_applicable", "asset": standin.asset_ref(standin.PLAN[2])}, "redirect"),
+    ],
+    ids=["skip+text", "chip+skip", "chip+text", "photo+text", "chip+photo", "skip+photo"],
+)
+def test_an_answer_of_two_kinds_is_refused_and_nothing_reaches_the_session(
+    session, en_trip, walked, extra, where
+):
+    """One kind per answer: what a form sends besides its one kind is refused
+    on the page, before the session is asked. Typed words are not thrown
+    away: they come back once — in their field where the question asks for
+    one, said to be copied where it does not."""
+    client = page_client(en_trip.owner)
+    for _ in range(walked):
+        answer_something(client, en_trip)
+    fields = screen(en_trip, client).fields("answer")
+    before = len(session.calls)
+    response = client.post(page_url(en_trip, "answer"), {**fields, **extra})
+    assert "answer" not in [name for name, _given in session.calls[before:]]
+    assert len(session.stored) == walked
+    assert response.status_code == (422 if where != "redirect" else 302)
+    if where == "redirect":
+        assert response.url == page_url(en_trip, "?after=mixed")
+        assert landed(client, en_trip, response).notices() == [WORDS["en"]["mixed"]]
+        return
+    page = Screen(response.content.decode("utf-8"))
+    said = WORDS["en"]["mixed"]
+    if where == "unsent":
+        said = f"{said} {WORDS['en']['unsent']} {extra['text']}"
+    assert page.notices() == [said]
+    # The same question, under a fresh key to send it again.
+    assert page.fields("answer")["interaction_id"] == fields["interaction_id"]
+    assert page.fields("answer")["nonce"] != fields["nonce"]
+    if where == "field":
+        assert page.written("textarea", **{"id": "iv-answer-text"}) == ["\n" + extra["text"]]
+        assert page.written("div", **{"class": "iv-unsent"}) == []
+    else:
+        assert page.written("textarea", **{"id": "iv-answer-text"}) == []
+        assert page.written("div", **{"class": "iv-unsent"}) == [extra["text"]]
+
+
 def test_a_stale_question_comes_back_as_the_current_one_with_a_calm_notice(session, en_trip):
     client = page_client(en_trip.owner)
     old = screen(en_trip, client).fields("answer")
@@ -975,6 +1191,83 @@ def test_the_words_of_a_refused_answer_are_not_lost(monkeypatch, session, en_tri
     assert page.written("textarea", **{"id": "iv-answer-text"}) == []
 
 
+def test_a_429_of_an_answer_is_said_in_the_page_s_own_words(monkeypatch, session, en_trip):
+    monkeypatch.setattr(
+        services, "answer", refused(ApiError("throttled", "The words of the session itself.", 429))
+    )
+    client = page_client(en_trip.owner)
+    response = send(client, en_trip, "answer", option_ids="light")
+    assert response.status_code == 302
+    assert response.url == page_url(en_trip, "?after=busy")
+    page = landed(client, en_trip, response)
+    assert page.notices() == [WORDS["en"]["busy"]]
+    assert page.asking() and not session.stored
+
+
+def test_a_429_of_a_command_still_says_what_the_command_did_not_do(monkeypatch, session, en_trip):
+    """A stop refused for another reason than the state of the interview
+    still says the one thing that is true of every refusal: it did not stop."""
+    monkeypatch.setattr(
+        services, "stop", refused(ApiError("throttled", "The words of the session itself.", 429))
+    )
+    client = page_client(en_trip.owner)
+    response = send(client, en_trip, "stop")
+    assert response.status_code == 302
+    assert response.url == page_url(en_trip, "?after=not_stopped")
+    page = landed(client, en_trip, response)
+    assert page.notices() == [WORDS["en"]["not_stopped"]]
+    assert not session.stopped
+
+
+def test_a_refused_answer_over_a_barrier_is_the_waiting_screen_with_the_words_to_copy(
+    monkeypatch, session, en_trip, caplog
+):
+    """A refused answer whose screen is itself behind a barrier: the words
+    are not lost to the barrier either — they are shown once, to be copied,
+    and the GET is answered 409, with no line in the log."""
+    client = page_client(en_trip.owner)
+    for _ in range(3):
+        answer_something(client, en_trip)
+    fields = screen(en_trip, client).fields("answer")
+    monkeypatch.setattr(
+        services, "answer", refused(ApiError("stopped", "The interview is stopped.", 409))
+    )
+    monkeypatch.setattr(services, "interaction", refused(ApiError("plan_stale", "Not ready.", 409)))
+    typed = "Words the barrier must not bury."
+    with caplog.at_level(logging.ERROR, logger="django.request"):
+        response = client.post(page_url(en_trip, "answer"), {**fields, "text": typed})
+    assert response.status_code == 409
+    page = Screen(response.content.decode("utf-8"))
+    assert page.said(WORDS["en"]["waiting"], "h1")
+    assert page.notices() == [
+        f"{WORDS['en']['not_ready']} {WORDS['en']['unsent']} {typed}",
+    ]
+    assert page.written("div", **{"class": "iv-unsent"}) == [typed]
+    assert not [record for record in caplog.records if record.name == "django.request"]
+
+
+def test_a_refused_story_over_a_barrier_is_the_waiting_screen_with_its_text(
+    monkeypatch, session, en_trip
+):
+    client = page_client(en_trip.owner)
+    fields = screen(en_trip, client).fields("story")
+    monkeypatch.setattr(services, "story", refused(unprocessable("invalid_input", "No.", {})))
+    monkeypatch.setattr(
+        services,
+        "interaction",
+        refused(ApiError("analysis_incomplete", "Not ready.", 409)),
+    )
+    typed = "A story the barrier must not bury."
+    response = client.post(page_url(en_trip, "story"), {**fields, "text": typed})
+    assert response.status_code == 409
+    page = Screen(response.content.decode("utf-8"))
+    assert page.said(WORDS["en"]["waiting"], "h1")
+    # The barrier is said above the screen; the story's refusal is said
+    # inside the story, where the text still stands.
+    assert page.notices() == [WORDS["en"]["not_ready"], WORDS["en"]["story_not_saved"]]
+    assert page.written("textarea", **{"id": "iv-story-text"}) == ["\n" + typed]
+
+
 # ----------------------------------------------------------- what is not a photo --
 
 
@@ -1020,7 +1313,76 @@ def test_a_thumbnail_that_is_not_a_path_of_this_site_is_not_shown_as_a_photo(mon
     ],
 )
 def test_the_site_path_of_a_thumbnail(url, shown):
-    assert interview._site_path(url) is shown
+    assert shape.site_path(url) is shown
+
+
+def test_a_photo_without_a_reference_or_an_alt_shows_no_none(monkeypatch, en_trip):
+    """A reference the plan did not give cannot be answered, so the photo is
+    not drawn at all; an alt that is not a string is said as nothing — the
+    word "None" is never on a tile."""
+    photo = standin.PLAN[2]["photos"][1]
+
+    class Without(standin.Session):
+        def interaction(self, trip):
+            shown = super().interaction(trip)
+            if shown is None:
+                return None
+            photos = list(shown.get("photos") or ())
+            if len(photos) >= 2:
+                photos[0] = {**photos[0], "ref": None, "alt": None}
+                photos[1] = {**photos[1], "alt": None}
+            return {**shown, "photos": photos}
+
+    standin.install(monkeypatch, Without())
+    client = page_client(en_trip.owner)
+    for _ in range(2):
+        answer_something(client, en_trip)
+    page = screen(en_trip, client)
+    assert "None" not in page.html
+    # The photo without a reference is not a choice; the others are.
+    assert [choice["value"] for choice in page.controls("answer", "input", "asset")] == [
+        f"asset:{photo['asset']}",
+        standin.asset_ref(standin.PLAN[2], 2),
+    ]
+    assert page.images() == [
+        (thumb_of(en_trip, standin.PLAN[2], 1), ""),
+        (thumb_of(en_trip, standin.PLAN[2], 2), standin.PLAN[2]["photos"][2]["alt"]["en"]),
+    ]
+
+
+def test_a_thumbnail_is_loaded_lazily_with_its_size(session, en_trip):
+    client = page_client(en_trip.owner)
+    for _ in range(2):
+        answer_something(client, en_trip)
+    page = screen(en_trip, client)
+    images = [attrs for tag, attrs in page.tags if tag == "img"]
+    assert len(images) == 3
+    for img in images:
+        assert img.get("loading") == "lazy" and img.get("decoding") == "async"
+        assert img.get("width") and img.get("height")
+
+
+def test_what_the_session_adds_to_its_answers_never_reaches_the_page(monkeypatch, session, en_trip):
+    """The page is given the contract's members alone: what the session adds —
+    an internal key, a cost — stays with the session."""
+
+    def leaky(trip):
+        return {
+            **session.interaction(trip),
+            "storage_key": "trips/x/originals/y.jpg",
+            "cost_eur": 1,
+        }
+
+    def leaky_state(trip):
+        return {**session.state(trip), "queue_name": "interview-analysis"}
+
+    monkeypatch.setattr(services, "interaction", leaky)
+    monkeypatch.setattr(services, "state", leaky_state)
+    response = page_client(en_trip.owner).get(page_url(en_trip))
+    assert response.status_code == 200
+    html = response.content.decode("utf-8")
+    for member in ("storage_key", "cost_eur", "queue_name", "originals"):
+        assert member not in html
 
 
 # ----------------------------------------------------------- what is not shown --

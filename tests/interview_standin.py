@@ -10,19 +10,29 @@ The session answers for any trip it is given. The owner check is the caller's
 (``trips.services.get_trip``) and is not repeated here. What it refuses, and
 how, is the contract's list:
 
-* 400 ``invalid`` — a member of the wrong type, or no usable idempotency key;
+* 409 with a barrier code — ``analysis_incomplete``, ``not_grouped``,
+  ``grouping_stale``, ``not_planned``, ``plan_stale`` — from ``interaction``
+  and ``state`` while the session has no question to show (``Session(barrier=
+  ...)``): the questions are not ready yet;
+* 422 ``invalid_input`` — a member of the wrong type or no usable
+  idempotency key (the member is named), a choice the interaction does not
+  offer, text where none was asked for, an answer with nothing in it, an
+  empty story;
 * 409 ``stale_interaction`` — ``interaction_id`` or ``question_version`` is
   not the current one;
-* 409 ``stopped`` — an answer for an interview that is stopped;
+* 409 ``stopped`` — an answer for an interview that is stopped, one that was
+  kept and sent again after the stop included;
 * 409 ``conflict`` — a stale ``expected_revision`` (the details are those of
   the trips services), a key sent again with another body, or a resume of an
-  interview that is not stopped or may not be resumed;
-* 422 ``invalid_input`` — a choice the interaction does not offer, text where
-  none was asked for, an answer with nothing in it, an empty story.
+  interview that is finished, not stopped, or may not be resumed.
 
 The same key with the same body answers the first result again and stores
 nothing twice. ``replay="conflict"`` makes that second request a 409 instead,
 which the contract allows a service to answer.
+
+A step of the plan may carry ``context_only``: the photo chosen there is a
+context choice, not the leading photo of a theme; the interaction carries
+``context_only`` and an answer stored there keeps the flag.
 
 Everything in ``PLAN`` is invented for tests and screenshots: no real person,
 place or memory.
@@ -33,17 +43,21 @@ from __future__ import annotations
 import copy
 import uuid
 
-from travelbook.core.errors import ApiError, conflict, invalid, unprocessable
+from travelbook.core.errors import ApiError, conflict, unprocessable
 from travelbook.interview import services
+from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
 SKIPS = ("skip", "unknown", "declined", "not_tried", "not_applicable")
-KEY_MAX_LENGTH = 200
+KEY_MAX_LENGTH = IDEMPOTENCY_KEY_MAX_LENGTH
+
+# The codes of a barrier (PR-11): the session has no question and says why.
+BARRIERS = ("analysis_incomplete", "not_grouped", "grouping_stale", "not_planned", "plan_stale")
 
 MALFORMED = "The request is malformed."
 NOT_A_STRING = "Send a string."
 NOT_AN_INTEGER = "Send a whole number of 1 or more."
 NOT_A_LIST = "Send a list of ids."
-KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 200 characters, no spaces."
+KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {KEY_MAX_LENGTH} characters, no spaces."
 NOT_OFFERED = "That is not one of the answers this question offers."
 ONLY_STATUS = "A skip status is the whole answer: send nothing else with it."
 ONE_OPTION = "This question takes one option."
@@ -54,7 +68,9 @@ EMPTY_STORY = "The story is empty."
 STALE = "The question shown is not the current one. Take the current interaction."
 STOPPED = "The interview is stopped."
 NOT_STOPPED = "The interview is not stopped."
+FINISHED = "The interview is finished; it cannot be resumed."
 CANNOT_RESUME = "The interview cannot be resumed."
+NOT_READY = "The questions are not ready yet."
 TRIP_CHANGED = "The trip changed since this result was made."
 KEY_REUSE = "This key was already used for another request."
 
@@ -63,7 +79,7 @@ def _string(value, name):
     if value is None:
         return None
     if not isinstance(value, str):
-        raise invalid(MALFORMED, {name: [NOT_A_STRING]})
+        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_STRING]})
     return value
 
 
@@ -72,7 +88,7 @@ def _integer(value, name):
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise invalid(MALFORMED, {name: [NOT_AN_INTEGER]})
+        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_AN_INTEGER]})
     return value
 
 
@@ -80,9 +96,9 @@ def _ids(value, name):
     if value is None:
         return []
     if isinstance(value, str) or not isinstance(value, list | tuple):
-        raise invalid(MALFORMED, {name: [NOT_A_LIST]})
+        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_LIST]})
     if not all(isinstance(item, str) and item for item in value):
-        raise invalid(MALFORMED, {name: [NOT_A_LIST]})
+        raise unprocessable("invalid_input", MALFORMED, {name: [NOT_A_LIST]})
     return list(value)
 
 
@@ -92,7 +108,7 @@ def _key(value):
         or not 1 <= len(value) <= KEY_MAX_LENGTH
         or not all(33 <= ord(char) < 127 for char in value)
     ):
-        raise invalid(KEY_MESSAGE, {"Idempotency-Key": [KEY_MESSAGE]})
+        raise unprocessable("invalid_input", KEY_MESSAGE, {"idempotency_key": [KEY_MESSAGE]})
     return value
 
 
@@ -169,7 +185,8 @@ PLAN = (
         "version": 1,
         "stage": 3,
         "kind": "hero",
-        "label": _en_ru(en="The leading photo", ru="Главное фото"),
+        "context_only": True,
+        "label": _en_ru(en="A photo in its context", ru="Фотография в контексте"),
         "progress": _en_ru(en="Theme 1 of 1 · stage 3 of 4", ru="Тема 1 из 1 · этап 3 из 4"),
         "question": _en_ru(
             en="Which photo should lead this theme?",
@@ -245,13 +262,18 @@ class Session:
     path under the owner-checked file route of the trip it is shown for.
     """
 
-    def __init__(self, steps=PLAN, *, resume_allowed=True, replay="replay", thumbs=None):
+    def __init__(
+        self, steps=PLAN, *, resume_allowed=True, replay="replay", thumbs=None, barrier=None
+    ):
         if replay not in ("replay", "conflict"):
             raise ValueError("replay is 'replay' or 'conflict'")
+        if barrier is not None and barrier not in BARRIERS:
+            raise ValueError(f"barrier is one of {', '.join(BARRIERS)}")
         self.steps = [dict(step) for step in steps]
         self.resume_allowed = resume_allowed
         self.replay = replay
         self.thumbs = dict(thumbs or {})
+        self.barrier = barrier
         self.position = 0
         self.stopped = False
         # Every command that stored something, in order.
@@ -268,12 +290,16 @@ class Session:
 
     def interaction(self, trip):
         self.calls.append(("interaction", {"trip": trip.pk}))
+        if self.barrier:
+            raise ApiError(self.barrier, NOT_READY, 409)
         if self.stopped or self.finished or not self.steps:
             return None
         return self._shown(trip)
 
     def state(self, trip):
         self.calls.append(("state", {"trip": trip.pk}))
+        if self.barrier:
+            raise ApiError(self.barrier, NOT_READY, 409)
         return self._state(trip)
 
     def _state(self, trip):
@@ -285,7 +311,8 @@ class Session:
         return {
             "stopped": self.stopped,
             "finished": self.finished,
-            "resume_allowed": self.stopped and self.resume_allowed,
+            # A finished interview is not resumed, stopped or not.
+            "resume_allowed": self.stopped and self.resume_allowed and not self.finished,
             "progress": {
                 "answered": self.position,
                 "remaining": max(remaining, 0),
@@ -319,17 +346,19 @@ class Session:
             "expected_revision": _integer(expected_revision, "expected_revision"),
         }
         if command["interaction_id"] is None:
-            raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
+            raise unprocessable("invalid_input", MALFORMED, {"interaction_id": [NOT_A_STRING]})
         if command["question_version"] is None:
-            raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
+            raise unprocessable("invalid_input", MALFORMED, {"question_version": [NOT_AN_INTEGER]})
         key = _key(idempotency_key)
         self.calls.append(("answer", {"trip": trip.pk, "idempotency_key": key, **command}))
 
+        # A stop is the session's word first: an answer that was kept and sent
+        # again after the stop is refused like any other.
+        if self.stopped:
+            raise _refused("stopped", STOPPED, None)
         repeated = self._repeated(trip, "answer", command, key)
         if repeated is not None:
             return repeated
-        if self.stopped:
-            raise _refused("stopped", STOPPED, None)
         self._in_revision(trip, command["expected_revision"])
         if self.finished or not self.steps:
             # No interaction is current — finished, or never begun — so the one
@@ -350,11 +379,18 @@ class Session:
             )
         self._acceptable(self.steps[self.position], command)
 
+        step = self.steps[self.position]
         result = {"answer_id": str(uuid.uuid4()), "next": None, "job_state": None}
         self.position += 1
         result["next"] = None if self.finished else self._shown(trip)
-        result["job_state"] = self.steps[self.position - 1].get("job")
-        stored = {"function": "answer", "answer_id": result["answer_id"], "idempotency_key": key}
+        result["job_state"] = step.get("job")
+        stored = {
+            "function": "answer",
+            "answer_id": result["answer_id"],
+            "idempotency_key": key,
+            # A photo chosen on a context-only stage is a context choice.
+            "context_only": bool(step.get("context_only")),
+        }
         self.stored.append({**stored, **command})
         self._keep(trip, "answer", command, key, result)
         return result
@@ -376,7 +412,7 @@ class Session:
             "expected_revision": _integer(expected_revision, "expected_revision"),
         }
         if command["text"] is None:
-            raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
+            raise unprocessable("invalid_input", MALFORMED, {"text": [NOT_A_STRING]})
         key = _key(idempotency_key)
         self.calls.append(("story", {"trip": trip.pk, "idempotency_key": key, **command}))
 
@@ -406,11 +442,14 @@ class Session:
 
     def resume(self, trip, *, expected_revision=None):
         """No idempotency key here either: a resume that comes again finds the
-        interview running and is refused, changing nothing."""
+        interview running and is refused, changing nothing. A finished
+        interview is not resumed at all — stopped after the finish included."""
         command = {"expected_revision": _integer(expected_revision, "expected_revision")}
         self.calls.append(("resume", {"trip": trip.pk, **command}))
 
         self._in_revision(trip, command["expected_revision"])
+        if self.finished:
+            raise conflict(FINISHED)
         if not self.stopped:
             raise conflict(NOT_STOPPED)
         if not self.resume_allowed:
@@ -451,6 +490,7 @@ class Session:
             "multiple": bool(step.get("multiple")),
             "skip": step.get("skip"),
             "free_text": bool(step.get("free_text")),
+            "context_only": bool(step.get("context_only")),
             "progress": {
                 "answered": self.position,
                 "remaining": len(self.steps) - self.position,
@@ -524,4 +564,4 @@ class Session:
         self.receipts[(trip.pk, key)] = (body, copy.deepcopy(result))
 
 
-__all__ = ["PLAN", "SKIPS", "Session", "asset_ref", "install"]
+__all__ = ["BARRIERS", "PLAN", "SKIPS", "Session", "asset_ref", "install"]

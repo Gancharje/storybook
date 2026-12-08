@@ -9,8 +9,10 @@ shows that thumbnail with its alt text, and one that is not shows no image at
 all. The reference of the chosen photo is what the form sends, as the plan
 wrote it.
 
-The secondary choice is drawn only when the plan names a skip status. The
-free text is drawn only when the plan asks for one, and is never required.
+The secondary choice is drawn only when the plan names one of the five skip
+statuses the page knows; any other value of the plan is not drawn and never
+sent. The free text is drawn only when the plan asks for one, and is never
+required.
 {% endcomment %}<header class="iv-head">
   {% include "web/interview/_progress.html" with progress=interaction.progress %}
   <p class="iv-eyebrow">{% include "web/interview/_t.html" with ru="Этап" en="Stage" %} {{ interaction.stage }} · {{ interaction.stage_label }}</p>
@@ -39,7 +41,7 @@ free text is drawn only when the plan asks for one, and is never required.
       <div class="iv-photo">
         <input type="radio" name="asset" value="{{ photo.ref }}" id="iv-photo-{{ forloop.counter0 }}" class="iv-input">
         <label for="iv-photo-{{ forloop.counter0 }}">
-          <span class="iv-photo-frame">{% if photo.shown %}<img src="{{ photo.thumb_url }}" alt="{{ photo.alt }}" decoding="async">{% else %}<span class="iv-photo-absent">{{ photo.alt }}</span>{% endif %}</span>
+          <span class="iv-photo-frame">{% if photo.shown %}<img src="{{ photo.thumb_url }}" alt="{{ photo.alt }}" decoding="async" loading="lazy" width="320" height="240">{% else %}<span class="iv-photo-absent">{{ photo.alt }}</span>{% endif %}</span>
           <span class="iv-photo-state" aria-hidden="true"><svg class="iv-mark" viewBox="0 0 16 16" focusable="false"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% include "web/interview/_t.html" with ru="Выбрано" en="Selected" %}</span>
         </label>
       </div>
@@ -51,10 +53,13 @@ free text is drawn only when the plan asks for one, and is never required.
   <div class="iv-field">
     <label class="iv-label" for="{{ answer.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Свой ответ своими словами" en="Your answer in your own words" %} <span class="iv-optional">{% include "web/interview/_t.html" with ru="(необязательно)" en="(optional)" %}</span></label>
     {{ answer.text }}
+    <p class="help" id="iv-answer-hint">{% include "web/interview/_t.html" with ru="До " en="Up to " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+    {% if field == "answer_too_long" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Не больше " en="No more than " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+    {% elif field == "answer_refused" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Текст этого поля не сохранён — проверьте его и попробуйте ещё раз." en="The text of this field was not saved — check it and try again." %}</p>{% endif %}
   </div>
   {% endif %}
   <div class="iv-actions">
     <button type="submit" class="iv-btn">{% include "web/interview/_t.html" with ru="Далее" en="Continue" %}</button>
-    {% if interaction.skip %}<button type="submit" name="status" value="{{ interaction.skip }}" class="iv-btn iv-btn-quiet">{% include "web/interview/_skip.html" with skip=interaction.skip %}</button>{% endif %}
+    {% if interaction.skip and interaction.skip in skips %}<button type="submit" name="status" value="{{ interaction.skip }}" class="iv-btn iv-btn-quiet">{% include "web/interview/_skip.html" with skip=interaction.skip %}</button>{% endif %}
   </div>
 </form>

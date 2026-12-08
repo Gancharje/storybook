@@ -4,7 +4,8 @@ required: the field has no ``required``, and nothing else on the page asks for
 it. The plan says when it stands open (``story_open``); it stands open as well
 when there is no question, when a story was just saved, and when a refused one
 comes back with its text. What is written is sent as written — the form strips
-nothing.
+nothing, and takes no more than the session keeps (the limit is on the field,
+and a refusal is said on the field it named, ADR-0030).
 {% endcomment %}<details class="iv-story"{% if story_open %} open{% endif %}>
   <summary class="iv-story-summary">
     <span class="iv-story-title">{% include "web/interview/_t.html" with ru="История своими словами" en="A story in your own words" %}</span>
@@ -28,6 +29,9 @@ nothing.
         <label class="iv-label" for="{{ story.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Ваша история" en="Your story" %}</label>
         <p class="help">{% include "web/interview/_t.html" with ru="Напишите о чём угодно из этой поездки — о том, что хочется сохранить. Текст сохранится в точности как написан; его прочитает настроенный для этого путешествия ИИ-провайдер, как вы и соглашались при его создании." en="Write about anything from this trip that you want to keep. It is saved exactly as you write it, and the AI provider configured for this trip reads it, as you agreed when the trip was created." %}</p>
         {{ story.text }}
+        <p class="help" id="iv-story-hint">{% include "web/interview/_t.html" with ru="До " en="Up to " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+        {% if field == "story_too_long" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Не больше " en="No more than " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+        {% elif field == "story_refused" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Текст этого поля не сохранён — проверьте его и попробуйте ещё раз." en="The text of this field was not saved — check it and try again." %}</p>{% endif %}
       </div>
       <button type="submit" class="iv-btn iv-btn-quiet">{% include "web/interview/_t.html" with ru="Сохранить историю" en="Save story" %}</button>
     </form>

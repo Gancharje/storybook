@@ -36,7 +36,7 @@ UNAUTHENTICATED = {
     "retryable": False,
 }
 NOT_FOUND = {"code": "not_found", "message": "Not found.", "details": None, "retryable": False}
-KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 200 characters, no spaces."
+KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 128 characters, no spaces."
 
 # Every route, with and without the trailing slash (as the trips of the API answer both).
 READ = ("/api/v1/trips/{trip}/interview", "/api/v1/trips/{trip}/interview/")
@@ -217,6 +217,43 @@ def test_when_nothing_is_shown_the_state_says_why(session, en_trip):
     assert body["state"]["stopped"] is True and body["state"]["resume_allowed"] is True
 
 
+def test_the_members_of_the_contract_alone_reach_the_answer(monkeypatch, en_trip):
+    """An internal member the session adds to its answers stays with the
+    session. A thumbnail that is not a path of this site is dropped, and the
+    photo keeps its reference and its alt text. A context-only stage reaches
+    the answer as the contract names it."""
+    session = installed(monkeypatch, thumbs={standin.ONE: "https://elsewhere.example/someone.jpg"})
+    client = api(en_trip.owner)
+    for number in range(2):
+        current = shown(client, en_trip)
+        walked = post(
+            client,
+            COMMANDS["answer"][0].format(trip=en_trip.id),
+            {
+                "interaction_id": current["interaction_id"],
+                "question_version": current["question_version"],
+                **a_choice(current),
+            },
+            key=f"walk-{number}",
+        )
+        assert walked.status_code == 201
+
+    def leaky(trip):
+        return {
+            **session.interaction(trip),
+            "storage_key": "trips/x/originals/y.jpg",
+            "cost_eur": 1,
+        }
+
+    monkeypatch.setattr(services, "interaction", leaky)
+    current = shown(client, en_trip)
+    assert "storage_key" not in current and "cost_eur" not in current
+    assert current["context_only"] is True
+    assert "thumb_url" not in current["photos"][0]
+    assert current["photos"][1]["thumb_url"].startswith(f"/trips/{en_trip.id}/files/")
+    assert current["photos"][0]["ref"] and current["photos"][0]["alt"]
+
+
 # -------------------------------------------------------------------- answer --
 
 
@@ -268,8 +305,8 @@ def test_the_members_a_body_leaves_out_reach_the_session_empty(session, en_trip)
 
 @pytest.mark.parametrize(
     "key",
-    [None, "", "x" * 201, "a key with spaces", "clé"],
-    ids=["absent", "empty", "too long", "a space", "not ASCII"],
+    [None, "", "x" * 129, "x" * 200, "x" * 201, "a key with spaces", "clé"],
+    ids=["absent", "empty", "129 characters", "200 characters", "too long", "a space", "not ASCII"],
 )
 def test_the_idempotency_key_header_is_required_and_must_be_a_key(session, en_trip, key):
     client = api(en_trip.owner)
@@ -506,10 +543,10 @@ def test_a_story_after_stop_is_saved_and_does_not_resume_the_interview(session, 
 @pytest.mark.parametrize(
     ("text", "status", "code"),
     [
-        (None, 400, "invalid"),
+        (None, 422, "invalid_input"),
         ("", 422, "invalid_input"),
         ("   \n ", 422, "invalid_input"),
-        (5, 400, "invalid"),
+        (5, 422, "invalid_input"),
     ],
     ids=["absent", "empty", "blank", "not a string"],
 )
@@ -599,16 +636,20 @@ def test_a_resume_of_an_interview_that_is_not_stopped_is_409_and_a_stop_may_come
         ("expected_revision", True),
     ],
 )
-def test_a_member_of_the_wrong_type_is_400_naming_the_member(session, en_trip, member, value):
+def test_a_member_of_the_wrong_type_is_422_invalid_input_naming_the_member(
+    session, en_trip, member, value
+):
+    """A member of the wrong type is the session's refusal (422), with the
+    member named — the same shape as a choice the question does not offer."""
     client = api(en_trip.owner)
     response = post(
         client,
         COMMANDS["answer"][0].format(trip=en_trip.id),
         answer_body(**{member: value}),
     )
-    assert response.status_code == 400
+    assert response.status_code == 422
     body = response.json()
-    assert body["code"] == "invalid" and body["message"] == standin.MALFORMED
+    assert body["code"] == "invalid_input" and body["message"] == standin.MALFORMED
     assert list(body["details"]) == [member] and body["retryable"] is False
     assert not session.stored
 
@@ -748,5 +789,30 @@ def test_a_walk_through_the_four_stages_the_story_stop_and_resume_by_the_api_alo
     story = post(client, COMMANDS["story"][0].format(trip=en_trip.id), {"text": "And then."})
     assert story.status_code == 201
     assert post(client, COMMANDS["stop"][0].format(trip=en_trip.id), {}).status_code == 200
-    assert post(client, COMMANDS["resume"][0].format(trip=en_trip.id), {}).status_code == 200
+    state = client.get(READ[0].format(trip=en_trip.id)).json()["state"]
+    assert state["stopped"] is True and state["resume_allowed"] is False
+    # A finished interview is not resumed, stopped after the finish included.
+    response = post(client, COMMANDS["resume"][0].format(trip=en_trip.id), {})
+    assert response.status_code == 409
+    assert response.json()["code"] == "conflict"
+    assert response.json()["message"] == standin.FINISHED
     assert len(session.stored) == 5
+
+
+def test_a_replay_of_an_answer_after_a_stop_is_409_stopped(session, en_trip):
+    """A stop is the session's word first: an answer that was kept and sent
+    again after the stop is refused like any other answer."""
+    client = api(en_trip.owner)
+    path = COMMANDS["answer"][0].format(trip=en_trip.id)
+    body = answer_body(option_ids=["light"])
+    assert post(client, path, body).status_code == 201
+    assert post(client, COMMANDS["stop"][0].format(trip=en_trip.id), {}).status_code == 200
+    response = post(client, path, body)
+    assert response.status_code == 409
+    assert response.json() == {
+        "code": "stopped",
+        "message": standin.STOPPED,
+        "details": None,
+        "retryable": False,
+    }
+    assert len(session.stored) == 1

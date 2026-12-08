@@ -3,28 +3,34 @@
 The views parse and answer. The session decides (``travelbook.interview.services``):
 which question is current, what it offers, what is stale, what is stopped. The
 trip is the caller's own or the answer is 404 (``trips.services.get_trip``),
-and nothing here looks at a model.
+and nothing here looks at a model. What the session adds to its answers stays
+with the session: an endpoint hands out the contract's members alone
+(``travelbook.interview.shape``), and a thumbnail only where it is a path of
+this site — the same test the page applies.
 
 The body of a command holds the members of the service's signature, under
 their own names; the ``Idempotency-Key`` header of a mutation is the service's
-``idempotency_key``. The answer is the service's dict as it is. An answer and
-a story are kept under the ID they are answered with, so they are 201; a stop
-and a resume change a state and are 200. ``stop`` and ``resume`` take no
-idempotency key in the contract: one that comes again finds the interview
-stopped, or running, and changes nothing.
+``idempotency_key``, under the project's rule for a key
+(``travelbook.trips.rules``). The answer is the service's dict as it is. An
+answer and a story are kept under the ID they are answered with, so they are
+201; a stop and a resume change a state and are 200. ``stop`` and ``resume``
+take no idempotency key in the contract: one that comes again finds the
+interview stopped, or running, and changes nothing.
 """
 
 from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
 from travelbook.core.errors import invalid
-from travelbook.interview import services
+from travelbook.interview import services, shape
 from travelbook.trips import services as trips
+from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
 KEY_HEADER = "Idempotency-Key"
-# A key is an opaque name of a command: printable, no spaces, and short enough to index.
-KEY_MAX_LENGTH = 200
-KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 200 characters, no spaces."
+# A key is an opaque name of a command: printable, no spaces, and as short as
+# the project's rule for one — the same bound the trips API applies.
+KEY_MAX_LENGTH = IDEMPOTENCY_KEY_MAX_LENGTH
+KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {KEY_MAX_LENGTH} characters, no spaces."
 
 
 def idempotency_key(request) -> str:
@@ -35,14 +41,35 @@ def idempotency_key(request) -> str:
     return key
 
 
+def shown(current: dict | None) -> dict | None:
+    """The interaction as the contract has it: the contract's members alone,
+    and a thumbnail only when it is a path of this site. What fails the test
+    is dropped, and the photo keeps its reference and its alt text."""
+    if current is None:
+        return None
+    shown = shape.only(current, shape.INTERACTION)
+    photos = []
+    for photo in shown.get("photos") or []:
+        allowed = {name: value for name, value in photo.items() if name in shape.PHOTO}
+        if not shape.site_path(allowed.get("thumb_url")):
+            allowed.pop("thumb_url", None)
+        photos.append(allowed)
+    shown["photos"] = photos
+    return shown
+
+
 class InterviewView(ApiView):
     """``GET``: the interaction shown now — or ``null``, with the state that says
     why none is. A retrieval is idempotent: nothing is answered twice."""
 
     def get(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
-        current = services.interaction(trip)
-        return JsonResponse({"interaction": current, "state": services.state(trip)})
+        return JsonResponse(
+            {
+                "interaction": shown(services.interaction(trip)),
+                "state": shape.only(services.state(trip), shape.STATE),
+            }
+        )
 
 
 class AnswerView(ApiView):
