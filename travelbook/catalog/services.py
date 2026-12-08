@@ -287,7 +287,11 @@ def text_problems(text: object) -> list[str]:
     found = []
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
-    if any(unicodedata.category(char) in ("Cc", "Cs") and char not in "\n\t" for char in text):
+    # A control or a format character: the invisible ones (zero width, bidi,
+    # the soft hyphen) can join two words into one and defeat the count.
+    if any(
+        unicodedata.category(char) in ("Cc", "Cs", "Cf") and char not in "\n\t" for char in text
+    ):
         found.append("the text holds a control character or a character that cannot be stored")
     return found
 

@@ -29,6 +29,7 @@ from tests.test_editorial_write_input import (
     sparse_plan,
     story_admits,
 )
+from travelbook.catalog import services as catalog
 from travelbook.contracts import reading
 from travelbook.core.refs import Ref
 from travelbook.editorial.write_validation import count_words, read_write, write_validator
@@ -681,7 +682,17 @@ def test_the_band_of_each_text_is_the_one_offered_for_its_own_type_and_role():
 # --- What a text may hold ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", ["Не только еда\x00", "Не только еда\r", "Не только еда\x7f"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Не только еда\x00",
+        "Не только еда\r",
+        "Не только еда\x7f",
+        "Не только еда\u202e",  # a bidi control: it can turn a line around
+        "Не\u200bтолько еда",  # zero width: it joins two words into one
+        "Не только еда\u00ad",  # the soft hyphen, invisible in the text
+    ],
+)
 def test_a_text_with_a_character_that_cannot_be_stored_is_refused(text):
     output = the_second()
     output["blocks"][0]["text"] = text
@@ -690,6 +701,18 @@ def test_a_text_with_a_character_that_cannot_be_stored_is_refused(text):
     assert problems[0].message == (
         "the text holds a control character or a character that cannot be stored"
     )
+
+
+def test_the_catalog_refuses_the_same_characters_in_a_stored_text():
+    """The same rule at the place that stores a text: what the validator
+    refuses, the catalog refuses again (``text_problems``)."""
+    assert catalog.text_problems("Не только еда") == []
+    assert catalog.text_problems("Не\u202eтолько еда") == [
+        "the text holds a control character or a character that cannot be stored"
+    ]
+    assert catalog.text_problems("Не\u200bтолько еда") == [
+        "the text holds a control character or a character that cannot be stored"
+    ]
 
 
 def test_line_breaks_and_tabulators_are_kept_as_they_are():

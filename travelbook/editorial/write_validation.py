@@ -221,7 +221,11 @@ def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
             f"text is {spec.words[0]} to {spec.words[1]} words, and a text within {slack} "
             f"word{'s' if slack != 1 else ''} of it is accepted",
         )
-    if any(unicodedata.category(char) in ("Cc", "Cs") and char not in "\n\t" for char in text):
+    # A control or a format character: the invisible ones (zero width, bidi,
+    # the soft hyphen) can join two words into one and defeat the count.
+    if any(
+        unicodedata.category(char) in ("Cc", "Cs", "Cf") and char not in "\n\t" for char in text
+    ):
         problems.add(
             f"{at}.text",
             "text",
