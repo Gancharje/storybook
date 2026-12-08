@@ -22,6 +22,7 @@ from tests.l2 import Job, Model, in_threes
 from tests.l2 import run as run_l2
 from tests.l3 import (
     MODEL,
+    P02,
     Grouped,
     Repairing,
     about,
@@ -147,16 +148,64 @@ def test_a_plan_counts_for_a_later_revision_while_its_grouping_stands(book):
 
 def test_what_the_interview_recorded_since_does_not_make_the_model_call_again(book):
     """A plan is used again while its grouping and its versions are in force:
-    a claim, a hero chosen and steps spent are context, not another plan."""
+    the steps spent and the heroes chosen since -- what a replan names in
+    its payload -- are context, not another plan."""
     trip = book.trip
     first = run(trip, Model(about))
     gateway = Gateway()
     handler = l3_job.make_handler(gateway, model_id=MODEL)
 
-    again = handler(type("Job", (), {"trip": trip, "revision": 1, "payload": {}, "attempts": 1})())
+    again = handler(
+        type(
+            "Job",
+            (),
+            {
+                "trip": trip,
+                "revision": 1,
+                "payload": {"spent_steps": 4, "selected_heroes": [book.aliases[P02]]},
+                "attempts": 1,
+            },
+        )()
+    )
 
     assert (again["reused"], again["plan_id"]) == (True, first["plan_id"])
     assert gateway.calls == 0
+
+
+def test_the_payload_of_a_replan_reaches_the_input(book):
+    """The steps spent and the heroes chosen -- what PR-11 hands over at a
+    replan -- reach the input the model is given: the budget is what
+    remains, and the heroes are named."""
+    trip = book.trip
+    gateway = Model(about)
+
+    result = run(trip, gateway, payload={"spent_steps": 4, "selected_heroes": [book.aliases[P02]]})
+
+    told = json.loads(gateway.asked[0].user)
+    assert told["budget"]["spent_steps"] == 4
+    assert told["budget"]["remaining_steps"] == 36
+    assert told["selected_heroes"] == [book.aliases[P02]]
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 0))
+
+
+def test_a_payload_that_makes_no_valid_request_is_refused_before_the_call(book):
+    """A step count that is not a whole number of steps, zero or more, and
+    heroes that are not a list of references: refused with 422
+    ``invalid_input``, the model asked for nothing, the reason kept."""
+    trip = book.trip
+    payloads = (
+        {"spent_steps": -1},
+        {"spent_steps": "four"},
+        {"spent_steps": True},
+        {"selected_heroes": "asset:p02"},
+    )
+    for payload in payloads:
+        gateway = Model(about)  # asked once, it fails the test
+        with pytest.raises(ApiError) as caught:
+            run(trip, gateway, payload=payload)
+        assert (caught.value.code, caught.value.status) == ("invalid_input", UNPROCESSABLE)
+        assert gateway.asked == []
+    assert counts(trip)[:2] == (0, len(payloads))
 
 
 def test_a_new_grouping_supersedes_the_plan(book):

@@ -141,6 +141,31 @@ def _keep_failure(
 # --- The job ------------------------------------------------------------------
 
 
+def _payload_of(job: Job) -> tuple[int, list[str]]:
+    """What a replan (PR-11) hands over: the steps already spent in the
+    interview and the heroes chosen so far. Both are optional -- an initial
+    plan spends nothing and names no hero -- and both are validated before
+    anything is sent: a payload that makes no valid request is refused, and
+    nothing is paid for it."""
+    payload = job.payload or {}
+    steps = payload.get("spent_steps", 0)
+    heroes = payload.get("selected_heroes", [])
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
+        raise ApiError(
+            "invalid_input",
+            "spent_steps is a whole number of steps, zero or more.",
+            errors.UNPROCESSABLE,
+            {"spent_steps": steps},
+        )
+    if not isinstance(heroes, list) or any(not isinstance(hero, str) for hero in heroes):
+        raise ApiError(
+            "invalid_input",
+            "selected_heroes is a list of the references of the photos chosen.",
+            errors.UNPROCESSABLE,
+        )
+    return steps, heroes
+
+
 def _result(plan, reused: bool) -> dict[str, Any]:
     """What the job keeps: the plan, how many funnels it holds, and the two
     orders. No text of the funnels."""
@@ -158,38 +183,41 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     """The handler of the job that plans the interview of a trip.
 
     The job names the revision it was made for in ``job.revision``; its
-    payload is not read. Nothing is asked of the model when the trip already
-    has an accepted plan for the grouping it holds now under the versions in
-    force. The paid call is made outside any transaction; the answer is
-    committed with the revision in force, or discarded with 409 when the
-    revision moved on. When the attempt fails, the reason is kept for the trip
-    and the error goes on to the runner.
+    payload may name the steps already spent and the heroes chosen so far --
+    what a replan (PR-11) hands over, validated here before anything is
+    sent, default none and zero. Nothing is asked of the model when the trip
+    already has an accepted plan for the grouping it holds now under the
+    versions in force. The paid call is made outside any transaction; the
+    answer is committed with the revision in force, or discarded with 409
+    when the revision moved on. When the attempt fails, the reason is kept
+    for the trip and the error goes on to the runner.
     """
 
     def plan(job: Job) -> Mapping[str, Any]:
         trip = job.trip
-        # Nothing is paid for a result that could not be written any more.
-        revision = trips.revision_in_force(trip, expected_revision=job.revision)
         versions = planning.versions_in_force(model_id)
-        # The barriers of L1 and L2: every active photo analysed, and the
-        # photos grouped as they are now -- or 409 and no call.
-        found = planning.snapshot(trip, grouping.versions_in_force())
-        again = planning.find_accepted(
-            trip,
-            input_hash=found.input_hash(),
-            prompt_version=versions.prompt_version,
-            config_version=versions.config_version,
-        )
-        if again is not None:
-            return _result(again, True)
         sent, calls = None, []
         try:
+            steps, heroes = _payload_of(job)
+            # Nothing is paid for a result that could not be written any more.
+            revision = trips.revision_in_force(trip, expected_revision=job.revision)
+            # The barriers of L1 and L2: every active photo analysed, and the
+            # photos grouped as they are now -- or 409 and no call.
+            found = planning.snapshot(
+                trip, grouping.versions_in_force(), spent_steps=steps, selected_heroes=heroes
+            )
+            again = planning.find_accepted(
+                trip,
+                input_hash=found.input_hash(),
+                prompt_version=versions.prompt_version,
+                config_version=versions.config_version,
+            )
+            if again is not None:
+                return _result(again, True)
             call = found.call()
             # What was sent is kept under the identity a plan of it would
-            # carry: the grouping, and the memories the answer may name. The
-            # compaction of a message that is over the budget cuts text only,
-            # never an identifier, so the identity is the compacted one too.
-            sent = l3.input_hash(call.context, memories=call.shown.memories)
+            # carry: the grouping, the scope and the language.
+            sent = l3.input_hash(call.context)
             # One call, within the budget of one call (spec/01): the rungs of
             # the compaction run before anything is sent, and what even the
             # last rung leaves over is refused here -- nothing is paid for an
@@ -211,6 +239,8 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 prompt_version=versions.prompt_version,
                 config_version=versions.config_version,
                 expected_revision=job.revision,
+                spent_steps=steps,
+                selected_heroes=heroes,
             )
             return _result(applied.plan, applied.reused)
         except Exception as error:

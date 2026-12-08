@@ -538,20 +538,22 @@ def serialize(context: Mapping[str, Any]) -> str:
     return json.dumps(context, ensure_ascii=False, separators=(",", ":"))
 
 
-def manifest(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> dict[str, Any]:
+def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
     """What identifies the input of a plan: the grouping in force as the
     model sees it -- each topic with the photos and the objects that are its
-    members --, the language, the scope and the memories the trip holds
-    active, by their ids. Identifiers only, never what was sent and never
-    what came back.
+    members --, the language and the scope. Identifiers only, never what was
+    sent and never what came back.
 
-    The memories are identity because a funnel may stand on one: a memory
-    the trip no longer holds active takes the plan out of force with it. The
-    claims, the heroes chosen so far, the existing requests and the budget
-    are context and not identity: they may change while the grouping stands,
-    and a plan is used again for as long as its grouping, its memories and
-    its versions are in force (spec/01, as an analysis of L1 counts for a
-    later revision).
+    The memories are not identity: the interview records them at its own
+    boundaries while the plan stands (that is by design, spec/01), and what
+    takes a plan out of force is a memory the plan itself stands on -- a
+    funnel scoped to one, or a reference inside one of its drafts -- going
+    or being corrected, which ``interview.planning`` checks against the
+    rows. The claims, the heroes chosen so far, the existing requests and
+    the budget are context as well: they may change while the grouping
+    stands, and a plan is used again for as long as its grouping and its
+    versions are in force (spec/01, as an analysis of L1 counts for a later
+    revision).
 
     Sorted by their identifiers: the same grouping is the same input in
     whatever order it is read.
@@ -559,7 +561,6 @@ def manifest(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> dic
     return {
         "language": context["language"],
         "scope": dict(context["scope"]),
-        "memories": sorted(memories),
         "topics": sorted(
             (
                 {
@@ -576,12 +577,12 @@ def manifest(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> dic
     }
 
 
-def input_hash(context: Mapping[str, Any], *, memories: Iterable[str] = ()) -> str:
+def input_hash(context: Mapping[str, Any]) -> str:
     """SHA-256 of the manifest of the input. What identifies a plan together
-    with its versions: the same grouping, memories, scope and language is the
-    same input, whatever the order of the database."""
+    with its versions: the same grouping, scope and language is the same
+    input, whatever the order of the database."""
     document = json.dumps(
-        manifest(context, memories=memories),
+        manifest(context),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

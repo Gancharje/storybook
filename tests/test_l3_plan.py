@@ -156,11 +156,7 @@ def test_the_plan_is_stored_exactly_as_the_answer_gave_it(book):
         versions.config_version,
     )
     assert len(plan.model_call_ids) == 1
-    assert (
-        plan.input_hash
-        == found.input_hash()
-        == l3.input_hash(found.context, memories=found.memories)
-    )
+    assert plan.input_hash == found.input_hash() == l3.input_hash(found.context)
     assert (plan.active_order, plan.backlog_order) == (["f01"], ["m01"])
 
     funnels = list(plan.funnels.order_by("position"))
@@ -936,20 +932,39 @@ def test_the_overview_says_what_is_in_force(book):
     assert (late["state"], late["plan_id"]) == ("current", str(plan.id))
 
 
-def test_a_memory_taken_out_of_force_takes_the_plan_with_it(book):
-    """A funnel may stand on a memory, so the memories the trip holds active
-    are part of what identifies the input: a memory the trip no longer holds
-    active leaves the plan in no force, and the interview waits for a new
-    plan instead of asking about a memory that is gone."""
-    memory = book.remember()
+def test_a_memory_the_plan_does_not_stand_on_leaves_it_in_force(book):
+    """The interview records memories at its own boundaries while the plan
+    stands -- that is by design (spec/01) -- and a plan is not replanned
+    after every boundary. A memory the plan does not stand on, arriving or
+    leaving, leaves it in force: this plan names no memory at all."""
+    trip = book.trip
+    plain = applied(book, about_prompt(book)).plan
+    memory = book.remember("m01")
+    assert planning.in_force(trip) == plain
+    Memory.objects.filter(pk=memory.pk).update(active=False)
+    assert planning.in_force(trip) == plain
+    assert planning.barrier(trip, book.versions()) == plain
+
+
+def test_a_memory_the_plan_stands_on_takes_it_out_of_force_when_it_is_gone(book):
+    """A funnel scoped to a memory, or a draft that names one, stands the
+    plan on it: when that memory is gone or was corrected, the plan is out
+    of force and the interview waits for a new one -- instead of asking
+    about a memory that is not there. A memory the plan does not stand on
+    does not, and the rows stay as they were."""
+    trip = book.trip
+    memory = book.remember("m01")
     plan = applied(book, planned(book)).plan
-    assert planning.in_force(book.trip) == plan
+    assert planning.in_force(trip) == plan
+    # Another memory arrives at a boundary: the plan stands.
+    book.remember("m02")
+    assert planning.in_force(trip) == plan
 
     Memory.objects.filter(pk=memory.pk).update(active=False)
 
-    assert planning.in_force(book.trip) is None
+    assert planning.in_force(trip) is None
     with pytest.raises(planning.PlanningBlocked) as caught:
-        planning.barrier(book.trip, book.versions())
+        planning.barrier(trip, book.versions())
     assert caught.value.details == {"reason": "stale"}
     # Nothing was deleted: the plan stands as a record of what was planned.
     assert Plan.objects.get(pk=plan.pk).status == ACCEPTED

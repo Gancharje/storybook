@@ -322,19 +322,17 @@ def test_the_input_hash_identifies_the_grouping_the_scope_and_the_language():
     assert l3.input_hash(elsewhere.context()) != l3.input_hash(context)
     smaller = l3.Input(found.language, found.scope, (found.topics[0],))
     assert l3.input_hash(smaller.context()) != l3.input_hash(context)
-    # The memories the answer may stand a funnel on are identity too.
-    remembered = l3.input_hash(context, memories=[MEMORY])
-    assert remembered != l3.input_hash(context)
-    assert remembered == l3.input_hash(found.context(), memories=[MEMORY])
-    assert l3.input_hash(context, memories=["memory:a01", "memory:a02"]) == l3.input_hash(
-        context, memories=["memory:a02", "memory:a01"]
-    )
+    # The memories the trip holds are not identity: the interview records
+    # them while the plan stands, and what is checked is the memories the
+    # plan itself stands on (ADR-0039).
+    assert l3.manifest(context) == l3.manifest(found.context())
 
 
 def test_what_the_interview_recorded_since_does_not_change_the_identity():
-    """Claims, heroes, requests and the budget are context: a plan is used
-    again while its grouping and its versions are in force. The memories are
-    not context: a funnel may stand on one."""
+    """Claims, heroes, requests, the budget and the memories are context: a
+    plan is used again while its grouping and its versions are in force.
+    What a memory takes out of force is the plan that stands on it, checked
+    against the rows (``interview.planning``), not the input."""
     found = source()
     changed = l3.Input(
         found.language,
@@ -369,7 +367,6 @@ def test_what_the_interview_recorded_since_does_not_change_the_identity():
     )
     assert l3.input_hash(changed.context()) == l3.input_hash(found.context())
     assert changed.context() != found.context()
-    assert l3.input_hash(found.context(), memories=[MEMORY]) != l3.input_hash(found.context())
 
 
 def test_the_manifest_holds_identifiers_only():
@@ -377,7 +374,6 @@ def test_the_manifest_holds_identifiers_only():
     assert manifest == {
         "language": "ru",
         "scope": {"kind": "trip", "ref": str(TRIP_CONTEXT)},
-        "memories": [],
         "topics": [
             {
                 "id": TOPIC,
@@ -388,8 +384,6 @@ def test_the_manifest_holds_identifiers_only():
         ],
     }
     assert "Чашка" not in json.dumps(manifest, ensure_ascii=False)
-    named = l3.manifest(source().context(), memories=["memory:m02", MEMORY])
-    assert named["memories"] == [MEMORY, "memory:m02"]
 
 
 def test_the_selector_names_the_plan_or_the_branch():
