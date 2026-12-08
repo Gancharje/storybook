@@ -222,14 +222,6 @@ def read_again(trip, r: dict[str, str], component_type: str, payload: dict, **ch
     ]
 
 
-def loosened(request: ComponentRequest, payload: dict) -> ComponentRequest:
-    """The stored request with another payload, written as the row alone: for
-    the one correct payload the services of this branch refuse and main stores
-    (an artifact that names no object). The materialization is what is tested."""
-    ComponentRequest.objects.filter(pk=request.pk).update(payload=payload)
-    return ComponentRequest.objects.get(pk=request.pk)
-
-
 def flagged(found: artwork.Availability) -> dict[str, bool]:
     return found.as_json()["flags"]
 
@@ -339,6 +331,31 @@ def test_every_type_validates_with_a_correct_payload(component_type):
     assert [problem.code for problem in payload_problems(component_type, wrong_payload)] == [
         "unknown_field"
     ]
+    # And a wrong value, not only an extra member: a member of a correct
+    # payload given a value of another shape is refused by its name.
+    payload = payloads(EXAMPLE)[component_type]
+    for name, value in payload.items():
+        if name == "type":
+            continue
+        broken = dict(payload)
+        if isinstance(value, str):
+            broken[name] = 12345
+        elif value is None:
+            # A member that may be none says "nothing" with null; the
+            # contract takes a string, a number or a boolean beside -- never
+            # an object.
+            broken[name] = {"not": "there"}
+        elif isinstance(value, bool):
+            broken[name] = "neither"
+        elif isinstance(value, int | float):
+            broken[name] = {"not": "a number"}
+        elif isinstance(value, list):
+            broken[name] = "not a list"
+        else:
+            broken[name] = "not an object"
+        found = payload_problems(component_type, broken)
+        assert found, (component_type, name)
+        assert found[0].path.startswith(f"$.payload.{name}"), (component_type, name)
 
 
 def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
@@ -460,11 +477,7 @@ def test_an_object_shown_lies_in_the_photo_it_names_and_was_located(world, trip,
     ]
     # An artifact may name no object at all.
     found = artwork.materialize(
-        trip,
-        loosened(
-            ask(trip, r, "V12"),
-            {"asset_id": r["p01"], "object_ref": None},
-        ),
+        trip, wrong(trip, r, "V12", {"asset_id": r["p01"], "object_ref": None})
     )
     assert (found.payload, found.resolved["object_ref"]) == ((), None)
     assert read_again(trip, r, "V12", {"asset_id": r["p02"], "object_ref": r["cup"]}) == [
