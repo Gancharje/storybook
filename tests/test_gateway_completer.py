@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from django.utils import timezone
 
 from tests.test_gateway_transport import Scripted as BaseScripted
 from tests.test_gateway_transport import answer
@@ -20,8 +21,9 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway import completer, config
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
-from travelbook.gateway.models import ModelCall
+from travelbook.gateway.models import ModelCall, Status
 from travelbook.gateway.transport import FixtureTransport, TransportError, Usage
+from travelbook.jobs import runner
 from travelbook.jobs.models import Job
 
 HERE = Path(__file__).resolve().parent
@@ -387,6 +389,55 @@ def test_the_retry_after_of_a_rate_limit_is_kept(snapshot):
     with pytest.raises(ApiError) as caught:
         asking(Scripted(TransportError("rate_limited")))(review(), trip=None, schema="l5_review")
     assert caught.value.details["retry_after"] is None
+
+
+@pytest.mark.django_db
+def test_the_wait_of_a_rate_limit_reaches_the_job_runner(snapshot, trip):
+    """The real error of the completer, passed to the runner: the job is asked
+    again after the seconds the provider named, never earlier (PR-06 review
+    M1: the runner read a name the completer never wrote)."""
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="0" * 64,
+        max_attempts=3,
+    )
+    script = Scripted(TransportError("rate_limited", retry_after=7.5), answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script)(review(), trip=trip, schema="l5_review", job=job)
+    error = caught.value
+
+    assert error.code == "rate_limited" and error.retryable is True
+    assert error.details["retry_after"] == 8  # whole seconds, never rounded down
+    seconds = error.details["retry_after_seconds"]
+    assert 7.5 <= seconds <= 10.0  # the asked seconds, with the jitter of a third
+    wait = runner.asked_wait(error)
+    assert wait is not None and wait.total_seconds() >= 7.5
+
+    now = timezone.now()
+    verdict = runner._verdict(job, error, now)
+    assert (verdict["status"], verdict["retryable"]) == (Status.FAILED, True)
+    assert verdict["retry_after"] is not None
+    assert (verdict["retry_after"] - now).total_seconds() >= 7.5
+
+
+@pytest.mark.django_db
+def test_a_rate_limit_without_a_wait_takes_the_backoff(snapshot, trip):
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="0" * 64,
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(TransportError("rate_limited"), answer(GOOD)))(
+            review(), trip=trip, schema="l5_review", job=job
+        )
+    assert caught.value.details["retry_after"] is None
+    assert "retry_after_seconds" not in caught.value.details
+    assert runner.asked_wait(caught.value) is None  # the runner falls back to its backoff
 
 
 @pytest.mark.django_db

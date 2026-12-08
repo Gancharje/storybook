@@ -80,6 +80,7 @@ from travelbook.gateway.transport import (
     fingerprint,
     messages,
 )
+from travelbook.jobs import clock
 
 logger = logging.getLogger(__name__)
 
@@ -257,6 +258,13 @@ def api_error(
     if category == RATE_LIMITED:
         # Whole seconds, never rounded down; None when the provider gave none.
         details["retry_after"] = None if retry_after is None else math.ceil(retry_after)
+        if retry_after is not None:
+            # What the job runner waits: the provider's delay and a jitter of
+            # at most a third of it, so that what was refused together does
+            # not ask again all at one moment. The draw comes from the jobs
+            # clock: the system's source, so that workers that start together
+            # do not draw one sequence.
+            details["retry_after_seconds"] = retry_after + clock.uniform(0, retry_after / 3)
     return ApiError(code, message, status, details, retryable=retryable, job_id=job_id)
 
 
