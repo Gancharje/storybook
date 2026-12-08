@@ -32,6 +32,9 @@ FIXTURES = Path(__file__).parent / "fixtures" / "templates"
 TEMPLATES_DIR = library.TEMPLATES
 
 ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+# The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
+NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
+LIBRARY_IDS = ALL_IDS + NEW_IDS
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -91,6 +94,68 @@ GOLDEN_RECTS = {
     ("S06", "story"): (14, 86, 152, 49),
     ("S06", "h2"): (14, 146, 152, 20),
     ("S06", "story2"): (14, 170, 152, 52),
+    # The authored pages of PR-24: pinned like the golden ones, so a drifted
+    # rectangle fails here and not only in the renderer.
+    ("V01", "title"): (14, 21, 152, 30),
+    ("V01", "hero_full"): (14, 61, 152, 161),
+    ("V01", "hero_cap"): (14, 61, 152, 106),
+    ("V01", "cap"): (14, 175, 152, 40),
+    ("V02", "title"): (14, 21, 152, 28),
+    ("V02", "p1w"): (14, 58, 152, 70),
+    ("V02", "p1w_cap"): (14, 130, 152, 12),
+    ("V02", "p2w"): (14, 148, 152, 54),
+    ("V02", "p2w_cap"): (14, 204, 152, 12),
+    ("V02", "p1"): (14, 58, 75, 62),
+    ("V02", "p1_cap"): (14, 122, 75, 12),
+    ("V02", "p2"): (91, 58, 75, 62),
+    ("V02", "p2_cap"): (91, 122, 75, 12),
+    ("V02", "p3_wide"): (14, 146, 152, 58),
+    ("V02", "p3w_cap"): (14, 206, 152, 12),
+    ("V02", "p3"): (14, 146, 75, 58),
+    ("V02", "p3_cap"): (14, 206, 75, 12),
+    ("V02", "p4"): (91, 146, 75, 58),
+    ("V02", "p4_cap"): (91, 206, 75, 12),
+    ("A04", "title"): (14, 21, 152, 28),
+    ("A04", "impression"): (14, 58, 152, 34),
+    ("A04", "hero"): (14, 96, 100, 126),
+    ("A04", "d1"): (118, 96, 48, 70),
+    ("A04", "d1_caption"): (118, 168, 48, 24),
+    ("A05", "title"): (14, 21, 152, 28),
+    ("A05", "hero"): (14, 58, 152, 116),
+    ("A05", "impression"): (14, 182, 152, 38),
+    ("A06", "title"): (14, 21, 152, 28),
+    ("A06", "hero"): (14, 58, 152, 78),
+    ("A06", "d1"): (14, 142, 74, 56),
+    ("A06", "d1_caption"): (14, 200, 74, 20),
+    ("A06", "d2"): (92, 142, 74, 56),
+    ("A06", "d2_caption"): (92, 200, 74, 20),
+    ("A07", "title"): (14, 21, 152, 28),
+    ("A07", "hero"): (14, 58, 96, 144),
+    ("A07", "cap"): (14, 206, 96, 16),
+    ("A07", "note"): (114, 58, 52, 116),
+    ("A07", "meta"): (114, 182, 52, 20),
+    ("A08", "header"): (30, 14, 120, 26),
+    ("A08", "title"): (14, 50, 152, 30),
+    ("A08", "hero"): (14, 92, 152, 114),
+    ("C01", "title"): (14, 21, 152, 28),
+    ("C01", "i1"): (14, 58, 70, 120),
+    ("C01", "i1_cap"): (14, 182, 70, 32),
+    ("C01", "i2"): (96, 58, 70, 120),
+    ("C01", "i2_cap"): (96, 182, 70, 32),
+    ("C02", "title"): (14, 21, 152, 28),
+    ("C02", "i1"): (14, 58, 100, 36),
+    ("C02", "c1"): (118, 58, 48, 36),
+    ("C02", "i2"): (14, 100, 100, 36),
+    ("C02", "c2"): (118, 100, 48, 36),
+    ("C02", "i3"): (14, 142, 100, 36),
+    ("C02", "c3"): (118, 142, 48, 36),
+    ("C02", "i4"): (14, 184, 100, 36),
+    ("C02", "c4"): (118, 184, 48, 36),
+    ("I01P", "title"): (14, 21, 152, 28),
+    ("I01P", "subject"): (14, 58, 152, 78),
+    ("I01P", "subject_cap"): (14, 138, 152, 14),
+    ("I01P", "rating"): (14, 158, 152, 28),
+    ("I01P", "impression"): (14, 192, 152, 28),
 }
 
 # The v0.3 rules (two corners); a line is one zero extent.
@@ -109,6 +174,17 @@ GOLDEN_DECOR = {
     ("S05", "rule_2"): (14, 108, 166, 108),
     ("S05", "rule_3"): (14, 161, 166, 161),
     ("S06", "rule_1"): (14, 139, 166, 139),
+    # The authored rules of PR-24's pages, pinned like the golden ones.
+    ("V01", "rule_1"): (14, 55, 166, 55),
+    ("V02", "rule_1"): (14, 52, 166, 52),
+    ("A04", "rule_1"): (14, 52, 166, 52),
+    ("A05", "rule_1"): (14, 52, 166, 52),
+    ("A06", "rule_1"): (14, 52, 166, 52),
+    ("A07", "rule_1"): (14, 52, 166, 52),
+    ("A08", "rule_1"): (14, 86, 166, 86),
+    ("C01", "rule_1"): (14, 52, 166, 52),
+    ("C02", "rule_1"): (14, 52, 166, 52),
+    ("I01P", "rule_1"): (14, 52, 166, 52),
 }
 
 # Family and density as the v0.3 reference carries them.
@@ -184,16 +260,17 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
         library._packaged.cache_clear()
 
 
-def test_the_library_holds_exactly_the_ten_golden_templates():
-    assert library.templates().keys() == set(ALL_IDS)
-    assert len(library.load()) == 10
-    assert library.template("A01") is not None
+def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
+    assert library.templates().keys() == set(LIBRARY_IDS)
+    assert len(library.load()) == len(LIBRARY_IDS)
+    for template_id in ALL_IDS:
+        assert library.template(template_id) is not None
     assert library.template("A99") is None
     assert library.template(3) is None
 
 
 def test_the_package_directory_holds_one_file_per_template():
-    expected = {f"{tid}.json" for tid in ALL_IDS} | {
+    expected = {f"{tid}.json" for tid in LIBRARY_IDS} | {
         "styles.json",
         "styles.schema.json",
         "library.schema.json",
@@ -214,7 +291,9 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
 
 
-def test_the_golden_rectangles_are_the_v03_millimetres():
+def test_the_library_rectangles_are_the_pinned_millimetres():
+    """The ten golden geometries and, since PR-24, the authored pages around
+    them: every rectangle of the library is pinned here."""
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
         for template in library.templates().values()
@@ -223,7 +302,7 @@ def test_the_golden_rectangles_are_the_v03_millimetres():
     assert found == GOLDEN_RECTS
 
 
-def test_the_golden_rules_are_the_v03_lines_of_the_template():
+def test_the_rules_are_the_pinned_lines_of_their_templates():
     found = {
         (template.id, decoration.id): (
             decoration.rect.x,
@@ -242,9 +321,9 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             assert decoration.owner == template.owner
 
 
-def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
-    for template in library.templates().values():
-        for slot in template.page().slots:
+def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
+    for template_id in ALL_IDS:
+        for slot in library.template(template_id).page().slots:
             assert slot.required is True
             if slot.label is not None:
                 # the one authored exception: the label of the generated
@@ -262,6 +341,32 @@ def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
                 assert slot.min_dpi is None  # a warning target, not demanded of vectors
                 if slot.fit is not None:
                     assert slot.fit in library.FITS
+
+
+def test_a_pr24_slot_is_required_when_every_variant_carries_it():
+    """The variant rule of PR-24: a slot a declared variant omits is optional
+    content that lives in the variants naming it; the loader refuses a slot
+    no variant carries and a variant missing a required slot at load."""
+    for template_id in NEW_IDS:
+        template = library.template(template_id)
+        for slot in template.page().slots:
+            if slot.label is not None:
+                assert slot.z_index == 11
+            else:
+                assert slot.z_index == 10
+            if slot.is_text:
+                assert slot.min_dpi is None
+                assert slot.style in library.styles()
+            elif slot.is_raster:
+                assert slot.min_dpi == 300
+                assert slot.fit in library.FITS
+            else:
+                assert slot.is_vector
+                assert slot.min_dpi is None
+                if slot.fit is not None:
+                    assert slot.fit in library.FITS
+            everywhere = all(slot.id in variant.slots for variant in template.variants)
+            assert slot.required is (not template.variants or everywhere)
 
 
 def test_the_style_tokens_of_v03_are_the_shared_table():
@@ -903,6 +1008,67 @@ GOLDEN_PAIRS = {
     ("S06", "story"): (("T07", "story"),),
     ("S06", "h2"): (("T10", "title"),),
     ("S06", "story2"): (("T07", "story_2"),),
+    # The authored pages of PR-24, in the same complete table.
+    ("V01", "title"): TITLE_PAIRS,
+    ("V01", "hero_full"): (("V01", "hero"), ("V07", "hero")),
+    ("V01", "hero_cap"): (("V01", "hero"), ("V07", "hero")),
+    ("V01", "cap"): (*CAPTION_PAIRS, ("T05", "impression"), ("T02", "intro")),
+    ("V02", "title"): TITLE_PAIRS,
+    ("V02", "p1w"): COLLECTION_PAIRS,
+    ("V02", "p1w_cap"): CAPTION_PAIRS,
+    ("V02", "p2w"): COLLECTION_PAIRS,
+    ("V02", "p2w_cap"): CAPTION_PAIRS,
+    ("V02", "p1"): COLLECTION_PAIRS,
+    ("V02", "p1_cap"): CAPTION_PAIRS,
+    ("V02", "p2"): COLLECTION_PAIRS,
+    ("V02", "p2_cap"): CAPTION_PAIRS,
+    ("V02", "p3_wide"): COLLECTION_PAIRS,
+    ("V02", "p3w_cap"): CAPTION_PAIRS,
+    ("V02", "p3"): COLLECTION_PAIRS,
+    ("V02", "p3_cap"): CAPTION_PAIRS,
+    ("V02", "p4"): COLLECTION_PAIRS,
+    ("V02", "p4_cap"): CAPTION_PAIRS,
+    ("A04", "title"): TITLE_PAIRS,
+    ("A04", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A04", "hero"): (("V01", "hero"),),
+    ("A04", "d1"): DETAIL_PAIRS,
+    ("A04", "d1_caption"): CAPTION_PAIRS,
+    ("A05", "title"): TITLE_PAIRS,
+    ("A05", "hero"): (("V01", "hero"),),
+    ("A05", "impression"): (("T05", "impression"), ("T02", "intro")),
+    ("A06", "title"): TITLE_PAIRS,
+    ("A06", "hero"): (("V01", "hero"),),
+    ("A06", "d1"): DETAIL_PAIRS,
+    ("A06", "d1_caption"): CAPTION_PAIRS,
+    ("A06", "d2"): DETAIL_PAIRS,
+    ("A06", "d2_caption"): CAPTION_PAIRS,
+    ("A07", "title"): TITLE_PAIRS,
+    ("A07", "hero"): (("V01", "hero"),),
+    ("A07", "cap"): CAPTION_PAIRS,
+    ("A07", "note"): (("T05", "impression"), ("T02", "intro")),
+    ("A07", "meta"): (("T09", "meta"),),
+    ("A08", "header"): (("V06", "header_art"),),
+    ("A08", "title"): TITLE_PAIRS,
+    ("A08", "hero"): (("V01", "hero"),),
+    ("C01", "title"): TITLE_PAIRS,
+    ("C01", "i1"): COLLECTION_PAIRS,
+    ("C01", "i1_cap"): CAPTION_PAIRS,
+    ("C01", "i2"): COLLECTION_PAIRS,
+    ("C01", "i2_cap"): CAPTION_PAIRS,
+    ("C02", "title"): TITLE_PAIRS,
+    ("C02", "i1"): COLLECTION_PAIRS,
+    ("C02", "c1"): CAPTION_PAIRS,
+    ("C02", "i2"): COLLECTION_PAIRS,
+    ("C02", "c2"): CAPTION_PAIRS,
+    ("C02", "i3"): COLLECTION_PAIRS,
+    ("C02", "c3"): CAPTION_PAIRS,
+    ("C02", "i4"): COLLECTION_PAIRS,
+    ("C02", "c4"): CAPTION_PAIRS,
+    ("I01P", "title"): TITLE_PAIRS,
+    ("I01P", "subject"): (("V01", "detail"),),
+    ("I01P", "subject_cap"): CAPTION_PAIRS,
+    ("I01P", "rating"): (("I01", "rating"), ("I02", "sensory"), ("I03", "favorite")),
+    ("I01P", "impression"): (("T05", "impression"),),
 }
 
 # The target of every binding a slot of the library carries:
@@ -928,6 +1094,26 @@ GOLDEN_BINDINGS = {
     ("S06", "h2"): (None, (), "story2", None),
     ("S06", "story"): ("h1", (), None, None),
     ("S06", "story2"): ("h2", (), None, None),
+    # The authored bindings of PR-24's pages, in the same complete table.
+    ("V01", "cap"): ("hero_cap", ("caption",), None, None),
+    ("V02", "p1w_cap"): ("p1w", (), None, None),
+    ("V02", "p2w_cap"): ("p2w", (), None, None),
+    ("V02", "p1_cap"): ("p1", (), None, None),
+    ("V02", "p2_cap"): ("p2", (), None, None),
+    ("V02", "p3w_cap"): ("p3_wide", (), None, None),
+    ("V02", "p3_cap"): ("p3", (), None, None),
+    ("V02", "p4_cap"): ("p4", (), None, None),
+    ("A04", "d1_caption"): ("d1", (), None, None),
+    ("A06", "d1_caption"): ("d1", (), None, None),
+    ("A06", "d2_caption"): ("d2", (), None, None),
+    ("A07", "cap"): ("hero", (), None, None),
+    ("C01", "i1_cap"): ("i1", (), None, None),
+    ("C01", "i2_cap"): ("i2", (), None, None),
+    ("C02", "c1"): ("i1", (), None, None),
+    ("C02", "c2"): ("i2", (), None, None),
+    ("C02", "c3"): ("i3", (), None, None),
+    ("C02", "c4"): ("i4", (), None, None),
+    ("I01P", "subject_cap"): ("subject", (), None, None),
 }
 
 # The six slots that contracts/MIGRATION_NOTES.md moves away from the
@@ -959,11 +1145,15 @@ def test_the_ten_documents_match_the_copied_reference():
     reference ran only where a developer had set TRAVELBOOK_HANDOFF_DIR. The
     registered copy is compared always: geometry, the style and the mode of
     every slot, and the accepted pairs, with the migrated and the added
-    slots in explicit tables."""
+    slots in explicit tables. The reference carries the ten v0.3 pages; the
+    documents PR-24 added are additions the comparison does not judge."""
     reference = json.loads(REFERENCE.read_bytes())
     assert reference["page_mm"] == [180, 240]
     assert reference["safe_mm"] == [14, 14, 166, 222]
-    assert len(reference["templates"]) == len(library.templates()) == 10
+    assert len(reference["templates"]) == 10
+    assert {tref["id"] for tref in reference["templates"]} == set(ALL_IDS)
+    assert set(ALL_IDS) <= set(library.templates())
+    assert len(library.templates()) == len(LIBRARY_IDS)
     for tref in reference["templates"]:
         template = library.template(tref["id"])
         assert template is not None, tref["id"]

@@ -34,16 +34,16 @@ PRODUCIBLE = (
     | {f"I0{number}" for number in range(1, 10)}
 )
 
-# The measured floors of the shared type table: a slot set in a role's type
-# size must hold at least this many lines and characters of that role
-# (capacity(), pinned fonts). A template whose slot cannot is refused here.
+# The floors the shared type table must hold, per style token, measured with
+# the Cyrillic estimate of PR-23's capacity() over the narrowest slot each
+# style is set in on these pages. A pin of today's pages, not yet a role
+# contract: M3 of the review derives the floors from the contracts.
 MINIMUM_HOLD = {
     "title": (2, 50),
-    "title_small": (2, 40),
-    "caption": (2, 90),
-    "body": (4, 140),
-    "intro": (5, 320),
-    "small": (5, 170),
+    "caption": (2, 78),
+    "body": (4, 130),
+    "intro": (5, 291),
+    "small": (5, 152),
 }
 
 # Texts measured to fit, one for the narrowest slot of each kind a page asks
@@ -440,7 +440,7 @@ def test_a_text_slot_holds_its_role_minimum_measured(template_id):
             continue
         spec = library.text_spec(slot, slot.style)
         minimum_lines, minimum_characters = MINIMUM_HOLD[slot.style]
-        found = capacity.capacity(spec)
+        found = capacity.capacity(spec, script="cyrillic")
         assert found.lines >= minimum_lines, (template_id, slot.id, found)
         assert found.characters >= minimum_characters, (template_id, slot.id, found)
 
