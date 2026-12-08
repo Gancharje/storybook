@@ -166,9 +166,7 @@ def test_save_as_writes_under_its_key_and_replaces_it_in_one_move(local):
     with local.open(key) as handle:
         assert handle.read() == b"second"
     written = [
-        path.relative_to(local.root).as_posix()
-        for path in local.root.rglob("*")
-        if path.is_file()
+        path.relative_to(local.root).as_posix() for path in local.root.rglob("*") if path.is_file()
     ]
     assert written == [key]
 

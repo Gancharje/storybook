@@ -1580,9 +1580,12 @@ the integration has a contract to be checked against.
 5. The paid call runs outside any transaction: the handler refuses to run
    inside an atomic block, before it reads the revision in force — the read
    locks the row of the trip (`ADR-0032`, item 8), and a lock held over a
-   model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` is refused
-   when a handler is made, where the runner registers them: a failed attempt
-   cannot name a model that was never configured.
+   model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` — or an
+   explicitly blank model id — is refused when a handler is made, where the
+   runner registers them: a failed attempt cannot name a model that was
+   never configured. Without a model the progress route answers 503
+   `not_configured` and the page renders the same message, instead of a 500
+   that hides it.
 6. A new generation supersedes the earlier one, and an earlier version
    coming back takes its generation back into force: in both reuse paths
    (the handler's check before anything is paid and `accept`'s under the
@@ -1605,7 +1608,13 @@ the integration has a contract to be checked against.
    analysis is written under a key derived from the analysis itself
    (`core.storage.derived_key`, written through `LocalStorage.save_as`): a
    second run replaces the same file instead of leaving a new one behind
-   every run. It does not count against the byte quota.
+   every run. It does not count against the byte quota, and what it wrote is
+   not taken back by this pull request: the overlays of superseded
+   generations, of removed photos and of deleted trips stay on the disk until
+   the cleanup job reclaims them (PR-30). `save_as` is on the local backend
+   only, and the interface of the storage (`PrivateStorage`) stays as it was:
+   a derived file under a given name is what the local disk alone is asked
+   for, until a second backend exists.
 9. A photo is read only as PR-04 keeps it: the oriented proxy by its key,
    under the photo's own trip, and its dimensions as the proxy's — never an
    original, never an address.
@@ -1613,14 +1622,17 @@ the integration has a contract to be checked against.
 **Waiting for integration.** The registration of the `l1` and `l1_barrier`
 handlers with the runner of PR-05, which calls them after its commit. The
 two meanings of a 409 from this module: `conflict` — the revision moved on
-or the photo is gone, a stale result that is thrown away and retried by the
-runner's judgement; `analysis_incomplete` — the barrier blocks, and what is
-run again is the photos that are not accepted, never one that is. A second
-worker for the same photo while the first is in flight is not yet reserved
-by a runner: the writer's lock makes the second store nothing, but it still
-pays for its call. `trips.services.assets_ready` hands over the photos that
-are `ready`; a photo still being normalised joins the count when it is
-ready, and the barrier passes at the count of that moment.
+(a stale result, thrown away), the photo was removed, or the photo is not
+ready yet — the details say which (`reason: removed` / `reason: not_ready`,
+or the revision that is in force), and the runner can tell the three apart;
+`analysis_incomplete` — the barrier blocks, and what is run again is the
+photos that are not accepted, never one that is. A second worker for the
+same photo while the first is in flight is not yet reserved by a runner:
+the writer's lock makes the second store nothing, but it still pays for its
+call. `trips.services.assets_active` counts every photo that is not
+removed, whatever its readiness, so the barrier refuses while a photo of
+the trip is not ready yet; what the analysis may open stays
+`trips.services.assets_ready`, and PR-05 brings the statuses between.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the

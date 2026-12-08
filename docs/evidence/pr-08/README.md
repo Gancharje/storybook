@@ -1,0 +1,86 @@
+# PR-08 — L1 real visual analysis pipeline: evidence
+
+**SYNTHETIC TEST ONLY.** Nothing here is a photograph or anybody's data: the
+photos of the tests are drawn by `tests/tools/make_photos.py`, the outputs of
+L1 are hand-authored fixtures (`tests/fixtures/handoff/l1/`), and no model was
+ever called on this branch. `overlay-example.png` is drawn from those fixtures.
+
+## What was built
+
+The L1 layer of `travelbook/knowledge`: the prompt and the versions of an
+analysis (`l1.py`), the job of one photo and the barrier (`l1_job.py`), the
+writer of the records (`analysis.py`), the bbox QA overlay
+(`overlay.py`, `manage.py l1_overlay`), and the progress route and page
+(`api/l1.py`, `web/l1.py`). The records live in `travelbook/knowledge/models.py`;
+the decisions are `docs/decisions.md`, ADR-0037. The gate of the storage rule
+is `contracts.checks.unstorable` — the one rule of a storable text, said by
+the validator, applied by the knowledge services and by the catalog's
+`text_problems`.
+
+## What was tested (all offline, against the lane's own database)
+
+- The validator and the prompt: what the host accepts of an output of L1
+  (`tests/test_l1_validate.py`), what the model is sent
+  (`tests/test_l1_prompt.py`).
+- The job end to end (`tests/test_l1_pipeline.py`): what is stored — the
+  analysis, observations, object candidates, evidence with provenance, the
+  requests — that refused outputs, moved revisions and removed photos leave
+  nothing behind, the record is written once down to a trigger, two writers
+  for one photo store one analysis, exactly one generation of an analysis is
+  in force whichever prompt version is back (the test runs A, B, then A
+  again), and every generation makes the request for the photo itself. The
+  parity property has its own tests: what the pre-call validator refuses, the
+  writer refuses with the same verdict, per fixture case and for the cases of
+  the two review rounds (forward request references, unstorable characters in
+  every free text).
+- The barrier (`tests/test_l1_barrier.py`): the counts, what is run again, the
+  photos that are not ready yet (the barrier refuses while any active photo is
+  not ready), removed photos, and the real road of the retry.
+- The progress route and page (`tests/test_l1_progress.py`), on real photos;
+  the overlay command and its picture (`tests/test_l1_overlay.py`); the
+  storage keys (`tests/test_storage.py`); the blank-setting refusals and the
+  503 of a deployment without a model; the migrations, the architecture map
+  and the knowledge services (`tests/test_migrations.py`,
+  `tests/test_architecture.py`, `tests/test_knowledge.py`).
+
+Two independent reviews were fixed in this branch: the first (9 findings) and
+the second (FIX FIRST — 0 high, 4 medium, 11 low; the Lead's rulings bind).
+Each finding has its regression test or the change it names.
+
+## Commands (development machine, lane database `lane_b8`)
+
+    bash ../../lanes/t.sh B8 tests/test_l1_validate.py tests/test_l1_prompt.py \
+      tests/test_l1_pipeline.py tests/test_l1_barrier.py tests/test_l1_progress.py \
+      tests/test_l1_overlay.py tests/test_knowledge.py tests/test_architecture.py \
+      tests/test_migrations.py -q
+    → 332 passed, exit 0
+    bash ../../lanes/t.sh B8 -q -p no:cacheprovider        # the full suite, once
+    → 1436 passed, 10 skipped, 184 subtests passed, exit 0
+    ruff check . ; ruff format --check . ; makemigrations --check --dry-run
+    python -I tools/test_check_engineering_kit.py ; python -I tools/check_engineering_kit.py .
+
+## The overlay artifact
+
+`overlay-example.png` is a real output of `manage.py l1_overlay`: two drawn
+fixture photos were added through `trips.services.add_assets`, analysed
+through the real job with the fixture outputs, and the command wrote the
+overlays into the private storage; one of them is copied here. The picture
+shows the photo with the box of the object candidate the analysis located
+(the cup: 0.2 0.25 0.7 0.8) and the line above it saying what the number
+stands for.
+
+Regenerate it the same way — from the lane root, with the project venv:
+
+    DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b8 \
+    DJANGO_SETTINGS_MODULE=travelbook.settings.test \
+    python -m manage migrate --no-input          # once, if lane_b8 is not migrated
+    python ../../zcode-env/scratch/make_overlay_artifact.py
+
+The scratch script adds two drawn photos, analyses them through the job with
+the fixture outputs, runs the command, copies the first overlay here, and
+deletes the trip again, so the database keeps nothing.
+
+## Not run
+
+Offline done; gate G1 (live model) not run — no live call was made, and none
+is authorised for this branch.

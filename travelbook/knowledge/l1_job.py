@@ -25,7 +25,6 @@ from typing import Any
 from django.conf import settings
 from django.db import connection
 from PIL import Image as PillowImage
-from PIL import ImageOps
 
 from travelbook.contracts.checks import local_ids
 from travelbook.contracts.parsing import NotAnObject

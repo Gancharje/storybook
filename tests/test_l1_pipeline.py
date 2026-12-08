@@ -1064,7 +1064,7 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_output(
     assert trip.component_requests.filter(type="V01").count() == 1
 
 
-def test_two_runs_of_one_photo_under_other_versions_at_the_same_moment_give_one_generation_a_request(
+def test_two_runs_under_other_versions_at_the_same_moment_give_one_generation_a_request(
     world, trip, photos, private_media
 ):
     """Runs that do not take each other's place (another prompt version) still

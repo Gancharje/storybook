@@ -263,10 +263,9 @@ def test_the_owner_sees_every_photo_with_its_state(trip):
     ):
         assert fact in content
     # Every photo, oldest first, with its state and why it failed.
-    assert cells(content) == [
-        [asset["ref"], "accepted", ""]
-        for asset in added[:2]
-    ] + [[added[2]["ref"], "failed", "Refused."]]
+    assert cells(content) == [[asset["ref"], "accepted", ""] for asset in added[:2]] + [
+        [added[2]["ref"], "failed", "Refused."]
+    ]
     # A page links to the trip; it links to no stored file.
     assert f'href="{reverse("trip", args=[trip.id])}"' in content
     assert "/files/" not in content

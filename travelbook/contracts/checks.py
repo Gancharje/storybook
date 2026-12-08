@@ -291,8 +291,7 @@ def unstorable(text: object) -> bool:
     if not isinstance(text, str):
         return False
     return any(
-        unicodedata.category(char) in ("Cc", "Cf", "Cs") and char not in "\n\t\r"
-        for char in text
+        unicodedata.category(char) in ("Cc", "Cf", "Cs") and char not in "\n\t\r" for char in text
     )
 
 

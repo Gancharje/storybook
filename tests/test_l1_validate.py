@@ -384,7 +384,12 @@ def test_the_whitespace_a_stored_text_may_hold_still_passes():
             "$.requests[0].payload.description",
         ),
     ],
-    ids=["zero-width-in-description", "soft-hyphen-in-request", "bom-in-constraint", "bidi-in-payload"],
+    ids=[
+        "zero-width-in-description",
+        "soft-hyphen-in-request",
+        "bom-in-constraint",
+        "bidi-in-payload",
+    ],
 )
 def test_every_free_text_is_refused_what_cannot_be_stored(change, at):
     """The one rule of a storable text (``contracts.checks.unstorable``) is
