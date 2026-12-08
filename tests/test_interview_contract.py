@@ -226,7 +226,7 @@ def test_a_key_of_128_characters_is_a_key_and_one_command(spicy):
     key = "k" * 128
     body = {**sent(shown), "option_ids": ["s1_taste"], "expected_revision": shown["revision"]}
     first = answer(spicy.trip, key=key, **body)
-    assert answer(spicy.trip, key=key, **body) == first
+    assert answer(spicy.trip, key=key, **body) == {**first, "replayed": True}
     (stored,) = Answer.objects.filter(trip=spicy.trip)
     assert stored.idempotency_key == key
 
@@ -239,7 +239,7 @@ def test_the_same_key_and_body_answer_the_first_result_again_and_store_once(spic
     body = {**sent(shown), "option_ids": ["s1_taste"]}
     before = counts(spicy.trip)
     first = answer(spicy.trip, **body)
-    assert answer(spicy.trip, **body) == first
+    assert answer(spicy.trip, **body) == {**first, "replayed": True}
     assert delta(before, counts(spicy.trip))[:3] == (0, 1, 1)
 
 
@@ -255,9 +255,26 @@ def test_the_same_key_with_another_body_is_409_and_stores_nothing(spicy):
     assert counts(spicy.trip) == before
 
 
+def test_a_replay_is_marked_and_a_first_result_is_not(spicy):
+    """A command sent again under its key is answered with its first result,
+    marked ``"replayed": True`` -- the header the API sets for the page comes
+    from this member. A first result carries no marker."""
+    shown = current(spicy)
+    key = new_key()
+    first = answer(spicy.trip, key=key, **sent(shown), option_ids=["s1_taste"])
+    assert "replayed" not in first
+    again = answer(spicy.trip, key=key, **sent(shown), option_ids=["s1_taste"])
+    assert again == {**first, "replayed": True}
+
+    story_key = new_key()
+    told = story(spicy.trip, key=story_key, text="Told once.")
+    assert "replayed" not in told
+    assert story(spicy.trip, key=story_key, text="Told once.") == {**told, "replayed": True}
+
+
 def test_a_second_story_under_the_same_key_is_one_story(spicy):
     first = story(spicy.trip, text="Told once.")
-    assert story(spicy.trip, text="Told once.") == first
+    assert story(spicy.trip, text="Told once.") == {**first, "replayed": True}
     assert [row.text for row in Answer.objects.filter(trip=spicy.trip)] == ["Told once."]
 
 

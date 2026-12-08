@@ -16,8 +16,9 @@ A prompt is displayed once: ``interaction`` reserves the four stages of a
 funnel when the funnel starts and shows its first prompt, and a reload or a
 second tab gets the same interaction, with the same ``question_version``. An
 answer must name the interaction and the version that are current. The same
-command sent again under its idempotency key is answered with its first result
-and stores nothing twice; the same key with another body is 409.
+command sent again under its idempotency key is answered with its first result,
+marked ``"replayed": True``, and stores nothing twice; the same key with
+another body is 409.
 
 What an option would make stays inside the option until a person chooses it.
 Then -- and only for the option chosen, and only for an answer -- its claim
@@ -630,16 +631,19 @@ def _receipt(trip, key: str) -> Answer | None:
 
 def _replayed(earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
     """The first result of a command sent again under its key, when it asked
-    the same; 409 ``conflict`` when it asked something else."""
+    the same, marked ``"replayed": True`` -- a first result carries no marker
+    (the API sets the ``Idempotency-Key-Replayed`` header from it, as the trips
+    API does); 409 ``conflict`` when the command asked something else."""
     if earlier.request_hash != fingerprint or earlier.kind != kind:
         raise conflict(KEY_REUSE)
     if kind == Answer.Kind.STORY:
-        return {"answer_id": str(earlier.id)}
+        return {"answer_id": str(earlier.id), "replayed": True}
     nxt = Interaction.objects.filter(after=earlier).first()
     return {
         "answer_id": str(earlier.id),
         "next": dict(nxt.shown) if nxt is not None else None,
         "job_state": None,
+        "replayed": True,
     }
 
 
@@ -894,7 +898,8 @@ def answer(
     """Store one answer to the current interaction and answer
     ``{"answer_id", "next", "job_state"}``: ``next`` is the prompt displayed
     after it, or None when the interview ended. ``job_state`` is None here:
-    what L4 makes of an answer is PR-13.
+    what L4 makes of an answer is PR-13. A command sent again under its key
+    is answered with its first result, marked ``"replayed": True``.
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
     wrong type or a key that is not a key; 409 ``stopped`` after a stop, for a
@@ -1062,10 +1067,11 @@ def story(
     expected_revision=None,
 ) -> dict[str, Any]:
     """Keep a story the person gave freely, exactly as it was typed, and
-    answer ``{"answer_id"}``. It counts as no question: nothing is reserved
-    and nothing displayed. It may arrive while the interview is stopped --
-    before it began or after it ended as well -- and is kept then too, without
-    resuming anything.
+    answer ``{"answer_id"}``, marked ``"replayed": True`` when the command is
+    one sent again under its key. It counts as no question: nothing is
+    reserved and nothing displayed. It may arrive while the interview is
+    stopped -- before it began or after it ended as well -- and is kept then
+    too, without resuming anything.
 
     Refused: 400 ``invalid`` (a member of the wrong type, no key); 409
     ``conflict`` (a stale ``expected_revision``, a key sent again with another

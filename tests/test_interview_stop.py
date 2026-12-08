@@ -459,7 +459,10 @@ def test_no_more_stories_than_the_revision_of_the_trip_keeps(book):
 def test_a_story_sent_again_under_its_key_is_one_story_and_another_body_under_it_is_409(book):
     key = new_key()
     first = services.story(book.trip, text="Told once.", idempotency_key=key)
-    assert services.story(book.trip, text="Told once.", idempotency_key=key) == first
+    assert services.story(book.trip, text="Told once.", idempotency_key=key) == {
+        **first,
+        "replayed": True,
+    }
     error = refused(
         services.story, "conflict", 409, book.trip, text="Told twice.", idempotency_key=key
     )
@@ -478,7 +481,10 @@ def test_a_key_is_one_key_for_the_whole_trip_whatever_it_was_used_for(spicy):
     other = new_key()
     kept = services.story(spicy.trip, text="Своими словами.", idempotency_key=other)
     refused(say, "conflict", 409, spicy, option_ids=["s2_spicy"], key=other)
-    assert services.story(spicy.trip, text="Своими словами.", idempotency_key=other) == kept
+    assert services.story(spicy.trip, text="Своими словами.", idempotency_key=other) == {
+        **kept,
+        "replayed": True,
+    }
     uuid.UUID(first["answer_id"])
     uuid.UUID(kept["answer_id"])
 

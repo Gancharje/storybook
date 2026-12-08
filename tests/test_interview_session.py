@@ -190,7 +190,7 @@ def test_the_same_command_sent_again_is_answered_as_before_and_stores_nothing_tw
     after = counts(spicy.trip)
     again = say(spicy, shown, option_ids=["s1_taste"], key=key)
 
-    assert again == first
+    assert again == {**first, "replayed": True}
     assert current(spicy)["stage"] == 2
     # The first command stored one answer, one claim and the evidence row
     # behind it, and displayed the next prompt; the second stored nothing on
@@ -221,7 +221,7 @@ def test_a_replay_is_answered_as_before_after_the_interview_moved_on(spicy):
     say(spicy, option_ids=["s2_spicy"], key=new_key())
     before = counts(spicy.trip)
 
-    assert say(spicy, shown, option_ids=["s1_taste"], key=key) == first
+    assert say(spicy, shown, option_ids=["s1_taste"], key=key) == {**first, "replayed": True}
     assert current(spicy)["stage"] == 3
     assert counts(spicy.trip) == before
 
