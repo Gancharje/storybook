@@ -70,11 +70,17 @@ EXAMPLE = {
     "price": "claim:price",
     "note": "claim:note",
     "flag": "claim:flag",
+    "score": "claim:score",
 }
 
-# The types whose period the contract asks for and gives no field: not
-# grounded until PR-21 grounds it (ADR-0015).
-PERIOD_GAP = {"I04", "I09"}
+# The types a number is shown with a unit or a period that no record carries
+# yet: the fields are not on the claims and the requests until PR-13 and
+# PR-23 give them (ADR-0048), so the type takes its fallback until then.
+UNGROUNDED = {
+    "I04": [("$.payload.unit", "ungrounded"), ("$.payload", "period")],
+    "I07": [("$.payload.unit", "ungrounded"), ("$.payload.period", "ungrounded")],
+    "I09": [("$.payload", "period")],
+}
 
 # Where a request of each type is about and belongs, as names of the references.
 ABOUT = {
@@ -153,7 +159,7 @@ def payloads(r: dict[str, str]) -> dict[str, dict]:
             "period": "весь день",
             "items": [
                 {"label": "Кофе", "value": 4, "claim_ref": r["price"]},
-                {"label": "Блин", "value": 4.0, "claim_ref": r["price"]},
+                {"label": "Блин", "value": 4.0, "claim_ref": r["score"]},
             ],
         },
         "I08": {
@@ -345,8 +351,8 @@ def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
     assert len(made) == 39
 
     for component_type, found in made.items():
-        if component_type in PERIOD_GAP:
-            assert [problem.code for problem in found.payload] == ["period"], component_type
+        if component_type in UNGROUNDED:
+            assert codes(found.payload) == UNGROUNDED[component_type], component_type
             assert found.inputs_ok is False
         else:
             assert found.payload == () and found.inputs_ok is True, component_type
@@ -381,7 +387,11 @@ def test_a_wrong_role_a_dangling_reference_and_a_wrong_payload_are_refused(world
         "capability": False,
         "component": False,
     }
-    assert codes(found.problems) == [("$.payload.value", "value"), ("$.payload", "period")]
+    assert codes(found.problems) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.value", "value"),
+        ("$.payload", "period"),
+    ]
 
 
 # --- What the records say -------------------------------------------------------
@@ -392,13 +402,24 @@ def test_a_value_shown_is_the_value_of_the_claim_it_cites(world, trip, r):
     found = artwork.materialize(trip, wrong(trip, r, "I04", number | {"value": 5}))
     # The resolved payload is what the record says; the request said 5.
     assert found.resolved["value"] == 4
-    assert codes(found.payload) == [("$.payload.value", "value"), ("$.payload", "period")]
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.value", "value"),
+        ("$.payload", "period"),
+    ]
 
     chart = payloads(r)["I07"]
-    assert read_again(trip, r, "I07", chart) == []
+    assert read_again(trip, r, "I07", chart) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+    ]
     changed = json.loads(json.dumps(chart))
     changed["items"][1]["value"] = 5
-    assert read_again(trip, r, "I07", changed) == [("$.payload.items[1].value", "value")]
+    assert read_again(trip, r, "I07", changed) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+        ("$.payload.items[1].value", "value"),
+    ]
     found = artwork.materialize(trip, wrong(trip, r, "I07", changed))
     assert [entry["value"] for entry in found.resolved["items"]] == [4, 4]
 
@@ -516,23 +537,93 @@ def test_a_favorite_and_a_number_on_a_scale_stand_on_what_the_person_said(world,
     assert read_again(trip, r, "I01", rating | {"numeric_value": 4}) == [
         ("$.payload.numeric_value", "value")
     ]
-    # A scale is shown only for what the person said, with the number or without.
-    assert read_again(trip, r, "I01", rating | {"scale_min": 1}) == []
+    # A bound of a scale is a fact the person's answer supplies: one no cited
+    # record carries is invented (ADR-0048: the fields arrive with PR-13 and
+    # PR-23), and the type takes its fallback.
+    assert read_again(trip, r, "I01", rating | {"scale_min": 1}) == [
+        ("$.payload.scale_min", "ungrounded")
+    ]
     unsaid = rating | {"claim_ref": r["price"], "numeric_value": None, "scale_min": 1}
-    assert read_again(trip, r, "I01", unsaid) == [("$.payload.numeric_value", "evidence")]
+    assert read_again(trip, r, "I01", unsaid) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.numeric_value", "evidence"),
+    ]
     scored = rating | {"claim_ref": r["score"], "numeric_value": 4, "scale_min": 1, "scale_max": 5}
-    assert read_again(trip, r, "I01", scored) == []
+    assert read_again(trip, r, "I01", scored) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+    ]
     upside_down = scored | {"scale_min": 5, "scale_max": 1}
     assert read_again(trip, r, "I01", upside_down) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
         ("$.payload.scale_max", "scale"),
         ("$.payload.numeric_value", "scale"),
     ]
     assert read_again(trip, r, "I01", scored | {"scale_max": 3}) == [
-        ("$.payload.numeric_value", "scale")
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+        ("$.payload.numeric_value", "scale"),
     ]
     assert read_again(trip, r, "I01", scored | {"claim_ref": r["price"]}) == [
-        ("$.payload.numeric_value", "evidence")
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+        ("$.payload.numeric_value", "evidence"),
     ]
+
+
+def test_a_unit_and_a_period_that_no_record_carries_are_not_available(world, trip, r):
+    """The chart's unit and its period are facts the person's answer supplies;
+    no cited claim carries one (the fields arrive with PR-13 and PR-23,
+    ADR-0048), so the chart is not made and the book falls back to its text --
+    as the number and the comparison already do (ADR-0015)."""
+    found = artwork.materialize(trip, wrong(trip, r, "I07", payloads(r)["I07"]))
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload.period", "ungrounded"),
+    ]
+    assert found.inputs_ok is False
+
+
+def test_a_scale_bound_that_no_record_carries_is_not_available(world, trip, r):
+    found = artwork.materialize(
+        trip, wrong(trip, r, "I01", payloads(r)["I01"] | {"scale_min": 1, "scale_max": 5})
+    )
+    assert codes(found.payload) == [
+        ("$.payload.scale_min", "ungrounded"),
+        ("$.payload.scale_max", "ungrounded"),
+    ]
+    assert found.inputs_ok is False
+
+
+@pytest.mark.parametrize(
+    ("component_type", "entry", "expected"),
+    [
+        (
+            "I07",
+            "items",
+            [
+                ("$.payload.unit", "ungrounded"),
+                ("$.payload.period", "ungrounded"),
+                ("$.payload.items[1].claim_ref", "duplicate"),
+            ],
+        ),
+        ("I08", "steps", [("$.payload.steps[1].claim_ref", "duplicate")]),
+        (
+            "I09",
+            "items",
+            [("$.payload.items[1].claim_ref", "duplicate"), ("$.payload", "period")],
+        ),
+    ],
+)
+def test_one_claim_cited_twice_is_refused(world, trip, r, component_type, entry, expected):
+    """One claim under two labels would show one number as two; the second
+    entry is refused, whatever the labels say."""
+    payload = json.loads(json.dumps(payloads(r)[component_type]))
+    payload[entry][1]["claim_ref"] = payload[entry][0]["claim_ref"]
+    found = artwork.materialize(trip, wrong(trip, r, component_type, payload))
+    assert codes(found.payload) == expected
+    assert found.inputs_ok is False
 
 
 def test_a_callout_points_at_the_subject_its_claim_is_about(world, trip, r):
@@ -565,9 +656,16 @@ def test_the_resolved_payload_is_what_the_records_say(world, trip, r):
         "status": "observed",
     }
     assert found.records == {
-        r["price"]: {k: v for k, v in first["claim_ref"].items() if k not in ("ref", "readable")}
+        r["price"]: {k: v for k, v in first["claim_ref"].items() if k not in ("ref", "readable")},
+        r["score"]: {
+            "subject_ref": "asset:p02",
+            "scope_ref": "topic:food",
+            "predicate": "score",
+            "value": 4,
+            "status": "user_confirmed",
+        },
     }
-    assert found.sources == ("asset:p01", r["price"])
+    assert found.sources == ("asset:p01", r["price"], r["score"])
 
     # A photo, an answer and a topic have no model in this build: their
     # references are identities, and nothing is invented in their place.
@@ -607,7 +705,11 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     Claim.objects.filter(pk=price).update(value=5)
     changed = artwork.materialize(trip, first)
     assert changed.cache_key != one.cache_key
-    assert [problem.code for problem in changed.payload] == ["value", "value"]
+    assert [problem.code for problem in changed.payload] == [
+        "ungrounded",
+        "ungrounded",
+        "value",
+    ]
     Claim.objects.filter(pk=price).update(value=4)
     assert artwork.materialize(trip, first).cache_key == one.cache_key
 
