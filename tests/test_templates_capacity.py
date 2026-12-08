@@ -231,6 +231,8 @@ def test_a_present_but_corrupt_font_file_is_an_error(tmp_path, monkeypatch):
         capacity.fits(corrupt, "Слово за словом")
     assert "Lato-Corrupt.ttf" in str(raised.value)
     assert "cannot be read" in str(raised.value)
+    # the message names no path of the machine (L-f)
+    assert str(tmp_path) not in str(raised.value)
 
 
 def test_a_crlf_break_costs_the_line_it_costs_in_print():

@@ -70,6 +70,19 @@ FILL_FACTOR = 1.4
 # is refused (N3 of the third review).
 SCRIPT_OF_LANGUAGE = {"ru": "cyrillic", "en": "latin"}
 
+# The root of the repository: what a message names a font root against, so
+# no message carries a path of the machine (L-f of the third review).
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _named_root(root: Path) -> str:
+    """How a message names the root of the fonts: from the root of the
+    repository when it lies inside it, by its name when it does not."""
+    try:
+        return root.resolve().relative_to(REPOSITORY_ROOT).as_posix()
+    except ValueError:
+        return root.name
+
 
 class FontMissing(Exception):
     """A pinned font file is missing or cannot be read; there is no fallback."""
@@ -79,7 +92,7 @@ class FontMissing(Exception):
         self.root = root
         self.why = why
         super().__init__(
-            f"the pinned font file {relative!r} {why} under {root} "
+            f"the pinned font file {relative!r} {why} under {_named_root(root)} "
             "(set TRAVELBOOK_FONT_ROOT or run tools/fetch_fonts.py)"
         )
 

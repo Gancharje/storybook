@@ -143,7 +143,7 @@ class LibraryError(Exception):
 
     def __init__(self, problems):
         self.problems = tuple(problems)
-        heads = "; ".join(f"{p.file}: {p.path}: {p.code}" for p in self.problems[:5])
+        heads = "; ".join(f"{p.file}: {p.path}: {p.code}: {p.message}" for p in self.problems[:5])
         super().__init__(
             f"the template library was refused ({len(self.problems)} problems): {heads}"
         )
@@ -471,8 +471,12 @@ def _read(path: Path) -> tuple[dict | None, TemplateProblem | None]:
             path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
         )
     except OSError as error:
+        # the sentence names no path of the machine (L-f of the third review)
         return None, TemplateProblem(
-            "unreadable_json", _where(path), "$", f"the file cannot be read: {error}"
+            "unreadable_json",
+            _where(path),
+            "$",
+            f"the file cannot be read ({error.strerror or type(error).__name__})",
         )
     except ValueError as error:
         return None, TemplateProblem(

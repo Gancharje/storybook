@@ -883,6 +883,9 @@ def test_a_library_error_carries_its_problems():
         library.load(paths)
     assert len(raised.value.problems) == 2
     assert "2 problems" in str(raised.value)
+    # the string carries the sentences, so a broken start-up says why (L-f)
+    assert "is not a component type" in str(raised.value)
+    assert "no positive width and height" in str(raised.value)
 
 
 def test_a_duplicate_template_id_is_refused(tmp_path):
@@ -899,6 +902,16 @@ def test_an_unreadable_file_is_refused(tmp_path):
     bad.write_bytes(b"{ not json")
     codes = {problem.code for problem in library.problems([bad])}
     assert codes == {"unreadable_json"}
+
+
+def test_an_unreadable_path_names_nothing_of_the_machine(tmp_path):
+    """L-f: the sentence of a refusal carries no OS error and no path of the
+    machine it ran on."""
+    (problem,) = library.problems([tmp_path])
+    assert problem.code == "unreadable_json"
+    assert problem.file == tmp_path.name
+    assert str(tmp_path) not in problem.message
+    assert "\\" not in problem.message and ":\\" not in problem.message
 
 
 def test_a_nonfinite_number_is_refused(tmp_path):
