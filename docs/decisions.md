@@ -1969,9 +1969,10 @@ that the trip context cost no steps, and that an empty plan was accepted.
    memories are identity because a funnel may stand on one: a memory that
    leaves the trip takes the plan out of force with it. Claims, heroes,
    requests and the budget are context, not identity.
-6. Writing a plan takes the row of the trip (`trips.services.
-   revision_in_force`) and then one advisory lock (`travelbook:l3-plan:
-   <trip>`); the paid call is made outside both. Under the lock, the
+6. Writing a plan takes the row of the trip
+   (`trips.services.revision_in_force`) and then one advisory lock
+   (`travelbook:l3-plan:<trip>`); the paid call is made outside both. Under
+   the lock, the
    accepted plan for the input and versions in force is looked for before
    the answer is read: a job delivered twice finds the plan and stores
    nothing — a refused late answer raises nothing and leaves no failure
