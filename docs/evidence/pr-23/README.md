@@ -17,23 +17,30 @@ beside the documents: `styles.schema.json`, authored here, not copied.
 
 ## 2. Test runs
 
-Targeted runs of the three review files, at the second-round fixes and at
-the final state of the branch:
+Targeted runs of the review files, at each round's fixes and at the final
+state of the branch:
 
 ```
 python -m pytest tests/test_templates_library.py tests/test_templates_capacity.py tests/test_architecture.py
 185 passed in 3.55s        (after the second-round fixes, head 756ddb2)   exit 0
 199 passed in 7.44s        (during the third-round fixes)                 exit 0
-205 passed in 17.94s       (final state)                                  exit 0
+205 passed in 17.94s       (after the third-round fixes, head 14eba43)    exit 0
+164 passed in 149.89s      (library and capacity, during the fourth)      exit 0
 python -m pytest tests/test_templates_library.py tests/test_templates_capacity.py tests/test_architecture.py tests/test_contracts.py
 307 passed in 5.26s        (after the second-round fixes)                 exit 0
+328 passed in 13.66s       (after the third-round fixes)                  exit 0
+334 passed                 (final state; the counts per file are in PROGRESS.md)   exit 0
 python -m ruff check .
 All checks passed!                                                        exit 0
 python -m ruff format --check .
-209 files already formatted                                               exit 0
+210 files already formatted                                               exit 0
 python -I tools/check_engineering_kit.py .
 engineering kit: PASS                                                     exit 0
 ```
+
+CI on the reviewed head `14eba43`: the six jobs of the pull request green
+(the `pull_request` run 48138710790); the fourth round's records-and-tests
+commit rides on it, and CI runs there too.
 
 Full regression runs. The Lead ran the whole lane at the merge head
 `4250987` on this machine before the machine was rebooted for memory:
@@ -132,7 +139,7 @@ title_small  cyrillic  noto/NotoSerif-Regular.ttf       24       29      3      
 
 ## 4. Independent review
 
-Three read-only reviews by independent agents before the merge.
+Four read-only reviews by independent agents before the merge.
 
 **First round** (before `1d8300f`): found the variant selection incomplete
 (the implicit `default` offered next to declared variants and never
@@ -170,3 +177,53 @@ paths and the boolean size, the no-break space, the empty variant, style or
 dpi of the wrong kind, the missing golden file, kinds and sections pinned)
 are fixed in the commits after `4250987`, each with a regression test; the
 rulings are recorded in ADR-0052.
+
+**Fourth round** (on the reviewed head `14eba43`, CI green there): FIX
+FIRST by one records-and-tests commit -- no high, no medium, ten low (nine
+new, and L-c not closed). Z1 the golden tests iterate `GOLDEN_IDS` alone;
+Z2 the schema refuses the three binding members beside a `label` and a fit
+alone is refused; Z3 `missing_template_file` names a file whose id is not
+its stem's; Z4 `free_area` answers for a variant, and the largest piece by
+area is the renderer's rule; Z5 the start needs the pinned fonts and says
+so; Z6 the sweep runs over the pinned style table with a band, Noto
+tripwires, doubling invariants and the margins tool of `tests/tools/`;
+Z7 the wording says what 1.4 leaves and what the number is; Z8 the library
+is read once; Z9 and Z10 these records. Fixed in the commits after
+`14eba43`. The reviewer asked for no further review once this is in.
+
+## 5. What the next pull requests must know
+
+From ADR-0052 and the code of this branch (the records are the authority;
+this section only travels with the lane):
+
+- **PR-24 (template coverage).** A new template is one JSON document under
+  `travelbook/publishing/templates` beside the ten; the golden tests are
+  scoped to `GOLDEN_IDS`, so it breaks none of them, and it needs its own
+  golden-table entries only when the Lead adds it to the golden set. An
+  owned (labelled) slot is authored with `label`, `required: true`, no
+  `accepted_pairs`, no binding member; it sits over a generated slot and is
+  exempt from the every-variant coverage rules. A page without slots and an
+  honest kind for service and padding pages are still open (ADR-0052, item
+  11, PR-25's and PR-24's gaps).
+- **PR-26 (the planner).** The planning bands come from the estimate;
+  `tests/tools/capacity_table.py` and its recorded output in section 2b
+  are the measured baseline, and the language of a text maps to a script
+  with `capacity.script_of` (`ru` Cyrillic, `en` Latin, others refused).
+  What a given text actually fits is measured with `capacity.fits` -- the
+  estimate never decides a text away. The slots of one choice are
+  `record.variant_slots(variant_id, page)`; owned slots appear there but
+  are no component ask, and `free_area(..., variant_id=...)` answers for
+  the choice.
+- **PR-27 (the visual review of pages).** The S03 pages show the generated
+  scene with its label band and the template's words; what the review can
+  recompute about the picture's room is `library.free_area` -- nothing of
+  the geometry is derived anywhere else.
+- **PR-28 (the renderer).** It draws `Slot.label` on the owned slots (both
+  languages, on the slot's rect, in the slot's style), fits the picture
+  into the largest free piece by area -- on S03 that is (14, 61, 152, 72) mm
+  -- and never tiles the pieces; it replaces the capacity estimate with its
+  own measurement, and the class name `PageTemplate` is its own
+  (`TemplateRecord` is the library's record).
+- **PR-22 (the art provider).** The ask for the S03 scene carries the
+  aspect of the largest free area, 152 x 72 mm, so the generated picture
+  keeps its subject out of the band the label reserves.

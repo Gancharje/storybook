@@ -1146,10 +1146,12 @@ the handoff geometry, and compares the subject bindings with the reference's
 own. The planner of PR-26 receives `TemplateRecord`, `variant_slots` and
 `fits()`; the renderer of PR-28 receives `Slot.label`, `Slot.owned` and
 `free_area`, draws the owned labels, and replaces the capacity estimate with
-its own measurement. No high finding was reported by the independent
-reviews; the second found seven medium findings (M1-M7) and fourteen low
-ones, the third found four medium findings (N1-N5) and fifteen low ones,
-and all are fixed in the same pull request, each with a regression test
+its own measurement. No high finding and no medium finding after the second
+review was reported by the independent reviews; the second found seven
+medium findings (M1-M7) and fourteen low ones, the third found four medium
+findings and fifteen low ones -- named over five N letters and fourteen L
+letters --, and the fourth found ten low ones (nine new, and L-c not
+closed), all fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-23/README.md`).
 
 ## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
