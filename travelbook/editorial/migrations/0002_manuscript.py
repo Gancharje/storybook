@@ -162,20 +162,20 @@ class Migration(migrations.Migration):
             model_name="manuscriptblock",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    models.Q(("exact_quote", True), _negated=True),
-                    models.Q(("quote_end__isnull", False), ("quote_start__isnull", False)),
+                    models.Q(
+                        ("exact_quote", True),
+                        ("quote_start__isnull", False),
+                        ("quote_end__isnull", False),
+                        ("quote_start__lt", models.F("quote_end")),
+                    ),
+                    models.Q(
+                        ("exact_quote", False),
+                        ("quote_start__isnull", True),
+                        ("quote_end__isnull", True),
+                    ),
                     _connector="OR",
                 ),
                 name="editorial_block_quote",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="manuscriptblock",
-            constraint=models.CheckConstraint(
-                condition=models.Q(quote_start__isnull=True)
-                | models.Q(quote_end__isnull=True)
-                | models.Q(quote_start__lte=models.F("quote_end")),
-                name="editorial_block_quote_range",
             ),
         ),
         migrations.AddConstraint(

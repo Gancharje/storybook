@@ -488,8 +488,9 @@ def test_a_verified_exact_quote_keeps_its_place_in_the_original(sparse_book):
 
 
 def test_the_database_refuses_a_quote_out_of_place(sparse_book):
-    """An exact quote is stored with its place in the original; a place, when
-    there is one, runs forwards."""
+    """An exact quote is stored with its place in the original, and the place
+    runs forwards: the text of a verified quote is never empty. A block that
+    is no exact quote carries no place at all."""
     book = sparse_book
     written = book.write(the_second(), "u02")
     title, story = list(written.blocks.all())
@@ -504,9 +505,33 @@ def test_the_database_refuses_a_quote_out_of_place(sparse_book):
             "order": 5,
             "spec": title.spec,
             "component": title.component,
-            "exact_quote": False,
+            "exact_quote": True,
             "quote_start": 5,
             "quote_end": 2,  # a place that runs backwards
+        },
+        {
+            "order": 5,
+            "spec": title.spec,
+            "component": title.component,
+            "exact_quote": True,
+            "quote_start": 3,
+            "quote_end": 3,  # an empty passage is no verified quote
+        },
+        {
+            "order": 5,
+            "spec": story.spec,
+            "component": story.component,
+            "exact_quote": False,
+            "quote_start": 5,
+            "quote_end": 2,
+        },
+        {
+            "order": 5,
+            "spec": story.spec,
+            "component": story.component,
+            "exact_quote": False,
+            "quote_start": 5,
+            "quote_end": 9,  # no exact quote, no place
         },
     ):
         with pytest.raises(IntegrityError), transaction.atomic():
@@ -748,21 +773,46 @@ def test_one_model_call_makes_one_manuscript(sparse_book):
     first = book.write(the_second(), "u02", call=CALL)
     assert book.write(the_second(), "u02", call=CALL) == first
     assert everything_stored(book.trip) == ONE_UNIT
-    # A call belongs to one trip, one unit and one input.
-    with pytest.raises(ValueError, match="another trip or input"):
+    # A call belongs to one trip and one unit: anything else is not this delivery.
+    with pytest.raises(ValueError, match="another trip or unit"):
         manuscript.apply_write(
             another_trip(),
             book.output(the_second(), "u02"),
             source=book.source_of("u02"),
             model_call_id=CALL,
         )
-    with pytest.raises(ValueError, match="another trip or input"):
+    with pytest.raises(ValueError, match="another trip or unit"):
         manuscript.apply_write(
             book.trip,
             book.output(the_first(), "u01"),
             source=book.source_of("u01"),
             model_call_id=CALL,
         )
+
+
+def test_a_call_replayed_for_a_moved_input_is_a_conflict(sparse_book):
+    """N6: the snapshot of the trip moved on since the call was answered -- the
+    input this delivery would send is not the input the call was made for.
+    The replay is answered 409 ``conflict``, which the runner classes as
+    final, and nothing is stored."""
+    book = sparse_book
+    book.write(the_second(), "u02", call=CALL)
+    moved = mutated(book.snapshot, lambda s: s["raw_answers"][4].update(text="Другое."))
+    source = build_write_input(
+        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units), moved
+    )
+    with pytest.raises(ApiError) as caught:
+        manuscript.apply_write(
+            book.trip,
+            book.output(the_second(), "u02"),
+            source=source,
+            model_call_id=CALL,
+        )
+    error = caught.value
+    assert (error.code, error.status) == ("conflict", 409)
+    assert error.message == manuscript.DRIFTED_CALL
+    assert everything_stored(book.trip) == ONE_UNIT
+    assert manuscript.manuscript_of(book.unit("u02")).model_call_id == CALL
 
 
 def in_two_threads(work: dict) -> dict:

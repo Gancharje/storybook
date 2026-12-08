@@ -65,6 +65,10 @@ PLANNED = "The plan this unit belongs to is no longer in force."
 NO_UNIT = "The unit this output was made for is not a record of this trip."
 PROTECTED_MESSAGE = "A source the user protected is cited by no text of the manuscript."
 SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
+DRIFTED_CALL = (
+    "This model call was made for another input of the trip: what the model"
+    " was shown has moved on since the answer was stored."
+)
 
 # The blocks of a manuscript with the text and the sources of each: what every
 # reading of a manuscript needs, read in two queries whatever their number.
@@ -91,15 +95,17 @@ def _texts_of(manuscript: Manuscript) -> tuple[WrittenText, ...]:
 def _again(earlier: Manuscript, trip, source: WriteInput) -> Manuscript:
     """The manuscript this model call already made: the same answer delivered
     twice is one manuscript. A call belongs to one trip, one unit and one
-    input. A call whose manuscript a later write has superseded is answered
-    with 409: a replayed call never hands back a write that is not in force."""
-    if (
-        earlier.unit.plan.trip_id != trip.pk
-        or str(earlier.unit_id) != source.ref.id
-        or earlier.input_hash != source.input_hash
-        or earlier.prompt_version != source.prompt_version
-    ):
-        raise ValueError("this model call already wrote a manuscript for another trip or input")
+    input. A call named for another trip or unit is a ValueError: it is not
+    this delivery. A call whose input is not the input of this delivery -- a
+    snapshot that moved on, a prompt that changed -- is answered 409
+    ``conflict`` (``DRIFTED_CALL``): the stored answer is not what this
+    delivery asked for, and the runner classes it as final. A call whose
+    manuscript a later write has superseded is answered 409 as well: a
+    replayed call never hands back a write that is not in force."""
+    if earlier.unit.plan.trip_id != trip.pk or str(earlier.unit_id) != source.ref.id:
+        raise ValueError("this model call already wrote a manuscript for another trip or unit")
+    if earlier.input_hash != source.input_hash or earlier.prompt_version != source.prompt_version:
+        raise conflict(DRIFTED_CALL, {"manuscript_id": str(earlier.id)})
     if earlier.superseded_by.exists():
         raise conflict(SUPERSEDED_CALL, {"manuscript_id": str(earlier.id)})
     return earlier
@@ -497,6 +503,7 @@ def write_unit(
 
 
 __all__ = [
+    "DRIFTED_CALL",
     "PROTECTED_MESSAGE",
     "SPEC_OF_ANOTHER_UNIT",
     "SUPERSEDED_CALL",
