@@ -33,7 +33,11 @@ file and the JSON path. The codes, each with its own test:
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
 An id no variant declares is an ``UnknownVariant`` at run time, not a silent
-empty choice.
+empty choice. Without declared variants a template offers the one implicit
+``default``: every slot of the page. Declared variants replace it entirely:
+``default`` is then no choice of the template, the union of the declared
+variants is the whole slot list, each declared variant is validated as a
+whole layout, and a slot marked ``required`` is in every variant.
 
 Nothing here chooses coordinates: every rectangle a template holds was
 authored, and what the planner may do with them is another module's question.
@@ -152,7 +156,12 @@ class Rect:
 
 @dataclass(frozen=True, slots=True)
 class Slot:
-    """One content slot: a fixed rect and the explicit type-role pairs it takes."""
+    """One content slot: a fixed rect and the explicit type-role pairs it takes.
+
+    ``required`` reads as "in every variant": a slot the template marks
+    required is part of every choice the plan may make (and of the one
+    implicit choice when the template declares none).
+    """
 
     id: str
     rect: Rect
@@ -216,7 +225,13 @@ class Page:
 
 @dataclass(frozen=True, slots=True)
 class Variant:
-    """A named choice of slots; ``default`` is the implicit all-slots variant."""
+    """A named choice of slots.
+
+    A template without declared variants offers the one implicit all-slots
+    choice, ``default``. Declared variants replace it: ``default`` is then
+    no choice of the template, the union of the declared variants is the
+    whole slot list, and every slot belongs to at least one of them.
+    """
 
     id: str
     slots: tuple[str, ...]
@@ -224,7 +239,11 @@ class Variant:
 
 @dataclass(frozen=True, slots=True)
 class Section:
-    """The scope a plan fills this page into: a token, set in a style."""
+    """The scope a plan fills this page into: a token, set in a style.
+
+    The style names the typography the filled words are set in; a section
+    is metadata and holds no rectangle of its own.
+    """
 
     token: str
     style: str
@@ -282,13 +301,19 @@ class TemplateRecord:
         return None
 
     def variant_ids(self) -> tuple[str, ...]:
-        return (DEFAULT_VARIANT, *(variant.id for variant in self.variants))
+        """The choices the template offers. Without declared variants that is
+        the one implicit ``default``; with declared variants it is exactly
+        them -- ``default`` is then not a choice of this template."""
+        if not self.variants:
+            return (DEFAULT_VARIANT,)
+        return tuple(variant.id for variant in self.variants)
 
     def variant_slots(self, variant_id: str = DEFAULT_VARIANT, page: int = 0) -> tuple[Slot, ...]:
         """The slots of one page that the variant chooses, in the page's order.
 
-        ``UnknownVariant`` for an id the template does not declare."""
-        if variant_id == DEFAULT_VARIANT:
+        ``UnknownVariant`` for an id the template does not declare: a
+        template that declares variants declares no ``default``."""
+        if variant_id == DEFAULT_VARIANT and not self.variants:
             chosen = {slot.id for slot in self.page(page).slots}
         else:
             declared = next((item for item in self.variants if item.id == variant_id), None)

@@ -467,14 +467,38 @@ def test_a_permitted_overlap_loads_and_keeps_its_z_order():
     assert hero.rect.overlaps(inset.rect)
 
 
+def test_a_template_without_variants_keeps_the_one_implicit_default():
+    template = library.template("V00")
+    assert template.variants == ()
+    assert template.variant_ids() == ("default",)
+    assert [slot.id for slot in template.variant_slots()] == [
+        slot.id for slot in template.page().slots
+    ]
+
+
+def test_declared_variants_replace_the_default_entirely():
+    """Found by the second independent review (M1): a template that declares
+    variants offered the implicit ``default`` too, and ``default`` was never
+    validated as a layout."""
+    template = library.load([FIXTURES / "case_variant_split_overlap.json"]).get("F32")
+    assert template.variant_ids() == ("a_only", "b_only")
+    with pytest.raises(library.UnknownVariant) as raised:
+        template.variant_slots("default")
+    assert raised.value.code == "unknown_variant"
+    # the bare call asks for the same non-existent choice
+    with pytest.raises(library.UnknownVariant):
+        template.variant_slots()
+
+
 def test_a_complete_variant_loads_and_selects_its_slots():
     path = FIXTURES / "case_variant_complete.json"
     assert library.problems([path]) == ()
     loaded = library.load([path])
     template = loaded.get("F21")
-    assert template.variant_ids() == ("default", "wide")
+    assert template.variant_ids() == ("wide",)
     assert [slot.id for slot in template.variant_slots("wide")] == ["title", "hero"]
-    assert [slot.id for slot in template.variant_slots("default")] == ["title", "hero"]
+    with pytest.raises(library.UnknownVariant):
+        template.variant_slots("default")
 
 
 def test_an_unknown_variant_id_is_an_error_not_an_empty_choice():

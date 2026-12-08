@@ -110,7 +110,10 @@
             "items": {"type": "string", "minLength": 1, "maxLength": 40}
           }
         },
-        "required": {"type": "boolean"},
+        "required": {
+          "description": "In every variant: a required slot is part of every choice the plan may make, and of the one implicit choice when the template declares no variants.",
+          "type": "boolean"
+        },
         "fit": {"type": "string"},
         "style": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
         "min_dpi": {
@@ -156,7 +159,7 @@
       }
     },
     "variant": {
-      "description": "A named subset of the template's slots; every slot belongs to at least one variant, a variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
+      "description": "A named subset of the template's slots. Without declared variants the template offers the one implicit all-slots choice \"default\"; with declared variants \"default\" does not exist, the union of the declared variants is the whole slot list, and every slot belongs to at least one variant. A variant is closed under its same-subject/scope/memory targets, and slots: [] is a padding page.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "slots"],
