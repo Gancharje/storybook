@@ -808,8 +808,8 @@ def test_a_failed_attempt_keeps_its_number(analysed, trip):
 @runs_the_handler
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     """An artifact asked from a photo for an object that lies in another: the
-    validators say so before the call counts, and the failure kept names the
-    same problems."""
+    validators say so on the answer, and the failure kept names the same
+    problems."""
     response = grouped(analysed)
     cup = aliases(analysed)["object:cup"]
     response["requests"] = [
@@ -836,7 +836,7 @@ def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
-def test_the_text_rule_of_the_records_is_the_validators_before_anything_is_paid(analysed, trip):
+def test_the_text_rule_of_the_records_is_what_the_validators_of_the_answer_say(analysed, trip):
     """A title, a summary or a relation description that a record refuses is
     refused by the validator the gateway runs on the answer, before anything
     is written or another call is paid for: what ``apply`` refuses when it
@@ -864,8 +864,8 @@ def test_the_text_rule_of_the_records_is_the_validators_before_anything_is_paid(
         with pytest.raises(ApiError) as caught:
             apply_directly(trip, response)
         assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
-        # Parity: the validator and the service that writes refuse the same
-        # output with the same problems; either alone would fail this test.
+        # Parity: the validator and `apply` refuse the same output with the
+        # same problems; either alone would fail this test.
         assert [problem.as_json() for problem in problems] == caught.value.details["problems"]
 
 
