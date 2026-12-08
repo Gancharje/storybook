@@ -86,9 +86,9 @@ class Graphic:
     a ``Graphic`` that comes back always fits; the fields are what the page
     pull requests read. ``sources`` holds the references of the payload the
     drawing rests on (claims, assets, the sources of nodes and edges); a
-    decoration draws from the template alone and names none. ``decor`` and
-    ``z`` are set only for a decoration placement: the id and the z-order it
-    was placed at.
+    decoration draws from the template alone and names none. ``decor``, ``z``
+    and ``template`` are set only for a decoration placement: the id, the
+    z-order it was placed at and the template that placed it.
     """
 
     svg: str
@@ -98,6 +98,7 @@ class Graphic:
     sources: tuple[str, ...] = ()
     decor: str | None = None
     z: int | None = None
+    template: str | None = None
     min_font_mm: float | None = None
     overflow: tuple[str, ...] = ()
 

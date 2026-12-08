@@ -1815,3 +1815,81 @@ column is not nullable); it bites when the field of an asset, or a
 nullable consent, exists. The layout owes `production.enqueue` its caller,
 and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
 the slot's own fit.
+## ADR-0050 — PR-21: what the information graphics refuse, measure and leave open
+
+*Status: accepted (PR-21), from the independent review of the branch*
+
+**Context.** PR-21 draws the information graphics I01–I09, the schematic V11
+and the template-owned decorations D01–D08 as local SVG. Its independent
+review found no high finding and no SVG breakout, and sixteen findings to
+fix, among them that no renderer refused a drawing that does not fit, that
+the decorations never met their payload contract, that D05 was not what the
+handoff names, and several contract gaps the code had papered over. The page
+pull requests (PR-27, PR-28) read the graphics and need measurements this
+pull request did not give them.
+
+**Decision.**
+
+1. *Refusals.* Every refusal of the package is a typed `Refusal`; the codes
+   are listed on the class. New with this record: `does_not_fit` -- a
+   renderer refuses instead of drawing a text below the smallest type of
+   spec/04 (8.5 pt, the meta role) or past its slot; and `negative_value`
+   -- a chart draws what was measured, zero and above; the schema allows a
+   negative value, so the renderer refuses it rather than fold a sign into
+   a length. A bar of value zero draws nothing.
+2. *Measurements for the page pull requests.* Every text node of a
+   `Graphic` carries its box in millimetres (`Graphic.texts`: left, top,
+   width, height, measured with a shared letter estimate, never a font
+   file); `Graphic.min_font_mm` is the smallest type the drawing used;
+   `Graphic.overflow` names the texts whose box leaves the slot. A
+   `Graphic` that comes back always fits: the renderer refuses instead of
+   returning one that does not. PR-27 and PR-28 read these fields; their
+   logic is not built here. A decoration's drawing records the
+   `template_id` of its payload on `Graphic.template`.
+3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
+   request and slot give byte-identical SVG. The ids of a document carry
+   the document's number, handed out by a counter, so that several
+   graphics inlined into one page cannot collide on an id.
+4. *The map.* A relation label sits on the free part of its edge -- the
+   part outside the node boxes grown by a margin, where no label was
+   placed before -- and otherwise is offset perpendicular to the edge,
+   alternating sides, by a bounded deterministic search; the node boxes
+   are drawn last, so a label can never erase a border; a map on which
+   nothing fits is refused (`does_not_fit`).
+5. *The favorite is explicit or nothing (product ruling).* An I03 request
+   counts as an explicit preference only when its producer is `L3`. The
+   contract activates I03 for L3 alone, and a request of L3 exists only
+   after the person chose; a host-made request is derived from a photo
+   choice and is refused whatever its claim says. The proof of
+   explicitness is the claim's `user_confirmed` status, which
+   `artwork.materialize` checks and the renderer cannot see; the rule now
+   stands in both places, so the fallback comes before the drawing.
+6. *Contract gaps, recorded, not worked around.* The contract is imported
+   byte-exact and is never edited. (a) The items of I07 and I09 have no
+   `unit` field: the `incomparable_units` check cannot be reached by a
+   request that passed the contract and guards only a renderer called with
+   a payload that did not pass it. (b) The period of I04 and I09 has no
+   field either; nothing grounds it in this build -- not the record model
+   and not PR-21 -- so both types stay unavailable (ADR-0015 stands). (c)
+   A boolean is a legal I09 cell and no wording of this build draws one:
+   refused, never English `yes`/`no` on a page. (d) The licence line of
+   the decorations is provenance for the release record; the page record
+   that carries it per placed decoration is work of PR-28. (e) A
+   decoration's payload names its style key and template id; the contract
+   gives it no text field for D05's lettering.
+7. *D05 is the stamp the handoff names.* `contracts/01_components.md` calls
+   D05 `Штамп` with a decorative inscription as its input, and nothing that
+   could be mistaken for an official document. The plainest reading with no
+   payload field for text: a round stamp whose inscription band is drawn as
+   abstract strokes of no language, around an empty centre -- no wording,
+   no date, no notched border.
+8. *Capabilities.* `capabilities.current()` stays text-only in PR-21: the
+   vector producers arrive with the pull request that adds the producer,
+   and switching them on before would mark requests producible with
+   nothing to make them.
+
+**Consequences.** Renderers refuse more and draw less: a slot too small for
+the minimum type is a refusal the planner sees, not small print. The page
+pull requests can measure before they place. The contract gaps stay open
+until the owner answers them; the refusals above name what the code waits
+for.

@@ -214,10 +214,12 @@ def test_samples_of_every_family_are_rasterized():
         ),
         Slot(80, 55, "topic:t1"),
     )
-    item = decor("D03")
-    made["d03-frame"] = placement(item, Slot(60, 40, "topic:t1"), item.z_order, None)
-    item = decor("D07")
-    made["d07-texture"] = placement(item, Slot(60, 40, "topic:t1"), item.z_order, None)
+    # all eight decorations, for the visual review of the review round
+    decor_slot = Slot(60, 40, "topic:t1")
+    for decor_id in ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08"):
+        item = decor(decor_id)
+        name = item.name.lower().replace(" ", "-")
+        made[f"{decor_id.lower()}-{name}"] = placement(item, decor_slot, item.z_order, None)
 
     # the palette sample: pixels of a real image, measured
     import io as _io
@@ -236,7 +238,8 @@ def test_samples_of_every_family_are_rasterized():
         sources={"asset:a1": buffer.getvalue()},
     )
 
-    assert len(made) == 13
+    assert len(made) == 19  # ten families of information graphics, one per
+    # kind on the page, and all eight decorations
     for name, graphic in made.items():
         png = _rasterize(name, graphic.svg)
         assert png.name == f"{name}.png"

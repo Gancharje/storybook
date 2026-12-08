@@ -348,6 +348,7 @@ class Document:
         sources: tuple[str, ...] = (),
         decor: str | None = None,
         z: int | None = None,
+        template: str | None = None,
     ) -> Graphic:
         """The drawing as a ``Graphic``: the SVG as text, its size, the texts
         it holds with their boxes, the smallest type it used, the texts whose
@@ -361,6 +362,7 @@ class Document:
             sources=tuple(dict.fromkeys(sources)),
             decor=decor,
             z=z,
+            template=template,
             min_font_mm=min(sizes) if sizes else None,
             overflow=tuple(
                 text.content

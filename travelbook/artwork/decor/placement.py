@@ -30,12 +30,16 @@ def placement(
     slot: Slot,
     z: int,
     clip: Clip | None,
+    *,
+    template: str | None = None,
 ) -> Graphic:
     """Draw ``item`` (a decoration or its id) for ``slot`` at layer ``z``,
     bounded by ``clip`` when the decoration's rule asks for it.
 
     The layer must be the fixed z-order of the decoration, and the clip, when
     given, must lie inside the slot; anything else is refused, not drawn.
+    ``template`` is the ``template_id`` of the payload: the drawing records
+    which template placed it.
     """
     found = decor(item) if not isinstance(item, Decor) else item
     if z != found.z_order:
@@ -68,7 +72,7 @@ def placement(
             found.draw(document, slot.width_mm, slot.height_mm)
     else:
         found.draw(document, slot.width_mm, slot.height_mm)
-    return document.finish(decor=found.id, z=z)
+    return document.finish(decor=found.id, z=z, template=template)
 
 
 __all__ = ["STYLE_KEY", "Clip", "placement"]

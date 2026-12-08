@@ -457,6 +457,10 @@ def test_a_source_that_declares_more_pixels_than_this_build_decodes_is_refused()
 
 
 def test_units_that_cannot_be_compared_are_refused():
+    # Honest about the contract: the items of I09 have no unit field in the
+    # schema (a contract gap, ADR-0050), so a payload that carries one did
+    # not pass the contract. The check guards the renderer when it is called
+    # with such a payload; an accepted request can never reach it.
     payload = {
         "basis": "Расстояние",
         "unit": "km",
@@ -471,6 +475,8 @@ def test_units_that_cannot_be_compared_are_refused():
 
 
 def test_a_chart_with_another_units_axis_is_refused():
+    # As above: the schema gives the items of I07 no unit field (ADR-0050);
+    # the renderer refuses the unit a request may not carry, before drawing.
     payload = {
         "unit": "km",
         "period": "Дни 1–7",

@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import ceil, cos, radians, sin
 
-from travelbook.artwork.decor.texture import grain_data_uri
+from travelbook.artwork.decor.texture import TILE_MM, grain_data_uri
 from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, INK, INK_SOFT, PAPER, Refusal
 from travelbook.artwork.graphics.svg import Document
 
@@ -88,23 +88,32 @@ def _medallion(doc: Document, w: float, h: float) -> None:
     doc.circle(cx, cy, max(0.8, r * 0.14), fill=ACCENT)
 
 
-def _seal(doc: Document, w: float, h: float) -> None:
-    """A scalloped decorative circle: deliberately not a document mark. No
-    text, no date ring, no notched border -- nothing a stamp, ticket or
-    receipt could be mistaken for."""
+def _stamp(doc: Document, w: float, h: float) -> None:
+    """The stamp the handoff names D05 (``Штамп``): a round mark of
+    decorative lettering, never a fake document. The inscription is drawn as
+    abstract strokes of no language -- the payload carries no text field, and
+    the renderer invents none -- around an empty centre: no wording, no
+    date, no notched border, nothing an official mark could be mistaken
+    for."""
     cx, cy = w * 0.5, h * 0.5
-    r = min(w, h) * 0.5 - 1.0
-    points = []
-    for step in range(48):
-        radius = r if step % 2 == 0 else r * 0.93
-        angle = radians(step * (360 / 48))
-        x = cx + radius * cos(angle)
-        y = cy + radius * sin(angle)
-        points.append(f"{x:.2f},{y:.2f}")
-    doc.polygon(" ".join(points), fill="none", stroke=INK_SOFT, stroke_width="0.5")
-    doc.circle(
-        cx, cy, r * 0.72, fill="none", stroke=ACCENT, stroke_width="0.4", stroke_dasharray="1.4 1.1"
-    )
+    radius = min(w, h) * 0.5 - 1.0
+    doc.circle(cx, cy, radius, fill="none", stroke=INK_SOFT, stroke_width="0.55")
+    band = radius * 0.72
+    doc.circle(cx, cy, band + radius * 0.2, fill="none", stroke=HAIRLINE, stroke_width="0.35")
+    # The inscription band: strokes of one length around the ring, like
+    # lettering read from too far away to read.
+    strokes = 36
+    for step in range(strokes):
+        angle = radians(step * (360 / strokes))
+        inner_x = cx + band * cos(angle)
+        inner_y = cy + band * sin(angle)
+        outer_x = cx + (band + radius * 0.16) * cos(angle)
+        outer_y = cy + (band + radius * 0.16) * sin(angle)
+        doc.line(inner_x, inner_y, outer_x, outer_y, stroke=INK_SOFT, stroke_width="0.5")
+    doc.circle(cx, cy, band, fill="none", stroke=HAIRLINE, stroke_width="0.35")
+    # The centre: a small ring and its dot, deliberately not an emblem.
+    doc.circle(cx, cy, band * 0.55, fill="none", stroke=ACCENT, stroke_width="0.4")
+    doc.circle(cx, cy, max(0.7, radius * 0.06), fill=ACCENT)
 
 
 def _ribbon(doc: Document, w: float, h: float) -> None:
@@ -125,8 +134,15 @@ def _ribbon(doc: Document, w: float, h: float) -> None:
 
 
 def _texture_draw(doc: Document, w: float, h: float) -> None:
+    """Paper and its grain, tiled at the print scale: every tile covers
+    ``TILE_MM`` of paper (the contract names the scale of print for D07), so
+    the grain keeps its size on paper and never grows with the slot."""
     doc.rect(0, 0, w, h, fill=PAPER)
-    doc.image_png(0, 0, w, h, _texture())
+    columns = ceil(w / TILE_MM)
+    rows = ceil(h / TILE_MM)
+    for row in range(rows):
+        for column in range(columns):
+            doc.image_png(column * TILE_MM, row * TILE_MM, TILE_MM, TILE_MM, _texture())
 
 
 def _divider(doc: Document, w: float, h: float) -> None:
@@ -153,7 +169,7 @@ DECORS: dict[str, Decor] = {
         Decor("D02", "Dashed rule", LICENSE, 31, "free", _dashes),
         Decor("D03", "Frame", LICENSE, 40, "slot", _frame),
         Decor("D04", "Medallion", LICENSE, 45, "free", _medallion),
-        Decor("D05", "Decorative seal", LICENSE, 20, "free", _seal),
+        Decor("D05", "Stamp", LICENSE, 20, "free", _stamp),
         Decor("D06", "Ribbon", LICENSE, 50, "free", _ribbon),
         Decor("D07", "Paper texture", LICENSE, 10, "slot", _texture_draw),
         Decor("D08", "Divider", LICENSE, 35, "free", _divider),

@@ -2,22 +2,29 @@
 
 Each decoration carries its id, its license line -- drawn for this project,
 no third-party art --, its fixed z-order and its clip rule. A placement at
-any other layer is refused, a clip outside the slot is refused, an id that is
-not one of the eight is refused, and no decoration draws a text: the seal is
-a scalloped circle and imitates no official mark. Every SVG is parsed back
+any other layer is refused, a clip outside the slot or without area is
+refused, an id that is not one of the eight is refused, and no decoration
+draws a text: the stamp (D05) carries decorative lettering that is lettering
+of no language, so it imitates no official mark. A decoration is rendered
+through the one entry point with its contract payload: style key and
+template id, of which this build owns one style. Every SVG is parsed back
 here and scanned: only the elements of a fixed whitelist, no script, no
 foreignObject, no external reference, unique ids.
 """
 
 import io
+import math
 import re
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from tests import svg as strict
 from travelbook.artwork.decor import Decor, decor, placement
-from travelbook.artwork.decor.texture import grain_png_bytes
+from travelbook.artwork.decor.placement import STYLE_KEY
+from travelbook.artwork.decor.texture import TILE_MM, grain_png_bytes
+from travelbook.artwork.graphics import render
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
 
 SLOT = Slot(60.0, 40.0, "topic:t1")
@@ -106,13 +113,17 @@ def test_a_decoration_draws_no_text():
         assert list(root.iter("{http://www.w3.org/2000/svg}tspan")) == []
 
 
-def test_the_seal_is_no_document_mark():
+def test_the_stamp_is_decorative_lettering_and_no_document():
     made = placement(decor("D05"), SLOT, decor("D05").z_order, None)
-    # circles and a scalloped outline only: no rect of a border, no dashes of
-    # a perforated ticket edge, no machine zone
     root = strict.parse(made.svg)
+    # circles and the strokes of the inscription band only: no rect of a
+    # border, no dashes of a perforated ticket edge, no machine zone, and no
+    # text -- the lettering is of no language, so no document is faked.
     tags = {element.tag.split("}")[-1] for element in root.iter()}
-    assert tags <= {"svg", "defs", "polygon", "circle"}
+    assert tags <= {"svg", "defs", "circle", "line"}
+    lines = list(root.iter("{http://www.w3.org/2000/svg}line"))
+    assert len(lines) == 36  # the band of the inscription, around the ring
+    assert list(root.iter("{http://www.w3.org/2000/svg}text")) == []
 
 
 def test_the_texture_is_raster_this_package_drew():
@@ -125,6 +136,46 @@ def test_the_texture_is_raster_this_package_drew():
     assert "data:image/png;base64," in made.svg
     assert "http" not in made.svg.replace("http://www.w3.org/", "")  # no external reference
     assert_safe(made)
+    # Tiled at the print scale, never stretched: every tile covers the same
+    # millimetres of paper, whatever the slot is.
+    root = strict.parse(made.svg)
+    tiles = list(root.iter("{http://www.w3.org/2000/svg}image"))
+    expected = math.ceil(SLOT.width_mm / TILE_MM) * math.ceil(SLOT.height_mm / TILE_MM)
+    assert len(tiles) == expected
+    for tile in tiles:
+        # the document writes coordinates to two decimals of a millimetre
+        assert float(tile.attrib["width"]) == pytest.approx(TILE_MM, abs=0.01)
+        assert float(tile.attrib["height"]) == pytest.approx(TILE_MM, abs=0.01)
+
+
+# -- the one entry point, with the contract payload --------------------------
+
+
+def decor_request(decor_id: str, style_key: object = STYLE_KEY, template_id: object = "A01"):
+    return SimpleNamespace(
+        type=decor_id, payload={"style_key": style_key, "template_id": template_id}
+    )
+
+
+@pytest.mark.parametrize("decor_id", IDS)
+def test_a_decoration_renders_through_the_entry_point_and_names_its_template(decor_id):
+    made = render(decor_request(decor_id), SLOT)
+    assert made.decor == decor_id
+    assert made.template == "A01"
+    assert made.z == decor(decor_id).z_order
+    assert_safe(made)
+
+
+def test_a_decoration_payload_that_fails_the_contract_is_refused():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D05", template_id=None), SLOT)  # the id is required
+    assert raised.value.code == "payload"
+
+
+def test_an_unknown_style_is_refused():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D03", style_key="classic"), SLOT)
+    assert raised.value.code == "unknown_style"
 
 
 def test_a_placement_is_deterministic():
