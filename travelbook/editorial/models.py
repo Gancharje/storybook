@@ -140,8 +140,10 @@ class EditorialPlan(_PlanRecord):
     the SHA-256 of what was sent to the model as data, and ``prompt_version``
     the versions of the two prompt files it was sent with.
 
-    ``model_call_id`` names the call the gateway made (PR-06); one call makes
-    at most one plan, which is what makes a repeated delivery harmless.
+    ``job_id`` names the job the plan was made for: one job makes one plan,
+    and a job delivered twice is answered from the database, without a second
+    call. ``model_call_id`` names the call the gateway made (PR-06); one call
+    makes at most one plan, which is the second guard.
     """
 
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="editorial_plans")
@@ -149,6 +151,8 @@ class EditorialPlan(_PlanRecord):
         "trips.Revision", on_delete=models.CASCADE, related_name="editorial_plans"
     )
     number = models.PositiveSmallIntegerField()
+    # The id of the job of the plan; None for a plan made outside a job.
+    job_id = models.UUIDField(null=True, unique=True)
     model_call_id = models.UUIDField()
     title = models.CharField(max_length=TITLE_MAX_LENGTH)
     motif = models.CharField(max_length=MOTIF_MAX_LENGTH, blank=True)
