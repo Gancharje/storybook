@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 from django.utils import timezone
 
+from tests.test_gateway_transport import Provider, answer, refused, sdk_client
 from tests.test_gateway_transport import Scripted as BaseScripted
-from tests.test_gateway_transport import answer
 from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError
@@ -22,7 +22,12 @@ from travelbook.gateway import completer, config
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
 from travelbook.gateway.models import ModelCall, Status
-from travelbook.gateway.transport import FixtureTransport, TransportError, Usage
+from travelbook.gateway.transport import (
+    FixtureTransport,
+    RunwareTransport,
+    TransportError,
+    Usage,
+)
 from travelbook.jobs import runner
 from travelbook.jobs.models import Job
 
@@ -338,12 +343,21 @@ def test_an_output_cut_off_twice_is_refused_and_never_accepted(snapshot):
             0,
             True,
         ),
-        (TransportError("server_error"), "provider_unavailable", 503, True, "unknown", None, False),
+        (TransportError("overloaded"), "provider_overloaded", 503, True, "failed", 0, True),
+        (
+            TransportError("server_error"),
+            "provider_unavailable",
+            502,
+            False,
+            "unknown",
+            None,
+            False,
+        ),
         (TransportError("timeout"), "outcome_unknown", 504, False, "unknown", None, False),
         (TransportError("connection"), "outcome_unknown", 504, False, "unknown", None, False),
         (TransportError("refused"), "provider_refused", 502, False, "failed", 0, True),
         (TransportError("bad_request"), "provider_refused", 502, False, "failed", 0, True),
-        (TransportError("protocol"), "provider_unavailable", 502, False, "failed", None, False),
+        (TransportError("protocol"), "provider_unavailable", 502, False, "unknown", None, False),
         (TransportError("no_fixture"), "no_fixture", 503, False, "failed", 0, True),
     ],
 )
@@ -469,7 +483,93 @@ def test_an_answer_that_is_not_what_the_api_documents_is_refused_without_a_repai
     assert (caught.value.code, caught.value.status) == ("provider_unavailable", 502)
     assert len(script.requests) == 1
     (row,) = rows()
-    assert (row.status, row.error_category) == ("failed", "protocol")
+    assert (row.status, row.error_category) == ("unknown", "protocol")
+
+
+# The provider's own answers, through the real SDK over a mock HTTP transport,
+# carried into a row and into the runner's verdict: a 503 is the one failure
+# that ran nothing and may be asked again; a 502 is of unknown fate and is not.
+
+
+@pytest.mark.django_db
+def test_a_real_503_ends_failed_owing_nothing_and_is_asked_again_after_its_wait(snapshot, trip):
+    provider = Provider(refused(503, headers={"retry-after": "5"}))
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="0" * 64,
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        asking(RunwareTransport(client=sdk_client(provider)))(
+            review(), trip=trip, schema="l5_review", job=job
+        )
+    assert len(provider.asked) == 1  # one request: the SDK's retries are off
+
+    (row,) = rows()
+    assert (row.status, row.error_category, row.actual_cost_usd) == ("failed", "overloaded", 0)
+    assert row.started_at is not None and row.finished_at is not None
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("provider_overloaded", 503, True)
+    assert error.details["category"] == "overloaded"
+    assert error.details["retry_after"] == 5
+    assert error.details["retry_after_seconds"] >= 5.0
+    verdict = runner._verdict(job, error, timezone.now())
+    assert (verdict["status"], verdict["retryable"]) == (Status.FAILED, True)
+    assert verdict["retry_after"] is not None  # asked again on a later re-run
+
+
+@pytest.mark.django_db
+def test_a_real_502_is_of_unknown_fate_and_is_never_asked_again(snapshot, trip):
+    provider = Provider(refused(502))
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="0" * 64,
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        asking(RunwareTransport(client=sdk_client(provider)))(
+            review(), trip=trip, schema="l5_review", job=job
+        )
+    assert len(provider.asked) == 1
+
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("unknown", "server_error")
+    assert row.actual_cost_usd is None  # the estimate stays charged
+
+    error = caught.value
+    assert (error.code, error.retryable) == ("provider_unavailable", False)
+    assert "retry_after_seconds" not in (error.details or {})
+    verdict = runner._verdict(job, error, timezone.now())
+    assert (verdict["status"], verdict["retryable"]) == (Status.FAILED, False)
+    assert verdict["retry_after"] is None  # the job fails once; a person retries it
+
+
+@pytest.mark.django_db
+def test_a_real_429_carries_the_wait_into_the_row_and_the_verdict(snapshot, trip):
+    provider = Provider(refused(429, headers={"retry-after": "6"}))
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="0" * 64,
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        asking(RunwareTransport(client=sdk_client(provider)))(
+            review(), trip=trip, schema="l5_review", job=job
+        )
+    (row,) = rows()
+    assert (row.status, row.error_category, row.actual_cost_usd) == ("failed", "rate_limited", 0)
+    error = caught.value
+    assert error.details["retry_after"] == 6
+    assert runner.asked_wait(error).total_seconds() >= 6.0
+    verdict = runner._verdict(job, error, timezone.now())
+    assert verdict["retry_after"] is not None
 
 
 # --- 4. Usage and cost as the provider reports them ----------------------------------------

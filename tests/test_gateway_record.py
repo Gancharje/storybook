@@ -223,3 +223,17 @@ def test_every_transport_category_is_a_category_of_the_record():
     # failure is always written where the budget and the person read it.
     assert set(CATEGORIES) <= set(ErrorCategory.values)
     assert {"invalid_output", "budget", "internal"} <= set(ErrorCategory.values)
+
+
+def test_unknown_fate_and_nothing_run_are_kept_apart():
+    """A 503 says the provider never ran the request: failed, nothing owed,
+    and it may be asked again. Every other 5xx and an unreadable answer are
+    of unknown fate: the estimate stays charged and nothing is retried."""
+    from travelbook.gateway.models import UNKNOWN_FATE
+    from travelbook.gateway.transport import NOT_RUN
+
+    assert set(CATEGORIES) <= UNKNOWN_FATE | NOT_RUN
+    assert UNKNOWN_FATE.isdisjoint(NOT_RUN)
+    assert ErrorCategory.OVERLOADED in NOT_RUN and ErrorCategory.OVERLOADED not in UNKNOWN_FATE
+    assert {ErrorCategory.SERVER_ERROR, ErrorCategory.PROTOCOL} <= UNKNOWN_FATE
+    assert {ErrorCategory.RATE_LIMITED, ErrorCategory.REFUSED, ErrorCategory.NO_FIXTURE} <= NOT_RUN

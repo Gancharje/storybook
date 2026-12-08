@@ -56,6 +56,7 @@ logger = logging.getLogger(__name__)
 # --- Categories and the error ------------------------------------------------------------
 
 RATE_LIMITED = "rate_limited"
+OVERLOADED = "overloaded"
 SERVER_ERROR = "server_error"
 TIMEOUT = "timeout"
 CONNECTION = "connection"
@@ -68,6 +69,7 @@ NO_FIXTURE = "no_fixture"
 # these and the two the completer adds; a test keeps the two in step.
 CATEGORIES = (
     RATE_LIMITED,
+    OVERLOADED,
     SERVER_ERROR,
     TIMEOUT,
     CONNECTION,
@@ -81,6 +83,7 @@ CATEGORIES = (
 # of the provider's answer.
 MESSAGES = {
     RATE_LIMITED: "The model provider rate-limited the request; it did not run.",
+    OVERLOADED: "The model provider is overloaded; the request did not run.",
     SERVER_ERROR: (
         "The model provider failed on its side; whether the call was billed is unknown."
     ),
@@ -101,9 +104,10 @@ MESSAGES = {
 }
 
 # The categories after which nothing was run: the provider refused the
-# request before it ran, or no provider was asked. Such an attempt cost
+# request before it ran (a 503 says so explicitly: nothing was billed and the
+# call may be asked again), or no provider was asked. Such an attempt cost
 # nothing; every other failure may have been billed.
-NOT_RUN = frozenset({RATE_LIMITED, REFUSED, BAD_REQUEST, NO_FIXTURE})
+NOT_RUN = frozenset({RATE_LIMITED, OVERLOADED, REFUSED, BAD_REQUEST, NO_FIXTURE})
 
 # The longest id of a provider that is kept.
 REQUEST_ID_MAX_LENGTH = 128
@@ -406,11 +410,15 @@ def _usage(completion: Any) -> Usage:
 
 
 def _category(status: int) -> str:
-    """The category of an HTTP status the provider answered with."""
+    """The category of an HTTP status the provider answered with. A 503 is
+    the provider's explicit refusal before the request ran: ``overloaded``,
+    which may be asked again. Every other 5xx is of unknown fate."""
     if status == 408:
         return TIMEOUT
     if status == 429:
         return RATE_LIMITED
+    if status == 503:
+        return OVERLOADED
     if status in (401, 403):
         return REFUSED
     if 500 <= status < 600:
@@ -474,9 +482,12 @@ class RunwareTransport:
             raise TransportError(CONNECTION) from None
         except SdkStatusError as error:
             status = int(getattr(error, "status_code", 0) or 0)
+            # The wait the provider names is read where it may ask again: a
+            # 429 and a 503.
+            retry_after = _retry_after(error) if status in (429, 503) else None
             raise TransportError(
                 _category(status),
-                retry_after=_retry_after(error) if status == 429 else None,
+                retry_after=retry_after,
                 provider_request_id=getattr(error, "request_id", None) or "",
             ) from None
         except (SdkResponseError, SdkError) as error:
@@ -662,6 +673,7 @@ __all__ = [
     "IMAGE_TYPES",
     "MESSAGES",
     "NOT_RUN",
+    "OVERLOADED",
     "RATE_LIMITED",
     "REQUEST_ID_MAX_LENGTH",
     "TEXT_TIMEOUT_SECONDS",

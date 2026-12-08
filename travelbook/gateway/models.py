@@ -17,8 +17,10 @@ job leaves with its trip. A row without a job is kept.
 
 ``actual_cost_usd`` is null while the cost is not known: the provider
 reported no usage, or the fate of the call is unknown (a timeout, a lost
-connection, a 5xx: it may have been billed). Such a row keeps its estimate
-as what the budget counts (PR-07).
+connection, a 5xx other than a 503: it may have been billed). Such a row
+keeps its estimate as what the budget counts (PR-07). A 503 is different:
+the provider refused before the request ran, so the attempt ends ``failed``
+owing nothing, and it may be asked again within the attempts of the call.
 
 This module imports nothing of ``jobs`` or ``trips``: the job is reached
 through ``ModelCall.job``, by a relation string.
@@ -50,9 +52,11 @@ class ErrorCategory(models.TextChoices):
     """Why an attempt gave no accepted answer. One fixed, safe category: the
     text of the provider, its headers and its body never reach a row.
 
-    ``rate_limited`` 429; ``server_error`` 5xx; ``timeout`` and
-    ``connection``: no answer came back; ``refused`` 401 and 403 (the key or
-    the permission); ``bad_request`` 400 (the provider refused the request
+    ``rate_limited`` 429; ``overloaded`` 503, the provider's explicit refusal
+    before the request ran -- nothing was billed and the call may be asked
+    again within its attempts; ``server_error`` every other 5xx; ``timeout``
+    and ``connection``: no answer came back; ``refused`` 401 and 403 (the key
+    or the permission); ``bad_request`` 400 (the provider refused the request
     itself); ``protocol``: an answer that is not what the API documents;
     ``no_fixture``: the offline adapter had no recorded answer;
     ``invalid_output``: not one JSON object, not the schema, not what the
@@ -60,6 +64,7 @@ class ErrorCategory(models.TextChoices):
     the guard refused to reserve; ``internal``: a fault of the gateway."""
 
     RATE_LIMITED = "rate_limited", "Rate limited"
+    OVERLOADED = "overloaded", "Overloaded"
     SERVER_ERROR = "server_error", "Server error"
     TIMEOUT = "timeout", "Timeout"
     CONNECTION = "connection", "Connection"
@@ -74,9 +79,14 @@ class ErrorCategory(models.TextChoices):
 
 # The categories after which the fate of the call is unknown: the request may
 # have reached the provider and may have been billed. Nothing is retried on
-# its own after one of these.
+# its own after one of these -- the job fails once and a person decides.
 UNKNOWN_FATE = frozenset(
-    {ErrorCategory.TIMEOUT, ErrorCategory.CONNECTION, ErrorCategory.SERVER_ERROR}
+    {
+        ErrorCategory.TIMEOUT,
+        ErrorCategory.CONNECTION,
+        ErrorCategory.SERVER_ERROR,
+        ErrorCategory.PROTOCOL,
+    }
 )
 
 # The same bound as the job's operation name (``jobs.registry``): a call is

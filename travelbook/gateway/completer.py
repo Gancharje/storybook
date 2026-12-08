@@ -18,8 +18,12 @@ an answer that satisfies all three -- or an ``ApiError``. In order:
    checked: a complete finish, one JSON object, the contract, the layer's
    validator. When it is refused and an attempt is left, ONE repair is made:
    the same request with the problems added. No third call, and no repair
-   after a timeout, a lost connection or a 5xx: the fate of that call is
-   unknown -- it may have been billed -- and nothing is retried on its own.
+   after a timeout, a lost connection, a 5xx or an unreadable answer: the
+   fate of that call is unknown -- it may have been billed -- and nothing is
+   retried on its own. A 503 is different: the provider refused before the
+   request ran, so nothing is billed; the call ends with an error that says
+   it may be asked again, after the wait the provider named, within the
+   attempts of the same logical call.
 5. Every row is settled with what the provider reported; then the guard is
    told (``guard.settle``).
 6. The answer of the accepted attempt goes back to the layer.
@@ -66,6 +70,7 @@ from travelbook.gateway.transport import (
     CONNECTION,
     NO_FIXTURE,
     NOT_RUN,
+    OVERLOADED,
     PROTOCOL,
     RATE_LIMITED,
     REFUSED,
@@ -155,10 +160,11 @@ def attempts_allowed() -> int:
 
 def ended(category: str) -> tuple[str, Decimal | None]:
     """``(status, actual cost)`` of an attempt that gave no answer for
-    ``category``. Refused before it ran: ``failed`` and nothing owed. Of
-    unknown fate: ``unknown`` and no actual cost -- its estimate is what the
-    budget keeps. An answer that is not what the API documents: ``failed``,
-    and a cost that is not known."""
+    ``category``. Refused before it ran (a rate limit, a 503, a refusal of
+    the credentials or of the request, no fixture): ``failed`` and nothing
+    owed. Of unknown fate (a timeout, a lost connection, a 5xx, an answer
+    that is not what the API documents): ``unknown`` and no actual cost --
+    its estimate is what the budget keeps."""
     if category in UNKNOWN_FATE:
         return Status.UNKNOWN, None
     return Status.FAILED, Decimal(0) if category in NOT_RUN else None
@@ -207,8 +213,13 @@ def outcome_of(call: ModelCall) -> dict[str, Any]:
 # --- What the caller sees ------------------------------------------------------------------
 
 RATE_LIMITED_MESSAGE = "The model provider is busy; the request did not run. Try again later."
+OVERLOADED_MESSAGE = (
+    "The model provider is overloaded; the request did not run and nothing was billed. "
+    "It may be asked again after the wait it names."
+)
 UNAVAILABLE_MESSAGE = (
-    "The model provider could not complete the request; whether it was billed is unknown."
+    "The model provider failed on its side; whether the call was billed is unknown. "
+    "Nothing is retried on its own."
 )
 UNKNOWN_MESSAGE = (
     "The model provider did not answer; whether the call was billed is unknown. "
@@ -222,15 +233,20 @@ BAD_REQUEST_MESSAGE = (
     "The model provider refused the request. Check the model, the output bound and the size "
     "of the request."
 )
-NOT_UNDERSTOOD_MESSAGE = "The model provider answered in a form the gateway cannot read."
+NOT_UNDERSTOOD_MESSAGE = (
+    "The model provider answered in a form the gateway cannot read; whether the call was "
+    "billed is unknown. Nothing is retried on its own."
+)
 NO_FIXTURE_MESSAGE = "The offline adapter has no recorded answer for this request."
 
 # Category -> (code, message, status, retryable) of what the caller sees. A
-# lost connection, a timeout and a fault share one answer: the fate of the
-# call is unknown, and asking again is a decision, not a default.
+# lost connection, a timeout, a 5xx and a fault share one fate: the call may
+# have been billed, so asking again is a decision, not a default. A 503 is
+# the one provider failure that ran nothing: it may be asked again.
 SEEING = {
     RATE_LIMITED: ("rate_limited", RATE_LIMITED_MESSAGE, THROTTLED, True),
-    SERVER_ERROR: ("provider_unavailable", UNAVAILABLE_MESSAGE, SERVICE_UNAVAILABLE, True),
+    OVERLOADED: ("provider_overloaded", OVERLOADED_MESSAGE, SERVICE_UNAVAILABLE, True),
+    SERVER_ERROR: ("provider_unavailable", UNAVAILABLE_MESSAGE, BAD_GATEWAY, False),
     CONNECTION: ("outcome_unknown", UNKNOWN_MESSAGE, GATEWAY_TIMEOUT, False),
     TIMEOUT: ("outcome_unknown", UNKNOWN_MESSAGE, GATEWAY_TIMEOUT, False),
     ErrorCategory.INTERNAL: ("outcome_unknown", UNKNOWN_MESSAGE, GATEWAY_TIMEOUT, False),
@@ -255,7 +271,7 @@ def api_error(
         "attempt": call.attempt,
         "model_call_id": str(call.id),
     }
-    if category == RATE_LIMITED:
+    if category in (RATE_LIMITED, OVERLOADED):
         # Whole seconds, never rounded down; None when the provider gave none.
         details["retry_after"] = None if retry_after is None else math.ceil(retry_after)
         if retry_after is not None:
@@ -653,6 +669,7 @@ __all__ = [
     "MESSAGE_TOKENS",
     "NOT_UNDERSTOOD_MESSAGE",
     "NO_FIXTURE_MESSAGE",
+    "OVERLOADED_MESSAGE",
     "PHOTO_TOKENS",
     "RATE_LIMITED_MESSAGE",
     "REFUSED_MESSAGE",
