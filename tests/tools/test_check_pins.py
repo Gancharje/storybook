@@ -236,9 +236,7 @@ class ToolTestCase(unittest.TestCase):
         )
         self.assertEqual(
             tool.check(self.root),
-            [
-                f"compose.production.yaml:3: image caddy is not pinned as {pin('caddy')}"
-            ],
+            [f"compose.production.yaml:3: image caddy is not pinned as {pin('caddy')}"],
         )
 
     def test_a_record_that_names_another_repository_or_tag_fails(self) -> None:
@@ -345,7 +343,7 @@ class ToolTestCase(unittest.TestCase):
         problems = tool.check(self.root)
         self.assertIn("compose.production.yaml is missing", problems)
         self.assertIn(
-            f"image caddy is not used with its pin in any scanned file, "
+            "image caddy is not used with its pin in any scanned file, "
             "but the tool and the record name it",
             problems,
         )

@@ -506,17 +506,20 @@ def test_the_rendered_stack_holds_the_site_and_the_secrets_of_the_environment():
     # web connects as the role of the application; migrate as the owner.
     assert environment["DATABASE_URL"].startswith("postgresql://travelbook_app:")
     assert values["POSTGRES_APP_PASSWORD"] in environment["DATABASE_URL"]
-    assert services["migrate"]["environment"]["DATABASE_URL"].startswith(
-        "postgresql://travelbook:"
-    )
+    assert services["migrate"]["environment"]["DATABASE_URL"].startswith("postgresql://travelbook:")
     assert values["POSTGRES_PASSWORD"] in services["migrate"]["environment"]["DATABASE_URL"]
     assert environment["ALLOWED_HOSTS"] == "travelbook.localhost,127.0.0.1"
     assert environment["MEDIA_ROOT_PRIVATE"] == "/app/private-media"
     assert environment["LLM_MODE"] == "offline"
     assert environment["RUNWARE_API_KEY"] == ""
     # Nothing else of the environment file reaches a container.
-    for name in ("TRAVELBOOK_DOMAIN", "POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD",
-                 "DJANGO_DEBUG", "SIGNUP_MODE"):
+    for name in (
+        "TRAVELBOOK_DOMAIN",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_APP_PASSWORD",
+        "DJANGO_DEBUG",
+        "SIGNUP_MODE",
+    ):
         assert name not in environment, name
     assert set(services["caddy"]["environment"]) == {
         "TRAVELBOOK_DOMAIN",
@@ -703,8 +706,12 @@ def test_the_migration_check_accepts_a_migration_that_a_squash_replaced():
     spec.loader.exec_module(module)
 
     class Loader:
-        disk_migrations = {("accounts", "0001_initial"), ("accounts", "0002_squashed_0002_0004")}
-        replacements = {("accounts", "0002_old"): ("accounts", "0002_squashed_0002_0004")}
+        def __init__(self):
+            self.disk_migrations = {
+                ("accounts", "0001_initial"),
+                ("accounts", "0002_squashed_0002_0004"),
+            }
+            self.replacements = {("accounts", "0002_old"): ("accounts", "0002_squashed_0002_0004")}
 
     unknown = module.unknown_recorded(
         Loader(),
@@ -751,9 +758,7 @@ POSIX_PATHS = (
 )
 PHRASE_600 = 'chmod 600 -- "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE"\n'
 OPEN = (
-    POSIX_PATHS
-    + PHRASE_600
-    + "source deploy/common.sh; encryption_options; "
+    POSIX_PATHS + PHRASE_600 + "source deploy/common.sh; encryption_options; "
     'work="$(new_set_directory)"; backup_unpack "$1" "$work"'
 )
 # The scripts ask ``stat -c %a`` whether a file of the deployment is private.
@@ -1016,9 +1021,7 @@ def test_a_restore_runs_the_counts_before_the_migrations_and_checks_them_after(t
     at least its rows. The broker is emptied only when the swap succeeded, and
     the displaced state goes only after the checks."""
     archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
-    environment, _calls, _volume = script_environment(
-        tmp_path, COUNTS_FILE=counts.as_posix()
-    )
+    environment, _calls, _volume = script_environment(tmp_path, COUNTS_FILE=counts.as_posix())
     result = run_bash(
         "deploy/restore.sh",
         msys_path(archive),
@@ -1063,7 +1066,8 @@ def test_an_older_backup_restores_onto_a_newer_release(tmp_path):
     archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
     grown = tmp_path / "grown.txt"
     grown.write_text(
-        "accounts_user 3\nauth_permission 12\ndjango_content_type 8\ndjango_migrations 8\ntrips_trip 1\n",
+        "accounts_user 3\nauth_permission 12\ndjango_content_type 8\n"
+        "django_migrations 8\ntrips_trip 1\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -1087,7 +1091,8 @@ def test_a_restore_refuses_when_a_domain_table_lost_rows(tmp_path):
     archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
     emptied = tmp_path / "emptied.txt"
     emptied.write_text(
-        "accounts_user 3\nauth_permission 9\ndjango_content_type 7\ndjango_migrations 5\ntrips_trip 0\n",
+        "accounts_user 3\nauth_permission 9\ndjango_content_type 7\n"
+        "django_migrations 5\ntrips_trip 0\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -1129,7 +1134,7 @@ def test_a_failed_swap_names_what_is_kept_and_starts_nothing(tmp_path):
     assert "the database could not be restored" in result.stderr
     assert "travelbook_displaced_" in result.stderr
     assert "web and worker stay stopped" in result.stderr
-    calls = [line for line in open(environment["CALL_LOG"], encoding="utf-8")]
+    calls = docker_calls(Path(environment["CALL_LOG"]))
     assert not [line for line in calls if " up " in line], calls
     assert not [line for line in calls if "FLUSHALL" in line], calls
     assert not [line for line in calls if "redis-cli" in line], calls
@@ -1139,15 +1144,13 @@ def test_a_verify_only_restore_touches_nothing_of_the_volume(tmp_path):
     """Found by the review: the EXIT trap mounted the live volume read-write
     to clean a directory that a --verify-only run never created (M7)."""
     archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
-    environment, _calls, _volume = script_environment(
-        tmp_path, COUNTS_FILE=counts.as_posix()
-    )
+    environment, _calls, _volume = script_environment(tmp_path, COUNTS_FILE=counts.as_posix())
     result = run_bash(
         "deploy/restore.sh", msys_path(archive), "--verify-only", environment=environment
     )
     assert result.returncode == 0, result.stderr
     assert "Nothing was changed" in result.stderr
-    calls = [line for line in open(environment["CALL_LOG"], encoding="utf-8")]
+    calls = docker_calls(Path(environment["CALL_LOG"]))
     assert not [line for line in calls if "rm -rf" in line], calls
     assert not [line for line in calls if " stop " in line], calls
     assert not [line for line in calls if " up " in line], calls
@@ -1161,7 +1164,7 @@ def test_an_interrupted_backup_restarts_the_application(tmp_path):
     result = run_bash("deploy/backup.sh", environment=environment)
     assert result.returncode == 1, result.stderr
     assert "starting web and worker again" in result.stderr
-    calls = [line for line in open(environment["CALL_LOG"], encoding="utf-8")]
+    calls = docker_calls(Path(environment["CALL_LOG"]))
     assert [line for line in calls if " up " in line], calls
 
 
@@ -1171,7 +1174,7 @@ def test_an_interrupted_capture_leaves_the_start_to_the_caller(tmp_path):
     environment, _calls, _volume = script_environment(tmp_path, STOP_RC="145")
     result = run_bash("deploy/backup.sh", "--capture-only", environment=environment)
     assert result.returncode == 1, result.stderr
-    calls = [line for line in open(environment["CALL_LOG"], encoding="utf-8")]
+    calls = docker_calls(Path(environment["CALL_LOG"]))
     assert not [line for line in calls if " up " in line], calls
 
 
@@ -1201,7 +1204,7 @@ def test_an_interrupted_release_restarts_the_application(tmp_path):
     )
     assert result.returncode != 0, result.stderr
     assert "starting the application again on sha256:" in result.stderr
-    ups = [line for line in open(environment["CALL_LOG"], encoding="utf-8") if " up " in line]
+    ups = [line for line in docker_calls(Path(environment["CALL_LOG"])) if " up " in line]
     assert len(ups) >= 2, ups  # the interrupted start and the way back
 
 
@@ -1312,7 +1315,7 @@ def test_the_rollback_refuses_an_image_that_misses_a_migration_of_the_database(t
     assert refused.returncode == 1, refused.stderr
     assert "rollback refused" in refused.stderr
     assert "accounts.9999_added_by_a_newer_release" in refused.stderr
-    assert not [line for line in open(calls, encoding="utf-8") if " up " in line]
+    assert not [line for line in docker_calls(calls) if " up " in line]
     assert (state / "current").read_text(encoding="utf-8").startswith(f"IMAGE={RELEASE_B}\n")
     allowed = run_bash(
         "deploy/rollback.sh", "--allow-newer-schema", "--skip-https-check", environment=environment
@@ -1323,6 +1326,7 @@ def test_the_rollback_refuses_an_image_that_misses_a_migration_of_the_database(t
 
 
 # ---- The backup is authenticated and copied off the host ------------------------
+
 
 def test_the_authenticator_seals_an_archive_and_reads_a_passphrase_line(tmp_path):
     """deploy/backup_crypto.py: the MAC covers everything but the bytes it
@@ -1407,9 +1411,9 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
     archive, _counts = make_archive(tmp_path, BACKUP_COUNTS)
     environment, _calls, _volume = script_environment(tmp_path)
     environment["RSYNC_LOG"] = (tmp_path / "rsync.log").as_posix()
-    environment["PATH"] = stand_in_path(
-        tmp_path, {"rsync": RSYNC}, {"PATH": environment["PATH"]}
-    )["PATH"]
+    environment["PATH"] = stand_in_path(tmp_path, {"rsync": RSYNC}, {"PATH": environment["PATH"]})[
+        "PATH"
+    ]
     without = run_bash("deploy/backup.sh", environment=environment)
     assert without.returncode == 1, without.stderr
     assert "TRAVELBOOK_BACKUP_TARGET is not set" in without.stderr
@@ -1438,7 +1442,9 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
     )
     assert remote.returncode == 0, remote.stderr
     rsync_log = Path(environment["RSYNC_LOG"]).read_text(encoding="utf-8")
-    assert "--rsh=ssh -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes" in rsync_log
+    assert (
+        "--rsh=ssh -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes" in rsync_log
+    )
     refused_copy = run_bash(
         "deploy/backup.sh",
         environment={
@@ -1565,6 +1571,7 @@ def test_the_watchdog_reports_an_unfinished_archive(tmp_path):
 # the image (the third ask); UP_KILL_ONCE an interruption of deploy.sh in the
 # middle of starting the stack.
 
+
 def msys_path(path: Path) -> str:
     """The path as the scripts of deploy/ and the tools of Git Bash see it:
     tar reads ``C:/...`` as a host on a remote tape drive."""
@@ -1593,7 +1600,9 @@ case "$1" in
             *"SELECT table_name"*)
                 n=$(( $(cat "$COUNT_CALLS" 2>/dev/null || printf 0) + 1 ))
                 printf '%s\n' "$n" > "$COUNT_CALLS"
-                if [ "$n" -ge 3 ] && [ -n "${COUNTS_AFTER:-}" ]; then cat "$COUNTS_AFTER"; else cat "$COUNTS_FILE"; fi
+                if [ "$n" -ge 3 ] && [ -n "${COUNTS_AFTER:-}" ]; then
+                    cat "$COUNTS_AFTER"; else cat "$COUNTS_FILE"
+                fi
                 ;;
             *"SELECT app || '.' || name"*) printf 'accounts.0001_initial\n' ;;
             *" redis-cli FLUSHALL"*) ;;
@@ -1637,7 +1646,10 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
     state = tmp_path / "state"
     state.mkdir(exist_ok=True)
     (state / "current").write_text(
-        "IMAGE=sha256:" + "a" * 64 + "\nIMAGE_ID=sha256:" + "a" * 64
+        "IMAGE=sha256:"
+        + "a" * 64
+        + "\nIMAGE_ID=sha256:"
+        + "a" * 64
         + "\nREVISION=none\nBACKUP=none\nMIGRATIONS=none\n",
         encoding="utf-8",
     )
@@ -1647,8 +1659,9 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
     # The mode the scripts check is the one of the POSIX emulation: chmod of
     # the shell sets it, the one of Windows does not.
     subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
-    (tmp_path / "travelbook.env").write_text("", encoding="utf-8")
-    subprocess.run([bash(), "-c", f'chmod 600 "{(tmp_path / "travelbook.env").as_posix()}"'], check=True)
+    env_file = tmp_path / "travelbook.env"
+    env_file.write_text("", encoding="utf-8")
+    subprocess.run([bash(), "-c", f'chmod 600 "{env_file.as_posix()}"'], check=True)
     calls = tmp_path / "calls.log"
     volume = tmp_path / "volume"
     volume.mkdir(exist_ok=True)
@@ -1706,16 +1719,21 @@ def make_archive(tmp_path: Path, counts: str) -> tuple[Path, Path]:
     phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
     os.chmod(phrase, 0o600)
     subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
-    program = POSIX_PATHS + """
+    program = (
+        POSIX_PATHS
+        + """
 source deploy/common.sh
 encryption_options
 media="$(cd "$1" && pwd)"
 work="$(cd "$2" && pwd)"
-(cd "$media" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > "$work/media.sha256"
+(cd "$media" && find . -type f -print0 | LC_ALL=C sort -z | \
+    xargs -0 -r sha256sum) > "$work/media.sha256"
 tar -C "$media" -cf "$work/media.tar" .
-(cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256 > SHA256SUMS)
+(cd "$work" && sha256sum database.dump media.tar migrations.txt \
+    tables.txt media.sha256 > SHA256SUMS)
 backup_pack "$work"
 """
+    )
     result = run_bash(
         "-c",
         program,
@@ -1754,7 +1772,8 @@ def test_the_scripts_address_one_stack_by_name_and_directory(tmp_path):
     environment, _calls, _volume = script_environment(tmp_path)
     docker = r"""for a in "$@"; do printf '%s\n' "$a"; done"""
     environment = stand_in_path(tmp_path, {"docker": docker}, environment)
-    result = run_bash("-c", "source deploy/common.sh\ncompose ps --all --quiet web\n", environment=environment)
+    program = "source deploy/common.sh\ncompose ps --all --quiet web\n"
+    result = run_bash("-c", program, environment=environment)
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines[lines.index("--project-name") + 1] == "travelbook"
@@ -1783,7 +1802,9 @@ docker() {
     esac
     return 0
 }
-if applied="$(applied_migrations)"; then printf 'read: %s\\n' "$applied"; else printf 'refused\\n'; fi
+if applied="$(applied_migrations)"; then printf 'read: %s\\n' "$applied"; else
+    printf 'refused\\n'
+fi
 """
     read = run_bash("-c", program, environment=environment)
     assert read.returncode == 0, read.stderr
@@ -1973,12 +1994,9 @@ def watchdog_environment(tmp_path: Path, programs: dict[str, str] | None = None,
         **extra,
     }
     with_flock = {"flock": 'exit "${FLOCK_RC:-0}"'} if shutil.which("flock") is None else {}
+    stand_ins = {"docker": DOCKER_WATCHDOG, "stat": STAT_OF_POSIX_HOST}
     return (
-        stand_in_path(
-            tmp_path,
-            {**{"docker": DOCKER_WATCHDOG, "stat": STAT_OF_POSIX_HOST}, **with_flock, **(programs or {})},
-            environment,
-        ),
+        stand_in_path(tmp_path, {**stand_ins, **with_flock, **(programs or {})}, environment),
         log,
     )
 
@@ -2019,7 +2037,9 @@ def test_the_watchdog_waits_while_a_run_holds_the_lock(tmp_path):
 def test_the_watchdog_starts_one_service_and_never_the_data_ones(tmp_path):
     """web was left exited. Only web is started, without its dependencies:
     postgres, redis and caddy are never started by the watchdog."""
-    environment, log = watchdog_environment(tmp_path, RUNNING_SERVICES="worker postgres redis caddy")
+    environment, log = watchdog_environment(
+        tmp_path, RUNNING_SERVICES="worker postgres redis caddy"
+    )
     result = run_bash("deploy/watchdog.sh", environment=environment)
     assert result.returncode == 1, result.stderr
     ups = [line for line in docker_calls(log) if " up " in line]
@@ -2076,7 +2096,6 @@ def test_a_data_service_that_is_still_starting_is_not_an_outage(tmp_path):
 def test_the_backup_directory_is_watched_for_space_too(tmp_path):
     """The backup directory can be another mount than the Docker directory;
     both are watched (review, L3)."""
-    backups = tmp_path / "backups"
     df = r"""
 case "$2" in
     "$DF_SMALL"*)
@@ -2337,9 +2356,9 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     bounded on both sides of the proxy: reading a body, the headers, and the
     transport to the application."""
     text = text_of(CADDYFILE)
-    assert '@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/' in text
+    assert "@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/" in text
     assert "\trequest_body @upload {\n\t\tmax_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}\n\t}" in text
-    assert 'request_body {\n\t\tmax_size 1MiB\n\t}' in text
+    assert "request_body {\n\t\tmax_size 1MiB\n\t}" in text
     for needed in (
         "read_body 1h",
         "read_header 30s",
@@ -2421,6 +2440,12 @@ def test_the_smoke_job_is_part_of_ci():
         "smoke_state.py",
     ):
         assert needed in text, needed
+    # The limits of the role of the application, asserted in the web
+    # container (ADR-0054, ruling K6): asked against the raw workflow, whose
+    # long lines the YAML dump would fold.
+    raw = text_of(CI)
+    assert "FROM pg_roles WHERE rolname = current_user" in raw
+    assert "DISABLE TRIGGER ALL" in raw
 
 
 def test_the_smoke_job_checks_the_deployment_strictly():
@@ -2450,8 +2475,11 @@ def test_the_runbook_names_every_operation_and_its_scripts():
         assert script.name in text, script.name
     # The commands of the server run as root: the restore and the rollback of
     # the recovery sequence name sudo (found by the review, L5).
-    for command in ("sudo bash deploy/restore.sh", "sudo bash deploy/backup.sh",
-                    "sudo bash deploy/rollback.sh"):
+    for command in (
+        "sudo bash deploy/restore.sh",
+        "sudo bash deploy/backup.sh",
+        "sudo bash deploy/rollback.sh",
+    ):
         assert command in text, command
     # The exit codes of the scripts are written down (the line wraps).
     assert "exits 0 when it succeeded" in text

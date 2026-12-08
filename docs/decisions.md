@@ -1007,3 +1007,132 @@ reported as waiting for integration. The independent review of PR-03 found
 no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
+
+## ADR-0054 — The production stack: one authenticated backup, two database roles, a proxy with caps and timeouts, a hardened container set
+
+*Status: accepted (PR-35, fix round on the independent part; the stack has
+never run outside CI yet)*
+
+**Context.** The independent review of PR-35 (BLOCK: 7 high, 12 medium,
+5 low) and the rulings of the Lead on it (K1–K10). This branch carries the
+independent part on the base of PR-03; the wiring to what PR-04 and PR-05
+later add (their ten variables, the reconciler's smoke delivery, the
+multi-file upload assertion, the deployment-wide spend cap) is deferred to the
+rebase onto main, per K1 and K9. What a ruling pins is decided here with its
+numbers, so that the rebase does not reopen it.
+
+**Decision.**
+
+1. *The stack.* One image for web, worker and the one-shot migrate, named by
+   digest, never built on the server. The images behind the digests
+   (`docs/image-pins.json` is checked offline by `tools/check_pins.py`):
+   python:3.12-slim-bookworm, postgres:17-bookworm, redis:8-bookworm,
+   caddy:2.11.9, and ghcr.io/astral-sh/uv:0.13.8 in the builder. Caddy is the
+   only service that publishes a port.
+2. *One run at a time.* deploy.sh, rollback.sh, backup.sh and restore.sh hold
+   a `flock` on one file of the state directory for the whole run; the
+   watchdog only tries and stays out of the way, saying so, when a run holds
+   it. The watchdog starts only `web` or `worker`, with `--no-deps`, never a
+   data service. `flock` is refused where it is missing: a run that cannot be
+   ordered is not started.
+3. *The backup (K5).* Encrypt-then-MAC, streamed: the tar of the set goes
+   through `openssl enc -aes-256-ctr` into `travelbook-<time>.tar.enc.tmp`,
+   and the plaintext of the set is never a file next to the archive. The
+   encryption key is derived inside OpenSSL from the passphrase file
+   (PBKDF2-HMAC-SHA256, 600000 iterations, a random salt OpenSSL writes into
+   the stream) and encrypts under a fresh random IV named in the fixed
+   512-byte text header, which also carries the SHA-256 of the plaintext
+   archive. The MAC is HMAC-SHA256 over header, IV and ciphertext, appended
+   as the last 32 bytes and verified before anything is decrypted. The MAC
+   key is a second derivation of the passphrase: PBKDF2-HMAC-SHA256,
+   600000 iterations, over that IV and the label `travelbook-mac-v1`
+   (`deploy/backup_crypto.py`, standard library only). Why a second tool for
+   derivation and HMAC when K5 said OpenSSL only: the command line of OpenSSL
+   takes an HMAC key only as an argument, and no secret belongs on a command
+   line, where the process list reads it; python3 is already a documented
+   prerequisite of the host (the secrets of step 4 are made with it), so no
+   new tool is installed. The sum next to the archive covers the whole file;
+   a missing or mismatched one is a refusal, never a warning. A backup
+   without a target off the host fails; `--no-copy` says on purpose that this
+   run stays. The copy over SSH runs without a terminal (BatchMode,
+   ConnectTimeout 30, StrictHostKeyChecking yes), so an unknown host key
+   fails instead of hanging for the unit's three hours; the operator pins the
+   host key (docs/runbook.md, step 8). The trap removes a `*.tmp` the run
+   could not finish, and the watchdog reports one and any backup that is
+   smaller than its header and MAC.
+4. *Two database roles (K6).* The owner `travelbook` keeps the schema and is
+   who migrate, the backups and the restores connect as. web and worker
+   connect as `travelbook_app`, made on the first start of an empty data
+   directory by `deploy/postgres/init/01-app-role.sh` from the environment
+   variable `POSTGRES_APP_PASSWORD` (a required, blank value in the template;
+   the password reaches PostgreSQL through the standard input of psql, never
+   a command line). The role has SELECT, INSERT, UPDATE, DELETE on the tables
+   and USAGE, SELECT on the sequences of the public schema and nothing else;
+   `ALTER DEFAULT PRIVILEGES` of the owner hands the same grants to every
+   table and sequence a later migration adds. It cannot disable the
+   written-once triggers of ADR-0032 and ADR-0033. The smoke job proves from
+   the web container that rolsuper, rolcreatedb and rolcreaterole are false,
+   that the role owns no table, and that `ALTER TABLE … DISABLE TRIGGER` is
+   refused.
+5. *Proxy and application server (K7).* Caddy caps the body per route: the
+   upload routes of the assets take `TRAVELBOOK_UPLOAD_MAX_BYTES`, default
+   4096 MiB — the batch maximum of the settings (MAX_PHOTOS 200 ×
+   MAX_IMAGE_BYTES 20 MiB = 4000 MiB) plus room for the multipart frame,
+   rounded up; every other route 1 MiB, orders of magnitude above the largest
+   JSON or form the application takes (a story of MAX_STORY_CHARS 12000
+   characters). Too large is 413 before Django. Caddy bounds the time on both
+   sides: read_body 1h, read_header 30s, write 30m, idle 10m; the transport
+   to the application dial_timeout 10s and response_header_timeout 120s (the
+   application side is bounded by read_body and by gunicorn's own timeout).
+   Gunicorn runs with `--timeout 3600`: one maximum batch of the cap over a
+   link at a bit over 1 MiB/s, and `--graceful-timeout 30`.
+   `--forwarded-allow-ips="*"` trusts the forwarded headers on every address
+   of the Compose network, which holds our containers only: web publishes no
+   port, Caddy overwrites the headers a visitor sent.
+6. *Hardening (K8).* web, worker, migrate and caddy run with a read-only
+   root; scratch space is tmpfs (/tmp everywhere, /app/staticfiles for web,
+   where the entrypoint rewrites the manifest of the static files at every
+   start). postgres and redis do NOT run read-only, on purpose and named
+   here: the entrypoints of their official images rewrite their data and
+   socket directories at every start, and the socket directory's permissions
+   are the image's business; what they write lives on their volumes. Every
+   service runs with `no-new-privileges`; every one drops all capabilities
+   and adds back only what it needs: caddy NET_BIND_SERVICE, redis
+   CHOWN, SETGID, SETUID, postgres CHOWN, DAC_OVERRIDE, FOWNER, SETGID,
+   SETUID. The image carries `deploy/entrypoint.sh` and nothing else of
+   `deploy/` (.dockerignore; the CI docker job asserts the content).
+7. *The release records.* `previous` changes only when the image changed:
+   deploying the current digest again is how the environment file is
+   reloaded, and that must not erase the way back. The guard of rollback.sh
+   compares what the DATABASE records as applied with the target image, in
+   the image itself (`deploy/known_migrations.py`, which counts a migration a
+   squash replaced as known); the record of a release is a note, not the
+   truth. A restore checks the row counts of the backup against the restored
+   database exactly, right after the swap and before the migrations; after
+   them, `migrate --check` must pass and every domain table of the backup
+   must still be there with at least its rows — Django's bookkeeping tables
+   (auth_permission, django_content_type, django_migrations) may grow. A
+   failed swap leaves nothing running: the displaced database keeps its name
+   and is printed, and the broker is emptied only after the swap succeeded.
+
+**Consequences.** The restore of an older backup onto a newer release works,
+and the smoke job rehearses it on CI with a synthetic state, together with a
+release that fails half-way, a re-deploy of one digest, the watchdog during a
+backup, the 413 of both kinds of route and an upload under the cap, and the
+strict `check --deploy --fail-level WARNING` in the running container — where
+the one warning that stays, security.W021 (the HSTS preload list), is the
+owner's step and is justified by name here. The wall-clock numbers are
+initial values for the host of spec/08 (4 vCPU, 8 GB): they bound, they do
+not measure. Everything the docker daemon would have to answer for — the
+read-only roots, the capability sets of the official images, the Caddy
+directives of 2.11, the fresh-init path of the role — is proven by the first
+green run of `production-smoke` and re-proven on every push; this document
+and the tests of `tests/test_deploy_config.py` can only pin what is written.
+
+**Left open.** The deferred list of K9 for the rebase onto main after PR-34:
+the ten variables of PR-04 and PR-05 in the template and the compose file,
+the worker's reconciler delivered by a restore in the smoke job, the
+multi-file upload asserted to create photos, the deployment-wide spend cap of
+PR-07 (its setting belongs to PR-07, its place here), and the management
+commands PR-04 to PR-34 add to `deploy/manage.sh` and the runbook. The
+restore on the real server and its duration are PR-36.

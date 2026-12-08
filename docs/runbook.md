@@ -19,6 +19,7 @@ nothing here is a claim that the site is up (G6).
 | `deploy/restore.sh` | Verifies a backup by restoring it; replaces database and files with it |
 | `deploy/watchdog.sh` | Restarts a hung application, reports everything else; for a timer |
 | `deploy/manage.sh` | A management command in the web container (`createinvite`) |
+| `deploy/postgres/init/01-app-role.sh` | Makes the role the application connects as, on the first start of an empty database |
 | `deploy/common.sh` | The functions the scripts share; not a command |
 | `deploy/known_migrations.py` | Reads, in an image, which migrations of a backup it does not know |
 | `deploy/backup_crypto.py` | Computes and verifies the authentication of a backup archive; not a command |

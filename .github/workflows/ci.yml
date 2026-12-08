@@ -431,6 +431,38 @@ jobs:
           done
           docker port "$(container caddy)" | awk '{ print $1 }' | LC_ALL=C sort -u > "$RUNNER_TEMP/published"
           printf '443/tcp\n80/tcp\n' | diff - "$RUNNER_TEMP/published"
+      - name: The role of the application can change rows and nothing else
+        # The web container connects as travelbook_app (ruling K6): not a
+        # superuser, owner of no table, unable to disable the written-once
+        # triggers of the schema.
+        run: |
+          set -euo pipefail
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web python - <<'PY'
+          import importlib
+
+          # The modules are loaded by name: a line that starts with ``from``
+          # is read as an image reference by the pin checker.
+          connection = importlib.import_module("django.db").connection
+          with connection.cursor() as cursor:
+              cursor.execute(
+                  "SELECT rolsuper, rolcreatedb, rolcreaterole"
+                  " FROM pg_roles WHERE rolname = current_user"
+              )
+              rolsuper, rolcreatedb, rolcreaterole = cursor.fetchone()
+              assert not (rolsuper or rolcreatedb or rolcreaterole), (
+                  rolsuper, rolcreatedb, rolcreaterole)
+              cursor.execute(
+                  "SELECT count(*) FROM pg_tables WHERE tableowner = current_user"
+              )
+              assert cursor.fetchone()[0] == 0
+              try:
+                  cursor.execute("ALTER TABLE django_migrations DISABLE TRIGGER ALL")
+              except Exception as error:
+                  print(f"DISABLE TRIGGER is refused: {error}")
+              else:
+                  raise SystemExit("the role of the application disabled a trigger")
+          PY
       - name: The secrets of this job are nowhere in the image
         # The image is searched for the three values of this job. They are
         # masked in the log and written nowhere.
