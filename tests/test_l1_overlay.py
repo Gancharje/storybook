@@ -9,20 +9,22 @@ picture by its key and never by a path.
 """
 
 import io
+import shutil
 import uuid
 from pathlib import Path
 
 import pytest
+from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.test import override_settings
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from tests import handoff
 from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, outside, png
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import l1, l1_job, overlay
-from travelbook.knowledge.overlay import COLOURS, MARGIN, PAPER
+from travelbook.knowledge.overlay import COLOURS, INK, MARGIN, PAPER
 
 # The command's setup analyses photos through the handler: outside a
 # transaction, as the handler demands.
@@ -154,11 +156,15 @@ def test_a_label_is_written_on_one_line():
     ]
 
 
-@override_settings(TRAVELBOOK_FONT_ROOT=Path("the-pinned-fonts-are-not-there"))
-def test_without_the_pinned_fonts_the_legend_says_so_instead_of_drawing_boxes():
+def test_without_the_pinned_fonts_the_legend_says_so_instead_of_drawing_boxes(
+    tmp_path, monkeypatch
+):
     """The fallback of the font writes a box for every letter it cannot show:
     the labels are withheld instead, the picture says why on the first line,
     and the boxes and their numbers are drawn as with the fonts."""
+    from travelbook.core import fonts as font_loader
+
+    monkeypatch.setattr(font_loader.settings, "TRAVELBOOK_FONT_ROOT", tmp_path)
     picture = opened(overlay.draw(png(), [SURE, UNSURE]))
     band = overlay.band_height(2)
     # The note is written on the first line of the band.
@@ -180,11 +186,47 @@ def test_without_the_pinned_fonts_the_legend_says_so_instead_of_drawing_boxes():
     assert square != {COLOURS[0]}
 
 
-def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root():
-    """With the fonts at ``TRAVELBOOK_FONT_ROOT`` -- the default, the lane's
-    ``.fonts`` -- the labels are written in the letters of the trip: every
-    line of the list holds ink, down to the letter that a fallback could not
-    show."""
+def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root(tmp_path, monkeypatch):
+    """The machine does not decide which face draws the labels: the test
+    builds its own font root with the pinned files copied there, and the
+    label's ink is the pinned face's -- not what the default face puts in
+    the place of the letters it cannot show, where a Cyrillic word is a row
+    of boxes of one width. It skips where the pinned fonts are not fetched
+    (the reason is named in the evidence README)."""
+    from travelbook.core import fonts as font_loader
+
+    source = Path(font_loader.settings.TRAVELBOOK_FONT_ROOT) / "lato" / "Lato-Regular.ttf"
+    if not source.is_file():
+        pytest.skip("the pinned fonts are not fetched here (tools/fetch_fonts.py)")
+    root = tmp_path / "fonts"
+    (root / "lato").mkdir(parents=True)
+    shutil.copy(source, root / "lato" / "Lato-Regular.ttf")
+    monkeypatch.setattr(font_loader.settings, "TRAVELBOOK_FONT_ROOT", root)
+
+    pinned = overlay.font()
+    assert pinned is not None
+    fallback = ImageFont.load_default(size=overlay.FONT_SIZE)
+
+    def ink_and_width(label, face):
+        picture = Image.new("RGB", (400, 60), PAPER)
+        pen = ImageDraw.Draw(picture)
+        pen.text((MARGIN, 10), label, INK, face)
+        ink = [(x, y) for y in range(60) for x in range(400) if picture.getpixel((x, y)) != PAPER]
+        return ink, max(x for x, _ in ink) - min(x for x, _ in ink)
+
+    label = "чашка кофе"
+    pinned_ink, _ = ink_and_width(label, pinned)
+    fallback_ink, fallback_width = ink_and_width(label, fallback)
+    assert pinned_ink != fallback_ink
+    # The pinned face draws the word in letters of different widths, while
+    # the fallback puts a box of one width in the place of every letter: the
+    # word's ink runs wider and narrower than a row of those boxes would.
+    _, pinned_word = ink_and_width("чашка", pinned)
+    _, pinned_stem = ink_and_width("iiii", pinned)
+    assert abs(pinned_word - pinned_stem) > fallback_width / len(label)
+
+    # And through the picture itself: every line of the list holds the
+    # pinned ink.
     picture = opened(overlay.draw(png(), [SURE, UNSURE]))
     for line in range(2):
         assert any(
@@ -374,3 +416,7 @@ def test_the_model_is_the_one_configured_unless_one_is_named(world, trip, photos
         pytest.raises(CommandError, match=r"no model is configured for L1"),
     ):
         overlay_command(str(trip.id), model=None)
+    # A blank id named on the command line is no model either, whatever the
+    # setting says.
+    with pytest.raises(CommandError, match=r"the model id of the analysis is blank"):
+        overlay_command(str(trip.id), model="   ")

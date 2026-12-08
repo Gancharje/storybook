@@ -1,12 +1,15 @@
-"""What every part of the application shares: the error shape and the clock."""
+"""What every part of the application shares: the error shape, the clock,
+and the pinned fonts."""
 
+import shutil
 from datetime import UTC, datetime, timedelta
 from datetime import timezone as fixed_offset
+from pathlib import Path
 
 import pytest
 from django.utils import timezone
 
-from travelbook.core import clock, errors
+from travelbook.core import clock, errors, fonts
 
 THE_SHAPE = {"code", "message", "details", "retryable"}
 
@@ -71,3 +74,35 @@ def test_a_moment_is_written_in_utc_with_microseconds():
     moment = datetime(2026, 5, 1, 14, 30, 5, 123456, tzinfo=an_hour_ahead)
     assert clock.iso(moment) == "2026-05-01T13:30:05.123456Z"
     assert clock.iso(datetime(2026, 5, 1, tzinfo=UTC)) == "2026-05-01T00:00:00.000000Z"
+
+
+def test_the_pinned_face_answers_none_under_a_root_without_the_files(tmp_path, monkeypatch):
+    """Under a root without the pinned files, the loader answers None and
+    never lets Pillow search: `ImageFont.truetype` searches the system's font
+    directories by file name, and a system font of the pinned name is not
+    the pinned font."""
+    monkeypatch.setattr(fonts.settings, "TRAVELBOOK_FONT_ROOT", tmp_path)
+    called = []
+
+    def no_truetype(*args, **kwargs):
+        called.append(args)
+        raise AssertionError("Pillow's loader was called for a missing file")
+
+    monkeypatch.setattr(fonts.ImageFont, "truetype", no_truetype)
+    assert fonts.pinned_face("lato/Lato-Regular.ttf", 20) is None
+    assert called == []
+
+
+def test_the_pinned_face_is_read_from_its_file_under_the_root(tmp_path, monkeypatch):
+    source = fonts.settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
+    if not source.is_file():
+        pytest.skip("the pinned fonts are not fetched here (tools/fetch_fonts.py)")
+    root = tmp_path / "fonts"
+    (root / "lato").mkdir(parents=True)
+    shutil.copy(source, root / "lato" / "Lato-Regular.ttf")
+    monkeypatch.setattr(fonts.settings, "TRAVELBOOK_FONT_ROOT", root)
+
+    face = fonts.pinned_face("lato/Lato-Regular.ttf", 20)
+
+    assert face is not None and face.size == 20
+    assert Path(face.path).resolve().is_relative_to(root.resolve())

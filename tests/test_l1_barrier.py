@@ -34,7 +34,7 @@ from tests.l1 import (
 )
 from tests.tools import make_photos
 from travelbook.core.errors import ApiError
-from travelbook.knowledge import analysis, l1, l1_job
+from travelbook.knowledge import analysis, l1, l1_job, overlay
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
 
@@ -456,3 +456,39 @@ def test_the_trip_is_reached_through_its_analyses(trip):
     assert analysis.trip_of(trip.id).pk == trip.pk
     assert analysis.trip_of(uuid.uuid4()) is None
     assert analysis.trip_of("not-an-id") is None
+
+
+def test_after_a_b_and_a_the_overlay_names_the_generation_in_force(trip, monkeypatch):
+    """A, then B (another prompt version), then A -- all three through
+    ``accept``, without a job: the barrier passes, and the overlay of the
+    analysis in force names A's candidate. The overlay reads the candidates
+    of the generation it is given, the way the barrier and the progress read
+    their generation -- not the flags that move around it."""
+    added = photos_added(trip, 1)
+    asset_ref = added[0]["ref"]
+    real_prompt = versions().prompt_version
+
+    def stored():
+        return analysis.accept(
+            trip,
+            for_photo(handoff.example("l1"), asset_ref),
+            asset_ref=asset_ref,
+            content_hash=added[0]["content_hash"],
+            model_call_id=uuid.uuid4(),
+            model_id=MODEL,
+            prompt_version=versions().prompt_version,
+            config_version=versions().config_version,
+            input_hash="d" * 64,
+        )
+
+    first = stored()
+    monkeypatch.setattr(l1, "PROMPT_VERSION", "b" * 64)
+    second = stored()
+    monkeypatch.setattr(l1, "PROMPT_VERSION", real_prompt)
+    third = stored()
+    assert third.reused is True
+
+    assert analysis.barrier(trip, versions()).complete is True
+    kept = analysis.accepted_in_force(trip, versions())[asset_ref]
+    assert kept.pk == first.analysis.pk
+    assert [candidate.label for candidate in overlay.boxes_of(kept)] == ["чашка кофе"]

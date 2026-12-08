@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+from travelbook.core import fonts
 from travelbook.core.storage import InvalidKey, LocalStorage, derived_key, key_belongs_to
 from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Certainty, PhotoAnalysis
@@ -57,9 +58,12 @@ class Candidate:
 
 
 def boxes_of(kept: PhotoAnalysis) -> list[Candidate]:
-    """The candidates of an analysis that have a box, in the order they were made."""
+    """The candidates of the analysis in force that have a box, in the order
+    they were made: ``kept`` is the generation the versions select, and its
+    own records are read, the way the barrier and the progress read their
+    generation — not the flags that move around it."""
     found = []
-    for candidate in kept.object_candidates.filter(active=True).order_by("created_at", "id"):
+    for candidate in kept.object_candidates.order_by("created_at", "id"):
         if candidate.bbox_xmin is None:
             continue
         found.append(
@@ -82,11 +86,7 @@ def font() -> ImageFont.FreeTypeFont | None:
     the letters of every language a trip is written in; None when the fonts
     are not there -- the legend then says so instead of drawing the boxes the
     fallback writes for what it cannot show."""
-    path = settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
-    try:
-        return ImageFont.truetype(str(path), FONT_SIZE)
-    except OSError:
-        return None
+    return fonts.pinned_face("lato/Lato-Regular.ttf", FONT_SIZE)
 
 
 def one_line(text: str) -> str:
