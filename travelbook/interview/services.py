@@ -556,7 +556,9 @@ def interaction(trip) -> dict[str, Any] | None:
     ``grouping_stale`` and ``not_planned`` / ``plan_stale`` when the trip is not
     analysed, grouped and planned as it is now -- nothing is shown then. A
     prompt that waits is shown again as it is: a reload or a second tab
-    changes nothing and charges nothing.
+    changes nothing and charges nothing. It is served under the revision in
+    force: what the trip moved to since it was displayed is what an answer
+    names.
     """
     with transaction.atomic():
         revision, session = _locked(trip, None)
@@ -565,7 +567,11 @@ def interaction(trip) -> dict[str, Any] | None:
         plan = planning.barrier(trip, planning.versions_in_force())
         current = _pending(session)
         if current is not None and session.plan_id == plan.id:
-            return dict(current.shown)
+            # What was shown does not change; the revision the prompt is
+            # served under is the one in force, and an answer names it.
+            served = dict(current.shown)
+            served["revision"] = revision.number
+            return served
         if session is None:
             session = Session.objects.create(trip=trip)
         shown = _next_prompt(trip, revision, trips.limits_of(trip), session, plan)

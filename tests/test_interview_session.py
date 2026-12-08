@@ -12,6 +12,7 @@ import uuid
 
 import pytest
 
+from tests.l3 import move_on
 from tests.test_interview_kit import (
     PHOTOS,
     counts,
@@ -223,6 +224,26 @@ def test_a_replay_is_answered_as_before_after_the_interview_moved_on(spicy):
     assert say(spicy, shown, option_ids=["s1_taste"], key=key) == first
     assert current(spicy)["stage"] == 3
     assert counts(spicy.trip) == before
+
+
+def test_a_prompt_that_waits_is_served_under_the_revision_in_force(spicy):
+    """The trip moves to its next revision and keeps its plan (the grouping is
+    the one the plan was made for): the prompt that waits is shown again,
+    frozen, and the revision it carries is the new one -- so an answer with it
+    is taken."""
+    shown = current(spicy)
+    moved = move_on(spicy.trip)
+    assert moved == spicy.trip.current_revision
+
+    again = current(spicy)
+    assert again["interaction_id"] == shown["interaction_id"]
+    assert again["question_version"] == shown["question_version"]
+    assert again["revision"] == moved
+
+    say(spicy, again, option_ids=["s1_taste"])
+    assert current(spicy)["stage"] == 2
+    (answered,) = Answer.objects.filter(trip=spicy.trip)
+    assert answered.revision.number == moved
 
 
 # --- Nothing is shown before the plan is in force ---------------------------
