@@ -381,7 +381,15 @@ class ManuscriptBlock(_PlanRecord):
     """One block of a manuscript: the text component made for one text spec
     of its unit. The text itself is the component's (the catalog owns it); the
     block says which spec it fills, in which place, and what the writing said
-    of it: that it is an exact quote, and which visuals it belongs to."""
+    of it: that it is an exact quote, and which visuals it belongs to.
+
+    For an exact quote that was verified, ``quote_start`` and ``quote_end``
+    keep where the text lies in the original it was compared with: the first
+    place of the text in the answer's, as both are normalised
+    (``contracts.quotes.normalize``). From the stored rows a later reader can
+    compare the quote with its original again. For a block that is no exact
+    quote, both are None.
+    """
 
     manuscript = models.ForeignKey(Manuscript, on_delete=models.CASCADE, related_name="blocks")
     order = models.PositiveSmallIntegerField()
@@ -395,12 +403,27 @@ class ManuscriptBlock(_PlanRecord):
         "catalog.Component", on_delete=models.RESTRICT, related_name="manuscript_blocks"
     )
     exact_quote = models.BooleanField()
+    quote_start = models.PositiveIntegerField(null=True, blank=True)
+    quote_end = models.PositiveIntegerField(null=True, blank=True)
     visual_links = models.JSONField()
 
     class Meta:
         constraints = [
             models.CheckConstraint(
                 condition=db.json_is("visual_links", "array"), name="editorial_block_links"
+            ),
+            # An exact quote is stored with its place in the original; a
+            # place, when there is one, runs forwards.
+            models.CheckConstraint(
+                condition=~models.Q(exact_quote=True)
+                | models.Q(quote_start__isnull=False, quote_end__isnull=False),
+                name="editorial_block_quote",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quote_start__isnull=True)
+                | models.Q(quote_end__isnull=True)
+                | models.Q(quote_start__lte=models.F("quote_end")),
+                name="editorial_block_quote_range",
             ),
             # One place per block, and every text spec filled exactly once.
             models.UniqueConstraint(fields=["manuscript", "order"], name="editorial_block_order"),

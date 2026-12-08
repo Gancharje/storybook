@@ -30,6 +30,7 @@ from tests.test_editorial_write_input import brief_of_fixture, fixture, mutated,
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest, Origin
 from travelbook.contracts.problems import refusal
+from travelbook.contracts.quotes import normalize
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Target, Verdict
@@ -450,6 +451,61 @@ def test_visual_links_are_kept_with_the_block_and_are_no_dependency(sparse_book)
     assert (title.visual_links, title.exact_quote) == (["request:hero", "asset:p02"], False)
     assert (note.visual_links, note.exact_quote) == ([], False)
     assert title.component.request.dependencies == []
+
+
+def test_a_verified_exact_quote_keeps_its_place_in_the_original(sparse_book):
+    """L7: the input of a quote is an answer and an exact range. A block that
+    is a verified exact quote stores where its text lies in the original it
+    was compared with, so that a later reader can compare the two from the
+    stored rows. A block that is no exact quote stores no place."""
+    book = sparse_book
+    quote = the_second()
+    passage = "Продавец предложил самому приготовить блинчик."
+    quote["blocks"][1].update(text=passage, exact_quote=True)
+    written = book.write(quote, "u02", call=CALL)
+    title, story = list(written.blocks.all())
+    original = next(
+        answer["text"]
+        for answer in a_sparse_snapshot()["raw_answers"]
+        if answer["answer_ref"] == "answer:a05"
+    )
+    said = normalize(original)
+    assert (story.exact_quote, story.quote_start, story.quote_end) == (
+        True,
+        said.find(normalize(passage)),
+        said.find(normalize(passage)) + len(normalize(passage)),
+    )
+    # From the stored rows alone: the block names its text (the component's)
+    # and its place, and the two agree with the original.
+    assert said[story.quote_start : story.quote_end] == normalize(story.component.text)
+    assert (title.exact_quote, title.quote_start, title.quote_end) == (False, None, None)
+
+
+def test_the_database_refuses_a_quote_out_of_place(sparse_book):
+    """An exact quote is stored with its place in the original; a place, when
+    there is one, runs forwards."""
+    book = sparse_book
+    written = book.write(the_second(), "u02")
+    title, story = list(written.blocks.all())
+    for changes in (
+        {
+            "order": 5,
+            "spec": story.spec,
+            "component": story.component,
+            "exact_quote": True,  # an exact quote without its place
+        },
+        {
+            "order": 5,
+            "spec": title.spec,
+            "component": title.component,
+            "exact_quote": False,
+            "quote_start": 5,
+            "quote_end": 2,  # a place that runs backwards
+        },
+    ):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            ManuscriptBlock.objects.create(manuscript=written, visual_links=[], **changes)
+    assert written.blocks.count() == 2
 
 
 def test_brief_of_reads_the_rows_of_the_plan(sparse_book):

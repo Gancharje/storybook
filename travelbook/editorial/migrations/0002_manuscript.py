@@ -59,6 +59,8 @@ class Migration(migrations.Migration):
                 ),
                 ("order", models.PositiveSmallIntegerField()),
                 ("exact_quote", models.BooleanField()),
+                ("quote_start", models.PositiveIntegerField(blank=True, null=True)),
+                ("quote_end", models.PositiveIntegerField(blank=True, null=True)),
                 ("visual_links", models.JSONField()),
                 (
                     "component",
@@ -144,6 +146,26 @@ class Migration(migrations.Migration):
                     template="jsonb_typeof(%(expressions)s) IN ('array')",
                 ),
                 name="editorial_block_links",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="manuscriptblock",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("exact_quote", True), _negated=True),
+                    models.Q(("quote_end__isnull", False), ("quote_start__isnull", False)),
+                    _connector="OR",
+                ),
+                name="editorial_block_quote",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="manuscriptblock",
+            constraint=models.CheckConstraint(
+                condition=models.Q(quote_start__isnull=True)
+                | models.Q(quote_end__isnull=True)
+                | models.Q(quote_start__lte=models.F("quote_end")),
+                name="editorial_block_quote_range",
             ),
         ),
         migrations.AddConstraint(
