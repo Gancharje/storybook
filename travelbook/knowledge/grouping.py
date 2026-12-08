@@ -667,10 +667,13 @@ def barrier(
     when the accepted grouping for the photos and analyses the trip has now,
     under the versions in force, exists and its topics are the ones in force
     (``AnalysisBlocked`` first, when a photo has no accepted analysis). The
-    revision is read under the lock of the trip row, as every writer reads
-    it: 409 when the trip is not at ``expected_revision`` (or was deleted)."""
-    trips.revision_in_force(trip, expected_revision=expected_revision)
-    grouping, photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
+    revision is read and the grouping is looked for in one transaction, under
+    the lock of the trip row, as every writer holds it: the grouping read is
+    the one of the revision the lock was held at, and 409 when the trip is
+    not at ``expected_revision`` (or was deleted)."""
+    with transaction.atomic():
+        trips.revision_in_force(trip, expected_revision=expected_revision)
+        grouping, photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
     if grouping is None:
         raise GroupingBlocked("missing" if latest(trip) is None else "stale", photos)
     return grouping

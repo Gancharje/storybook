@@ -974,6 +974,51 @@ def test_the_barrier_reads_the_revision_under_the_lock_of_the_trip_row(analysed,
     )
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed, trip):
+    """The lock is taken, and not only the 409 read: while another connection
+    holds the row of the trip, the barrier does not return; when the lock is
+    released it answers with the grouping of the photos and analyses of now
+    (ADR-0038)."""
+    first = run(trip, Gateway(grouped(analysed)))
+    versions = in_force(trip)
+    holding = threading.Event()
+    release = threading.Event()
+
+    def hold():
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM trips_trip WHERE id = %s FOR UPDATE", [str(trip.id)])
+                holding.set()
+                release.wait(30)
+        finally:
+            connection.close()
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert holding.wait(30)
+    found = {}
+    looker_done = threading.Event()
+
+    def look():
+        try:
+            found["grouping"] = grouping.barrier(trip, versions)
+        finally:
+            looker_done.set()
+
+    looker = threading.Thread(target=look)
+    looker.start()
+    looker.join(1.5)
+    assert looker.is_alive(), "the barrier answered while the row of the trip was locked"
+    release.set()
+    looker.join(30)
+    holder.join(30)
+    assert looker_done.is_set()
+    grouping_found = found["grouping"]
+    assert not isinstance(grouping_found, BaseException), found
+    assert grouping_found.pk == uuid.UUID(first["grouping_id"])
+
+
 @runs_the_handler
 def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_grouped_again(
     analysed, trip, photos, world, private_media
