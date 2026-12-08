@@ -31,9 +31,10 @@ from typing import Any
 
 from django.conf import settings
 
-from travelbook.core.errors import unprocessable
+from travelbook.core.errors import conflict, unprocessable
 from travelbook.editorial.handlers import SnapshotSource
 from travelbook.editorial.manuscript import (
+    PLANNED,
     PROTECTED_MESSAGE,
     brief_of,
     manuscript_result,
@@ -74,16 +75,18 @@ def write_handler(
     A trip that was deleted, or that has moved to another revision since the
     job was made, gets 409 ``conflict`` before anything is asked of the model
     -- the trip is checked first, so that nothing is paid for a job that
-    cannot be stored. Every unit the job writes is made to prove, before the
-    first paid call, that an input can be built for it at all: a unit whose
-    turn comes late and that makes no input fails the job before anything is
-    paid for it. So does a source the user protected that no unit of the job
-    may cite: the protection could not be kept, whatever the model wrote. A
-    trip without a plan for the revision of the job gets
-    422 ``invalid_input`` before anything is asked of the model. When the
-    whole plan was written and a source the user protected is cited by no
-    text, the job fails with 422 ``missing_protected``: what was written
-    stays stored, and the omission is not silent.
+    cannot be stored, and checked again before every unit is paid for: a trip
+    that moves, or a plan that is replaced while the earlier units are being
+    written, stops the job before the next call. Every unit the job writes is
+    made to prove, before the first paid call, that an input can be built for
+    it at all: a unit whose turn comes late and that makes no input fails the
+    job before anything is paid for it. So does a source the user protected
+    that no unit of the job may cite: the protection could not be kept,
+    whatever the model wrote. A trip without a plan for the revision of the
+    job gets 422 ``invalid_input`` before anything is asked of the model.
+    When the whole plan was written and a source the user protected is cited
+    by no text, the job fails with 422 ``missing_protected``: what was
+    written stays stored, and the omission is not silent.
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
@@ -122,10 +125,12 @@ def write_handler(
             may_cite |= source.citable
         view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
         if named is None:
-            # A source the user protected that no unit of this job may cite
-            # would be lost whatever the model writes: refused before anything
-            # is paid for. When the units may cite it and none did, the job
-            # fails ``missing_protected`` after the book is written.
+            # The plan's own check of a protected source, repeated here on the
+            # snapshot of this job: a source the user protected that no unit
+            # of this job may cite would be lost whatever the model writes.
+            # Refused before anything is paid for. When the units may cite it
+            # and none did, the job fails ``missing_protected`` after the
+            # book is written.
             lost = sorted(
                 str(ref)
                 for ref in view.protected
@@ -147,6 +152,17 @@ def write_handler(
                 source.prompt_version,
             ):
                 continue  # written from this very input already
+            # Check first, pay second, again for this unit: the trip must
+            # still be in the revision of the job, and the plan in force must
+            # still be this plan. A trip that moved, or a plan that was
+            # replaced while the earlier units were being written, stops the
+            # job before the next call is paid for. (``apply_write`` checks
+            # the same again at the store; this one keeps the call from being
+            # made at all.)
+            trips.revision_in_force(job.trip, expected_revision=job.revision)
+            current = current_plan(job.trip, revision=job.revision)
+            if current is None or current.pk != plan.pk:
+                raise conflict(PLANNED, {"plan_id": str(plan.id)})
             in_force[unit.pk] = with_blocks(
                 write_unit(job.trip, source, complete, job=job, expected_revision=job.revision)
             )
