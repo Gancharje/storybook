@@ -24,6 +24,11 @@ What the code proves, and refuses, is a fact of references and of characters:
   are in none of the answers cited for that text. The exact quote check of
   the writer (``write_validation``) is what every stored block passed already;
   this one reads the quote the reviewer says was invented.
+* ``invented_quote`` is the code's own as well: every passage a text sets in
+  quotation marks is compared with the answers the text cites, and one that
+  is in none of them is an issue of the review whether or not the model
+  reported one. What the code can prove, the code does not leave to a
+  self-declaration of the model.
 * ``missing_protected`` is proven when a source the user protected is cited
   by no text. The code looks for that itself: such a source is an issue of
   the review whether or not the model reported it.
@@ -33,7 +38,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -45,7 +49,7 @@ from django.db import IntegrityError, transaction
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.loader import digest, prompt, schema
 from travelbook.contracts.problems import Problem, Problems, refusal
-from travelbook.contracts.quotes import holding
+from travelbook.contracts.quotes import holding, quoted_runs
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.manuscript import (
@@ -57,7 +61,6 @@ from travelbook.editorial.models import EditorialPlan, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.services import current_plan, ordered_units
 from travelbook.editorial.snapshot import Snapshot, thaw
-from travelbook.editorial.write_validation import count_words
 from travelbook.editorial.writing import CITED_KINDS, EVIDENCE_NAMES, observation_record
 from travelbook.gateway.interface import Completer, Prompt
 from travelbook.trips import services as trips
@@ -102,6 +105,10 @@ PROOF_EXACT = (
 PROOF_QUOTED = "words the text sets in quotation marks are in no answer cited for this text"
 PROOF_PROTECTED = "a source the user protected is cited by no text of the manuscript"
 CITE_SUGGESTION = "Cite the protected source in a text of a unit that carries it."
+QUOTE_SUGGESTION = (
+    "Write the words of an answer this text cites, or do not give them as a quotation."
+)
+QUOTE_FOUND = "The passage «{run}» of this text is in no answer cited for it."
 
 # Who found an issue: the model, or the code on its own.
 MODEL = "model"
@@ -112,9 +119,6 @@ CODE = "code"
 # text on the screen. A line break and a tab are text.
 REFUSED_CATEGORIES = ("Cc", "Cs", "Cf")
 
-# What a text sets as a quotation: guillemets, German and English curly
-# quotes, straight double quotes. A straight apostrophe quotes nothing here.
-_QUOTED = re.compile(r'«([^»]+)»|„([^“”]+)[“”]|“([^”]+)”|‘([^’]+)’|"([^"\n]+)"', re.DOTALL)
 # What a visual link of a block may name, as in the writing.
 _LINK_KINDS = ("request", "component", "asset")
 
@@ -425,20 +429,6 @@ def build_review_input(
 # --- Reading the review --------------------------------------------------------------------
 
 
-def quoted_runs(text: str) -> list[str]:
-    """The passages a text sets in quotation marks and that read as a
-    quotation: at least two words, one of them with a letter. A quoted single
-    word is left alone: it is as likely a name, a title or a sign."""
-    runs = []
-    for match in _QUOTED.finditer(text):
-        run = next(group for group in match.groups() if group is not None)
-        if count_words(run) >= 2 and any(
-            unicodedata.category(char).startswith("L") for char in run
-        ):
-            runs.append(run)
-    return runs
-
-
 def _not_supplied(ref: Ref, source: ReviewInput) -> tuple[str, str]:
     """Why ``ref`` is not evidence a review may cite."""
     if ref in source.excluded:
@@ -565,8 +555,11 @@ def prove(issue: Issue, source: ReviewInput) -> Issue:
 
 def code_issues(source: ReviewInput) -> list[Issue]:
     """What the code found without the model: every protected source no text
-    cites. Proven, and needing no reviewer to say so."""
-    return [
+    cites, and every passage a text gives as a quotation that is in none of
+    the answers cited for it -- whether or not the text says of itself that it
+    is an exact quote, and whether or not the reviewer said a word about it.
+    Proven, and needing no reviewer to say so."""
+    issues = [
         Issue(
             MISSING_PROTECTED,
             CRITICAL,
@@ -581,6 +574,28 @@ def code_issues(source: ReviewInput) -> list[Issue]:
         )
         for ref in source.uncited
     ]
+    for (unit, spec), text in source.texts.items():
+        answers = [ref for ref in text.sources if ref in source.originals]
+        originals = [source.originals[ref] for ref in answers]
+        if not originals:
+            continue  # nothing the quotation could be compared with
+        for run in quoted_runs(text.text):
+            if holding(run, originals) is None:
+                issues.append(
+                    Issue(
+                        "invented_quote",
+                        CRITICAL,
+                        Ref.parse(unit),
+                        spec,
+                        tuple(answers),
+                        QUOTE_FOUND.format(run=run),
+                        QUOTE_SUGGESTION,
+                        proven=True,
+                        proof=PROOF_QUOTED,
+                        origin=CODE,
+                    )
+                )
+    return issues
 
 
 def _again(earlier: Review, trip, source: ReviewInput) -> Review:
