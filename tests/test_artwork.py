@@ -700,6 +700,28 @@ def test_the_resolved_payload_is_what_the_records_say(world, trip, r):
     }
     assert found.sources == ("asset:p01", r["price"], r["score"])
 
+
+def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
+    """The database reads the id of a record in either spelling of a UUID, so
+    a member that spells it otherwise names the same claim and is compared as
+    it -- not read as a claim nobody can find (ADR-0048)."""
+    upper = "claim:" + str(Ref.parse(r["price"]).id).upper()
+    assert upper != r["price"]
+    found = artwork.materialize(trip, wrong(trip, r, "I04", payloads(r)["I04"] | {"claim_ref": upper}))
+    assert codes(found.payload) == [
+        ("$.payload.unit", "ungrounded"),
+        ("$.payload", "period"),
+    ]
+    assert found.resolved["claim_ref"]["ref"] == upper
+    assert found.resolved["claim_ref"]["readable"] is True
+
+    # And one claim is one claim, however its id is spelled: the same claim
+    # under two labels is still cited twice.
+    chart = json.loads(json.dumps(payloads(r)["I07"]))
+    chart["items"][1]["claim_ref"] = upper
+    found = artwork.materialize(trip, wrong(trip, r, "I07", chart))
+    assert ("$.payload.items[1].claim_ref", "duplicate") in codes(found.payload)
+
     # A photo, an answer and a topic have no model in this build: their
     # references are identities, and nothing is invented in their place.
     scene = artwork.materialize(trip, ask(trip, r, "V08"))
