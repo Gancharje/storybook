@@ -1,0 +1,82 @@
+{
+  "version": "2",
+  "id": "P03",
+  "family": "service",
+  "description": "Служебная страница: колофон или одна строка выходных данных",
+  "kinds": [
+    "closing"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "credits",
+          "rect_mm": [
+            22,
+            128,
+            136,
+            76
+          ],
+          "accepted_pairs": [
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            22,
+            168,
+            136,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            22,
+            120,
+            158,
+            120
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "colophon",
+      "slots": [
+        "credits"
+      ]
+    },
+    {
+      "id": "imprint",
+      "slots": [
+        "edition"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "version": "2",
+  "id": "P05",
+  "family": "panorama",
+  "description": "Панорама на двух соседних страницах: левая и правая половины одного кадра, корешок чистый",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "spread",
+  "page_count": 2,
+  "density": "low",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "pan_left",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "place",
+          "rect_mm": [
+            14,
+            192,
+            152,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ]
+    },
+    {
+      "slots": [
+        {
+          "id": "pan_right",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "same_subject_as": "pan_left"
+        },
+        {
+          "id": "pan_cap",
+          "rect_mm": [
+            14,
+            192,
+            152,
+            22
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "pan_right"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "with_meta",
+      "slots": [
+        "pan_left",
+        "pan_right",
+        "pan_cap",
+        "place"
+      ]
+    },
+    {
+      "id": "plain",
+      "slots": [
+        "pan_left",
+        "pan_right",
+        "pan_cap"
+      ]
+    }
+  ]
+}

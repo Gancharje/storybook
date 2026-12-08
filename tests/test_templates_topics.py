@@ -24,7 +24,7 @@ import re
 
 import pytest
 
-from tests.test_templates_library import ALL_IDS
+from tests.test_templates_library import ALL_IDS, BOOK_IDS
 from travelbook.artwork.graphics import RENDERERS
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
@@ -836,16 +836,37 @@ def geometry_signature(slots):
     )
 
 
+def choice_signature(template, variant_id):
+    """The signature over every page of the choice: a spread is judged by
+    both of its pages, not by the first one alone (since PR-25)."""
+    return geometry_signature(
+        [
+            slot
+            for page in range(template.page_count)
+            for slot in template.variant_slots(variant_id, page=page)
+        ]
+    )
+
+
 def distinctness_problems(records):
     """The distinctness rule of PR-24 over the given records: no two choices
     of one record share a geometry, and a choice that is a pure removal of
     another one must fill the vertical area of what it omits (a subset that
-    leaves the omitted band uncovered pads the count and is refused)."""
+    leaves the omitted band uncovered pads the count and is refused). Since
+    PR-25 a choice with no slots is a padding page (the schema names
+    ``slots: []`` a padding choice): it is skipped here -- it covers nothing,
+    so it can neither collide with a geometry nor pad the count."""
     found = []
     for template in records:
         signatures = {}
         for variant_id in choice_ids(template):
-            slots = template.variant_slots(variant_id)
+            slots = [
+                slot
+                for page in range(template.page_count)
+                for slot in template.variant_slots(variant_id, page=page)
+            ]
+            if not slots:
+                continue
             signatures[variant_id] = geometry_signature(slots)
         names = sorted(signatures)
         for position, first in enumerate(names):
@@ -863,8 +884,16 @@ def distinctness_problems(records):
                     continue
                 # a pure removal: the omitted bands must still be covered by
                 # the smaller choice's own slots
-                larger_slots = template.variant_slots(larger)
-                smaller_slots = template.variant_slots(smaller)
+                larger_slots = [
+                    slot
+                    for page in range(template.page_count)
+                    for slot in template.variant_slots(larger, page=page)
+                ]
+                smaller_slots = [
+                    slot
+                    for page in range(template.page_count)
+                    for slot in template.variant_slots(smaller, page=page)
+                ]
                 covered = sorted((slot.rect.y, slot.rect.bottom) for slot in smaller_slots)
                 removed = [slot.rect for slot in larger_slots if slot not in smaller_slots]
                 for rect in removed:
@@ -873,22 +902,26 @@ def distinctness_problems(records):
     return found
 
 
-def test_the_library_holds_25_distinct_usable_layouts():
+def test_the_library_holds_48_distinct_usable_layouts():
     """One layout per declared variant (the implicit single variant where a
-    template declares none): the ten golden pages of PR-23 and the fifteen
-    choices of PR-24 -- no padding. The specification's target of 24 is for
-    PR-23, PR-24 and PR-25 together; PR-25 raises this number. The count is
-    pinned once, here; the distinctness is geometry (rectangles and roles,
-    ids left out), and the subset rule of the review holds over the library."""
+    template declares none): the ten golden pages of PR-23, the fifteen
+    choices of PR-24 and the twenty-three usable choices of PR-25 -- the
+    empty padding choice of P04 is not a layout and is not counted. The
+    specification's target of 24 is long passed; the count is pinned once,
+    here; the distinctness is geometry (rectangles and roles, ids left
+    out), and the subset rule of the review holds over the library."""
     signatures = {}
     for template, variant_id in choices():
-        signatures[(template.id, variant_id)] = geometry_signature(
-            template.variant_slots(variant_id)
-        )
+        signatures[(template.id, variant_id)] = choice_signature(template, variant_id)
+    signatures = {name: sig for name, sig in signatures.items() if sig}
     golden = sum(1 for template_id, _ in signatures if template_id in ALL_IDS)
+    pr24 = sum(1 for template_id, _ in signatures if template_id in NEW_IDS)
+    pr25 = sum(1 for template_id, _ in signatures if template_id in BOOK_IDS)
     assert golden == 10
-    assert len(signatures) == 25, sorted(signatures)
-    assert len(set(signatures.values())) == 25
+    assert pr24 == 15
+    assert pr25 == 23
+    assert len(signatures) == 48, sorted(signatures)
+    assert len(set(signatures.values())) == 48
     assert distinctness_problems(library.templates().values()) == []
 
 

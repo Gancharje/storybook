@@ -34,7 +34,24 @@ TEMPLATES_DIR = library.TEMPLATES
 ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
 # The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
 NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
-LIBRARY_IDS = ALL_IDS + NEW_IDS
+# The story and book pages PR-25 adds (PR-25.md; spec/04 line 32): the story
+# continuation S07 and the two-page story S08, the evaluation pages I02P and
+# I03P, the map page M01, the artifact collage D01P and the book pages
+# P01-P05 (opening, closing, service, padding, facing-page panorama).
+BOOK_IDS = (
+    "S07",
+    "S08",
+    "I02P",
+    "I03P",
+    "M01",
+    "D01P",
+    "P01",
+    "P02",
+    "P03",
+    "P04",
+    "P05",
+)
+LIBRARY_IDS = ALL_IDS + NEW_IDS + BOOK_IDS
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -158,6 +175,64 @@ GOLDEN_RECTS = {
     ("I01P", "subject_cap"): (14, 138, 152, 14),
     ("I01P", "rating"): (14, 156, 152, 32),
     ("I01P", "impression"): (14, 192, 152, 28),
+    # The authored pages of PR-25: pinned like the golden ones, page 0 and
+    # page 1 of a spread alike.
+    ("S07", "continuation_plain"): (22, 58, 136, 156),
+    ("S07", "continuation_quote"): (22, 58, 136, 84),
+    ("S07", "continuation_speech"): (22, 58, 136, 108),
+    ("S07", "continuation_narrow"): (22, 58, 90, 156),
+    ("S07", "quote"): (22, 152, 136, 62),
+    ("S07", "speech"): (22, 174, 136, 40),
+    ("S07", "character"): (118, 70, 48, 72),
+    ("S07", "character_cap"): (118, 146, 48, 24),
+    ("S08", "title"): (14, 21, 152, 38),
+    ("S08", "story"): (22, 66, 136, 148),
+    ("S08", "context"): (24, 58, 132, 156),
+    ("S08", "context_label"): (24, 196, 132, 14),
+    ("S08", "scene"): (24, 58, 132, 156),
+    ("S08", "scene_label"): (24, 196, 132, 14),
+    ("I02P", "title"): (14, 21, 152, 28),
+    ("I02P", "chart"): (28, 58, 124, 124),
+    ("I02P", "note"): (14, 190, 152, 24),
+    ("I03P", "title"): (14, 21, 152, 28),
+    ("I03P", "source"): (14, 58, 152, 84),
+    ("I03P", "source_cap"): (14, 144, 152, 14),
+    ("I03P", "palette"): (14, 164, 152, 28),
+    ("I03P", "palette_note"): (14, 196, 152, 18),
+    ("I03P", "subject"): (14, 58, 152, 100),
+    ("I03P", "subject_cap"): (14, 160, 152, 14),
+    ("I03P", "callout"): (14, 180, 152, 34),
+    ("I03P", "process"): (14, 58, 72, 144),
+    ("I03P", "proc_note"): (92, 58, 74, 156),
+    ("M01", "title"): (14, 21, 152, 28),
+    ("M01", "map"): (30, 58, 120, 96),
+    ("M01", "map_cap"): (30, 158, 120, 14),
+    ("M01", "places"): (30, 58, 120, 110),
+    ("M01", "notes"): (14, 176, 152, 38),
+    ("D01P", "title"): (14, 21, 152, 28),
+    ("D01P", "artifact"): (14, 58, 72, 96),
+    ("D01P", "artifact_cap"): (14, 156, 72, 24),
+    ("D01P", "photo"): (94, 58, 72, 96),
+    ("D01P", "photo_cap"): (94, 156, 72, 24),
+    ("D01P", "photo1"): (14, 58, 74, 104),
+    ("D01P", "photo1_cap"): (14, 164, 74, 16),
+    ("D01P", "photo2"): (92, 58, 74, 104),
+    ("D01P", "photo2_cap"): (92, 164, 74, 16),
+    ("D01P", "note"): (14, 186, 152, 28),
+    ("P01", "title_big"): (14, 64, 152, 64),
+    ("P01", "subtitle"): (14, 140, 152, 30),
+    ("P01", "meta"): (14, 178, 152, 14),
+    ("P01", "title_center"): (14, 96, 152, 56),
+    ("P02", "phrase"): (22, 84, 136, 60),
+    ("P02", "final_quote"): (22, 152, 136, 52),
+    ("P02", "phrase_center"): (22, 100, 136, 60),
+    ("P03", "credits"): (22, 128, 136, 76),
+    ("P03", "edition"): (22, 168, 136, 14),
+    ("P04", "note"): (67, 114, 46, 14),
+    ("P05", "pan_left"): (14, 76, 152, 108),
+    ("P05", "place"): (14, 192, 152, 14),
+    ("P05", "pan_right"): (14, 76, 152, 108),
+    ("P05", "pan_cap"): (14, 192, 152, 22),
 }
 
 # The v0.3 rules (two corners); a line is one zero extent.
@@ -187,6 +262,17 @@ GOLDEN_DECOR = {
     ("C01", "rule_1"): (14, 52, 166, 52),
     ("C02", "rule_1"): (14, 52, 166, 52),
     ("I01P", "rule_1"): (14, 52, 166, 52),
+    # The authored rules of PR-25's pages. P01 and P05 carry no decoration:
+    # a title page and a facing-page panorama are drawn clean.
+    ("S07", "rule_1"): (14, 52, 166, 52),
+    ("S08", "rule_1"): (14, 61, 166, 61),
+    ("I02P", "rule_1"): (14, 52, 166, 52),
+    ("I03P", "rule_1"): (14, 52, 166, 52),
+    ("M01", "rule_1"): (14, 52, 166, 52),
+    ("D01P", "rule_1"): (14, 52, 166, 52),
+    ("P02", "rule_1"): (22, 78, 94, 78),
+    ("P03", "rule_1"): (22, 120, 158, 120),
+    ("P04", "rule_1"): (67, 108, 113, 108),
 }
 
 # Family and density as the v0.3 reference carries them.
@@ -294,12 +380,15 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
 
 
 def test_the_library_rectangles_are_the_pinned_millimetres():
-    """The ten golden geometries and, since PR-24, the authored pages around
-    them: every rectangle of the library is pinned here."""
+    """The ten golden geometries, the authored pages of PR-24 and, since
+    PR-25, the story and book pages: every rectangle of the library is
+    pinned here, on every page of a template (the second page of a spread
+    included)."""
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
         for template in library.templates().values()
-        for slot in template.page().slots
+        for page in template.pages
+        for slot in page.slots
     }
     assert found == GOLDEN_RECTS
 
@@ -313,7 +402,8 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
             decoration.rect.bottom,
         )
         for template in library.templates().values()
-        for decoration in template.page().decorations
+        for page in template.pages
+        for decoration in page.decorations
     }
     assert found == GOLDEN_DECOR
     for template in library.templates().values():
@@ -1073,6 +1163,63 @@ GOLDEN_PAIRS = {
     ("I01P", "subject_cap"): CAPTION_PAIRS,
     ("I01P", "rating"): (("I01", "rating"), ("I02", "sensory"), ("I03", "favorite")),
     ("I01P", "impression"): (("T05", "impression"),),
+    # The authored pages of PR-25, in the same complete table.
+    ("S07", "continuation_plain"): (("T07", "story"),),
+    ("S07", "continuation_quote"): (("T07", "story"),),
+    ("S07", "continuation_speech"): (("T07", "story"),),
+    ("S07", "continuation_narrow"): (("T07", "story"),),
+    ("S07", "quote"): (("T06", "quote"),),
+    ("S07", "speech"): (("T08", "speech"),),
+    ("S07", "character"): (("V05", "detail"),),
+    ("S07", "character_cap"): CAPTION_PAIRS,
+    ("S08", "title"): TITLE_PAIRS,
+    ("S08", "story"): (("T07", "story"),),
+    ("S08", "context"): (("V01", "context"),),
+    ("S08", "context_label"): CAPTION_PAIRS,
+    ("S08", "scene"): (("V08", "scene"),),
+    ("S08", "scene_label"): (("T04", "caption"),),
+    ("I02P", "title"): TITLE_PAIRS,
+    ("I02P", "chart"): (("I04", "number"), ("I07", "chart"), ("I09", "comparison")),
+    ("I02P", "note"): (("T05", "impression"),),
+    ("I03P", "title"): TITLE_PAIRS,
+    ("I03P", "source"): (("V01", "detail"),),
+    ("I03P", "source_cap"): CAPTION_PAIRS,
+    ("I03P", "palette"): (("I06", "palette"),),
+    ("I03P", "palette_note"): (("T05", "sensory"),),
+    ("I03P", "subject"): (("V01", "detail"),),
+    ("I03P", "subject_cap"): CAPTION_PAIRS,
+    ("I03P", "callout"): (("I05", "callout"),),
+    ("I03P", "process"): (("I08", "process"),),
+    ("I03P", "proc_note"): (("T05", "impression"),),
+    ("M01", "title"): TITLE_PAIRS,
+    ("M01", "map"): (("V11", "map"),),
+    ("M01", "map_cap"): CAPTION_PAIRS,
+    ("M01", "places"): (("T02", "intro"),),
+    ("M01", "notes"): (("T05", "impression"),),
+    ("D01P", "title"): TITLE_PAIRS,
+    ("D01P", "artifact"): (("V12", "artifact"),),
+    ("D01P", "artifact_cap"): CAPTION_PAIRS,
+    ("D01P", "photo"): COLLECTION_PAIRS,
+    ("D01P", "photo_cap"): CAPTION_PAIRS,
+    ("D01P", "photo1"): COLLECTION_PAIRS,
+    ("D01P", "photo1_cap"): CAPTION_PAIRS,
+    ("D01P", "photo2"): COLLECTION_PAIRS,
+    ("D01P", "photo2_cap"): CAPTION_PAIRS,
+    ("D01P", "note"): (("T05", "impression"),),
+    ("P01", "title_big"): TITLE_PAIRS,
+    ("P01", "subtitle"): (("T02", "intro"),),
+    ("P01", "meta"): (("T09", "meta"),),
+    ("P01", "title_center"): TITLE_PAIRS,
+    ("P02", "phrase"): (("T10", "pull"),),
+    ("P02", "final_quote"): (("T06", "quote"),),
+    ("P02", "phrase_center"): (("T10", "pull"),),
+    ("P03", "credits"): (("T02", "intro"),),
+    ("P03", "edition"): (("T09", "meta"),),
+    ("P04", "note"): (("T02", "intro"),),
+    ("P05", "pan_left"): (("V07", "scene"),),
+    ("P05", "place"): (("T09", "meta"),),
+    ("P05", "pan_right"): (("V07", "scene"),),
+    ("P05", "pan_cap"): CAPTION_PAIRS,
 }
 
 # The target of every binding a slot of the library carries:
@@ -1120,6 +1267,22 @@ GOLDEN_BINDINGS = {
     ("I01P", "subject_cap"): ("subject", (), None, None),
     ("I01P", "rating"): ("subject", (), None, None),
     ("I01P", "impression"): ("subject", (), None, None),
+    # The authored bindings of PR-25's pages, in the same complete table.
+    ("S07", "character_cap"): ("character", (), None, None),
+    ("S08", "context_label"): ("context", (), None, None),
+    ("S08", "scene_label"): ("scene", (), None, None),
+    ("I02P", "note"): ("chart", (), None, None),
+    ("I03P", "source_cap"): ("source", (), None, None),
+    ("I03P", "palette_note"): ("source", (), None, None),
+    ("I03P", "subject_cap"): ("subject", (), None, None),
+    ("I03P", "callout"): ("subject", (), None, None),
+    ("M01", "map_cap"): ("map", (), None, None),
+    ("D01P", "artifact_cap"): ("artifact", (), None, None),
+    ("D01P", "photo_cap"): ("photo", (), None, None),
+    ("D01P", "photo1_cap"): ("photo1", (), None, None),
+    ("D01P", "photo2_cap"): ("photo2", (), None, None),
+    ("P05", "pan_right"): ("pan_left", (), None, None),
+    ("P05", "pan_cap"): ("pan_right", (), None, None),
 }
 
 # The six slots that contracts/MIGRATION_NOTES.md moves away from the
@@ -1199,33 +1362,38 @@ def test_the_ten_documents_match_the_copied_reference():
 
 def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
     """The complete table: no slot of the library takes a pair that
-    GOLDEN_PAIRS does not name, and it names no slot that does not exist."""
+    GOLDEN_PAIRS does not name, and it names no slot that does not exist.
+    Every page of a template is read, the second page of a spread
+    included."""
     found = {
         (template.id, slot.id): slot.pairs
         for template in library.templates().values()
-        for slot in template.page().slots
+        for page in template.pages
+        for slot in page.slots
     }
     assert found == GOLDEN_PAIRS
 
 
 def test_golden_bindings_name_the_target_of_every_binding():
     """Every slot that binds itself to another slot, to a memory scope or to
-    a scope is in the table, and the table names no unbound slot."""
+    a scope is in the table, and the table names no unbound slot. Every page
+    of a template is read, the second page of a spread included."""
     found = {}
     for template in library.templates().values():
-        for slot in template.page().slots:
-            if (
-                slot.same_subject_as is not None
-                or slot.same_memory_as is not None
-                or slot.same_scope_as is not None
-                or slot.same_subject_roles
-            ):
-                found[(template.id, slot.id)] = (
-                    slot.same_subject_as,
-                    slot.same_subject_roles,
-                    slot.same_memory_as,
-                    slot.same_scope_as,
-                )
+        for page in template.pages:
+            for slot in page.slots:
+                if (
+                    slot.same_subject_as is not None
+                    or slot.same_memory_as is not None
+                    or slot.same_scope_as is not None
+                    or slot.same_subject_roles
+                ):
+                    found[(template.id, slot.id)] = (
+                        slot.same_subject_as,
+                        slot.same_subject_roles,
+                        slot.same_memory_as,
+                        slot.same_scope_as,
+                    )
     assert found == GOLDEN_BINDINGS
 
 
