@@ -32,7 +32,14 @@ from travelbook.publishing.library import LibraryError
 FIXTURES = Path(__file__).parent / "fixtures" / "templates"
 TEMPLATES_DIR = library.TEMPLATES
 
-ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+GOLDEN_IDS = library.GOLDEN_IDS
+
+
+def golden_templates():
+    """The ten golden records, in the order of `GOLDEN_IDS`: the golden
+    tests speak of these alone, so a lane that carries more documents than
+    the ten breaks none of them (L-c, Z1)."""
+    return [library.template(template_id) for template_id in GOLDEN_IDS]
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -236,24 +243,23 @@ def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatc
         library._packaged.cache_clear()
 
 
-def test_the_library_holds_exactly_the_ten_golden_templates():
-    assert library.templates().keys() == set(ALL_IDS)
-    assert len(library.load()) == 10
+def test_the_golden_set_holds_exactly_the_ten_templates():
+    """The golden set, not the whole library: a lane that carries more
+    documents than the ten breaks none of these tests (L-c, Z1)."""
+    assert set(GOLDEN_IDS) <= set(library.templates())
+    assert len(GOLDEN_IDS) == 10
     assert library.template("A01") is not None
     assert library.template("A99") is None
     assert library.template(3) is None
 
 
-def test_the_package_directory_holds_one_file_per_template():
-    expected = {f"{tid}.json" for tid in ALL_IDS} | {
-        "styles.json",
-        "styles.schema.json",
-        "library.schema.json",
-    }
-    assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
+def test_the_package_directory_holds_one_file_per_golden_template():
+    found = {path.name for path in TEMPLATES_DIR.glob("*.json")}
+    assert {f"{tid}.json" for tid in GOLDEN_IDS} <= found
+    assert {"styles.json", "styles.schema.json", "library.schema.json"} <= found
 
 
-@pytest.mark.parametrize("template_id", ALL_IDS)
+@pytest.mark.parametrize("template_id", GOLDEN_IDS)
 def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     template = library.template(template_id)
     assert (template.family, template.density) == GOLDEN_META[template_id]
@@ -272,7 +278,7 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
 def test_the_golden_rectangles_are_the_v03_millimetres():
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
-        for template in library.templates().values()
+        for template in golden_templates()
         for slot in template.page().slots
     }
     assert found == GOLDEN_RECTS
@@ -286,11 +292,11 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             decoration.rect.right,
             decoration.rect.bottom,
         )
-        for template in library.templates().values()
+        for template in golden_templates()
         for decoration in template.page().decorations
     }
     assert found == GOLDEN_DECOR
-    for template in library.templates().values():
+    for template in golden_templates():
         for decoration in template.page().decorations:
             assert decoration.kind == "rule"
             assert decoration.z_index == 5
@@ -298,7 +304,7 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
 
 
 def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             assert slot.required is True
             if slot.label is not None:
@@ -339,7 +345,7 @@ def test_the_style_tokens_of_v03_are_the_shared_table():
 
 
 def test_every_style_token_a_slot_names_is_the_pinned_typography():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             if slot.style is not None:
                 assert slot.style in library.styles()
@@ -382,7 +388,7 @@ def test_the_fits_and_styles_of_v03_are_kept():
 
 
 def test_a_caption_is_bound_to_the_slot_it_captions():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             if slot.takes_role("caption"):
                 assert slot.same_subject_as is not None
@@ -525,7 +531,7 @@ def test_a03_impression_is_an_actual_t05_and_no_rating_is_added():
 
 
 def test_an_impression_is_never_taken_from_anything_but_t05():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             for component_type, role in slot.pairs:
                 if role == "impression":
@@ -560,7 +566,7 @@ def test_no_gastronomy_label_is_left_anywhere_in_the_package():
 
 
 def test_a_section_is_a_token_for_the_plan_not_a_label():
-    for template_id in ALL_IDS:
+    for template_id in GOLDEN_IDS:
         section = library.template(template_id).section
         assert section is not None
         assert section.token in library.SECTION_TOKENS
@@ -1149,7 +1155,7 @@ def test_the_ten_documents_match_the_copied_reference():
     reference = json.loads(REFERENCE.read_bytes())
     assert reference["page_mm"] == [180, 240]
     assert reference["safe_mm"] == [14, 14, 166, 222]
-    assert len(reference["templates"]) == len(library.templates()) == 10
+    assert len(reference["templates"]) == 10 == len(GOLDEN_IDS)
     for tref in reference["templates"]:
         template = library.template(tref["id"])
         assert template is not None, tref["id"]
@@ -1200,7 +1206,7 @@ def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
     GOLDEN_PAIRS does not name, and it names no slot that does not exist."""
     found = {
         (template.id, slot.id): slot.pairs
-        for template in library.templates().values()
+        for template in golden_templates()
         for slot in template.page().slots
     }
     assert found == GOLDEN_PAIRS
@@ -1210,7 +1216,7 @@ def test_golden_bindings_name_the_target_of_every_binding():
     """Every slot that binds itself to another slot, to a memory scope or to
     a scope is in the table, and the table names no unbound slot."""
     found = {}
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             if (
                 slot.same_subject_as is not None
