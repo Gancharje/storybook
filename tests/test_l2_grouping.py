@@ -51,7 +51,7 @@ from travelbook.contracts.loader import PROMPT_DIR
 from travelbook.core import refs as registry
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
-from travelbook.knowledge import analysis, grouping, l1_job, l2, l2_job, refs
+from travelbook.knowledge import analysis, grouping, l1_job, l2, l2_job, refs, services
 from travelbook.knowledge.models import Grouping, PhotoAnalysis
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
@@ -817,6 +817,95 @@ def test_the_text_rule_of_the_records_is_the_validators_before_anything_is_paid(
         # Parity: the validator and the service that writes refuse the same
         # output with the same problems; either alone would fail this test.
         assert [problem.as_json() for problem in problems] == caught.value.details["problems"]
+
+
+@pytest.mark.parametrize(("field",), [("title",), ("summary",), ("description",)])
+@pytest.mark.parametrize(("character",), [("\x1f",), ("\x00",)], ids=["u001f", "u0000"])
+def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
+    analysed, trip, field, character
+):
+    """The rule the validators say is compared with the writers of the records
+    themselves -- ``record_topic`` and ``record_relation`` called directly --
+    and not with a function of the same rule: for \\x1f and \\x00 in a title,
+    a summary and a relation description, the code and the words are the
+    validator's (the places differ: an answer names its item, a record its
+    field)."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+    kept = apply_directly(trip, grouped(analysed)).grouping
+    provenance = {
+        "producer": "L2",
+        "model_call": str(uuid.uuid4()),
+        "model_id": MODEL,
+        "prompt_version": "a" * 64,
+        "input_hash": "b" * 64,
+    }
+    [food] = kept.topics.order_by("position")
+    street = grouping.record_topic(
+        trip,
+        kept,
+        title="Улица",
+        summary="Продавец у жаровни",
+        position=1,
+        provenance_value=provenance,
+    )
+    if field == "title":
+        response = grouped(analysed)
+        response["topics"][0]["title"] = f"Еда и напитки{character}"
+
+        def written():
+            return grouping.record_topic(
+                trip,
+                kept,
+                title=f"Еда и напитки{character}",
+                summary="Кофе и уличная еда",
+                position=2,
+                provenance_value=provenance,
+            )
+
+        where = "$.title"
+    elif field == "summary":
+        response = grouped(analysed)
+        response["topics"][0]["summary"] = f"Кофе и уличная еда{character}"
+
+        def written():
+            return grouping.record_topic(
+                trip,
+                kept,
+                title="Еда и напитки",
+                summary=f"Кофе и уличная еда{character}",
+                position=2,
+                provenance_value=provenance,
+            )
+
+        where = "$.summary"
+    else:
+        response = fixtured(analysed, "pe-04.json")  # the fixture with a relation
+        response["relations"][0]["description"] = f"Одна чашка{character}"
+
+        def written():
+            return services.record_relation(
+                trip,
+                kind="shared_subject",
+                left_ref=refs.topic_ref(food),
+                right_ref=refs.topic_ref(street),
+                source_refs=[P01],
+                description=f"Одна чашка{character}",
+                provenance_value=provenance,
+            )
+
+        where = "$.description"
+
+    said = list(l2_job.make_validator(trip, 1, shown)(response))
+    [problem] = [found for found in said if found.code == "text"]
+    with pytest.raises(ApiError) as caught:
+        written()
+    [refused] = caught.value.details["problems"]
+    assert (refused["code"], refused["message"]) == (problem.code, problem.message)
+    assert (refused["code"], refused["message"]) == (
+        "text",
+        f"{field} holds a character that cannot be stored",
+    )
+    assert refused["path"] == where
 
 
 # --- What is in force ------------------------------------------------------------
