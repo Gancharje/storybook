@@ -41,6 +41,7 @@ def golden_templates():
     the ten breaks none of them (L-c, Z1)."""
     return [library.template(template_id) for template_id in GOLDEN_IDS]
 
+
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
     ("V00", "title"): (14, 23, 152, 29),
@@ -529,6 +530,20 @@ def test_the_free_area_of_a_slot_excludes_the_band_of_the_text_over_it():
     above, below = library.free_area(loaded.get("F74"), "hero")
     assert (above.x, above.y, above.w, above.h) == (14.0, 50.0, 100.0, 60.0)
     assert (below.x, below.y, below.w, below.h) == (14.0, 140.0, 100.0, 10.0)
+
+
+def test_the_free_area_answers_for_the_variant_asked():
+    """Z4: the bands are the text slots the variant chooses. In the variant
+    that carries no label, the scene of the F82-like template keeps its
+    whole rect; where the label is chosen, the band is reserved."""
+    loaded = library.load([FIXTURES / "case_label_closure_positive.json"])
+    template = loaded.get("F82")
+    (whole,) = library.free_area(template, "scene", variant_id="text_only")
+    assert (whole.x, whole.y, whole.w, whole.h) == (14.0, 61.0, 152.0, 88.0)
+    banded = library.free_area(template, "scene", variant_id="with_scene")
+    assert [(piece.y, piece.h) for piece in banded] == [(61.0, 72.0), (147.0, 2.0)]
+    with pytest.raises(library.UnknownVariant):
+        library.free_area(template, "scene", variant_id="nowhere")
 
 
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------

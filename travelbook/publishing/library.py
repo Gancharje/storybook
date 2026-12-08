@@ -383,19 +383,28 @@ class TemplateRecord:
         return tuple(slot for slot in self.page(page).slots if slot.id in chosen)
 
 
-def free_area(record: TemplateRecord, slot_id: str, page: int = 0) -> tuple[Rect, ...]:
+def free_area(
+    record: TemplateRecord, slot_id: str, page: int = 0, variant_id: str | None = None
+) -> tuple[Rect, ...]:
     """The parts of a slot's rect that no text slot sits over (N5 of the
     third review): a text a raster slot permits reserves its rectangle, the
     renderer of PR-28 fits the picture outside the reserved band, and PR-22
     is asked for the aspect of what is left. The bands are split
-    vertically: what remains above and below them, in the page's order."""
+    vertically: what remains above and below them, in the page's order.
+    With ``variant_id`` the bands are the text slots that the variant
+    chooses (``variant_slots``) -- a label that lives in no variant
+    reserves nothing there (Z4); without one, every slot of the page."""
     the_slot = record.slot(slot_id, page)
     if the_slot is None:
         return ()
+    if variant_id is not None:
+        on_the_page = record.variant_slots(variant_id, page)
+    else:
+        on_the_page = record.page(page).slots
     bands = sorted(
         (
             other
-            for other in record.page(page).slots
+            for other in on_the_page
             if other is not the_slot and other.is_text and other.rect.overlaps(the_slot.rect)
         ),
         key=lambda other: other.rect.y,

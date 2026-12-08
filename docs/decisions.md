@@ -1057,10 +1057,12 @@ what is left to later pull requests.
    every slot it crosses -- a rule that runs strictly inside a slot crosses
    it, a rule on its border covers nothing. A text a raster slot permits
    reserves its rectangle: `free_area` names what is left of the slot
-   (N5 of the third review) -- the renderer of PR-28 fits the picture
-   outside the reserved band, and PR-22 is asked for the aspect of the free
-   area. A frame or a mask around a photo is not expressible in schema v2;
-   it is a gap, recorded in 11.
+   (N5 of the third review), for the page or for one variant
+   (`variant_id`; a label that lives in no variant reserves nothing there).
+   The renderer of PR-28 fits the picture into the largest piece by area --
+   on S03 that is (14, 61, 152, 72) -- and never tiles the pieces; PR-22 is
+   asked for the aspect of that largest piece. A frame or a mask around a
+   photo is not expressible in schema v2; it is a gap, recorded in 11.
 5. The kind of a slot -- text, raster, vector -- follows the production the
    catalogue declares for its types (`travelbook/catalog/rules.py`), never
    the prefix of a type id (V11 is a vector map). A raster slot carries `fit`
