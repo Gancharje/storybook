@@ -1555,3 +1555,129 @@ does not. A stage that is not named in the caps file blocks its calls, so
 a new stage is added to the file by a person. The limiter bounds one
 process: two workers may hold twice the places. No live call was made
 under this record: the probe waits for a key and an authorized session.
+
+## ADR-0056 — PR-25: the story and book pages, and what the library now reaches
+
+*Status: accepted (PR-25)*
+
+**Context.** The library of PR-23 and PR-24 holds the ten golden pages and
+fifteen topic choices; the card of PR-25 names the pages still missing:
+S07 (a story continuation for long text), S08 (a two-page story with a
+real context image or a scene), I02P (number/chart/comparison), I03P
+(palette/callout/process), M01 (a schematic map with notes), D01P (an
+artifact/photo collage) and P01-P05 (opening, closing, service, padding
+and the fixed facing-page panorama), plus the variants that make the
+remaining types reachable: quote, speech, meta and the art-gated scenes.
+The acceptance: every one of the 39 types reachable when its provider is
+available, every optional type with gate and slot, no invented scene, no
+claim of print readiness, the library at 24+ distinct usable layouts, and
+book design QA (AC17, AC19, AC20). The lead ruled: a title is never shrunk
+or truncated and the contract's four-line title must have a page, proven
+with the contract's longest title; ADR-0056 is this record; the spec wins
+where it disagrees with the card.
+
+**Decision.**
+
+1. Eleven documents join `travelbook/publishing/templates/`, schema
+   version "2", style version "1", no new field and no new style token:
+   the loader and the schema of PR-23 are unchanged. S07 declares four
+   whole variants -- `plain` (a 136x156 continuation, nineteen literary
+   lines), `with_quote` (a shorter continuation and a quote band sized for
+   the full 1-5 lines the T06 contract admits), `with_speech` (a
+   continuation and a speech band for the three lines of T08) and
+   `with_character` (a narrow continuation beside a V05 character and its
+   caption) -- each with its own continuation slot, the V01/A08 precedent
+   of two whole layouts. S08 is the second spread of the library: verso
+   title and story, recto a full-height context photo (`context_photo`,
+   the label riding the lower edge with permit and z 11, the golden S03
+   pattern) or a labeled generated scene (`scene`); the spread counts two
+   pages. I02P takes I04, I07 and I09 in one 124x124 band at 1:1, inside
+   all three contracts at once. I03P declares three whole variants:
+   `palette` (source photo, measured palette band of 5.43:1 inside
+   4:1-6:1, the sensory note), `callout` (subject, caption, callout bound
+   to the same subject) and `process` (a 1:2 process column, the shape the
+   I08 contract names, beside a note column). M01 carries the V11 map and
+   its caption; the `no_map` choice carries the textual place names, which
+   is the contract's own fallback for an unknown geography. D01P pairs the
+   V12 artifact with a photo; `photos_only` is the choice without the
+   artifact. P01 opening (title, optional subtitle, optional meta line;
+   the `simple` choice is a centered title alone), P02 closing (a T10
+   pull phrase; `with_quote` adds a final quote band), P03 service
+   (colophon or imprint line), P04 padding (the empty `padding` choice the
+   schema names a padding page, beside a `note` choice), P05 panorama: one
+   V07 scene bound across the fold as two same-subject halves, each page
+   stopping at the shared margin (nothing printed within 14 mm of the
+   fold), the combined band 304x108 inside the 2:1-4:1 of the V07
+   contract, the verso meta line gated in `with_meta`.
+2. Coverage is derived, not claimed. The report tool
+   (`tests/tools/coverage_report.py`) prints one line per type -- the
+   slots that take it and the variants that omit it -- from the library at
+   run time; its output is committed evidence. All 31 content types reach
+   a slot; the eight D01-D08 decorations are template-owned drawings (the
+   loader refuses them as accepted pairs) and their kind vocabulary and
+   placements are authored in PR-26. Art-gating is structural: a choice
+   with a slot that only a generated type can fill always has a sibling
+   choice without one (S08 `scene`/`context_photo`, S07
+   `with_character`/`plain`); a collection or detail cell that also
+   accepts the photo types is not art-gated -- the planner fills it from
+   the photo, which is the contract's fallback, not an invention.
+3. The four-line title (ruling R1). Titles are never shrunk or truncated;
+   the contract lets T10 run to four lines and T01 to three. The bands
+   that hold them exist since PR-24 and PR-25: A08.`title_high` and
+   P01.`title_big` take the four-line title whole, S04.`title` and
+   S08.`title` the three-line one. The proof is measured, in both scripts:
+   the contract's longest title wraps to exactly four lines at the title
+   style, fits the high bands, and is refused `too_many_lines` on the
+   two-line and three-line bands -- overflow is named, never absorbed.
+4. Distinctness and the count. A layout's signature is its rectangles and
+   roles over every page of the choice (the count now reads both pages of
+   a spread; before, it judged a spread by its first page alone). The
+   library holds 48 distinct usable layouts: ten golden, fifteen of PR-24,
+   twenty-three of PR-25. The empty padding choice of P04 is not a layout:
+   it covers nothing, collides with no geometry and pads no count, so the
+   count and the subset rule skip it -- the subset rule itself is
+   unchanged and still refuses a pure removal that leaves the omitted band
+   uncovered.
+5. The kinds of the book pages are approximations the plan contract has
+   not named yet: P03 declares `closing` (the colophon closes the book)
+   and P04 declares `topic` and `episode` (parity between content pages);
+   the planner of PR-27 must treat the `service` and `padding` families
+   specially, by family, not by kind. P01-P04 carry no `section`: they are
+   the book's own pages, not scoped to a topic or an episode -- the
+   running head above them is the book's, and the running head and folio
+   zones themselves are renderer territory (PR-28), annotated in the
+   preview only.
+6. The reference render preview `tests/tools/reference_render.py` is
+   development-only, adapted from the v0.3 reference (its paper and rule
+   colours, its style table, its running head and folio zones) and written
+   anew in this repository's idiom; nothing under `travelbook/` imports
+   it. It draws sample words -- generic placeholders about the sheet
+   itself -- set with the pinned fonts at the styles' sizes and wrapped by
+   the capacity measurer, in Cyrillic and Latin; raster and vector slots
+   are honest empty frames that name their types and fit, never a
+   placeholder photo; a slot draws only the lines it holds and marks an
+   overflow; a spread is drawn on both pages with the fold marked. The
+   box-level sheets of PR-24 learned spreads. The previews are PNG, made
+   with Pillow as PR-24's are; the PDF preview waits for the production
+   renderer, and PR-28 repeats every proof made here.
+7. Book design QA is pinned by test, at the geometry the templates own:
+   every choice of the content pages tiles its page with no blank band
+   above 20 mm and runs to the bottom margin; no decoration runs through a
+   slot (the stronger of the loader's two rules, and the golden pages'
+   own); a cover slot accepts only the photo or the bound panorama pair;
+   the ranged vector slots hold the aspects their contracts name; the fold
+   zone of both spreads holds no content.
+
+**Consequences.** The library reaches all 31 content types and counts 48
+distinct usable layouts; a story can continue without loss, run as a
+two-page spread, be quoted, be given a replica or a drawn character, be
+mapped, keep its ticket, and open, close and pad the book. Left open: the
+decor pass of PR-26 (the D01-D08 vocabulary, the placement of each
+decoration, S05's beats beside its panels); the matcher of PR-26/PR-27
+weighs what a role set cannot (photo count, aspect, providers) and owns
+the real reachability decision, including whether a required T06 quote
+must find its slot in every book or be bounded by the plan; the kinds of
+P03/P04 await the plan contract's own word; every proof on the preview
+sheets -- line breaks, fits, the panorama seam -- is preview-only until
+PR-28 renders it through the production renderer, and nothing here claims
+print readiness.
