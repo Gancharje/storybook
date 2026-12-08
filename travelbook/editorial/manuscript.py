@@ -262,9 +262,9 @@ def manuscript_view(trip) -> dict[str, Any]:
                 "text_specs": [spec.local_id for spec in specs],
                 "written": written is not None,
                 "manuscript_id": str(written.id) if written is not None else None,
+                # The number of the write in force is the version of the text
+                # of the unit (ADR-0046).
                 "number": written.number if written is not None else None,
-                # The version of the text of this unit (ADR-0046).
-                "text_version": written.text_version if written is not None else None,
                 "blocks": (
                     [_block_payload(block) for block in written.blocks.all()]
                     if written is not None
@@ -486,11 +486,8 @@ def apply_write(
             )
             manuscript = Manuscript.objects.create(
                 unit=unit,
+                # The number is the version of the text of the unit (ADR-0046).
                 number=1 if latest is None else latest.number + 1,
-                # The version of the text of the unit: that of the write it
-                # supersedes, plus one; 1 for the first write (ADR-0046). No
-                # plan row is ever changed by a write.
-                text_version=1 if latest is None else latest.text_version + 1,
                 model_call_id=model_call_id,
                 input_hash=source.input_hash,
                 prompt_version=source.prompt_version,
