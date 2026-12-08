@@ -4,24 +4,50 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('interview', '0003_prompt_answered_at'),
-        ('trips', '0002_asset'),
+        ("interview", "0003_prompt_answered_at"),
+        ("trips", "0002_asset"),
     ]
 
     operations = [
         migrations.RemoveConstraint(
-            model_name='answer',
-            name='interview_answer_status',
+            model_name="answer",
+            name="interview_answer_status",
         ),
         migrations.AlterField(
-            model_name='answer',
-            name='status',
-            field=models.CharField(choices=[('answered', 'answered'), ('skipped', 'skipped'), ('unknown', 'unknown'), ('declined', 'declined'), ('not_applicable', 'not_applicable'), ('not_tried', 'not_tried'), ('none', 'none')], max_length=14),
+            model_name="answer",
+            name="status",
+            field=models.CharField(
+                choices=[
+                    ("answered", "answered"),
+                    ("skipped", "skipped"),
+                    ("unknown", "unknown"),
+                    ("declined", "declined"),
+                    ("not_applicable", "not_applicable"),
+                    ("not_tried", "not_tried"),
+                    ("none", "none"),
+                ],
+                max_length=14,
+            ),
         ),
         migrations.AddConstraint(
-            model_name='answer',
-            constraint=models.CheckConstraint(condition=models.Q(('status__in', ('answered', 'skipped', 'unknown', 'declined', 'not_applicable', 'not_tried', 'none'))), name='interview_answer_status'),
+            model_name="answer",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    (
+                        "status__in",
+                        (
+                            "answered",
+                            "skipped",
+                            "unknown",
+                            "declined",
+                            "not_applicable",
+                            "not_tried",
+                            "none",
+                        ),
+                    )
+                ),
+                name="interview_answer_status",
+            ),
         ),
     ]

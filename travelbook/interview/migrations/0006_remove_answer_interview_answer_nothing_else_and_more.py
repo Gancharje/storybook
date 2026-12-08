@@ -4,28 +4,41 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('interview', '0005_remove_answer_interview_answer_key_and_more'),
-        ('trips', '0002_asset'),
+        ("interview", "0005_remove_answer_interview_answer_key_and_more"),
+        ("trips", "0002_asset"),
     ]
 
     operations = [
         migrations.RemoveConstraint(
-            model_name='answer',
-            name='interview_answer_nothing_else',
+            model_name="answer",
+            name="interview_answer_nothing_else",
         ),
         migrations.AddField(
-            model_name='answer',
-            name='context_ref',
+            model_name="answer",
+            name="context_ref",
             field=models.CharField(blank=True, max_length=112),
         ),
         migrations.AddConstraint(
-            model_name='answer',
-            constraint=models.CheckConstraint(condition=models.Q(('context_ref', ''), ('context_ref__regex', '^(asset):[A-Za-z0-9_-]{1,100}$'), _connector='OR'), name='interview_answer_context'),
+            model_name="answer",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("context_ref", ""),
+                    ("context_ref__regex", "^(asset):[A-Za-z0-9_-]{1,100}$"),
+                    _connector="OR",
+                ),
+                name="interview_answer_context",
+            ),
         ),
         migrations.AddConstraint(
-            model_name='answer',
-            constraint=models.CheckConstraint(condition=models.Q(('status', 'answered'), models.Q(('hero_ref', ''), ('text', ''), ('context_ref', '')), _connector='OR'), name='interview_answer_nothing_else'),
+            model_name="answer",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("status", "answered"),
+                    models.Q(("hero_ref", ""), ("text", ""), ("context_ref", "")),
+                    _connector="OR",
+                ),
+                name="interview_answer_nothing_else",
+            ),
         ),
     ]

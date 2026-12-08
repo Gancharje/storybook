@@ -16,9 +16,8 @@ from functools import partial
 import pytest
 from django.contrib.auth import get_user_model
 
-from tests.l3 import PROVENANCE
+from tests.l3 import PROVENANCE, visual
 from tests.l3 import option as drafting
-from tests.l3 import visual
 from tests.test_interview_kit import (
     MEMORY,
     P01,
@@ -174,12 +173,9 @@ def test_a_photo_offered_on_a_question_is_a_context_choice_never_the_hero(book):
     # The photo chosen made nothing: no claim, no request, no evidence row --
     # only its answer row, and the prompt displayed after it.
     after = counts(book.trip)
-    assert tuple(later - earlier for later, earlier in zip(after[2:], after_first[2:])) == (
-        1,
-        0,
-        0,
-        0,
-    )
+    assert tuple(
+        later - earlier for later, earlier in zip(after[2:], after_first[2:], strict=True)
+    ) == (1, 0, 0, 0)
     assert evidence_of(book, kept) == []
 
     # The leading photo of the funnel is still a hero, and only it is.
