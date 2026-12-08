@@ -28,7 +28,7 @@ file and the JSON path. The codes, each with its own test:
 ``caption_target_missing``, ``caption_target_not_image``,
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
-``same_subject_cycle``,
+``same_subject_cycle``, ``memory_subject_conflict``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -699,6 +699,24 @@ def _template_problems(
                     "same_subject_cycle",
                     "$",
                     f"the subject bindings of {sorted(key)} run in a circle",
+                )
+
+    # A slot bound by memory to one story and by subject to another would
+    # carry one memory scope into a second story, and two memories would
+    # print as one (found by the second review, L12): both bindings must
+    # land in the same group.
+    for page in found.pages:
+        for index, slot in enumerate(page.slots):
+            if slot.same_memory_as is None or slot.same_subject_as is None:
+                continue
+            if slot.same_subject_as not in parent or slot.same_memory_as not in parent:
+                continue  # the dangling-target codes name those
+            if root_of(parent, slot.id) != root_of(parent, slot.same_subject_as):
+                refuse(
+                    "memory_subject_conflict",
+                    f"$.pages[{page.index}].slots[{index}]",
+                    f"the slot {slot.id!r} is bound by memory to {slot.same_memory_as!r} "
+                    f"and by subject to {slot.same_subject_as!r}: two scopes",
                 )
 
     # A slot id lives once per template: twice on one page, or on two pages

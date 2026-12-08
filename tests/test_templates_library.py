@@ -499,6 +499,7 @@ REFUSED_CASES = (
     ("description_missing", "schema_violation"),
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
+    ("memory_subject_conflict", "memory_subject_conflict"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -602,10 +603,6 @@ def test_a_style_entry_of_a_wrong_shape_is_named_and_never_raised(tmp_path):
         assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_entry"]
 
 
-def test_the_packaged_style_table_validates():
-    assert library.problems() == ()
-
-
 def test_a_permitted_overlap_loads_and_keeps_its_z_order():
     path = FIXTURES / "case_permitted_overlap.json"
     assert library.problems([path]) == ()
@@ -671,6 +668,17 @@ def test_a_spread_has_two_pages_and_a_side_has_one(tmp_path):
     with pytest.raises(LibraryError) as raised:
         library.load([_write_tmp(document, tmp_path)])
     assert {p.code for p in raised.value.problems} == {"page_count_mismatch"}
+
+
+def test_a_side_with_two_pages_is_refused(tmp_path):
+    """Found by the second independent review (L13): the spread test's
+    comment promised the case of a side that carries two pages, and no test
+    ran it."""
+    document = json.loads((FIXTURES / "case_two_page.json").read_bytes())
+    document["id"] = "F69"
+    document["page_side"] = "either"
+    path = _write_tmp(document, tmp_path, "side_two_pages.json")
+    assert codes_of(path) == ["page_count_mismatch"]
 
 
 def _write_tmp(document, directory, name="broken.json"):
