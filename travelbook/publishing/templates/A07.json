@@ -122,7 +122,7 @@
               "meta"
             ]
           ],
-          "required": true,
+          "required": false,
           "z_index": 10,
           "style": "small"
         }
@@ -139,6 +139,27 @@
           ],
           "z_index": 5
         }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "with_meta",
+      "slots": [
+        "title",
+        "hero",
+        "cap",
+        "note",
+        "meta"
+      ]
+    },
+    {
+      "id": "no_meta",
+      "slots": [
+        "title",
+        "hero",
+        "cap",
+        "note"
       ]
     }
   ]

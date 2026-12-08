@@ -151,13 +151,14 @@ _EXPECTED_PRODUCED = {
         }
     },
     "A07": {
-        library.DEFAULT_VARIANT: {
+        "with_meta": {
             "title": _TITLE,
             "hero": _EMPTY,
             "cap": _CAPTION,
             "note": _LEDE,
             "meta": ("T09",),
-        }
+        },
+        "no_meta": {"title": _TITLE, "hero": _EMPTY, "cap": _CAPTION, "note": _LEDE},
     },
     "A08": {
         "with_header": {"header": _EMPTY, "title": _TITLE, "hero": _EMPTY},
@@ -473,6 +474,49 @@ def test_a08_gives_the_no_header_choice_so_no_page_forces_a_header_asset():
     assert template.slot("hero_tall").rect.bottom == template.content_box[3]
 
 
+def test_a07_carries_the_no_meta_choice_so_the_optional_type_stays_optional():
+    """M4: T09 is optional in the catalogue, so the only portrait-hero page
+    does not force a date or a place: the choice without the meta slot is a
+    whole page."""
+    template = library.template("A07")
+    assert choice_ids(template) == ("with_meta", "no_meta")
+    assert [slot.id for slot in template.variant_slots("no_meta")] == [
+        "title",
+        "hero",
+        "cap",
+        "note",
+    ]
+    assert [slot.id for slot in template.variant_slots("with_meta")] == [
+        "title",
+        "hero",
+        "cap",
+        "note",
+        "meta",
+    ]
+    assert template.slot("meta").required is False
+
+
+def test_a_slot_fed_only_by_optional_types_is_omitted_by_a_variant():
+    """M4: a type the catalogue calls optional (a book may go without it)
+    never becomes mandatory through a slot of these pages: a slot whose
+    accepted pairs all name optional types is omitted by some declared
+    variant."""
+    for template_id in NEW_IDS:
+        template = library.template(template_id)
+        for slot in template.page().slots:
+            types = {pair_type for pair_type, _ in slot.pairs}
+            if not types or not all(
+                catalog_rules.rules()[pair_type].optional for pair_type in types
+            ):
+                continue
+            assert template.variants, (template_id, slot.id)
+            assert slot.required is False, (template_id, slot.id)
+            assert any(slot.id not in variant.slots for variant in template.variants), (
+                template_id,
+                slot.id,
+            )
+
+
 # -- what fills the slots: the tables ----------------------------------------
 
 
@@ -674,9 +718,9 @@ def test_a_title_longer_than_the_slot_holds_is_named_too_many_lines():
 # -- the count the specification asks for -----------------------------------
 
 
-def test_the_library_holds_24_distinct_usable_layouts():
+def test_the_library_holds_25_distinct_usable_layouts():
     """One layout per declared variant (the implicit single variant where a
-    template declares none): the ten golden pages of PR-23 and the fourteen
+    template declares none): the ten golden pages of PR-23 and the fifteen
     choices of PR-24 -- no padding. The specification's target of 24 is for
     PR-23, PR-24 and PR-25 together; PR-25 raises this number."""
     signatures = {}
@@ -687,6 +731,6 @@ def test_the_library_holds_24_distinct_usable_layouts():
     golden = sum(1 for template_id, _ in signatures if template_id in ALL_IDS)
     assert golden == 10
     assert signatures[("V01", "no_caption")] != signatures[("V01", "captioned")]
-    assert len(signatures) == 24, sorted(signatures)
+    assert len(signatures) == 25, sorted(signatures)
     # genuinely distinct pages: no two choices share a geometry
-    assert len(set(signatures.values())) == 24
+    assert len(set(signatures.values())) == 25

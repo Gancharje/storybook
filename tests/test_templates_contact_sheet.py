@@ -31,5 +31,5 @@ def test_a_contact_sheet_is_drawn_per_family_and_covers_the_library():
             assert image.size[0] > 0 and image.size[1] > 0
     # every usable choice of the library appears on its family's sheet
     panels = [(template.id, variant_id) for template, variant_id in contact_sheet.choices()]
-    assert len(panels) == 24
+    assert len(panels) == 25
     assert {library.template(template_id).family for template_id, _ in panels} == set(made)
