@@ -1436,3 +1436,129 @@ triggers are specific to PostgreSQL, the database of the project. The tests
 walk real photos through the real jobs of L1 and L2 and a plan of L3 against
 stand-ins of the gateway; no model is called, and nothing in the module calls
 one -- the scheduled boundary of L4 arrives with PR-13.
+
+## ADR-0042 — PR-13: the extraction of a boundary, canonical memories, and the action that waits
+
+*Status: accepted (PR-13)*
+
+**Context.** The interview stores every answer with its original text
+(ADR-0040), but nothing yet reads what a person said. Spec/01 and spec/03
+give L4 the boundary: `L4 called on new narrative, out-of-plan answers or
+completed funnel boundaries, not on normal every click`; it enriches the
+structured selections Django already saved, never re-asserts them; a story
+that extends a memory extends that memory; conflicting claims are superseded,
+not erased; actions are validated by the server, and nothing is executed by
+the layer that proposes them. The interview session is under review in
+another working copy, so `interview/services.py` may change only where a
+boundary happens.
+
+**Decision.**
+
+1. When L4 runs. One extraction for a boundary of the interview: the
+   transaction that stored an answer that *ended a funnel* or *gave the
+   person's own words* (`interview.services._store`: `following is None or
+   choice.text`), and the transaction that kept a voluntary story
+   (`story()`). A structured click alone -- an option chosen, a photo
+   picked -- starts nothing: its answers are covered by the boundary that
+   ends their funnel, or by this one when words came with it. The job is the
+   durable operation `l4`, asked for inside that transaction
+   (`knowledge.l4_job.boundary`); the runner's message leaves at the commit,
+   as PR-05 does.
+2. What a run covers. Every answer the trip holds that no applied extraction
+   lists. The boundary names references only -- `answer:<id>`, and the
+   funnel and stage each was asked in -- in the payload of the job, hashed
+   into its logical key; identical boundaries are one job. The handler reads
+   the uncovered answers back from the store under the trip's lock in a
+   short transaction, so a boundary that repeats itself asks once, and a
+   boundary after a failed run covers what the failure left.
+3. The row. `knowledge.Extraction` is written once (the model refuses, the
+   query set refuses, the trigger of migration `0006` refuses again): the
+   trip, the revision, the input hash -- SHA-256 of the covered answers'
+   references --, the answer references, the prompt and configuration
+   versions, the calls (one per chunk), the counts (claims stored, claims
+   left out as duplicates, memories created and updated, requests stored),
+   the proposed action and its fallbacks, and nothing else. One applied
+   extraction per `(trip, input_hash, prompt_version, config_version)`; a
+   failed attempt is a row of its own with a failure safe to show, and a
+   409 (the revision moved on) keeps no row at all.
+4. The input. What spec/03 names, read from the stores: the language; every
+   uncovered answer with its original exactly as stored (`Answer.original()`:
+   the words typed, or the labels of the options chosen), its kind and
+   status and the funnel and stage it was asked in; the current funnel of the
+   chunk; the funnels of the plan in force (compact); the claims in force of
+   the topics in force; the memories in force with their claims; the
+   descriptions of those topics' photos (compact, with the objects L1
+   located); the remaining budget of the session; the stop state; the
+   allowed component types (`OFFERED_TYPES`, the registry's documentation
+   kept by hand, never parsed). No barrier is raised: a trip whose photos
+   are not grouped as they are now is still extracted from what it holds.
+   The input is bounded by `L4_INPUT_TOKENS`; whole when it fits, otherwise
+   chunks by the funnel the answers were asked in (stories stand together),
+   each chunk one logical call with its own context; a corpus that fits no
+   chunk fails `context_exceeded` -- nothing is ever cut.
+5. Validation before anything is written, each rule with a code the one
+   repair of the gateway sees: the envelope of `contracts.checks` (the L4
+   schema, local IDs, references written correctly, a claim marked stated
+   cites an answer, event and context photos disjoint); every reference is
+   what the call was shown -- the answers of the chunk, the photos and
+   objects of the topics, the topics, the claims the input carries, the
+   memories in force, the funnels of the plan -- or a local ID the same
+   response declares, which becomes canonical in the same transaction; so a
+   memory of another trip, or one that is not in force, is refused before
+   the call. `exact_excerpt` is word for word in one of the answers the
+   claim cites, compared after NFC normalisation with every run of
+   whitespace collapsed to one space (`contracts.quotes`); the originals are
+   the covered answers -- what the person chose or said -- so an excerpt of
+   what the person was offered and did not choose cannot pass. Event and
+   context photos are real, active photos of the trip, and `existing_ref` a
+   memory of this trip in force. A request is checked as PR-11 checks a
+   draft (`knowledge.services.request_problems`, producer `L4`), its text a
+   quote of a cited answer or the value of a cited claim (ADR-0015). All of
+   it is checked again in `apply`, against a fresh read, before the commit.
+6. How records are written. Claims first, through `knowledge.services`:
+   a claim that repeats a stored selection -- the same subject, scope,
+   predicate, value and source -- is not stored again; its local ID names
+   the claim that is there, and the run counts a duplicate. A claim that
+   contradicts a claim in force (the same subject, scope and predicate, a
+   different value) does not erase it: `record_claim` links it with
+   `supersedes`, and the run invents no second road. Memories next: created
+   through `record_memory`, or extended through the new `merge_memory` --
+   the answers, claims, topics and photos it held stay and what the answer
+   added is joined to them; the summary, the priority and the visual
+   constraints are the newest word and are replaced when given. Requests
+   last, candidates of producer `L4`. A memory without a photo is a memory
+   like any other; nothing of a later run touches it.
+7. The action is stored, not executed. `action` and `fallback_actions` are
+   kept on the row exactly as the validated response gave them; PR-14
+   validates and dispatches them. No funnel is created, no prompt is shown,
+   the session is not moved.
+8. The state a page shows. `knowledge.l4.extraction_state(trip)` answers
+   `{pending, failed, last}`: how many answers of the newest boundary wait
+   for an extraction (what the newest `l4` job named and no applied
+   extraction lists -- read through `jobs.payload_of_latest`, the one new
+   read `jobs/services.py` got), how many wait behind a failed run that is
+   still the newest thing that happened, and the state of the last run.
+   `answer()` returns it as `job_state` at a boundary and None otherwise;
+   `story()` always returns it; a replay returns the first story with the
+   state as it stands now -- a reading, not a stored result. PR-11's tests
+   that asserted the story answered `{"answer_id"}` alone are corrected to
+   the two members.
+9. Spending. One logical call per chunk, through the completer the handler
+   was given; nothing here builds a transport or holds a key. A redelivered
+   job reuses the applied extraction and asks nothing; a refused call --
+   the budget, the attempts -- leaves the answers uncovered and the reason
+   on the row, and the next boundary covers them. `knowledge/apps.py`
+   registers the handler under `l4` with `gateway.runtime.default_completer()`;
+   offline it answers from fixtures. The handlers of L1, L2 and L3 are not
+   registered on this lane.
+
+**Consequences.** The answers of a stage are extracted once, whatever asked
+for them; nothing said is lost to a failed call or a stopped interview, and
+nothing is paid for twice. The plan in force is read (`planning.in_force`)
+and the answers are read through the reference registry, so this module
+imports no record of the interview; the pending count therefore counts what
+the newest boundary named, and an answer given after it is not counted until
+the boundary that ends its stage. Which claims contradict which is decided
+by code only where code can see it -- the same subject, scope and predicate
+-- and nowhere else. What is PR-14's: the dispatch of the stored actions,
+the branches, and the counters the budget holds for them.

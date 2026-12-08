@@ -50,7 +50,17 @@ def registry():
 # Lane A — PR-04; PR-09 gave ``topic`` its model, PR-11 gave ``answer`` its
 # owner, both at start-up (the full suite of this lane had not run since).
 def kinds_resolved_by_this_pull_request():
-    return "asset", "observation", "object", "topic", "answer", "claim", "memory", "request", "component"
+    return (
+        "asset",
+        "observation",
+        "object",
+        "topic",
+        "answer",
+        "claim",
+        "memory",
+        "request",
+        "component",
+    )
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
