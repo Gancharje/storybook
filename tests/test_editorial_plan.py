@@ -259,31 +259,61 @@ def test_a_snapshot_that_is_not_an_object_is_refused():
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("key", "value"),
     [
-        "/home/user/photo.jpg",
-        "C:\\Users\\anyone\\p.jpg",
-        "C:/Users/anyone/p.jpg",
-        "https://example.test/photo.jpg",
-        "ftp://host.example/file",
-        "\\\\server\\share\\p.jpg",
+        ("media_path", "/home/user/photo.jpg"),
+        ("media_path", "C:\\Users\\anyone\\p.jpg"),
+        ("storage_url", "https://example.test/photo.jpg"),
+        ("storage_key", "ftp://host.example/file"),
+        ("answer_path", "\\\\server\\share\\p.jpg"),
     ],
 )
-def test_a_value_that_looks_like_a_path_or_a_url_is_refused(value):
+def test_an_address_under_a_key_that_names_something_is_refused(key, value):
+    """The keys of the builder that name a reference, a key, a path or an
+    address never hold a free text of the person: an address under one of
+    them is refused with its path."""
     problems = refused_snapshot(
-        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=value))
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update({key: value}))
+    )
+    assert problems == [
+        {
+            "path": f"$.photo_descriptions[0].{key}",
+            "code": "value",
+            "message": f"{key} carries an address: the snapshot carries data, not addresses",
+        }
+    ]
+
+
+def test_a_value_shaped_like_a_key_of_the_private_storage_is_refused():
+    """Whatever the key says, a value with the grammar of a storage key is an
+    address of a file: refused before anything is paid for."""
+    shaped = f"{uuid.uuid4()}/photos/{uuid.uuid4()}.jpg"
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=shaped))
     )
     assert problems == [
         {
             "path": "$.photo_descriptions[0].note",
             "code": "value",
-            "message": "note looks like a file path or a URL: the snapshot carries "
-            "data, not addresses",
+            "message": "note is shaped like a key of the private storage: the snapshot "
+            "carries data, not addresses of files",
         }
     ]
 
 
-def test_what_is_not_a_path_or_a_url_is_left_alone():
+def test_the_text_of_an_answer_holding_an_address_is_left_alone():
+    """The free text of the person is not refused for its shape: an answer
+    that mentions a page is read as it was written."""
+    talking = mutated(
+        sparse(),
+        lambda s: s["raw_answers"][0].update(text="Смотрите: https://example.test/дорога"),
+    )
+    view = Snapshot(talking)
+    assert Ref("answer", "a01") in view.usable
+    assert "https://example.test/дорога" in json.dumps(view.data, ensure_ascii=False)
+
+
+def test_what_is_not_an_address_is_left_alone():
     def notes(s):
         s["photo_descriptions"][0]["note"] = "и/или в 10:30, ответ а03"
         s["editorial_preferences"] = ["Тон сдержанный", "a=b"]
