@@ -22,7 +22,9 @@ Nothing here writes, and nothing here sends.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -31,6 +33,8 @@ from types import MappingProxyType
 from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
+
+logger = logging.getLogger(__name__)
 
 # The setting that names the model of each operation a call is made for. L1
 # and its barrier share one model (the barrier calls no model: it counts);
@@ -73,6 +77,21 @@ OUTPUT_TOKENS = {
 }
 
 TOKENS_PER_MILLION = Decimal(1_000_000)
+
+# The roles the snapshot names a default model for, and the setting each one
+# is configured with. A snapshot whose default for a role differs from the
+# setting is a mismatched configuration, refused at start-up in every mode.
+ROLE_SETTINGS = {
+    "L1": "RUNWARE_MODEL_L1",
+    "L2": "RUNWARE_MODEL_L2",
+    "L3": "RUNWARE_MODEL_L3",
+    "L4": "RUNWARE_MODEL_L4",
+    "L5": "RUNWARE_MODEL_L5",
+}
+
+# The largest file a model snapshot can be: a dated table of a few dozen
+# models with their prices, not a document that grows without bound.
+MAX_SNAPSHOT_BYTES = 1_048_576
 
 
 class ConfigError(ImproperlyConfigured):
@@ -157,15 +176,28 @@ def _text(amount: Decimal | None) -> str | None:
     return None if amount is None else format(amount, "f")
 
 
-def _read(path: object) -> dict[str, Any]:
-    """The parsed snapshot, checked for what every reader needs: an object,
-    dated by its ``version``, with a ``models`` object."""
+def _bytes(path: object) -> bytes:
+    """The bytes of the snapshot file, bounded: a file larger than a snapshot
+    can be is refused before it is read as JSON."""
     if not path:
         raise ConfigError("MODEL_CONFIG_PATH: not set, so no model is known")
     try:
-        document = json.loads(Path(path).read_bytes())
+        data = Path(path).read_bytes()
     except OSError:
         raise ConfigError("MODEL_CONFIG_PATH: cannot be read") from None
+    if len(data) > MAX_SNAPSHOT_BYTES:
+        raise ConfigError(f"MODEL_CONFIG_PATH: is larger than {MAX_SNAPSHOT_BYTES} bytes")
+    return data
+
+
+def _read(path: object) -> dict[str, Any]:
+    """The parsed snapshot, checked for what every reader needs: an object,
+    dated by a ``version`` the column of a row can keep, with a ``models``
+    object."""
+    from travelbook.gateway.models import VERSION_MAX_LENGTH
+
+    try:
+        document = json.loads(_bytes(path))
     except ValueError:
         raise ConfigError("MODEL_CONFIG_PATH: is not JSON") from None
     if not isinstance(document, dict):
@@ -173,6 +205,10 @@ def _read(path: object) -> dict[str, Any]:
     version = document.get("version")
     if not isinstance(version, str) or not version.strip():
         raise ConfigError("MODEL_CONFIG_PATH: has no version; a snapshot is dated data")
+    if len(version) > VERSION_MAX_LENGTH:
+        raise ConfigError(
+            f"MODEL_CONFIG_PATH: the version is longer than {VERSION_MAX_LENGTH} characters"
+        )
     models = document.get("models")
     if not isinstance(models, dict) or not models:
         raise ConfigError('MODEL_CONFIG_PATH: has no "models" object')
@@ -194,7 +230,14 @@ def models() -> Mapping[str, Mapping[str, Any]]:
 
 
 def version() -> str:
-    """The version the snapshot dates itself with (``config_version`` of a call)."""
+    """The SHA-256 of the bytes of the snapshot file: ``config_version`` of a
+    call (ruling H). A different file is a different configuration, even when
+    the date it names has not moved."""
+    return hashlib.sha256(_bytes(_setting("MODEL_CONFIG_PATH"))).hexdigest()
+
+
+def dated_version() -> str:
+    """The date the snapshot gives itself: what ``price_snapshot`` keeps."""
     return _read(_setting("MODEL_CONFIG_PATH"))["version"]
 
 
@@ -338,28 +381,76 @@ def check_call(operation: str) -> tuple[str, Capability, Prices]:
     return model, capability_, price
 
 
+def bound_problems(path: object) -> list[str]:
+    """The bounds of the snapshot itself, in every mode: a file larger than a
+    snapshot can be, or a version longer than the column of a row keeps, is
+    named even offline -- nothing can be spent there, but the file is broken
+    and would be refused the moment it was read. What cannot be read at all
+    is left to ``problems``, which knows the mode."""
+    from travelbook.gateway.models import VERSION_MAX_LENGTH
+
+    found: list[str] = []
+    if not path:
+        return found
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return found
+    if len(data) > MAX_SNAPSHOT_BYTES:
+        found.append(f"MODEL_CONFIG_PATH: is larger than {MAX_SNAPSHOT_BYTES} bytes")
+        return found
+    try:
+        document = json.loads(data)
+    except ValueError:
+        return found
+    version = document.get("version") if isinstance(document, dict) else None
+    if isinstance(version, str) and len(version) > VERSION_MAX_LENGTH:
+        found.append(
+            f"MODEL_CONFIG_PATH: the version is longer than {VERSION_MAX_LENGTH} characters"
+        )
+    return found
+
+
 def problems(settings: object) -> list[str]:
     """One human-readable line per problem of the model configuration; empty
     when it is usable. Called when Django starts.
 
     Offline, a snapshot that cannot be read is not a problem: nothing can be
     spent, and the gateway refuses when it is asked for a model. In a paid
-    mode it is. Whatever can be read is checked in every mode: a configured
-    model the snapshot does not list, or lists as another kind than its use
-    needs, is refused -- and in live mode a model without token prices, and
-    an L1 model that does not read images.
+    mode it is. Whatever can be read is checked in every mode: the bounds of
+    the file and of its version, a configured model the snapshot does not
+    list or lists as another kind than its use needs, and a default model a
+    role of the snapshot names that differs from the setting -- and in live
+    mode a model without token prices, and an L1 model that does not read
+    images.
     """
     found: list[str] = []
     llm_mode = getattr(settings, "LLM_MODE", "offline")
     art_provider = getattr(settings, "ART_PROVIDER", "local")
     paid = llm_mode == "live" or art_provider == "runware"
     path = getattr(settings, "MODEL_CONFIG_PATH", None)
+    found.extend(bound_problems(path))
     try:
         document = _read(path)
     except ConfigError as error:
         if paid:
             found.append(str(error))
         return found
+
+    # The default model a role of the snapshot names is compared with the
+    # setting in every mode: a deployment configured against the snapshot's
+    # own defaults is drift, whatever the mode (ruling H).
+    named_defaults = document.get("llm_default_by_role")
+    if isinstance(named_defaults, dict):
+        for role, setting in ROLE_SETTINGS.items():
+            default = named_defaults.get(role)
+            configured = str(getattr(settings, setting, "") or "").strip()
+            if not configured or not isinstance(default, str) or default == configured:
+                continue
+            found.append(
+                f"{setting}: names {configured}, but the snapshot names {default} "
+                f"as the default for {role}"
+            )
 
     base = document.get("api_base")
     configured_base = str(getattr(settings, "RUNWARE_BASE_URL", "") or "")
@@ -406,22 +497,34 @@ def problems(settings: object) -> list[str]:
 
 
 def verify(settings: object) -> None:
-    """``ImproperlyConfigured`` when the model configuration has a problem."""
+    """``ImproperlyConfigured`` when the model configuration has a problem.
+    What a usable configuration is served under is written for the log: the
+    date the snapshot gives itself and the digest every row will keep, so
+    that a changed file is visible at once (ruling H)."""
     found = problems(settings)
     if found:
         raise ConfigError("Invalid model configuration:\n- " + "\n- ".join(found))
+    try:
+        dated, digest = dated_version(), version()
+    except ConfigError:
+        return  # offline with nothing readable: problems already said what matters
+    logger.info("gateway: the model snapshot is dated %s (config version %s)", dated, digest)
 
 
 __all__ = [
+    "MAX_SNAPSHOT_BYTES",
     "MODEL_SETTINGS",
     "OUTPUT_TOKENS",
+    "ROLE_SETTINGS",
     "TEXT_OPERATIONS",
     "Capability",
     "ConfigError",
     "Prices",
     "api_base",
+    "bound_problems",
     "capability",
     "check_call",
+    "dated_version",
     "model_for",
     "models",
     "output_bound",

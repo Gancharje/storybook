@@ -138,9 +138,11 @@ def test_a_valid_answer_is_one_attempt_prepared_with_the_estimate_and_settled(sn
     assert row.input_tokens == 1000 and row.output_tokens == 200 and row.reasoning_tokens is None
     assert row.actual_cost_usd == Decimal("0.00080000")  # 1000 x 0.5 + 200 x 1.5, per million
     assert row.actual_cost_usd < row.estimated_cost_usd
-    assert row.prompt_version == VERSION and row.config_version == "synthetic-test-snapshot-1"
-    # The dated price snapshot of the configuration, with its source.
+    assert row.prompt_version == VERSION and row.config_version == config.version()
+    # The dated price snapshot of the configuration, with its source: the
+    # date stays there, the configuration itself is the digest of the file.
     assert row.price_snapshot == config.prices(FLASH).snapshot(FLASH)
+    assert row.price_snapshot["version"] == "synthetic-test-snapshot-1"
     assert row.price_snapshot["source"] == "synthetic test source"
     assert row.provider_request_id == "chatcmpl_1" and row.duration_ms == 42
     assert row.started_at is not None and row.finished_at is not None

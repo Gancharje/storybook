@@ -490,6 +490,11 @@ class _Completer:
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
         snapshots = price.snapshot(model)
+        # The configuration a row was estimated under is the digest of the
+        # bytes of the snapshot file: a changed file is a different
+        # configuration, even on the same date (ruling H). The date itself
+        # stays in ``price_snapshot``.
+        config_version = config.version()
         # The attempts this call may still be paid, counted across the
         # re-runs of the job (rulings B and C of ADR-0035).
         first, room = self._counted(operation, digest, job, job_id, bool(prompt.images))
@@ -512,7 +517,7 @@ class _Completer:
                 model=model,
                 request_fingerprint=digest,
                 prompt_version=version,
-                config_version=price.version,
+                config_version=config_version,
                 price_snapshot=snapshots,
                 estimated_cost_usd=_figure(
                     price.cost(input_tokens=input_tokens, output_tokens=output_tokens),

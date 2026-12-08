@@ -1,7 +1,11 @@
 """The verified model configuration (PR-06): read from the dated snapshot,
-never guessed, and verified when Django starts."""
+never guessed, and verified when Django starts. The configuration a row
+keeps is the digest of the bytes of the snapshot file; the date it gives
+itself stays beside the prices."""
 
+import hashlib
 import json
+import logging
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,11 +55,30 @@ def test_the_snapshot_is_read_by_exact_model_id_and_dated(snapshot):
         "runware:400@4",
         "alibaba:qwen-image@2.1-turbo",
     }
-    assert config.version() == "synthetic-test-snapshot-1"
+    # The configuration itself is the digest of the bytes of the file; the
+    # date it gives itself stays beside the prices.
+    assert config.version() == hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest()
+    assert config.dated_version() == "synthetic-test-snapshot-1"
     assert config.api_base() == "https://api.runware.ai/v1"
     with pytest.raises(TypeError):
         models[GEMMA]["kind"] = "image"  # read-only at every depth
     assert models[GEMMA]["kind"] == "chat"
+
+
+def test_an_edited_price_is_a_different_configuration(snapshot, tmp_path, settings):
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    before = config.version()
+    assert before == hashlib.sha256(SNAPSHOT.read_bytes()).hexdigest()
+
+    priced = {**document["models"][FLASH], "input_per_million_usd": "0.6"}
+    models = {**document["models"], FLASH: priced}
+    edited = write(tmp_path, models=models)
+    settings.MODEL_CONFIG_PATH = edited
+    after = config.version()
+
+    assert after != before
+    assert after == hashlib.sha256(edited.read_bytes()).hexdigest()
+    assert config.dated_version() == "synthetic-test-snapshot-1"  # the date has not moved
 
 
 def test_no_snapshot_no_model_and_no_guess(settings, tmp_path):
@@ -332,6 +355,11 @@ def test_live_refuses_a_model_without_prices_one_without_images_and_a_wrong_kind
         )
     )
     assert problems == [
+        # The snapshot's own defaults for L1 and L2 are compared with the
+        # settings first: both settings here differ from them.
+        f"RUNWARE_MODEL_L1: names {FLASH}, but the snapshot names {GEMMA} as the default for L1",
+        f"RUNWARE_MODEL_L2: names deepseek:v4.1@flash, but the snapshot names {FLASH} "
+        "as the default for L2",
         "RUNWARE_MODEL_L1: names deepseek:v4@flash, which the snapshot lists without image input; "
         "L1 reads photos",
         "RUNWARE_MODEL_L2: names deepseek:v4.1@flash, which the snapshot lists without token "
@@ -339,15 +367,72 @@ def test_live_refuses_a_model_without_prices_one_without_images_and_a_wrong_kind
         "RUNWARE_ART_COMPLEX_MODEL: names deepseek:v4@flash, which the snapshot lists as 'chat', "
         "not as an image model",
     ]
-    # Offline the same configuration starts: nothing can be spent by it, and
-    # the call is refused when it is made.
-    assert config.problems(namespace(RUNWARE_MODEL_L2="deepseek:v4.1@flash")) == []
+    # Offline, the only problem left is the drift from the snapshot's own
+    # default for the role: nothing can be spent, and the call is refused
+    # when it is made -- but a configuration against the snapshot's defaults
+    # is named all the same.
+    assert config.problems(namespace(RUNWARE_MODEL_L2="deepseek:v4.1@flash")) == [
+        f"RUNWARE_MODEL_L2: names deepseek:v4.1@flash, but the snapshot names {FLASH} "
+        "as the default for L2"
+    ]
 
 
 def test_a_base_address_other_than_the_snapshot_s_is_refused(tmp_path):
     problems = config.problems(namespace(RUNWARE_BASE_URL="https://elsewhere.invalid/v1"))
     assert problems == ["RUNWARE_BASE_URL: differs from the api_base of the model snapshot"]
     assert config.problems(namespace(RUNWARE_BASE_URL="https://api.runware.ai/v1/")) == []
+
+
+def test_a_default_of_a_role_that_differs_from_the_setting_is_refused_at_start(snapshot, tmp_path):
+    """Ruling H: the snapshot names a default model per role; a deployment
+    configured against them is drift, refused at start-up in every mode."""
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    document["llm_default_by_role"]["L3"] = "synthetic:vision-text@1"
+    path = tmp_path / "models-drifted.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    namespace_ = namespace(MODEL_CONFIG_PATH=path)
+    assert config.problems(namespace_) == [
+        f"RUNWARE_MODEL_L3: names {FLASH}, but the snapshot names synthetic:vision-text@1 "
+        "as the default for L3"
+    ]
+    with pytest.raises(ImproperlyConfigured, match="RUNWARE_MODEL_L3"):
+        config.verify(namespace_)
+
+
+def test_a_version_longer_than_the_column_is_refused_at_start(snapshot, tmp_path):
+    """Ruling H: a version the column of a row cannot keep is refused before
+    any row is written, in every mode."""
+    path = write(tmp_path, version="a" * 65)
+    namespace_ = namespace(MODEL_CONFIG_PATH=path)
+    assert config.problems(namespace_) == [
+        "MODEL_CONFIG_PATH: the version is longer than 64 characters"
+    ]
+    with pytest.raises(ImproperlyConfigured, match="MODEL_CONFIG_PATH"):
+        config.verify(namespace_)
+
+
+def test_a_snapshot_larger_than_a_snapshot_can_be_is_refused_at_start(snapshot, tmp_path, settings):
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    document["note"] = "x" * (config.MAX_SNAPSHOT_BYTES + 1)
+    path = tmp_path / "models-huge.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    namespace_ = namespace(MODEL_CONFIG_PATH=path)
+    assert config.problems(namespace_) == [
+        f"MODEL_CONFIG_PATH: is larger than {config.MAX_SNAPSHOT_BYTES} bytes"
+    ]
+    with pytest.raises(ImproperlyConfigured, match="larger than"):
+        config.verify(namespace_)
+    # The reader refuses it too, wherever it is read.
+    settings.MODEL_CONFIG_PATH = path
+    with pytest.raises(config.ConfigError, match="larger than"):
+        config.models()
+
+
+def test_the_start_up_logs_the_date_and_the_digest_of_the_snapshot(snapshot, caplog):
+    caplog.set_level(logging.INFO, logger="travelbook")
+    config.verify(namespace())
+    assert "synthetic-test-snapshot-1" in caplog.text
+    assert config.version() in caplog.text
 
 
 def test_verify_names_every_problem_at_once():
