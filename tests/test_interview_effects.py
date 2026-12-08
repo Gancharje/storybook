@@ -230,6 +230,46 @@ def test_a_context_only_frame_is_marked_and_makes_no_hero(book):
     assert current(book)["stage"] == 4
 
 
+def test_options_of_a_photo_variant_cannot_be_chosen(book):
+    """N11: the plan may carry options on a variant that shows photos (the
+    refusal of the plan itself is PR-10's), and the interview stores nothing
+    for one chosen -- the photo is the whole answer to that stage, and the
+    photo alone is taken as it was."""
+    scope = book.aliases[TOPIC]
+    funnel = food(book)
+    funnel["steps"][2]["variants"][0]["options"] = [
+        {
+            "id": "chip",
+            "label": "chip",
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": scope, "scope_ref": scope, "predicate": "chip", "value": 1}
+            ],
+            "request_drafts": [],
+        }
+    ]
+    staged(book, funnel, drafting("n_one", "Один", scope=scope))
+
+    option(book, "n_one")
+    skip(book)
+    shown = current(book)
+    assert (shown["stage"], shown["kind"]) == (3, "hero")
+    assert [entry["id"] for entry in shown["options"]] == ["chip"]
+    before = counts(book.trip)
+
+    error = refused(lambda: option(book, "chip"), "invalid_contract", 422)
+    assert error.details["option_id"] == "chip"
+    assert counts(book.trip) == before
+    assert not Claim.objects.filter(trip=book.trip, predicate="chip").exists()
+    assert current(book) == shown
+
+    # The photo alone is taken, and nothing of the chip comes with it.
+    result = say(book, shown, asset_id=shown["photos"][0]["ref"])
+    kept = Answer.objects.get(pk=result["answer_id"])
+    assert (kept.hero_ref, kept.option_ids) == (shown["photos"][0]["ref"], [])
+    assert current(book)["stage"] == 4
+
+
 # --- A claim stays in the scope of its topic --------------------------------
 
 

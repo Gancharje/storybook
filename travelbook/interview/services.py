@@ -992,6 +992,23 @@ def _store(
     fingerprint: str,
 ) -> dict[str, Any]:
     """The answer, what it makes, and what comes after it -- one transaction."""
+    if choice.option_ids and current.variant.kind == "photo":
+        # A variant that shows photos offers photos alone (N11): the plan may
+        # carry options there, and a chip of them cannot be stored. The
+        # answer is refused as a whole, before anything is written.
+        raise _option_problem(
+            choice.option_ids[0],
+            [
+                {
+                    "path": "$",
+                    "code": "variant_kind",
+                    "message": (
+                        "a variant that shows photos offers photos alone: its options cannot "
+                        "be chosen"
+                    ),
+                }
+            ],
+        )
     answer = Answer.objects.create(
         trip=trip,
         revision=revision,
