@@ -214,6 +214,28 @@ def test_the_command_writes_an_overlay_per_analysed_photo_and_names_it_by_its_ke
     assert str(private_media) not in out
 
 
+def test_a_second_run_writes_the_same_picture_again_and_leaves_no_new_file(
+    world, trip, photos, private_media
+):
+    """The key of an overlay is the analysis's own, not a new one per run: the
+    command run twice reports the same keys and replaces its files, and the
+    storage does not grow with every run of a diagnostic command."""
+    analysed(world, trip, photos, private_media)
+
+    def keys_of(output: str) -> list[str]:
+        return [line.split(" ")[1] for line in output.splitlines() if not line.startswith("    ")]
+
+    first, _ = overlay_command(str(trip.id))
+    second, _ = overlay_command(str(trip.id))
+    assert keys_of(second) == keys_of(first)
+    assert all(key.startswith(f"{trip.id}/derivative/") for key in keys_of(first))
+    # Two proxies and two overlays: the second run replaced, not added.
+    files = [path for path in Path(private_media).rglob("*") if path.is_file()]
+    assert len(files) == 4
+    for key in keys_of(first):
+        assert stored(private_media, key).size == (640, 480 + overlay.band_height(1))
+
+
 def test_only_the_photos_named_are_drawn_in_the_order_they_were_named(
     world, trip, photos, private_media
 ):

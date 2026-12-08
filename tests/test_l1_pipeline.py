@@ -30,6 +30,7 @@ from tests.l1 import (
     codes,
     counts,
     delete_trip,
+    key_of,
     move_on,
     outside,
     png,
@@ -40,7 +41,7 @@ from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
-from travelbook.core.storage import LocalStorage
+from travelbook.core.storage import InvalidKey, LocalStorage
 from travelbook.gateway.interface import Image
 from travelbook.knowledge import analysis, l1, l1_job
 from travelbook.knowledge import refs as knowledge_refs
@@ -223,7 +224,23 @@ def test_the_proxy_is_what_is_sent_never_the_original(two_photos, trip, private_
     with LocalStorage(private_media).open(original) as handle:
         assert handle.read() not in (proxy, asked.images[0].data)
     assert asked.images == (Image(data=proxy, media_type="image/png"),)
-    assert l1_job.proxy_image(first) == asked.images[0]
+    assert l1_job.proxy_image(trip, first) == asked.images[0]
+
+
+def test_a_proxy_key_of_another_trip_is_refused_before_anything_is_paid(
+    world, trip, photos, private_media
+):
+    """The key of the proxy must lie under its own trip, as
+    ``overlay.read_proxy`` checks of the same key: a key of another trip is
+    refused before the storage is opened, and no call is made."""
+    asset = one_photo(world, trip, photos, private_media)
+    asset["proxy_key"] = key_of(uuid.uuid4(), "proxy", "png")
+    gateway = Gateway(handoff.example("l1"))
+    with pytest.raises(InvalidKey):
+        run(trip, gateway)
+    assert gateway.calls == 0
+    [kept] = PhotoAnalysis.objects.filter(trip=trip)
+    assert kept.status == FAILED and kept.failure["exception"] == "InvalidKey"
 
 
 def test_the_dimensions_sent_are_those_of_the_proxy_not_of_the_photo(

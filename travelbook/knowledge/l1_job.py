@@ -33,7 +33,7 @@ from travelbook.contracts.problems import Problem, Problems
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref
-from travelbook.core.storage import content_type, parse_key
+from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
 from travelbook.gateway.interface import Completer, Image, Validator
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, l1, services
@@ -90,11 +90,14 @@ def make_validator(trip, revision: int, asset_ref: str) -> Validator:
 # --- The photo as the model gets it -----------------------------------------
 
 
-def proxy_image(asset) -> Image:
+def proxy_image(trip, asset) -> Image:
     """The proxy of a photo, read from the private storage by its key: the
     re-encoded, oriented working copy without metadata. Never an original,
-    never an address. Its media type is the one of its key."""
+    never an address, and never a file of another trip. Its media type is the
+    one of its key."""
     key = analysis.field(asset, "proxy_key")
+    if not key_belongs_to(key, trip.id):
+        raise InvalidKey("the proxy of a photo is stored under its own trip")
     media_type = content_type(parse_key(key)[3])
     if media_type not in IMAGE_TYPES:
         raise ValueError("the proxy of a photo is a JPEG, a PNG or a WebP")
@@ -249,7 +252,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             return _result(asset_ref, analysis.Applied(again, LocalIds(), True))
         sent = None
         try:
-            image = proxy_image(asset)
+            image = proxy_image(trip, asset)
             width, height = dimensions(image)
             prompt = l1.build_prompt(
                 asset_ref=asset_ref,

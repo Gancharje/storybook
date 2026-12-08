@@ -90,6 +90,25 @@ def key_belongs_to(key: str, trip_id) -> bool:
         return False
 
 
+def derived_key(trip_id, category: str, stem: str | uuid.UUID, suffix: str) -> str:
+    """A key whose file name is given, not drawn: the same inputs make the
+    same key, so that writing again under it replaces the same file instead of
+    leaving another. Made for a derived file that belongs to one record; the
+    caller derives the stem from the record (an id of the trip's own). Like
+    ``new_key``, this is where keys are made: a caller brings what the key
+    stands for, never a name."""
+    if category not in CATEGORIES:
+        raise InvalidKey(f"unknown category: {category!r}")
+    if suffix not in SUFFIX_TYPES:
+        raise InvalidKey(f"unknown suffix: {suffix!r}")
+    try:
+        owner = str(uuid.UUID(str(trip_id)))
+        name = str(uuid.UUID(str(stem)))
+    except (AttributeError, TypeError, ValueError):
+        raise InvalidKey("a key is named by a trip id and a file id, both UUIDs") from None
+    return f"{owner}/{category}/{name}.{suffix}"
+
+
 # Lane A — PR-04
 # The longest key as text: a trip id, the longest category, a file id, a dot
 # and the longest suffix. A column that holds a key is this long.
@@ -152,7 +171,23 @@ class LocalStorage(PrivateStorage):
         if not isinstance(data, bytes | bytearray | memoryview):
             raise TypeError("data must be bytes")
         key = new_key(trip_id, category, suffix)
-        target = self._path(key)
+        self._write(self._path(key), data)
+        return key
+
+    def save_as(self, key: str, data: bytes) -> str:
+        """Write the bytes under a key ``derived_key`` made: a file the key
+        already holds is replaced in one move, so a derived file is written
+        again where it was, never twice."""
+        if not isinstance(data, bytes | bytearray | memoryview):
+            raise TypeError("data must be bytes")
+        parse_key(key)  # the form ``save`` writes and ``open`` reads
+        self._write(self._path(key), data)
+        return key
+
+    def _write(self, target: Path, data: bytes) -> None:
+        """The bytes of a file, written whole: under a temporary name first,
+        then moved into place, so a reader never sees a half-written file and
+        a failed write leaves nothing behind under the final name."""
         self._private_directory(target.parent)
         descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".part-")
         try:
@@ -170,7 +205,6 @@ class LocalStorage(PrivateStorage):
             with contextlib.suppress(OSError):
                 os.unlink(temporary)
             raise
-        return key
 
     def open(self, key: str) -> BinaryIO:
         return self._path(key).open("rb")

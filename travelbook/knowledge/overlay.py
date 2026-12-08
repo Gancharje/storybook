@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to
+from travelbook.core.storage import InvalidKey, LocalStorage, derived_key, key_belongs_to
 from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Certainty, PhotoAnalysis
 
@@ -204,10 +204,13 @@ def read_proxy(trip, asset_ref: str, *, storage: LocalStorage | None = None) -> 
 
 def make(trip, kept: PhotoAnalysis, *, storage: LocalStorage | None = None) -> str:
     """The overlay of one accepted analysis, written to the private storage of
-    the trip as a derivative; the key of the picture is returned."""
+    the trip as a derivative; the key of the picture is returned. The key is
+    the analysis's own: a second run of the command writes the same file again
+    where the first put it, instead of leaving a new one behind every run."""
     store = storage if storage is not None else analysis.private_storage()
     proxy = read_proxy(trip, kept.asset_ref, storage=store)
-    return store.save(trip.id, "derivative", draw(proxy, boxes_of(kept)), "png")
+    key = derived_key(trip.id, "derivative", kept.id, "png")
+    return store.save_as(key, draw(proxy, boxes_of(kept)))
 
 
 __all__ = [
