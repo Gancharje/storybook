@@ -954,3 +954,61 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+# --- What a text can keep as it was typed (PR-17) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("character", "refused"),
+    [
+        # Control characters: kept, the line breaks of a record; refused, the
+        # rest -- the line breaks a record keeps are the newline, the
+        # tabulator and the return; the rest are refused.
+        ("\n", False),
+        ("\t", False),
+        ("\r", False),
+        ("\x00", True),
+        ("\x7f", True),
+        ("\u0085", True),
+        # A lone surrogate cannot be stored at all.
+        ("\ud800", True),
+        # Format characters are kept as they were typed: the zero-width space,
+        # the zero-width non-joiner and joiner of a family emoji, the soft
+        # hyphen, the marks that say a direction without turning one.
+        ("\u200b", False),
+        ("\u200c", False),
+        ("\u200d", False),
+        ("\u00ad", False),
+        ("\u200e", False),
+        ("\u200f", False),
+        # The bidirectional controls are refused: they can make text read
+        # other than it is.
+        ("\u202a", True),
+        ("\u202b", True),
+        ("\u202c", True),
+        ("\u202d", True),
+        ("\u202e", True),
+        ("\u2066", True),
+        ("\u2067", True),
+        ("\u2068", True),
+        ("\u2069", True),
+    ],
+)
+def test_pr17_unstorable(character, refused):
+    text = "да" + character
+    assert (checks.unstorable(text) is not None) is refused
+    assert checks.unstorable(42) is None
+
+
+def test_pr17_the_refusal_names_the_code_point_of_the_character():
+    assert checks.unstorable("да\x00") == "\x00"
+    assert checks.unstorable("да\u202e") == "\u202e"
+    assert checks.named("\x00") == "U+0000"
+    assert checks.named("\u202e") == "U+202E"
+
+
+def test_pr17_the_comparison_drops_the_format_characters_of_both_sides():
+    assert quotes.normalize("Мы очень\u00ad устали.") == "Мы очень устали."
+    assert quotes.is_exact("Мы очень устали.", "Мы очень\u00ad устали.")
+    assert not quotes.is_exact("Мы очень устали.", "Мы устали очень.")

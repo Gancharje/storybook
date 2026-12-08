@@ -17,7 +17,6 @@ through ``trips.services.get_trip(user, trip_id)``, a job through its trip.
 from __future__ import annotations
 
 import hashlib
-import unicodedata
 from typing import Any
 
 from django.db import transaction
@@ -31,7 +30,7 @@ from travelbook.catalog.models import (
     RequestStatus,
     ReviewStatus,
 )
-from travelbook.contracts.checks import EVIDENCE_KINDS, SCOPE_KINDS, members
+from travelbook.contracts.checks import EVIDENCE_KINDS, SCOPE_KINDS, members, named, unstorable
 from travelbook.contracts.loader import VERSION, payload_problems, request_item_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
@@ -287,12 +286,11 @@ def text_problems(text: object) -> list[str]:
     found = []
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
-    # A control or a format character: the invisible ones (zero width, bidi,
-    # the soft hyphen) can join two words into one and defeat the count.
-    if any(
-        unicodedata.category(char) in ("Cc", "Cs", "Cf") and char not in "\n\t" for char in text
-    ):
-        found.append("the text holds a control character or a character that cannot be stored")
+    held = unstorable(text)
+    if held is not None:
+        found.append(
+            f"the text holds {named(held)}, a character that cannot be stored as it was typed"
+        )
     return found
 
 

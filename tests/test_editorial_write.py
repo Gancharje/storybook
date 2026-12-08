@@ -31,7 +31,7 @@ from tests.test_editorial_write_input import (
 )
 from travelbook.catalog import services as catalog
 from travelbook.contracts import reading
-from travelbook.contracts.quotes import quoted_runs
+from travelbook.contracts.quotes import is_exact, quoted_runs
 from travelbook.core.refs import Ref
 from travelbook.editorial.write_validation import (
     band_admits,
@@ -624,6 +624,9 @@ def test_quoted_runs():
     assert quoted_runs('"line one\nline two"') == ["line one\nline two"]
     assert quoted_runs("«Да»") == ["Да"]
     assert quoted_runs("Он сказал: «пойдём") == ["пойдём"]
+    # The German closing mark is the English opening one, and what a pair
+    # closes is not opened again.
+    assert quoted_runs("„первое“, потом “второе”") == ["первое", "второе"]
     assert quoted_runs('Он сказал: «первое», потом „второе“, потом "третье".') == [
         "первое",
         "второе",
@@ -722,6 +725,7 @@ def test_a_quoted_passage_in_a_block_that_cites_no_answer_with_text_is_refused()
         ("мама, папа\nи я", 4),
         ("It's 2024", 2),
         ("«Да» — нет", 2),
+        ("Мама\u200bпапа", 2),  # the zero-width space separates like a space
         ("…", 0),
         (" \n\t", 0),
         ("", 0),
@@ -806,11 +810,10 @@ def test_the_band_of_each_text_is_the_one_offered_for_its_own_type_and_role():
     "text",
     [
         "Не только еда\x00",
-        "Не только еда\r",
         "Не только еда\x7f",
         "Не только еда\u202e",  # a bidi control: it can turn a line around
-        "Не\u200bтолько еда",  # zero width: it joins two words into one
-        "Не только еда\u00ad",  # the soft hyphen, invisible in the text
+        "Не только еда\u2067",
+        "Не только еда\ud800",  # a lone surrogate cannot be stored at all
     ],
 )
 def test_a_text_with_a_character_that_cannot_be_stored_is_refused(text):
@@ -819,20 +822,56 @@ def test_a_text_with_a_character_that_cannot_be_stored_is_refused(text):
     problems, _source = problems_of(output, snapshot=story_admits(8))
     assert codes(problems) == [("$.blocks[0].text", "text")]
     assert problems[0].message == (
-        "the text holds a control character or a character that cannot be stored"
+        f"the text holds U+{ord(text[-1]):04X}, a character that cannot be stored as it was typed"
     )
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Не\u200bтолько еда",  # the zero-width space is kept as it was typed
+        "Не только еда\u00ad",  # the soft hyphen as well
+        "Не\u200eтолько еда",
+        "Семья \U0001f468\u200d\U0001f469\u200d\U0001f467 у входа в парк",  # the joiner of an emoji
+    ],
+)
+def test_a_text_with_a_format_character_is_kept_as_it_was_typed(text):
+    output = the_second()
+    output["blocks"][0]["text"] = text
+    assert problems_of(output, snapshot=story_admits(8))[0] == []
+
+
 def test_the_catalog_refuses_the_same_characters_in_a_stored_text():
-    """The same rule at the place that stores a text: what the validator
-    refuses, the catalog refuses again (``text_problems``)."""
+    """The same rule, in the same words, at the place that stores a text:
+    what the validator refuses, the catalog refuses again
+    (``contracts.checks.unstorable``)."""
+    refusal = ["the text holds U+202E, a character that cannot be stored as it was typed"]
     assert catalog.text_problems("Не только еда") == []
-    assert catalog.text_problems("Не\u202eтолько еда") == [
-        "the text holds a control character or a character that cannot be stored"
-    ]
-    assert catalog.text_problems("Не\u200bтолько еда") == [
-        "the text holds a control character or a character that cannot be stored"
-    ]
+    assert catalog.text_problems("Не\u202eтолько еда") == refusal
+    assert catalog.text_problems("Не\u200bтолько еда") == []
+    assert catalog.text_problems("Семья \U0001f468\u200d\U0001f469\u200d\U0001f467") == []
+
+
+def test_a_caption_with_a_family_emoji_is_accepted():
+    """CAPTION_PLAN: a caption that holds the zero-width joiners of a family
+    emoji is accepted, and the emoji is kept as it was typed."""
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    text = f"Папа, мама, бабушка и дочка {family} у входа в парк вечером"
+    caption = an_output("u", block("cap", text, ["asset:p01"]))
+    assert count_words(text) == 10
+    assert problems_of(caption, "u", plan=CAPTION_PLAN)[0] == []
+    read = read_write(caption, a_write("u", plan=CAPTION_PLAN))[1]
+    assert read.blocks[0].text.count("\u200d") == 2
+
+
+def test_the_comparison_drops_the_format_characters_of_both_sides():
+    """The original is compared with the quote with every format character
+    dropped from both sides: a soft hyphen or a zero-width mark in the
+    person's text does not make the words another. The stored text keeps what
+    was typed."""
+    assert is_exact("Мы очень устали.", "Мы очень\u00ad устали.")
+    assert is_exact("Мы очень\u200b устали.", "Мы очень устали.")
+    assert not is_exact("Мы очень устали.", "Мы устали очень.")
 
 
 def test_line_breaks_and_tabulators_are_kept_as_they_are():

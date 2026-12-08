@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from travelbook.contracts.checks import envelope_problems, members
+from travelbook.contracts.checks import envelope_problems, members, named, unstorable
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.contracts.quotes import holding, normalize, quote_problem, quoted_runs
 from travelbook.core.refs import Ref
@@ -55,6 +55,10 @@ if TYPE_CHECKING:
 
 SCHEMA = "l5_write"
 MESSAGE = "The text does not satisfy the contract."
+
+# The zero-width characters that separate like a space when the words of a
+# text are counted (the stored text keeps them as they were typed).
+_SEPARATORS = {ord("\u200b"): " ", ord("\u200c"): " ", ord("\u200d"): " "}
 
 # The types whose text is an exact quote by what the catalog says of them.
 QUOTE_TYPES = frozenset({"T06", "T08"})
@@ -115,9 +119,13 @@ _EMPTY = ReadWrite(None, ())
 def count_words(text: str) -> int:
     """The words of a text: runs of characters without whitespace in which
     there is a letter or a digit. A dash, an ellipsis or a bracket mark that
-    stands alone is not a word; ``кто-то`` and ``10:30`` each are one."""
+    stands alone is not a word; ``кто-то`` and ``10:30`` each are one. The
+    zero-width characters U+200B–U+200D separate like a space: they do not
+    join two words into one."""
     return sum(
-        1 for token in text.split() if any(unicodedata.category(char)[0] in "LN" for char in token)
+        1
+        for token in text.translate(_SEPARATORS).split()
+        if any(unicodedata.category(char)[0] in "LN" for char in token)
     )
 
 
@@ -250,15 +258,15 @@ def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
             f"text is {spec.words[0]} to {spec.words[1]} words, and a text within {slack} "
             f"word{'s' if slack != 1 else ''} of it is accepted",
         )
-    # A control or a format character: the invisible ones (zero width, bidi,
-    # the soft hyphen) can join two words into one and defeat the count.
-    if any(
-        unicodedata.category(char) in ("Cc", "Cs", "Cf") and char not in "\n\t" for char in text
-    ):
+    # What the records of a trip and the texts of components cannot keep as
+    # it was typed: a lone surrogate, a control character, a bidirectional
+    # one. Every other format character is kept as it was typed.
+    held = unstorable(text)
+    if held is not None:
         problems.add(
             f"{at}.text",
             "text",
-            "the text holds a control character or a character that cannot be stored",
+            f"the text holds {named(held)}, a character that cannot be stored as it was typed",
         )
 
 
