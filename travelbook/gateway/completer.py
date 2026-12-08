@@ -27,7 +27,12 @@ all three -- or an ``ApiError``. In order:
    (``outcome_unknown``), not retryable.
 3. The guard reserves the budget (``guard.reserve``, PR-07): the one place
    that can refuse before anything is asked.
-4. One attempt of the transport, with no database lock held. The answer is
+4. One attempt of the transport, with no database lock held, inside a place
+   of the limiter (PR-07): how many paid calls of a kind may be in flight at
+   once, across processes. A call that cannot get a place at once is refused
+   ``busy`` -- a retryable 429 with a wait -- and has written and reserved
+   nothing. The place is held until the attempt is settled, and released
+   when it ends, a failure included. The answer is
    checked: a complete finish, one JSON object, the contract, the layer's
    validator. When it is refused and an attempt is left, ONE repair is made:
    the same request with the problems added. No third call, and no repair
@@ -78,7 +83,9 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -326,6 +333,28 @@ def attempts_allowed() -> int:
     return max(1, min(2, wanted))
 
 
+# --- The parameter of the probe (PR-07) ----------------------------------------------------
+
+# The response format one logical call is asked with, for the block: the
+# probe of PR-07 uses it to find out whether a model honours JSON mode. No
+# layer names a format -- the snapshot documents none for a model -- and the
+# answer of such a call is judged by the same local validation as any other.
+# The format is part of what the logical call is: it feeds the fingerprint.
+_RESPONSE_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "travelbook_gateway_response_format", default=None
+)
+
+
+@contextmanager
+def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
+    """Ask the logical calls of the block with this ``response_format``."""
+    token = _RESPONSE_FORMAT.set(value)
+    try:
+        yield
+    finally:
+        _RESPONSE_FORMAT.reset(token)
+
+
 def ended(category: str) -> tuple[str, Decimal | None]:
     """``(status, actual cost)`` of an attempt that gave no answer for
     ``category``. Refused before it ran (a rate limit, a 503, a refusal of
@@ -515,12 +544,22 @@ def judge(response: Response, schema: str) -> tuple[dict[str, Any] | None, list[
 
 
 class _Completer:
-    """``make_completer`` makes one. It holds the transport and the guard and
-    nothing else: no state between calls."""
+    """``make_completer`` makes one. It holds the transport, the guard and the
+    limiter and nothing else: no state between calls."""
 
-    def __init__(self, *, transport: Transport, guard: Guard | None):
+    def __init__(self, *, transport: Transport, guard: Guard | None, limiter: Any = None):
         self.transport = transport
         self.guard = guard
+        self.limiter = limiter
+
+    def _held(self, prompt: Prompt, job_id: str | None):
+        """A place among the calls in flight for this attempt (PR-07): of the
+        vision kind when the prompt carries a picture, else of the text kind.
+        Without a limiter -- a scripted test, the offline adapter -- nothing
+        is held."""
+        if self.limiter is None:
+            return nullcontext()
+        return self.limiter.place("vision" if prompt.images else "text", job_id=job_id)
 
     def __call__(
         self,
@@ -568,7 +607,13 @@ class _Completer:
         # refused now, and nothing was reserved or asked.
         built = messages(prompt.system, prompt.user, prompt.images)
         bound = config.output_bound(operation)
-        digest = logical_key(prompt, schema=schema, model=model, bound=bound, response_format=None)
+        # The format the calls of this block are asked with, read once: it is
+        # part of what the logical call is, so it feeds both the fingerprint
+        # and the request (PR-07).
+        asked_format = _RESPONSE_FORMAT.get()
+        digest = logical_key(
+            prompt, schema=schema, model=model, bound=bound, response_format=asked_format
+        )
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
         if job is not None and trip is not None and job.trip_id != trip.pk:
@@ -608,78 +653,84 @@ class _Completer:
                 # caller's own (the runner's conflict), and it propagates:
                 # nothing was written for this attempt yet.
                 still_held(job)
-            if offset > 0:
-                # 4. The one repair: the same request with the problems added.
-                note = repair_note(problems)
-                built = messages(prompt.system, prompt.user, prompt.images, repair=note)
-            input_tokens, output_tokens = estimate(prompt, repair=note)
-            # 2. The row, prepared, with the estimate -- bounded like every
-            # figure of the gateway. The bounds themselves are on the row:
-            # PR-07's cap on tokens counts them (ruling G).
-            call = ModelCall.objects.create(
-                job_id=job_pk,
-                operation=operation,
-                attempt=attempt,
-                model=model,
-                request_fingerprint=digest,
-                prompt_version=version,
-                config_version=config_version,
-                input_bound=input_tokens,
-                output_bound=output_tokens,
-                price_snapshot=snapshots,
-                estimated_cost_usd=_figure(
-                    price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
-                    "estimated cost",
-                ),
-            )
-            # 3. The guard reserves, in its own transaction.
-            if self.guard is not None:
-                try:
-                    self.guard.reserve(call)
-                except ApiError:
-                    # Over before anything was asked: the record says so. The
-                    # guard refused it and needs no settlement.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.BUDGET,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                        source="",
-                    )
-                    raise
-                except Exception as error:
-                    # A fault of the guard: nothing was asked. The record says
-                    # so, and the fault is not hidden.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.INTERNAL,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                        source="",
-                    )
-                    self._fault(call, error)
-                    raise
-            request = Request(
-                model=model,
-                messages=tuple(built),
-                max_output_tokens=bound,
-                response_format=None,  # nothing the snapshot documents for the model
-                operation=operation,
-                fingerprint=digest,
-                selector=prompt.selector,
-            )
-            answer, problems = self._attempt(request, call, price, schema, validate, job_id)
-            # 6. The answer of the accepted attempt.
-            if answer is not None:
-                return answer
+            # A place among the calls in flight, before anything is written or
+            # reserved (PR-07): a refusal here leaves no row and holds no
+            # money. The place is held until the attempt is settled.
+            with self._held(prompt, job_id):
+                if offset > 0:
+                    # 4. The one repair: the same request with the problems added.
+                    note = repair_note(problems)
+                    built = messages(prompt.system, prompt.user, prompt.images, repair=note)
+                input_tokens, output_tokens = estimate(prompt, repair=note)
+                # 2. The row, prepared, with the estimate -- bounded like every
+                # figure of the gateway. The bounds themselves are on the row:
+                # PR-07's cap on tokens counts them (ruling G).
+                call = ModelCall.objects.create(
+                    job_id=job_pk,
+                    operation=operation,
+                    attempt=attempt,
+                    model=model,
+                    request_fingerprint=digest,
+                    prompt_version=version,
+                    config_version=config_version,
+                    input_bound=input_tokens,
+                    output_bound=output_tokens,
+                    price_snapshot=snapshots,
+                    estimated_cost_usd=_figure(
+                        price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
+                        "estimated cost",
+                    ),
+                )
+                # 3. The guard reserves, in its own transaction.
+                if self.guard is not None:
+                    try:
+                        self.guard.reserve(call)
+                    except ApiError:
+                        # Over before anything was asked: the record says so. The
+                        # guard refused it and needs no settlement.
+                        self._end(
+                            call,
+                            None,
+                            Status.FAILED,
+                            ErrorCategory.BUDGET,
+                            Usage(),
+                            Decimal(0),
+                            "",
+                            tell=False,
+                            source="",
+                        )
+                        raise
+                    except Exception as error:
+                        # A fault of the guard: nothing was asked. The record says
+                        # so, and the fault is not hidden.
+                        self._end(
+                            call,
+                            None,
+                            Status.FAILED,
+                            ErrorCategory.INTERNAL,
+                            Usage(),
+                            Decimal(0),
+                            "",
+                            tell=False,
+                            source="",
+                        )
+                        self._fault(call, error)
+                        raise
+                request = Request(
+                    model=model,
+                    messages=tuple(built),
+                    max_output_tokens=bound,
+                    # Nothing the snapshot documents for the model; only the
+                    # probe of PR-07 names a format, to find out about it.
+                    response_format=asked_format,
+                    operation=operation,
+                    fingerprint=digest,
+                    selector=prompt.selector,
+                )
+                answer, problems = self._attempt(request, call, price, schema, validate, job_id)
+                # 6. The answer of the accepted attempt.
+                if answer is not None:
+                    return answer
         # The output stayed invalid: what the caller sees is the contract.
         assert call is not None  # the loop ran at least once
         error = refusal(problems)
@@ -1111,12 +1162,19 @@ def request_images(request: Request) -> int:
     )
 
 
-def make_completer(*, transport: Transport | None = None, guard: Guard | None = None) -> Completer:
+def make_completer(
+    *,
+    transport: Transport | None = None,
+    guard: Guard | None = None,
+    limiter: Any = None,
+) -> Completer:
     """The completer over ``transport``, with ``guard`` standing in front of
-    every paid attempt (PR-07). Without a transport it is the offline adapter
-    with no fixtures: every call ends ``no_fixture``. The live transport is
-    never taken by default -- ``gateway.runtime.default_completer`` is where a
-    mode chooses it.
+    every paid attempt (PR-07) and ``limiter`` (``gateway.limiter``) holding a
+    place around each attempt while it is written, reserved, made and
+    settled. Without a transport it is the offline adapter with no fixtures:
+    every call ends ``no_fixture``. The live transport is never taken by
+    default -- ``gateway.runtime.default_completer`` is where a mode chooses
+    it.
 
     A transport that can pay is never wrapped without a guard (ruling D):
     the guard is the one place that can refuse before anything is asked, so
@@ -1130,7 +1188,7 @@ def make_completer(*, transport: Transport | None = None, guard: Guard | None = 
             "a transport that can pay is not wrapped without a budget guard "
             "(gateway.interface.Guard): no call can be made"
         )
-    return _Completer(transport=transport, guard=guard)
+    return _Completer(transport=transport, guard=guard, limiter=limiter)
 
 
 __all__ = [
@@ -1166,5 +1224,6 @@ __all__ = [
     "make_completer",
     "outcome_of",
     "repair_note",
+    "response_format",
     "text_tokens",
 ]

@@ -1,0 +1,687 @@
+"""The commands of PR-07, against real rows: the report, the reconciliation
+by a person, and the gate ``gateway_probe`` -- its refusals, its paid path
+over a scripted transport that stands where the provider would, and its
+offline rehearsal.
+
+Nothing here reaches a network: where the paid path runs, the class of the
+live transport is replaced by a scripted one and no client or socket can be
+made. A script here is never live evidence."""
+
+import json
+import logging
+from decimal import Decimal
+from io import StringIO
+from pathlib import Path
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from tests.test_budget_guard import FLASH, configure, end, row, stage_file
+from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, review, rows, vision
+from tests.test_gateway_runtime import no_network
+from tests.test_gateway_transport import Scripted, answer
+from travelbook.contracts.loader import schema_problems
+from travelbook.core.errors import ApiError
+from travelbook.gateway import budget, transport
+from travelbook.gateway.completer import make_completer
+from travelbook.gateway.management.commands import gateway_probe as gate
+from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
+from travelbook.gateway.transport import TransportError, Usage, load_fixtures
+from travelbook.jobs.models import Job
+from travelbook.trips.models import Trip
+
+pytestmark = pytest.mark.django_db
+
+D = Decimal
+GEMMA = "google:gemma@4-31b"
+FLASH_ONLY = "deepseek:v4@flash"
+UNPRICED = "deepseek:v4.1@flash"
+ANSWERS = Path(__file__).resolve().parent / "fixtures" / "gateway" / "probe"
+PROBE_ANSWER = {"issues": [], "summary": "probe"}
+THE_CALL_KEYS = {
+    "call",
+    "model",
+    "provider_request_id",
+    "usage",
+    "estimated_cost_usd",
+    "actual_cost_usd",
+    "observed",
+}
+# A stand-in for the provider credential: constant, uniform, not a key.
+STAND_IN = "stand" + "-in-" + "x" * 24
+
+
+@pytest.fixture
+def caps(settings):
+    configure(settings)
+    return settings
+
+
+def run(*args) -> str:
+    """A command, with everything it writes collected."""
+    out, err = StringIO(), StringIO()
+    call_command(*args, stdout=out, stderr=err)
+    return out.getvalue() + err.getvalue()
+
+
+def money_of(ledger) -> tuple:
+    return (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd)
+
+
+def scenario(guard=None) -> None:
+    """Three logical calls, one repair, one timeout."""
+    script = Scripted(
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="req_a", duration_ms=42),
+        answer(NOT_JSON, provider_request_id="req_b1", duration_ms=31),
+        answer(GOOD, usage=Usage(900, 150), provider_request_id="req_b2", duration_ms=77),
+        TransportError("timeout", provider_request_id="req_c1"),
+    )
+    done = make_completer(transport=script, guard=guard or budget.BudgetGuard())
+    done(review(user="Manuscript A."), trip=None, schema="l5_review")
+    done(review(user="Manuscript B."), trip=None, schema="l5_review")
+    with pytest.raises(ApiError):
+        done(review(user="Manuscript C."), trip=None, schema="l5_review")
+
+
+def live_settings(caps, tmp_path, **changes) -> None:
+    """Everything that lets the paid gate run."""
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    caps.PROJECT_BUDGET_USD = D("5.00")
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(tmp_path / "ledger.json", stages={"PR-07": "0.25"})
+    for name, value in changes.items():
+        setattr(caps, name, value)
+
+
+def gate_over(monkeypatch, *script) -> Scripted:
+    """The live transport replaced by a script: no client is ever made."""
+    scripted = Scripted(*script)
+    monkeypatch.setattr(transport, "RunwareTransport", lambda: scripted)
+    return scripted
+
+
+ANSWERED = json.dumps(PROBE_ANSWER)
+VISION_ANSWERED = json.dumps(gate.EXPECTED_VISION)
+
+
+def the_gate(*args) -> dict:
+    return json.loads(run("gateway_probe", *args))
+
+
+# --- budget_report -------------------------------------------------------------------------
+
+
+def test_the_report_command_prints_the_report_as_json_and_as_text(caps):
+    scenario()
+
+    report = json.loads(run("budget_report", "--json"))
+
+    assert report == json.loads(json.dumps(budget.report()))
+    (group,) = report["by_operation_and_model"]
+    assert (group["logical_calls"], group["paid_attempts"], group["accepted_outputs"]) == (3, 4, 2)
+    assert group["failures"] == {"invalid_output": 1, "timeout": 1}
+    held = ModelCall.objects.filter(actual_cost_usd__isnull=True, reserved_at__isnull=False)
+    assert report["ledger"]["unknown_usd"] == budget.text(
+        sum(call.estimated_cost_usd for call in held)
+    )
+
+    text = run("budget_report")
+
+    assert "ledger: spent 0.00147500  reserved 0.00000000" in text
+    assert "calls:  logical 3  paid attempts 4  accepted 2" in text
+    assert "tokens: input 1900  output 350  reasoning 0" in text
+    assert "cap PROJECT_BUDGET_USD: limit 1.00000000" in text
+    (line,) = [line for line in text.splitlines() if line.startswith("l5_review")]
+    for word in (FLASH, "0.00147500", "invalid_output 1", "timeout 1"):
+        assert word in line
+
+
+def test_the_report_of_an_untouched_ledger_prints_zeros(caps):
+    text = run("budget_report")
+    assert "ledger: spent 0.00000000  reserved 0.00000000  unknown 0.00000000" in text
+    assert "frozen no" in text
+    assert "calls:  logical 0  paid attempts 0  accepted 0" in text
+
+
+# --- budget_reconcile ----------------------------------------------------------------------
+
+
+def test_reconcile_lists_what_is_held_and_changes_nothing(caps):
+    guard = budget.BudgetGuard()
+    scenario(guard)
+    in_flight = row(estimate="0.20000000", request_fingerprint="f" * 64)
+    guard.reserve(in_flight)
+    before = money_of(budget.current())
+
+    text = run("budget_reconcile")
+
+    unknown = [call for call in budget.unended() if call.settled_at is not None]
+    assert len(unknown) == 2  # the invalid attempt that reported no usage, and the timeout
+    assert f"calls whose money is held: {len(unknown) + 1}" in text
+    for call in unknown:
+        (line,) = [line for line in text.splitlines() if str(call.id) in line]
+        assert f"held {call.estimated_cost_usd:.8f} in unknown_usd" in line
+        assert call.operation in line and call.model in line
+    (line,) = [line for line in text.splitlines() if str(in_flight.id) in line]
+    assert "held 0.20000000 in reserved_usd" in line and "prepared" in line
+    assert "frozen: no" in text
+    assert "budget_resolve <model_call_id>" in text and "budget_unfreeze" not in text
+    assert money_of(budget.current()) == before
+    assert BudgetDecision.objects.count() == 0
+
+
+# --- budget_resolve ------------------------------------------------------------------------
+
+
+def test_resolve_ends_an_unknown_call_at_the_figure_and_writes_who_and_why(caps):
+    scenario()
+    lost = ModelCall.objects.get(provider_request_id="req_c1")
+    other = ModelCall.objects.get(provider_request_id="req_b1")
+
+    out = run("budget_resolve", str(lost.id), "--actual-usd", "0.002")
+
+    assert f"resolved {lost.id} at 0.00200000" in out
+    (decision,) = BudgetDecision.objects.all()
+    assert decision.command == Decision.RESOLVED_AT_FIGURE
+    assert decision.model_call_id == lost.id and decision.amount_usd == D("0.002")
+    assert decision.actor == budget.who() and decision.reason == ""
+    assert str(decision.id) in out and decision.actor in out
+    kept = ModelCall.objects.get(pk=lost.pk)
+    assert (kept.status, kept.actual_cost_usd) == ("failed", D("0.002"))
+    ledger = budget.current()
+    assert ledger.unknown_usd == other.estimated_cost_usd  # the other call is untouched
+    assert ledger.spent_usd == D("0.00147500") + D("0.002")
+    assert "frozen" not in out  # the figure is below what was reserved
+
+
+def test_resolve_as_uncharged_needs_the_reason(caps):
+    scenario()
+    lost = ModelCall.objects.get(provider_request_id="req_c1")
+    other = ModelCall.objects.get(provider_request_id="req_b1")
+
+    with pytest.raises(CommandError, match="--reason"):
+        run("budget_resolve", str(lost.id), "--uncharged")
+    out = run(
+        "budget_resolve", str(lost.id), "--uncharged", "--reason", "Provider lists no such request"
+    )
+
+    assert f"resolved {lost.id} as unchanged" in out
+    (decision,) = BudgetDecision.objects.all()
+    assert decision.command == Decision.RESOLVED_UNCHARGED and decision.amount_usd is None
+    assert decision.reason == "Provider lists no such request"
+    kept = ModelCall.objects.get(pk=lost.pk)
+    assert (kept.status, kept.actual_cost_usd) == ("failed", 0)
+    ledger = budget.current()
+    assert ledger.unknown_usd == other.estimated_cost_usd
+    assert ledger.spent_usd == D("0.00147500")  # nothing was charged
+
+
+def test_resolve_refuses_what_is_not_a_decision_and_changes_nothing(caps):
+    scenario()
+    settled = ModelCall.objects.get(provider_request_id="req_a")
+    lost = ModelCall.objects.get(provider_request_id="req_c1")
+    before = money_of(budget.current())
+    cases = [
+        ([str(lost.id)], "exactly one"),
+        ([str(lost.id), "--uncharged", "--actual-usd", "0.02"], "exactly one"),
+        (["not-an-id", "--uncharged"], "not the id"),
+        ([str(settled.id), "--actual-usd", "0.02"], "nothing to resolve"),
+        ([str(lost.id), "--actual-usd", "much"], "decimal number"),
+        ([str(lost.id), "--actual-usd", "-1"], "non-negative"),
+        ([str(lost.id), "--actual-usd", "0.123456789"], "eight places"),
+        ([str(lost.id), "--uncharged", "--reason", "found: " + "q" * 24], "credential"),
+        ([str(lost.id), "--uncharged", "--reason", "x" * 201], "200 characters"),
+    ]
+    for args, message in cases:
+        with pytest.raises(CommandError, match=message):
+            run("budget_resolve", *args)
+    assert BudgetDecision.objects.count() == 0
+    assert money_of(budget.current()) == before
+    kept = ModelCall.objects.get(pk=lost.pk)
+    assert (kept.status, kept.actual_cost_usd) == ("unknown", None)
+
+
+def test_resolve_above_the_estimate_freezes_and_says_so(caps):
+    scenario()
+    lost = ModelCall.objects.get(provider_request_id="req_c1")
+
+    out = run("budget_resolve", str(lost.id), "--actual-usd", "0.5")
+    listed = run("budget_reconcile")
+
+    assert "spending is frozen" in out and "budget_unfreeze" in out
+    assert budget.current().frozen is True
+    assert "frozen: actual_above_reservation" in listed and str(lost.id) in listed
+    assert "budget_unfreeze --reason" in listed
+
+
+def test_resolve_ends_a_reservation_a_worker_abandoned(caps):
+    guard = budget.BudgetGuard()
+    call = row()
+    guard.reserve(call)
+
+    out = run("budget_resolve", str(call.id), "--actual-usd", "0", "--reason", "Never asked")
+
+    assert f"resolved {call.id} at 0.00000000" in out
+    kept = ModelCall.objects.get(pk=call.pk)
+    assert (kept.status, kept.error_category, kept.actual_cost_usd) == ("failed", "internal", 0)
+    assert money_of(budget.current()) == (0, 0, 0)
+    assert budget.unended() == []
+
+
+# --- budget_unfreeze -----------------------------------------------------------------------
+
+
+def test_unfreeze_lifts_a_freeze_with_a_reason_and_moves_no_money(caps):
+    guard = budget.BudgetGuard()
+    call = row(estimate="0.00040000")
+    guard.reserve(call)
+    end(guard, call, actual="0.00050000")
+    before = money_of(budget.current())
+
+    with pytest.raises(CommandError):  # --reason is required
+        run("budget_unfreeze")
+    with pytest.raises(CommandError, match="words"):
+        run("budget_unfreeze", "--reason", "   ")
+    assert budget.current().frozen is True
+    out = run("budget_unfreeze", "--reason", "Provider figure checked")
+
+    assert "unfrozen" in out
+    (decision,) = BudgetDecision.objects.all()
+    assert (decision.command, decision.reason, decision.actor) == (
+        Decision.UNFROZEN,
+        "Provider figure checked",
+        budget.who(),
+    )
+    assert decision.model_call_id == call.id
+    ledger = budget.current()
+    assert ledger.frozen is False and ledger.frozen_reason == ""
+    assert money_of(ledger) == before
+    # Lifted, the budget admits a call again.
+    guard.reserve(row(estimate="0.10000000"))
+    assert budget.current().reserved_usd == D("0.10")
+    with pytest.raises(CommandError, match="not frozen"):
+        run("budget_unfreeze", "--reason", "again")
+
+
+# --- gateway_probe: what it refuses --------------------------------------------------------
+
+
+def test_the_live_gate_refuses_to_start_without_what_lets_a_call_be_made(
+    caps, tmp_path, monkeypatch
+):
+    no_network(monkeypatch)  # a transport made here fails the test
+    ledger = tmp_path / "ledger.json"
+    (tmp_path / "other.json").write_text(
+        json.dumps({"stage_caps_usd": {"PR-22": "0.50"}}), encoding="utf-8"
+    )
+    (tmp_path / "broken.json").write_text("not json", encoding="utf-8")
+    everything = {
+        "LLM_MODE": "live",
+        "RUNWARE_API_KEY": STAND_IN,
+        "PROJECT_BUDGET_USD": D("1.00"),
+        "DEV_STAGE_BUDGETS_PATH": stage_file(ledger, stages={"PR-07": "0.25"}),
+    }
+    cases = [
+        ({"LLM_MODE": "offline"}, ["--live", "--stage", "PR-07"], "LLM_MODE is not live"),
+        ({"RUNWARE_API_KEY": ""}, ["--live", "--stage", "PR-07"], "RUNWARE_API_KEY"),
+        ({"PROJECT_BUDGET_USD": None}, ["--live", "--stage", "PR-07"], "PROJECT_BUDGET_USD"),
+        ({}, ["--live"], "--stage is required"),
+        (
+            {"DEV_STAGE_BUDGETS_PATH": None},
+            ["--live", "--stage", "PR-07"],
+            "authorizes no cap",
+        ),
+        (
+            {"DEV_STAGE_BUDGETS_PATH": str(tmp_path / "other.json")},
+            ["--live", "--stage", "PR-07"],
+            "authorizes no cap for the stage 'PR-07'",
+        ),
+        (
+            {"DEV_STAGE_BUDGETS_PATH": str(tmp_path / "broken.json")},
+            ["--live", "--stage", "PR-07"],
+            "DEV_STAGE_BUDGETS_PATH",
+        ),
+        ({}, ["--live", "--stage", "PR-99"], "authorizes no cap for the stage 'PR-99'"),
+        ({}, ["--live", "--offline", "--stage", "PR-07"], "not both"),
+    ]
+    for changes, args, message in cases:
+        settings = {**everything, **changes}
+        for name, value in settings.items():
+            setattr(caps, name, value)
+        with pytest.raises(CommandError, match=message):
+            run("gateway_probe", *args)
+    assert not BudgetLedger.objects.exists()
+    assert ModelCall.objects.count() == 0
+
+
+def test_the_offline_rehearsal_needs_fixture_answers(caps, tmp_path):
+    with pytest.raises(CommandError, match="no fixture answers"):
+        run("gateway_probe", "--offline", "--fixtures", str(tmp_path / "nowhere"))
+    assert ModelCall.objects.count() == 0
+
+
+# --- gateway_probe: the paid path, over a script -------------------------------------------
+
+
+def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
+    caps, tmp_path, monkeypatch
+):
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    script = gate_over(
+        monkeypatch,
+        answer(ANSWERED, usage=Usage(40, 12), provider_request_id="live_1"),
+        answer(
+            VISION_ANSWERED, usage=Usage(2380, 70), provider_request_id="live_2", duration_ms=815
+        ),
+        answer(ANSWERED, usage=Usage(41, 11), provider_request_id="live_3"),
+        answer(ANSWERED, usage=Usage(30, 9), provider_request_id="live_4"),
+        answer(ANSWERED, usage=Usage(31, 10), provider_request_id="live_5"),
+    )
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA, "--model", FLASH_ONLY)
+
+    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped", "ledger"}
+    assert result["live"] is True and result["stage"] == "PR-07"
+    assert result["stopped"] is None and result["snapshot_version"] == "synthetic-test-snapshot-1"
+    gemma, flash = result["models"]
+    assert gemma["model"] == GEMMA and gemma["skipped"] is None
+    assert [call["call"] for call in gemma["calls"]] == ["text", "vision", "json_mode"]
+    assert [call["observed"] for call in gemma["calls"]] == [
+        "accepted",
+        "accepted",
+        "json_mode_honoured",
+    ]
+    for call in gemma["calls"]:
+        assert set(call) == THE_CALL_KEYS
+        assert call["model"] == GEMMA
+        assert call["actual_cost_usd"] is not None and call["estimated_cost_usd"] is not None
+    assert [call["provider_request_id"] for call in gemma["calls"]] == [
+        "live_1",
+        "live_2",
+        "live_3",
+    ]
+    assert gemma["calls"][1]["usage"] == {
+        "input_tokens": 2380,
+        "output_tokens": 70,
+        "reasoning_tokens": None,
+    }
+    assert gemma["calls"][0]["actual_cost_usd"] == "0.00006400"  # 40 x 1 + 12 x 2, per million
+    # A model the snapshot lists without image input gets no vision call.
+    assert flash["calls"][1] == {
+        "call": "vision",
+        "model": FLASH_ONLY,
+        "provider_request_id": None,
+        "usage": None,
+        "estimated_cost_usd": None,
+        "actual_cost_usd": None,
+        "observed": "no image input in the snapshot",
+    }
+    assert [call["observed"] for call in flash["calls"]] == [
+        "accepted",
+        "no image input in the snapshot",
+        "json_mode_honoured",
+    ]
+    # The JSON mode parameter went with that call and with no other; one
+    # attempt each.
+    json_mode = {"type": "json_object"}
+    assert [request.response_format for request in script.requests] == [
+        None,
+        None,
+        json_mode,
+        None,
+        json_mode,
+    ]
+    # Each was a reserved and settled call of the stage, through the guard.
+    ledger = budget.current()
+    assert (ledger.logical_calls, ledger.paid_attempts, ledger.accepted_outputs) == (5, 5, 5)
+    assert (ledger.reserved_usd, ledger.unknown_usd) == (0, 0)
+    assert ledger.spent_usd == sum(call.actual_cost_usd for call in rows())
+    assert ledger.stages["PR-07"]["spent_usd"] == budget.text(ledger.spent_usd)
+    assert all(
+        call.stage == "PR-07" and call.reserved_at and call.settled_at and call.attempt == 1
+        for call in rows()
+    )
+    assert result["ledger"] == {
+        "spent_usd": budget.text(ledger.spent_usd),
+        "reserved_usd": "0.00000000",
+        "unknown_usd": "0.00000000",
+        "frozen": False,
+    }
+    assert STAND_IN not in json.dumps(result)
+
+
+def test_the_gate_stops_at_the_first_call_the_provider_refuses(caps, tmp_path, monkeypatch):
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    script = gate_over(monkeypatch, TransportError("refused", provider_request_id="live_1"))
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA, "--model", FLASH_ONLY)
+
+    assert result["stopped"] == "provider_refused (refused)"
+    (first,) = result["models"]  # the second candidate was not reached
+    assert [call["observed"] for call in first["calls"]] == ["provider_refused (refused)"]
+    assert first["calls"][0]["provider_request_id"] == "live_1"
+    assert len(script.requests) == 1
+
+
+def test_the_gate_stops_when_the_budget_refuses(caps, tmp_path, monkeypatch):
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path, PROJECT_BUDGET_USD=D("0.00000001"))
+    script = gate_over(monkeypatch, answer(ANSWERED))
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] == "budget_exhausted"
+    assert result["models"][0]["calls"][0]["observed"] == "budget_exhausted"
+    assert script.requests == []  # the provider was not asked
+    assert budget.current().paid_attempts == 0
+
+
+def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch):
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    script = gate_over(monkeypatch, answer(ANSWERED), TransportError("timeout"), answer(ANSWERED))
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] == "outcome_unknown (timeout)"
+    assert [call["observed"] for call in result["models"][0]["calls"]] == [
+        "accepted",
+        "outcome_unknown (timeout)",
+    ]
+    assert len(script.requests) == 2
+    assert budget.current().unknown_usd > 0  # held until a person ends it
+
+
+def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch):
+    """A parameter the provider refuses is a finding, not an end."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    script = gate_over(
+        monkeypatch,
+        answer(ANSWERED),
+        answer(VISION_ANSWERED),
+        TransportError("bad_request", provider_request_id="live_3"),
+    )
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] is None
+    calls = result["models"][0]["calls"]
+    assert calls[2]["observed"] == "provider_refused (bad_request)"
+    assert calls[2]["provider_request_id"] == "live_3"
+    assert calls[2]["actual_cost_usd"] == "0.00000000"  # refused before it ran
+    assert len(script.requests) == 3  # three calls, and no repair
+
+
+# --- gateway_probe: the rehearsal ----------------------------------------------------------
+
+
+def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps):
+    caps.PROJECT_BUDGET_USD = None
+    caps.LLM_MODE = "offline"
+    caps.RUNWARE_API_KEY = ""
+
+    result = the_gate("--offline", "--model", GEMMA)
+
+    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped"}
+    assert result["live"] is False and result["stage"] is None
+    assert result["stopped"] is None
+    (model,) = result["models"]
+    assert model["model"] == GEMMA and model["skipped"] is None
+    assert [call["call"] for call in model["calls"]] == ["text", "vision", "json_mode"]
+    assert [call["observed"] for call in model["calls"]] == [
+        "accepted",
+        "accepted",
+        "json_mode_honoured",
+    ]
+    assert all(set(call) == THE_CALL_KEYS for call in model["calls"])
+    assert model["calls"][0]["provider_request_id"] == "fixture-gate-text"
+    assert model["calls"][0]["actual_cost_usd"] == "0.00006200"  # 38 x 1 + 12 x 2, per million
+    assert model["calls"][0]["usage"] == {
+        "input_tokens": 38,
+        "output_tokens": 12,
+        "reasoning_tokens": None,
+    }
+    assert ModelCall.objects.count() == 0  # the rehearsal keeps nothing...
+    assert not BudgetLedger.objects.exists()  # ...and the ledger is not touched
+
+
+def test_a_candidate_the_snapshot_lists_without_prices_is_named_and_not_called(caps):
+    caps.PROJECT_BUDGET_USD = None
+
+    result = the_gate("--offline", "--model", UNPRICED, "--model", "not:listed@1")
+
+    unpriced, unknown = result["models"]
+    assert unpriced["calls"] == [] and "token prices" in unpriced["skipped"]
+    assert unknown["calls"] == [] and "does not list" in unknown["skipped"]
+    assert ModelCall.objects.count() == 0
+
+
+def test_what_the_gate_asks_for_is_valid_and_the_rehearsal_answers_match():
+    assert schema_problems("l5_review", gate.EXPECTED_TEXT) == []
+    assert schema_problems("l1", gate.EXPECTED_VISION) == []
+    assert gate._png()[:8] == b"\x89PNG\r\n\x1a\n"  # a picture made here, read from no file
+    fixtures = {fixture.selector: fixture for fixture in load_fixtures(ANSWERS)}
+    assert json.loads(fixtures["probe_text"].content) == gate.EXPECTED_TEXT
+    assert json.loads(fixtures["probe_json_mode"].content) == gate.EXPECTED_TEXT
+    assert json.loads(fixtures["probe_vision"].content) == gate.EXPECTED_VISION
+
+
+def test_nothing_calls_the_gate_on_its_own():
+    gateway = Path(gate.__file__).resolve().parent.parent.parent
+    callers = [
+        path.name
+        for path in gateway.glob("*.py")
+        if "call_command" in path.read_text(encoding="utf-8")
+    ]
+    assert callers == []
+
+
+# --- 9. No secret and no private content ---------------------------------------------------
+
+
+def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_a_trip(
+    caps, caplog, trip
+):
+    caplog.set_level(logging.DEBUG, logger="travelbook")
+    caps.RUNWARE_API_KEY = STAND_IN
+    markers = {
+        "credential": STAND_IN,
+        "prompt": "PROMPT-MARKER-4c1d",
+        "answer": "ANSWER-MARKER-8e2f",
+        "picture": "PICTURE-MARKER-6b90",
+        "trip": "TRIP-MARKER-Seaside-60a7",
+    }
+    Trip.objects.filter(pk=trip.pk).update(name=markers["trip"])
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="b" * 64,
+        max_attempts=3,
+    )
+    answered = json.dumps({"issues": [], "summary": markers["answer"]})
+    described = json.loads(L1_TEXT)
+    described["description"] = markers["answer"]
+    script = Scripted(
+        answer(json.dumps(described), usage=Usage(2300, 200), provider_request_id="req_1"),
+        answer(NOT_JSON),
+        answer(answered, usage=Usage(1000, 200), provider_request_id="req_3"),
+        TransportError("timeout", provider_request_id="req_4"),
+        TransportError("rate_limited", retry_after=3, provider_request_id="req_5"),
+        # No usage, and a cost of the provider far above the reservation.
+        answer(answered, cost_usd=D("0.50000000"), provider_request_id="req_6"),
+    )
+    done = make_completer(transport=script, guard=budget.BudgetGuard())
+    payloads = []
+
+    def attempt(call):
+        try:
+            return call()
+        except ApiError as error:
+            payloads.append(json.dumps(error.payload()))
+
+    with budget.stage("PR-07"):
+        attempt(lambda: done(vision(markers["picture"].encode()), trip=trip, job=job, schema="l1"))
+        attempt(
+            lambda: done(
+                review(system="Read " + markers["prompt"]), trip=trip, job=job, schema="l5_review"
+            )
+        )
+        attempt(
+            lambda: done(
+                review(user=markers["prompt"] + " manuscript."),
+                trip=trip,
+                job=job,
+                schema="l5_review",
+            )
+        )
+        attempt(lambda: done(review(user="Rate limited."), trip=trip, job=job, schema="l5_review"))
+        attempt(lambda: done(review(user="Costly."), trip=trip, job=job, schema="l5_review"))
+        attempt(lambda: done(review(user="Frozen."), trip=trip, job=job, schema="l5_review"))
+    assert budget.current().frozen is True
+    assert len(payloads) == 3  # the timeout, the rate limit, the refusal while frozen
+
+    out = [
+        run("budget_report", "--json"),
+        run("budget_report"),
+        run("budget_reconcile"),
+        run("gateway_probe", "--offline", "--model", GEMMA),
+    ]
+    unknown = budget.unended()[0]
+    out.append(run("budget_resolve", str(unknown.id), "--uncharged", "--reason", "No such request"))
+    out.append(run("budget_unfreeze", "--reason", "Provider figure checked"))
+    out.append(run("budget_reconcile"))
+
+    written = list(ModelCall.objects.values()) + list(BudgetLedger.objects.values())
+    decisions = list(BudgetDecision.objects.values())
+    everything = "".join(out) + caplog.text + "".join(payloads)
+    everything += json.dumps(budget.report()) + json.dumps(written, default=str)
+    everything += json.dumps(decisions, default=str)
+    for what, marker in markers.items():
+        assert marker not in everything, what
+    assert str(trip.id) not in "".join(out)
+
+    # The capture is not empty, and nothing of what was sent or answered is in it.
+    assert "spending is frozen" in caplog.text and "was unfrozen" in caplog.text
+    probe = out[3]
+    assert "You are a probe" not in probe and "plain square of one colour" not in probe
+    assert "image/png" not in probe and "base64" not in probe
+    assert json.loads(probe)["live"] is False
+    # What a person wrote is kept as written, and nothing else is in a decision.
+    assert [decision["reason"] for decision in decisions] == [
+        "No such request",
+        "Provider figure checked",
+    ]
+    assert set(decisions[0]) == {
+        "id",
+        "command",
+        "model_call_id",
+        "amount_usd",
+        "reason",
+        "actor",
+        "created_at",
+    }
