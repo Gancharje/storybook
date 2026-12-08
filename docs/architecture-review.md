@@ -135,7 +135,7 @@ owner. JSON columns hold versioned payloads only after schema validation.
 | InterviewSession, budget, interaction | `InterviewSession`, `StepLedger`, `Interaction` (interview) | Stop flag; reserved and spent counters; unique idempotency key per interaction |
 | Answer | `Answer` (interview) | Immutable; question version; option IDs or real hero asset or free text; status |
 | Claim, Memory | `Claim`, `Memory` (knowledge) | Status never escalated by the model; event and context photo sets are disjoint |
-| Narrative, NarrativeUnit | `Narrative`, `NarrativeUnit` (editorial) | Ordered units, source references, protected items; no template IDs or coordinates |
+| Narrative, NarrativeUnit | `EditorialPlan`, `NarrativeUnit` (editorial) | Ordered units, source references, protected items; written once; no template IDs or coordinates |
 | Publication, PagePlan | `Publication`, `PagePlan`, `Page` (publishing) | Narrative version, library version, exact geometry, manifest, approval |
 | Idempotency record | `ApiRequest` (core) | Owner, trip, key, body hash, stored response; unique (owner, trip, key) |
 
