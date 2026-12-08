@@ -714,3 +714,27 @@ def test_the_fingerprint_is_the_same_for_the_same_request_and_moves_with_the_pic
     text = "Синтетический текст пользователя"
     digest = fingerprint("l2", "m", "system", text)
     assert text not in digest and text.encode() not in bytes.fromhex(digest)
+
+
+def test_the_fingerprint_moves_with_the_bounds_of_the_logical_call():
+    """What names the logical call is part of the fingerprint: the schema,
+    the output bound, the version of the prompt and the selector. A change
+    in any of them is another logical call, with its own attempts."""
+    base_extra = {
+        "schema": "l1",
+        "max_output_tokens": 500,
+        "prompt_version": "a" * 64,
+        "selector": "",
+    }
+
+    def key(**extra):
+        return fingerprint("l1", "m", "s", "u", extra={**base_extra, **extra})
+
+    base = key()
+    moved = [
+        key(schema="l2"),
+        key(max_output_tokens=400),
+        key(prompt_version="b" * 64),
+        key(selector="asset:one"),
+    ]
+    assert len({base, *moved}) == 5

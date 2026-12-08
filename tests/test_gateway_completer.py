@@ -86,10 +86,13 @@ class Guard:
     def reserve(self, call):
         self.events.append(f"reserve {call.attempt} {call.status}")
         if call.attempt in self.refuse:
+            # The double refuses as the real guard of ADR-0036 does: with a
+            # 429 -- the gateway asks again later, over the budget -- and
+            # not with a conflict.
             raise ApiError(
                 "budget_exhausted",
                 "The budget has no room for this call.",
-                409,
+                429,
                 {"attempt": call.attempt},
                 retryable=False,
             )
@@ -1056,6 +1059,20 @@ def test_the_message_of_exhausted_attempts_says_what_asking_again_takes():
     assert "a new revision" in message
 
 
+def test_a_figure_is_bounded_after_it_is_rounded_up():
+    """The rounding comes before the width check: twelve integer digits that
+    round up to thirteen are a fault, and eleven that round up to the width
+    the column keeps are kept."""
+    with pytest.raises(completer._AbsurdFigure):
+        completer._figure(Decimal("999999999999.999999999"), "cost")
+    assert completer._figure(Decimal("99999999999.999999999"), "cost") == Decimal(
+        "100000000000.00000000"
+    )
+    with pytest.raises(completer._AbsurdFigure):
+        completer._figure(Decimal("1E+300"), "cost")
+    assert completer._figure(Decimal("0.000000005"), "cost") == Decimal("0.00000001")
+
+
 @pytest.mark.django_db
 def test_a_check_the_caller_hands_in_runs_before_the_repair_too(snapshot, trip):
     """Before every paid attempt -- the repair included -- the completer runs
@@ -1278,7 +1295,7 @@ def test_a_call_the_guard_refuses_is_over_before_anything_is_asked_and_its_recor
     with pytest.raises(ApiError) as caught:
         asking(script, guard)(review(), trip=None, schema="l5_review")
 
-    assert (caught.value.code, caught.value.status) == ("budget_exhausted", 409)
+    assert (caught.value.code, caught.value.status) == ("budget_exhausted", 429)
     assert script.requests == []
     (row,) = rows()
     assert (row.status, row.error_category) == ("failed", "budget")

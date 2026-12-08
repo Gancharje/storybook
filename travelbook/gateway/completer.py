@@ -157,13 +157,22 @@ class _AbsurdFigure(ValueError):
 
 
 def _figure(value: Decimal | None, what: str) -> Decimal | None:
-    """A figure the gateway may write: a finite decimal of at most 12 integer
-    digits, to eight places, never rounded down. None stays None."""
+    """A figure the gateway may write: a finite decimal, rounded up to
+    eight places first -- rounding may be what pushes a figure past the
+    width the column keeps -- and then bounded at 12 integer digits. None
+    stays None; anything wider, or not finite, is a fault of the gateway,
+    never a settlement."""
     if value is None:
         return None
-    if not value.is_finite() or value.adjusted() + 1 > FIGURE_DIGITS:
+    if not value.is_finite():
         raise _AbsurdFigure(f"the {what} reported is not a figure the gateway keeps")
-    return value.quantize(CENTS, rounding=ROUND_CEILING)
+    try:
+        rounded = value.quantize(CENTS, rounding=ROUND_CEILING)
+    except InvalidOperation:
+        raise _AbsurdFigure(f"the {what} reported is not a figure the gateway keeps") from None
+    if rounded.adjusted() + 1 > FIGURE_DIGITS:
+        raise _AbsurdFigure(f"the {what} reported is not a figure the gateway keeps")
+    return rounded
 
 
 def _count(value: int | None, what: str) -> int | None:

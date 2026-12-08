@@ -14,7 +14,7 @@ import httpx2
 import openai
 import pytest
 
-from tests.test_gateway_completer import GOOD, SNAPSHOT, Guard, review, rows
+from tests.test_gateway_completer import GOOD, SNAPSHOT, Guard, a_job, review, rows
 from tests.test_gateway_transport import Provider, completion
 from travelbook.core.errors import ApiError
 from travelbook.gateway import config, runtime, transport
@@ -132,7 +132,7 @@ def test_live_without_a_guard_raises_before_any_transport_exists(settings, monke
 
 @pytest.mark.django_db
 def test_live_with_a_key_and_a_guard_is_the_live_transport_and_asks_the_provider_once(
-    settings, monkeypatch
+    settings, monkeypatch, trip
 ):
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.LLM_MODE = "live"
@@ -159,7 +159,7 @@ def test_live_with_a_key_and_a_guard_is_the_live_transport_and_asks_the_provider
     done = runtime.default_completer(guard=guard)
     assert isinstance(done.transport, transport.RunwareTransport)
 
-    result = done(review(), trip=None, schema="l5_review")
+    result = done(review(), trip=trip, schema="l5_review", job=a_job(trip))
 
     assert made["max_retries"] == 0 and made["api_key"] == STAND_IN_KEY
     assert made["base_url"] == settings.RUNWARE_BASE_URL
@@ -174,7 +174,7 @@ def test_live_with_a_key_and_a_guard_is_the_live_transport_and_asks_the_provider
 
 
 @pytest.mark.django_db
-def test_live_with_a_guard_that_refuses_asks_nothing(settings, monkeypatch):
+def test_live_with_a_guard_that_refuses_asks_nothing(settings, monkeypatch, trip):
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.LLM_MODE = "live"
     settings.RUNWARE_API_KEY = STAND_IN_KEY
@@ -182,7 +182,9 @@ def test_live_with_a_guard_that_refuses_asks_nothing(settings, monkeypatch):
     monkeypatch.setattr(transport, "OpenAI", sdk_over(provider))
 
     with pytest.raises(ApiError) as caught:
-        runtime.default_completer(guard=Guard(refuse={1}))(review(), trip=None, schema="l5_review")
+        runtime.default_completer(guard=Guard(refuse={1}))(
+            review(), trip=trip, schema="l5_review", job=a_job(trip)
+        )
 
     assert caught.value.code == "budget_exhausted"
     assert provider.asked == []
