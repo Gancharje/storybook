@@ -278,7 +278,7 @@ def text_target(
     makes the component and calls ``made``.
     """
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-    current = _locked(trip, request)
+    current = locked(trip, request)
     if not current.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     if current.producer in services.LAYER_PRODUCERS and text != current.payload.get("text"):
@@ -475,7 +475,7 @@ def register_file(
 
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         # The row as the database holds it is what counts: the type, the
         # origin and the producer are said again about it.
         locked_rule = rules.rule(current.type)
@@ -532,9 +532,11 @@ def may_move(from_status: object, to_status: object) -> bool:
     return from_status != to_status and to_status in TRANSITIONS.get(from_status, ())
 
 
-def _locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
+def locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     """The request as the database holds it now, locked for the transaction.
-    A request of another trip, or none, is a mistake of the caller."""
+    A request of another trip, or none, is a mistake of the caller. The row
+    of the trip is locked first (``trips.services.revision_in_force``), this
+    row second: one order everywhere."""
     try:
         return (
             ComponentRequest.objects.select_for_update()
@@ -589,24 +591,11 @@ def made(current: ComponentRequest) -> ComponentRequest:
     return current
 
 
-def _may_be_made(
-    trip: Trip,
-    current: ComponentRequest,
-    revision,
-    producible: bool,
-    problems: list[Problem],
-) -> None:
-    """What a request needs before its production is scheduled: a way of
-    making the type (said by the caller, who knows the capabilities), and
-    every reference and dependency in force."""
-    if not producible:
-        raise conflict(
-            "The request cannot be made here and now.",
-            {
-                "status": current.status,
-                "problems": [problem.as_json() for problem in problems[:MAX_REPORTED]],
-            },
-        )
+def _may_be_made(trip: Trip, current: ComponentRequest, revision) -> None:
+    """What a request needs before its production is scheduled: every
+    reference and dependency in force, and no option waited for. Whether a
+    way of making the type exists is said by ``artwork.services``, which
+    re-checks it under the same lock."""
     found = [
         *in_force_problems(trip.id, revision.number, current),
         *dependency_problems(trip.id, revision.number, current.dependencies),
@@ -627,7 +616,7 @@ def approve(trip: Trip, request: ComponentRequest, *, expected_revision: int | N
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         if current.status == APPROVED:
             return current
         if current.status != CANDIDATE:
@@ -651,7 +640,7 @@ def exclude(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     request is not brought back; a new revision asks again."""
     with transaction.atomic():
         trips.revision_in_force(trip)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         if current.status == EXCLUDED:
             return current
         _move(current, EXCLUDED)
@@ -666,28 +655,27 @@ def schedule(
     trip: Trip,
     request: ComponentRequest,
     *,
-    producible: bool,
-    problems: list[Problem] | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """approved → queued: the production of the request is scheduled.
 
-    ``producible`` says whether a way of making the type exists here and now;
-    it is ``artwork.services.availability`` that knows, and ``problems`` what
-    it found. What cannot be made is not scheduled, and neither is a request
-    with a reference or a dependency out of force. Scheduling a request that
-    is scheduled already changes nothing. Enqueueing the job is the job
-    runner's (PR-05): this moves the record and nothing else.
+    Whether a way of making the type exists here and now is said by
+    ``artwork.services.schedule``, which re-checks it under this lock --
+    ``producible`` is nobody's word but this build's. What is checked here is
+    what the records can say: the request is an approved request of this
+    revision, with every reference and dependency in force. Scheduling a
+    request that is scheduled already changes nothing. Enqueueing the job is
+    the job runner's (PR-05): this moves the record and nothing else.
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         if current.status == QUEUED:
             return current
         if current.status != APPROVED:
             raise _status_conflict(current)
         _made_for(current, revision)
-        _may_be_made(trip, current, revision, producible, problems or ())
+        _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
         return current
@@ -699,7 +687,7 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     finds nothing to change. A request that is ready does not fail."""
     with transaction.atomic():
         trips.revision_in_force(trip)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         if current.status in (FAILED, EXCLUDED):
             return current
         if current.status != QUEUED:
@@ -713,21 +701,20 @@ def retry(
     trip: Trip,
     request: ComponentRequest,
     *,
-    producible: bool,
-    problems: list[Problem] | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """failed → queued, under what ``schedule`` asks: a failed production is
-    tried again only for what can be made now."""
+    tried again only for what can be made now, as ``artwork.services.retry``
+    says under this lock."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = _locked(trip, request)
+        current = locked(trip, request)
         if current.status == QUEUED:
             return current
         if current.status != FAILED:
             raise _status_conflict(current)
         _made_for(current, revision)
-        _may_be_made(trip, current, revision, producible, problems or ())
+        _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
         return current
@@ -776,6 +763,7 @@ __all__ = [
     "generator_problems",
     "in_force_problems",
     "item_of",
+    "locked",
     "made",
     "may_move",
     "quote_problems",
