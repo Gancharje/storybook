@@ -183,7 +183,9 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         sent, calls = None, []
         try:
             call = found.call()
-            sent = l3.input_hash(call.context)
+            # What was sent is kept under the identity a plan of it would
+            # carry: the grouping, and the memories the answer may name.
+            sent = l3.input_hash(call.context, memories=call.shown.memories)
             answer = completer(
                 l3.build_prompt(call),
                 trip=trip,

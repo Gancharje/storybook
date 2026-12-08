@@ -104,8 +104,9 @@ class Snapshot:
         return l3.shown_of(self.context, assets=self.assets, memories=self.memories)
 
     def input_hash(self) -> str:
-        """What identifies the input of a plan, with its scope and language."""
-        return l3.input_hash(self.context)
+        """What identifies the input of a plan, with its scope, language and
+        the memories the answer may stand a funnel on."""
+        return l3.input_hash(self.context, memories=self.memories)
 
     def call(self) -> l3.Call:
         """The one call of L3 this input is sent in."""
@@ -389,8 +390,11 @@ def apply(
 
     When the trip already has an accepted plan for its grouping in force and
     these versions, that one is returned and nothing is written -- a job
-    delivered twice stores nothing twice. Otherwise the new plan takes the
-    place of the one that was in force (``supersedes``).
+    delivered twice stores nothing twice, and the answer of the late delivery
+    is not read at all: the plan is looked for under the lock before the
+    answer is validated, so a refused answer leaves no failure over a plan
+    that stands. Otherwise the new plan takes the place of the one that was
+    in force (``supersedes``).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -402,10 +406,6 @@ def apply(
             spent_steps=spent_steps,
             selected_heroes=selected_heroes,
         )
-        problems = output_problems(trip, revision.number, response, found)
-        if problems:
-            raise refusal(problems)
-
         input_hash = found.input_hash()
         again = {
             "input_hash": input_hash,
@@ -415,11 +415,16 @@ def apply(
         try:
             # One lock and one savepoint: the database refuses a second
             # accepted plan for the same input and versions, and everything of
-            # this attempt goes with it.
+            # this attempt goes with it. The reuse is decided under the lock,
+            # before the answer is read: whatever this delivery carries, the
+            # plan that was accepted first answers for the input.
             with _one_writer(trip), transaction.atomic():
                 held = find_accepted(trip, **again)
                 if held is not None:
                     return Applied(held, True)
+                problems = output_problems(trip, revision.number, response, found)
+                if problems:
+                    raise refusal(problems)
                 plan = Plan.objects.create(
                     trip=trip,
                     revision=revision,
@@ -448,7 +453,9 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
     """The records of an accepted output: the funnels with their stages and
     the variants of each stage, in the order of the output. Inside the
     transaction of ``apply``. Nothing else is written: no evidence, no claim,
-    no memory, no request."""
+    no memory, no request. Every reference is stored canonical
+    (``core.refs.Ref.parse``): the answer was matched on the parsed
+    references, and one record has one spelling."""
     funnels: list[Funnel] = []
     stages: list[Stage] = []
     variants: list[Variant] = []
@@ -459,7 +466,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
             plan=plan,
             local_id=item["local_id"],
             scope_kind=item["scope_kind"],
-            scope_ref=item["scope_ref"],
+            scope_ref=str(Ref.parse(item["scope_ref"])),
             title=item["title"],
             information_goal=item["information_goal"],
             position=position,
@@ -493,7 +500,7 @@ def _write(trip, plan: Plan, revision, response: Mapping) -> None:
                             {name: option[name] for name in OPTION_MEMBERS}
                             for option in variant["options"]
                         ],
-                        photo_ids=list(variant["photo_ids"]),
+                        photo_ids=[str(Ref.parse(photo)) for photo in variant["photo_ids"]],
                         photo_context_only=variant["photo_context_only"],
                         next_stage=variant["next_stage"],
                     )
@@ -590,7 +597,10 @@ def barrier(trip, versions: l3.Versions) -> Plan:
     """The plan in force of the trip, or ``PlanningBlocked``. It passes when
     the accepted plan for the grouping the trip holds now, under the versions
     in force, exists (``AnalysisBlocked`` and ``GroupingBlocked`` first, when a
-    photo is not analysed or the photos are not grouped as they are now)."""
+    photo is not analysed or the photos are not grouped as they are now). The
+    revision is read from the database first, so that the input is taken from
+    the revision the trip is in now, not from the caller's instance."""
+    trips.revision_in_force(trip)
     found = snapshot(trip, grouping.versions_in_force())
     plan = find_accepted(
         trip,
@@ -607,8 +617,10 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
     """The plan of the trip as the API and the page send it: what is in force,
     whether it is still about the photos the trip has now, the budget, the
     two orders and the funnels by their local IDs, and the last failure if it
-    is newer than the plan. Reads only; a trip that is not grouped as it is
-    now has a plan in no force, and says so under ``grouping``."""
+    is newer than the plan. The revision is read from the database first; a
+    trip that is not grouped as it is now has a plan in no force, and says so
+    under ``grouping``. Reads only otherwise."""
+    trips.revision_in_force(trip)
     held = _matching(trip, versions)
     newest = latest(trip)
     payload: dict[str, Any] = {
@@ -708,7 +720,8 @@ def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) ->
     in this funnel counts, so an option of another funnel or of a later stage
     satisfies no guard. That two variants of one stage guard on the same
     options cannot happen: ``knowledge.l3`` refuses it before a plan is
-    stored.
+    stored. A stage the plan does not hold is 409 ``no_such_stage`` -- a
+    caller's mistake, never guessed at.
     """
     earlier: set[str] = set()
     for variant in Variant.objects.filter(funnel=funnel, stage__stage__lt=stage).order_by(
@@ -716,8 +729,16 @@ def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) ->
     ):
         earlier.update(option["id"] for option in variant.options)
     chosen = set(chosen_option_ids) & earlier
+    rows = _variants(funnel, stage)
+    if not rows:
+        raise ApiError(
+            "no_such_stage",
+            "The funnel has no such stage.",
+            CONFLICT,
+            {"stage": stage},
+        )
     default: Variant | None = None
-    for variant in _variants(funnel, stage):
+    for variant in rows:
         if variant.guard_option_ids:
             if set(variant.guard_option_ids) <= chosen:
                 return variant
@@ -727,6 +748,26 @@ def variant_for(funnel: Funnel, stage: int, chosen_option_ids: Iterable[str]) ->
         # Cannot happen for a plan that passed: refused, not guessed.
         raise ValueError(f"stage {stage} of {funnel} has no default variant")
     return default
+
+
+def funnels_of(plan: Plan) -> dict[str, list[Funnel]]:
+    """The displayed funnels of a plan as its two orders hold them:
+    ``{"active": [...], "backlog": [...]}``, the rows in the order of each
+    order -- what the interview (PR-11) walks is ``active``. The trip context
+    is in neither. A stored plan names only funnels it holds; an order that
+    names anything else is a plan that was not written here, and is refused,
+    not skipped."""
+    rows = {funnel.local_id: funnel for funnel in plan.funnels.all()}
+    held: dict[str, list[Funnel]] = {}
+    for name, order in (("active", plan.active_order), ("backlog", plan.backlog_order)):
+        listed = []
+        for local in order:
+            funnel = rows.get(local)
+            if funnel is None:
+                raise ValueError(f"{local} of {name}_order is not a funnel of this plan")
+            listed.append(funnel)
+        held[name] = listed
+    return held
 
 
 __all__ = [
@@ -740,6 +781,7 @@ __all__ = [
     "apply",
     "barrier",
     "find_accepted",
+    "funnels_of",
     "in_force",
     "latest",
     "output_problems",

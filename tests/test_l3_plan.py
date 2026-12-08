@@ -15,6 +15,7 @@ import uuid
 
 import pytest
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from tests.l1 import Photos, codes, delete_trip
@@ -40,7 +41,7 @@ from travelbook.core import refs as core
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.core.refs import Ref, Verdict
 from travelbook.knowledge import analysis, grouping, l3, planning, refs, services
-from travelbook.knowledge.models import Claim, Funnel, Plan, Stage, Variant
+from travelbook.knowledge.models import Claim, Funnel, Memory, Plan, Stage, Variant
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
@@ -152,7 +153,11 @@ def test_the_plan_is_stored_exactly_as_the_answer_gave_it(book):
         versions.config_version,
     )
     assert len(plan.model_call_ids) == 1
-    assert plan.input_hash == found.input_hash() == l3.input_hash(found.context)
+    assert (
+        plan.input_hash
+        == found.input_hash()
+        == l3.input_hash(found.context, memories=found.memories)
+    )
     assert (plan.active_order, plan.backlog_order) == (["f01"], ["m01"])
 
     funnels = list(plan.funnels.order_by("position"))
@@ -222,6 +227,32 @@ def test_the_plan_is_stored_exactly_as_the_answer_gave_it(book):
     # no request was written.
     assert after[5:] == before[5:]
     assert not Claim.objects.filter(trip=trip).exists()
+
+
+def shouted(reference: str) -> str:
+    """The same reference in the other accepted spelling: upper-case, no
+    hyphens. ``core.refs.Ref.parse`` reads it as the one canonical one."""
+    kind, _, ident = reference.partition(":")
+    return f"{kind}:{ident.replace('-', '').upper()}"
+
+
+def test_what_is_stored_is_canonical_whatever_the_spelling_of_the_answer(book):
+    """The answer was matched on the references it named, read through
+    ``Ref.parse``; what is stored is those references, not the spelling the
+    model happened to write. The topic is a record with a UUID id, so its
+    reference has the two spellings; the photos of the synthetic trip are
+    named by readable ids, for which ``Ref.parse`` is the identity -- the
+    stored photo IDs are the same one mapping."""
+    response = about_prompt(book)
+    response["funnels"][1]["scope_ref"] = shouted(book.aliases[TOPIC])
+    response["funnels"][1]["steps"][2]["variants"][0]["photo_ids"] = [book.aliases[P01]]
+
+    plan = applied(book, response).plan
+
+    funnel = plan.funnels.get(local_id="t0")
+    assert shouted(book.aliases[TOPIC]) != book.aliases[TOPIC]  # another spelling came in
+    assert funnel.scope_ref == book.aliases[TOPIC]
+    assert funnel.stages.get(stage=3).variants.get().photo_ids == [book.aliases[P01]]
 
 
 # --- What is checked against the trip ------------------------------------------
@@ -741,6 +772,23 @@ def test_the_same_plan_is_applied_once_for_its_grouping_and_its_versions(book):
     assert counts(book.trip)[:3] == (1, 0, 3)
 
 
+def test_a_delivery_whose_answer_is_refused_keeps_the_plan_that_stands(book):
+    """A redelivered job comes back to a trip that has its plan already: the
+    plan is found under the lock before the answer is read, so a refused
+    answer raises nothing and leaves no failure over the plan in force."""
+    book.remember()
+    good = applied(book, planned(book))
+    before = counts(book.trip)
+    late = planned(book)
+    late["funnels"][1]["steps"][2]["variants"][0]["next_stage"] = 2  # refused, had it been read
+
+    again = applied(book, late)
+
+    assert (again.reused, again.plan) == (True, good.plan)
+    assert counts(book.trip) == before
+    assert Plan.objects.filter(trip=book.trip, status=FAILED).exists() is False
+
+
 def test_the_overview_says_what_is_in_force(book):
     trip, versions = book.trip, book.versions()
     none = planning.overview(trip, versions)
@@ -779,6 +827,74 @@ def test_the_overview_says_what_is_in_force(book):
     late = planning.overview(trip, versions)
     assert late["failure"] == {"code": "invalid_output", "message": "Refused."}
     assert (late["state"], late["plan_id"]) == ("current", str(plan.id))
+
+
+def test_a_memory_taken_out_of_force_takes_the_plan_with_it(book):
+    """A funnel may stand on a memory, so the memories the trip holds active
+    are part of what identifies the input: a memory the trip no longer holds
+    active leaves the plan in no force, and the interview waits for a new
+    plan instead of asking about a memory that is gone."""
+    memory = book.remember()
+    plan = applied(book, planned(book)).plan
+    assert planning.in_force(book.trip) == plan
+
+    Memory.objects.filter(pk=memory.pk).update(active=False)
+
+    assert planning.in_force(book.trip) is None
+    with pytest.raises(planning.PlanningBlocked) as caught:
+        planning.barrier(book.trip, book.versions())
+    assert caught.value.details == {"reason": "stale"}
+    # Nothing was deleted: the plan stands as a record of what was planned.
+    assert Plan.objects.get(pk=plan.pk).status == ACCEPTED
+
+
+def test_the_barrier_and_the_overview_read_the_revision_the_trip_is_in_now(book):
+    """A caller may hold an instance of the trip from before a revision
+    moved: the revision is read from the database first, so the budget the
+    overview reports and the input the barrier takes are the ones of the
+    revision the trip is in now."""
+    trip, versions = book.trip, book.versions()
+    plan = applied(book, about_prompt(book)).plan
+    stale = Trip.objects.get(pk=trip.pk)
+    with override_settings(MAX_SYSTEM_STEPS=60, MAX_INITIAL_FUNNELS=12):
+        assert move_on(trip) == 2
+    assert stale.current_revision == 1
+
+    found = planning.overview(stale, versions)
+    assert found["revision"] == 2
+    # The revision of now keeps sixty steps, not the forty the stale
+    # instance would have read.
+    assert found["budget"]["max_system_steps"] == 60
+    assert (found["state"], found["plan_id"]) == ("current", str(plan.id))
+    assert planning.barrier(stale, versions) == plan
+    assert stale.current_revision == 2
+
+
+def test_the_orders_of_a_plan_are_read_as_the_rows_they_name(book):
+    """The seam the interview (PR-11) reads: each local ID of the two orders
+    is the funnel of the plan it names, in the order of the order; the trip
+    context is in neither."""
+    book.remember()
+    plan = applied(book, planned(book)).plan
+
+    held = planning.funnels_of(plan)
+
+    assert [funnel.local_id for funnel in held["active"]] == ["f01"]
+    assert [funnel.local_id for funnel in held["backlog"]] == ["m01"]
+    assert [funnel.scope_kind for funnel in held["active"] + held["backlog"]] == [
+        "topic",
+        "memory",
+    ]
+    assert all(funnel.plan == plan for funnel in held["active"] + held["backlog"])
+
+
+def test_an_order_that_names_no_funnel_of_the_plan_is_refused_not_skipped(book):
+    """A plan of the service never does this; a row written any other way
+    is a broken plan, and the reader refuses instead of skipping a funnel."""
+    plan = a_plan(book.trip, active_order=["ghost"])
+
+    with pytest.raises(ValueError, match="ghost"):
+        planning.funnels_of(plan)
 
 
 # --- The input of a call ------------------------------------------------------
