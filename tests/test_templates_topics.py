@@ -718,19 +718,95 @@ def test_a_title_longer_than_the_slot_holds_is_named_too_many_lines():
 # -- the count the specification asks for -----------------------------------
 
 
+def geometry_signature(slots):
+    """The geometry of one choice: rectangle and roles per slot, the slot ids
+    left out. Two choices with the same signature are the same layout with
+    different names."""
+    return tuple(
+        sorted(
+            (
+                (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h),
+                tuple(sorted({role for _, role in slot.pairs})),
+            )
+            for slot in slots
+        )
+    )
+
+
+def distinctness_problems(records):
+    """The distinctness rule of PR-24 over the given records: no two choices
+    of one record share a geometry, and a choice that is a pure removal of
+    another one must fill the vertical area of what it omits (a subset that
+    leaves the omitted band uncovered pads the count and is refused)."""
+    found = []
+    for template in records:
+        signatures = {}
+        for variant_id in choice_ids(template):
+            slots = template.variant_slots(variant_id)
+            signatures[variant_id] = geometry_signature(slots)
+        names = sorted(signatures)
+        for position, first in enumerate(names):
+            for second in names[position + 1 :]:
+                first_set, second_set = set(signatures[first]), set(signatures[second])
+                if first_set == second_set:
+                    found.append((template.id, first, second))
+                    continue
+                smaller, larger = (
+                    (first, second)
+                    if first_set < second_set
+                    else ((second, first) if second_set < first_set else (None, None))
+                )
+                if smaller is None:
+                    continue
+                # a pure removal: the omitted bands must still be covered by
+                # the smaller choice's own slots
+                larger_slots = template.variant_slots(larger)
+                smaller_slots = template.variant_slots(smaller)
+                covered = sorted((slot.rect.y, slot.rect.bottom) for slot in smaller_slots)
+                removed = [slot.rect for slot in larger_slots if slot not in smaller_slots]
+                for rect in removed:
+                    if not any(low <= rect.y and rect.bottom <= high for low, high in covered):
+                        found.append((template.id, smaller, larger, rect.y))
+    return found
+
+
 def test_the_library_holds_25_distinct_usable_layouts():
     """One layout per declared variant (the implicit single variant where a
     template declares none): the ten golden pages of PR-23 and the fifteen
     choices of PR-24 -- no padding. The specification's target of 24 is for
-    PR-23, PR-24 and PR-25 together; PR-25 raises this number."""
+    PR-23, PR-24 and PR-25 together; PR-25 raises this number. The count is
+    pinned once, here; the distinctness is geometry (rectangles and roles,
+    ids left out), and the subset rule of the review holds over the library."""
     signatures = {}
     for template, variant_id in choices():
-        signatures[(template.id, variant_id)] = tuple(
-            (slot.id, slot.rect, slot.pairs) for slot in template.variant_slots(variant_id)
+        signatures[(template.id, variant_id)] = geometry_signature(
+            template.variant_slots(variant_id)
         )
     golden = sum(1 for template_id, _ in signatures if template_id in ALL_IDS)
     assert golden == 10
-    assert signatures[("V01", "no_caption")] != signatures[("V01", "captioned")]
     assert len(signatures) == 25, sorted(signatures)
-    # genuinely distinct pages: no two choices share a geometry
     assert len(set(signatures.values())) == 25
+    assert distinctness_problems(library.templates().values()) == []
+
+
+def test_a_subset_variant_of_a05_is_rejected_by_the_distinctness_rule(tmp_path):
+    """M2, the mutation: a variant that only removes a slot -- here `bare`,
+    an A05 without its impression -- pads the count and leaves the omitted
+    band uncovered, and the rule refuses it. A07's `no_meta` passes the same
+    rule, because the hero still spans the band the meta slot omits."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "A05.json").read_bytes())
+    document["id"] = "F81"
+    document["description"] = "SYNTHETIC TEST ONLY: A05 with a padding variant."
+    for slot in document["pages"][0]["slots"]:
+        slot["required"] = False  # the loader refuses a variant of required slots
+    document["variants"] = [
+        {"id": "bare", "slots": ["title", "hero"]},
+        {"id": "full", "slots": ["title", "hero", "impression"]},
+    ]
+    path = tmp_path / "subset_a05.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()  # the loader alone would take it
+    found = distinctness_problems(library.load([path]).templates.values())
+    assert found and found[0][0] == "F81" and "bare" in found[0], found
