@@ -271,6 +271,27 @@ def test_the_accepted_outputs_of_the_cases_are_stored(world, trip, photos, priva
     assert counts(trip)[5] == 0  # no failure was kept
 
 
+def test_prose_that_names_a_person_or_a_feeling_is_stored_as_it_was_written(
+    world, trip, photos, private_media
+):
+    """The prose rules of spec/03 (line 13) -- no name, no nationality, no
+    relationship, no feeling -- live in the prompt that is sent and in the
+    gates G1 and G4; no code judges what a description means (the fixtures
+    mark this half of the cases ``semantic: not_run`` for live and human
+    review). What the contract and the service validators accept, the host
+    stores as it was written: the one structured gate it applies is
+    ``identity_known`` on V05."""
+    one_photo(world, trip, photos, private_media)
+    output = handoff.example("l1")
+    output["description"] = "Молодой человек из России радуется: рядом стоит его брат."
+    output["observations"][0]["text"] = "Человек выглядит довольным."
+    assert l1.output_problems(output, asset_ref=P01) == []
+    result = run(trip, Gateway(output))
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    assert kept.description == "Молодой человек из России радуется: рядом стоит его брат."
+    assert kept.observations.get().text == "Человек выглядит довольным."
+
+
 # --- What is refused, and that nothing is stored then ---------------------------
 
 
