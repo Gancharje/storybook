@@ -426,12 +426,19 @@ def admits(
     """
     return (
         session.steps_reserved + session.steps_displayed + steps <= limits.max_system_steps
-        and session.funnels_started + funnels <= limits.max_initial_funnels
+        and (funnels == 0 or not _funnel_cap_reached(limits, session))
         and session.branches_started + branches <= limits.max_extra_branches
         and max(session.branch_depth, depth) <= limits.max_branch_depth
         and session.extra_steps_started + extra <= limits.max_extra_steps
         and session.clarifications_started + clarifications <= limits.max_clarifications
     )
+
+
+def _funnel_cap_reached(limits, session: Session) -> bool:
+    """Whether the cap of initial funnels of the revision is spent: one
+    function decides it, for ``admits``, for the walk and for
+    ``start_funnel``."""
+    return session.funnels_started >= limits.max_initial_funnels
 
 
 def _chosen(session: Session, funnel) -> list[str]:
@@ -478,7 +485,9 @@ def _follow(session: Session, plan) -> None:
     """Move the session to the plan in force when another plan took the place
     of the one it ran on: what was reserved and not shown is released, the
     prompt that waited is stale for good, and the funnels of this plan start
-    from the first. Nothing that was answered is touched."""
+    from the first -- ``funnels_started`` counts the funnels of the plan in
+    force, so it starts over with the plan. Nothing that was answered is
+    touched."""
     if session.plan_id == plan.id:
         return
     for stale in session.interactions.filter(pending=True):
@@ -489,6 +498,7 @@ def _follow(session: Session, plan) -> None:
     session.stage = None
     session.steps_reserved = 0
     session.position = 0
+    session.funnels_started = 0
 
 
 def start_funnel(
@@ -515,7 +525,7 @@ def start_funnel(
     """
     if session.status == STOPPED:
         raise _refused("stopped", STOPPED_MESSAGE, None)
-    if session.funnels_started + 1 > limits.max_initial_funnels:
+    if _funnel_cap_reached(limits, session):
         raise unprocessable(
             "invalid_contract",
             FUNNEL_LIMIT.format(limit=limits.max_initial_funnels),
@@ -559,7 +569,7 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                 # nothing is reserved for it.
                 session.position += 1
                 continue
-            if session.funnels_started >= limits.max_initial_funnels:
+            if _funnel_cap_reached(limits, session):
                 # The cap of initial funnels of the budget is reached: like
                 # the steps cap, the interview ends here, with everything it
                 # answered -- the plan asked for more funnels than the budget

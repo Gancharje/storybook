@@ -27,12 +27,15 @@ from django.db import connection, transaction
 
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import (
+    PHOTOS,
     counts,
     current,
     delta,
     first_option,
     new_key,
+    option,
     refused,
+    say,
     session_of,
     skip,
     walk,
@@ -181,33 +184,76 @@ def test_admits_checks_every_counter_of_the_budget_at_its_cap(book):
     assert not services.admits(limits, held, depth=limits.max_branch_depth + 1)
 
 
+def keep_two_funnels(book) -> None:
+    """The revision keeps a budget of two funnels from now on: the cap is the
+    one the revision was made under, as the caps of the stories are."""
+    revisions = book.trip.revisions
+    tighter = {
+        **revisions.get(number=book.trip.current_revision).limits,
+        "max_initial_funnels": 2,
+    }
+    revisions.filter(number=book.trip.current_revision).update(limits=tighter)
+
+
 def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
-    """A plan may hold more active funnels than the cap of initial funnels of
-    the revision (the validation of L3 counts steps only): the funnel past
-    the cap starts no more. The walk answers the cap the way it answers the
-    steps cap -- the interview finishes, with everything it answered --, and
-    ``state`` reports it the same way. ``start_funnel`` itself, the way a
-    branch of PR-14 starts a funnel, refuses with a readable 422."""
-    cap = trips.limits_of(book.trip).max_initial_funnels
+    """A real plan over the cap: the revision keeps a budget of two funnels,
+    and the plan holds three active ones. The walk starts two; the third is
+    never shown -- the interview ends the way it ends at the steps cap, with
+    everything it answered, and ``state`` reports it the same way."""
     funnels = book.funnels("transitions.json")
-    book.plan(first_funnel(book), funnels["kitchen"], active=["f01", "kitchen"])
-    services.story(book.trip, text=SPENT_BEFORE, idempotency_key=new_key())
-    Session.objects.filter(trip=book.trip).update(funnels_started=cap, steps_displayed=4)
-    before = counts(book.trip)
+    book.plan(
+        first_funnel(book),
+        funnels["kitchen"],
+        funnels["street"],
+        active=["f01", "kitchen", "street"],
+    )
+    keep_two_funnels(book)
 
-    assert current(book) is None
+    seen = walk(book, first_option)
 
+    # The two funnels of the budget ran their stages; the funnel past the cap
+    # was never displayed.
+    assert [
+        row.stage.stage
+        for row in Interaction.objects.filter(trip=book.trip)
+        .select_related("stage")
+        .order_by("created_at", "id")
+    ] == [1, 2, 3, 4, 1, 3, 4]
+    assert len(seen) == 7
     session = session_of(book)
-    assert (session.status, session.funnels_started) == (FINISHED, cap)
+    assert (session.status, session.funnels_started) == (FINISHED, 2)
+    assert (session.steps_reserved, session.steps_displayed) == (0, 7)
     state = services.state(book.trip)
-    assert (state["finished"], state["stopped"], state["resume_allowed"]) == (True, False, False)
-    assert state["progress"] == {"answered": 4, "remaining": 0, "stage": ""}
-    assert delta(before, counts(book.trip)) == (0, 0, 0, 0, 0, 0)
+    assert (state["finished"], state["stopped"]) == (True, False)
+    assert state["progress"] == {"answered": 7, "remaining": 0, "stage": ""}
+    assert Interaction.objects.filter(trip=book.trip, funnel__local_id="street").count() == 0
+
+
+def test_start_funnel_refuses_a_funnel_past_the_cap_of_a_real_plan(book):
+    """The way a branch of PR-14 starts a funnel: with the cap spent -- the
+    two funnels of a plan over it were started by the walk, and one prompt
+    still waits -- the start of the third is refused with a readable 422,
+    before anything is reserved. The walk itself answers the cap like the
+    steps cap."""
+    funnels = book.funnels("transitions.json")
+    book.plan(
+        first_funnel(book),
+        funnels["kitchen"],
+        funnels["street"],
+        active=["f01", "kitchen", "street"],
+    )
+    keep_two_funnels(book)
+    for _ in range(6):
+        say(book, **first_option(current(book)))
+    held = session_of(book)
+    # f01 four, kitchen two (its second stage is passed over): the cap of the
+    # revision is spent, and kitchen's cue still waits.
+    assert (held.status, held.funnels_started) == (OPEN, 2)
 
     with transaction.atomic():
-        revision, held = services._locked(book.trip, None)
+        revision, session = services._locked(book.trip, None)
         plan = planning.in_force(book.trip)
-        funnel = plan.funnels.get(local_id="kitchen")
+        funnel = plan.funnels.get(local_id="street")
         first = services._prompt_from(funnel, 1, ())
         error = refused(
             services.start_funnel,
@@ -216,14 +262,45 @@ def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
             book.trip,
             revision,
             trips.limits_of(book.trip),
-            held,
+            session,
             plan,
             funnel,
             first,
         )
     assert error.details == {"reason": "funnel_limit"}
     assert "budget of funnels" in error.message
-    assert services.state(book.trip)["finished"] is True
+
+    # The prompt that waits is answered; nothing more is shown, and the
+    # interview ends with what it has.
+    say(book, **first_option(current(book)))
+    assert current(book) is None
+    assert session_of(book).status == FINISHED
+    assert Interaction.objects.filter(trip=book.trip, funnel__local_id="street").count() == 0
+
+
+def test_funnels_started_counts_the_funnels_of_the_plan_in_force(book):
+    """A new plan takes the place of the one the session ran on: the walk
+    starts its funnels from the first, and ``funnels_started`` -- the counter
+    the cap of funnels asks -- starts over with the plan. The next
+    ``interaction()`` offers the new plan's funnel, not the end of the
+    interview."""
+    funnels = book.funnels("transitions.json")
+    book.plan(funnels["kitchen"], funnels["street"], active=["kitchen", "street"])
+    option(book, "k1_taste")
+    say(book, asset_id=current(book)["photos"][0]["ref"])
+    say(book, text="Помню вкус.")
+    option(book, "st1_seen")  # the second funnel of the plan started
+    assert session_of(book).funnels_started == 2
+
+    book.extend(PHOTOS[2])
+    book.group(book.uploads)
+    book.plan(first_funnel(book), active=["f01"])
+
+    shown = current(book)
+
+    assert (shown["stage"], shown["kind"]) == (1, "impression")
+    assert session_of(book).funnels_started == 1
+    assert current(book)["progress"]["remaining"] == 4
 
 
 def test_at_the_fortieth_step_no_new_funnel_starts_and_the_interview_finishes_with_its_answers(
