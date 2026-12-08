@@ -16,6 +16,7 @@ this file.
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -379,57 +380,84 @@ def test_the_refusal_fixtures_are_labelled_synthetic():
         assert document["description"].startswith("SYNTHETIC TEST ONLY"), path.name
 
 
-@pytest.mark.parametrize(
-    "case,code",
-    [
-        ("unknown_type", "unknown_type"),
-        ("role_not_allowed", "role_not_allowed"),
-        ("outside_page", "slot_outside_page"),
-        ("outside_content_box", "slot_outside_content_box"),
-        ("bad_rect", "bad_rect"),
-        ("unpermitted_overlap", "unpermitted_overlap"),
-        ("z_conflict", "z_conflict"),
-        ("text_overlap", "text_overlap_refused"),
-        ("text_obscured", "text_obscured"),
-        ("decor_over_text", "decor_over_text"),
-        ("decor_over_subject", "decor_over_subject"),
-        ("caption_missing", "caption_target_missing"),
-        ("caption_not_image", "caption_target_not_image"),
-        ("caption_without_subject", "caption_without_subject"),
-        ("same_subject_missing", "same_subject_target_missing"),
-        ("same_scope_missing", "same_scope_target_missing"),
-        ("same_memory_missing", "same_memory_target_missing"),
-        ("same_subject_cycle", "same_subject_cycle"),
-        ("memory_conflict", "memory_group_conflict"),
-        ("page_count", "page_count_mismatch"),
-        ("bad_page_side", "bad_page_side"),
-        ("missing_required_slot", "missing_required_slot"),
-        ("slot_in_no_variant", "slot_in_no_variant"),
-        ("variant_dangling", "variant_dangling_target"),
-        ("schema_violation", "schema_violation"),
-        ("duplicate_slot_id", "duplicate_slot_id"),
-        ("style_missing", "style_missing"),
-        ("unknown_style_token", "unknown_style_token"),
-        ("permit_target_missing", "permit_target_missing"),
-        ("bad_unit_kind", "bad_unit_kind"),
-        ("bad_density", "bad_density"),
-        ("bad_section", "bad_section"),
-        ("bad_margins", "bad_margins"),
-        ("decor_outside_page", "decor_outside_page"),
-        ("bad_decor_rect", "bad_decor_rect"),
-        ("duplicate_variant_id", "duplicate_variant_id"),
-        ("reserved_variant_id", "reserved_variant_id"),
-        ("unknown_variant_slot", "unknown_variant_slot"),
-        ("bad_fit", "bad_fit"),
-        ("bad_binding_role", "bad_binding_role"),
-    ],
+# Every refusal case: the fixture stem and the one code the validator names.
+REFUSED_CASES = (
+    ("unknown_type", "unknown_type"),
+    ("role_not_allowed", "role_not_allowed"),
+    ("outside_page", "slot_outside_page"),
+    ("outside_content_box", "slot_outside_content_box"),
+    ("bad_rect", "bad_rect"),
+    ("unpermitted_overlap", "unpermitted_overlap"),
+    ("z_conflict", "z_conflict"),
+    ("text_overlap", "text_overlap_refused"),
+    ("text_obscured", "text_obscured"),
+    ("decor_over_text", "decor_over_text"),
+    ("decor_over_subject", "decor_over_subject"),
+    ("caption_missing", "caption_target_missing"),
+    ("caption_not_image", "caption_target_not_image"),
+    ("caption_without_subject", "caption_without_subject"),
+    ("same_subject_missing", "same_subject_target_missing"),
+    ("same_scope_missing", "same_scope_target_missing"),
+    ("same_memory_missing", "same_memory_target_missing"),
+    ("same_subject_cycle", "same_subject_cycle"),
+    ("memory_conflict", "memory_group_conflict"),
+    ("page_count", "page_count_mismatch"),
+    ("bad_page_side", "bad_page_side"),
+    ("missing_required_slot", "missing_required_slot"),
+    ("slot_in_no_variant", "slot_in_no_variant"),
+    ("variant_dangling", "variant_dangling_target"),
+    ("schema_violation", "schema_violation"),
+    ("duplicate_slot_id", "duplicate_slot_id"),
+    ("style_missing", "style_missing"),
+    ("unknown_style_token", "unknown_style_token"),
+    ("permit_target_missing", "permit_target_missing"),
+    ("bad_unit_kind", "bad_unit_kind"),
+    ("bad_density", "bad_density"),
+    ("bad_section", "bad_section"),
+    ("bad_margins", "bad_margins"),
+    ("decor_outside_page", "decor_outside_page"),
+    ("bad_decor_rect", "bad_decor_rect"),
+    ("duplicate_variant_id", "duplicate_variant_id"),
+    ("reserved_variant_id", "reserved_variant_id"),
+    ("unknown_variant_slot", "unknown_variant_slot"),
+    ("bad_fit", "bad_fit"),
+    ("bad_binding_role", "bad_binding_role"),
+    ("fit_missing", "fit_missing"),
+    ("dpi_missing", "dpi_missing"),
 )
+
+# Codes whose one test stands outside the table, with the test that covers them.
+DEDICATED_CASES = {
+    "decoration_pair_refused": "test_a_decoration_pair_is_refused_and_alone",
+    "mixed_slot_kinds": "test_a_slot_of_two_kinds_is_refused_and_alone",
+    "bad_style_table": "test_a_broken_style_table_is_refused_with_its_own_code",
+    "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
+    "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
+    "unreadable_json": "test_an_unreadable_file_is_refused",
+}
+
+
+@pytest.mark.parametrize("case,code", REFUSED_CASES)
 def test_a_refused_case_is_refused_with_exactly_its_code(case, code):
     path = FIXTURES / f"case_{case}.json"
     with pytest.raises(LibraryError) as raised:
         library.load([path])
     assert {problem.code for problem in raised.value.problems} == {code}
     assert codes_of(path) == [code]
+
+
+def test_every_code_the_module_docstring_names_has_its_own_test():
+    """The module docstring claims each backticked refusal code has its own
+    test. Found by the second independent review (M2): the claim named
+    ``fit_missing`` and ``dpi_missing`` while no test covered them. The
+    claim checks itself here: the codes the docstring names must be exactly
+    the codes these tests cover, so a new code without a test fails."""
+    doc = library.__doc__ or ""
+    claimed = doc.partition("The codes, each with its own test:")[2]
+    claimed = claimed.partition("An id no variant declares")[0]
+    found = set(re.findall(r"``([a-z0-9_]+)``", claimed))
+    covered = {code for _case, code in REFUSED_CASES} | set(DEDICATED_CASES)
+    assert found == covered
 
 
 def test_a_decoration_pair_is_refused_and_alone():
