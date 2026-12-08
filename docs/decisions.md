@@ -1031,13 +1031,18 @@ runtime coordinate search.
    "2", style version "1", one page each, every slot inside the content box
    x 14..166 y 14..222. V01 carries the variants `no_caption` (a full-height
    hero to the bottom of the content box) and `captioned` (a shorter hero and
-   a caption band); its two hero slots overlap on the page and live in
-   different variants, which the loader supports explicitly. V02 carries
-   `two` (two wide stacked rows), `three` (a grid of two and one wide row)
-   and `four` (the 2x2 grid), so no choice leaves a grid hole. A08 carries
-   `with_header`/`no_header`: the header art slot is optional, a page never
-   forces a header asset. A04, A05, A06, A07, C01, C02 and I01P declare no
-   variants; every slot is required.
+   a caption band sized for the three body lines a caption may run); its two
+   hero slots overlap on the page and live in different variants, which the
+   loader supports explicitly. V02 carries `two` (two wide stacked rows),
+   `three` (a grid of two and one wide row) and `four` (the 2x2 grid), so no
+   choice leaves a grid hole. A08 carries `with_header`/`no_header` as two
+   whole layouts, the way V01 carries two heroes: the header choice keeps
+   the header strip, the title and a hero to the bottom edge; the no-header
+   choice carries its own higher title (`title_high`, y 21) and a taller
+   hero (`hero_tall`, to the bottom edge) -- no choice prints an empty
+   band. A07 carries `with_meta`/`no_meta`: T09 is optional in the
+   catalogue, so no page forces a date or a place. A04, A05, A06, C01, C02
+   and I01P declare no variants; every slot is required.
 2. The variant rule of the loader is kept as it is: a required slot must be
    carried by every declared variant, every slot belongs to at least one
    variant, a variant is closed under its `same_*` targets, and layout rules
@@ -1046,47 +1051,100 @@ runtime coordinate search.
    (no inset inside a slot, no wrap shape, no mirrored margins). No slot
    carries `permits_overlap_with`: nothing overlaps within a choice.
 3. Coverage is tested, not claimed: `tests/test_templates_topics.py` holds
-   the fillability table that names, per template and variant and slot, the
-   types this lane can produce today (the PR-20 photos V01/V06/V07/V10/V12,
-   the PR-21 graphics V11 and I01-I09, and every text type); a slot whose
-   rows would all name a type nobody produces is named by the failing table.
-   A sparse unit (title, hero) matches V01/`no_caption` and A08/`no_header`;
-   a full unit (hero, impression, details, captions) matches A04 and nothing
-   else. Every choice carries at most one hero slot and it accepts V01: the
-   protected hero stays exact. Text is measured with `capacity()` at the
-   role's pinned type size: floors per style token, named texts that fit the
-   narrowest slots, and a title too long is refused `too_many_lines`.
-4. The library counts 24 distinct usable layouts after this PR -- the ten
-   golden pages plus the fourteen declared choices (V01 2, V02 3, A08 2,
-   seven single-variant pages). The test pins the count at 24, the
-   specification's target for PR-23, PR-24 and PR-25 together; PR-25 raises
-   it, nothing here pads it.
-5. The reference harness `tests/tools/contact_sheet.py` draws one
-   low-resolution PNG per family into `var/samples/templates/`: boxes and
-   labels only, one panel per usable choice, never content. It says in its
+   two fillability tables, and the split is derived from the code, never
+   typed by hand. What this branch produces: every text type (the catalogue
+   declares their production "text") and the graphics renderers of PR-21
+   (`graphics.RENDERERS`, I01-I09 and V11); the evaluation page's rating
+   slot is wired to that producer and is drawn by it for I01, I02 and I03.
+   What waits: every type whose declared production has no producer here --
+   the photo, cutout and montage types of PR-20 (V01, V06, V07, V10, V12)
+   and the generated types of PR-22 (V02, V03, V04 among them); the table's
+   waiting row names them per slot. A sparse unit (title, hero) and a full
+   one (hero, impression, details, captions) are shown reachable **by role
+   set** -- the reading a table can know; the matcher that weighs photo
+   count, aspect, fit and producers, and chooses among the declared
+   variants, is PR-25. I01P's mark and its comment are bound to the
+   subject (`same_subject_as`), and the rating band is 152x32, inside the
+   3:1-5:1 the contracts of I01 and I03 give.
+4. "The protected hero stays exact" means: the exact asset, once per
+   choice, never replaced by art, cropped only by a subject-safe crop that
+   keeps the protected subject -- the crop is the producer's job (PR-20),
+   and PR-25 and PR-28 verify it. Per hero slot, the fit and the share of a
+   3:2 landscape / 3:4 portrait photo that a subject-safe cover crop may
+   cut: V01.hero_full cover 37% / 21%; V01.hero_cap cover 24% / 34%;
+   A04.hero cover 47% / 6%; A05.hero cover 13% / 43%; A06.hero cover 25% /
+   62% (the one panorama-shaped hero, 2.0:1, and the one slot that also
+   takes V07, whose own 4:1 extreme would cut 50%); A07.hero contain 0% /
+   0%; A08.hero cover 22% / 36%; A08.hero_tall cover 24% / 34%. The one
+   other cover slot, I01P.subject (a 1.95:1 band, after the golden S02
+   context precedent), cuts 23% / 61%. The fits follow the golden family
+   precedent: the golden visual page V00 keeps its hero whole (`contain`),
+   the golden topic pages A01/A02 crop theirs to the band (`cover`); A07
+   follows V00, the topic pages follow A01/A02. A test pins `fit` for
+   every hero slot, so a change either way is a deliberate edit.
+5. `cover` is only where the producer fills the slot honestly: a cover slot
+   of these pages accepts only V01 and, on a strip between 2:1 and 4:1,
+   V07. The cutouts, illustrations and detail crops (V02, V03, V04, V10)
+   sit on `contain` slots only -- V02's cells and C02's rows are `contain`,
+   as the golden A03 and C01 keep them; a slot that accepts a ranged type
+   whose contract excludes the slot's own aspect is refused by test.
+6. Text is measured with `capacity()` per script through PR-23's estimate.
+   The floors come from the contracts: the catalogue names a line range per
+   text type in `format_geometry`, and a slot holds the lowest bottom of
+   the ranges its accepted types name; the narrowest caption slot of these
+   pages (A04.d1_caption, 48mm) is sampled against the full 1-3 line range
+   of T04. The named fitting texts are pins of today's pages, marked as
+   such.
+7. Distinctness is geometry: a layout's signature is its rectangles and
+   roles, slot ids left out, and no two choices of one template share one.
+   A variant that is a pure removal of another must fill the vertical area
+   of what it omits (A07/`no_meta` passes -- the hero still spans the band
+   the meta slot omits; a padding variant on A05 is refused by the rule's
+   mutation test). The library counts 25 distinct usable layouts -- the ten
+   golden pages plus fifteen choices of PR-24 (V01 2, V02 3, A07 2, A08 2,
+   six single-variant pages) -- pinned once, here and in the count test;
+   the specification's target of 24 is for PR-23, PR-24 and PR-25 together,
+   and PR-25 raises the number.
+8. The reference harness `tests/tools/contact_sheet.py` draws one
+   low-resolution PNG per family into the directory the caller names (the
+   documented command `python -m tests.tools.make_contact_sheets <dir>
+   [pixels-per-mm]`; the test itself writes into its own temporary
+   directory): boxes and labels only, one panel per usable choice, the fit
+   and the variant markers on every label, never content. It says in its
    docstring that it is not the production renderer; it lives under
-   `tests/tools`, which the image allowlist never carries, and nothing under
-   `travelbook/` imports it. PR-28 repeats every proof through the
+   `tests/tools`, which the image allowlist never carries, and nothing
+   under `travelbook/` imports it. Reduced copies of the sheets are
+   committed under `docs/evidence/pr-24/` (the engineering kit check
+   passes with them there). PR-28 repeats every proof through the
    production renderer.
-6. The golden tests of PR-23 are adapted to the larger library, not
-   weakened: the ten golden rectangles, rules, pairs and required-slot
-   pinning stay byte-for-byte and are asserted of the ten; the library-wide
-   assertions learn the new ids; the handoff comparison compares the ten
-   reference pages against the package when the handoff is present.
+9. The golden tests of PR-23 are adapted to the larger library, not
+   weakened: the ten golden pins stay byte-for-byte and are asserted of the
+   ten; the library-wide pins (every rectangle and rule of the library, the
+   complete pairs and bindings tables, the z-index rule with its named
+   exceptions) learn the ten new documents; the comparison with the copied
+   reference covers the ten reference pages and treats the documents of
+   PR-24 as additions. A07 stays in the `visual` family on purpose: it is
+   the portrait alternative in V00's hero-and-caption family (the
+   specification asks for two alternatives in the common hero-based
+   families), not a topic composition like A04-A06 and A08.
 
-**Consequences.** A sparse root topic and a full one both reach a whole
-page; the no-caption and no-header cases are explicit variants, so no page
-prints a blank region for content nobody has. The A08/`no_header` choice
-leaves the header strip as a deeper top margin -- the one honest
-fixed-geometry reading of an optional header; the alternative (a hole
-between title and hero) was rejected. `capacity()` is called without a
-language argument in this lane; when the measurement grows a language
-parameter on the base branch, these calls pass it. Left to later PRs: S07,
-S08, I02P, I03P, M01, D01P and the P-pages of spec/04 (PR-25); the matcher
-that chooses among the declared variants and the reachability report
-(PR-25); the decorations D01-D08 on these pages stay plain rules until the
-decor pass (PR-26); every visual proof through the production renderer
-(PR-28).
+**Consequences.** A sparse root topic and a full one are reachable by role
+set; the no-caption, no-header and no-meta cases are explicit whole
+choices, so no page prints a blank region for content nobody has. What the
+branch produces and what waits are read from the code, so a producer that
+lands changes the tables by derivation, not by edit. Left to later PRs: the
+photo producers of PR-20, without which every image slot's produced row
+stays empty and the waiting rows (V01, V06, V07, V10, V12) hold; PR-22 for
+the generated and cutout types (V02, V03, V04 among them), whose pairs
+these pages already name; S07, S08, I02P, I03P, M01, D01P and the P-pages
+of spec/04 (PR-25); the matcher that chooses among the declared variants
+and the reachability report (PR-25); V11, V12 and I04-I09 reach no slot of
+this library after this PR -- their pages are PR-25's; the decorations
+D01-D08 on these pages stay plain rules until the decor pass (PR-26); the
+contract line ranges leave titles at 4 lines (T10) while every title slot
+of the library, golden ones included, holds two -- a design deficit to
+record, not to paper over; every visual proof through the production
+renderer (PR-28).
 
 ## ADR-0052 — The fixed template library: one record per template, its variants, and what it refuses
 
