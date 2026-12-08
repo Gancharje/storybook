@@ -78,6 +78,9 @@ EMPTY_ANSWER = "The answer holds nothing to store."
 TEXT_TOO_LONG = "The text is longer than this trip keeps: {limit} characters at most."
 TEXT_UNSTORABLE = "The text holds a character that cannot be stored."
 STORY_LIMIT = "This trip already keeps its {limit} stories."
+FUNNEL_LIMIT = (
+    "The plan of this trip holds more questions than its budget of funnels: {limit} at most."
+)
 NOT_A_RECORD = "That is not a {kind} of this trip."
 STALE = "The question shown is not the current one. Take the current interaction."
 STOPPED_MESSAGE = "The interview is stopped."
@@ -498,7 +501,10 @@ def start_funnel(
 
     None when the budget does not admit the funnel: nothing is reserved and
     nothing displayed then, and the caller decides -- the interview ends with
-    what it has. 409 ``stopped`` for a session that is stopped.
+    what it has. 409 ``stopped`` for a session that is stopped, and 422
+    ``invalid_contract`` when the cap of initial funnels of the revision is
+    reached -- the plan of the trip holds more funnels than the budget
+    admits --, so that no caller is left guessing why nothing starts.
 
     The caller holds the locks of the trip and of the session, and has brought
     the session to ``plan`` (``_follow``). A funnel of the active order moves
@@ -507,6 +513,12 @@ def start_funnel(
     """
     if session.status == STOPPED:
         raise _refused("stopped", STOPPED_MESSAGE, None)
+    if session.funnels_started + 1 > limits.max_initial_funnels:
+        raise unprocessable(
+            "invalid_contract",
+            FUNNEL_LIMIT.format(limit=limits.max_initial_funnels),
+            {"reason": "funnel_limit"},
+        )
     if not admits(limits, session, steps=STEPS, funnels=1):
         return None
     if funnel.local_id in plan.active_order:
@@ -545,6 +557,13 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                 # nothing is reserved for it.
                 session.position += 1
                 continue
+            if session.funnels_started >= limits.max_initial_funnels:
+                # The cap of initial funnels of the budget is reached: like
+                # the steps cap, the interview ends here, with everything it
+                # answered -- the plan asked for more funnels than the budget
+                # of the trip admits.
+                _finish(session)
+                return None
             shown = start_funnel(trip, revision, limits, session, plan, funnel, first, after=after)
             if shown is None:
                 _finish(session)

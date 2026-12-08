@@ -32,6 +32,7 @@ from tests.test_interview_kit import (
     delta,
     first_option,
     new_key,
+    refused,
     session_of,
     skip,
     walk,
@@ -148,6 +149,81 @@ def test_no_funnel_starts_unless_four_steps_are_left_and_the_interview_finishes(
         assert Answer.objects.get(id=kept["answer_id"]).kind == Answer.Kind.STORY
         assert budget_of(book) == (0, cap - STEPS + 1)
         assert session_of(book).status == FINISHED
+
+
+def test_admits_checks_every_counter_of_the_budget_at_its_cap(book):
+    """Every cap of the revision is one the budget asks at once: the steps,
+    the funnels, the branches, the depth, the extra steps and the
+    clarifications. Nothing in this pull request raises the branches, the
+    depth, the extra steps or the clarifications; the branches of PR-14 do."""
+    services.story(book.trip, text=SPENT_BEFORE, idempotency_key=new_key())
+    limits = trips.limits_of(book.trip)
+    held = session_of(book)
+    assert services.admits(limits, held, funnels=1, branches=1, depth=1, extra=1, clarifications=1)
+
+    for field, given, cap in (
+        ("steps_displayed", "steps", limits.max_system_steps),
+        ("funnels_started", "funnels", limits.max_initial_funnels),
+        ("branches_started", "branches", limits.max_extra_branches),
+        ("extra_steps_started", "extra", limits.max_extra_steps),
+        ("clarifications_started", "clarifications", limits.max_clarifications),
+    ):
+        Session.objects.filter(trip=book.trip).update(**{field: cap})
+        held = session_of(book)
+        assert not services.admits(limits, held, **{given: 1}), field
+        Session.objects.filter(trip=book.trip).update(**{field: cap - 1})
+        held = session_of(book)
+        assert services.admits(limits, held, **{given: 1}), field
+
+    # The depth a branch would stand at is a maximum, not a sum.
+    held = session_of(book)
+    assert services.admits(limits, held, depth=limits.max_branch_depth)
+    assert not services.admits(limits, held, depth=limits.max_branch_depth + 1)
+
+
+def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
+    """A plan may hold more active funnels than the cap of initial funnels of
+    the revision (the validation of L3 counts steps only): the funnel past
+    the cap starts no more. The walk answers the cap the way it answers the
+    steps cap -- the interview finishes, with everything it answered --, and
+    ``state`` reports it the same way. ``start_funnel`` itself, the way a
+    branch of PR-14 starts a funnel, refuses with a readable 422."""
+    cap = trips.limits_of(book.trip).max_initial_funnels
+    funnels = book.funnels("transitions.json")
+    book.plan(first_funnel(book), funnels["kitchen"], active=["f01", "kitchen"])
+    services.story(book.trip, text=SPENT_BEFORE, idempotency_key=new_key())
+    Session.objects.filter(trip=book.trip).update(funnels_started=cap, steps_displayed=4)
+    before = counts(book.trip)
+
+    assert current(book) is None
+
+    session = session_of(book)
+    assert (session.status, session.funnels_started) == (FINISHED, cap)
+    state = services.state(book.trip)
+    assert (state["finished"], state["stopped"], state["resume_allowed"]) == (True, False, False)
+    assert state["progress"] == {"answered": 4, "remaining": 0, "stage": ""}
+    assert delta(before, counts(book.trip)) == (0, 0, 0, 0, 0, 0)
+
+    with transaction.atomic():
+        revision, held = services._locked(book.trip, None)
+        plan = planning.in_force(book.trip)
+        funnel = plan.funnels.get(local_id="kitchen")
+        first = services._prompt_from(funnel, 1, ())
+        error = refused(
+            services.start_funnel,
+            "invalid_contract",
+            422,
+            book.trip,
+            revision,
+            trips.limits_of(book.trip),
+            held,
+            plan,
+            funnel,
+            first,
+        )
+    assert error.details == {"reason": "funnel_limit"}
+    assert "budget of funnels" in error.message
+    assert services.state(book.trip)["finished"] is True
 
 
 def test_at_the_fortieth_step_no_new_funnel_starts_and_the_interview_finishes_with_its_answers(
