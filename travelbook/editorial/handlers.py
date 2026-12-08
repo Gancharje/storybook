@@ -22,6 +22,7 @@ from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
 from travelbook.editorial.services import make_plan, plan_result
 from travelbook.gateway.interface import Completer
 from travelbook.jobs.interface import Handler, Job
+from travelbook.trips import services as trips
 
 # ``(trip, revision) -> snapshot``: what PR-15 provides for a revision.
 SnapshotSource = Callable[[Any, int], Mapping]
@@ -39,6 +40,11 @@ def plan_handler(
     """
 
     def handle(job: Job) -> Mapping[str, Any]:
+        # Check first, pay second: a trip that moved on, or was deleted since
+        # the job was made, is refused before the snapshot is read and before
+        # anything is asked of the model. The service keeps the authoritative
+        # check inside its own transaction, under the row lock.
+        trips.revision_in_force(job.trip, expected_revision=job.revision)
         source = build_input(build_snapshot(job.trip, job.revision), budget=input_budget)
         plan = make_plan(job.trip, source, complete, job=job, expected_revision=job.revision)
         return plan_result(plan)
