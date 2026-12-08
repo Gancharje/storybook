@@ -13,6 +13,10 @@ or used they are compared again, against the records as they are now
 * a callout points at the subject its claim is about;
 * what is shown as a fact stands on a claim that is not uncertain; a favorite
   and a number on a rating scale stand on one the person gave;
+* a unit, a period and the bounds of a scale are grounded in a record the
+  request cites: a member no record carries is invented, and the type takes
+  its fallback;
+* one claim is cited once inside a table, a chart and a process;
 * a map has no edge to a node that is not on it.
 
 Nothing here decides what a text means or supplies a missing number: code
@@ -46,6 +50,14 @@ INPUTS_VERSION = 1
 # and one L4 only supposes.
 STATED = "user_confirmed"
 UNCERTAIN = "uncertain"
+# The members a number is shown with: what the person's answer supplies, not
+# what the payload may add (spec/04: comparable verified values, units and
+# period mandatory, and no arbitrary scale). ``None`` means "not given"; a
+# member that is present and that no cited record carries is invented, and
+# the type takes its fallback. No record carries one yet -- the claims and
+# the requests have no field for them -- so the numbers stay ungrounded
+# until PR-13 and PR-23 give the fields (ADR-0048).
+NUMERIC_MEMBERS = ("unit", "period", "scale_min", "scale_max")
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +122,8 @@ def _period_grounded(claims: list[dict]) -> bool:
     the ruling is that it is grounded from the cited claims, and that a
     request whose period cannot be grounded is unavailable and falls back to
     text (ADR-0015; the gap is flagged to the owner). A claim record carries
-    no period in this build, so nothing is grounded yet. PR-21 grounds it.
+    no period in this build, so nothing is grounded yet: the field arrives
+    with PR-13 and PR-23 (ADR-0048).
     """
     return False
 
@@ -157,6 +170,35 @@ def _compare(
             problems.add(
                 where, "period", "the period of the numbers is not grounded in the claims they cite"
             )
+
+    def carried(name: str) -> bool:
+        """Whether a cited record says ``name``. No record of this build
+        carries a unit, a period or a scale bound -- the claims and the
+        requests have no field for them yet -- so a present member is not
+        grounded until PR-13 and PR-23 give the fields (ADR-0048)."""
+        return any(said.get(name) is not None for said in records.values())
+
+    def ungrounded(payload: dict, base: str) -> None:
+        """A unit, a period or a scale bound that is present (``None`` means
+        "not given") and that no cited record carries is invented. The type
+        takes its fallback; a member grounded where a record says it is."""
+        for name in NUMERIC_MEMBERS:
+            if payload.get(name) is None or carried(name):
+                continue
+            problems.add(f"{base}.{name}", "ungrounded", "is on no record the request cites")
+
+    def once(named: object, seen: dict[str, int], index: int, at: str, what: str) -> bool:
+        """One claim is cited once inside a table, a chart or a process: the
+        same claim under two labels would show one number as two. False when
+        ``named`` was cited at an earlier entry already."""
+        if not isinstance(named, str):
+            return True
+        first = seen.get(named)
+        if first is not None:
+            problems.add(f"{at}.claim_ref", "duplicate", f"the claim of {what} {first} is cited again here")
+            return False
+        seen[named] = index
+        return True
 
     if component_type in ("V02", "V10", "V12"):
         if payload.get("object_ref") is not None:
@@ -218,6 +260,7 @@ def _compare(
                         "the edge leads to a node that is not on the map",
                     )
     elif component_type == "I01":
+        ungrounded(payload, "$.payload")
         claim = facts(payload, "claim_ref", "$.payload.claim_ref")
         shown, low, high = (
             payload.get(name) for name in ("numeric_value", "scale_min", "scale_max")
@@ -256,6 +299,7 @@ def _compare(
                 "this claim was not stated by the person",
             )
     elif component_type == "I04":
+        ungrounded(payload, "$.payload")
         claim = facts(payload, "claim_ref", "$.payload.claim_ref")
         if claim is not None:
             repeats(claim, payload.get("value"), "$.payload.value", resolved, "value")
@@ -272,11 +316,15 @@ def _compare(
                 )
             certain(claim, "$.payload.claim_ref", "a callout shown")
     elif component_type in ("I07", "I09"):
+        ungrounded(payload, "$.payload")
         read = []
+        seen: dict[str, int] = {}
         for index, entry in enumerate(payload.get("items") or []):
             if not isinstance(entry, dict):
                 continue
             at = f"$.payload.items[{index}]"
+            if not once(entry.get("claim_ref"), seen, index, at, "item"):
+                continue
             claim = facts(entry, "claim_ref", f"{at}.claim_ref")
             if claim is None:
                 continue
@@ -286,10 +334,13 @@ def _compare(
         if component_type == "I09":
             grounded(read, "$.payload")
     elif component_type == "I08":
+        seen: dict[str, int] = {}
         for index, step in enumerate(payload.get("steps") or []):
             if not isinstance(step, dict):
                 continue
             at = f"$.payload.steps[{index}]"
+            if not once(step.get("claim_ref"), seen, index, at, "step"):
+                continue
             claim = facts(step, "claim_ref", f"{at}.claim_ref")
             if claim is not None:
                 certain(claim, f"{at}.claim_ref", "a step of the process")
@@ -349,6 +400,7 @@ def input_key(request: ComponentRequest, records: dict) -> str:
 
 __all__ = [
     "INPUTS_VERSION",
+    "NUMERIC_MEMBERS",
     "STATED",
     "UNCERTAIN",
     "Resolved",
