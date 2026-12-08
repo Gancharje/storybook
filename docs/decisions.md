@@ -1925,6 +1925,11 @@ pull request did not give them.
    template record (PR-23) as an argument of the placement -- never from
    the model's payload, which carries no field for it and never carries it
    later, and never invented; no payload field is read for it anywhere.
+   *Amended (third fix round, 2026-12-08):* a template's inscription is
+   never a place name together with a date: the contract's "not a forged
+   document" forbids what would pass for a border or postmark stamp, so a
+   template record supplies a word that names the trip, not a place, and
+   the digit refusal above keeps any date off the drawing.
 8. *Capabilities.* `capabilities.current()` stays text-only in PR-21: the
    vector producers arrive with the pull request that adds the producer,
    and switching them on before would mark requests producible with
@@ -1942,6 +1947,17 @@ pull request did not give them.
    an I03 draft that rides a photo-choice option was not verifiable here
    and is passed to PR-10's review. (e) `Slot` carries no style token; the
    page pull requests decide it (PR-28).
+   *Amended (third fix round, 2026-12-08):* the slot minima a template
+   must respect, measured at the fit bound of the style -- (f) I07: the
+   row-label column fits the longest label; in a 60 mm card the column
+   takes about eight characters per line at the minimum type, and longer
+   labels refuse rather than overrun the chart. (g) I08: the step pitch
+   must fit each step's label block at the minimum type -- a pitch of ten
+   millimetres takes a block of about two and a half lines, and a longer
+   label refuses the drawing. (h) V11: one row pitch of headroom between
+   the rows lets every relation keep to its own edge (the four-node sample
+   draws from 55 mm up); tighter slots refuse. PR-27 fits the slots, the
+   renderers refuse what does not fit.
 
 **Consequences.** Renderers refuse more and draw less: a slot too small for
 the minimum type is a refusal the planner sees, not small print. The page

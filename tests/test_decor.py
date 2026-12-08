@@ -131,16 +131,17 @@ def test_the_stamp_draws_its_word_inside_one_outline():
     assert len(outlines) == 1
     words = list(root.iter("{http://www.w3.org/2000/svg}text"))
     assert [element.text for element in words] == ["Прага"]  # verbatim
-    # the word sits inside the outline
+    # the word's whole extent sits inside the outline
     coordinates = [
         tuple(float(value) for value in point.split(","))
         for point in outlines[0].attrib["points"].split()
     ]
     xs = [pair[0] for pair in coordinates]
     ys = [pair[1] for pair in coordinates]
-    word = words[0]
-    assert min(xs) < float(word.attrib["x"]) < max(xs)
-    assert min(ys) < float(word.attrib["y"]) < max(ys)
+    assert len(made.texts) == 1
+    word = made.texts[0]
+    assert min(xs) <= word.x and word.x + word.width <= max(xs)
+    assert min(ys) <= word.y and word.y + word.height <= max(ys)
     # tilted: the leftmost and rightmost points of the outline are not level
     left = min(coordinates)
     right = max(coordinates)

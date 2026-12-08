@@ -765,6 +765,62 @@ def test_a_type_no_renderer_draws_is_refused():
     assert raised.value.code == "unknown_type"
 
 
+def test_a_number_of_the_request_that_is_no_number_is_refused():
+    payload = {
+        "claim_ref": "claim:c1",
+        "label": "Дорога",
+        "numeric_value": "восемь",
+        "scale_min": 1,
+        "scale_max": 10,
+        "unit": "из 10",
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I01", payload), SLOT)
+    assert raised.value.code == "value"
+
+
+def test_an_inverted_scale_is_refused():
+    payload = {
+        "claim_ref": "claim:c1",
+        "label": "Дорога",
+        "numeric_value": 5,
+        "scale_min": 10,
+        "scale_max": 1,
+        "unit": "из 10",
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I01", payload), SLOT)
+    assert raised.value.code == "scale"
+
+
+def test_a_value_outside_its_scale_is_refused():
+    payload = {
+        "claim_ref": "claim:c1",
+        "label": "Дорога",
+        "numeric_value": 8,
+        "scale_min": 1,
+        "scale_max": 5,
+        "unit": "из 5",
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("I01", payload), SLOT)
+    assert raised.value.code == "range"
+
+
+def test_a_node_named_twice_is_refused():
+    payload = {
+        "nodes": [
+            {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
+            {"id": "n1", "label": "Прага снова", "source_refs": ["claim:n1"]},
+        ],
+        "edges": [],
+        "schematic": True,
+    }
+    with pytest.raises(Refusal) as raised:
+        render(req("V11", payload), SLOT)
+    assert raised.value.code == "duplicate"
+
+
 # -- the drawing fits, or it is refused ---------------------------------------
 
 

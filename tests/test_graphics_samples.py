@@ -241,11 +241,12 @@ def test_samples_of_every_family_are_rasterized():
     )
     # all eight decorations, for the visual review of the review round; the
     # stamp draws its template's word, which the library of PR-23 hands over
+    # -- never a place name with a date, the idiom of a forged document
     decor_slot = Slot(60, 40, "topic:t1")
     for decor_id in ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08"):
         item = decor(decor_id)
         name = item.name.lower().replace(" ", "-")
-        inscription = "Прага" if decor_id == "D05" else None
+        inscription = "Путешествие" if decor_id == "D05" else None
         made[f"{decor_id.lower()}-{name}"] = placement(
             item, decor_slot, item.z_order, None, inscription=inscription
         )

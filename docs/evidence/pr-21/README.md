@@ -1,40 +1,50 @@
 # PR-21 — Information graphics I01–I09 and decor D01–D08: evidence
 
-Branch `tb/pr-21-info-graphics` (lane U), base `d9098a5`. Implemented, two
-independent review rounds, both rounds' findings fixed with regression
-tests. Not pushed; the pull request, CI and squash merge are the Lead's.
+Branch `tb/pr-21-info-graphics` (lane U), base `d9098a5`. Implemented, three
+independent review rounds, every finding fixed with regression tests. The
+branch is pushed after this report; the pull request, CI and the squash merge
+follow.
 
 ## What is on the branch
 
 - `travelbook/artwork/graphics/` — one renderer per family (I01–I09, V11),
   the fixed icon vocabulary, the measured palette, the exact number
   formatter, the SVG writer (whitelist elements and attributes, escaped
-  text, caller-supplied id prefix, embedded PNG only).
+  text, validated caller-supplied id prefix, embedded PNG only).
 - `travelbook/artwork/decor/` — the eight template-owned decorations, the
-  placement gate (fixed z-order, clip rule, template id, the stamp's word),
-  the paper-grain tile at the print scale.
+  placement gate (fixed z-order, clip rule, template id, the stamp's word,
+  the page's id prefix), the paper-grain tile at the print scale.
 - Typed `Refusal` codes for everything the package will not draw; text
-  boxes, `min_font_mm` and `overflow` on every `Graphic` for PR-27/28.
-- Contract gaps and product rulings: `docs/decisions.md` ADR-0050.
+  boxes, `min_font_mm` and `overflow` on every `Graphic` for PR-27/28; the
+  fit bound `LETTER_MAX = 0.76 em`, measured in the pinned Lato (ADR-0004)
+  over the Cyrillic and Latin letters and the digits in both weights
+  (PR-28 measures real glyphs per label).
+- Contract gaps, product rulings and the slot minima for PR-27:
+  `docs/decisions.md` ADR-0050.
 
-## Commits
+## Commits (the head carries the third round)
 
-First round (review v1 fixes): `70736b4` typed refusals, `f80f737` strict
-test reader, `75d84c7` text boxes and the fit refusal, `22ced51` format and
-the ADR number, `e5c5bfb` map labels and chart bars, `57fa639` decor
-contract and D05, `2accfbd` the self-edge refusal.
-Second round (review v2 fixes): `9addec2` map labels belong to their own
-edge, `8ce1f46` the stamp draws its template's word, `bd31982` caller-
-supplied id prefix, `bfd80a1` fit checks at the 0.70 em bound, `899c680`
-process numbers by step pitch, and the closing commit of the records.
+First round (review v1): `70736b4`, `f80f737`, `75d84c7`, `22ced51`,
+`e5c5bfb`, `57fa639`, `2accfbd`. Second round (review v2 and the follow-up):
+`9addec2`, `8ce1f46`, `bd31982`, `bfd80a1`, `899c680`, `c867e4d`, `b959869`.
+Third round (review v4): `4d242ff` (a map label's walk stops at the next
+occupied band), `003a7ba` (a label that cannot fit its box is never drawn),
+`f194852` (the page names each placement's ids; the prefix is validated),
+`f6f27c3` (the fit bound measured in the pinned Lato), and the records commit
+at the head.
 
 ## Commands and results (development machine, Windows, Git Bash)
 
-- `bash lanes/t.sh U -q` — the full suite: 1109 passed, 10 skipped,
-  184 subtests passed, exit 0 (before the second round's last commit).
+At the head, the full suite once, under the machine's full-suite lock:
+
+- `bash lanes/t.sh U -q -p no:cacheprovider` — **1129 passed, 10 skipped,
+  184 subtests passed, exit 0**.
 - `bash lanes/t.sh U tests/test_graphics.py tests/test_decor.py
-  tests/test_graphics_samples.py tests/test_artwork.py
-  tests/test_architecture.py -q` — 232 passed, exit 0.
+  tests/test_graphics_samples.py tests/test_svg_reader.py
+  tests/test_artwork.py tests/test_architecture.py -q` — 246 passed, exit 0.
+- The reviewer's probe `bash lanes/t.sh U var/test_pr21_probe.py -q
+  -p no:cacheprovider` — 5 passed, exit 0 (scratch file, git-ignored, never
+  committed).
 - `ruff check .` — exit 0. `ruff format --check .` — exit 0.
 - `manage.py makemigrations --check --dry-run` — exit 0.
 - `python -I tools/test_check_engineering_kit.py` and
@@ -44,16 +54,22 @@ process numbers by step pitch, and the closing commit of the records.
 
 `tests/test_graphics_samples.py` renders every family and all eight
 decorations into `var/samples/` (git-ignored): one SVG, one PDF (svglib +
-reportlab, the lock's own) and one PNG (pypdfium2) each. The pinned Lato and
-Noto Serif of ADR-0004 are registered from `TRAVELBOOK_FONT_ROOT` when the
-variable is set, so bold is really bold; the machine falls back to system
-fonts without it. Whether the stamp reads as an official mark is a human
-visual check (G4): `var/samples/d05-stamp.png`.
+reportlab, the lock's own) and one PNG (pypdfium2) each. The PNGs are drawn
+in the pinned fonts of ADR-0004 from `lanes/U/.fonts` — the Lato regular and
+bold files for the style's sans families and the Noto Serif files for the
+serif family — so bold text is really bold and the serif fallback is real
+Noto Serif; the SVGs always carry the family names as text and never embed
+or fetch a font. Whether the stamp reads as an official mark is a human
+visual check (G4): `var/samples/d05-stamp.png` (the template's word inside
+one slightly irregular, tilted outline; the sample's word is not a place
+name with a date).
 
 ## Left open
 
 Recorded in ADR-0050 §6 and §9: the contract's missing fields (per-item
 unit of I07/I09, period of I04/I09, the stamp's inscription, D04's mask
 geometry), the payload `unit` compared with nothing, D07's tile repetition
-for PR-28 to measure, D02's placement rule for PR-27, the I03 draft question
+for PR-28 to measure, the D02/D04/D05 placement rules for PR-27, the slot
+minima per family for PR-27, runs of nothing but wide capitals passing the
+per-character bound until PR-28 measures real glyphs, the I03 draft question
 passed to PR-10's review, and `Slot`'s style token for PR-28.

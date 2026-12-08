@@ -70,7 +70,7 @@ class Text:
     """One text node of a drawing, with the box it was drawn in.
 
     ``x`` and ``y`` are the left and the top of the box, in millimetres; the
-    box is the one the estimate of ``LETTER`` measures, not the ink of a
+    box is the one the fit bound ``LETTER_MAX`` measures, not the ink of a
     font. The page pull requests read these to place the drawing and to
     detect an overflow; nothing here decides for them.
     """
