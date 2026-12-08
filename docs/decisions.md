@@ -1036,7 +1036,8 @@ what is left to later pull requests.
    token the plan fills, and the typography it is set in: metadata without a
    rectangle), `pages` of slots and decorations, `variants`. A slot carries a
    rect (x, y, width, height in millimetres, top-left origin -- a decoration
-   names two corners), the explicit `accepted_pairs` of (type, role),
+   names two corners), the explicit `accepted_pairs` of (type, role)
+   (absent on a labelled slot, whose owner the template is -- 7),
    `required`, `z_index`, `fit`, `style`, `min_dpi`, the `same_subject_as` /
    `same_scope_as` / `same_memory_as` bindings, `permits_overlap_with`, and
    -- authored by this pull request -- `label`: words the template itself
@@ -1065,14 +1066,19 @@ what is left to later pull requests.
    the prefix of a type id (V11 is a vector map). A raster slot carries `fit`
    and `min_dpi`; a fit carried by a slot of any kind must be `contain` or
    `cover`.
-6. `capacity(spec, script)` estimates, it does not measure: the lines come
-   from the geometry, the characters from one average advance per script
-   (`ADVANCES` in `travelbook/publishing/capacity.py`). Both constants are
-   taken from this suite's own boundary -- the pinned 279 characters of
-   Latin-flavoured prose and the 239 characters of the forty Cyrillic words
-   that fit the eight test lines while the forty-first does not. `fits()`
-   with the real fonts stays what decides what prints, and the renderer of
-   PR-28 replaces the estimate with its own measurement.
+6. `capacity(spec, script)` estimates, it does not measure a text: the
+   lines come from the geometry, the characters from the average advance of
+   the script's calibration sentence (`CALIBRATIONS` in
+   `travelbook/publishing/capacity.py`), measured with the slot's own face
+   at its own size, times `FILL_FACTOR` (1.4: two fifths of the line are
+   left for the ragged lines a text of paragraphs costs). Measured per face
+   and per script, the estimate is an upper bound of the face it measures
+   -- seven of the nine style tokens are set in Noto Serif, and one Lato
+   number standing for every face was not (N3 of the third review). The
+   product's languages map to scripts in code (`script_of`: `ru` to
+   Cyrillic, `en` to Latin; another language refused). `fits()` with the
+   real fonts stays what decides what prints, and the renderer of PR-28
+   replaces the estimate with its own measurement.
 7. The label of a generated scene. The specification says "S03 scene labeled"
    (AC16: a generated scene is visibly interpretive, never documentary). The
    label is a slot of the page that the template itself owns --
@@ -1105,8 +1111,12 @@ what is left to later pull requests.
    a stable code; the codes and their tests live on the module docstring of
    `library.py`, and a test reads the list back and demands its own test for
    each. JSON is read strictly: no NaN or Infinity, no member named twice.
-   The file a refusal names is relative to the root of the repository, never
-   absolute.
+   The file a refusal names is relative to the root of the repository,
+   never absolute, and a sentence names no error of the machine (L-f of the
+   third review); the string of `LibraryError` carries the sentences, so a
+   start that does not happen says why. The packaged library must carry the
+   file of every golden id (`GOLDEN_IDS`): one that fell away stops the
+   start with `missing_template_file`.
 10. The validation at start-up. `publishing.ready` reads the library through
     the cached packaged loader: a broken library stops the start, and the
     validated copy is the one every later reader gets, not a fresh read of
@@ -1119,16 +1129,22 @@ what is left to later pull requests.
     around a photo is not expressible; the renderer owns that question.
 
 **Consequences.** A template engineer adds to this library without touching
-the loader: a new document is one JSON file and one golden-table line, and a
-new optional member of a slot is a schema property and a dataclass field,
-added, never renamed. The six migrated pairs stay explicit in
-`MIGRATED_PAIRS`; the reference comparison treats them and the label as the
-only departures from the handoff geometry. The planner of PR-26 receives
-`TemplateRecord`, `variant_slots` and `fits()`; the renderer of PR-28
-receives `Slot.label` and replaces the capacity estimate with its own
-measurement. The second independent review found no high finding; the five
-medium ones and the fourteen low ones are fixed in the same pull request,
-each with a regression test (`docs/evidence/pr-23/README.md`).
+the loader: a new document is one JSON file, and the golden tables pin the
+ten golden ids and their own slots -- `GOLDEN_IDS` is what the golden
+comparison is scoped to, so a lane that carries more documents than the ten
+(scoped to its own ids by PR-24) breaks none of these tests. A new optional
+member of a slot is a schema property and a dataclass field, added, never
+renamed. The six migrated pairs stay explicit in `MIGRATED_PAIRS`; the
+reference comparison treats them and the label as the only departures from
+the handoff geometry, and compares the subject bindings with the reference's
+own. The planner of PR-26 receives `TemplateRecord`, `variant_slots` and
+`fits()`; the renderer of PR-28 receives `Slot.label`, `Slot.owned` and
+`free_area`, draws the owned labels, and replaces the capacity estimate with
+its own measurement. No high finding was reported by the independent
+reviews; the second found seven medium findings (M1-M7) and fourteen low
+ones, the third found four medium findings (N1-N5) and fifteen low ones,
+and all are fixed in the same pull request, each with a regression test
+(`docs/evidence/pr-23/README.md`).
 
 ## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
 
