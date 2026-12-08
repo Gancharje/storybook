@@ -1164,8 +1164,11 @@ own from PR-08 on.
 provider failure, the cap of two attempts per logical call across re-runs,
 no blind retry after a dead worker, the guard required structurally, two
 figures of cost, the estimate and its assumptions, the snapshot digest and
-its bounds, the raw answer kept by the handler, and the seams of the
-repair and of the accepted-result cache)*
+its bounds, the raw answer kept by the handler, the seams of the repair
+and of the accepted-result cache; and, at the second review: a prepared
+row always blocks, only sent rows are attempts, a retry does not reset
+the count, the caller's check before every attempt, and the settlement
+written once)*
 
 **Context.** Five layers ask a model for JSON. The provider is reached
 over a network with a key; a call costs money; an answer can be cut,
@@ -1214,7 +1217,10 @@ in place of a table built into the code.
    no streaming; an image travels as a data URI of bytes the caller gave —
    never an address — and only after those bytes are read: they must be the
    JPEG, the PNG or the WebP the media type claims, and within the byte
-   cap; L1 reads one photo a call. `FixtureTransport` is the offline
+   cap of the gateway (`MAX_IMAGE_BYTES`, the upload cap — no size of a
+   proxy is defined in this lane yet; the asset pipeline names its own
+   when it arrives); L1 reads one photo a call. `FixtureTransport` is the
+   offline
    adapter: it answers from recorded fixtures, opens no socket, and raises
    `no_fixture` when nothing fits; it never invents an answer. A
    `TransportError` is a category of a fixed list and a fixed sentence: the
@@ -1223,15 +1229,22 @@ in place of a table built into the code.
    WARNING whatever the root logger says.
 4. A failure of the provider has one of two meanings. A 503 is the
    provider's explicit refusal before it ran the request: the attempt ends
-   `failed` at the known cost of 0, and the call may be asked again within
-   its attempts, after the `Retry-After` when there is one — the completer
-   writes the asked seconds, with a jitter of at most a third, where the
-   job runner reads it (`details["retry_after_seconds"]`). Every other 5xx,
-   a 408, a timeout, a lost connection and an answer the API does not
-   document are of unknown fate: the row ends `unknown`, the estimate stays
-   charged, the error is not retryable, the job fails once, and a person
-   ends the held call (PR-07's `budget_resolve`) and retries the job.
-   Nothing is retried automatically after one of these.
+   `failed` at the known cost of 0, the row is a record and not an attempt,
+   and the call may be asked again within its attempts, after the
+   `Retry-After` when there is one — the completer writes the asked
+   seconds, with a jitter of at most a third, where the job runner reads it
+   (`details["retry_after_seconds"]`). Every other 5xx, a 408, a timeout, a
+   lost connection and an answer the API does not document are of unknown
+   fate: the row ends `unknown`, the estimate stays charged, the error is
+   not retryable, the job fails once, and a person ends the held call
+   (PR-07's `budget_resolve`) and retries the job. Nothing is retried
+   automatically after one of these. And the words say so where the refusal
+   is raised: `attempts_exhausted` names the truth that a `retry` of the
+   job does not give the call its attempts back — the count stands — and
+   names the way to ask again, a new revision of the input, which is
+   another logical call. A person's authorization for one more attempt is
+   a capability of the jobs runner (PR-05), an integration item of this
+   record, not of the gateway.
 5. `ModelCall` is one row per attempt. It is written once as `prepared`
    before the provider is asked — the fingerprint of the request, the
    versions, the model, the price snapshot, the bounds of the estimate
@@ -1252,32 +1265,54 @@ in place of a table built into the code.
 6. The attempts of one logical call are counted across the re-runs of its
    job, not only inside one call. A logical call is named by its job, its
    operation and its request fingerprint — a hash without a salt of what
-   the request is made of, prompt version and response format included —
-   and its rows carry it. The number of a new row is one more than the rows
-   its key already has; when two exist, the call is refused
+   the request is made of, schema, output bound, prompt version, selector
+   and response format included — and its rows carry it. Only rows that
+   were sent count as attempts: a row refused before the request ran (a
+   rate limit, a 503, a refusal of the credentials or of the request, no
+   fixture, the budget) is a record and not an attempt, and it uses up
+   nothing. The number of a new row is one more than the sent rows its key
+   already has; when two sent rows exist, the call is refused
    (`attempts_exhausted`, not retryable) before anything is written or
-   asked. A call without a job is not counted: its caller is responsible
-   for it. A row of that key which a dead worker left `prepared`, started
-   longer ago than the timeout of its transport, was sent and never
-   answered: it is settled `unknown` — its estimate stays charged, the
-   guard is told — and the new call is refused (`outcome_unknown`), with
-   nothing asked of the provider on that re-run.
+   asked. A transport that can pay refuses a call without a job before any
+   row: a paid attempt without the record of its logical call could not be
+   counted, settled or ended by a person. A row of the key that still
+   stands `prepared` always blocks, and nothing is asked while it stands:
+   with a `started_at` inside the timeout of the transport the row may
+   still be answered by its worker, and the refusal is retryable and names
+   what is left of the timeout (`attempt_underway`); past the timeout the
+   row was sent and never answered — it is settled `unknown`, its estimate
+   stays charged, the guard is told, and the new call is refused
+   (`outcome_unknown`), not retryable. A `prepared` row without a
+   `started_at` was never started: it is settled `unknown` and is not an
+   attempt.
 7. The sequence of a logical call. Nothing is written or asked while the
-   call cannot be made. The row is written. The guard reserves (ADR-0036).
-   One attempt is made with no database lock held, and any fault of the
-   attempt — `BaseException` included — ends the row (`unknown` where the
-   fate is not known) and tells the guard once before a non-retryable
-   `outcome_unknown` is raised in its place: a settle never hangs, and
-   nothing stays `prepared`. The answer is checked for a complete finish,
-   one JSON object, the whole contract — its schema and the envelope rules
-   of `contracts.checks`: a local ID used once, references written
-   correctly, the rules of the layer — and the layer's validator, before it
-   is accepted; an output that fails the envelope gets the one repair
-   instead of being recorded as succeeded and refused by the layer
-   afterwards. When it is refused and an attempt is left, one repair is
-   made: the same request with the problems added. There is no third call.
-   Every row is settled with what the provider reported, and the guard is
-   told.
+   call cannot be made, and before every attempt — the repair included —
+   the completer runs the check the caller hands in (`still_held`, with
+   the job as its argument): it raises when the job is no longer held or
+   its revision is no longer in force, and the gateway then writes nothing
+   and asks nothing; the gateway imports nothing new, and the handlers of
+   PR-08 and PR-09 pass the runner's read. The row is written. The guard
+   reserves (PR-07). One attempt is made with no database lock held, and
+   any fault of the attempt — `BaseException` included — ends the row
+   (`unknown` where the fate is not known) and tells the guard once before
+   a non-retryable `outcome_unknown` is raised in its place: a settle never
+   hangs, and nothing stays `prepared`. The settlement is written once —
+   the statement holds to the row it saw, so of two ends of one row the
+   first writes and only it tells the guard, and a guard whose own
+   bookkeeping raises is logged where the settlement stands. The answer is
+   checked for a complete finish, one JSON object, the whole contract —
+   its schema and the envelope rules of `contracts.checks`: a local ID used
+   once, references written correctly, the rules of the layer — and the
+   layer's validator, before it is accepted; an output that fails the
+   envelope gets the one repair instead of being recorded as succeeded and
+   refused by the layer afterwards. When it is refused and an attempt is
+   left, one repair is made: the same request with the problems added.
+   There is no third call. Every row is settled with what the provider
+   reported, and the guard is told once. A validator of the layer that
+   raises instead of returning problems ends the row `failed` for what the
+   answer cost, and is raised as a non-retryable `validator_fault` with the
+   id of the row: asking the job again would raise the same fault, so the
+   runner does not queue it again.
 8. The gateway stores no raw answer. What a paid call gave a handler, the
    handler keeps itself, through `jobs.services.checkpoint`, fenced by the
    lease; the row keeps the figures and the fingerprint, and the answer
@@ -1301,90 +1336,24 @@ this record: the live gate waits for a key and an authorized session, and
 the parameters the provider accepts (`response_format`, reasoning, the
 maximum completion) are probed under a cap and written into a later
 snapshot. The estimate of a call is a bound, not a guess: one token per
-UTF-8 byte of the text — a byte is never fewer than a token — the framing
-of every message on top, and for a picture the planning value of the
-specification (2,270 tokens, the prompt included). It is not a provider
-constant and not a measurement, and reasoning beyond the output cap is
-unmeasured until the live gate measures it; the bounds stand on the row,
-where PR-07's cap on tokens counts them. A lost request stays charged at
-its estimate until a person ends it (ADR-0036).
+UTF-8 byte of the text — a byte is never fewer than a token, and the
+bound is about twice the handoff's earlier figure of a token a character,
+on purpose and until PR-07 measures the real count — the framing of every
+message on top, and for a picture the planning value of the specification
+(2,270 tokens, the prompt included). It is not a provider constant and
+not a measurement, and reasoning beyond the output cap is unmeasured
+until the live gate measures it; the bounds stand on the row, where
+PR-07's cap on tokens counts them. A lost request stays charged at its
+estimate until a person ends it (PR-07's `budget_resolve`).
 
-## ADR-0036 — The budget stands in front of every paid call
-
-*Status: accepted (PR-07)*
-
-**Context.** The owner authorized 5.00 USD for the development in all, in
-caps per stage (0.25 for PR-07, 0.50 for PR-22, 1.50 for PR-32, 2.00 for
-PR-33, and a reserve of 0.75 for documented fixes). The provider bills
-independently of the application: a request that timed out may have been
-charged. Without one place that decides, every layer would make its own
-rule, and a defect in any of them could spend the balance.
-
-**Decision.**
-
-1. `BudgetLedger` is one row: spent, reserved and unknown USD; the counts
-   of logical calls, paid attempts and accepted outputs; the tokens the
-   provider reported; the same three amounts per stage; `frozen` with its
-   reason and the call that froze it. The totals are written as they
-   happen, under the lock of the row, and are never recomputed from the
-   calls: a deleted trip takes its calls with it, and that frees nothing.
-   Money is `Decimal` of eight places everywhere.
-2. `BudgetGuard` is the guard of the gateway. `reserve` checks every cap
-   in one transaction that locks the row of the ledger and adds the
-   estimate of the call to `reserved_usd` — only when all of them have
-   room; a refusal changes nothing. `settle` moves the reservation in one
-   locked transaction: at a known cost it becomes `spent_usd`; at an
-   unknown one it becomes `unknown_usd` and stays charged — a request that
-   timed out is never settled to zero. Money moves once per reservation.
-3. The caps, in the order they are checked. First what lets a call be made
-   at all: spending frozen; `PROJECT_BUDGET_USD` unset, which blocks live
-   calls; the stage of the call when stage caps are configured — a call
-   that names no stage, or one the file does not know, is refused; the
-   price — a call is reserved only at the price of the dated snapshot its
-   row carries, so a model or a price the snapshot does not give, or an
-   estimate that is not a positive bound, blocks. Then the room, each cap
-   against what counts for it plus the estimate: `PROJECT_BUDGET_USD`, the
-   stage's cap, `DEV_TOTAL_BUDGET_USD`, `MAX_LLM_CALLS`, `MAX_PROJECT_TOKENS`.
-4. A refusal is a 429 that is not retryable, with `pause` true, of one of
-   two codes: `budget_exhausted` — the cap and the cause are in its
-   details — or `budget_frozen`. The job runner pauses the job on these
-   codes (ADR-0034); a person resumes it.
-5. An attempt that cost more than was reserved for it is charged in full
-   and freezes spending: no new paid attempt until a person lifts the
-   freeze. A call of unknown fate is ended by a person only. Nothing here
-   releases, moves between stages or resets anything on its own.
-6. What a person does is written down. `BudgetDecision` is written only by
-   the commands that change the ledger — what was run, about which call,
-   the figure, who ran it and why — and no code changes or deletes a row.
-7. The limiter is of one process: `MAX_VISION_CONCURRENCY`,
-   `MAX_TEXT_CONCURRENCY` and `MAX_ART_CONCURRENCY` paid calls in flight,
-   counted apart. A call that cannot get a place at once is refused — 429,
-   `busy`, retryable, with `retry_after_seconds` — and not queued: there is
-   no bound on how long a queue would wait. The counts are a setting of
-   the project, not a claim about the provider's limits; a place taken in
-   one process is invisible to another.
-8. The commands. `budget_report`: the ledger as numbers (`--json`).
-   `budget_reconcile`: lists what a person may reconcile — the frozen
-   state, the calls of unknown fate or cost, and those reserved and never
-   settled — and writes nothing. `budget_resolve <id> --actual-usd <x>`
-   or `--uncharged --reason "<why>"`: ends a call at the provider's figure
-   or as not charged. `budget_unfreeze --reason "<why>"`: lifts a freeze.
-   A reason that looks like a secret is refused. `gateway_probe --live
-   --stage <s>`: per candidate model one tiny text call, one vision call
-   with a synthetic picture and one strict JSON call, each a reserved and
-   settled call through the guarded completer; it refuses to start without
-   live mode, the key, the project budget and a cap for the stage.
-   `gateway_probe --offline`: the same three calls over the fixtures, a
-   rehearsal that keeps nothing.
-9. The jitter of a rate-limit wait comes from the clock of the jobs — the
-   system's source — as every other wait of the runner does.
-
-**Consequences.** An unpriced model is not used live: `runware:400@4` is
-billed by compute and the snapshot holds measurements, not a price, so a
-call to it is refused until the operator supplies an approved ceiling
-(PR-22). The charge of the provider cannot be guaranteed to stay under the
-estimate of the application; the freeze is what stops the spend when it
-does not. A stage that is not named in the caps file blocks its calls, so
-a new stage is added to the file by a person. The limiter bounds one
-process: two workers may hold twice the places. No live call was made
-under this record: the probe waits for a key and an authorized session.
+**Left open.** The runner's lease (60 s) is shorter than the vision
+timeout (90 s), against `architecture-review.md`: PR-05 lengthens it or
+bounds the call, and PR-05 owns a fenced "still held" read and the
+`retry` of an exhausted call. PR-08 and PR-09 pass `job=` with its trip
+and `still_held` on every call, take `prompt_version` of 64 hex
+characters from every prompt source, make the prompt a pure function of
+the job's input, and checkpoint the answer right after the call. PR-07
+makes `BudgetGuard.settle` idempotent per row and never raising, and
+consults its accepted-result cache before paying when a `succeeded` row
+exists for the key. PR-32 verifies the role pins, the byte-identical
+snapshot and the one file of `config/` at the release gate.
