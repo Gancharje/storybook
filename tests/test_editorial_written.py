@@ -1001,6 +1001,7 @@ def test_the_view_shows_the_text_in_the_order_of_the_units(sparse_book):
             "written": False,
             "manuscript_id": None,
             "number": None,
+            "text_version": None,
             "blocks": [],
         } | changes
 
@@ -1011,7 +1012,6 @@ def test_the_view_shows_the_text_in_the_order_of_the_units(sparse_book):
         "motif": None,
         "voice": "first_person",
         "concept": "Тематическая миниатюра без вымышленного сквозного сюжета.",
-        "text_version": 0,
     }
     assert manuscript.manuscript_view(trip) == {
         "revision": 1,
@@ -1025,6 +1025,7 @@ def test_the_view_shows_the_text_in_the_order_of_the_units(sparse_book):
     assert view["complete"] is False
     assert [unit["written"] for unit in view["units"]] == [True, False]
     assert view["units"][0]["manuscript_id"] == str(first.id)
+    assert (view["units"][0]["number"], view["units"][0]["text_version"]) == (1, 1)
     title, note = view["units"][0]["blocks"]
     assert (title["order"], title["spec_local_id"], title["type"], title["role"]) == (
         0,
@@ -1062,43 +1063,44 @@ def test_the_view_shows_the_text_in_the_order_of_the_units(sparse_book):
     assert view["complete"] is True
 
 
-def test_the_text_version_counts_the_writes_of_the_plan(sparse_book):
-    """L8: the version of the manuscript as a whole is the number of unit
-    writes stored for the plan (ADR-0046): 0 until the first write, one more
-    after each, a superseded write included. The same call delivered again
-    makes the same manuscript, and no new version."""
+def test_the_text_version_is_the_writes_of_the_unit(sparse_book):
+    """The version of the text of a unit is carried by its write in force:
+    1 for the first write, the version of the text it supersedes plus one for
+    the next, and unchanged when the same call is delivered again. No plan
+    row is ever changed by a write: the whole row is the same before and
+    after a whole book is written."""
     book = sparse_book
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 0
-    book.write(the_first(), "u01")
-    book.write(the_second(), "u02")
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 2
+    plan_row = dict(EditorialPlan.objects.filter(pk=book.plan.pk).values().get())
+    assert book.write(the_first(), "u01").text_version == 1
+    assert book.write(the_second(), "u02").text_version == 1
     later = the_second()
     later["blocks"][0]["text"] = "Другое название"
-    book.write(later, "u02")
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 3
-    # The version counts writes, not units: a second write of the first unit
-    # is one more.
+    second = book.write(later, "u02", call=uuid.uuid4())
+    assert (second.number, second.text_version) == (2, 2)
+    assert second.supersedes.text_version == 1
+    # The same call delivered again makes the same manuscript: no new version.
     again_call = uuid.uuid4()
-    book.write(the_first(), "u01", call=again_call)
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 4
-    book.write(the_first(), "u01", call=again_call)  # the same call: one write
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 4
+    first_again = book.write(the_first(), "u01", call=again_call)
+    assert (first_again.number, first_again.text_version) == (2, 2)
+    assert book.write(the_first(), "u01", call=again_call) == first_again
+    assert manuscript.manuscript_of(book.unit("u02")).text_version == 2
+    assert (
+        dict(EditorialPlan.objects.filter(pk=book.plan.pk).values().get()) == plan_row
+    )  # the rows of the plan: untouched
     assert everything_stored(book.trip) == (8, 8, 4, 8)
 
 
-def test_the_text_version_is_the_one_field_a_write_of_the_plan_changes(sparse_book):
-    """The counter is advanced through the plans' own query set and through
-    nothing else: any other update of a plan is refused, as before."""
+def test_no_write_ever_updates_a_row_of_the_plan(sparse_book):
+    """The plan is written once, as before: the query set refuses every
+    update, a version counter included."""
     book = sparse_book
     book.write(the_second(), "u02")
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 1
-    EditorialPlan.objects.filter(pk=book.plan.pk).update(text_version=7)
-    assert manuscript.manuscript_view(book.trip)["plan"]["text_version"] == 7
-    for change in ({"title": "Другое"}, {"text_version": 0, "title": "Другое"}):
+    for change in ({"text_version": 7}, {"title": "Другое"}):
         with pytest.raises(RuntimeError, match="written once"):
             EditorialPlan.objects.filter(pk=book.plan.pk).update(**change)
     with pytest.raises(RuntimeError, match="written once"):
         NarrativeText.objects.update(order=9)
+    assert everything_stored(book.trip) == ONE_UNIT
 
 
 def test_a_trip_without_a_plan_has_no_manuscript(trip):
