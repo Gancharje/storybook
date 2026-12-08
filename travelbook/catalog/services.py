@@ -351,6 +351,28 @@ def add_text(
         return component
 
 
+def review(trip, component: Component, status: str) -> Component:
+    """What the host's review made of a component: accepted, or rejected
+    (``pending`` is the row as it was made). The one write a stored component
+    takes beside its being switched off with its request (``lifecycle.exclude``):
+    a component is written once, and a correction makes a new one (ADR-0048).
+    A component of another trip is a mistake of the caller."""
+    if status not in ReviewStatus.values:
+        raise ValueError(f"no such review of a component: {status}")
+    with transaction.atomic():
+        trips.revision_in_force(trip)
+        try:
+            held = Component.objects.select_for_update().get(
+                pk=component.pk, request__trip_id=trip.id
+            )
+        except Component.DoesNotExist:
+            raise ValueError("the component is not a component of this trip") from None
+        held.review_status = status
+        held.save(update_fields=["review_status", "updated_at"])
+        component.review_status = held.review_status
+        return component
+
+
 # --- PR-19: what the host alone sets ---------------------------------------------
 
 # The members of a request item that the host alone sets. An item that
@@ -395,5 +417,6 @@ __all__ = [
     "create_request",
     "hash_text",
     "request_problems",
+    "review",
     "text_problems",
 ]

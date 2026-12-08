@@ -1236,6 +1236,8 @@ def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(wor
     handoff.context(world, trip)
     spec = text_spec(world, trip)
     component = services.add_text(spec, "Текст", provenance_value=L5)
+    # The written-once trigger is what stands in front of these updates; the
+    # shape constraints behind it refuse them too when the value is bent.
     for change in (
         {"cache_key": "abc"},
         {"cache_key": "g" * 64},
@@ -1257,6 +1259,82 @@ def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(wor
     )
     assert lifecycle.remember_inputs(spec, "a" * 64).cache_key == "a" * 64
     assert ComponentRequest.objects.get(pk=spec.pk).cache_key == "a" * 64
+
+
+def test_a_component_is_written_once(world, trip):
+    """What a component was made from, what it holds and what named it are
+    written once, when the row is made (spec/04: immutable source refs): the
+    model refuses the write, and the database refuses it for every other
+    path. What the review made of it and that it was switched off are the
+    one writes a row that exists takes; a correction makes a new component
+    (ADR-0048)."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    component = services.add_text(spec, "Текст", provenance_value=L5)
+    for change in (
+        {"origin": Origin.PHOTO_CROP},
+        {"content_hash": "b" * 64},
+        {"source_refs": ["asset:p01"]},
+        {"text": "Другой текст"},
+        {"file_key": "f/forbidden"},
+        {"type": "T01"},
+        {"request_id": uuid.uuid4()},
+    ):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Component.objects.filter(pk=component.pk).update(**change)
+        with pytest.raises(RuntimeError), transaction.atomic():
+            component.save(update_fields=["text"])
+        with pytest.raises(RuntimeError), transaction.atomic():
+            component.save()
+    assert Component.objects.get(pk=component.pk).text == "Текст"
+
+    # The one write beside the switching off: what the review made of it --
+    # through the service, and never beside it.
+    reviewed = services.review(trip, component, "rejected")
+    assert Component.objects.get(pk=component.pk).review_status == "rejected"
+    assert reviewed.review_status == "rejected" and component.review_status == "rejected"
+    assert refs.resolve(trip.id, component_ref(component), revision=1).verdict is Verdict.INACTIVE
+    with pytest.raises(ValueError, match="no such review"):
+        services.review(trip, component, "maybe")
+    other = another_trip()
+    with pytest.raises(ValueError, match="not a component of this trip"):
+        services.review(other, component, "accepted")
+
+    # A component leaves only with its trip: not by hand.
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Component.objects.get(pk=component.pk).delete()
+    assert Component.objects.filter(pk=component.pk).exists()
+
+
+def test_a_request_is_born_a_candidate(world, trip):
+    """No request comes into the world approved, queued, ready, failed or
+    excluded: the host stores a candidate, and the moves happen after (the
+    INSERT the status trigger did not look at before, ADR-0048)."""
+    handoff.context(world, trip)
+    revision = trip.revisions.get(number=trip.current_revision)
+    fields = {
+        "trip": trip,
+        "revision": revision,
+        "producer": "L5",
+        "type": "T07",
+        "role": "story",
+        "subject_ref": "asset:p01",
+        "scope_ref": "asset:p01",
+        "source_refs": ["answer:a05"],
+        "payload": {"source_refs": ["answer:a05"], "text": "x"},
+        "description": "A photo of the example.",
+        "visual_constraints": [],
+        "priority": "normal",
+        "dependencies": [],
+        "spec_version": VERSION,
+    }
+    for status in STATUSES:
+        if status == RequestStatus.CANDIDATE:
+            continue
+        with pytest.raises(IntegrityError, match="born a candidate"), transaction.atomic():
+            ComponentRequest.objects.create(**fields, status=status)
+    born = ComponentRequest.objects.create(**fields, status=RequestStatus.CANDIDATE)
+    assert ComponentRequest.objects.get(pk=born.pk).status == "candidate"
 
 
 def test_source_links_say_what_a_component_was_made_from(world, trip):
