@@ -25,6 +25,8 @@ THE_COLUMNS = {
     "input_tokens",
     "output_tokens",
     "reasoning_tokens",
+    "input_bound",
+    "output_bound",
     "price_snapshot",
     "estimated_cost_usd",
     "actual_cost_usd",

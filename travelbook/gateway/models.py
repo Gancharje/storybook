@@ -127,6 +127,13 @@ class ModelCall(models.Model):
     # The reasoning tokens the provider reported inside the completion usage.
     reasoning_tokens = models.PositiveIntegerField(null=True, blank=True)
 
+    # The bound the estimate was made with (ruling G): the input in tokens --
+    # one per UTF-8 byte of the text, the framing of every message and the
+    # planning value of a picture -- and the output the request asks for.
+    # Nothing the provider reported; PR-07's cap on tokens counts it.
+    input_bound = models.PositiveIntegerField(null=True, blank=True)
+    output_bound = models.PositiveIntegerField(null=True, blank=True)
+
     # The dated prices the estimate was made with, and their source: the
     # candidate values of the snapshot, never a measured price.
     price_snapshot = models.JSONField(default=dict)

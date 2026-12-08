@@ -45,6 +45,8 @@ class Migration(migrations.Migration):
                 ("input_tokens", models.PositiveIntegerField(blank=True, null=True)),
                 ("output_tokens", models.PositiveIntegerField(blank=True, null=True)),
                 ("reasoning_tokens", models.PositiveIntegerField(blank=True, null=True)),
+                ("input_bound", models.PositiveIntegerField(blank=True, null=True)),
+                ("output_bound", models.PositiveIntegerField(blank=True, null=True)),
                 ("price_snapshot", models.JSONField(default=dict)),
                 ("estimated_cost_usd", models.DecimalField(decimal_places=8, max_digits=20)),
                 (

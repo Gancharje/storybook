@@ -42,14 +42,18 @@ all three -- or an ``ApiError``. In order:
    fault of the gateway, never a settlement.
 6. The answer of the accepted attempt goes back to the layer.
 
-An estimate is an upper bound and never an actual. Actual usage is only what
-the provider reported; an actual cost comes from that usage and the price
-snapshot, or from a cost the provider returned. Where nothing was reported
-the actual stays unknown (null) and the estimate is what the budget keeps.
-Two figures of cost are kept, never one (ruling F): the cost computed from
-the reported usage at the prices of the snapshot -- what the budget settles
-at -- and the cost the provider itself stated, ``provider_cost_usd``
-beside it.
+An estimate is an upper bound and never an actual (ruling G): one token per
+UTF-8 byte of the text, the framing of every message on top, and the
+planning value of the handoff for a picture -- 2,270 tokens, kept until the
+live gate measures the real one. The bounds are written on the row
+(``input_bound``, ``output_bound``), where PR-07's cap on tokens counts
+them. Actual usage is only what the provider reported; an actual cost comes
+from that usage and the price snapshot, or from a cost the provider
+returned. Where nothing was reported the actual stays unknown (null) and
+the estimate is what the budget keeps. Two figures of cost are kept, never
+one (ruling F): the cost computed from the reported usage at the prices of
+the snapshot -- what the budget settles at -- and the cost the provider
+itself stated, ``provider_cost_usd`` beside it.
 
 The log gets categories, attempts and -- for a fault of the gateway -- the
 frames of the traceback. It never gets a prompt, an answer, an image, a
@@ -225,10 +229,11 @@ ATTEMPTS_EXHAUSTED_MESSAGE = (
 
 
 def text_tokens(text: str) -> int:
-    """An upper bound of the tokens of a text: one per character -- a Cyrillic
-    character is one token, by the convention of the handoff, and no alphabet
-    of the project uses more -- and the framing of the message on top."""
-    return len(text) + MESSAGE_TOKENS
+    """An upper bound of the tokens of a text (ruling G): one per UTF-8 byte
+    -- a byte is never fewer than a token, whatever the alphabet, so the
+    bound holds for Cyrillic, for Greek and for a text with emoji -- and the
+    framing of the message on top."""
+    return len(text.encode("utf-8")) + MESSAGE_TOKENS
 
 
 def estimate(prompt: Prompt, *, repair: str = "") -> tuple[int, int]:
@@ -532,7 +537,8 @@ class _Completer:
                 built = messages(prompt.system, prompt.user, prompt.images, repair=note)
             input_tokens, output_tokens = estimate(prompt, repair=note)
             # 2. The row, prepared, with the estimate -- bounded like every
-            # figure of the gateway.
+            # figure of the gateway. The bounds themselves are on the row:
+            # PR-07's cap on tokens counts them (ruling G).
             call = ModelCall.objects.create(
                 job_id=job_pk,
                 operation=operation,
@@ -541,6 +547,8 @@ class _Completer:
                 request_fingerprint=digest,
                 prompt_version=version,
                 config_version=config_version,
+                input_bound=input_tokens,
+                output_bound=output_tokens,
                 price_snapshot=snapshots,
                 estimated_cost_usd=_figure(
                     price.cost(input_tokens=input_tokens, output_tokens=output_tokens),

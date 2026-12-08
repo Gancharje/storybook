@@ -144,6 +144,9 @@ def test_a_valid_answer_is_one_attempt_prepared_with_the_estimate_and_settled(sn
     assert row.price_snapshot == config.prices(FLASH).snapshot(FLASH)
     assert row.price_snapshot["version"] == "synthetic-test-snapshot-1"
     assert row.price_snapshot["source"] == "synthetic test source"
+    # The bounds the estimate was made with, on the row for PR-07's cap.
+    assert row.input_bound == completer.estimate(review())[0]
+    assert row.output_bound == config.OUTPUT_TOKENS["l5_review"] == 4000
     assert row.provider_request_id == "chatcmpl_1" and row.duration_ms == 42
     assert row.started_at is not None and row.finished_at is not None
     assert len(row.request_fingerprint) == 64
@@ -171,15 +174,29 @@ def test_a_valid_answer_is_one_attempt_prepared_with_the_estimate_and_settled(sn
 def test_the_estimate_is_an_upper_bound_of_tokens_at_the_prices_of_the_snapshot(snapshot):
     prompt = review(system="Синтетическая системная инструкция", user="Кириллический текст.")
     used, bound = completer.estimate(prompt)
-    # One token per character (a Cyrillic character is one) and the framing.
-    assert used == len(prompt.system) + 16 + len(prompt.user) + 16
-    assert used == 86 and bound == config.OUTPUT_TOKENS["l5_review"] == 4000
-    assert cost_of(prompt) == Decimal("0.00604300")  # (86 x 0.5 + 4000 x 1.5) / 1e6
+    # One token per UTF-8 byte (a Cyrillic character is two of them) and the
+    # framing of every message: bytes are never fewer than tokens (ruling G).
+    assert used == len(prompt.system.encode("utf-8")) + 16 + len(prompt.user.encode("utf-8")) + 16
+    # More than one token a character: the byte bound is above the reading
+    # the handoff used before it.
+    assert used > len(prompt.system) + len(prompt.user) + 32
+    assert bound == config.OUTPUT_TOKENS["l5_review"] == 4000
+    expected = (used * Decimal("0.5") + 4000 * Decimal("1.5")) / Decimal(1_000_000)
+    assert cost_of(prompt) == expected.quantize(CENTS)
 
     with_picture, _ = completer.estimate(
         review(system=prompt.system, user=prompt.user, images=(Image(b"x", "image/png"),))
     )
     assert with_picture - used == completer.PHOTO_TOKENS == 2270
+
+
+def test_the_bound_holds_for_text_of_four_byte_characters():
+    emoji = "Синтетика 😀"
+    bound = completer.text_tokens(emoji)
+    # A four-byte character is four tokens at the bound: it covers whatever
+    # the provider counts, never fewer.
+    assert bound == len(emoji.encode("utf-8")) + completer.MESSAGE_TOKENS == 39
+    assert bound >= len(emoji)  # tokens are never more than characters here
 
 
 # --- 2. An invalid output and the one repair -----------------------------------------------
