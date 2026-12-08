@@ -118,6 +118,13 @@ def content_type(suffix: str) -> str:
     return SUFFIX_TYPES[suffix]
 
 
+def shaped_like_key(value: object) -> bool:
+    """Whether a value has the form of a key of the store, whether or not it
+    is one: the grammar a builder's output is checked against where it must
+    not carry an address of a file."""
+    return isinstance(value, str) and _KEY.fullmatch(value) is not None
+
+
 class PrivateStorage(abc.ABC):
     """What a private storage backend does. Keys come from ``new_key``."""
 
