@@ -1900,3 +1900,218 @@ source nobody cited; the range of units per job; the prompt telling the model
 the tolerance of the word bands — with the measured bands of PR-23. The rule
 of the quoted passages is no longer open: the next version of the writer's
 prompt carries it (item 12).
+
+## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
+
+*Status: accepted (PR-16, fix round)*
+
+**Context.** The independent review of PR-16 found that a redelivered job paid
+for a second plan and stored it, that the model was paid before the trip's
+state was checked, that a protected hero was "carried" by a request that only
+mentioned it among its sources, that a snapshot no plan could satisfy was
+paid for all the same, that whatever the builder returned was sent to the
+model whole, and that the plan's tables had no written-once trigger of their
+own.
+
+**Decision.**
+
+1. One job, one plan, one paid call. `EditorialPlan.job_id` is a nullable
+   unique id (no foreign key until the runner exists). The handler answers a
+   delivered job from the database before it builds anything; `apply_plan`
+   stores the job id in the plan's own transaction, under the trip lock; the
+   `model_call_id` lookup stays as the second guard. A plan for one call made
+   for another trip or input is refused with 422 `invalid_contract` and the
+   path `$.model_call_id`; a redelivery of the job is answered whatever its
+   input says now. The concurrency caveat: two live handlers of one job can
+   both pay -- one plan is stored, and the second payment is stopped only by
+   the key of one logical call that the gateway makes (PR-06); a concurrent
+   test of that key lives there, with the lease of the runner (PR-05) to
+   outlast the transport.
+2. Check first, pay second. The handler runs
+   `trips.services.revision_in_force` before it reads the snapshot; the
+   service keeps the authoritative check inside its transaction. A trip that
+   moved on or was deleted is 409 with nothing asked of the model.
+3. What "carrying" means. A protected asset or object is carried by an
+   available visual request whose subject it is (a request record that names
+   no subject keeps the wider rule: everything it mentions); a protected
+   story is carried by a unit scoped to it, or by one of its text specs that
+   cites it or is about it -- never by a name in the unit's own sources.
+4. A snapshot no plan can satisfy is refused before the call (422
+   `invalid_input`, the path named): a protected asset or object that no
+   available request can carry, and any protected `component:` or `unit:`
+   reference, which was skipped in silence before.
+5. The three tables of a plan are written once in the database as well: a
+   trigger refuses every `UPDATE`, and every `DELETE` but the deletion of an
+   inactive or gone trip, reached through the plan a row belongs to. The
+   editorial twin of the evidence trigger (ADR-0032, item 6).
+6. The model is sent the contract and nothing else: only the twelve keys of
+   spec/03 are serialised, whatever the builder returns; a value shaped like
+   a key of the private storage (the grammar of `core.storage`) is refused
+   with its path, and an address under a key of the builder that names a
+   reference, a key, a path or an address -- never under the free text of
+   the person; the snapshot names the trip and the revision it was built
+   for, and a snapshot of another trip or revision, or one that names
+   nothing at all, is refused by `make_plan` before the call and by
+   `apply_plan` before anything is read -- with no trip id in the payload.
+7. Compaction never keeps less than `KEEP_CHARS` of a beginning, and the
+   last rung of the ladder keeps `KEEP_CHARS`, not nothing; below the bound
+   at that floor the snapshot is refused with the count against the bound.
+8. `supersedes` stays `RESTRICT` where the evidence of knowledge uses
+   `CASCADE`: a replaced plan stays as long as its successor, and both leave
+   with the deleted trip.
+9. The owners are asked about the records of the kinds they answer for, when
+   the snapshot names its trip and revision, and their two verdicts are told
+   apart as the reference registry tells them apart: a record of another
+   trip, or none at all, refuses the snapshot with the reference named; a
+   record no longer in force is left out of what is sent, and the omission
+   is recorded -- the count per kind and the references in the compaction of
+   the plan, and one warning line with kinds and counts only. A kind without
+   an owner is left as it is; the builders of PR-15 answer for the rest at
+   integration, with one query per kind there.
+10. `current_plan` is a read and takes nothing: one query, no lock -- the
+    active trip, the revision in force read from the database, never from
+    the instance; a deleted trip answers None, and a read of what is gone is
+    404 by the rule of inaccessible objects, never 409.
+11. What the records keep as it was typed is one shared rule (S1), said by
+    the validators of an answer and said again, with the same words, by the
+    services that write what the answer asked for. Its home moves to
+    `travelbook/core/text.py` (PR-08, the first of the lanes to merge):
+    `contracts.checks` holds the rule for now and hands it on there, and the
+    call sites of `catalog`, `knowledge` and `editorial` call it through it.
+    `trips` keeps a NAME clause on top of the rule: a trip's name is one
+    line, and a line break and a tabulator are refused there by design --
+    stricter than the rule, which keeps them.
+
+**Consequences.** A job delivered twice is answered from the database: one
+plan is stored, whatever the gateway answers. The caveat of item 1 holds:
+two live handlers of one job can both pay, and the second payment is
+stopped only by the gateway's key for one logical call. The host refuses a
+snapshot whose protected records are gone rather than paying for a plan
+that cannot be accepted. The tests of the round stand in for three
+neighbours that do not exist yet -- the runner (PR-05), the gateway
+(PR-06/07) and the snapshot builder (PR-15) -- and for the owners, which
+answer in force for every record the synthetic fixtures name. The character
+bound is a stand-in for the token bound the gateway verifies (PR-07). The
+structural keys of the snapshot -- the names and suffixes this lane takes
+for "a key, a path, an address and the lists of them" -- are this lane's
+guess until PR-15 names its own; they give way there, with a contract test
+on its real output, lists of file keys included.
+
+**What is left open.** The detail batches of spec/03: the compact manifest
+says what was cut, and nothing of it is retrievable in this pull request; a
+contract test on the real output of PR-15, the token bound, and the
+registration site of the handler are rebase items.
+## ADR-0047 — The review blocks the flow, not the person; one review per round; the approval is of one revision
+
+*Status: accepted (PR-18)*
+
+**Context.** PR-18 wires the review of L5 into the job flow and gives the
+owner the manuscript page and the Generate and Approve endpoints. The
+reviewer is a call of the model, and what the model says is a finding, never
+a proof ("model reviewer not proof, human gate", spec/03); the code proves
+what it can check against the originals -- an invented quotation (now on its
+own, not only when the model flags one) and a protected source no text
+cites. The independent review of the first state of the branch found that a
+critical remark of the model alone failed the review job and left the owner
+no way forward, that a trip could be approved once ever, that a repair round
+could pay for several reviews of one text, and that a plan job running again
+paid for a second plan. This lane runs against an older `main`: no jobs app
+and no gateway; the queue, the request record and the completer are the
+stand-ins of `tests/`.
+
+**Decision.**
+
+1. The status machine. The flow reports of the jobs of a revision, and the
+   manuscript state answers with one of: `empty`, `running`, `waiting`,
+   `stopped`, `failed`, `blocked`, `ready`, `approved`. A FAILED job decides
+   the state only while it is the latest of its logical step -- and for a
+   write, only while the round still waits for the unit it named: a failure
+   of a plan a later plan replaced decides nothing. `blocked` is a state,
+   not a failure: a review that finds a critical issue no bounded step can
+   cure ends its job done, keeps the review, and the state says what the
+   owner can and cannot do about it.
+2. Block the flow, not the person. A block is `proven` when it rests on a
+   fault the code checked -- a quotation that is in no answer cited for it,
+   or a protected source no text cites (spec/05 invariants): the text cannot
+   be approved (409 `blocked`), no acknowledgement carries it, and the page
+   names the rule and the way out -- a correction, a new revision. A block
+   on the critical remarks of the model alone is `unproven`: the review ends
+   done, the page shows each remark as the word of the model the program did
+   not check, and the owner can approve on one explicit confirmation.
+3. The acknowledgement. `approve` takes `acknowledge_review` (the id of the
+   review in force) and `acknowledge_issues` (the ids of its open critical
+   remarks of the model; an issue's id is its place in the review, and a
+   review is written once, so the places are stable). The approval is
+   recorded only when both name exactly that review and exactly those issues
+   (409 `critical_unacknowledged`); when no such remark is open, both stay
+   absent. `Approval.acknowledged_review` and `Approval.acknowledged_issues`
+   keep what the owner read -- a record, never a proof of the text.
+4. One review job per round. The review job is keyed by
+   `{"plan_id", "after": the number of the last review}`. The write that
+   completes the manuscript and each repair of a round ask for one job; a
+   review delivered before its round is over ends stale and asks nothing,
+   and the step that ends the waiting asks again under the same key.
+   `text_hash` names the words of the text, not the write that holds them:
+   identical words are not reviewed again, whatever wrote them.
+5. A plan job that runs again finds its plan by its input before the
+   completer is asked: a first plan is the plan of this revision with the
+   same `input_hash` and no predecessor; a replan is the plan that
+   superseded the plan of the review the job names. Only the writes still
+   missing are enqueued. A write step is done when a write of its unit
+   answers the review it is for (`Manuscript.objects.filter(unit=unit,
+   answers=review).exists()`), and a repair is asked for a critical or a
+   major issue only; a minor one stays a warning.
+6. The approval is of one revision (`Approval.objects.filter(trip_id,
+   revision)`): a correction is approved on its own. The approver is the
+   user of the request, checked against the owner under the lock of the
+   trip; the replay of a generate or an approve is read under the same lock.
+   `approved` is said of the text in force only while it hashes to
+   `Approval.input_hash`; otherwise the page says the approved text was an
+   earlier one.
+7. What the reviewer sees: the plan, the whole manuscript in force, and the
+   originals of the answers the text cites plus what the user protected --
+   and nothing else. A contradiction with evidence the text does not cite is
+   outside what one review can find; that is left to the human gate.
+8. A manuscript that does not fit one review call is refused whole, with
+   422 `invalid_input`, the characters and the bound named, and the message
+   says what does not fit -- it never blames the contract. There is no
+   batching in this pull request.
+9. The replan is blind: the planner is not told which protected source was
+   missing; the plan prompt is the baseline and is not edited here.
+10. The bounds are settings with the spec values as defaults and no ceiling
+    in config (`L5_MAX_REPAIRS_PER_UNIT`, `L5_MAX_REPLANS`); they are not
+    part of the per-revision limits snapshot. What was used is read from the
+    rows. The snapshot and a ceiling are checked at the integration.
+
+**Hooks shaped for the stand-ins (replaced at the rebase).**
+`services._close_interview` and `flow.jobs()` (the lazy import of the job
+services), the payload and the result in what the runner's `progress`
+reports, and the idempotency record of `editorial.idempotency` standing for
+the request record of the trips. Main's jobs services replace them; the
+review's integration list is the Lead's work at the rebase, item by item
+(here, as the review numbers them): 1. delete `editorial/idempotency.py` for
+`trips.idempotency_key`, `trips.request_fingerprint` and
+`trips.answer_request`; 2. rewrite `flow._jobs_of` and `flow_status` against
+main's `progress` shape (`{revision, counts, running, failed, latest}`);
+3. map the status names (`succeeded`, `canceled`, `paused`); 4. map the
+error shape (text `error`, `error_code` and `retryable` separate); 5. call
+the retry as `retry(trip, job_id)`; 6. the enqueue semantics (main returns
+an existing job as it is); 7. register the handlers at start-up; 8. read
+`retryable` from the runner; 9. use `checkpoint` and `job.result`, and
+rewrite the redelivery tests against the real runner; 10. decide the phase
+moves against main's `trips.move_phase` table.
+
+**Consequences.** The model can stop a text but cannot fail it: what the
+model alone says waits for the owner, and what the code proved blocks
+without an exit inside the revision. A paid call is made only for a step
+whose effect is not already stored, however often a job is delivered.
+PE-19 and PE-20 are exercised offline through the scripted reviewer; PE-21
+stays `not_run` for the model, and its orchestration test follows the
+behaviour of this decision -- a block on the word of the model is a state
+the owner answers for, and nothing calls it a failure the specification
+mandates. The full live path (review, generate, approve against the real
+gateway and runner) is waiting for integration, like every lane's module.
+The independent review found 3 high, 5 medium and 12 low findings; this
+round fixes the high and medium ones and the low ones in its scope, each
+with a regression test, and records the rest as integration work
+(`docs/evidence/pr-18/README.md`).
