@@ -53,6 +53,7 @@ from travelbook.core.storage import new_key
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Memory, ObjectCandidate
+from travelbook.trips.models import Asset
 
 pytestmark = pytest.mark.django_db
 
@@ -738,6 +739,38 @@ def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
     assert photo.resolved["asset_id"] == {"ref": "asset:p01", "readable": False}
     assert photo.records == {} and photo.sources == ("asset:p01",)
     assert evidence.read(trip.id, ["asset:p01", "funnel:trip_context", "claim:option0"], 1) == {}
+
+
+def test_a_photo_is_read_from_its_asset(world, trip):
+    """A photo has a model since PR-04: what a request reads of it is its
+    pixels, its size and its format, and nothing is invented beside (ADR-0048;
+    the review's asset branch)."""
+    handoff.context(world, trip)
+    revision = trip.revisions.get(number=trip.current_revision)
+    asset = Asset.objects.create(
+        trip=trip,
+        revision=revision,
+        ordinal=1,
+        name="p01.jpg",
+        original_key=f"{trip.id}/original/{uuid.uuid4()}.jpg",
+        proxy_key=f"{trip.id}/proxy/{uuid.uuid4()}.jpg",
+        thumbnail_key=f"{trip.id}/thumbnail/{uuid.uuid4()}.jpg",
+        width=4000,
+        height=3000,
+        byte_size=123456,
+        content_hash="a" * 64,
+        format="jpeg",
+    )
+    ref = f"asset:{asset.pk}"
+    request = services.create_request(
+        trip,
+        item("V01", "hero", {"asset_id": ref}, subject_ref=ref, scope_ref=ref, source_refs=[ref]),
+        producer="host",
+    )
+    found = artwork.materialize(trip, request)
+    said = {"width": 4000, "height": 3000, "byte_size": 123456, "format": "jpeg"}
+    assert found.evidence == () and found.records[ref] == said
+    assert found.resolved["asset_id"] == {"ref": ref, "readable": True, **said}
 
 
 # --- The cache key --------------------------------------------------------------
