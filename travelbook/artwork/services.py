@@ -1,6 +1,6 @@
 """The lifecycle of a request where it needs the evidence and the capabilities.
 
-``lifecycle.services`` moves a request and guards the move with what the records
+``catalog.lifecycle`` moves a request and guards the move with what the records
 of the trip can say; it reads no knowledge record and knows no capability.
 This module adds the two, in the order the planner uses them:
 
