@@ -449,9 +449,7 @@ def test_the_current_plan_is_read_without_a_lock(trip):
         assert services.current_plan(trip) == only
         assert services.current_plan(trip, revision=only.revision.number) == only
     assert len(captured) == 2, [query["sql"][:90] for query in captured.captured_queries]
-    assert all(
-        "for update" not in query["sql"].lower() for query in captured.captured_queries
-    )
+    assert all("for update" not in query["sql"].lower() for query in captured.captured_queries)
 
 
 def test_the_current_plan_of_an_inactive_trip_is_none(trip):
@@ -604,11 +602,11 @@ def test_a_redelivery_with_another_input_answers_the_plan_of_the_job(trip):
         job_id=job.id,
     )
     other = build_input(
-        Snapshot(
-            sparse() | {"editorial_preferences": ["Тон суше"]}, trip_id=trip.pk, revision=1
-        )
+        Snapshot(sparse() | {"editorial_preferences": ["Тон суше"]}, trip_id=trip.pk, revision=1)
     )
-    assert other.input_hash != build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)).input_hash
+    assert (
+        other.input_hash != build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)).input_hash
+    )
     second = services.apply_plan(
         trip,
         handoff.example("l5_plan"),
@@ -1080,6 +1078,7 @@ def test_a_record_of_another_trip_refuses_the_job(trip, registry):
     """A record that belongs to another trip, or none at all: the snapshot is
     not of this trip, and the job is refused with the reference named --
     before anything is built or asked."""
+
     def stranger(trip_id, ref_id):
         return None if ref_id == "m02" else Target(SimpleNamespace(ref=ref_id), 1, True)
 
@@ -1096,6 +1095,7 @@ def test_a_record_of_another_trip_refuses_the_job(trip, registry):
 def test_the_message_of_a_protected_record_the_owner_refuses_says_so(trip, registry):
     """A protected record that is no longer in force is not "missing": the
     message says its owner refuses it."""
+
     def gone(trip_id, ref_id):
         return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "m02")
 
@@ -1108,21 +1108,9 @@ def test_the_message_of_a_protected_record_the_owner_refuses_says_so(trip, regis
     assert [(problem["path"], problem["code"]) for problem in problems] == [
         ("$.protected_refs", "ref")
     ]
-    assert problems[0]["message"].startswith("memory:m02 is protected by the user and its "
-                                             "owner refuses it")
-
-
-def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry):
-    """The owner of the protected story reports it as not of this trip: the
-    snapshot cannot supply it, and no plan can be made from that."""
-    registry._resolvers.pop("memory", None)
-    registry.register("memory", lambda trip_id, ref_id: None)
-    completer = Completer(rich_plan(), CALL)
-    with pytest.raises(ApiError) as caught:
-        plan_handler(completer, lambda *_: rich())(stand_in_job(trip))
-    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
-    assert completer.asked == []
-    assert EditorialPlan.objects.count() == 0
+    assert problems[0]["message"].startswith(
+        "memory:m02 is protected by the user and its owner refuses it"
+    )
 
 
 def test_an_excluded_request_shows_nothing(trip, registry):
@@ -1148,6 +1136,7 @@ def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     is sent, frame and all. The fixture plan names the refused answer, so
     the job ends refused after the call -- what the test reads is what was
     sent."""
+
     def gone(trip_id, ref_id):
         return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "t01")
 

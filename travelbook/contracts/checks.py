@@ -55,6 +55,7 @@ def named(character: str) -> str:
     """The code point of a refused character, as a refusal of it names it."""
     return f"U+{ord(character):04X}"
 
+
 # The members of an output that hold a typed reference, or a list of them.
 # Names that end in ``_ref`` or ``_refs`` are references everywhere in the
 # contracts; the others are named one by one. Not every ``id`` is one: the id

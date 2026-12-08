@@ -534,6 +534,7 @@ def test_a_protected_story_marked_by_a_unit_that_does_not_carry_it_is_refused():
 def test_a_protected_story_is_carried_by_a_text_that_is_about_it():
     """A text whose subject or scope is the protected story carries it, even
     when the unit itself is scoped elsewhere and no text cites the story."""
+
     def about_it(plan):
         turn = unit(plan, "turn")
         turn["scope_ref"] = "topic:food"
