@@ -30,7 +30,7 @@ from travelbook.contracts.loader import digest, prompt, schema
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import unprocessable
 from travelbook.editorial.models import InputMode
-from travelbook.editorial.snapshot import COLLECTIONS, Snapshot, identity_of, reference_key
+from travelbook.editorial.snapshot import COLLECTIONS, KEYS, Snapshot, identity_of, reference_key
 from travelbook.editorial.validation import SCHEMA, plan_problems
 from travelbook.gateway.interface import Prompt
 
@@ -91,6 +91,12 @@ def _dumps(value: Any) -> str:
     )
 
 
+def _sent(view: Snapshot) -> dict:
+    """The twelve keys of the contract, and nothing else: whatever else the
+    builder returned is not sent to the model (spec/03)."""
+    return {key: view.data[key] for key in KEYS}
+
+
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -119,7 +125,8 @@ def _compact_input(view: Snapshot, complete: str, budget: int) -> tuple[str, dic
         for cut in CUT_LADDER:
             cut_texts: list[str] = []
             body = {}
-            for key, value in view.data.items():
+            for key in KEYS:
+                value = view.data[key]
                 if key not in COLLECTIONS:
                     body[key] = _cut(value, cut, cut_texts)
                     continue
@@ -187,7 +194,7 @@ def build_input(snapshot: Mapping | Snapshot, *, budget: int = INPUT_CHAR_BUDGET
     if not isinstance(budget, int) or budget <= 0:
         raise ValueError("the input bound is a positive number of characters")
     view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
-    complete = _dumps(view.data)
+    complete = _dumps(_sent(view))
     if len(complete) <= budget:
         user, mode, compaction = complete, InputMode.COMPLETE, None
     else:
