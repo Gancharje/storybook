@@ -143,16 +143,14 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
     if image.format != DECODED_AS[suffix]:
         raise Refused(NOT_AS_NAMED)
     if image.width * image.height > settings.MAX_IMAGE_PIXELS:
-        raise Refused(
-            f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels"
-        )
+        raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
     return Stored(key, suffix, content_hash, size, image.width, image.height, _alpha(image))
 
 
 __all__ = [
     "CATEGORIES",
-    "NO_ALPHA",
     "NOT_A_PDF",
+    "NO_ALPHA",
     "Refused",
     "Stored",
     "measure",

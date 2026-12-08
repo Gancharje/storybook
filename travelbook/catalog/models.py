@@ -264,6 +264,9 @@ class Component(models.Model):
             models.Index(fields=["cache_key"], name="catalog_component_cache"),
         ]
 
+    def __str__(self) -> str:
+        return f"{self.type} {self.role} ({self.origin})"
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             fields = kwargs.get("update_fields")
@@ -271,6 +274,3 @@ class Component(models.Model):
             if fields is None or not set(fields) <= self._CHANGEABLE:
                 raise RuntimeError("A component is written once; it is reviewed or switched off.")
         super().save(*args, **kwargs)
-
-    def __str__(self) -> str:
-        return f"{self.type} {self.role} ({self.origin})"

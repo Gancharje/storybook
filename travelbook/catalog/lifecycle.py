@@ -57,7 +57,7 @@ from travelbook.catalog.models import (
     ReviewStatus,
 )
 from travelbook.contracts.checks import EVIDENCE_KINDS, members
-from travelbook.contracts.problems import MAX_REPORTED, Problem, Problems, refusal
+from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import holding
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance

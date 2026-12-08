@@ -523,9 +523,7 @@ def test_a_scene_is_about_its_memory_and_rests_on_a_confirmed_action(world, trip
     )
     knowledge.add_claims(trip, Memory.objects.get(pk=Ref.parse(r["m01"]).id), observed)
     suppose = panel | {"action_claim_refs": [r["action"], str(knowledge_refs.claim_ref(observed))]}
-    assert read_again(trip, r, "V09", suppose) == [
-        ("$.payload.action_claim_refs[1]", "evidence")
-    ]
+    assert read_again(trip, r, "V09", suppose) == [("$.payload.action_claim_refs[1]", "evidence")]
 
 
 def test_a_map_has_no_edge_to_a_node_that_is_not_on_it(world, trip, r):
@@ -708,7 +706,9 @@ def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
     it -- not read as a claim nobody can find (ADR-0048)."""
     upper = "claim:" + str(Ref.parse(r["price"]).id).upper()
     assert upper != r["price"]
-    found = artwork.materialize(trip, wrong(trip, r, "I04", payloads(r)["I04"] | {"claim_ref": upper}))
+    found = artwork.materialize(
+        trip, wrong(trip, r, "I04", payloads(r)["I04"] | {"claim_ref": upper})
+    )
     assert codes(found.payload) == [
         ("$.payload.unit", "ungrounded"),
         ("$.payload", "period"),

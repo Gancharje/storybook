@@ -237,9 +237,7 @@ def _refused_to_make(found: Availability, request: ComponentRequest) -> ApiError
         "The request cannot be made here and now.",
         {
             "status": found.status,
-            "problems": [
-                problem.as_json() for problem in _reasons(found, request)[:MAX_REPORTED]
-            ],
+            "problems": [problem.as_json() for problem in _reasons(found, request)[:MAX_REPORTED]],
         },
     )
 
