@@ -10,9 +10,11 @@ needs. What the services make of them is tested in the files after this one.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.db import DataError, IntegrityError, connection, transaction
+from django.utils import timezone
 
 from tests.l1 import delete_trip
 from travelbook.core import refs
@@ -183,19 +185,46 @@ def test_a_trip_has_one_session_that_says_where_it_stands(trip):
 # --- What was shown does not change -----------------------------------------
 
 
-def test_the_row_of_a_prompt_takes_one_change_only(trip):
+def test_the_row_of_a_prompt_takes_the_changes_of_waiting_only(trip):
     row = prompt(session_of(trip))
     row.pending = False
     row.save(update_fields=["pending"])
-    assert not Interaction.objects.get(pk=row.pk).pending
+    # A prompt that stopped waiting without an answer was never answered.
+    kept = Interaction.objects.get(pk=row.pk)
+    assert (kept.pending, kept.answered_at) == (False, None)
 
-    row.pending = True
+    kept.pending = True
     with pytest.raises(RuntimeError, match="does not change"):
-        row.save()
+        kept.save()
     with pytest.raises(RuntimeError, match="does not change"):
-        row.save(update_fields=["shown"])
+        kept.save(update_fields=["shown"])
+    with pytest.raises(RuntimeError, match="does not change"):
+        kept.save(update_fields=["answered_at"])
     with pytest.raises(RuntimeError, match="not removed"):
-        row.delete()
+        kept.delete()
+
+
+def test_a_prompt_is_answered_as_it_stops_waiting_and_once(trip):
+    row = prompt(session_of(trip))
+    when = timezone.now()
+    # Not while it waits, and not without the moment.
+    row.answered_at = when
+    with pytest.raises(RuntimeError, match="only once"):
+        row.save(update_fields=["pending", "answered_at"])
+    row.pending = False
+    row.answered_at = None
+    with pytest.raises(RuntimeError, match="only once"):
+        row.save(update_fields=["pending", "answered_at"])
+
+    row.answered_at = when
+    row.save(update_fields=["pending", "answered_at"])
+    kept = Interaction.objects.get(pk=row.pk)
+    assert (kept.pending, kept.answered_at) == (False, when)
+
+    # And once only: the model lets the attempt through, the database does not.
+    kept.answered_at = when + timedelta(minutes=1)
+    refused_by_database(kept.save, update_fields=["pending", "answered_at"])
+    assert Interaction.objects.get(pk=row.pk).answered_at == when
 
 
 def test_the_database_refuses_a_change_to_what_was_shown(trip):
@@ -214,13 +243,32 @@ def test_the_database_refuses_a_change_to_what_was_shown(trip):
         refused_by_database(
             lambda: cursor.execute("DELETE FROM interview_interaction WHERE id = %s", [row.id])
         )
-        # Whether the prompt still waits is the one thing that may be written.
+        # When it was answered is not written while the prompt waits, ...
+        refused_by_database(
+            lambda: cursor.execute(
+                "UPDATE interview_interaction SET answered_at = now() WHERE id = %s", [row.id]
+            )
+        )
+        # ... only as it stops waiting, which is what may be written, ...
         with transaction.atomic():
             cursor.execute(
-                "UPDATE interview_interaction SET pending = false WHERE id = %s", [row.id]
+                "UPDATE interview_interaction SET pending = false, answered_at = now() "
+                "WHERE id = %s",
+                [row.id],
             )
+        # ... and never a second time.
+        refused_by_database(
+            lambda: cursor.execute(
+                "UPDATE interview_interaction SET answered_at = now() + interval '1 hour' "
+                "WHERE id = %s",
+                [row.id],
+            )
+        )
     kept = Interaction.objects.get(pk=row.pk)
     assert (kept.pending, kept.question_version, kept.shown) == (False, 7, row.shown)
+    assert kept.answered_at is not None
+    # A prompt that waits is not answered, from its first row.
+    refused_by_database(prompt, row.session, answered_at=timezone.now())
 
 
 def test_one_prompt_waits_at_a_time_and_one_answer_leads_to_one_prompt(trip):

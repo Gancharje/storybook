@@ -146,9 +146,13 @@ class Interaction(_OfTrip):
     has at most one pending prompt (the database refuses a second), and that
     one is the current interaction. It stays pending through a stop and is
     answered after the resume; under another plan it is stale for good.
+    ``answered_at`` is when its answer was written, and is written once, as
+    the prompt stops waiting; it stays empty for a prompt that was passed
+    over -- one that went stale -- and for one that waits still.
 
-    Written at the display. The one change a row takes is ``pending``: the
-    model refuses any other, and the database refuses again.
+    Written at the display. The changes a row takes are ``pending`` and, once
+    and with it, ``answered_at``: the model refuses any other, and the
+    database refuses again.
     """
 
     session = models.ForeignKey(
@@ -167,13 +171,16 @@ class Interaction(_OfTrip):
     digest = models.CharField(max_length=HASH_MAX_LENGTH)
     shown = models.JSONField()
     shown_at = models.DateTimeField(default=timezone.now)
+    answered_at = models.DateTimeField(null=True, blank=True)
     after = models.ForeignKey(
         "interview.Answer", null=True, on_delete=models.CASCADE, related_name="led_to"
     )
     pending = models.BooleanField(default=True)
 
-    # What may be written to a row that exists.
+    # What may be written to a row that exists: whether it is still pending,
+    # alone (a prompt that went stale) or with the moment it was answered.
     _CHANGEABLE = frozenset({"pending"})
+    _ANSWERED = frozenset({"pending", "answered_at"})
 
     class Meta:
         constraints = [
@@ -189,6 +196,11 @@ class Interaction(_OfTrip):
             models.UniqueConstraint(
                 fields=["session"], condition=Q(pending=True), name="interview_prompt_pending_once"
             ),
+            # A prompt that waits was not answered.
+            models.CheckConstraint(
+                condition=Q(pending=False) | Q(answered_at__isnull=True),
+                name="interview_prompt_waiting_unanswered",
+            ),
         ]
         indexes = [
             models.Index(fields=["funnel"], name="interview_prompt_funnel"),
@@ -200,9 +212,12 @@ class Interaction(_OfTrip):
     def save(self, *args, **kwargs):
         if not self._state.adding:
             fields = kwargs.get("update_fields")
-            # Only whether the prompt is still pending is written; nothing else.
-            if fields is None or set(fields) != self._CHANGEABLE:
+            # Only whether the prompt is still pending is written -- and once,
+            # as it stops waiting, when it was answered; nothing else.
+            if fields is None or set(fields) not in (self._CHANGEABLE, self._ANSWERED):
                 raise RuntimeError("What was shown does not change; only whether it is pending.")
+            if set(fields) == self._ANSWERED and (self.pending or self.answered_at is None):
+                raise RuntimeError("A prompt is answered as it stops waiting, and only once.")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
