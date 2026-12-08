@@ -364,9 +364,19 @@ JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
 # Lane B — PR-09
 # L2 groups all the photos of a trip in one call when they fit, and in chunks
 # with a reconciliation when they do not (spec/01). This is how many estimated
-# tokens one call may hold -- the instructions, what L1 saw of the photos and
-# the contract together. An estimate and not a provider limit: the context of
-# the candidate model is unverified (spec/07), so lower it when the verified
-# context is smaller. Nothing is ever cut to fit; a corpus that fits no chunk
-# fails with that reason (travelbook/knowledge/l2.py).
+# tokens one call may hold in all: the instructions, what L1 saw of the photos,
+# the contract, and the reserve the answer of the call keeps (L2_OUTPUT_TOKENS).
+# An estimate and not a provider limit: the context of the candidate model is
+# unverified (spec/07), so lower it when the verified context is smaller.
+# Nothing is ever cut to fit; a corpus that fits no chunk fails with that
+# reason (travelbook/knowledge/l2.py).
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
+# The answer of one call is reserved this many estimated tokens before the
+# input is planned, so that a corpus planned to the last token of the budget
+# cannot crowd out its own answer. An estimate and not a provider limit; the
+# measured numbers come with the live gate of PR-32.
+L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
+# A plan that needs more chunks than this is refused before the first call:
+# the calls would be paid one after another, and the complete index that the
+# reconciliation reads would not fit one call either. Nothing is cut to fit.
+L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)

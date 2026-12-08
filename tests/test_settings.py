@@ -107,6 +107,11 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert (settings.MAX_VISION_CONCURRENCY, settings.MAX_TEXT_CONCURRENCY) == (2, 2)
     assert settings.MAX_ART_CONCURRENCY == 2
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
+    # Lane B — PR-09: the budget of one call of L2, the reserve its answer
+    # keeps, and the chunks its corpus may be split into.
+    assert settings.L2_INPUT_TOKENS == 200_000
+    assert settings.L2_OUTPUT_TOKENS == 16_000
+    assert settings.L2_MAX_CHUNKS == 20
     # A person's own machine and a test run: anyone may sign up, with a checked passphrase.
     assert settings.SIGNUP_MODE == "open"
     assert settings.INVITE_VALID_DAYS == 14
@@ -319,6 +324,15 @@ def test_valid_configuration_has_no_problems():
         # number below one.
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": "many"}),
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": True}),
+        # The budget of one call of L2, the reserve its answer keeps and the
+        # chunks its corpus may be split into (PR-09).
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": 0}),
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": True}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": 0}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": "many"}),
+        ("L2_MAX_CHUNKS", {"L2_MAX_CHUNKS": 0}),
+        # The reserve is taken out of the budget of the same call.
+        ("L2_OUTPUT_TOKENS: larger than L2_INPUT_TOKENS", {"L2_OUTPUT_TOKENS": 200_001}),
     ],
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):
@@ -554,6 +568,22 @@ def test_a_malformed_number_stops_the_process_with_a_readable_message(name, valu
     )
     assert result.returncode != 0
     assert name in result.stderr and message in result.stderr
+
+
+def test_a_bad_budget_of_l2_stops_the_start_up(tmp_path):
+    """The token budgets of L2 are validated when Django starts, in every
+    process (PR-09): a bad value is refused before the first job reads it, not
+    as the failure of that job."""
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "L2_OUTPUT_TOKENS": "0",
+            "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
+        },
+    )
+    assert result.returncode != 0
+    assert "L2_OUTPUT_TOKENS" in result.stderr
 
 
 def test_a_relative_path_is_taken_from_the_project_root(tmp_path):
