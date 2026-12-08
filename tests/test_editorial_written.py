@@ -913,10 +913,46 @@ def test_the_database_refuses_a_block_out_of_place_or_a_spec_filled_twice(sparse
     for changes in (
         {"order": 1, "spec": story.spec, "component": story.component},  # the place of another
         {"order": 5, "spec": title.spec, "component": spare.component},  # the spec of another
+        # The third row is a spec of another unit, with a place of its own:
+        # what fires here is the links check alone. That a block's spec
+        # belongs to its manuscript's unit is the service's rule (next test).
         {"order": 5, "spec": spare.spec, "component": spare.component, "visual_links": "a:p"},
     ):
         with pytest.raises(IntegrityError), transaction.atomic():
             ManuscriptBlock.objects.create(manuscript=written, exact_quote=False, **changes)
+    assert written.blocks.count() == 2
+
+
+def test_a_block_fills_a_text_spec_of_its_own_unit(sparse_book):
+    """A block of one unit's manuscript never fills the spec of another unit.
+    The database cannot say it -- the unit of a spec lives in another table,
+    and a composite key would remake the plan's models -- so the service
+    refuses the pairing (422 ``invalid_input``), with valid visual links so
+    that this rule alone can refuse it."""
+    book = sparse_book
+    written = book.write(the_second(), "u02")
+    spare = book.write(the_first(), "u01").blocks.all()[1]  # the note of unit u01
+    assert spare.spec.unit != written.unit
+    with pytest.raises(ApiError) as caught:
+        manuscript.tied_specs({spare.spec.local_id: spare.spec}, written.unit)
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.message == manuscript.SPEC_OF_ANOTHER_UNIT
+    assert error.details == {
+        "unit_ref": str(unit_ref(written.unit)),
+        "text_specs": [spare.spec.local_id],
+    }
+    # The specs of the unit itself are tied as they were.
+    own = {spec.local_id: spec for spec in written.unit.texts.all()}
+    assert manuscript.tied_specs(own, written.unit) == own
+    # Through the service, the pairing cannot even reach a block: the
+    # validator refuses a spec the unit does not have.
+    foreign = the_second()
+    foreign["blocks"][1]["spec_local_id"] = spare.spec.local_id
+    with pytest.raises(ApiError) as reached:
+        book.write(foreign, "u02", call=uuid.uuid4())
+    assert (reached.value.code, reached.value.status) == ("invalid_contract", 422)
+    assert everything_stored(book.trip) == BOTH_UNITS  # the foreign write stored nothing
     assert written.blocks.count() == 2
 
 
