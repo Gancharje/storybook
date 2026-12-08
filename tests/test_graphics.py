@@ -16,6 +16,7 @@ import io
 import re
 import struct
 import zlib
+from itertools import combinations
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ from PIL import Image
 from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
 from travelbook.artwork.graphics import Refusal, Slot, render
-from travelbook.artwork.graphics.base import MIN_TYPE_MM, Graphic
+from travelbook.artwork.graphics.base import ACCENT, MIN_TYPE_MM, PAPER, Graphic
 from travelbook.artwork.graphics.icons import ICONS
 from travelbook.artwork.graphics.quantity import text as quantity_text
 from travelbook.artwork.graphics.svg import Document
@@ -298,9 +299,100 @@ def test_an_image_is_embedded_as_a_png_of_this_package_only():
 
 def test_the_map_draws_the_confirmed_nodes_and_their_relations():
     made = render(req("V11", CASES["V11"][0]), SLOT)
-    assert made.contents == CASES["V11"][1]
+    # The relations are drawn before the boxes (a label never erases a
+    # border), so the draw order differs from the payload's; the set is what
+    # the map says.
+    assert sorted(made.contents) == sorted(CASES["V11"][1])
     assert made.sources == ("claim:n1", "claim:n2", "claim:n3", "claim:e1", "claim:e2")
     assert_safe(made)
+
+
+def test_the_map_puts_every_relation_on_the_free_part_of_its_edge():
+    # Nine nodes and a back edge: the two relations of one pair of nodes
+    # cannot share a point, a label sits on the free part of its edge or off
+    # it, and the boxes are drawn over the labels, never under them -- no
+    # label rectangle meets a node box.
+    names = (
+        "Прага",
+        "Вена",
+        "Будапешт",
+        "Любляна",
+        "Загреб",
+        "Братислава",
+        "Краков",
+        "Дрезден",
+        "Варшава",
+    )
+    payload = {
+        "nodes": [
+            {"id": f"n{index}", "label": name, "source_refs": [f"claim:n{index}"]}
+            for index, name in enumerate(names, start=1)
+        ],
+        "edges": [
+            {"a": "n1", "b": "n2", "relation": "поезд", "source_refs": ["claim:e1"]},
+            {"a": "n2", "b": "n1", "relation": "обратно", "source_refs": ["claim:e2"]},
+            {"a": "n2", "b": "n3", "relation": "автобус", "source_refs": ["claim:e3"]},
+            {"a": "n4", "b": "n7", "relation": "машина", "source_refs": ["claim:e4"]},
+            {"a": "n8", "b": "n9", "relation": "пешком", "source_refs": ["claim:e5"]},
+        ],
+        "schematic": True,
+    }
+    slot = Slot(120.0, 90.0, "topic:t1")
+    made = render(req("V11", payload), slot)
+    assert_safe(made)
+    for relation in ("поезд", "обратно", "автобус", "машина", "пешком"):
+        assert relation in made.contents
+    boxes = _node_boxes(made)
+    assert len(boxes) == 9
+    halos = _label_halos(made)
+    assert len(halos) == 5
+    for halo in halos:
+        for box in boxes:
+            assert not _meet(halo, box), f"the label {halo} meets a node box {box}"
+    for first, second in combinations(halos, 2):
+        assert not _meet(first, second), f"two labels share one place: {first} {second}"
+    for halo in halos:
+        assert halo[0] >= 0 and halo[2] <= slot.width_mm
+        assert halo[1] >= 0 and halo[3] <= slot.height_mm
+
+
+def test_the_chart_draws_bars_proportional_to_their_values():
+    payload = {
+        "unit": "km",
+        "period": "Дни 1–3",
+        "items": [
+            {"label": "Пешком", "value": 8, "claim_ref": "claim:c4a"},
+            {"label": "Машиной", "value": 4, "claim_ref": "claim:c4b"},
+            {"label": "Поездом", "value": 2, "claim_ref": "claim:c4c"},
+        ],
+    }
+    made = render(req("I07", payload), SLOT)
+    bars = _accent_bars(made)
+    assert len(bars) == 3
+    assert bars[0] == pytest.approx(2 * bars[1])
+    assert bars[0] == pytest.approx(4 * bars[2])
+
+
+def test_a_value_of_zero_draws_no_bar():
+    payload = {
+        "unit": "km",
+        "period": "Дни 1–2",
+        "items": [
+            {"label": "Пешком", "value": 0, "claim_ref": "claim:c4a"},
+            {"label": "Машиной", "value": 6, "claim_ref": "claim:c4b"},
+        ],
+    }
+    made = render(req("I07", payload), SLOT)
+    assert len(_accent_bars(made)) == 1
+    assert "0" in made.contents  # the value is named exactly as it was given
+
+
+def test_a_negative_value_is_refused():
+    base = CASES["I07"][0]
+    payload = {**base, "items": [{**base["items"][0], "value": -5}, base["items"][1]]}
+    with pytest.raises(Refusal) as raised:
+        render(req("I07", payload), SLOT)
+    assert raised.value.code == "negative_value"
 
 
 def test_every_icon_of_the_vocabulary_renders():
@@ -693,6 +785,49 @@ def _oversized_header() -> bytes:
 def _text_nodes(graphic: Graphic) -> list[str]:
     root = strict.parse(graphic.svg)
     return [element.text or "" for element in root.iter("{http://www.w3.org/2000/svg}text")]
+
+
+def _rects(graphic: Graphic, where) -> list[tuple[float, float, float, float]]:
+    """The drawn rectangles as ``(left, top, right, bottom)``, in order."""
+    root = strict.parse(graphic.svg)
+    found = []
+    for element in root.iter("{http://www.w3.org/2000/svg}rect"):
+        if not where(element):
+            continue
+        x, y = float(element.attrib["x"]), float(element.attrib["y"])
+        width, height = float(element.attrib["width"]), float(element.attrib["height"])
+        found.append((x, y, x + width, y + height))
+    return found
+
+
+def _node_boxes(graphic: Graphic) -> list[tuple[float, float, float, float]]:
+    def a_box(element) -> bool:
+        return element.attrib.get("stroke") == ACCENT and element.attrib.get("fill") == PAPER
+
+    return _rects(graphic, a_box)
+
+
+def _label_halos(graphic: Graphic) -> list[tuple[float, float, float, float]]:
+    return _rects(graphic, lambda e: e.attrib.get("opacity") == "0.92")
+
+
+def _accent_bars(graphic: Graphic) -> list[float]:
+    root = strict.parse(graphic.svg)
+    return [
+        float(element.attrib["width"])
+        for element in root.iter("{http://www.w3.org/2000/svg}rect")
+        if element.attrib.get("fill") == ACCENT
+    ]
+
+
+def _meet(first, second) -> bool:
+    """Whether two rectangles overlap at all."""
+    return (
+        first[0] < second[2]
+        and second[0] < first[2]
+        and first[1] < second[3]
+        and second[1] < first[3]
+    )
 
 
 def _numbers_of_first_path(graphic: Graphic) -> list[float]:

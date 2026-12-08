@@ -119,6 +119,7 @@ class Refusal(ValueError):
     ``range`` the value of a rating lies outside the scale it names;
     ``missing_period`` a chart is drawn without the period of its values;
     ``incomparable_units`` values of different units are drawn on one axis;
+    ``negative_value`` a chart is asked to draw a value below its zero;
     ``unknown_icon`` the pictogram names no icon of the vocabulary;
     ``not_explicit_preference`` the favorite is not an explicit preference;
     ``anchor_subject`` the callout, its request and its slot disagree about

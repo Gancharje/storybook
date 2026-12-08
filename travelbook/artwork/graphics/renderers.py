@@ -501,7 +501,9 @@ def _swatches(request: object, slot: Slot, sources: Mapping | None) -> Graphic:
 
 
 def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
-    """I07: bars from the measured values of one period and one unit."""
+    """I07: bars from the measured values of one period and one unit. The
+    values are zero and above: a negative value is refused, not folded to a
+    length; a value of zero draws no bar."""
     payload = _payload(request)
     unit = _unit(payload)
     period = payload.get("period")
@@ -526,6 +528,11 @@ def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             raise Refusal("payload", "every value carries a label")
         if not quantity.is_number(value):
             raise Refusal("payload", "every value carries a finite number")
+        if value < 0:
+            raise Refusal(
+                "negative_value",
+                "a chart draws what was measured: its values are zero and above",
+            )
         if not isinstance(claim, str) or not claim:
             raise Refusal("payload", "every value carries its claim")
         rows.append((label, value, claim))
@@ -553,13 +560,14 @@ def _chart(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     row_h = (bottom - top) / len(rows)
     bar_h = min(row_h * 0.55, 7.0)
     small = min(head_size, row_h * 0.4)
-    largest = max(abs(value) for _label, value, _claim in rows) or 1.0
+    largest = max((value for _label, value, _claim in rows), default=0.0) or 1.0
     for index, (label, value, _claim) in enumerate(rows):
         y = top + row_h * index + (row_h - bar_h) / 2
         doc.text(label_w, y + bar_h * 0.78, label, size=small, anchor="end")
         doc.rect(bar_x, y, bar_max, bar_h, fill="none", stroke=HAIRLINE, stroke_width="0.3")
-        reach = max(0.6, bar_max * abs(value) / largest)
-        doc.rect(bar_x, y, reach, bar_h, fill=ACCENT)
+        reach = bar_max * value / largest
+        if reach > 0:
+            doc.rect(bar_x, y, reach, bar_h, fill=ACCENT)
         doc.text(
             bar_x + reach + 1.6, y + bar_h * 0.78, quantity.text(value), size=small, anchor="start"
         )
@@ -754,6 +762,118 @@ def _comparison(request: object, slot: Slot, _sources: Mapping | None) -> Graphi
     return _finish(doc, sources=_collected(row[2] for row in rows))
 
 
+# The rectangle a map label may occupy: grown node boxes, placed labels and
+# the slot itself must keep this much distance from it, in millimetres.
+_EDGE_CLEAR = 0.3
+# Where along an edge a label is looked for: the middle first, then outward,
+# always the same order -- no clock, no random.
+_T_SAMPLES = (0.5, 0.35, 0.65, 0.2, 0.8, 0.05, 0.95)
+# The perpendicular offsets of a label that has no free place on its edge:
+# one side, then the other, alternating, a bounded search.
+_K_STEPS = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)
+
+
+def _grown(box: tuple[float, float, float, float], margin: float):
+    x0, y0, x1, y1 = box
+    return (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
+
+
+def _span_inside(
+    x1: float, y1: float, x2: float, y2: float, box: tuple[float, float, float, float]
+) -> tuple[float, float] | None:
+    """The ``[t0, t1]`` of the segment from (x1, y1) to (x2, y2) inside the
+    box, or None when none of it is."""
+    t0, t1 = 0.0, 1.0
+    for start, delta, low, high in (
+        (x1, x2 - x1, box[0], box[2]),
+        (y1, y2 - y1, box[1], box[3]),
+    ):
+        if abs(delta) < 1e-9:
+            if start < low or start > high:
+                return None
+        else:
+            first, second = (low - start) / delta, (high - start) / delta
+            if first > second:
+                first, second = second, first
+            t0, t1 = max(t0, first), min(t1, second)
+    return (t0, t1) if t0 < t1 else None
+
+
+def _free_of(
+    rect: tuple[float, float, float, float],
+    boxes: list[tuple[float, float, float, float]],
+    placed: list[tuple[float, float, float, float]],
+    slot: Slot,
+) -> bool:
+    """Whether the rectangle meets no node box, no label placed before it,
+    and stays inside the slot."""
+    x0, y0, x1, y1 = rect
+    if x0 < 0.2 or y0 < 0.2 or x1 > slot.width_mm - 0.2 or y1 > slot.height_mm - 0.2:
+        return False
+    clear = _EDGE_CLEAR
+    for other in (*boxes, *placed):
+        ox0, oy0, ox1, oy1 = other
+        apart_x = x1 + clear <= ox0 or ox1 + clear <= x0
+        apart_y = y1 + clear <= oy0 or oy1 + clear <= y0
+        if not (apart_x or apart_y):
+            return False
+    return True
+
+
+def _label_anchor(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    from_box: tuple[float, float, float, float],
+    to_box: tuple[float, float, float, float],
+    boxes: list[tuple[float, float, float, float]],
+    placed: list[tuple[float, float, float, float]],
+    slot: Slot,
+    width: float,
+    height: float,
+) -> tuple[float, float, tuple[float, float, float, float]] | None:
+    """A free rectangle for one edge label: on the free part of the edge
+    first -- the part outside the node boxes grown by a margin, where no
+    label was placed before -- then offset perpendicular to the edge,
+    alternating sides. None when nothing fits."""
+    dx, dy = x2 - x1, y2 - y1
+    length = sqrt(dx * dx + dy * dy)
+    if length < 1e-9:
+        return None  # an edge to the node it starts at has no free part
+    px, py = -dy / length, dx / length
+    step = height + 1.6
+    # The free part: out of the box the edge starts at, before the box it
+    # ends at, both grown so a label on the edge keeps off the borders.
+    margin = height / 2 + 1.0
+    free_start, free_end = 0.0, 1.0
+    left = _span_inside(x1, y1, x2, y2, _grown(from_box, margin))
+    if left is not None:
+        free_start = max(free_start, left[1])
+    right = _span_inside(x1, y1, x2, y2, _grown(to_box, margin))
+    if right is not None:
+        free_end = min(free_end, right[0])
+    on_free = free_start < free_end
+
+    def at(share: float) -> tuple[float, float]:
+        return (x1 + share * dx, y1 + share * dy)
+
+    for k in _K_STEPS:
+        for share in _T_SAMPLES:
+            if k == 0:
+                if not on_free:
+                    continue
+                ax, ay = at(free_start + (free_end - free_start) * share)
+                cx, cy = ax, ay
+            else:
+                ax, ay = at(share)
+                cx, cy = ax + px * k * step, ay + py * k * step
+            rect = (cx - width / 2, cy - height / 2, cx + width / 2, cy + height / 2)
+            if _free_of(rect, boxes, placed, slot):
+                return (cx, cy, rect)
+    return None
+
+
 def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     """V11: the schematic of the confirmed nodes and edges, no geography."""
     payload = _payload(request)
@@ -832,10 +952,54 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     label_size = min(cell_h * 0.3, 3.4)
     box_w = min(cell_w * 0.86, 34.0)
     box_h = min(cell_h * 0.6, 12.0)
-    # first the edges, then the boxes over them, then the relations on top
+    # The relation is never written below the minimum type of spec/04; a
+    # grid too dense for it is refused below, not drawn small.
+    relation_size = max(MIN_TYPE_MM, min(3.4, cell_h * 0.22))
+    boxes = {
+        node_id: (cx - box_w / 2, cy - box_h / 2, cx + box_w / 2, cy + box_h / 2)
+        for node_id, (cx, cy) in positions.items()
+    }
+    # First the edges, then each relation on the free part of its edge, and
+    # the boxes last: a label can never erase a border, because the border is
+    # drawn after it. Nothing fits, the map is refused.
     for start, end, _relation in relations:
         (x1, y1), (x2, y2) = positions[start], positions[end]
         doc.line(x1, y1, x2, y2, stroke=INK_SOFT, stroke_width="0.4")
+    placed: list[tuple[float, float, float, float]] = []
+    for start, end, relation in relations:
+        (x1, y1), (x2, y2) = positions[start], positions[end]
+        halo_w = max(8.0, len(relation) * relation_size * _LETTER + 2.4)
+        halo_h = relation_size * 2
+        found = _label_anchor(
+            x1,
+            y1,
+            x2,
+            y2,
+            boxes[start],
+            boxes[end],
+            list(boxes.values()),
+            placed,
+            slot,
+            halo_w,
+            halo_h,
+        )
+        if found is None:
+            raise Refusal(
+                "does_not_fit",
+                f"the relation {relation!r} of the edge {start!r} - {end!r} "
+                "has no free place on this map",
+            )
+        cx, cy, rect = found
+        placed.append(rect)
+        doc.rect(cx - halo_w / 2, cy - halo_h / 2, halo_w, halo_h, fill=PAPER, opacity="0.92")
+        doc.text(
+            cx,
+            cy + relation_size * 0.36,
+            relation,
+            size=relation_size,
+            anchor="middle",
+            fill=INK_SOFT,
+        )
     for node_id, (cx, cy) in positions.items():
         doc.rect(
             cx - box_w / 2,
@@ -854,29 +1018,6 @@ def _map(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
             size=label_size,
             width=box_w - 2.0,
             anchor="middle",
-        )
-    # The relation is never written below the minimum type of spec/04; a
-    # grid too dense for it is refused below, not drawn small.
-    relation_size = max(MIN_TYPE_MM, min(2.6, cell_h * 0.22))
-    for start, end, relation in relations:
-        (x1, y1), (x2, y2) = positions[start], positions[end]
-        mid_x, mid_y = (x1 + x2) / 2, (y1 + y2) / 2
-        halo_w = max(8.0, len(relation) * relation_size * _LETTER + 2.4)
-        doc.rect(
-            mid_x - halo_w / 2,
-            mid_y - relation_size,
-            halo_w,
-            relation_size * 2,
-            fill=PAPER,
-            opacity="0.92",
-        )
-        doc.text(
-            mid_x,
-            mid_y + relation_size * 0.36,
-            relation,
-            size=relation_size,
-            anchor="middle",
-            fill=INK_SOFT,
         )
     return _finish(doc, sources=_collected(node_sources, edge_sources))
 
