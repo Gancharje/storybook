@@ -1289,3 +1289,117 @@ on its real output, lists of file keys included.
 says what was cut, and nothing of it is retrievable in this pull request; a
 contract test on the real output of PR-15, the token bound, and the
 registration site of the handler are rebase items.
+## ADR-0047 — The review blocks the flow, not the person; one review per round; the approval is of one revision
+
+*Status: accepted (PR-18)*
+
+**Context.** PR-18 wires the review of L5 into the job flow and gives the
+owner the manuscript page and the Generate and Approve endpoints. The
+reviewer is a call of the model, and what the model says is a finding, never
+a proof ("model reviewer not proof, human gate", spec/03); the code proves
+what it can check against the originals -- an invented quotation (now on its
+own, not only when the model flags one) and a protected source no text
+cites. The independent review of the first state of the branch found that a
+critical remark of the model alone failed the review job and left the owner
+no way forward, that a trip could be approved once ever, that a repair round
+could pay for several reviews of one text, and that a plan job running again
+paid for a second plan. This lane runs against an older `main`: no jobs app
+and no gateway; the queue, the request record and the completer are the
+stand-ins of `tests/`.
+
+**Decision.**
+
+1. The status machine. The flow reports of the jobs of a revision, and the
+   manuscript state answers with one of: `empty`, `running`, `waiting`,
+   `stopped`, `failed`, `blocked`, `ready`, `approved`. A FAILED job decides
+   the state only while it is the latest of its logical step -- and for a
+   write, only while the round still waits for the unit it named: a failure
+   of a plan a later plan replaced decides nothing. `blocked` is a state,
+   not a failure: a review that finds a critical issue no bounded step can
+   cure ends its job done, keeps the review, and the state says what the
+   owner can and cannot do about it.
+2. Block the flow, not the person. A block is `proven` when it rests on a
+   fault the code checked -- a quotation that is in no answer cited for it,
+   or a protected source no text cites (spec/05 invariants): the text cannot
+   be approved (409 `blocked`), no acknowledgement carries it, and the page
+   names the rule and the way out -- a correction, a new revision. A block
+   on the critical remarks of the model alone is `unproven`: the review ends
+   done, the page shows each remark as the word of the model the program did
+   not check, and the owner can approve on one explicit confirmation.
+3. The acknowledgement. `approve` takes `acknowledge_review` (the id of the
+   review in force) and `acknowledge_issues` (the ids of its open critical
+   remarks of the model; an issue's id is its place in the review, and a
+   review is written once, so the places are stable). The approval is
+   recorded only when both name exactly that review and exactly those issues
+   (409 `critical_unacknowledged`); when no such remark is open, both stay
+   absent. `Approval.acknowledged_review` and `Approval.acknowledged_issues`
+   keep what the owner read -- a record, never a proof of the text.
+4. One review job per round. The review job is keyed by
+   `{"plan_id", "after": the number of the last review}`. The write that
+   completes the manuscript and each repair of a round ask for one job; a
+   review delivered before its round is over ends stale and asks nothing,
+   and the step that ends the waiting asks again under the same key.
+   `text_hash` names the words of the text, not the write that holds them:
+   identical words are not reviewed again, whatever wrote them.
+5. A plan job that runs again finds its plan by its input before the
+   completer is asked: a first plan is the plan of this revision with the
+   same `input_hash` and no predecessor; a replan is the plan that
+   superseded the plan of the review the job names. Only the writes still
+   missing are enqueued. A write step is done when a write of its unit
+   answers the review it is for (`Manuscript.objects.filter(unit=unit,
+   answers=review).exists()`), and a repair is asked for a critical or a
+   major issue only; a minor one stays a warning.
+6. The approval is of one revision (`Approval.objects.filter(trip_id,
+   revision)`): a correction is approved on its own. The approver is the
+   user of the request, checked against the owner under the lock of the
+   trip; the replay of a generate or an approve is read under the same lock.
+   `approved` is said of the text in force only while it hashes to
+   `Approval.input_hash`; otherwise the page says the approved text was an
+   earlier one.
+7. What the reviewer sees: the plan, the whole manuscript in force, and the
+   originals of the answers the text cites plus what the user protected --
+   and nothing else. A contradiction with evidence the text does not cite is
+   outside what one review can find; that is left to the human gate.
+8. A manuscript that does not fit one review call is refused whole, with
+   422 `invalid_input`, the characters and the bound named, and the message
+   says what does not fit -- it never blames the contract. There is no
+   batching in this pull request.
+9. The replan is blind: the planner is not told which protected source was
+   missing; the plan prompt is the baseline and is not edited here.
+10. The bounds are settings with the spec values as defaults and no ceiling
+    in config (`L5_MAX_REPAIRS_PER_UNIT`, `L5_MAX_REPLANS`); they are not
+    part of the per-revision limits snapshot. What was used is read from the
+    rows. The snapshot and a ceiling are checked at the integration.
+
+**Hooks shaped for the stand-ins (replaced at the rebase).**
+`services._close_interview` and `flow.jobs()` (the lazy import of the job
+services), the payload and the result in what the runner's `progress`
+reports, and the idempotency record of `editorial.idempotency` standing for
+the request record of the trips. Main's jobs services replace them; the
+review's integration list is the Lead's work at the rebase, item by item
+(here, as the review numbers them): 1. delete `editorial/idempotency.py` for
+`trips.idempotency_key`, `trips.request_fingerprint` and
+`trips.answer_request`; 2. rewrite `flow._jobs_of` and `flow_status` against
+main's `progress` shape (`{revision, counts, running, failed, latest}`);
+3. map the status names (`succeeded`, `canceled`, `paused`); 4. map the
+error shape (text `error`, `error_code` and `retryable` separate); 5. call
+the retry as `retry(trip, job_id)`; 6. the enqueue semantics (main returns
+an existing job as it is); 7. register the handlers at start-up; 8. read
+`retryable` from the runner; 9. use `checkpoint` and `job.result`, and
+rewrite the redelivery tests against the real runner; 10. decide the phase
+moves against main's `trips.move_phase` table.
+
+**Consequences.** The model can stop a text but cannot fail it: what the
+model alone says waits for the owner, and what the code proved blocks
+without an exit inside the revision. A paid call is made only for a step
+whose effect is not already stored, however often a job is delivered.
+PE-19 and PE-20 are exercised offline through the scripted reviewer; PE-21
+stays `not_run` for the model, and its orchestration test follows the
+behaviour of this decision -- a block on the word of the model is a state
+the owner answers for, and nothing calls it a failure the specification
+mandates. The full live path (review, generate, approve against the real
+gateway and runner) is waiting for integration, like every lane's module.
+The independent review found 3 high, 5 medium and 12 low findings; this
+round fixes the high and medium ones and the low ones in its scope, each
+with a regression test, and records the rest as integration work
+(`docs/evidence/pr-18/README.md`).

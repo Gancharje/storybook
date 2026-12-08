@@ -41,12 +41,14 @@ UNAUTHENTICATED = {
 }
 NO_PLAN = {"plan": None, "complete": False, "units": []}
 # What PR-18 adds to the answer: the state of the manuscript around the text.
-# A trip without a plan has no review, nothing is ready, no job ran.
+# A trip without a plan has no review, nothing is ready, no job ran, and
+# nothing stands blocked.
 STATE = {
     "phase": "draft",
     "status": "empty",
     "review": None,
     "ready": False,
+    "blocked": None,
     "rounds": {"repairs": {"limit": 1, "units": {}}, "replans": {"used": 0, "limit": 1}},
     "flow": {"status": "idle", "step": None, "pending": 0, "failed": None},
     "approval": None,
