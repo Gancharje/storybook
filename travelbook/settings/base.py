@@ -373,10 +373,13 @@ JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
 # The answer of one call is reserved this many estimated tokens before the
 # input is planned, so that a corpus planned to the last token of the budget
-# cannot crowd out its own answer. An estimate and not a provider limit; the
-# measured numbers come with the live gate of PR-32.
+# cannot crowd out its own answer. An estimate and not a provider limit, and
+# not derived from what an answer can hold: the operator chooses it, the
+# gateway binds its maximum output for a call of L2 to it at integration, and
+# the measured numbers come with the live gate of PR-32.
 L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
 # A plan that needs more chunks than this is refused before the first call:
-# the calls would be paid one after another, and the complete index that the
-# reconciliation reads would not fit one call either. Nothing is cut to fit.
+# it is the cap on how many calls one grouping may cost. The fit of the
+# index the reconciliation reads is checked after every chunk on its own.
+# Nothing is cut to fit.
 L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)

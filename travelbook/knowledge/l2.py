@@ -35,8 +35,9 @@ corpus that lie in one of the two. A request asks for a component type a
 grouping may ask for, names nothing outside what the call was shown, and
 takes its material from its own scope. What a title, a summary or a relation
 description may hold as characters is the rule of the records, said here as
-well, so that an answer that breaks it is refused before the call is paid
-for. What a title or a summary means, and whether a place or an event in
+well: the gateway runs the validators on the answer, so a broken answer is
+refused before anything is written and before another call is paid for. What
+a title or a summary means, and whether a place or an event in
 them is invented, is not for the host to judge: that is left to the review
 of a person (spec/05).
 """
@@ -673,8 +674,8 @@ def _topics(
         if not isinstance(item, dict):
             continue
         where = f"$.topics[{index}]"
-        # What a record refuses about its texts, said before the call is paid
-        # for: the contract bounds and requires a title and a summary (the
+        # What a record refuses about its texts, said by the validators of the
+        # answer: the contract bounds and requires a title and a summary (the
         # envelope says so), and nothing that cannot be stored goes in one.
         if unstorable(item.get("title")):
             problems.add(f"{where}.title", "text", "title holds a character that cannot be stored")
