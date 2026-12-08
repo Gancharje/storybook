@@ -337,6 +337,60 @@ CLOSE_INTERVIEW_MESSAGE = "close_interview is true or false."
 INTERVIEW_OPEN_MESSAGE = "The interview of this trip is not closed. Close it to write the text."
 NOT_READY_MESSAGE = "The text of this trip is not ready to be approved."
 APPROVED_MESSAGE = "The text of this revision was approved already."
+BLOCKED_MESSAGE = (
+    "A critical fault that the check proved blocks this text: it cannot be approved. "
+    "A correction -- a new revision -- is the way."
+)
+CRITICAL_MESSAGE = (
+    "Name the review in force and exactly its open critical remarks to approve this text."
+)
+ACK_MESSAGE = (
+    "acknowledge_review is the id of the review in force and acknowledge_issues is the list "
+    "of the ids of its open critical remarks."
+)
+
+
+def _acknowledged_review(value) -> str | None:
+    """The id of the review the caller names, as text; None when they name
+    none."""
+    if value is None or value == "":
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        raise invalid(ACK_MESSAGE, {"acknowledge_review": [ACK_MESSAGE]}) from None
+
+
+def _acknowledged_issues(value) -> list[int]:
+    """The ids of the issues the caller names, as their places in the review."""
+    if value is None:
+        return []
+    if isinstance(value, (str, int)):
+        value = [value]
+    ids = []
+    for item in value:
+        try:
+            ids.append(int(item))
+        except (TypeError, ValueError):
+            raise invalid(ACK_MESSAGE, {"acknowledge_issues": [ACK_MESSAGE]}) from None
+    return sorted(set(ids))
+
+
+def _open_remarks(review) -> list[int]:
+    """The places in the review of the critical remarks of the model that the
+    code did not check: what an approval of a text blocked on them must name.
+    Read with the codes of ``reviewing``, as they are stored."""
+    from travelbook.editorial import reviewing
+
+    if review is None:
+        return []
+    return [
+        index
+        for index, issue in enumerate(review.issues)
+        if issue.get("severity") == reviewing.CRITICAL
+        and issue.get("origin") != reviewing.CODE
+        and not issue.get("proven")
+    ]
 
 
 def _flow():
@@ -421,6 +475,11 @@ def manuscript_state(trip) -> dict[str, Any]:
       still to come, the step that failed and what it said.
     * ``ready``: the text is complete, every protected source is cited, no
       critical issue is open, and nothing is still to be done about it.
+    * ``blocked``: when the review ended with a critical issue that no
+      bounded step could cure, and the text in force is the one it read:
+      ``proven`` says whether the fault is one the code checked (an approval
+      cannot overturn it), or the remarks of the model alone -- which an
+      approval can carry, named and acknowledged.
     * ``approval``: the approval of the owner, when they gave it. It is read
       from its own row and from nowhere else: a review is never an approval.
       ``current`` says whether the text in force is the one that was
@@ -437,6 +496,7 @@ def manuscript_state(trip) -> dict[str, Any]:
         "status": "empty",
         "review": None,
         "ready": False,
+        "blocked": None,
         "rounds": {
             "repairs": {"limit": flow.repair_limit(), "units": {}},
             "replans": {"used": 0, "limit": flow.replan_limit()},
@@ -527,12 +587,39 @@ def manuscript_state(trip) -> dict[str, Any]:
                 # cured, and the row keeps what the review said when it ran.
                 "issues": standing,
                 "missing_protected": still_missing,
+                # The critical remarks of the model the code did not check,
+                # each with its place in the review: what an approval of a
+                # text blocked on them must name, exactly.
+                "remarks": [
+                    {"id": index, **issue}
+                    for index, issue in enumerate(review.issues)
+                    if issue.get("severity") == reviewing.CRITICAL
+                    and issue.get("origin") != reviewing.CODE
+                    and not issue.get("proven")
+                ],
             }
+            concluded = flow.blocked_of(trip) or {}
+            if (
+                concluded.get("review_id") == str(review.id)
+                and reviewing.text_hash(plan, in_force) == review.manuscript_hash
+            ):
+                # The review in force ended with the text blocked, and the
+                # text in force is the one it read: what the step concluded
+                # -- proven, or the word of the model alone, and the issues
+                # it named -- is what the state says, for the snapshot knows
+                # what is protected and the rows do not.
+                state["blocked"] = {
+                    "proven": bool(concluded.get("proven")),
+                    "issues": list(concluded.get("issues") or []),
+                    "review_id": str(review.id),
+                }
         state["ready"] = bool(state["complete"] and settled)
     if approval is not None and state["approval"]["current"]:
         state["status"] = "approved"
     elif reported["status"] in ("failed", "running"):
         state["status"] = reported["status"]
+    elif state["blocked"] is not None:
+        state["status"] = "blocked"
     elif state["ready"]:
         state["status"] = "ready"  # a fact of the rows: a job cancelled around it undoes nothing
     elif plan is None:
@@ -542,23 +629,39 @@ def manuscript_state(trip) -> dict[str, Any]:
     return state
 
 
-def approve(trip, *, user, idempotency_key, expected_revision: int | None = None) -> dict[str, Any]:
+def approve(
+    trip,
+    *,
+    user,
+    idempotency_key,
+    expected_revision: int | None = None,
+    acknowledge_review=None,
+    acknowledge_issues=None,
+) -> dict[str, Any]:
     """The human gate: the owner approves the text of the revision in force.
 
     Only a text that is ready is approved (409 ``not_ready``): complete, with
-    every protected source cited and no critical issue open. What is kept is
-    who approved which text of which revision and when (``Approval``): the
-    hash of the text, read from the review it follows and never from a review
-    alone. One revision is approved once (409 ``already_approved``); another
-    revision of the trip is approved on its own. ``user`` is the person the
-    request came from: anyone but the owner of the trip finds nothing here
-    (404). A request sent again under its key is read under the lock of the
-    trip and gets the answer that was kept.
+    every protected source cited and no critical issue open. A text blocked
+    on critical remarks the code could not check is approved only when the
+    caller names the review in force and exactly its open critical remarks
+    (409 ``critical_unacknowledged``): the acknowledgement is kept on the
+    approval, and it is a record of what the owner read, never a proof of the
+    text. A text blocked on a fault the code proved is not approved at all
+    (409 ``blocked``), whatever is named: a correction -- a new revision --
+    is the way. What is kept is who approved which text of which revision and
+    when (``Approval``): the hash of the text, read from the review it follows
+    and never from a review alone. One revision is approved once (409
+    ``already_approved``); another revision of the trip is approved on its
+    own. ``user`` is the person the request came from: anyone but the owner
+    of the trip finds nothing here (404). A request sent again under its key
+    is read under the lock of the trip and gets the answer that was kept.
     """
     reviewing = _flow()[2]
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
-    fingerprint = idempotency.fingerprint_of(APPROVE, expected)
+    ack_review = _acknowledged_review(acknowledge_review)
+    ack_issues = _acknowledged_issues(acknowledge_issues)
+    fingerprint = idempotency.fingerprint_of(APPROVE, expected, ack_review, tuple(ack_issues))
     try:
         with transaction.atomic():
             # The row of the trip is locked first: the replay, the owner and
@@ -570,8 +673,32 @@ def approve(trip, *, user, idempotency_key, expected_revision: int | None = None
             earlier = idempotency.answered(user, trip, key)
             if earlier is not None:
                 return idempotency.replayed(earlier, fingerprint)[1]
+            approved = Approval.objects.filter(trip_id=trip.pk, revision=revision).first()
+            if approved is not None:
+                raise ApiError(
+                    "already_approved",
+                    APPROVED_MESSAGE,
+                    CONFLICT,
+                    {"revision": approved.revision.number},
+                )
+            plan = current_plan(trip)
+            review = reviewing.latest_review(plan)
             state = manuscript_state(trip)
-            if not state["ready"]:
+            blocked = state.get("blocked")
+            if blocked is not None and blocked["proven"]:
+                # A fault the code proved is not the owner's to acknowledge
+                # away: the block stands, and a correction is the way.
+                raise ApiError(
+                    "blocked",
+                    BLOCKED_MESSAGE,
+                    CONFLICT,
+                    {
+                        "revision": revision.number,
+                        "review_id": str(review.id) if review is not None else None,
+                        "issues": blocked["issues"],
+                    },
+                )
+            if blocked is None and not state["ready"]:
                 raise ApiError(
                     "not_ready",
                     NOT_READY_MESSAGE,
@@ -584,20 +711,34 @@ def approve(trip, *, user, idempotency_key, expected_revision: int | None = None
                         "status": state["status"],
                     },
                 )
-            approved = Approval.objects.filter(trip_id=trip.pk, revision=revision).first()
-            if approved is not None:
+            open_ids = _open_remarks(review)
+            if open_ids:
+                if ack_review != str(review.id) or ack_issues != sorted(open_ids):
+                    raise ApiError(
+                        "critical_unacknowledged",
+                        CRITICAL_MESSAGE,
+                        CONFLICT,
+                        {
+                            "revision": revision.number,
+                            "acknowledge_review": str(review.id),
+                            "acknowledge_issues": sorted(open_ids),
+                        },
+                    )
+            elif ack_review is not None or ack_issues:
+                # There is nothing to acknowledge: both inputs stay absent.
                 raise ApiError(
-                    "already_approved",
-                    APPROVED_MESSAGE,
+                    "critical_unacknowledged",
+                    CRITICAL_MESSAGE,
                     CONFLICT,
-                    {"revision": approved.revision.number},
+                    {"revision": revision.number},
                 )
-            review = reviewing.latest_review(current_plan(trip))
             approval = Approval.objects.create(
                 trip=trip,
                 revision=revision,
                 user=user,
                 review=review,
+                acknowledged_review=review if open_ids else None,
+                acknowledged_issues=ack_issues if open_ids else [],
                 input_hash=review.manuscript_hash,
             )
             answer = {

@@ -19,7 +19,6 @@ shown here.
   {% if manuscript.plan %}<p class="meta">{{ page.written }}</p>{% endif %}
   {% if page.failed %}<p>{{ page.failed }}</p>{% endif %}
   {% if page.said %}<p>{{ page.said }}</p>{% endif %}
-  {% if page.settled %}<p>{{ page.settled }}</p>{% endif %}
   {% if page.approved_before %}<p>{{ page.approved_before }}</p>{% endif %}
 </div>
 
@@ -59,8 +58,18 @@ shown here.
       <input type="hidden" name="action" value="approve">
       <input type="hidden" name="key" value="{{ key }}">
       <input type="hidden" name="revision" value="{{ manuscript.revision }}">
+      {% if page.confirm_required %}
+      <input type="hidden" name="acknowledge_review" value="{{ manuscript.review.id }}">
+      <input type="hidden" name="acknowledge_issues" value="{{ page.confirm_ids }}">
+      {% endif %}
       <h2>{{ t.approve_title }}</h2>
       <p>{{ t.approve_intro }}</p>
+      {% if page.confirm_required %}
+      <div class="field">
+        <input type="checkbox" name="confirm" id="confirm">
+        <label for="confirm">{{ page.confirm_text }}</label>
+      </div>
+      {% endif %}
       <button type="submit">{{ t.approve }}</button>
     </form>
   {% endif %}

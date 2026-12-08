@@ -12,7 +12,10 @@ calling the same service the API calls:
 
 * Generate: explicit, with the choice to close the interview first and with
   a line of consent to the configured AI provider.
-* Approve: offered only when the text is ready. It is the human gate.
+* Approve: offered when the text is ready, and -- on one explicit
+  confirmation that the remarks were read -- when it stands blocked on the
+  critical remarks of the model alone. It is the human gate; a block the
+  check proved is not approved here at all.
 * Try again: offered when a step failed and trying it again can change
   something. It goes through the retry of the job runner, never a restart.
 
@@ -33,7 +36,6 @@ from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import ApiError
 from travelbook.editorial import services
-from travelbook.editorial.flow import REVIEW, SETTLED
 from travelbook.trips import services as trips
 
 NO_STORE = "private, no-store"
@@ -70,6 +72,18 @@ TEXT: dict[str, dict[str, Any]] = {
             "waiting": "The next step is waiting to run.",
             "stopped": "The work was stopped before the text was finished.",
             "failed": "The work stopped, and the text is not finished.",
+            "blocked_proven": (
+                "A rule of the book is broken, and the check proved it on your "
+                "originals: a quotation that is not your words stands in the text, "
+                "or a story you asked to keep is missing. This text cannot be "
+                "approved. Make a correction -- it becomes a new revision -- and "
+                "write the text again."
+            ),
+            "blocked_unproven": (
+                "The reviewer reports critical remarks that the program did not "
+                "check against your originals. The text is blocked: you can "
+                "approve it only after you have read the remarks and said so below."
+            ),
             "ready": "The text is written. Read it: it is yours to judge.",
             "approved": "You approved this text on {date}.",
             "approved_before": (
@@ -86,17 +100,11 @@ TEXT: dict[str, dict[str, Any]] = {
         "remains": "{count} steps remain.",
         "failed_step": "The step that failed: {step}.",
         "failed_said": {
-            "review_blocked": (
-                "The review found a critical problem that writing the part again cannot cure."
-            ),
-            "missing_protected": "A story or a fact you asked to keep is in no part of the text.",
             "interview_open": "The interview is not closed.",
         },
         "retry": "Try the failed step again",
-        "settled": (
-            "Trying this step again would change nothing: the review is kept, and its "
-            "answer would be the same. When the material of the trip changes, the "
-            "text can be started again."
+        "confirm": (
+            "I have read the {count} critical remarks of the model and confirm the text is right."
         ),
         "issues_title": "What the review found",
         "issues_intro": (
@@ -153,6 +161,15 @@ TEXT: dict[str, dict[str, Any]] = {
             ),
             "not_ready": "The text is not ready to be approved yet.",
             "already_approved": "This text is approved already.",
+            "blocked": (
+                "A rule of the book is broken, and the check proved it: this "
+                "text cannot be approved. Make a correction (a new revision) "
+                "and write the text again."
+            ),
+            "critical_unacknowledged": (
+                "Confirm every critical remark of the reviewer, naming exactly "
+                "the ones the page names, before you approve."
+            ),
         },
         "said": "What was said: {message}",
     },
@@ -180,6 +197,18 @@ TEXT: dict[str, dict[str, Any]] = {
             "waiting": "Следующий шаг ждёт своей очереди.",
             "stopped": "Работа остановлена, текст не закончен.",
             "failed": "Работа остановилась, текст не закончен.",
+            "blocked_proven": (
+                "Правило книги нарушено, и проверка доказала это по вашим исходным "
+                "словам: в тексте стоит цитата, которой вы не говорили, или пропала "
+                "история, которую вы просили сохранить. Этот текст нельзя утвердить. "
+                "Внесите исправление — появится новая редакция — и напишите текст заново."
+            ),
+            "blocked_unproven": (
+                "Проверка сообщает о критичных замечаниях, которые программа не "
+                "сверяла с вашими исходными словами. Текст заблокирован: утвердить "
+                "его можно только после того, как вы прочтёте замечания и "
+                "подтвердите это ниже."
+            ),
             "ready": "Текст написан. Прочитайте его: судить о нём вам.",
             "approved": "Вы утвердили этот текст: {date}.",
             "approved_before": (
@@ -195,19 +224,11 @@ TEXT: dict[str, dict[str, Any]] = {
         "remains": "Осталось шагов: {count}.",
         "failed_step": "Шаг, на котором остановилось: {step}.",
         "failed_said": {
-            "review_blocked": (
-                "Проверка нашла критичное место, которое не исправить повторным написанием части."
-            ),
-            "missing_protected": (
-                "История или факт, которые вы просили сохранить, не попали ни в одну часть текста."
-            ),
             "interview_open": "Интервью не закрыто.",
         },
         "retry": "Повторить неудавшийся шаг",
-        "settled": (
-            "Повторить этот шаг ничего не изменит: проверка сохранена, и ответ будет "
-            "тот же. Когда материалы путешествия изменятся, текст можно будет начать "
-            "заново."
+        "confirm": (
+            "Я прочитал(а) критичные замечания редактора ({count}) и подтверждаю: текст верен."
         ),
         "issues_title": "Что нашла проверка",
         "issues_intro": (
@@ -263,6 +284,15 @@ TEXT: dict[str, dict[str, Any]] = {
             ),
             "not_ready": "Текст ещё не готов к утверждению.",
             "already_approved": "Этот текст уже утверждён.",
+            "blocked": (
+                "Правило книги нарушено, и проверка это доказала: этот текст "
+                "нельзя утвердить. Внесите исправление (появится новая "
+                "редакция) и напишите текст заново."
+            ),
+            "critical_unacknowledged": (
+                "Прежде чем утвердить текст, подтвердите каждое критичное "
+                "замечание проверки, называя ровно те, что называет страница."
+            ),
         },
         "said": "Что было сказано: {message}",
     },
@@ -272,13 +302,19 @@ TEXT: dict[str, dict[str, Any]] = {
 class ManuscriptForm(forms.Form):
     """What the three forms of the page send. The service decides; the form
     only reads what the browser sent. The key of the request and the revision
-    the person saw are hidden fields, so that a request sent twice is one."""
+    the person saw are hidden fields, so that a request sent twice is one.
+    The acknowledgement of a blocked text comes from its own hidden fields,
+    and the checkbox that says the remarks were read is what makes them
+    count."""
 
     action = forms.ChoiceField(choices=tuple((action, action) for action in ACTIONS))
     key = forms.UUIDField()
     revision = forms.IntegerField(min_value=1)
     close_interview = forms.BooleanField(required=False)
     consent = forms.BooleanField(required=False)
+    acknowledge_review = forms.UUIDField(required=False)
+    acknowledge_issues = forms.CharField(required=False)
+    confirm = forms.BooleanField(required=False)
 
     def __init__(self, *args, text=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -288,6 +324,8 @@ class ManuscriptForm(forms.Form):
         cleaned = super().clean()
         if cleaned.get("action") == GENERATE and not cleaned.get("consent"):
             self.add_error("consent", self.text["consent_required"])
+        raw = cleaned.get("acknowledge_issues") or ""
+        cleaned["issue_ids"] = [int(part) for part in raw.split(",") if part.strip().isdigit()]
         return cleaned
 
 
@@ -363,9 +401,6 @@ def narrate(state: dict, text: dict) -> dict:
     said = ""
     failed_line = ""
     error = failed.get("error") or {}
-    # A review that found what no bounded step can cure is kept: the step run
-    # again would read it and fail the same way, without a question to the model.
-    settled = failed.get("operation") == REVIEW and error.get("code") in SETTLED
     if failed:
         said = text["failed_said"].get(error.get("code")) or text["said"].format(
             message=error.get("message", "")
@@ -376,6 +411,20 @@ def narrate(state: dict, text: dict) -> dict:
     expected = sum(1 for unit in state["units"] if unit["text_specs"])
     approved = status == "approved"
     plan = state.get("plan") or {}
+    # A text blocked on the remarks of the model alone can be approved on one
+    # explicit confirmation: the person says they read the remarks the page
+    # names, and the approval keeps what they named.
+    blocked = state.get("blocked")
+    remarks = (state.get("review") or {}).get("remarks") or []
+    confirm_required = status == "blocked" and blocked is not None and not blocked["proven"]
+    confirm_text = ""
+    confirm_ids = ""
+    if confirm_required:
+        line = text["status"]["blocked_unproven"]
+        confirm_text = text["confirm"].format(count=len(remarks))
+        confirm_ids = ",".join(str(remark["id"]) for remark in remarks)
+    elif status == "blocked" and blocked is not None:
+        line = text["status"]["blocked_proven"]
     return {
         "line": line,
         "revision": f"{text['revision'].format(number=state['revision'])} · {
@@ -398,16 +447,17 @@ def narrate(state: dict, text: dict) -> dict:
         "approved_before": approved_before,
         # The one action the page offers for a failed step, and only when
         # trying it again can change something: a refusal that says what the
-        # answer was would be refused again, and a kept review would say the
-        # same thing again.
+        # answer was would be refused again.
         "retry": bool(failed) and failed.get("retryable", True),
-        "settled": text["settled"] if settled else "",
         "issues": _issues(state, text),
         # The one way in is the empty trip: a flow that waits for the runner
         # is not started again, and what was stopped is not started again
         # here either.
         "generate": status == "empty",
-        "approve": status == "ready",
+        "approve": status == "ready" or confirm_required,
+        "confirm_required": confirm_required,
+        "confirm_text": confirm_text,
+        "confirm_ids": confirm_ids,
         "approved": approved,
     }
 
@@ -456,11 +506,16 @@ def manuscript_page(request, trip_id) -> HttpResponse:
                     expected_revision=cleaned["revision"],
                 )
             elif cleaned["action"] == APPROVE:
+                confirmed = cleaned.get("confirm")
                 services.approve(
                     owned,
                     user=request.user,
                     idempotency_key=str(cleaned["key"]),
                     expected_revision=cleaned["revision"],
+                    acknowledge_review=(
+                        str(cleaned.get("acknowledge_review") or "") if confirmed else None
+                    ),
+                    acknowledge_issues=cleaned.get("issue_ids") if confirmed else None,
                 )
             else:
                 services.retry_failed(owned, expected_revision=cleaned["revision"])

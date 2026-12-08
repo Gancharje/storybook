@@ -74,7 +74,6 @@ from travelbook.editorial.reviewing import (
     CODE,
     CRITICAL,
     MISSING_PROTECTED,
-    MODEL,
     PROOF_PROTECTED,
     REWRITE_CODES,
     build_review_input,
@@ -96,11 +95,9 @@ OPERATIONS = (PLAN, WRITE, REVIEW)
 
 NO_PLAN = "The trip has no literary plan in the revision of this job."
 NO_UNIT = "The job names no unit of the plan in force that has a text to write."
+# The marker of a blocked text in what a decision says; the state of the
+# manuscript carries the rest (``services.manuscript_state``).
 BLOCKED = "review_blocked"
-BLOCKED_MESSAGE = "A critical issue of the review remains that no bounded repair can cure."
-# The failures of a review job that nothing changes: the review is kept, and the
-# step run again reads it and fails the same way without a question to the model.
-SETTLED = (BLOCKED, MISSING_PROTECTED)
 # A review delivered before its round is over ends stale: a delivery whose
 # hour has not come. The step that ends the waiting -- the write that
 # completes the manuscript, the repair that ends the round -- asks for the
@@ -218,12 +215,17 @@ class Repair:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """What the flow does with a review. ``blocked`` is the code the review
-    job fails with when no bounded step can cure what it found."""
+    """What the flow does with a review. ``blocked`` marks a text that no
+    bounded step can cure: the job ends done -- a blocked text is a state the
+    page and the approval answer for, not a broken step -- and
+    ``blocked_proven`` says whether the block rests on a fault the code
+    proved (an approval cannot overturn it), or on the remarks of the model
+    alone."""
 
     repairs: tuple[Repair, ...] = ()
     replan: bool = False
     blocked: str | None = None
+    blocked_proven: bool = False
     blocked_issues: tuple[dict, ...] = ()
 
 
@@ -275,8 +277,9 @@ def decide(
     text cites goes to the first unit in the order of the plan that can cite
     it and has a repair left, and that write has to cite it. Such a source
     that no unit can cite is cured only by a new plan. What is left when
-    nothing can be done is a block when it is critical, and a warning for the
-    human gate when it is not.
+    nothing can be done blocks the text while it is critical -- on a fault
+    the code proved, or on the remarks of the model alone -- and a warning
+    for the human gate while it is not.
 
     ``missing`` is what no text cites now (the review's own list, or the refs
     read again from the text in force): a source a repair has since cited is
@@ -331,6 +334,9 @@ def decide(
         remarked = {ref for issue in named for ref in issue.get("source_refs") or ()}
         return Decision(
             blocked=MISSING_PROTECTED,
+            # A source the user protected and no text cites is a fact the code
+            # checked: the block it makes is proven.
+            blocked_proven=True,
             blocked_issues=tuple(named)
             + tuple(_uncited_issue(ref) for ref in uncited_protected if str(ref) not in remarked),
         )
@@ -340,12 +346,13 @@ def decide(
     )
     if repairs_out:
         return Decision(repairs=repairs_out)
-    left = tuple(
-        issue
-        for issue in issues
-        if issue.get("severity") == CRITICAL and issue.get("origin") == MODEL
-    )
-    return Decision(blocked=BLOCKED, blocked_issues=left) if left else Decision()
+    left = tuple(issue for issue in issues if issue.get("severity") == CRITICAL)
+    if left:
+        # A critical remark the code checked and found true is a proven fault;
+        # remarks the code could not check stay the word of the model alone.
+        proven = any(issue.get("origin") == CODE or issue.get("proven") for issue in left)
+        return Decision(blocked=BLOCKED, blocked_proven=proven, blocked_issues=left)
+    return Decision()
 
 
 # --- The handlers ------------------------------------------------------------------------------
@@ -613,15 +620,11 @@ def review_flow_handler(
 
 
 def _follow(trip, plan: EditorialPlan, review: Review, decision: Decision) -> dict[str, Any]:
-    """Do what the decision says: enqueue the repairs or the replan, or fail
-    with the issues named."""
+    """Do what the decision says: enqueue the repairs or the replan, or end
+    the review with the text blocked. A blocked text ends the job done --
+    never failed: the review is kept, the text stands as it was read, and it
+    is the state that says what the owner can and cannot do about it."""
     result = review_result(review)
-    if decision.blocked is not None:
-        raise unprocessable(
-            decision.blocked,
-            PROTECTED_MESSAGE if decision.blocked == MISSING_PROTECTED else BLOCKED_MESSAGE,
-            {"review_id": str(review.id), "issues": list(decision.blocked_issues)},
-        )
     if decision.replan:
         queued = _enqueue(trip, PLAN, {"replan_of": str(review.id)}, plan.revision.number)
         return result | {"state": "replanning", "plan_job_id": str(queued.id)}
@@ -639,7 +642,15 @@ def _follow(trip, plan: EditorialPlan, review: Review, decision: Decision) -> di
             plan.revision.number,
         )
         repairs.append(str(queued.id))
-    return result | {"state": "repairing" if repairs else "ready", "repair_jobs": repairs}
+    if repairs:
+        return result | {"state": "repairing", "repair_jobs": repairs}
+    if decision.blocked is not None:
+        return result | {
+            "state": "blocked",
+            "proven": decision.blocked_proven,
+            "issues": list(decision.blocked_issues),
+        }
+    return result | {"state": "ready"}
 
 
 def register_handlers(complete: Completer, build_snapshot: SnapshotSource, registry=None) -> None:
@@ -726,10 +737,8 @@ def _deciding_failure(trip, revision: int, rows: list[Mapping]) -> Mapping | Non
 def _retryable(error: Mapping | None) -> bool:
     """Whether trying the failed step again can change something: not for a
     refusal that says what the answer was (with the words of the trip
-    unchanged, it would be refused again), and not for a review that was
-    kept and would say the same thing again."""
-    code = (error or {}).get("code")
-    return code not in UNRETRYABLE and code not in SETTLED
+    unchanged, it would be refused again)."""
+    return (error or {}).get("code") not in UNRETRYABLE
 
 
 def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
@@ -779,10 +788,28 @@ def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
     return {"job_id": failed["job_id"], "operation": failed["operation"]}
 
 
+def blocked_of(trip, *, revision: int | None = None) -> Mapping | None:
+    """What the review of this revision concluded about the text, when it
+    ended with the text blocked: what the last review job kept of its
+    decision -- proven or the word of the model alone, and the issues it
+    named.
+
+    What is protected is what the snapshot says, and the snapshot is the
+    step's to read: the rows alone do not hold it, so the block is read from
+    what the step concluded instead of being derived again from less.
+    """
+    number = trip.current_revision if revision is None else revision
+    for row in reversed(_jobs_of(trip, number)):
+        if row.get("operation") != REVIEW or row.get("status") != DONE:
+            continue
+        result = row.get("result") or {}
+        return result if result.get("state") == "blocked" else None
+    return None
+
+
 __all__ = [
     "ACTIVE",
     "BLOCKED",
-    "BLOCKED_MESSAGE",
     "NOTHING_TO_RETRY",
     "OPERATIONS",
     "PLAN",
@@ -791,9 +818,11 @@ __all__ = [
     "REPLANS_SETTING",
     "REVIEW",
     "STOPPED",
+    "UNRETRYABLE",
     "WRITE",
     "Decision",
     "Repair",
+    "blocked_of",
     "count_repairs",
     "decide",
     "flow_status",

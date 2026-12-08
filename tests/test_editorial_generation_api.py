@@ -278,26 +278,16 @@ def test_the_manuscript_is_answered_with_the_text_and_the_state_around_it(ready)
         assert internal not in shown  # how it was made stays out; the state says what was found
 
 
-def test_a_failed_review_is_answered_with_its_issues_and_the_step_that_failed(run):
+def test_a_review_that_blocks_the_text_is_answered_with_its_issues_and_no_failed_step(run):
     run.to_the_review()
     run.review(review(issue("unsupported_fact")), review(issue("contradiction")))
     run.write("u02", flow_tests.another_title())
     run.drain()
     last = run.reviews()[-1]
+    assert last.status == "done"
     body = manuscript_of(api(owner_of(run.trip)), run.trip)
-    assert (body["status"], body["ready"]) == ("failed", False)
-    assert body["flow"] == {
-        "status": "failed",
-        "step": None,
-        "pending": 0,
-        "failed": {
-            "job_id": str(last.id),
-            "operation": "l5_review",
-            "attempts": 1,
-            "error": last.error,
-            "retryable": False,
-        },
-    }
+    assert (body["status"], body["ready"], body["blocked"]["proven"]) == ("blocked", False, False)
+    assert body["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}
     [only] = body["review"]["issues"]
     assert (only["code"], only["severity"], only["proven"], only["unit_ref"]) == (
         "contradiction",
@@ -305,7 +295,8 @@ def test_a_failed_review_is_answered_with_its_issues_and_the_step_that_failed(ru
         False,
         run.ref("u02"),
     )
-    assert last.error["details"]["issues"] == [only]
+    assert body["blocked"]["review_id"] == body["review"]["id"]
+    assert [remark["code"] for remark in body["review"]["remarks"]] == ["contradiction"]
     assert body["rounds"]["repairs"]["units"][run.ref("u02")] == 1
     assert set(only) == {
         "origin",
@@ -357,18 +348,34 @@ def test_approve_is_refused_with_409_not_ready_until_the_text_is_ready_and_is_ne
             "retryable": False,
         },
     )
-    # Written and reviewed, with an issue left that is not for the human gate alone to weigh.
+    # Written and reviewed into a block on the word of the model alone: the
+    # endpoint answers what it must be told before it records an approval.
     run.to_the_review()
     run.review(review(issue("unsupported_fact")), review(issue("contradiction")))
     run.write("u02", flow_tests.another_title())
     run.drain()
     blocked = post(client, path, headers=KEY)
-    assert (blocked.status_code, blocked.json()["code"], blocked.json()["details"]["status"]) == (
-        409,
-        "not_ready",
-        "failed",
-    )
+    assert blocked.status_code == 409
+    body = blocked.json()
+    assert (body["code"], body["details"]["revision"]) == ("critical_unacknowledged", 1)
+    assert body["details"]["acknowledge_issues"] == [0]
+    assert body["details"]["acknowledge_review"] == manuscript_of(client, run.trip)["review"]["id"]
     assert manuscript_of(client, run.trip)["approval"] is None and Approval.objects.count() == 0
+    # With the review in force and its open remarks named, the approval is
+    # recorded with exactly what was named.
+    confirmed = post(
+        client,
+        path,
+        {
+            "acknowledge_review": body["details"]["acknowledge_review"],
+            "acknowledge_issues": body["details"]["acknowledge_issues"],
+        },
+        headers={"Idempotency-Key": "the-key-of-the-acknowledged-approval"},
+    )
+    assert (confirmed.status_code, confirmed.json()["revision"]) == (200, 1)
+    approval = Approval.objects.get()
+    assert approval.acknowledged_issues == [0]
+    assert approval.acknowledged_review_id is not None
 
 
 def test_approve_records_who_approved_which_text_and_answers_the_same_when_sent_again(ready):
@@ -389,6 +396,8 @@ def test_approve_records_who_approved_which_text_and_answers_the_same_when_sent_
         1,
         review_found["id"],
     )
+    # A ready text needs no acknowledgement: both inputs stay empty.
+    assert (approval.acknowledged_review, approval.acknowledged_issues) == (None, [])
     assert first.json() == {
         "trip_id": str(run.trip.id),
         "revision": 1,

@@ -77,6 +77,7 @@ class Job:
             "attempts": self.attempts,
             "error": self.error,
             "payload": dict(self.payload),
+            "result": None if self.result is None else dict(self.result),
         }
 
     def __repr__(self) -> str:  # pragma: no cover - what a failure prints
