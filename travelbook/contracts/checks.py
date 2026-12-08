@@ -281,18 +281,29 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
     return texts
 
 
-def unstorable(text: object) -> bool:
-    """Whether a text cannot be stored: it holds a lone surrogate, a control
-    character other than tabulator, line break and carriage return, or a
-    format character -- zero width, the soft hyphen, a bidi control. The one
-    rule of the project: the knowledge services apply it to what they store,
-    the validators of a layer say it before a call is paid for, and the
-    catalog applies it to the text of a component."""
+
+# The bidi controls of Cf: the characters that silently reorder what is
+# shown. Every other format character of Cf is text like any other.
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def unstorable(text: object) -> str | None:
+    """The code point of ``text`` that cannot be stored, named as ``U+202E``,
+    or None. It is a lone surrogate (the category Cs); a control character
+    (Cc) other than tabulator, line break and carriage return; or one of the
+    nine bidi controls of Cf. Every other format character of Cf -- the zero
+    width joiner and non-joiner, the zero width space, the soft hyphen,
+    U+200E and U+200F -- is storable and is kept as typed: a family emoji is
+    joined by U+200D. The one rule of the project: the knowledge services
+    apply it to what they store, the validators of a layer say it before a
+    call is paid for, and the catalog applies it to the text of a component."""
     if not isinstance(text, str):
-        return False
-    return any(
-        unicodedata.category(char) in ("Cc", "Cf", "Cs") and char not in "\n\t\r" for char in text
-    )
+        return None
+    for char in text:
+        category = unicodedata.category(char)
+        if category == "Cs" or (category == "Cc" and char not in "\n\t\r") or char in _BIDI_CONTROLS:
+            return f"U+{ord(char):04X}"
+    return None
 
 
 __all__ = [

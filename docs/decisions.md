@@ -1573,10 +1573,17 @@ the integration has a contract to be checked against.
    before the call is exactly what `accept` applies when it stores — the
    output contract, the rules of the role, and the service validators of the
    records to be written (what the services refuse when they store, the
-   validator refuses first, down to a control character). The verdicts are
-   compared for every fixture case, accepted and refused; the tests fail on
-   a disagreement instead of branching around it, because a disagreement
-   costs a paid call.
+   validator refuses first, and both apply the one rule of a storable text:
+   `contracts.checks.unstorable` refuses exactly a lone surrogate (Cs), a
+   control character (Cc) other than `\n`, `\t` and `\r`, and the bidi
+   controls of Cf — U+202A, U+202B, U+202C, U+202D, U+202E, U+2066, U+2067,
+   U+2068, U+2069 — and names the code point it refuses; every other
+   character of Cf (the zero width joiner and non-joiner, the zero width
+   space, the soft hyphen, U+200E and U+200F) is storable and is kept as
+   typed: a family emoji is joined by U+200D. A carriage return is storable:
+   a text may hold CRLF). The verdicts are compared for every fixture case,
+   accepted and refused; the tests fail on a disagreement instead of
+   branching around it, because a disagreement costs a paid call.
 5. The paid call runs outside any transaction: the handler refuses to run
    inside an atomic block, before it reads the revision in force — the read
    locks the row of the trip (`ADR-0032`, item 8), and a lock held over a
@@ -1585,7 +1592,10 @@ the integration has a contract to be checked against.
    runner registers them: a failed attempt cannot name a model that was
    never configured. Without a model the progress route answers 503
    `not_configured` and the page renders the same message, instead of a 500
-   that hides it.
+   that hides it. The 503 is a deviation from the list of statuses of
+   spec/02 (line 30): the one who must act is the deployment, not the
+   person, and the owner's isolation is kept — a trip that is not theirs is
+   a 404 under a blank setting, as it is with one.
 6. A new generation supersedes the earlier one, and an earlier version
    coming back takes its generation back into force: in both reuse paths
    (the handler's check before anything is paid and `accept`'s under the

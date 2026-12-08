@@ -287,8 +287,8 @@ def text_problems(text: object) -> list[str]:
     found = []
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
-    if unstorable(text):
-        found.append("the text holds a control character or a character that cannot be stored")
+    if reason := unstorable(text):
+        found.append(f"the text holds {reason}, a character that cannot be stored")
     return found
 
 

@@ -293,10 +293,11 @@ def _storable_problems(value: object, at: str, name: str, problems: Problems) ->
     for every free text of the output: the description of the analysis, the
     text of an observation, a label and its attributes, and the free texts of
     a request -- its description, its visual constraints and the description
-    its payload carries. Said here, so that the one repair mends it before
-    the call is paid for instead of the answer being thrown away after it."""
-    if isinstance(value, str) and unstorable(value):
-        problems.add(at, "text", f"{name} holds a character that cannot be stored")
+    its payload carries. Said here, so that the one repair mends it before the
+    call is paid for instead of the answer being thrown away after it."""
+    reason = unstorable(value)
+    if reason:
+        problems.add(at, "text", f"{name} holds {reason}, a character that cannot be stored")
 
 
 def _request_problems(

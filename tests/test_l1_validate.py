@@ -368,36 +368,39 @@ def test_the_whitespace_a_stored_text_may_hold_still_passes():
 
 
 @pytest.mark.parametrize(
-    ("change", "at"),
+    "change",
     [
-        (lambda r: r.__setitem__("description", "На столе\u200b стоит чашка"), "$.description"),
-        (
-            lambda r: r["requests"][0].__setitem__("description", "Чашка\u00ad крупно"),
-            "$.requests[0].description",
-        ),
-        (
-            lambda r: r["requests"][0].__setitem__("visual_constraints", ["без текста\ufeff"]),
-            "$.requests[0].visual_constraints[0]",
-        ),
-        (
-            lambda r: r["requests"][0]["payload"].__setitem__("description", "Чашка\u202e"),
-            "$.requests[0].payload.description",
-        ),
+        lambda r: r.__setitem__("description", "На столе\u200b стоит чашка"),
+        lambda r: r["requests"][0].__setitem__("description", "Чашка\u00ad крупно"),
+        lambda r: r["requests"][0].__setitem__("visual_constraints", ["без текста\ufeff"]),
+        lambda r: r["requests"][0]["payload"].__setitem__("description", "Чашка\u200d"),
     ],
     ids=[
-        "zero-width-in-description",
+        "zero-width-space-in-description",
         "soft-hyphen-in-request",
         "bom-in-constraint",
-        "bidi-in-payload",
+        "joiner-in-payload",
     ],
 )
-def test_every_free_text_is_refused_what_cannot_be_stored(change, at):
-    """The one rule of a storable text (``contracts.checks.unstorable``) is
-    said for every free text of the output: the description of the analysis,
-    a request's description and visual constraints, and the description its
-    payload carries -- a format character of any of them is refused where the
-    write would refuse it, so that the one repair sees it."""
-    assert codes(problems_of(mutated(change))) == [(at, "text")]
+def test_a_format_character_that_is_text_is_kept_as_typed(change):
+    """U+200B, U+00AD, U+FEFF and U+200D are text like any other (ADR-0037,
+    item 4): kept where they were typed, in every free text of the output --
+    the description of the analysis, a request's description and visual
+    constraints, and the description its payload carries."""
+    assert problems_of(mutated(change)) == []
+
+
+def test_a_bidi_control_is_refused_where_the_write_would_refuse_it():
+    """The one character of Cf that cannot be stored -- a bidi control -- is
+    refused in the free text it was typed into, at the path of the write, and
+    named: the one repair mends it before the call is paid for."""
+    problems = problems_of(
+        mutated(lambda r: r["requests"][0]["payload"].__setitem__("description", "Чашка\u202e"))
+    )
+    assert [(problem.path, problem.code) for problem in problems] == [
+        ("$.requests[0].payload.description", "text")
+    ]
+    assert problems[0].message == "description holds U+202E, a character that cannot be stored"
 
 
 def test_anywhere_else_a_control_character_is_the_contract_s_finding():

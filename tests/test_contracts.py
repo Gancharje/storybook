@@ -955,3 +955,50 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("ordinary text", None),
+        ("tab\tline\nbreak\rand another", None),
+        ("zero width space \u200b", None),
+        ("soft hyphen \u00ad", None),
+        ("non-joiner \u200c joiner \u200d", None),
+        ("directional marks \u200e and \u200f", None),
+        ("a family emoji \U0001F468\u200d\U0001F469", None),
+        ("a presentation selector \ufe00", None),
+        ("null \x00", "U+0000"),
+        ("vertical tab \x0b", "U+000B"),
+        ("form feed \x0c", "U+000C"),
+        ("escape \x1b", "U+001B"),
+        ("lone surrogate \ud800", "U+D800"),
+        ("bidi override \u202e", "U+202E"),
+        ("bidi isolate \u2067", "U+2067"),
+    ],
+    ids=[
+        "text",
+        "the three whitespace controls",
+        "zero-width-space-storable",
+        "soft-hyphen-storable",
+        "joiners-storable",
+        "directional-marks-storable",
+        "family-emoji-storable",
+        "variation-selector-storable",
+        "null-refused",
+        "vertical-tab-refused",
+        "form-feed-refused",
+        "escape-refused",
+        "lone-surrogate-refused",
+        "bidi-override-refused",
+        "bidi-isolate-refused",
+    ],
+)
+def test_the_one_rule_of_a_storable_text(text, named):
+    """``unstorable`` refuses exactly a lone surrogate, a control character
+    other than tabulator, line break and carriage return, and the nine bidi
+    controls of Cf (U+202A–U+202E, U+2066–U+2069), and names the code point.
+    Every other format character of Cf -- the zero width joiner and
+    non-joiner, the zero width space, the soft hyphen, U+200E and U+200F --
+    is storable and is kept as typed: a family emoji is joined by U+200D."""
+    assert checks.unstorable(text) == named

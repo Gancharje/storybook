@@ -85,15 +85,15 @@ QUOTING_ROLES = catalog.LAYER_PRODUCERS
 
 def _text(value: object, at: str, name: str, maximum: int, problems: Problems) -> None:
     """A non-empty text of at most ``maximum`` characters, by the one rule of
-    a storable text (``contracts.checks.unstorable``): no lone surrogate, no
+    a storable text (``contracts.checks.unstorable``): a lone surrogate, a
     control character other than tabulator, line break and carriage return,
-    and no format character."""
+    and the bidi controls of Cf are refused, each named."""
     if not isinstance(value, str) or not value:
         problems.add(at, "text", f"{name} is empty")
     elif len(value) > maximum:
         problems.add(at, "length", f"{name} is longer than {maximum} characters")
-    elif unstorable(value):
-        problems.add(at, "text", f"{name} holds a character that cannot be stored")
+    elif reason := unstorable(value):
+        problems.add(at, "text", f"{name} holds {reason}, a character that cannot be stored")
 
 
 def _texts(value: object, at: str, name: str, count: int, maximum: int, problems: Problems) -> None:
