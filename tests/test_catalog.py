@@ -152,8 +152,19 @@ FALLBACKS: dict[str, tuple[tuple[str, ...], str, str | None]] = {
     "T10": (("T01",), "components.json", None),
 }
 
-# What a model or a client never sends with a request: the host alone sets it.
-HOST_FIELDS = ("status", "file_key", "content_hash", "cache_key", "active", "review_status")
+# What a model or a client never sends with a request: the host alone sets
+# it (``catalog.services._HOST_ONLY``, all nine of them).
+HOST_FIELDS = (
+    "status",
+    "file_key",
+    "content_hash",
+    "cache_key",
+    "active",
+    "review_status",
+    "generator",
+    "geometry",
+    "production_version",
+)
 
 GENERATED_TYPES = {"V03", "V04", "V05", "V06", "V07", "V08", "V09"}
 
