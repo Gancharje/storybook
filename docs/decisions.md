@@ -1828,3 +1828,125 @@ column is not nullable); it bites when the field of an asset, or a
 nullable consent, exists. The layout owes `production.enqueue` its caller,
 and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
 the slot's own fit.
+## ADR-0051 — The art road: Runware `imageInference` behind the budget, and what its outcomes mean
+
+*Status: accepted (PR-22). The offline implementation is done and tested;
+the live gate is BLOCKED — there is no key and no authorized session in
+this environment, and no live call was made.*
+
+**Context.** PR-07 left the image seam of the gateway open
+(`RunwareTransport.infer_image`, `ImageRequest`, a `NotImplementedError`):
+the graphic transport of spec/07 — one native REST `imageInference` task
+whose UUID names it from the start, then `getResponse` polling. The road in
+front of it must stand where every paid call stands: the ledger guard and
+the limiter of PR-07 before the provider, the settle after it, and PR-05's
+runner reading the refusal. Runware bills a compute-billed model for the
+work whether or not the client keeps the connection; an ambiguous submit
+may have queued a task, so a retry is never safe on its own.
+
+**Decision.**
+
+1. **The transport is native HTTP, the step is injectable.**
+   `RunwareTransport.infer_image` speaks the provider's REST protocol with
+   `urllib.request` alone (no new dependency, the lock file does not move).
+   The HTTP step is a callable `(url, headers, body_bytes, timeout) ->
+   (status, body_bytes)` whose default is a small `urllib` function; a test
+   passes a fake and nothing opens a socket. The body is a JSON array of
+   one task — `taskType: imageInference`, `taskUUID`, the exact AIR,
+   `positivePrompt`, `width`, `height`, `numberResults: 1`,
+   `includeCost: true`, `deliveryMethod: async`, `outputType: base64Data`,
+   `outputFormat: PNG`, `seed` when given, `inputs.referenceImages` as data
+   URIs of the stripped proxies (no EXIF travels), and `steps: 4` for
+   FLUX.2 Klein 4B alone. The key is read from the settings at call time
+   and goes to the `Authorization` header alone; with no key the attempt is
+   refused (`refused`) before any request is built. Polling posts
+   `getResponse` under the same UUID with a bounded backoff (jitter from
+   `jobs.clock.uniform`), a deadline, and tolerance for polls that fail as
+   requests. `data` and `errors` are read independently and matched by
+   `taskUUID`; `conflictTaskUUID` is answered by polling the original,
+   never by a second submit; a task still `processing` is not a failure; an
+   answer that offers a URL instead of the asked bytes is `protocol` and is
+   never fetched. Nothing of the provider's body, headers or address leaves
+   the method.
+2. **Validation before transmission.** The model must be one of
+   `runware:400@4` and `alibaba:qwen-image@2.1-turbo`, listed in the
+   snapshot. FLUX: sides multiples of 16 within 128–2048, at most 4
+   references, four steps fixed. Qwen: sides 192–4096, area 0.26–4.19 MP,
+   aspect 1:8–8:1, at most 10 references, and `steps` never sent. Prompt
+   not empty, one result asked. The road refuses these as an `ApiError`
+   (`invalid_art_request`, 422) before a row is written; the transport
+   refuses the same rules again (`bad_request`) as its own defence.
+3. **One attempt, one task, one UUID.** The task UUID is made and written
+   on the `ModelCall` row before the first byte of that attempt is sent;
+   the column is nullable and unique where not null (migration `0003`),
+   and the row's UUID is never rewritten. A recovery — a conflict, a lost
+   answer, a deadline — polls the UUID already persisted and never submits
+   a new task for it. A second attempt of the same logical call exists only
+   when the first was rejected before the task was queued (an overload, a
+   429): the provider never saw that task, and the new attempt carries its
+   own new UUID on its own row. At most two paid attempts per logical call
+   (`MAX_ART_ATTEMPTS`, clamped to 1–2); polls are not attempts.
+4. **The outcome table** (what the road settles by):
+
+   | The provider said | The call's row | The ledger holds | The caller reads | The runner does |
+   |---|---|---|---|---|
+   | picture, `cost` returned | `succeeded`, actual = cost | `spent += cost` | the artwork, cost set | — |
+   | picture, no cost | `succeeded`, actual null | `unknown += estimate` | the artwork, cost None | — (until `budget_resolve`) |
+   | refused before the queue (4xx, auth, validation, overload, no fixture) | `failed`, actual 0 | estimate released, nothing spent | `provider_refused` / `rate_limited` with `retry_after_seconds` | rate limit retried after the named wait; the rest fail once |
+   | task accepted, then failed; deadline passed; connection lost on submit; answer not documented (`protocol`) | `unknown`, actual null | `unknown += estimate` | `outcome_unknown`, not retryable | fails once; `unended()` lists the call; a person ends it |
+   | picture refused locally (not a PNG, another size, oversized, bomb) | `succeeded`, actual = cost | `spent += cost` | `invalid_output` 422 | fails once; the picture is stored nowhere |
+
+5. **Pricing.** The guard's rule stands: a model the snapshot does not give
+   a fixed image price is refused live. Qwen's fixed price comes from the
+   snapshot. FLUX is compute-billed — the snapshot holds `measured_usd`, a
+   measurement — so a FLUX call is refused live (`price_missing`) unless
+   the operator has supplied a ceiling document:
+   `ART_COMPUTE_CEILINGS_PATH` names it (unset by default and in every
+   profile; never a value in this repository), one entry per model with
+   `usd_per_image`, `source`, `date` and `approval`; `config.prices`
+   layers it over the snapshot for compute-billed image models, and the
+   ceiling is the bound the budget reserves. A document that cannot be read
+   authorizes nothing.
+6. **The Qwen route is opt-in by a person.** `RUNWARE_QWEN_ROUTE_CONFIRMED`
+   is false by default and documented in `.env.example` as "the owner
+   verified the route and the consent text names it". Without it a Qwen
+   call is refused (`route_not_confirmed`, 422) with the route named;
+   nothing is switched, no model falls back, and no row is written for the
+   refusal.
+7. **What was made is validated before anything is stored.** Decode, byte
+   cap (`MAX_IMAGE_BYTES`), Pillow with the pixel cap respected
+   (`DecompressionBombError` and its warning are refusals), format PNG,
+   exactly the requested dimensions, and the alpha recorded as it is: an
+   alpha channel and whether any pixel is transparent — a PNG alone is not
+   transparency, and no cutout is claimed (V02 stays with PR-20's local
+   segmentation). What is stored is rebuilt from the pixels, without the
+   provider's metadata, under the trip's `art` prefix of the private store
+   (`core.storage`, ADR-0029). The road returns the artwork's record — the
+   provenance and `generator` objects a component will carry, the seed the
+   provider used, the reference hashes, the interpretive label that a
+   text-to-image output always carries (AC16, AC27) — and writes no
+   `Component` row: a component needs a request of the planner (PR-27).
+8. **The disabled mode never touches the network.** Without
+   `ART_PROVIDER=runware`, `LLM_MODE=live` or a key, `make_art_caller`
+   refuses (`art_disabled`, 422) before any transport object exists; the
+   transport refuses again before any request is built. Tests prove it with
+   `urlopen` and `socket.socket` replaced by alarms.
+9. **The gate.** `manage.py art_probe --live --stage PR-22` makes the four
+   smokes of the card — FLUX text, FLUX edit, Qwen text, Qwen edit, the
+   Qwen ones only with the route confirmed — every call reserved and
+   settled under the stage cap, synthetic pictures only, refusing to start
+   without key, budget and stage cap.
+
+**Consequences.** A `protocol` answer on submission is settled as
+`unknown`: conservative, it holds the reservation until a person ends it,
+and never costs a second task. The `Retry-After` of a 429 HTTP response is
+not visible through the injectable HTTP step, so the wait the runner
+honours comes from the body's `retryAfter` (the documented overload shape)
+or from the runner's own backoff. `ImageRequest` names no selector, so the
+offline adapter chooses its image fixtures by fingerprint, then in order.
+The limiter place is held across the road's wait between its two attempts,
+as the completer holds it across a repair. What is not verified live: the
+exact shapes of the provider's answers, the handling of `imageBase64Data`
+at scale, the real charges, the latency — all of that is the live gate's to
+prove, and it is BLOCKED here, not done. The offline tests stand over
+synthetic pictures and a replaced HTTP step only.
