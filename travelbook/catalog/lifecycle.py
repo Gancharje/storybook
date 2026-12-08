@@ -257,6 +257,7 @@ def quote_problems(
 
 
 def text_target(
+    trip: Trip,
     request: ComponentRequest,
     text: str,
     *,
@@ -267,21 +268,33 @@ def text_target(
     for a request that is ready and already holds this text, the component it
     has -- so that a text given again makes nothing twice.
 
-    A quote written by L5 (T06, T08) is word for word in a cited answer, which
-    ``original_text`` reads; for a request of L1–L4 the text is the payload
-    text, which was compared when the request was stored. A request whose
-    evidence is no longer in force, or that still waits for its option, gets
-    none.
+    Everything is said about the row as the database holds it: whether the
+    text is the one an L1–L4 request was checked for, and whether a quote
+    written by L5 (T06, T08) is word for word in a cited answer, which
+    ``original_text`` reads. A request whose evidence is no longer in force,
+    or that still waits for its option, gets none.
 
     Called by ``services.add_text`` inside its transaction; the caller then
     makes the component and calls ``made``.
     """
-    if request.type in QUOTE_TYPES and request.producer not in services.LAYER_PRODUCERS:
-        found = [f"text: {problem}" for problem in quote_problems(request, text, original_text)]
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    current = _locked(trip, request)
+    if not current.type.startswith("T"):
+        raise ValueError("only a text request takes a text")
+    if current.producer in services.LAYER_PRODUCERS and text != current.payload.get("text"):
+        raise refusal(
+            [
+                Problem(
+                    "$",
+                    "content",
+                    "text: a text asked for by L1–L4 is the quote the request was checked for",
+                )
+            ]
+        )
+    if current.type in QUOTE_TYPES and current.producer not in services.LAYER_PRODUCERS:
+        found = [f"text: {problem}" for problem in quote_problems(current, text, original_text)]
         if found:
             raise refusal([Problem("$", "content", problem) for problem in found])
-    revision = trips.revision_in_force(request.trip, expected_revision=expected_revision)
-    current = _locked(request.trip, request)
     if current.status == READY:
         component = component_of(current)
         if component is not None and component.text == text:
@@ -291,7 +304,7 @@ def text_target(
         raise _status_conflict(current)
     _made_for(current, revision)
     problems = [
-        *in_force_problems(request.trip_id, revision.number, current),
+        *in_force_problems(trip.id, revision.number, current),
         *waiting_problems(current),
     ]
     if problems:
@@ -355,6 +368,7 @@ def _admitted(current: ComponentRequest, origin: str, key: str) -> Component | N
 
 
 def register_file(
+    trip: Trip,
     request: ComponentRequest,
     key: str,
     *,
@@ -366,7 +380,8 @@ def register_file(
     expected_revision: int | None = None,
     profile: Profile,
 ) -> Component:
-    """The file component made for a request, and the request is then ready.
+    """The file component made for a request of ``trip``, and the request is
+    then ready.
 
     Nothing the producer says of its file is taken as fact: the file is
     opened under ``key`` -- a key the storage made, in the namespace of the
@@ -382,7 +397,9 @@ def register_file(
     ``profile`` is the ways of making a component that have a producer in
     this build and configuration (``artwork.capabilities``): ready means a
     producer stands behind the file, and a file for a production with none is
-    refused, whatever the producer that made it says (ADR-0048).
+    refused, whatever the producer that made it says (ADR-0048). The type,
+    the origin and the producer are said again, under the lock, about the row
+    as the database holds it.
     """
     found_rule = rules.rule(request.type)
     if found_rule is None or found_rule.production == "text":
@@ -412,7 +429,7 @@ def register_file(
     # Nothing is read from the storage for a request that is in no state to
     # take a file. The same look is taken again under the lock below.
     try:
-        held = ComponentRequest.objects.only("status").get(pk=request.pk)
+        held = ComponentRequest.objects.only("status").get(pk=request.pk, trip_id=trip.id)
     except ComponentRequest.DoesNotExist:
         raise ValueError("the request is not a request of this trip") from None
     again = _admitted(held, origin, key)
@@ -422,7 +439,7 @@ def register_file(
     # The file is read before anything is locked: a producer writes a file
     # once, under a key of its own, and nothing changes it afterwards.
     try:
-        stored = files.measure(request.trip_id, key, found_rule.formats)
+        stored = files.measure(trip.id, key, found_rule.formats)
     except files.Refused as error:
         raise refusal([Problem("$.file", "file", str(error))]) from None
     if request.type == "V02" and not stored.alpha:
@@ -457,14 +474,30 @@ def register_file(
         measured["alpha"] = stored.alpha
 
     with transaction.atomic():
-        revision = trips.revision_in_force(request.trip, expected_revision=expected_revision)
-        current = _locked(request.trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = _locked(trip, request)
+        # The row as the database holds it is what counts: the type, the
+        # origin and the producer are said again about it.
+        locked_rule = rules.rule(current.type)
+        if locked_rule is None or locked_rule.production == "text":
+            raise ValueError("only a request for a file takes a file")
+        if origin not in locked_rule.origins:
+            raise ValueError(f"{current.type} is not made as {origin!r}")
+        if not profile.can(locked_rule.production):
+            raise conflict(
+                f"{current.type} is made by {locked_rule.production}, which has no producer here",
+                {"type": current.type, "production": locked_rule.production},
+            )
+        if current.type == "V02" and not stored.alpha:
+            raise refusal(
+                [Problem("$.file", "file", files.NO_ALPHA)], message="The cutout is not a cutout."
+            )
         again = _admitted(current, origin, key)
         if again is not None:
             return again
         _made_for(current, revision)
         found = [
-            *in_force_problems(request.trip_id, revision.number, current),
+            *in_force_problems(trip.id, revision.number, current),
             *waiting_problems(current),
         ]
         if found:

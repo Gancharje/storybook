@@ -573,7 +573,7 @@ def test_a_text_component_makes_its_request_ready(world, trip):
     assert lifecycle.component_in_force(spec) is False
 
     text = "Запомнилось предложение продавца."
-    component = services.add_text(spec, text, provenance_value=L5)
+    component = services.add_text(trip, spec, text, provenance_value=L5)
 
     assert ComponentRequest.objects.get(pk=spec.pk).status == "ready" == spec.status
     assert (component.type, component.role, component.origin) == ("T07", "story", Origin.TEXT)
@@ -598,7 +598,7 @@ def test_a_text_component_makes_its_request_ready(world, trip):
 def test_a_quote_is_word_for_word_or_is_not_made(world, trip):
     handoff.context(world, trip)
     quote = text_spec(world, trip, "T06", "quote", A05)
-    unreadable = refused(services.add_text, quote, A05, provenance_value=L5)[0]
+    unreadable = refused(services.add_text, trip, quote, A05, provenance_value=L5)[0]
     assert unreadable == {
         "path": "$",
         "code": "content",
@@ -606,29 +606,33 @@ def test_a_quote_is_word_for_word_or_is_not_made(world, trip):
     }
     paraphrase = refused(
         services.add_text,
+        trip,
         quote,
         "Продавец предложил приготовить блинчик сам.",
         provenance_value=L5,
         original_text=world.original_text,
     )[0]
     assert paraphrase["message"] == "text: the text is not word for word in a cited answer"
-    made = services.add_text(quote, A05, provenance_value=L5, original_text=world.original_text)
+    made = services.add_text(trip, quote, A05, provenance_value=L5, original_text=world.original_text)
     assert made.text == A05 and quote.status == "ready"
 
     speech = text_spec(world, trip, "T08", "speech", "x")
     refused(
         services.add_text,
+        trip,
         speech,
         "Скажи, как тебя зовут?",
         provenance_value=L5,
         original_text=world.original_text,
     )
-    again = services.add_text(speech, A05, provenance_value=L5, original_text=world.original_text)
+    again = services.add_text(
+        trip, speech, A05, provenance_value=L5, original_text=world.original_text
+    )
     assert again.text == A05
 
     # A story is written, not quoted: nothing is compared.
     story = text_spec(world, trip, "T07", "story", "x")
-    written = services.add_text(story, "Запомнилось предложение продавца.", provenance_value=L5)
+    written = services.add_text(trip, story, "Запомнилось предложение продавца.", provenance_value=L5)
     assert written.text == "Запомнилось предложение продавца."
 
 
@@ -636,16 +640,16 @@ def test_a_text_is_not_made_for_a_request_out_of_force(world, trip):
     handoff.context(world, trip)
     gone = text_spec(world, trip)
     stands(world, trip, "answer", "a05", False)
-    problem = refused(services.add_text, gone, "Текст", provenance_value=L5)[0]
+    problem = refused(services.add_text, trip, gone, "Текст", provenance_value=L5)[0]
     assert (problem["path"], problem["code"]) == ("$.source_refs[0]", "ref")
     assert ComponentRequest.objects.get(pk=gone.pk).status == "candidate"
     assert Component.objects.count() == 0
     stands(world, trip, "answer", "a05", True)
-    assert services.add_text(gone, "Текст", provenance_value=L5).text == "Текст"
+    assert services.add_text(trip, gone, "Текст", provenance_value=L5).text == "Текст"
 
     excluded = text_spec(world, trip)
     lifecycle.exclude(trip, excluded)
-    assert conflict(services.add_text, excluded, "Текст", provenance_value=L5).details == {
+    assert conflict(services.add_text, trip, excluded, "Текст", provenance_value=L5).details == {
         "status": "excluded"
     }
 
@@ -653,28 +657,28 @@ def test_a_text_is_not_made_for_a_request_out_of_force(world, trip):
     lifecycle.approve(trip, failed)
     lifecycle.schedule(trip, failed, producible=True)
     lifecycle.fail(trip, failed)
-    assert conflict(services.add_text, failed, "Текст", provenance_value=L5).details == {
+    assert conflict(services.add_text, trip, failed, "Текст", provenance_value=L5).details == {
         "status": "failed"
     }
 
     earlier = text_spec(world, trip)
     number = next_revision(trip)
-    error = conflict(services.add_text, earlier, "Текст", provenance_value=L5)
+    error = conflict(services.add_text, trip, earlier, "Текст", provenance_value=L5)
     assert error.message == "The request was made for an earlier revision."
     assert error.details == {"revision": number, "request_revision": 1}
     assert ComponentRequest.objects.get(pk=earlier.pk).status == "candidate"
 
     fresh = text_spec(world, trip)
-    conflict(services.add_text, fresh, "Текст", provenance_value=L5, expected_revision=1)
+    conflict(services.add_text, trip, fresh, "Текст", provenance_value=L5, expected_revision=1)
 
 
 def test_the_same_text_given_again_makes_nothing_twice(world, trip):
     handoff.context(world, trip)
     spec = text_spec(world, trip)
-    first = services.add_text(spec, "Текст", provenance_value=L5)
-    again = services.add_text(spec, "Текст", provenance_value=L5)
+    first = services.add_text(trip, spec, "Текст", provenance_value=L5)
+    again = services.add_text(trip, spec, "Текст", provenance_value=L5)
     assert again.pk == first.pk and Component.objects.count() == 1
-    other = conflict(services.add_text, spec, "Другой текст", provenance_value=L5)
+    other = conflict(services.add_text, trip, spec, "Другой текст", provenance_value=L5)
     assert other.message == "The request is ready; it cannot be made now."
 
 
@@ -690,7 +694,7 @@ def test_one_component_is_made_when_two_texts_arrive_at_the_same_moment(world, t
         try:
             both_here.wait(timeout=30)
             held = ComponentRequest.objects.get(pk=spec.pk)
-            outcome[text] = services.add_text(held, text, provenance_value=L5).text
+            outcome[text] = services.add_text(trip, held, text, provenance_value=L5).text
         except ApiError as error:
             outcome[text] = error.status
         finally:
@@ -739,7 +743,9 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
             try:
                 both_here.wait(timeout=30)
                 held = ComponentRequest.objects.get(pk=spec.pk)
-                outcome["text"] = services.add_text(held, "Текст", provenance_value=HOST).text
+                outcome["text"] = services.add_text(
+                    trip, held, "Текст", provenance_value=HOST
+                ).text
             except ApiError as error:
                 outcome["text"] = error.status
             finally:
@@ -773,7 +779,7 @@ def test_a_file_is_measured_not_believed(world, trip):
     key = stored_file(trip, data, "png")
 
     component = lifecycle.register_file(
-        hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+        trip, hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
     )
 
     assert (component.content_hash, component.file_key, component.text) == (sha256(data), key, "")
@@ -791,7 +797,13 @@ def test_a_file_is_measured_not_believed(world, trip):
     # The same file again: nothing is made twice.
     assert (
         lifecycle.register_file(
-            hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
         ).pk
         == component.pk
     )
@@ -800,6 +812,7 @@ def test_a_file_is_measured_not_believed(world, trip):
     lifecycle.approve(trip, detail)
     landscape = jpeg((12, 4))
     made = lifecycle.register_file(
+        trip,
         detail,
         stored_file(trip, landscape, "jpg"),
         origin="photo_crop",
@@ -824,7 +837,7 @@ def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
     }
 
     def register(key, **changes):
-        return lifecycle.register_file(hero, key, **(fields | changes))
+        return lifecycle.register_file(trip, hero, key, **(fields | changes))
 
     cases = {
         "the file is not in the namespace of this trip": stored_file(another_trip(), png(), "png"),
@@ -872,6 +885,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     lifecycle.approve(trip, spec)
     data = b"%PDF-1.4\n%%EOF"
     made = lifecycle.register_file(
+        trip,
         spec,
         stored_file(trip, data, "pdf"),
         origin="diagram",
@@ -892,6 +906,7 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
     photo = services.create_request(trip, item(), producer="host")
     with pytest.raises(ValueError, match="V01 is not made as 'generated'"):
         lifecycle.register_file(
+            trip,
             photo,
             "k",
             origin="generated",
@@ -914,17 +929,18 @@ def test_the_origin_must_be_one_the_type_may_have(world, trip):
     )
     with pytest.raises(ValueError, match="V10 is not made as 'document'"):
         lifecycle.register_file(
-            inset, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+            trip, inset, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
         )
     story = text_spec(world, trip)
     with pytest.raises(ValueError, match="only a request for a file takes a file"):
         lifecycle.register_file(
-            story, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+            trip, story, "k", origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
         )
     with pytest.raises(ValueError, match="only a text request takes a text"):
-        services.add_text(photo, "текст", provenance_value=L5)
+        services.add_text(trip, photo, "текст", provenance_value=L5)
     assert refused(
         lifecycle.register_file,
+        trip,
         photo,
         "x",
         origin="document",
@@ -946,6 +962,7 @@ def test_a_cutout_needs_real_transparency(world, trip):
 
     def register(data):
         return lifecycle.register_file(
+            trip,
             spec,
             stored_file(trip, data, "png"),
             origin="photo_crop",
@@ -974,6 +991,7 @@ def test_generated_art_is_registered_only_for_a_scheduled_production(world, trip
 
     def register():
         return lifecycle.register_file(
+            trip,
             spec,
             key,
             origin="generated",
@@ -1029,6 +1047,7 @@ def test_nothing_is_made_for_a_candidate(world, trip):
     key = stored_file(trip, data, "png")
     error = conflict(
         lifecycle.register_file,
+        trip,
         photo,
         key,
         origin="document",
@@ -1052,6 +1071,7 @@ def test_a_file_is_registered_only_where_a_producer_stands_behind_it(world, trip
 
     error = conflict(
         lifecycle.register_file,
+        trip,
         hero,
         key,
         origin="document",
@@ -1064,7 +1084,7 @@ def test_a_file_is_registered_only_where_a_producer_stands_behind_it(world, trip
     assert Component.objects.count() == 0
 
     made = lifecycle.register_file(
-        hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
+        trip, hero, key, origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS
     )
     assert hero.status == "ready" and lifecycle.component_of(hero).pk == made.pk
     # And "ready" says so only while a producer stands behind the file.
@@ -1107,7 +1127,7 @@ def through(status: str, world, trip) -> ComponentRequest:
     if status == "failed":
         lifecycle.fail(trip, spec)
     if status == "ready":
-        services.add_text(spec, "Текст", provenance_value=L5)
+        services.add_text(trip, spec, "Текст", provenance_value=L5)
     if status == "excluded":
         lifecycle.exclude(trip, spec)
     return ComponentRequest.objects.get(pk=spec.pk)
@@ -1227,7 +1247,7 @@ def test_exclude_hides_the_request_and_what_was_made_for_it(world, trip, status)
 def test_a_component_is_out_of_force_when_another_path_excluded_its_request(world, trip):
     handoff.context(world, trip)
     spec = text_spec(world, trip)
-    component = services.add_text(spec, "Текст", provenance_value=L5)
+    component = services.add_text(trip, spec, "Текст", provenance_value=L5)
     ComponentRequest.objects.filter(pk=spec.pk).update(status="excluded")
     outcome = refs.resolve(trip.id, component_ref(component), revision=1)
     assert outcome.verdict is Verdict.INACTIVE and not outcome.ok
@@ -1264,7 +1284,7 @@ def test_what_a_request_depends_on_must_be_made_and_active(world, trip):
     assert codes(problems()) == [("$.dependencies[0]", "ref")]
 
     made = text_spec(world, trip)
-    services.add_text(made, "Текст", provenance_value=L5)
+    services.add_text(trip, made, "Текст", provenance_value=L5)
     picture = services.create_request(
         trip, item("V01", "detail"), producer="host", dependencies=(str(knowledge.ref_of(made)),)
     )
@@ -1308,7 +1328,7 @@ def test_schedule_fail_and_retry_follow_the_table(world, trip):
     conflict(lifecycle.retry, trip, spec, producible=False)
     assert lifecycle.retry(trip, spec, producible=True).status == "queued"
     assert lifecycle.retry(trip, spec, producible=True).status == "queued"  # again: nothing
-    services.add_text(spec, "Текст", provenance_value=L5)
+    services.add_text(trip, spec, "Текст", provenance_value=L5)
     assert conflict(lifecycle.fail, trip, spec).details == {"status": "ready"}
     conflict(lifecycle.approve, trip, spec)
 
@@ -1337,7 +1357,7 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
 def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):
     handoff.context(world, trip)
     spec = text_spec(world, trip)
-    component = services.add_text(spec, "Текст", provenance_value=L5)
+    component = services.add_text(trip, spec, "Текст", provenance_value=L5)
     # The written-once trigger is what stands in front of these updates; the
     # shape constraints behind it refuse them too when the value is bent.
     for change in (
@@ -1372,7 +1392,7 @@ def test_a_component_is_written_once(world, trip):
     (ADR-0048)."""
     handoff.context(world, trip)
     spec = text_spec(world, trip)
-    component = services.add_text(spec, "Текст", provenance_value=L5)
+    component = services.add_text(trip, spec, "Текст", provenance_value=L5)
     for change in (
         {"origin": Origin.PHOTO_CROP},
         {"content_hash": "b" * 64},
@@ -1451,7 +1471,7 @@ def test_source_links_say_what_a_component_was_made_from(world, trip):
     assert lifecycle.source_links(text_spec(world, trip)) == ["answer:a05"]
 
     caption = text_spec(world, trip, "T04", "caption", "x")
-    made = services.add_text(caption, "Продавец у жаровни", provenance_value=L5)
+    made = services.add_text(trip, caption, "Продавец у жаровни", provenance_value=L5)
     assert made.source_refs == ["answer:a05"]
     assert [c.pk for c in lifecycle.components_from(trip, "answer:a05")] == [made.pk]
     assert list(lifecycle.components_from(trip, "answer:a01")) == []
