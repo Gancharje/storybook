@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -566,6 +566,72 @@ def test_the_rows_of_a_replaced_plan_leave_with_a_deleted_trip_too(trip):
     replan["title"] = "Другое название"
     second = apply(trip, replan, call=uuid.uuid4())
     assert second.supersedes_id is not None
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    Trip.objects.filter(pk=trip.pk).delete()
+    assert EditorialPlan.objects.count() == 0
+    assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_the_database_refuses_to_change_or_remove_a_plan(trip):
+    """The trigger of the three tables repeats what the model refuses: a raw
+    ``UPDATE``, an insert that turns into an update, and a lone ``DELETE``
+    are refused; the writes of the service and the deletion of the trip are
+    not (ADR-0032, item 6)."""
+    plan = apply(trip, handoff.example("l5_plan"))
+
+    with (
+        pytest.raises(DatabaseError, match="editorial"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "UPDATE editorial_editorialplan SET title = %s WHERE id = %s",
+            ["Другое название", plan.pk],
+        )
+    assert EditorialPlan.objects.get(pk=plan.pk).title == SPARSE_PLAN
+
+    # An insert that turns into an update changes a row all the same.
+    with (
+        pytest.raises(DatabaseError, match="editorial is written once"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "INSERT INTO editorial_editorialplan (id, trip_id, revision_id, number, job_id, "
+            "model_call_id, title, motif, voice, concept, exclusions, input_mode, compaction, "
+            "input_hash, prompt_version, schema_digest, supersedes_id, created_at) "
+            "SELECT id, trip_id, revision_id, number, job_id, model_call_id, title, motif, "
+            "voice, concept, exclusions, input_mode, compaction, input_hash, prompt_version, "
+            "schema_digest, supersedes_id, created_at "
+            "FROM editorial_editorialplan WHERE id = %s "
+            "ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title",
+            [plan.pk],
+        )
+    assert EditorialPlan.objects.get(pk=plan.pk).title == SPARSE_PLAN
+
+    # A lone DELETE is refused for the plan, and for a unit and a text spec
+    # of it, whose trigger reaches the trip through the plan.
+    unit_row = services.ordered_units(plan)[0]
+    for statement, arguments in (
+        ("DELETE FROM editorial_editorialplan WHERE id = %s", [plan.pk]),
+        ("DELETE FROM editorial_narrativeunit WHERE id = %s", [unit_row.pk]),
+        ("DELETE FROM editorial_narrativetext WHERE unit_id = %s", [unit_row.pk]),
+    ):
+        with (
+            pytest.raises(DatabaseError, match="editorial"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(statement, arguments)
+    assert NarrativeText.objects.filter(unit=unit_row).count() == 2
+    assert NarrativeUnit.objects.filter(plan=plan).count() == 2
+
+    # The writes of the service stay legal: the next plan of the line.
+    replan = copy.deepcopy(handoff.example("l5_plan"))
+    replan["title"] = "Другое название"
+    assert apply(trip, replan, call=uuid.uuid4()).number == 2
+
+    # And the rows leave with the trip, whose deletion is not a lone one.
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     Trip.objects.filter(pk=trip.pk).delete()
     assert EditorialPlan.objects.count() == 0
