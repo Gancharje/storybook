@@ -11,6 +11,7 @@ how what comes back is classified.
 import base64
 import json
 import logging
+import uuid
 from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
@@ -562,17 +563,37 @@ def test_the_finish_reason_and_a_tool_call_are_reported_not_interpreted():
     assert calling.choices == 1
 
 
-def test_the_image_call_is_not_written_yet():
+def test_the_image_call_of_the_live_transport_needs_a_key():
+    """Without a key the attempt is refused before any request is built: the
+    HTTP step a test hands in would fail the test if it were asked."""
     request = ImageRequest(
-        model="runware:400@4",
-        task_uuid="00000000-0000-4000-8000-000000000001",
+        model=transport.FLUX_AIR,
+        task_uuid=uuid.uuid4(),
         positive_prompt="x",
-        width=1024,
-        height=1024,
+        width=128,
+        height=128,
     )
-    for made in (RunwareTransport(client=object()), FixtureTransport()):
-        with pytest.raises(NotImplementedError, match="written in PR-22"):
-            made.infer_image(request)
+
+    def no_socket(url, headers, body, timeout):
+        raise AssertionError("the provider was asked without a key")
+
+    made = RunwareTransport(client=object(), http=no_socket)
+    with pytest.raises(TransportError) as refused:
+        made.infer_image(request)
+    assert refused.value.category == "refused"
+
+
+def test_the_image_call_of_the_offline_adapter_without_a_fixture():
+    request = ImageRequest(
+        model=transport.FLUX_AIR,
+        task_uuid=uuid.uuid4(),
+        positive_prompt="x",
+        width=128,
+        height=128,
+    )
+    with pytest.raises(TransportError) as refused:
+        FixtureTransport().infer_image(request)
+    assert refused.value.category == "no_fixture"
 
 
 # --- What the SDK and its HTTP library write --------------------------------
