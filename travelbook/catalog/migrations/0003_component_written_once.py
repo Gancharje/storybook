@@ -70,7 +70,7 @@ BEGIN
         RETURN NEW;
     END IF;
     IF NOT (
-           (OLD.status = 'candidate' AND NEW.status IN ('approved', 'ready', 'excluded'))
+           (OLD.status = 'candidate' AND NEW.status IN ('approved', 'excluded'))
         OR (OLD.status = 'approved' AND NEW.status IN ('queued', 'ready', 'excluded'))
         OR (OLD.status = 'queued' AND NEW.status IN ('ready', 'failed', 'excluded'))
         OR (OLD.status = 'failed' AND NEW.status IN ('queued', 'excluded'))

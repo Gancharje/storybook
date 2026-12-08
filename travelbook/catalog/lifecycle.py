@@ -19,7 +19,7 @@ private storage. The two are kept apart here:
 The table of moves::
 
     from        to
-    candidate   approved, ready, excluded
+    candidate   approved, excluded
     approved    queued, ready, excluded
     queued      ready, failed, excluded
     failed      queued, excluded
@@ -90,19 +90,24 @@ GENERATOR_KEYS = frozenset(
 
 CANDIDATE, APPROVED, QUEUED, READY, FAILED, EXCLUDED = RequestStatus.values
 
-# From each status, to which a request may move. ``excluded`` is final.
+# From each status, to which a request may move. ``excluded`` is final. A
+# request is born a candidate and nothing else; only what the host selected
+# is made (AC15), so a candidate is approved first and nothing is made of a
+# candidate directly.
 TRANSITIONS: dict[str, frozenset[str]] = {
-    CANDIDATE: frozenset({APPROVED, READY, EXCLUDED}),
+    CANDIDATE: frozenset({APPROVED, EXCLUDED}),
     APPROVED: frozenset({QUEUED, READY, EXCLUDED}),
     QUEUED: frozenset({READY, FAILED, EXCLUDED}),
     FAILED: frozenset({QUEUED, EXCLUDED}),
     READY: frozenset({EXCLUDED}),
     EXCLUDED: frozenset(),
 }
-# Text is written for a request that was not excluded or failed: L5 writes
-# the blocks of its plan, and PR-03 made a text for any such request. A file
-# is made only for a request that was selected for the book.
-TEXT_FROM = (CANDIDATE, APPROVED, QUEUED)
+# Text is written for a request that was selected (approved or queued): only
+# selected requests are produced (AC15). L5's own requests enter the
+# lifecycle as selected -- the plan selected them -- which their writer
+# makes true with ``approve`` until PR-17 selects them itself (ADR-0048).
+# A file is made only for a request that was selected as well.
+TEXT_FROM = (APPROVED, QUEUED)
 FILE_FROM = (APPROVED, QUEUED)
 
 

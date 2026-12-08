@@ -248,8 +248,15 @@ def _compare(
                             "evidence",
                             "the action is not a claim of the memory the panel cites",
                         )
-                    else:
-                        certain(claim, f"$.payload.action_claim_refs[{index}]", "an action shown")
+                    elif claim["status"] != STATED:
+                        # A panel shows an action as it happened: one the
+                        # person confirmed, as a story scene does -- not one
+                        # an analysis only supposes.
+                        problems.add(
+                            f"$.payload.action_claim_refs[{index}]",
+                            "evidence",
+                            "an action shown is one the person confirmed; this claim was not",
+                        )
     elif component_type == "V11":
         nodes = [node.get("id") for node in payload.get("nodes") or [] if isinstance(node, dict)]
         if len(set(nodes)) != len(nodes):
