@@ -15,6 +15,7 @@ reference is read with ``core.refs.Ref.parse`` here, which does not.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -280,6 +281,21 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
     return texts
 
 
+def unstorable(text: object) -> bool:
+    """Whether a text cannot be stored: it holds a lone surrogate, a control
+    character other than tabulator, line break and carriage return, or a
+    format character -- zero width, the soft hyphen, a bidi control. The one
+    rule of the project: the knowledge services apply it to what they store,
+    the validators of a layer say it before a call is paid for, and the
+    catalog applies it to the text of a component."""
+    if not isinstance(text, str):
+        return False
+    return any(
+        unicodedata.category(char) in ("Cc", "Cf", "Cs") and char not in "\n\t\r"
+        for char in text
+    )
+
+
 __all__ = [
     "EVIDENCE_KINDS",
     "LOCAL_KINDS",
@@ -294,4 +310,5 @@ __all__ = [
     "local_ids",
     "members",
     "reference_problems",
+    "unstorable",
 ]

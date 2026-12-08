@@ -24,7 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -34,7 +33,7 @@ from django.conf import settings
 
 from travelbook.catalog import registry
 from travelbook.catalog.services import PAYLOAD_REFS
-from travelbook.contracts.checks import envelope_problems, local_ids, members
+from travelbook.contracts.checks import envelope_problems, local_ids, members, unstorable
 from travelbook.contracts.loader import digest, payload_problems, prompt, roles, schema
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import Ref
@@ -290,17 +289,13 @@ def _grounded(
 
 
 def _storable_problems(value: object, at: str, name: str, problems: Problems) -> None:
-    """The rule ``knowledge.services`` applies when it stores a text: no
-    surrogate, and no control character other than tabulator, line break and
-    carriage return. Said here too, so that the one repair mends it before the
-    call is paid for instead of the answer being thrown away after it."""
-    if not isinstance(value, str):
-        return
-    if any(
-        (unicodedata.category(char) == "Cs")
-        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
-        for char in value
-    ):
+    """The one rule of a storable text (``contracts.checks.unstorable``), said
+    for every free text of the output: the description of the analysis, the
+    text of an observation, a label and its attributes, and the free texts of
+    a request -- its description, its visual constraints and the description
+    its payload carries. Said here, so that the one repair mends it before
+    the call is paid for instead of the answer being thrown away after it."""
+    if isinstance(value, str) and unstorable(value):
         problems.add(at, "text", f"{name} holds a character that cannot be stored")
 
 
@@ -324,6 +319,17 @@ def _request_problems(
             "it is one of: " + ", ".join(_entry(component_type).slot_roles),
         )
     problems.extend(payload_problems(component_type, item.get("payload"), path=f"{where}.payload"))
+    _storable_problems(item.get("description"), f"{where}.description", "description", problems)
+    constraints = item.get("visual_constraints")
+    for number, constraint in enumerate(constraints if isinstance(constraints, list) else []):
+        _storable_problems(
+            constraint, f"{where}.visual_constraints[{number}]", "constraint", problems
+        )
+    payload = item.get("payload")
+    if isinstance(payload, dict):
+        _storable_problems(
+            payload.get("description"), f"{where}.payload.description", "description", problems
+        )
     if item.get("scope_ref") != asset_ref:
         problems.add(
             f"{where}.scope_ref", "scope", "a request made from one photo is scoped to that photo"
@@ -362,6 +368,7 @@ def output_problems(response: object, *, asset_ref: str) -> list[Problem]:
     problems.extend(envelope_problems(SCHEMA, response))
     if response.get("asset_id") != asset_ref:
         problems.add("$.asset_id", "asset", "is not the photo this analysis was made for")
+    _storable_problems(response.get("description"), "$.description", "description", problems)
     photo = Ref.parse(asset_ref)
     declared = {(found.kind, found.token) for found in local_ids(response)}
     observations = response.get("observations")

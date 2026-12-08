@@ -32,6 +32,7 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
+    unstorable,
 )
 from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
@@ -83,18 +84,15 @@ QUOTING_ROLES = catalog.LAYER_PRODUCERS
 
 
 def _text(value: object, at: str, name: str, maximum: int, problems: Problems) -> None:
-    """A non-empty text of at most ``maximum`` characters, without a control
-    character other than tabulator and line break, and without anything that
-    cannot be stored."""
+    """A non-empty text of at most ``maximum`` characters, by the one rule of
+    a storable text (``contracts.checks.unstorable``): no lone surrogate, no
+    control character other than tabulator, line break and carriage return,
+    and no format character."""
     if not isinstance(value, str) or not value:
         problems.add(at, "text", f"{name} is empty")
     elif len(value) > maximum:
         problems.add(at, "length", f"{name} is longer than {maximum} characters")
-    elif any(
-        (unicodedata.category(char) == "Cs")
-        or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
-        for char in value
-    ):
+    elif unstorable(value):
         problems.add(at, "text", f"{name} holds a character that cannot be stored")
 
 

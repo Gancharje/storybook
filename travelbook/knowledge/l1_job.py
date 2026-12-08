@@ -32,7 +32,7 @@ from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
-from travelbook.core.refs import LocalIds, Ref
+from travelbook.core.refs import LocalIds, Ref, valid_id
 from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
 from travelbook.gateway.interface import Completer, Image, Validator
 from travelbook.jobs.interface import Handler, Job
@@ -59,8 +59,11 @@ def make_validator(trip, revision: int, asset_ref: str) -> Validator:
     First the rules that need the output alone. Then, for a request that
     passes them, every check the services make when they store it -- read-only,
     with the local IDs of the response standing for the records they will
-    become. A repair gets the chance to fix what would have been refused only
-    after the call was paid for.
+    become. The IDs are declared as the writer declares them: an observation
+    or an object before the requests that cite it, and each request after its
+    own check -- so that a request naming a later one is refused here, at the
+    path and code the write would refuse it with. A repair gets the chance to
+    fix what would have been refused only after the call was paid for.
     """
 
     def validate(response: Mapping[str, Any]) -> list[Problem]:
@@ -70,7 +73,8 @@ def make_validator(trip, revision: int, asset_ref: str) -> Validator:
             return problems.items
         local = LocalIds()
         for found in local_ids(response):
-            local.declare(found.kind, found.token, Ref(found.kind, found.token))
+            if found.kind != "request":
+                local.declare(found.kind, found.token, Ref(found.kind, found.token))
         for index, item in enumerate(response["requests"]):
             problems.extend(
                 services.request_problems(
@@ -82,6 +86,8 @@ def make_validator(trip, revision: int, asset_ref: str) -> Validator:
                     path=f"$.requests[{index}]",
                 )
             )
+            if isinstance(item, dict) and valid_id(item.get("local_id")):
+                local.declare("request", item["local_id"], Ref("request", item["local_id"]))
         return problems.items
 
     return validate

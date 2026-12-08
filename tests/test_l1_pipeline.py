@@ -10,6 +10,7 @@ fixtures -- the real road of PR-04 has its own test below, over a real
 ``Asset`` row and real bytes. No model is called.
 """
 
+import copy
 import json
 import threading
 import uuid
@@ -818,6 +819,55 @@ def test_an_artifact_that_is_the_whole_photo_names_no_object(world, trip, photos
     pre, outcome = asked_and_stored(trip, asset, output, "asset:pe02")
     assert pre == [] and outcome.reused is False
     assert PhotoAnalysis.objects.get(asset_ref="asset:pe02").status == ACCEPTED
+
+
+def forward_reference(output):
+    """A request that names the request after it: the writer declares a
+    request only after its own check, so the reference dangles at the write."""
+    later = copy.deepcopy(output["requests"][0])
+    later["local_id"] = "r02"
+    output["requests"][0]["subject_ref"] = "request:r02"
+    output["requests"].append(later)
+
+
+def nul_in_the_description(output):
+    output["description"] += "\u0000"
+
+
+def nul_in_a_visual_constraint(output):
+    output["requests"][0]["visual_constraints"].append("Крупный план\u0000")
+
+
+def nul_in_a_payload_description(output):
+    output["requests"][0]["payload"]["description"] += "\u0000"
+
+
+@pytest.mark.parametrize(
+    ("change", "path", "code"),
+    [
+        (forward_reference, "$.requests[0].subject_ref", "ref"),
+        (nul_in_the_description, "$.description", "text"),
+        (nul_in_a_visual_constraint, "$.requests[0].visual_constraints[0]", "text"),
+        (nul_in_a_payload_description, "$.requests[0].payload.description", "text"),
+    ],
+    ids=["forward-request-reference", "nul-in-description", "nul-in-constraint", "nul-in-payload"],
+)
+def test_what_the_writer_cannot_store_the_validator_refuses_the_same_way(
+    world, trip, photos, private_media, change, path, code
+):
+    """The validator is what the writer does, said before the call: a request
+    reference that dangles at the write (the writer declares a request only
+    after its own check) and every free text that cannot be stored -- the
+    description of the analysis, a visual constraint, the description in a
+    payload -- are refused by both sides at the same path, with the same
+    code. A disagreement here is a call paid for nothing."""
+    asset = one_photo(world, trip, photos, private_media)
+    output = handoff.example("l1")
+    change(output)
+    pre, outcome = asked_and_stored(trip, asset, output)
+    assert (path, code) in codes(pre), codes(pre)
+    assert isinstance(outcome, ApiError) and outcome.status == 422
+    assert (path, code) in codes(outcome.details["problems"]), outcome.details["problems"]
 
 
 # --- The paid call is made outside a transaction -----------------------------------
