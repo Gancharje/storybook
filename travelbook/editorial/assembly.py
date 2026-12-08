@@ -44,8 +44,11 @@ SELECTOR = "global"
 INPUT_CHAR_BUDGET = 300_000
 # A text this short is never cut: identifiers, statuses and labels stay.
 KEEP_CHARS = 48
-# What a long text is cut to, tried from the longest: the first that fits wins.
-CUT_LADDER = (240, 120, 60, 24, 0)
+# What a long text is cut to, tried from the longest: the first that fits
+# wins. No rung keeps less than KEEP_CHARS of a beginning, and the last rung
+# keeps KEEP_CHARS, not nothing: the model is never asked to plan over a
+# text it was not allowed to read.
+CUT_LADDER = (240, 120, 60, KEEP_CHARS)
 MESSAGE = "The snapshot of the trip is too large to be the input of a plan."
 
 
@@ -102,8 +105,9 @@ def _sha256(text: str) -> str:
 
 
 def _cut(value: Any, cut: int, cut_texts: list) -> Any:
-    """``value`` with every text longer than ``cut`` (and than ``KEEP_CHARS``)
-    replaced by its beginning and the length of the whole. A reference stays
+    """``value`` with every text longer than ``cut`` replaced by its
+    beginning and the length of the whole. Every rung of the ladder is at
+    least ``KEEP_CHARS``, so a beginning is never empty. A reference stays
     as it is, under whatever key."""
     if isinstance(value, dict):
         return {
@@ -112,7 +116,7 @@ def _cut(value: Any, cut: int, cut_texts: list) -> Any:
         }
     if isinstance(value, list):
         return [_cut(item, cut, cut_texts) for item in value]
-    if isinstance(value, str) and len(value) > max(cut, KEEP_CHARS):
+    if isinstance(value, str) and len(value) > cut:
         cut_texts.append(value)
         return {"beginning": value[:cut], "total_chars": len(value)}
     return value
@@ -152,8 +156,13 @@ def _compact_input(view: Snapshot, complete: str, budget: int) -> tuple[str, dic
                 return user, facts | {"snapshot_hash": _sha256(complete)}
     raise unprocessable(
         "invalid_input",
-        MESSAGE,
-        {"characters": len(complete), "bound": budget, "cut_after_chars": CUT_LADDER[-1]},
+        f"{MESSAGE} Even with beginnings of {CUT_LADDER[-1]} characters, the snapshot is "
+        f"{len(complete)} characters against a bound of {budget}.",
+        {
+            "characters": len(complete),
+            "bound": budget,
+            "cut_after_chars": CUT_LADDER[-1],
+        },
     )
 
 
