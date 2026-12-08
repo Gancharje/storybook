@@ -20,6 +20,7 @@ through resolvers a test registers; a record with a model is made for real.
 import dataclasses
 import hashlib
 import io
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -113,28 +114,42 @@ PRODUCTION = {
     **{f"D0{n}": "template" for n in range(1, 9)},
 }
 
-# What takes the place of a type, where the catalog names one.
-FALLBACKS = {
-    "V02": ("V01", "V03"),
-    "V03": ("V02", "V01"),
-    "V04": ("V01",),
-    "V07": ("V01",),
-    "V08": ("V01", "T07"),
-    "V09": ("V08", "T07"),
-    "V10": ("V01",),
-    "V12": ("V01",),
-    "I01": ("T05",),
-    "I02": ("T05",),
-    "I03": ("T05",),
-    "I04": ("T05", "T09"),
-    "I05": ("T04",),
-    "I07": ("T05",),
-    "I08": ("T07",),
-    "I09": ("T05", "T02"),
-    "T04": ("T03",),
-    "T06": ("T05",),
-    "T08": ("T07",),
-    "T10": ("T01",),
+# What takes the place of a type, and where the row comes from: the catalog's
+# own column (components.json, hash-checked) is the authority -- or spec/04,
+# which is stricter and wins for V02, a real photo never replaced by
+# generated art. V12 keeps the catalog's пропуск: a document is omitted, never
+# replaced by a photo. A row the catalog words without ids names its reading
+# in the reason.
+FALLBACKS: dict[str, tuple[tuple[str, ...], str, str | None]] = {
+    "V02": (
+        ("V01", "V10"),
+        "spec/04",
+        "the same subject or a detail of it; the catalog's V03 would replace a real photo with art",
+    ),
+    "V03": (("V02", "V01"), "components.json", None),
+    "V04": (("V01",), "components.json", None),
+    "V07": (("V01",), "components.json", None),
+    "V08": (
+        ("V01", "T07"),
+        "components.json",
+        "its words name no id: the context photo (V01) or the literary template (T07), "
+        "as spec/04 reads beside them",
+    ),
+    "V09": (("V08", "T07"), "components.json", None),
+    "V10": (("V01",), "components.json", None),
+    "V12": ((), "components.json", "пропуск; не подделывать билет -- the artifact is omitted"),
+    "I01": (("T05",), "components.json", None),
+    "I02": (("T05",), "components.json", None),
+    "I03": (("T05",), "components.json", None),
+    "I04": (("T05", "T09"), "components.json", None),
+    "I05": (("T04",), "components.json", None),
+    "I07": (("T05",), "components.json", None),
+    "I08": (("T07",), "components.json", None),
+    "I09": (("T05",), "components.json", None),
+    "T04": (("T03",), "components.json", None),
+    "T06": (("T05",), "components.json", None),
+    "T08": (("T07",), "components.json", None),
+    "T10": (("T01",), "components.json", None),
 }
 
 # What a model or a client never sends with a request: the host alone sets it.
@@ -298,9 +313,32 @@ def test_every_type_has_one_production_rule():
         assert set(rule.origins) <= set(Origin.values) and rule.origins
         assert set(rule.fallbacks) <= set(table)
         assert component_type not in rule.fallbacks
-        assert rule.fallbacks == FALLBACKS.get(component_type, ()), component_type
+        assert rule.fallbacks == FALLBACKS.get(component_type, ((), "", None))[0], component_type
         text = component_type.startswith("T")
         assert bool(rule.formats) is not text, component_type
+
+
+def test_every_fallback_row_names_its_source():
+    """One source per row: the catalog's own column, or spec/04 with the
+    reason it is stricter. A catalog row that names ids names exactly the
+    fallbacks the rule keeps; a row the catalog gives no id in, or one where
+    the spec wins, says so here."""
+    table = rules.rules()
+    for component_type, (expected, source, reason) in FALLBACKS.items():
+        rule = table[component_type]
+        assert rule.fallbacks == expected, component_type
+        named = set(re.findall(r"[VITD][0-9]{2}", registry.get(component_type).fallback))
+        if source == "components.json" and named:
+            assert named == set(expected), component_type
+        if source == "spec/04" or (not named and expected):
+            assert reason, component_type
+    # The two rows the spec wins, and the one the catalog omits.
+    assert table["V02"].fallbacks == ("V01", "V10")
+    assert table["V12"].fallbacks == ()
+    # Every other row gives the type no fallback at all.
+    for component_type, rule in table.items():
+        if component_type not in FALLBACKS:
+            assert rule.fallbacks == (), component_type
 
 
 def test_no_rule_carries_a_type_level_necessity(monkeypatch):
