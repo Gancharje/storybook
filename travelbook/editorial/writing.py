@@ -315,6 +315,27 @@ def _observation_record(view: Snapshot, ref: Ref) -> dict | None:
     return None
 
 
+def _trip_context_record(view: Snapshot, ref: Ref) -> dict | None:
+    """The record the context of the trip holds: the answers the trip itself
+    was given live there, the way an observation lives inside its photo."""
+    for item in view.data.get("trip_context") or []:
+        if isinstance(item, dict) and ref in supplied_in(item):
+            return item
+    return None
+
+
+def _record_of(view: Snapshot, ref: Ref) -> dict | None:
+    """The record a citable reference stands for: the collections of the
+    snapshot first, then the context of the trip. Nothing else: a reference
+    whose record cannot be found is refused before the unit is written."""
+    if ref.kind == "observation":
+        return _observation_record(view, ref)
+    record = view.records.get(ref)
+    if isinstance(record, dict):
+        return record
+    return _trip_context_record(view, ref)
+
+
 def _refused(details: dict) -> Exception:
     return unprocessable("invalid_input", MESSAGE, details)
 
@@ -326,8 +347,10 @@ def build_write_input(
 
     Raises 422 ``invalid_input`` for a unit no write can be made for, before
     anything is paid for: the plan cites a source or a visual request the
-    snapshot does not supply, a capacity band names no word range, or the
-    input does not fit ``budget`` characters.
+    snapshot does not supply, a citable source has no record the input could
+    carry, a capacity band names no word range, or the input does not fit
+    ``budget`` characters. A reference that is named in ``may_cite`` is always
+    sent with its record: evidence is never dropped silently.
     """
     if not isinstance(budget, int) or budget <= 0:
         raise ValueError("the input bound is a positive number of characters")
@@ -374,11 +397,9 @@ def build_write_input(
     originals: dict[Ref, str] = {}
     evidence: dict[str, list] = {name: [] for name in _ORIGINALS.values()}
     for ref in sorted(citable, key=str):
-        record = (
-            _observation_record(view, ref) if ref.kind == "observation" else view.records.get(ref)
-        )
+        record = _record_of(view, ref)
         if not isinstance(record, dict):
-            continue
+            raise _refused({"unit_ref": str(brief.ref), "no_record": [str(ref)]})
         evidence[_ORIGINALS[ref.kind]].append(record)
         if ref.kind == "answer" and isinstance(record.get("text"), str) and record["text"]:
             originals[ref] = record["text"]
