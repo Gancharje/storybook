@@ -146,18 +146,21 @@ def in_force_problems(trip_id, revision: int, request: ComponentRequest) -> list
 def source_links(request: ComponentRequest) -> list[str]:
     """The references a request is made from: its sources, what its payload
     names and what it depends on, of the kinds a person may correct or
-    exclude -- each once, in the order the request names them. What a request
-    is about (its subject and its scope) is not a source: it is kept apart,
-    as ``subject_ref``."""
+    exclude -- each once, in the order the request names them, compared as
+    they are written canonically: one record is one reference, however its
+    UUID is spelled. What a request is about (its subject and its scope) is
+    not a source: it is kept apart, as ``subject_ref``."""
     found: list[str] = []
 
     def take(value) -> None:
-        if (
-            isinstance(value, str)
-            and value.partition(":")[0] in SOURCE_KINDS
-            and value not in found
-        ):
-            found.append(value)
+        if not isinstance(value, str) or value.partition(":")[0] not in SOURCE_KINDS:
+            return
+        try:
+            written = str(Ref.parse(value))
+        except ValueError:
+            written = value
+        if written not in found:
+            found.append(written)
 
     for value in request.source_refs:
         take(value)
@@ -745,9 +748,18 @@ def component_in_force(request: ComponentRequest) -> bool:
 
 def components_from(trip: Trip, ref: Ref | str) -> QuerySet[Component]:
     """The components of a trip that were made from ``ref``: the answer to
-    "what did this evidence produce", for a correction or an exclusion."""
+    "what did this evidence produce", for a correction or an exclusion. The
+    reference is compared as it is written canonically: a record is one
+    reference, however its UUID is spelled."""
+    if isinstance(ref, Ref):
+        written = str(ref)
+    else:
+        try:
+            written = str(Ref.parse(ref))
+        except ValueError:
+            written = ref
     return Component.objects.filter(
-        request__trip_id=trip.id, source_refs__contains=[str(ref)]
+        request__trip_id=trip.id, source_refs__contains=[written]
     ).select_related("request")
 
 
