@@ -148,6 +148,26 @@ def test_a_stage_that_does_not_apply_is_not_shown_and_charged_nothing(book):
     assert 3 not in stages_shown(book)
 
 
+def test_the_stages_passed_over_before_the_first_prompt_count_no_steps(book):
+    """A funnel whose first stage does not apply starts at its second: the
+    stage passed over is charged nothing from the reservation on, and
+    ``remaining`` counts the prompts the plan still holds."""
+    scope = book.aliases[TOPIC]
+    late = visual("late", scope, [book.aliases[P01]])
+    late["steps"][0]["variants"] = [not_applicable("late_none", 2)]
+    book.plan(late, active=["late"])
+
+    shown = current(book)
+
+    assert (shown["stage"], shown["kind"]) == (2, "attributes")
+    # Three stages were reserved, and the one passed over was released at
+    # once: two prompts follow, and with the one shown ``remaining`` counts
+    # three, not four.
+    assert budget_of(book) == (2, 1)
+    assert shown["progress"]["remaining"] == 3
+    assert services.state(book.trip)["progress"]["remaining"] == 3
+
+
 def test_a_funnel_ends_where_its_variant_says_even_before_its_last_stage(book):
     book.remember()
     book.planned("transitions.json", "homeward")

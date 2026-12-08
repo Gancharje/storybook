@@ -490,9 +490,11 @@ def start_funnel(
     trip, revision, limits, session: Session, plan, funnel, first, *, after=None
 ) -> Interaction | None:
     """Start ``funnel`` of ``plan`` for the session and display its first
-    prompt -- ``first``, as ``_prompt_from`` found it: the stage and the
-    variant. The four stages of the funnel are reserved here, in the same
-    transaction that displays the prompt, and the funnel counts as started.
+    prompt -- ``first``, as ``_prompt_from`` found it: the stage, the variant,
+    and how many stages before it do not apply. The stages of the funnel are
+    reserved here, in the same transaction that displays the prompt, less the
+    ones passed over before the first prompt -- they are never shown and are
+    charged nothing --, and the funnel counts as started.
 
     None when the budget does not admit the funnel: nothing is reserved and
     nothing displayed then, and the caller decides -- the interview ends with
@@ -512,7 +514,8 @@ def start_funnel(
     session.funnel = funnel
     session.steps_reserved += STEPS
     session.funnels_started += 1
-    number, variant, _ = first
+    number, variant, passed = first
+    session.steps_reserved -= passed
     return _display(trip, revision, session, plan, funnel, number, variant, after=after)
 
 
