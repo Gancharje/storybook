@@ -74,13 +74,13 @@ class Availability:
     Each flag says one thing that must hold. ``inputs_ok`` is what the
     evidence says whatever the status; ``producible`` adds a way of making
     the type and a status that has not been made yet; ``ready`` is a
-    component in force. ``necessity`` and ``fallbacks`` come from the
-    registry: an optional type may be missing from a book, visibly; a
-    required one is made, or replaced through a fallback, or the book blocks.
+    component in force. ``fallbacks`` come from the registry: what may take
+    the type's place. Whether a book may go without the type at all is not
+    said here: that is the chosen variant's business (PR-23, PR-25;
+    ADR-0048), and the evidence decides what is asked for (ADR-0015).
     """
 
     status: str
-    necessity: str
     fallbacks: tuple[str, ...]
     # The baseline way of making the type (``catalog.rules``).
     production: str
@@ -125,7 +125,6 @@ class Availability:
             "status": self.status,
             "producible": self.producible,
             "ready": self.ready,
-            "necessity": self.necessity,
             "fallbacks": list(self.fallbacks),
             "production": self.production,
             "flags": {
@@ -197,7 +196,6 @@ def availability(
         raise ValueError(f"{request.type!r} is not a type of the registry")
     return Availability(
         status=request.status,
-        necessity=rule.necessity,
         fallbacks=rule.fallbacks,
         production=rule.production,
         cache_key=made.cache_key,

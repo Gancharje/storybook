@@ -28,7 +28,6 @@ from tests.test_catalog import (
     GEN,
     HOST,
     L1,
-    OPTIONAL,
     ROLES,
     another_trip,
     codes,
@@ -671,9 +670,8 @@ def test_the_key_ignores_the_order_of_keys_and_the_writing_of_numbers():
 def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, trip, r):
     story = ask(trip, r, "T07")
     found = artwork.availability(trip, story)
-    assert (found.status, found.necessity, found.fallbacks, found.production) == (
+    assert (found.status, found.fallbacks, found.production) == (
         "candidate",
-        "required",
         (),
         "text",
     )
@@ -698,12 +696,13 @@ def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, tri
     assert artwork.availability(trip, scene, profile=local).producible is False
     assert artwork.availability(trip, scene, profile=capabilities.Profile({"generated"})).producible
 
-    # Required and optional are distinct, with what may take a place.
+    # What may take a place is the rule's, and no necessity is named: whether
+    # a book may go without a type is the chosen variant's business.
     for component_type in component_types():
         found = artwork.availability(trip, ask(trip, r, component_type))
-        assert found.necessity == ("optional" if component_type in OPTIONAL else "required")
         assert found.fallbacks == rules.rule(component_type).fallbacks
         assert found.production == rules.rule(component_type).production
+        assert not hasattr(found, "necessity")
 
 
 def test_a_draft_that_waits_and_a_request_out_of_force_are_not_available(world, trip, r):
