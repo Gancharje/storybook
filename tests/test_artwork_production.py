@@ -51,6 +51,8 @@ from travelbook.core.errors import conflict as refuse_state
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage
 from travelbook.jobs import registry as job_registry
+from travelbook.jobs import runner as job_runner
+from travelbook.jobs import services as job_services
 from travelbook.jobs.models import Job
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
@@ -997,11 +999,14 @@ def test_a_job_that_names_no_request_or_no_place_is_refused_and_never_asked_agai
         assert (error.status, error.code, error.retryable) == (422, "invalid_input", False), payload
         assert error.message == message, payload
         assert error.details == {"reason": message, "path": path}, payload
-    # None of that is a failed production: the request waits as it was.
-    assert status_of(request) == "queued" and Component.objects.count() == 0
+    # A job that names no request settles nothing -- there is no request. A
+    # place nobody can make the file for does: nothing re-enqueues a corrected
+    # job, so "queued" would be a promise nobody keeps.
+    assert Component.objects.count() == 0
+    assert status_of(request) == "failed"
 
 
-def test_a_place_outside_the_slot_is_refused_before_any_file_is_read(world, trip, r):
+def test_a_place_outside_the_slot_fails_its_request_before_any_file_is_read(world, trip, r):
     request = queued(trip, ask(trip, r, "V07"))
     before = stored()
     job = job_of(trip, request, target=(900, 900))
@@ -1013,6 +1018,107 @@ def test_a_place_outside_the_slot_is_refused_before_any_file_is_read(world, trip
         "V07 is made from 2 to 4 times as wide as high; this place is 1.00 times as wide"
     )
     assert error.details == {"reason": error.message, "path": "$.payload.target"}
+    assert status_of(request) == "failed" and stored() == before
+
+
+def test_a_type_this_build_does_not_make_is_refused_at_the_first_attempt(world, trip, r):
+    """A request the profile scheduled on a producer nobody here runs is
+    refused as its own 422: the request is failed at once, and the job is
+    not asked again."""
+    request = knowledge.create_request(
+        trip,
+        item(
+            "V03",
+            "detail",
+            {
+                "subject_ref": r["cup"],
+                "reference_asset_ids": [r["p01"]],
+                "description": "Чашка",
+            },
+            subject_ref=r["cup"],
+            scope_ref=r["p01"],
+            source_refs=[r["p01"]],
+        ),
+        producer="host",
+    )
+    lifecycle.approve(trip, request)
+    artwork.schedule(trip, request, profile=capabilities.Profile({"generated"}))
+    assert status_of(request) == "queued"
+    with pytest.raises(ApiError) as caught:
+        production.handle(job_of(trip, request))
+    error = caught.value
+    assert (error.status, error.code, error.retryable) == (422, "invalid_input", False)
+    assert error.message == "V03 is not made by this module"
+    assert error.details == {"reason": error.message, "path": "$.type"}
+    assert status_of(request) == "failed" and Component.objects.count() == 0
+
+
+def test_the_reconciliation_fails_what_a_cancel_left_behind(world, trip, r):
+    """A cancelled job's request does not wait for it: the owner's
+    reconciliation fails it at the next read of the trip for production.
+    A request whose job is live is not touched."""
+    cancelled = queued(trip, ask(trip, r, "V01"))
+    live = queued(trip, ask(trip, r, "V01", role="detail"))
+    job, _made = production.enqueue(trip, cancelled, (900, 600))
+    other, _made = production.enqueue(trip, live, (900, 600))
+    job_services.cancel(trip, job.id)
+    artwork.availability(trip, cancelled)
+    assert status_of(cancelled) == "failed"
+    assert status_of(live) == "queued"
+    assert Job.objects.get(pk=other.pk).status == "queued"
+
+
+def test_the_reconciliation_fails_what_an_advance_left_behind(world, trip, r):
+    """A job staled by an advance of the revision, and its attempts used up:
+    their requests are failed by the reconciliation, and one whose job is on
+    its way is left alone."""
+    staled = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, staled, (900, 600))
+    next_revision(trip)
+    # The job was queued for the revision the trip left: it is stale.
+    assert Job.objects.get(pk=job.pk).status == "stale"
+    artwork.availability(trip, staled)
+    assert status_of(staled) == "failed"
+    # A request of the revision in force whose job is live waits.
+    fresh = queued(trip, ask(trip, r, "V01", role="detail"))
+    production.enqueue(trip, fresh, (900, 600))
+    artwork.availability(trip, fresh)
+    assert status_of(fresh) == "queued"
+
+
+def test_a_settle_is_fenced_by_the_lease(world, trip, r):
+    """A worker that lost the job settles nothing: the row no longer runs
+    under its lease -- another worker took it, and it is the one that
+    produces, or the reconciliation that decides."""
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    record = job_runner.claim(job.id, "worker-a")
+    assert record is not None and record.lease_owner == "worker-a"
+    # The lease was lost and the job was taken: still running, under another.
+    Job.objects.filter(pk=job.id).update(lease_owner="worker-b")
+    # The worker finishes anyway: its refusal is real, its settle is not.
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    with pytest.raises(ApiError) as caught:
+        production.handle(record)
+    assert (caught.value.status, caught.value.retryable) == (422, False)
+    assert status_of(request) == "queued"
+    assert Job.objects.get(pk=job.id).status == "running"
+
+
+def test_a_retryable_failure_leaves_the_request_queued(world, trip, r, monkeypatch):
+    request = queued(trip, ask(trip, r, "V01"))
+    before = stored()
+
+    def retryable(*args, **fields):
+        raise ApiError("provider_unreachable", "The provider did not answer.", 503, retryable=True)
+
+    monkeypatch.setattr(lifecycle, "register_file", retryable)
+    with pytest.raises(ApiError) as caught:
+        production.handle(job_of(trip, request))
+    assert (caught.value.status, caught.value.retryable) == (503, True)
+    monkeypatch.undo()
+    # Another attempt may pass where this one failed: the request waits.
     assert status_of(request) == "queued" and stored() == before
 
 

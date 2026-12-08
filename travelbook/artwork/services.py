@@ -192,8 +192,15 @@ def availability(
     """Whether a request can be made here and now, or its component used.
 
     ``profile`` is the ways of making a component that have a producer; the
-    one of this build is used when none is given.
+    one of this build is used when none is given. The trip's requests are
+    reconciled first: a request whose production job ended outside the
+    handler does not wait for it (ADR-0049, item 4).
     """
+    # At call time: production reads this module, so a module-level import
+    # would be circular.
+    from travelbook.artwork import production
+
+    production.reconcile(trip)
     found = profile if profile is not None else capabilities.current()
     made = materialize(trip, request, expected_revision=expected_revision)
     rule = rules.rule(request.type)

@@ -39,7 +39,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.db import InterfaceError, OperationalError
+from django.db import InterfaceError, OperationalError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from travelbook.artwork import capabilities, evidence, images, photos, segmentation, services
@@ -51,6 +52,8 @@ from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.jobs import services as jobs
+from travelbook.jobs.models import Job as JobRow
+from travelbook.jobs.models import Status
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -58,7 +61,6 @@ if TYPE_CHECKING:
 
     from travelbook.catalog.models import Component, ComponentRequest
     from travelbook.jobs.interface import Job
-    from travelbook.jobs.models import Job as JobRow
     from travelbook.trips.models import Trip
 
 logger = logging.getLogger(__name__)
@@ -537,15 +539,34 @@ def enqueue(
     request and the place -- two asks for the same work of one revision are
     one row, and the message to a worker goes at the commit that made it.
 
-    The place is checked here, before a job is asked for: a place the type
-    does not take makes no job. The place of a component comes from the
-    layout of a book, which no lane of this build computes yet (ADR-0049):
-    the call stands here, and its first caller is an integration item of the
-    layout PRs.
+    The caller's order is: the request is scheduled first, then the job is
+    asked for, in one transaction (ADR-0049, item 10). This ask requires the
+    request queued and of the revision in force -- anything else is 409 -- and
+    passes that revision to the job, so a job is never made for a revision the
+    trip has left. Before the job is made the trip's requests are reconciled:
+    a queued request whose job ended outside the handler does not wait for a
+    new one. The place is checked here, before a job is asked for: a place
+    the type does not take makes no job. The place of a component comes from
+    the layout of a book, which no lane of this build computes yet: the first
+    caller is an integration item of the layout PRs.
     """
-    place = photos.place_of(request.type, target)[1]
-    payload = {REQUEST: str(request.pk), TARGET: [place.width, place.height]}
-    return jobs.enqueue(trip, operation=OPERATION, payload=payload)
+    reconcile(trip)
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip)
+        if request.revision_id != revision.pk:
+            raise conflict(
+                "The request was made for another revision than the one in force.",
+                {"revision": revision.number, "request_revision": request.revision.number},
+            )
+        current = lifecycle.locked(trip, request)
+        if current.status != lifecycle.QUEUED:
+            raise conflict(
+                "The production of a request is asked for when it is queued.",
+                {"status": current.status},
+            )
+        place = photos.place_of(current.type, target)[1]
+        payload = {REQUEST: str(current.pk), TARGET: [place.width, place.height]}
+        return jobs.enqueue(trip, operation=OPERATION, payload=payload, revision=revision.number)
 
 
 def _target(payload: Mapping) -> tuple[int, int] | None:
@@ -588,11 +609,10 @@ def _settle_failed(request: ComponentRequest) -> None:
     in moves. One that was excluded, made or retried meanwhile stays as it is,
     and so does a request of a revision this job is not for.
 
-    One statement, and no trip lock: the registration this settles against
-    takes the request's row before the trip's (``catalog.lifecycle``), and a
-    second order of the locks here would let the two hold each other. A
-    request that a deleted trip took with it matches nothing, and nothing is
-    written."""
+    One statement, and no lock: the one order of the locks (ADR-0048, item
+    10) is held by the moves that lock, and an update of one row closes no
+    cycle. A request that a deleted trip took with it matches nothing, and
+    nothing is written."""
     moved = lifecycle.ComponentRequest.objects.filter(
         pk=request.pk,
         status=lifecycle.QUEUED,
@@ -602,14 +622,60 @@ def _settle_failed(request: ComponentRequest) -> None:
         request.status = lifecycle.FAILED
 
 
-def _lost(error: ApiError) -> bool:
-    """Whether a 409 says this job can never make its request: the trip moved
-    on to another revision, or the request was made in one the job is not
-    for. Such a job settles its request. A 409 about a state the request is
-    in -- a candidate, excluded, made for another place -- leaves it: nothing
-    is waiting that could be left behind."""
-    details = error.details if isinstance(error.details, Mapping) else {}
-    return "revision" in details and "status" not in details
+def _still_held(job: Job) -> bool:
+    """Whether this worker still holds the job: the row as the database has
+    it is running under this worker's lease. A job that no row carries --
+    the handler asked directly, as a test does -- is fenced by nobody."""
+    row = JobRow.objects.filter(pk=job.id).only("status", "lease_owner").first()
+    if row is None:
+        return True
+    return row.status == Status.RUNNING and row.lease_owner == getattr(job, "lease_owner", "")
+
+
+def _settle(job: Job, request: ComponentRequest) -> None:
+    """The settle, fenced by the lease: a worker that lost the job -- it was
+    cancelled, paused, or its lease ran out and another worker took it --
+    settles nothing; the one that holds it, or the reconciliation, decides."""
+    if _still_held(job):
+        _settle_failed(request)
+
+
+def reconcile(trip: Trip) -> int:
+    """The owner's settle for the ends that happen without the handler: a
+    job staled by an advance of the revision, cancelled, ended by the
+    reconciler, its attempts used up -- its request does not wait for it.
+    Every queued request of the trip whose `produce_component` job is no
+    longer live is failed, by compare-and-set on the request's own revision;
+    the end itself is named in the job's own row. A request that no job was
+    asked for yet is left alone: its job is on its way. Called where the
+    trip is read for production -- at the top of
+    ``artwork.services.availability``, and inside ``enqueue`` before a job
+    is made. Answers how many requests were failed."""
+    settled = 0
+    waiting = lifecycle.ComponentRequest.objects.filter(
+        trip_id=trip.pk, status=lifecycle.QUEUED
+    ).only("pk", "revision_id")
+    for request in waiting:
+        mine = JobRow.objects.filter(
+            trip_id=trip.pk,
+            operation=OPERATION,
+            payload__contains={REQUEST: str(request.pk)},
+        )
+        if not mine.exists():
+            continue
+        if mine.filter(
+            Q(status__in=(Status.QUEUED, Status.RUNNING, Status.PAUSED))
+            | Q(status=Status.FAILED, retry_after__isnull=False)
+        ).exists():
+            continue  # live: its handler, or the runner's retry, settles it
+        moved = lifecycle.ComponentRequest.objects.filter(
+            pk=request.pk,
+            status=lifecycle.QUEUED,
+            revision_id=request.revision_id,
+        ).update(status=lifecycle.FAILED, updated_at=timezone.now())
+        if moved:
+            settled += 1
+    return settled
 
 
 def _kept(job: Job, request: ComponentRequest) -> dict | None:
@@ -637,16 +703,16 @@ def handle(job: Job) -> dict:
     The payload is read before any work, and a job whose payload names no
     request, or a place that is not two whole numbers of a pixel or more, is
     refused: it leaves as a 422 that is never asked again -- the same payload
-    would be refused the same way.
+    would be refused the same way. A type this build does not make is
+    refused the same way, at the first attempt.
 
-    The job is made for a revision (``job.revision``). A request that was
-    excluded, or that is in no state to be made, gets 409 and is left as it
-    is: that is not a failed production. A job whose trip moved on to another
-    revision, or whose request was made in one the job is not for, settles
-    its request on the way out: a request is never left waiting for a job
-    that cannot make it. A request whose file cannot be made is failed here,
-    and its refusal leaves as a 422 with the reason and the path that is
-    wrong.
+    Every end this handler meets settles its request -- a refusal of its
+    material or of its place, a 422, a 409 that says the trip moved on or
+    the request is out of force -- by a compare-and-set on the request's own
+    revision, fenced by the lease: a worker that lost the job settles
+    nothing. The ends that happen without the handler are the
+    reconciliation's (``reconcile``). A failure that another attempt may
+    pass is not final: the request waits, queued, for the runner's retry.
 
     A job delivered twice (``job.result`` holds what an earlier attempt kept)
     answers what it kept, and makes nothing twice.
@@ -658,10 +724,6 @@ def handle(job: Job) -> dict:
         raise _unacceptable(
             Refused("the job names no request", path=f"$.payload.{REQUEST}")
         ) from None
-    try:
-        target = _target(payload)
-    except Refused as error:
-        raise _unacceptable(error) from None
     request = _request_of(job.trip.id, ident, job.revision)
     if request is None:
         raise _unacceptable(
@@ -670,21 +732,29 @@ def handle(job: Job) -> dict:
     kept = _kept(job, request)
     if kept is not None:
         return kept
+    if request.type not in MADE_BY:
+        _settle(job, request)
+        raise _unacceptable(
+            Refused(
+                f"{request.type} is not made by this module", code="invalid_input", path="$.type"
+            )
+        ) from None
+    try:
+        target = _target(payload)
+    except Refused as error:
+        _settle(job, request)
+        raise _unacceptable(error) from None
     try:
         component = produce(job.trip, request, target=target, expected_revision=job.revision)
     except Refused as error:
-        # A place the type does not take is the job's input, not a production
-        # that failed: the request waits for a job that names a place it can
-        # be made for. Every other refusal is the request's material.
-        if error.path != f"$.payload.{TARGET}":
-            _settle_failed(request)
+        _settle(job, request)
         raise _unacceptable(error) from error
     except ApiError as error:
-        # Every end but a state of the request itself settles it: it is never
-        # left waiting for a job that failed, or one whose revision the trip
-        # has left.
-        if error.status != CONFLICT or _lost(error):
-            _settle_failed(request)
+        # A final end settles it; one that another attempt may pass -- a
+        # provider that did not answer, a transient trouble of the storage --
+        # leaves the request queued for the runner's retry.
+        if not error.retryable:
+            _settle(job, request)
         raise
     return {"component": str(component.id), "content_hash": component.content_hash}
 
@@ -705,5 +775,6 @@ __all__ = [
     "photo_of",
     "produce",
     "read",
+    "reconcile",
     "subjects_of",
 ]
