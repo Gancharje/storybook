@@ -446,11 +446,16 @@ def test_a_label_that_is_not_an_object_is_a_schema_violation(tmp_path, value):
 
 def test_an_owned_slot_declares_no_pairs_and_no_binding(tmp_path):
     """N2: ownership is exclusive. A labelled slot that also asks for a
-    component, binds itself, or would be droppable is a schema violation."""
+    component, binds itself by subject, scope or memory, scopes its roles,
+    or would be droppable is a schema violation (Z2 adds the three binding
+    members of the third round's ruling)."""
     base = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
     broken = {
         "with_pairs": lambda slot: slot.__setitem__("accepted_pairs", [["T04", "caption"]]),
         "with_binding": lambda slot: slot.__setitem__("same_subject_as", "scene"),
+        "with_scope": lambda slot: slot.__setitem__("same_scope_as", "scene"),
+        "with_memory": lambda slot: slot.__setitem__("same_memory_as", "scene"),
+        "with_roles": lambda slot: slot.__setitem__("same_subject_roles", ["caption"]),
         "droppable": lambda slot: slot.__setitem__("required", False),
     }
     for name, change in broken.items():
@@ -460,6 +465,18 @@ def test_an_owned_slot_declares_no_pairs_and_no_binding(tmp_path):
         path = tmp_path / f"{name}.json"
         path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
         assert codes_of(path) == ["schema_violation"], name
+
+
+def test_an_owned_slot_carrying_a_fit_without_a_dpi_is_refused(tmp_path):
+    """Z2: a fit names a raster or a vector slot, with or without a dpi
+    beside it -- the label slot of S03 carries neither. F78 carries both;
+    this is the fit-alone shape."""
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F86"
+    document["pages"][0]["slots"][2]["fit"] = "contain"
+    path = tmp_path / "fit_alone.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["label_not_text"]
 
 
 def test_the_label_closure_runs_both_ways():

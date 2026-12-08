@@ -104,6 +104,9 @@
               "anyOf": [
                 {"required": ["accepted_pairs"]},
                 {"required": ["same_subject_as"]},
+                {"required": ["same_scope_as"]},
+                {"required": ["same_memory_as"]},
+                {"required": ["same_subject_roles"]},
                 {"properties": {"required": {"const": false}}}
               ]
             }
