@@ -580,9 +580,11 @@ def chunks(read: Read) -> list[Chunk]:
     otherwise one chunk per funnel, in the order the answers were given. A
     corpus that fits no chunk is refused: nothing is ever cut."""
     budget = context_budget()
-    if l2.estimate_tokens(serialize(read.context())) <= budget:
+    whole = l2.estimate_tokens(serialize(read.context()))
+    if whole <= budget:
         return [Chunk(tuple(read.entries), _one_funnel(read.entries))]
-    room = budget - l2.estimate_tokens(serialize(read.context(entries=())))
+    base = l2.estimate_tokens(serialize(read.context(entries=())))
+    room = budget - base
     if room <= 0:
         raise DoesNotFit(
             "The instructions and the contract of L4 alone exceed the context of one call "
@@ -593,7 +595,11 @@ def chunks(read: Read) -> list[Chunk]:
         groups.setdefault(entry.funnel, []).append(entry)
     found = []
     for name, entries in groups.items():
-        size = l2.estimate_tokens(serialize(read.context(entries=entries, current_funnel=name)))
+        # What the chunk adds to the context every call carries anyway: the
+        # answers themselves, and the one funnel named as the current one.
+        size = (
+            l2.estimate_tokens(serialize(read.context(entries=entries, current_funnel=name))) - base
+        )
         if size > room:
             raise DoesNotFit(
                 f"The answers of {name or 'the stories'} alone exceed the context of one call "
@@ -935,6 +941,7 @@ def apply(
     payload: Mapping[str, Any],
     response: Mapping[str, Any],
     *,
+    chunk: Chunk,
     model_call_ids: Sequence,
     model_id: str,
     prompt_version: str,
@@ -944,27 +951,32 @@ def apply(
     """Store one output of L4 for the trip, in the revision in force: the
     claims it extracted, the memories it created or extended, the requests it
     asked for, and the row of the run with the action it proposes -- kept, not
-    executed.
+    executed. The run covers the answers of ``chunk`` -- the ones the call was
+    made for -- and no others.
 
     Raises 422 ``invalid_contract`` for an output that is refused and 409 when
     the trip is not at ``expected_revision`` (or was deleted); in every case
     nothing is stored, and the answers stay uncovered for the next boundary.
     Nothing a caller says the model was shown is believed: the input is read
-    here again, and the answer is checked against that.
+    here again, and the answer is checked against what the trip still leaves
+    uncovered of the chunk.
 
-    When the trip already has an applied extraction for the answers it covers
-    now and these versions, that one is returned and nothing is written -- a
-    job delivered twice stores nothing twice.
+    When the trip already has an applied extraction for the answers the chunk
+    covers and these versions, that one is returned and nothing is written --
+    a job delivered twice stores nothing twice. When nothing of the chunk is
+    left to cover, nothing is written at all.
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         found = pending(trip, payload, revision.number)
-        if not found.entries:
+        covered_now = [entry for entry in found.entries if entry.ref in set(chunk.refs)]
+        if not covered_now:
             return Applied(None, False, dict.fromkeys(COUNTS, 0))
-        problems = validate(trip, revision.number, response, found.shown)
+        fresh = replace(chunk, entries=tuple(covered_now))
+        problems = validate(trip, revision.number, response, shown_of(found, fresh))
         if problems:
             raise refusal(problems)
-        hash_ = found.input_hash()
+        hash_ = input_hash(fresh.entries)
         again = {
             "input_hash": hash_,
             "prompt_version": prompt_version,
@@ -983,6 +995,7 @@ def apply(
                     revision,
                     response,
                     found,
+                    covered=fresh,
                     hash_=hash_,
                     model_call_ids=model_call_ids,
                     model_id=model_id,
@@ -1005,6 +1018,7 @@ def _write(
     response: Mapping[str, Any],
     found: Read,
     *,
+    covered: Chunk,
     hash_: str,
     model_call_ids: Sequence,
     model_id: str,
@@ -1013,10 +1027,11 @@ def _write(
 ) -> Extraction:
     """The records of an applied output, inside the transaction of ``apply``:
     the claims first (a memory and a request may cite them), then the
-    memories, then the requests, and last the row of the run."""
+    memories, then the requests, and last the row of the run. ``covered`` is
+    the chunk as the trip still leaves it uncovered: what the run records."""
     writer = _Writer(
         local=LocalIds(),
-        shown=found.shown,
+        shown=shown_of(found, covered),
         provenance_value={
             "producer": PRODUCER,
             "model_call": str(model_call_ids[0]),
@@ -1047,7 +1062,7 @@ def _write(
         revision=revision,
         status=APPLIED,
         input_hash=hash_,
-        answer_refs=found.refs(),
+        answer_refs=covered.refs,
         model_call_ids=[str(call) for call in model_call_ids],
         model_id=model_id,
         prompt_version=prompt_version,

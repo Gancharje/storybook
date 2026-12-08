@@ -296,6 +296,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     trip,
                     job.payload,
                     answer.data,
+                    chunk=chunk,
                     model_call_ids=[answer.model_call_id],
                     model_id=versions.model_id,
                     prompt_version=versions.prompt_version,
