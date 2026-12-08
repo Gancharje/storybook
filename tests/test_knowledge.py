@@ -560,7 +560,10 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     spec = services.create_request(
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
-    component = catalog.add_text(trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
+    catalog_lifecycle.approve(trip, spec)
+    component = catalog.add_text(
+        trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"}
+    )
     everything = [seen, candidate, claim, memory, scene, component]
 
     def read(record):
@@ -594,7 +597,10 @@ def test_a_component_that_was_switched_off_is_no_longer_in_force(world, trip):
     spec = services.create_request(
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
-    component = catalog.add_text(trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
+    catalog_lifecycle.approve(trip, spec)
+    component = catalog.add_text(
+        trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"}
+    )
     # The host switches a component off with its request -- the one write
     # beside the review, and the row says so (ADR-0048: written once).
     catalog_lifecycle.exclude(trip, spec)
@@ -1043,6 +1049,7 @@ def test_a_text_component_is_made_for_a_text_request(world, trip):
     spec = services.create_request(
         trip, item_of("T07", "story", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
+    catalog_lifecycle.approve(trip, spec)
     text = "Запомнилось предложение продавца.\nЯ так и не решился."
     component = catalog.add_text(
         trip, spec, text, provenance_value={"producer": "L5", "model_call": str(uuid.uuid4())}
@@ -1465,6 +1472,7 @@ def test_a_trip_that_was_corrected_and_produced_can_be_removed(world, trip):
         item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "Вкусы"}),
         producer="L5",
     )
+    catalog_lifecycle.approve(trip, request)
     catalog.add_text(trip, request, "Вкусы", provenance_value={"producer": "L5"})
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     Trip.objects.filter(pk=trip.pk).delete()
@@ -1556,4 +1564,5 @@ def test_a_text_asked_for_by_l1_to_l4_is_stored_only_through_knowledge(world, tr
     checked = services.create_request(trip, quote, producer="L4")
     own = refused(catalog.add_text, trip, checked, "Свой текст", provenance_value=L4)[0]
     assert own["path"] == "$"
+    catalog_lifecycle.approve(trip, checked)
     assert catalog.add_text(trip, checked, A05, provenance_value=L4).text == A05

@@ -495,6 +495,23 @@ def test_a_scene_is_about_its_memory_and_rests_on_a_confirmed_action(world, trip
     assert read_again(trip, r, "V09", guessed, subject_ref=r["doubt"], scope_ref=r["doubt"]) == [
         ("$.payload.action_claim_refs[0]", "evidence")
     ]
+    # An action shown is one the person confirmed, as a story scene's is: a
+    # claim of the memory that is only observed does not show.
+    observed = knowledge.record_claim(
+        trip,
+        subject_ref=r["vendor"],
+        scope_ref=r["m01"],
+        predicate="asked_again",
+        value=True,
+        certainty="observed",
+        source_refs=["asset:p02"],
+        provenance_value=L4,
+    )
+    knowledge.add_claims(trip, Memory.objects.get(pk=Ref.parse(r["m01"]).id), observed)
+    suppose = panel | {"action_claim_refs": [r["action"], str(knowledge_refs.claim_ref(observed))]}
+    assert read_again(trip, r, "V09", suppose) == [
+        ("$.payload.action_claim_refs[1]", "evidence")
+    ]
 
 
 def test_a_map_has_no_edge_to_a_node_that_is_not_on_it(world, trip, r):
@@ -910,6 +927,7 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     second = text_spec(world, trip)
     lifecycle.approve(trip, second)
     another = text_spec(world, trip, "T04", "caption", "x", dependencies=(f"request:{second.pk}",))
+    lifecycle.approve(trip, another)
     services.add_text(trip, another, "Ещё подпись", provenance_value=HOST)
     # The caption was written before what it belongs to was made: it waits.
     waiting = artwork.availability(trip, another)
