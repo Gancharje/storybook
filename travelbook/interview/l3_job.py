@@ -226,7 +226,16 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             # three sizes, are kept with the plan (spec/07: nothing is
             # silently truncated).
             carried = l3.within_budget(call.context)
-            call = replace(call, context=carried.context)
+            # What the call was shown is what was sent to it: a rung drops
+            # whole items, and an answer that names one of them is refused
+            # as ungrounded, not stored.
+            call = replace(
+                call,
+                context=carried.context,
+                shown=l3.shown_of(
+                    carried.context, assets=call.shown.assets, memories=call.shown.memories
+                ),
+            )
             answer = completer(
                 l3.build_prompt(call),
                 trip=trip,
