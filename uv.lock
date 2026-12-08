@@ -1178,6 +1178,7 @@ dev = [
     { name = "pypdf" },
     { name = "pytest" },
     { name = "pytest-django" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 
@@ -1208,6 +1209,7 @@ dev = [
     { name = "pypdf", specifier = "==7.2.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-django", specifier = "==4.14.0" },
+    { name = "pyyaml", specifier = "==6.0.4" },
     { name = "ruff", specifier = "==0.17.6" },
 ]
 

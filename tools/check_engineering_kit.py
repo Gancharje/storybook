@@ -178,6 +178,7 @@ SCAN_ROOTS = (
     "PROGRESS.md",
     "README.md",
     ".env.example",
+    ".env.production.example",
     ".gitleaks.toml",
     ".zcode",
     "docs",
@@ -187,12 +188,13 @@ SCAN_ROOTS = (
     "travelbook",
     "tests",
     "manage.py",
+    "Caddyfile",
     "Dockerfile",
     "Makefile",
 )
 SCAN_ROOT_FILES = ("*.yml", "*.yaml", "*.toml", "*.ini", "*.cfg")
 # Text files that have no suffix.
-TEXT_NAMES = {".env.example", "Dockerfile", "Makefile"}
+TEXT_NAMES = {".env.example", ".env.production.example", "Caddyfile", "Dockerfile", "Makefile"}
 # Rules that apply only outside, or only inside, application and test source.
 SOURCE_SKIP = frozenset({"named credential assigned a value"})
 SOURCE_ONLY = frozenset({"credential name assigned a quoted value"})

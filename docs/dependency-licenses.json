@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "lock_sha256": "f06c96d1c2f844a9faa57d0919de0dfdb54249ae51e4121f7080bc6fe3e3b7a5",
+  "lock_sha256": "87a9c62b4739243d27a21cba1b7a9ed3e50267e826ea61c6641b4b927331c493",
   "generated_from": "uv.lock via tools/check_licenses.py --update",
   "policy": {
     "allow": [

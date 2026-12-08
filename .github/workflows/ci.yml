@@ -224,11 +224,6 @@ jobs:
           fi
           KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
           docker run --rm -e DJANGO_SECRET_KEY="$KEY" -e ALLOWED_HOSTS=localhost travelbook:ci python manage.py check
-      - name: Deployment checklist (informational until the deployment PR)
-        run: |
-          KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
-          docker run --rm -e DJANGO_SECRET_KEY="$KEY" -e ALLOWED_HOSTS=localhost travelbook:ci \
-            python manage.py check --deploy || true
       - name: Secrets of the stack (random, for this job only; nothing is committed)
         # Every later step reads them: a stack that failed to start is still
         # inspected and stopped.
@@ -309,7 +304,7 @@ jobs:
   production-smoke:
     name: production-smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       SITE: travelbook.localhost
     steps:
@@ -347,14 +342,16 @@ jobs:
         # inspected and stopped.
         run: |
           DATABASE="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          APPROLE="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
           SIGNING="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
-          printf '::add-mask::%s\n' "$DATABASE" "$SIGNING"
-          printf 'POSTGRES_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\n' "$DATABASE" "$SIGNING" >> "$GITHUB_ENV"
+          printf '::add-mask::%s\n' "$DATABASE" "$APPROLE" "$SIGNING"
+          printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_APP_PASSWORD=%s\nDJANGO_SECRET_KEY=%s\n' \
+            "$DATABASE" "$APPROLE" "$SIGNING" >> "$GITHUB_ENV"
       - name: Environment file with synthetic values, made from the template
         run: |
           set -euo pipefail
           mkdir -p "$(dirname "$TRAVELBOOK_ENV_FILE")" "$TRAVELBOOK_STATE_DIR" "$TRAVELBOOK_BACKUP_DIR" "$TRAVELBOOK_BACKUP_TARGET"
-          # The five values the template marks as required, filled in as the
+          # The six values the template marks as required, filled in as the
           # runbook says; everything else keeps the value of the template.
           sed \
             -e "s|^TRAVELBOOK_DOMAIN=.*|TRAVELBOOK_DOMAIN=$SITE|" \
@@ -362,6 +359,10 @@ jobs:
             -e "s|^CSRF_TRUSTED_ORIGINS=.*|CSRF_TRUSTED_ORIGINS=https://$SITE|" \
             -e "s|^DJANGO_SECRET_KEY=\$|DJANGO_SECRET_KEY=$DJANGO_SECRET_KEY|" \
             -e "s|^POSTGRES_PASSWORD=\$|POSTGRES_PASSWORD=$POSTGRES_PASSWORD|" \
+            -e "s|^POSTGRES_APP_PASSWORD=\$|POSTGRES_APP_PASSWORD=$POSTGRES_APP_PASSWORD|" \
+            # The cap of an upload is lowered for this run, so that the step
+            # that tests the 413 needs 16 MiB of body instead of 4 GiB.
+            -e "s|^TRAVELBOOK_UPLOAD_MAX_BYTES=.*|TRAVELBOOK_UPLOAD_MAX_BYTES=12MiB|" \
             .env.production.example > "$TRAVELBOOK_ENV_FILE"
           chmod 600 "$TRAVELBOOK_ENV_FILE"
           # Paid processing stays off: the provider has no key here.
@@ -431,15 +432,18 @@ jobs:
           docker port "$(container caddy)" | awk '{ print $1 }' | LC_ALL=C sort -u > "$RUNNER_TEMP/published"
           printf '443/tcp\n80/tcp\n' | diff - "$RUNNER_TEMP/published"
       - name: The secrets of this job are nowhere in the image
-        # The image is searched for the two values of this job. They are masked
-        # in the log and written nowhere.
+        # The image is searched for the three values of this job. They are
+        # masked in the log and written nowhere.
         env:
           PROBE_SIGNING: ${{ env.DJANGO_SECRET_KEY }}
           PROBE_DATABASE: ${{ env.POSTGRES_PASSWORD }}
+          PROBE_APP_ROLE: ${{ env.POSTGRES_APP_PASSWORD }}
         run: |
           set -euo pipefail
-          docker run --rm --env PROBE_SIGNING --env PROBE_DATABASE --entrypoint sh travelbook:smoke -ec '
-            if grep -raFq -- "$PROBE_SIGNING" /app || grep -raFq -- "$PROBE_DATABASE" /app; then
+          docker run --rm --env PROBE_SIGNING --env PROBE_DATABASE --env PROBE_APP_ROLE \
+            --entrypoint sh travelbook:smoke -ec '
+            if grep -raFq -- "$PROBE_SIGNING" /app || grep -raFq -- "$PROBE_DATABASE" /app \
+               || grep -raFq -- "$PROBE_APP_ROLE" /app; then
               echo "ERROR: a secret of the deployment is in the image"; exit 1
             fi
           '
@@ -506,6 +510,118 @@ jobs:
           test "$(web)" = "$NEW"
           "${compose[@]}" exec -T web python -c "$(cat deploy/smoke_state.py)" state | diff - "$RUNNER_TEMP/state"
           cat "$TRAVELBOOK_STATE_DIR/current"
+      - name: The deployment checklist is strict in the running stack
+        # Found by the review: the checklist ran with ``|| true`` and never in
+        # the production container. One warning stays on purpose: W021, the
+        # HSTS preload list, is the owner's step (ADR-0054).
+        run: |
+          set -euo pipefail
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          if TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web \
+              python manage.py check --deploy --fail-level WARNING; then
+            exit 0
+          fi
+          ids="$(TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web \
+            python manage.py check --deploy 2>&1 \
+            | grep -oE 'security\.[EW][0-9]{3}' | LC_ALL=C sort -u | paste -sd , -)"
+          test "$ids" = "security.W021" || {
+            echo "the deployment checklist reported: ${ids:-nothing}"; exit 1; }
+      - name: The proxy refuses a body that is too big and admits a small upload
+        run: |
+          set -euo pipefail
+          tls=(--cacert "$TRAVELBOOK_CURL_CACERT" --resolve "$SITE:443:127.0.0.1" --silent --show-error)
+          code() { curl "${tls[@]}" --output /dev/null --write-out '%{http_code}' "$@"; }
+          trip=00000000-0000-0000-0000-000000000000
+          # The cap of the upload routes is 12 MiB in this run (the template
+          # default is 4096 MiB; a test of the real cap would carry 4 GiB).
+          dd if=/dev/zero of="$RUNNER_TEMP/too-big" bs=1M count=16 status=none
+          # Over the cap of the upload route, the proxy answers 413 before
+          # the application sees the request.
+          test "$(code --request POST --data-binary @"$RUNNER_TEMP/too-big" \
+            "https://$SITE/api/v1/trips/$trip/assets")" = 413
+          # Every other route is capped at 1 MiB: a form endpoint as well.
+          test "$(code --request POST --data-binary @"$RUNNER_TEMP/too-big" \
+            "https://$SITE/accounts/login/")" = 413
+          # A multi-file upload well under the cap passes the proxy; the
+          # answer is the application's (nobody owns this trip), never 413.
+          # At the rebase onto main the same request creates the photos and
+          # this step asserts them; this base has no upload endpoint yet.
+          for n in 1 2 3; do head -c 1000000 /dev/zero > "$RUNNER_TEMP/photo-$n"; done
+          code_answer="$(code --request POST \
+            -F "photo=@$RUNNER_TEMP/photo-1" -F "photo=@$RUNNER_TEMP/photo-2" \
+            "https://$SITE/api/v1/trips/$trip/assets")"
+          test "$code_answer" != 413
+          echo "the upload through the proxy was answered $code_answer by the application"
+      - name: A release that cannot serve puts the previous release back
+        run: |
+          set -euo pipefail
+          export TRAVELBOOK_IMAGE="$NEW"
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          web() {
+            docker inspect --format '{{.Image}}' "$(docker ps --filter label=com.docker.compose.project=travelbook \
+              --filter label=com.docker.compose.service=web --quiet | head -n 1)"
+          }
+          # A migration that fails to import: the release cannot come up, and
+          # the script goes back to the release before it on its own. The
+          # broken line lives in this job only; the image of it is built first.
+          printf '\nraise RuntimeError("broken for the smoke run of CI")\n' \
+            >> travelbook/accounts/migrations/0001_initial.py
+          docker build --tag travelbook:smoke-broken .
+          git checkout -- travelbook/accounts/migrations/0001_initial.py
+          if bash deploy/deploy.sh "$(docker image inspect --format '{{.Id}}' travelbook:smoke-broken)" \
+              --skip-https-check 2>&1 | tee "$RUNNER_TEMP/failed-release"; then
+            echo "ERROR: a release that cannot come up was recorded"; exit 1
+          fi
+          grep --quiet 'putting the stack back on the previous release' "$RUNNER_TEMP/failed-release"
+          test "$(web)" = "$NEW"
+          grep --quiet "^IMAGE_ID=$NEW$" "$TRAVELBOOK_STATE_DIR/current"
+      - name: Deploying the current digest again keeps the way back
+        # The way the environment file is reloaded on the server
+        # (docs/runbook.md): the release before it must stay the way back,
+        # and the rollback from here must reach it (found by the review).
+        run: |
+          set -euo pipefail
+          export TRAVELBOOK_IMAGE="$NEW"
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          web() {
+            docker inspect --format '{{.Image}}' "$(docker ps --filter label=com.docker.compose.project=travelbook \
+              --filter label=com.docker.compose.service=web --quiet | head -n 1)"
+          }
+          way_back="$(awk -F= '/^IMAGE=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/previous")"
+          test -n "$way_back"
+          bash deploy/deploy.sh "$NEW" --skip-https-check
+          test "$(web)" = "$NEW"
+          test "$(awk -F= '/^IMAGE=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/previous")" = "$way_back"
+          bash deploy/rollback.sh --skip-https-check
+          test "$(web)" = "$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
+          test "$(docker image inspect --format '{{.Id}}' "$way_back")" = "$(web)"
+      - name: The watchdog holds itself back while a backup runs
+        run: |
+          set -euo pipefail
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          current="$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
+          bash deploy/backup.sh --capture-only > "$RUNNER_TEMP/capture" 2>&1 &
+          capture_pid=$!
+          # The backup stops the application and holds the lock for the
+          # reading. The watchdog must not start anything meanwhile (found by
+          # the review: it restarted web mid-backup every night).
+          stopped=no
+          for _ in $(seq 1 60); do
+            if [ -z "$("${compose[@]}" ps --status running --quiet web)" ]; then
+              stopped=yes; break
+            fi
+            sleep 1
+          done
+          test "$stopped" = yes
+          bash deploy/watchdog.sh > "$RUNNER_TEMP/watchdog-held" 2>&1
+          grep --quiet 'holds the lock' "$RUNNER_TEMP/watchdog-held"
+          if grep --quiet 'PROBLEM' "$RUNNER_TEMP/watchdog-held"; then
+            echo "the watchdog reported while it was told to stay out"; exit 1
+          fi
+          test -z "$("${compose[@]}" ps --status running --quiet web)"
+          wait "$capture_pid"
+          bash deploy/backup.sh --finalize "$(tail -n 1 "$RUNNER_TEMP/capture")" --no-copy
+          TRAVELBOOK_IMAGE="$current" "${compose[@]}" up --detach --wait --wait-timeout 240
       - name: The watchdog finds nothing to do on a healthy stack
         run: |
           bash deploy/watchdog.sh

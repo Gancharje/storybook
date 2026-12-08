@@ -588,12 +588,18 @@ def test_every_shell_script_passes_bash_n_and_keeps_lf():
 def test_the_scripts_are_executable_in_git():
     if not (ROOT / ".git").exists():
         pytest.skip("not a checkout of the repository")
-    modes = {}
-    for line in git("ls-files", "--stage", "deploy/*.sh").splitlines():
-        mode, name = line.split("\t")
-        modes[name] = mode.split()[0]
-    scripts = {f"deploy/{path.name}": "100755" for path in deployment_scripts()}
-    assert {name: mode for name, mode in modes.items() if name != "deploy/entrypoint.sh"} == scripts
+    tracked = set()
+    for line in git("ls-files", "--stage", "deploy/").splitlines():
+        info, name = line.split("\t")
+        tracked.add(name)
+        if name.endswith(".sh") and name != "deploy/entrypoint.sh":
+            assert info.split()[0] == "100755", name
+    scripts = {f"deploy/{path.name}" for path in deployment_scripts()}
+    # The script that makes the role of the application is executed by the
+    # entrypoint of the database image and by the operator (docs/runbook.md,
+    # step 4): it is in git, and executable like the rest.
+    assert "deploy/postgres/init/01-app-role.sh" in tracked
+    assert scripts <= tracked
 
 
 @pytest.mark.parametrize(
@@ -649,6 +655,24 @@ def test_a_restore_needs_an_explicit_yes():
     assert "no archive" in missing.stderr
 
 
+def test_manage_sh_explains_itself_and_refuses_a_pipe(tmp_path):
+    """Found by the review: --help exited 2 and nothing asked for a terminal,
+    so an invitation code could land in a pipe or a log (review, L5). The
+    scripts run through the harness stand-ins; help needs none of them."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    helped = run_bash("deploy/manage.sh", "--help", environment=environment)
+    assert helped.returncode == 0, helped.stderr
+    assert "Usage" in helped.stderr
+    empty = run_bash("deploy/manage.sh", environment=environment)
+    assert empty.returncode == 2
+    invited = run_bash("deploy/manage.sh", "createinvite", environment=environment)
+    assert invited.returncode == 1, invited.stderr
+    assert "terminal" in invited.stderr
+    shelled = run_bash("deploy/manage.sh", "shell", environment=environment)
+    assert shelled.returncode == 1, shelled.stderr
+    assert "terminal" in shelled.stderr
+
+
 def test_the_migration_check_names_what_an_image_does_not_know():
     environment = {
         **os.environ,
@@ -666,6 +690,27 @@ def test_the_migration_check_names_what_an_image_does_not_know():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["zzz.9999_never_made"]
+
+
+def test_the_migration_check_accepts_a_migration_that_a_squash_replaced():
+    """Found by the review: a database that recorded migrations before they
+    were squashed looked newer than every image that carries the squash
+    (review, L4). The replacements of the loader cover them."""
+    spec = importlib.util.spec_from_file_location(
+        "known_migrations", ROOT / "deploy/known_migrations.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class Loader:
+        disk_migrations = {("accounts", "0001_initial"), ("accounts", "0002_squashed_0002_0004")}
+        replacements = {("accounts", "0002_old"): ("accounts", "0002_squashed_0002_0004")}
+
+    unknown = module.unknown_recorded(
+        Loader(),
+        ["accounts.0001_initial", "accounts.0002_old", "zzz.9999_never_made", "  \n"],
+    )
+    assert unknown == ["zzz.9999_never_made"]
 
 
 def test_the_helper_of_the_smoke_job_runs_against_the_application(db, capsys, monkeypatch):
@@ -2225,6 +2270,17 @@ def test_no_tracked_file_holds_a_secret():
     assert read > 100
 
 
+def test_the_hygiene_scan_reads_the_files_of_the_deployment():
+    """Found by the review: the template of the production environment and the
+    Caddyfile were not in the roots of the scanner (review, L5)."""
+    for name in (".env.production.example", "Caddyfile"):
+        assert name in check_engineering_kit.SCAN_ROOTS, name
+        assert name in check_engineering_kit.TEXT_NAMES, name
+    # What the scanner finds there is a blank value: named credentials, no
+    # values.
+    assert findings(TEMPLATE, "DJANGO_SECRET_KEY=\nPOSTGRES_APP_PASSWORD=\n") == []
+
+
 def test_the_scanner_sees_what_it_should_see():
     # Made here, and never written into the repository.
     block = "-----BEGIN " + "RSA PRIVATE KEY-----\n" + "A" * 64
@@ -2348,9 +2404,14 @@ def test_the_smoke_job_is_part_of_ci():
     document = read_yaml(CI)
     job = document["jobs"]["production-smoke"]
     assert job["name"] == "production-smoke"
-    assert re.search(r"secrets\.[A-Z]", yaml.safe_dump(job)) is None
-    assert job["steps"][0]["uses"].startswith("actions/checkout@")
     text = yaml.safe_dump(job)
+    # No secret of the workflow reaches the job: the two secrets of the stack
+    # are made in the job itself. Found by the review: the guard held a
+    # literal backspace byte instead of ``\b`` and matched nothing, so the
+    # negative check below pins the pattern to what it must find.
+    assert re.search(r"\bsecrets\.[A-Z]", text) is None
+    assert re.search(r"\bsecrets\.[A-Z]", "uses: ${{ secrets.GITHUB_TOKEN }}")
+    assert job["steps"][0]["uses"].startswith("actions/checkout@")
     for needed in (
         "deploy/deploy.sh",
         "deploy/backup.sh",
@@ -2360,6 +2421,20 @@ def test_the_smoke_job_is_part_of_ci():
         "smoke_state.py",
     ):
         assert needed in text, needed
+
+
+def test_the_smoke_job_checks_the_deployment_strictly():
+    """Found by the review: the ``docker`` job ran the deployment checklist
+    with ``|| true`` and the smoke job never ran it at all. The checklist runs
+    strictly in the running production container; the one warning that stays
+    (W021, the HSTS preload list) is justified by name in ADR-0054."""
+    whole = text_of(CI)
+    assert "check --deploy || true" not in whole
+    job = yaml.safe_dump(read_yaml(CI)["jobs"]["production-smoke"])
+    assert "check --deploy --fail-level WARNING" in job
+    assert "security.W021" in job
+    docker_job = yaml.safe_dump(read_yaml(CI)["jobs"]["docker"])
+    assert "check --deploy" not in docker_job
 
 
 # ---- The runbook --------------------------------------------------------------
@@ -2373,3 +2448,15 @@ def test_the_runbook_names_every_operation_and_its_scripts():
         assert heading in text, heading
     for script in deployment_scripts():
         assert script.name in text, script.name
+    # The commands of the server run as root: the restore and the rollback of
+    # the recovery sequence name sudo (found by the review, L5).
+    for command in ("sudo bash deploy/restore.sh", "sudo bash deploy/backup.sh",
+                    "sudo bash deploy/rollback.sh"):
+        assert command in text, command
+    # The exit codes of the scripts are written down (the line wraps).
+    assert "exits 0 when it succeeded" in text
+    assert re.search(r"2 when the\s+arguments are wrong", text)
+    # The reconciler of the durable jobs is named after its decision, not
+    # after the older one about the database being authoritative.
+    assert "ADR-0034" in text
+    assert "--appendonly yes" in text

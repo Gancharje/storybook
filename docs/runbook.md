@@ -28,6 +28,11 @@ nothing here is a claim that the site is up (G6).
 | `tests/test_deploy_config.py` | Everything above that can be checked without Docker |
 | CI job `production-smoke` | The stack with the scripts, in GitHub Actions |
 
+Every script of `deploy/` exits 0 when it succeeded, 1 when something failed
+(the message says what, and what was or was not changed), and 2 when the
+arguments are wrong or a confirmation is missing. The watchdog reports with 1
+and stays quiet with 0; its systemd unit turns red on the 1.
+
 ## Prerequisites
 
 ### On the owner's side
@@ -223,7 +228,9 @@ The timer does the same every night at 03:30 UTC. What a run does:
   of this host; a target on another host keeps its copies until they are
   removed there. Only files named by these scripts are ever removed.
 * **The broker is not backed up.** It holds job identifiers only; the database
-  is authoritative and the application rebuilds its queue (ADR-0020).
+  is authoritative, and the reconciler of the durable jobs rebuilds the queue
+  from it (ADR-0034) -- the worker runs that reconciler itself, which is why
+  after a restore the queued work is delivered again.
 * **Recovery point:** the last backup, so at most a day of work with the timer
   alone, and a release always reads one before it changes anything.
   **Recovery time:** not measured on the server. It is the duration of a
@@ -237,8 +244,8 @@ A restore replaces the database and every private file with what a backup
 holds. Two commands, in this order:
 
 ```sh
-bash deploy/restore.sh --verify-only /var/backups/travelbook/travelbook-<time>.tar.enc
-bash deploy/restore.sh /var/backups/travelbook/travelbook-<time>.tar.enc --yes
+sudo bash deploy/restore.sh --verify-only /var/backups/travelbook/travelbook-<time>.tar.enc
+sudo bash deploy/restore.sh /var/backups/travelbook/travelbook-<time>.tar.enc --yes
 ```
 
 `--verify-only` restores the dump into the scratch database and reads the
@@ -305,8 +312,8 @@ A new restore refuses to start while such a directory is there.
 ## Roll back
 
 ```sh
-bash deploy/rollback.sh                                   # the release before the current one
-bash deploy/rollback.sh ghcr.io/<owner>/<repository>@sha256:<64 hex digits>
+sudo bash deploy/rollback.sh                                   # the release before the current one
+sudo bash deploy/rollback.sh ghcr.io/<owner>/<repository>@sha256:<64 hex digits>
 ```
 
 Only the image changes. The database is not touched and no migration is
@@ -356,8 +363,9 @@ The record of the releases is in `/var/lib/travelbook/current` and
   opaque name that opens nothing without the session of its owner.
 * Backups: as above, under *Back up*.
 * The state replaced by a restore: dropped when the restore is verified.
-* The broker: no persistence beyond a restart of its container; the queue is
-  rebuilt from the database.
+* The broker: its queue survives a restart of the container (append-only file
+  on its volume, `--appendonly yes`); a restore empties it, and the queue is
+  rebuilt from the database (ADR-0034).
 
 ## What is not verified here
 
@@ -365,9 +373,9 @@ The development machine has no Docker (ADR-0013). Everything that can be read
 was read: `tests/test_deploy_config.py` parses the Compose file and the
 workflows, renders the stack with the template and runs the deployment
 checklist of Django on it, exercises the archive of a backup (encrypted,
-opened, refused when changed), and refuses the scripts their bad arguments.
-The Caddyfile was read by Caddy 2.11.9 itself. **The stack was not run on the
-development machine.** The first run of the job `production-smoke` in CI is
-the first run of the stack, of the proxy, and of the scripts against Docker;
-what it shows is recorded with PR-36, and so are the restore on the server
-and its duration.
+authenticated, opened, refused when changed), and refuses the scripts their
+bad arguments. **The stack was not run on the development machine, and no
+version of Caddy has read the Caddyfile yet.** The first run of the job
+`production-smoke` in CI is the first run of the stack, of the proxy, and of
+the scripts against Docker; what it shows is recorded with PR-36, and so are
+the restore on the server and its duration.

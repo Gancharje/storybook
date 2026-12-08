@@ -32,6 +32,10 @@ dev = [
     "fonttools==4.69.1",
     "bandit==1.9.4",
     "pip-audit==2.10.1",
+    # The deployment tests read compose.production.yaml and the workflows
+    # (tests/test_deploy_config.py); the version is the one already locked
+    # for bandit.
+    "pyyaml==6.0.4",
 ]
 
 [tool.uv]

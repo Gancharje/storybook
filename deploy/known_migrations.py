@@ -1,17 +1,27 @@
 """The migrations of a backup that the application of an image does not know.
 
 Used by deploy/restore.sh in a one-off container of the image that will run
-the restored database. The code travels on the command line (``python -c``),
-so the image needs nothing but the application. The migrations the backup
-records as applied come in the environment variable ``BACKUP_MIGRATIONS``, one
-per line.
+the restored database, and by deploy/rollback.sh for the migrations of the
+database itself. The code travels on the command line (``python -c``), so the
+image needs nothing but the application. The migrations to check come in the
+environment variable ``BACKUP_MIGRATIONS``, one per line.
 
 Prints the unknown ones, one per line, and nothing else. No database is opened:
-the migrations are read from the code of the image.
+the migrations are read from the code of the image. A migration that a squash
+replaced counts as known: the database recorded it as applied before the
+squash, and the image carries the squash that covers it.
 """
 
 import os
 import sys
+
+
+def unknown_recorded(loader, recorded) -> list[str]:
+    """The recorded names that neither the migration files of the image nor a
+    replacement of one of them cover."""
+    known = {f"{app}.{name}" for app, name in loader.disk_migrations}
+    known |= {f"{app}.{name}" for app, name in loader.replacements}
+    return sorted({line.strip() for line in recorded if line.strip()} - known)
 
 
 def main() -> int:
@@ -21,10 +31,7 @@ def main() -> int:
     from django.db.migrations.loader import MigrationLoader
 
     loader = MigrationLoader(None, ignore_no_migrations=True)
-    known = {f"{app}.{name}" for app, name in loader.disk_migrations}
-    recorded = os.environ.get("BACKUP_MIGRATIONS", "").splitlines()
-    unknown = {line.strip() for line in recorded if line.strip()} - known
-    for name in sorted(unknown):
+    for name in unknown_recorded(loader, os.environ.get("BACKUP_MIGRATIONS", "").splitlines()):
         print(name)
     return 0
 
