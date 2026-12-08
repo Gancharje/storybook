@@ -104,7 +104,10 @@ def codes(problems) -> list[tuple[str, str]]:
 
 
 def apply(trip, plan, snapshot=None, *, call=CALL, expected_revision=None, budget=None):
-    """Store a plan made for a snapshot, as the handler of the job would."""
+    """Store a plan made for a snapshot, as the handler of the job would. The
+    revision is required: without one, the revision in force now."""
+    if expected_revision is None:
+        expected_revision = trips_services.revision_in_force(trip).number
     options = {} if budget is None else {"budget": budget}
     source = build_input(snapshot if snapshot is not None else sparse(), **options)
     return services.apply_plan(
@@ -183,7 +186,9 @@ class EveryCallNew(Completer):
 
 def test_a_plan_is_stored_as_the_model_made_it(trip):
     source = build_input(sparse())
-    plan = services.apply_plan(trip, handoff.example("l5_plan"), source=source, model_call_id=CALL)
+    plan = services.apply_plan(
+        trip, handoff.example("l5_plan"), source=source, model_call_id=CALL, expected_revision=1
+    )
     assert (plan.number, plan.title, plan.motif, plan.voice) == (
         1,
         SPARSE_PLAN,
@@ -443,6 +448,7 @@ def test_a_plan_the_validators_refuse_stores_nothing(trip):
         without_protected_hero(),
         source=build_input(sparse()),
         model_call_id=CALL,
+        expected_revision=1,
     )
     assert codes(problems) == [("$.units", "missing_protected")]
     assert EditorialPlan.objects.count() == 0
@@ -452,7 +458,12 @@ def test_a_plan_the_validators_refuse_stores_nothing(trip):
 def test_a_plan_with_a_template_id_stores_nothing(trip):
     plan_made = handoff.example("l5_plan") | {"template_id": "A01"}
     problems = refused(
-        services.apply_plan, trip, plan_made, source=build_input(sparse()), model_call_id=CALL
+        services.apply_plan,
+        trip,
+        plan_made,
+        source=build_input(sparse()),
+        model_call_id=CALL,
+        expected_revision=1,
     )
     assert codes(problems) == [("$.template_id", "layout")]
     assert EditorialPlan.objects.count() == 0
@@ -466,11 +477,14 @@ def test_one_model_call_makes_one_plan(trip):
     assert apply(trip, handoff.example("l5_plan")) == first
     assert EditorialPlan.objects.count() == 1
     assert NarrativeUnit.objects.count() == 2
-    # A call belongs to one trip and one input.
-    with pytest.raises(ValueError, match="another trip or input"):
-        apply(another_trip(), handoff.example("l5_plan"))
-    with pytest.raises(ValueError, match="another trip or input"):
-        apply(trip, rich_plan(), rich())
+    # A call belongs to one trip and one input; the refusal names the path.
+    strangers = [(another_trip(), handoff.example("l5_plan"), None), (trip, rich_plan(), rich())]
+    for stranger_trip, plan, snapshot in strangers:
+        with pytest.raises(ApiError) as caught:
+            apply(stranger_trip, plan, snapshot)
+        error = caught.value
+        assert (error.code, error.status) == ("invalid_contract", 422)
+        assert error.details["problems"][0]["path"] == "$.model_call_id"
 
 
 @pytest.mark.django_db(transaction=True)
