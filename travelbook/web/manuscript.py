@@ -403,7 +403,10 @@ def narrate(state: dict, text: dict) -> dict:
         "retry": bool(failed) and failed.get("retryable", True),
         "settled": text["settled"] if settled else "",
         "issues": _issues(state, text),
-        "generate": status in ("empty", "waiting"),
+        # The one way in is the empty trip: a flow that waits for the runner
+        # is not started again, and what was stopped is not started again
+        # here either.
+        "generate": status == "empty",
         "approve": status == "ready",
         "approved": approved,
     }
