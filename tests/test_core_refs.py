@@ -35,15 +35,21 @@ class Table:
 
 @pytest.fixture
 def registry():
-    """Resolvers registered here are gone when the test ends."""
+    """Resolvers registered here are gone when the test ends.
+
+    Lane A — PR-04: the application answers for ``asset`` at start-up; what it
+    registered is set aside for the test, which answers for the kinds itself.
+    """
     before = dict(refs._resolvers)
+    refs._resolvers.clear()
     yield refs
     refs._resolvers.clear()
     refs._resolvers.update(before)
 
 
+# Lane A — PR-04
 def kinds_resolved_by_this_pull_request():
-    return "observation", "object", "claim", "memory", "request", "component"
+    return "asset", "observation", "object", "claim", "memory", "request", "component"
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():

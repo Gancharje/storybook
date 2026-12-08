@@ -14,9 +14,23 @@ PHRASE = "a passphrase chosen for a test account"
 
 
 @pytest.fixture
-def registry():
-    """A resolver a test registers is gone when the test ends."""
+def registry(monkeypatch):
+    """A resolver a test registers is gone when the test ends.
+
+    Lane A — PR-04: the application answers for ``asset`` at start-up now. A
+    test that registers a resolver for a kind takes the kind over for the time
+    of the test — ``refs.register`` would refuse a second owner — and the
+    answer of the application is back when the test ends.
+    """
     before = dict(refs._resolvers)
+    owned = refs.KINDS
+
+    def register(kind, resolver):
+        if kind not in owned:
+            raise ValueError(f"no such kind of reference: {kind}")
+        refs._resolvers[kind] = resolver
+
+    monkeypatch.setattr(refs, "register", register)
     yield refs
     refs._resolvers.clear()
     refs._resolvers.update(before)

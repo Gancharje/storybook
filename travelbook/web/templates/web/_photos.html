@@ -1,0 +1,68 @@
+{% comment %}
+The photos of a trip: the form that adds them, what became of the files the
+page itself received, and the photos with the form that removes each one.
+
+The page works without a script: the form sends every file in one request and
+the page that answers lists them. With the script (web/photos.js) each file is
+sent on its own, gets a line of its own under the form, and is added to the
+list when it was taken. Both end in the same service, which decides.
+
+The key of each form is made when the page is drawn, so that a form sent twice
+is one request; a form that removes a photo has the key of the page followed by
+the id of the photo, which makes it its own.
+{% endcomment %}<section class="panel" id="photos">
+  <h2>Photos</h2>
+  <p class="meta" data-count>{{ progress.active }} of {{ progress.max_photos }} photos</p>
+  <progress class="photos-progress" max="{{ progress.max_photos }}" value="{{ progress.active }}">{{ progress.active }} of {{ progress.max_photos }}</progress>
+
+  <form method="post" action="{% url 'trip' trip.id %}" enctype="multipart/form-data" class="form upload" data-upload data-api="{% url 'api_assets' trip.id %}" data-revision="{{ trip.current_revision }}" data-max-bytes="{{ progress.max_image_bytes }}">
+    {% csrf_token %}
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+    <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+    <div class="field">
+      <label for="photo-files">Add photos</label>
+      <input type="file" id="photo-files" name="files" accept="image/jpeg,image/png,image/webp" multiple required>
+      <p class="help">JPEG, PNG or WebP, up to {{ megabytes }} MiB each. Photos are added in batches of at most {{ batch }}.</p>
+    </div>
+    <p class="note">Photos and stories of this trip are sent to the configured AI provider for processing. Date, location and other metadata are removed from the copies sent. Add only photos you have the right to use.</p>
+    <button type="submit">Add photos</button>
+  </form>
+
+  {% if notice %}<p class="errors" role="alert">{{ notice }}</p>{% endif %}
+  <ul class="upload-results" aria-live="polite" data-results>
+    {% if outcome %}
+      <li class="upload-summary">{% if outcome.accepted %}{{ outcome.accepted|length }} photo{{ outcome.accepted|length|pluralize }} added.{% else %}No photo was added.{% endif %}</li>
+      {% for file in outcome.rejected %}<li class="upload-line"><span class="upload-name">{{ file.name }}</span><span class="verdict errors">{{ file.message }}</span></li>{% endfor %}
+    {% endif %}
+  </ul>
+
+  <ul class="photos" data-photos data-remove-page="{% url 'trip' trip.id %}">
+    {% for asset in photos %}
+      <li class="photo" data-asset-id="{{ asset.id }}">
+        <img src="{% url 'trip_file' trip.id asset.thumbnail_key %}" alt="{{ asset.name }}" loading="lazy" width="320" height="320">
+        <span class="meta photo-name">{{ asset.name }} · {{ asset.width }}×{{ asset.height }}</span>
+        <form method="post" action="{% url 'trip_asset_remove' trip.id asset.id %}" class="photo-remove" data-remove data-api="{% url 'api_asset' trip.id asset.id %}" data-revision="{{ trip.current_revision }}">
+          {% csrf_token %}
+          <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}:{{ asset.id }}">
+          <input type="hidden" name="expected_revision" value="{{ trip.current_revision }}">
+          <button type="submit">Remove</button>
+        </form>
+      </li>
+    {% empty %}
+      <li class="meta" data-empty>No photos yet.</li>
+    {% endfor %}
+  </ul>
+
+  <template id="photo-item">
+    <li class="photo">
+      <img alt="" loading="lazy" width="320" height="320">
+      <span class="meta photo-name"></span>
+      <form method="post" class="photo-remove" data-remove data-revision="">
+        <input type="hidden" name="csrfmiddlewaretoken" value="">
+        <input type="hidden" name="idempotency_key" value="">
+        <input type="hidden" name="expected_revision" value="">
+        <button type="submit">Remove</button>
+      </form>
+    </li>
+  </template>
+</section>

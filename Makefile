@@ -45,11 +45,12 @@ migrate:
 run:
 	$(PYTHON) manage.py runserver
 
-## Local worker. Needs a broker (REDIS_URL); there is none without Docker.
-## The profile is named: an entry point that was not told which one to use
-## starts with the production settings.
+## Local worker, with beat (``-B``): the periodic reconciler of the jobs runs
+## inside it, as in the Compose stack. Needs a broker (REDIS_URL); there is
+## none without Docker. The profile is named: an entry point that was not told
+## which one to use starts with the production settings.
 worker:
-	DJANGO_SETTINGS_MODULE=travelbook.settings.local $(PYTHON) -m celery -A travelbook worker -l INFO
+	DJANGO_SETTINGS_MODULE=travelbook.settings.local $(PYTHON) -m celery -A travelbook worker -B -l INFO
 
 ## Tests against the private cluster (start it first: make pg-init).
 test:

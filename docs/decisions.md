@@ -993,9 +993,10 @@ runner and the gateway.
    still be removed; no service deletes a claim or evidence on its own.
 10. A text asked for by L1–L4 is stored only through `knowledge.services`,
     which applies the rule of the text; a request the host makes is checked
-    against the contract of a request item; an id written as a UUID has one
-    spelling; one output is read up to 32 MiB, more than the schemas allow
-    for a trip of 200 photos.
+    against the contract of a request item, except its local ID — only a
+    request of a model response has one, and the catalog asks for it there;
+    an id written as a UUID has one spelling; one output is read up to
+    32 MiB, more than the schemas allow for a trip of 200 photos.
 
 **Consequences.** A dangling, inactive, stale or unconfirmed reference is
 told apart at every layer and reported with its reason. A kind without a
@@ -1110,3 +1111,310 @@ receives `Slot.label` and replaces the capacity estimate with its own
 measurement. The second independent review found no high finding; the five
 medium ones and the fourteen low ones are fixed in the same pull request,
 each with a regression test (`docs/evidence/pr-23/README.md`).
+
+## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
+
+*Status: accepted (PR-04)*
+
+**Context.** Up to 200 photographs per trip (decision of the owner, v1.3)
+reach the application as uploads of a browser: any bytes under any name.
+The analysis needs upright pictures of a known size without the metadata of
+a camera, the page needs small previews, the originals must never be
+overwritten, and a request that is sent again after a lost connection must
+not add a photo twice.
+
+**Decision.**
+
+1. `trips.Asset` is one accepted photograph: the original as uploaded, a
+   proxy (longest edge 2048) and a thumbnail (320), both JPEG of quality 88
+   without metadata, each under a key the server makes. `content_hash`
+   identifies the bytes: one active photo per hash in a trip. `ordinal`
+   orders the photos. A removed photo stays as a row with `active` false.
+2. A database trigger (`asset_original_kept`) refuses every change to
+   `original_key`, `content_hash`, `byte_size` and `format`, and every
+   delete that is not the deletion of the trip (ADR-0032, item 9).
+3. What a file is, is read from its bytes, never from its name or its
+   declared type: JPEG, PNG and WebP only, by their magic numbers, and the
+   decoder must agree. The number of pixels is read from the header before
+   anything is decoded; a picture above `MAX_IMAGE_PIXELS` (50 million) or
+   a file above `MAX_IMAGE_BYTES` (20 MiB) is refused without being
+   decoded. `verify()` then `load()` decides whether it is whole. The EXIF
+   orientation is applied once, to the derived copies only.
+4. One answer per file, each with its reason. A request ends as 201 when
+   at least one photo was taken and as 200 when every file was refused. At
+   most `UPLOAD_BATCH_MAX_FILES` (10) files go in one request: a
+   synchronous worker of gunicorn has thirty seconds, and a trip of 200
+   photos takes twenty requests.
+5. The limit of photos and the byte quota (`MAX_PROJECT_BYTES`, 200 × 20
+   MiB by default) are checked in the transaction that inserts, under the
+   row lock of the trip (ADR-0032, item 8). Two requests at once cannot
+   pass the limit together.
+6. A request that adds or removes a photo advances the revision once. The
+   trip goes through `ingesting` and back to `draft` inside the same
+   transaction; nothing downstream can run in between.
+7. The idempotency record is `trips.ApiRequest`: unique on owner, trip and
+   key, with a fingerprint of the body. A replay returns the answer that
+   was kept; the same key with another body is 409.
+8. Over HTTP, a file name that carries a path is kept under its base name:
+   Django strips the path before the service sees the file, and the
+   service itself refuses a path or an unsafe character.
+
+**Consequences.** The original keeps its metadata, as every camera wrote
+it; it is served to its owner alone and never leaves for a provider — only
+the derived copies do. A photo is decoded inside the request until PR-05
+gives it a durable job and a status before `ready`. A file that cannot be
+deleted after a removal is logged and left, and a crash between the commit
+and the deletion leaves a file without a row: both wait for the cleanup
+job of PR-30. The own-trip prefix of a storage key is enforced by the
+service and the storage, not by a constraint of the table.
+
+## ADR-0034 — A job is one row, and the database alone says what ran
+
+*Status: accepted (PR-05)*
+
+**Context.** Five layers work on a trip and most of their steps are paid
+calls. The revision of a trip moves while a model answers, a worker dies,
+a message is delivered twice or not at all, and a person stops or resumes
+the work. Before this record a photo was decoded inside the request
+(ADR-0033) and nothing durable existed. The specification asks for durable
+jobs whose commit is a compare-and-set on the revision.
+
+**Decision.**
+
+1. `jobs.Job` is one row per logical key — trip, revision, operation,
+   `input_hash`, `prompt_version`, `config_version` — unique in the
+   database (`jobs_job_key`). `enqueue` answers the row and whether it made
+   it: a job that exists is answered as it is, ended or not, and only
+   `retry` or `resume` makes it run again. The broker carries the id of the
+   row and nothing else; the message is handed over at the commit of the
+   transaction that made the row, by the one caller that made it, never
+   before.
+2. What a row may hold is decided by the database, not by a caller: the
+   state (`queued`, `running`, `succeeded`, `failed`, `paused`, `canceled`,
+   `stale`), the attempts, the lease, the reason of a pause, `retryable`
+   and `retry_after`, the shape of `payload` and `result`. `error` is
+   written for the person and names nothing internal — no path, no secret,
+   no traceback; the traceback goes to the log of the worker.
+3. The worker's sequence, in this order. **Claim**: one statement, `queued`
+   becomes `running` with a lease and a worker token, only where the job is
+   queued, its time has come and its trip is active at the revision in
+   force — which is read first, without a lock, so that the claim stays one
+   statement on the row of the job alone. **Heartbeat**: a thread extends
+   the lease while the handler runs; when it can no longer, the worker
+   knows it lost the job. **Handler**: outside any transaction, with no row
+   lock held; it opens its own short transactions and makes its paid calls
+   in between. **Finish**: the trip's row is locked, then the job's, and
+   the write holds to the lease: a worker that was replaced changes
+   nothing; a trip on another revision, or deleted, ends the job `stale`
+   and its result is dropped.
+4. What the runner does with what a handler raises. A 409 ends the job
+   `stale`, nothing kept. A 422, an operation without a handler, and a
+   refusal that says `retryable: false` fail the job once — a paid call
+   whose fate is unknown is never asked again by itself. `budget_exhausted`
+   and `budget_frozen` pause the job with the reason kept, until a person
+   resumes it. Anything else fails the attempt and asks again after a wait
+   of the base doubled for every failed attempt, moved by a third up or
+   down and never above the cap (`JOBS_RETRY_BASE_SECONDS`,
+   `JOBS_RETRY_MAX_SECONDS`), or after the wait the provider named
+   (`retry_after_seconds`, capped). A blank code or message of a handler is
+   replaced by the runner's own. When the attempts are used up
+   (`JOBS_MAX_ATTEMPTS`) the job stays `failed` and a person decides.
+5. The reconciler (`manage.py reconcile_jobs`; the periodic task runs it
+   every minute; its message never expires): a `running` job whose lease
+   ran out is queued again; a `failed` job whose `retry_after` passed is
+   queued again; a `queued` job whose message never came is handed over
+   again. Every change is one statement that holds to the state it saw, so
+   of two reconcilers, or a reconciler and a worker, only the one that saw
+   the job first changes it. A job of a revision its trip left, or of a
+   trip that is not active, is ended `stale` by any of the three and is
+   never handed to a worker.
+6. `jobs.revision_advanced`, written by the service that advances the
+   revision, in its transaction, ends the jobs of the revision the trip
+   left — queued, paused, and failed while they wait for another attempt —
+   as `stale`.
+7. Locks are taken in one order everywhere: the row of the trip, then the
+   row of the job. `jobs` imports nothing of `trips`; both are reached
+   through `Job.trip`. A request that names a job of another trip is
+   refused without locking that trip.
+8. `JOBS_EAGER` is the adapter of the tests: a queued job runs in the
+   process at the commit, through the same claim, heartbeat and finish.
+   The production profile fixes it to false, as it fixes `DEBUG`.
+   `JOBS_SMOKE` registers the handler of the smoke test of the Compose
+   stack; it is off in every profile and set for the worker container of
+   the CI alone.
+9. Over HTTP: the jobs of a trip, one job made to run again, one job
+   stopped. The two changes are answered through the record of the trip's
+   request under its lock, so that a replay returns the first answer.
+
+**Consequences.** A result never overwrites that of a newer revision, and
+a job of a revision the trip left is never run: not after a failure that
+waits, and not by a claim that read a stale revision. A worker that dies
+costs one attempt more and loses no job. A call that a dead worker paid
+for is paid again when the job is queued again; what keeps a finished call
+from being paid twice is the record of the gateway (PR-06) and
+`jobs.services.checkpoint`, not the runner. One case keeps its narrow
+window: the first job of a trip is made by a road that cannot lock the trip
+first, and a caller that holds the trip's row can be held by it on the key
+of the new row; PostgreSQL ends one of the two, and `enqueue` asks once
+more — only when no transaction of a caller is open. A pass of the
+reconciler that waited behind a long backlog runs late and costs a few
+queries. No handler is registered by this record: every layer registers its
+own from PR-08 on.
+
+## ADR-0035 — One gate for every call to the model
+
+*Status: accepted (PR-06)*
+
+**Context.** Five layers ask a model for JSON. The provider is reached
+over a network with a key; a call costs money; an answer can be cut,
+malformed or a tool call; a request can be lost after the provider
+received it. The owner funded the provider's account and authorized
+spending only through named caps. The specification (spec/07) asks for no
+retry of the client library, no guessed usage, strict local validation, an
+offline mode for the tests and the CI, and a dated snapshot of the models
+in place of a table built into the code.
+
+**Decision.**
+
+1. `gateway.complete` is the one completer. A layer hands over a prompt,
+   the name of its contract and its own validator, and gets back an answer
+   that satisfies all three — or an `ApiError`. A layer never imports an
+   adapter, never sees a provider address and never holds a key
+   (`gateway.interface`); it takes the completer as an argument.
+2. The model configuration is read from the dated snapshot
+   `config/runware_models.json`: the handoff's file byte for byte, checked
+   by hash, the one file of `config/` that ships in the image. Nothing is
+   inferred, completed from a built-in table or routed to another model. A
+   model the snapshot does not list is not used; an operation whose setting
+   is empty has no model; a process refuses to start on a broken snapshot.
+   Its prices and context sizes are the candidate values of the day, not
+   measured limits; every row records the version of the snapshot it was
+   estimated with.
+3. A transport sends one request and returns one answer, or raises
+   `TransportError`. It never retries: the client library's own retries are
+   off, and there is no second model and no cheaper route.
+   `RunwareTransport` is the OpenAI SDK with an explicit timeout and no
+   streaming; an image travels as a data URI of bytes the caller gave —
+   never an address. `FixtureTransport` is the offline adapter: it answers
+   from recorded fixtures, opens no socket, and raises `no_fixture` when
+   nothing fits; it never invents an answer. A `TransportError` is a
+   category of a fixed list and a fixed sentence: the key, a header, the
+   body of the provider and the prompt never reach its text.
+4. `ModelCall` is one row per attempt. It is written once as `prepared`
+   before the provider is asked — the fingerprint of the request, the
+   versions, the model, the price snapshot and an estimate that is an upper
+   bound — and settled once, field by field. It holds no key, no prompt
+   text, no answer and no image; `error_category` is of a fixed list;
+   `actual_cost_usd` stays empty while the cost is not known.
+5. The sequence of a logical call. Nothing is written or asked while the
+   call cannot be made. The row is written. The guard reserves (ADR-0036).
+   One attempt is made with no database lock held. The answer is checked
+   for a complete finish, one JSON object, the contract and the layer's
+   validator. When it is refused and an attempt is left, one repair is
+   made: the same request with the problems added. There is no third call,
+   and no repair after a timeout, a lost connection or a 5xx: the fate of
+   that call is unknown. Every row is settled with what the provider
+   reported, and the guard is told.
+6. An estimate is an upper bound and never an actual. Actual usage is only
+   what the provider reported; an actual cost is that usage at the prices
+   of the snapshot, or a cost the provider returned. Where nothing was
+   reported the actual stays unknown, and the estimate is what the budget
+   keeps. Token counters stay empty rather than guessed.
+7. `LLM_MODE` has two values and no way from one to the other at run time.
+   Offline — the default — a completer answers from fixtures and nothing
+   of the live transport is made: no client, no socket, no key. Live needs
+   the key and a guard.
+8. The budget guard and the image call are seams of this record:
+   `gateway.interface.Guard` and `Transport.infer_image` exist as
+   declarations only, and PR-07 and PR-22 write them.
+
+**Consequences.** A layer is tested with a stand-in completer and works
+with the real one without a change; a layer is integrated, not finished,
+until the real gateway has run through it. No live call was made under
+this record: the live gate waits for a key and an authorized session, and
+the parameters the provider accepts (`response_format`, reasoning, the
+maximum completion) are probed under a cap and written into a later
+snapshot. The estimate of a call with a picture is the planning number of
+the specification (2,270 tokens a photograph), not a provider constant. A
+lost request stays charged at its estimate until a person ends it
+(ADR-0036).
+
+## ADR-0036 — The budget stands in front of every paid call
+
+*Status: accepted (PR-07)*
+
+**Context.** The owner authorized 5.00 USD for the development in all, in
+caps per stage (0.25 for PR-07, 0.50 for PR-22, 1.50 for PR-32, 2.00 for
+PR-33, and a reserve of 0.75 for documented fixes). The provider bills
+independently of the application: a request that timed out may have been
+charged. Without one place that decides, every layer would make its own
+rule, and a defect in any of them could spend the balance.
+
+**Decision.**
+
+1. `BudgetLedger` is one row: spent, reserved and unknown USD; the counts
+   of logical calls, paid attempts and accepted outputs; the tokens the
+   provider reported; the same three amounts per stage; `frozen` with its
+   reason and the call that froze it. The totals are written as they
+   happen, under the lock of the row, and are never recomputed from the
+   calls: a deleted trip takes its calls with it, and that frees nothing.
+   Money is `Decimal` of eight places everywhere.
+2. `BudgetGuard` is the guard of the gateway. `reserve` checks every cap
+   in one transaction that locks the row of the ledger and adds the
+   estimate of the call to `reserved_usd` — only when all of them have
+   room; a refusal changes nothing. `settle` moves the reservation in one
+   locked transaction: at a known cost it becomes `spent_usd`; at an
+   unknown one it becomes `unknown_usd` and stays charged — a request that
+   timed out is never settled to zero. Money moves once per reservation.
+3. The caps, in the order they are checked. First what lets a call be made
+   at all: spending frozen; `PROJECT_BUDGET_USD` unset, which blocks live
+   calls; the stage of the call when stage caps are configured — a call
+   that names no stage, or one the file does not know, is refused; the
+   price — a call is reserved only at the price of the dated snapshot its
+   row carries, so a model or a price the snapshot does not give, or an
+   estimate that is not a positive bound, blocks. Then the room, each cap
+   against what counts for it plus the estimate: `PROJECT_BUDGET_USD`, the
+   stage's cap, `DEV_TOTAL_BUDGET_USD`, `MAX_LLM_CALLS`, `MAX_PROJECT_TOKENS`.
+4. A refusal is a 429 that is not retryable, with `pause` true, of one of
+   two codes: `budget_exhausted` — the cap and the cause are in its
+   details — or `budget_frozen`. The job runner pauses the job on these
+   codes (ADR-0034); a person resumes it.
+5. An attempt that cost more than was reserved for it is charged in full
+   and freezes spending: no new paid attempt until a person lifts the
+   freeze. A call of unknown fate is ended by a person only. Nothing here
+   releases, moves between stages or resets anything on its own.
+6. What a person does is written down. `BudgetDecision` is written only by
+   the commands that change the ledger — what was run, about which call,
+   the figure, who ran it and why — and no code changes or deletes a row.
+7. The limiter is of one process: `MAX_VISION_CONCURRENCY`,
+   `MAX_TEXT_CONCURRENCY` and `MAX_ART_CONCURRENCY` paid calls in flight,
+   counted apart. A call that cannot get a place at once is refused — 429,
+   `busy`, retryable, with `retry_after_seconds` — and not queued: there is
+   no bound on how long a queue would wait. The counts are a setting of
+   the project, not a claim about the provider's limits; a place taken in
+   one process is invisible to another.
+8. The commands. `budget_report`: the ledger as numbers (`--json`).
+   `budget_reconcile`: lists what a person may reconcile — the frozen
+   state, the calls of unknown fate or cost, and those reserved and never
+   settled — and writes nothing. `budget_resolve <id> --actual-usd <x>`
+   or `--uncharged --reason "<why>"`: ends a call at the provider's figure
+   or as not charged. `budget_unfreeze --reason "<why>"`: lifts a freeze.
+   A reason that looks like a secret is refused. `gateway_probe --live
+   --stage <s>`: per candidate model one tiny text call, one vision call
+   with a synthetic picture and one strict JSON call, each a reserved and
+   settled call through the guarded completer; it refuses to start without
+   live mode, the key, the project budget and a cap for the stage.
+   `gateway_probe --offline`: the same three calls over the fixtures, a
+   rehearsal that keeps nothing.
+9. The jitter of a rate-limit wait comes from the clock of the jobs — the
+   system's source — as every other wait of the runner does.
+
+**Consequences.** An unpriced model is not used live: `runware:400@4` is
+billed by compute and the snapshot holds measurements, not a price, so a
+call to it is refused until the operator supplies an approved ceiling
+(PR-22). The charge of the provider cannot be guaranteed to stay under the
+estimate of the application; the freeze is what stops the spend when it
+does not. A stage that is not named in the caps file blocks its calls, so
+a new stage is added to the file by a person. The limiter bounds one
+process: two workers may hold twice the places. No live call was made
+under this record: the probe waits for a key and an authorized session.

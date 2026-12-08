@@ -1,12 +1,17 @@
 {% extends "web/base.html" %}
+{% load static %}
 {% block title %}{{ trip.name|default:"Untitled trip" }} · TravelBook{% endblock %}
+{% block stylesheet %}{{ block.super }}<link rel="stylesheet" href="{% static 'web/photos.css' %}">{% endblock %}
 {% block content %}
 <h1>{{ trip.name|default:"Untitled trip" }}</h1>
+{% if messages %}<ul class="errors" role="alert">{% for message in messages %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
 <dl class="facts">
   <dt>Language</dt><dd>{{ trip.get_language_display }}</dd>
   <dt>Phase</dt><dd>{{ trip.get_phase_display }}{% if trip.stage_status != "ok" %} ({{ trip.get_stage_status_display }}){% endif %}</dd>
   <dt>Revision</dt><dd>{{ trip.current_revision }}</dd>
   <dt>Created</dt><dd><time datetime="{{ trip.created_at|date:'Y-m-d\TH:i:sO' }}">{{ trip.created_at|date:"Y-m-d H:i" }}</time></dd>
 </dl>
+{% include "web/_photos.html" %}
+<script src="{% static 'web/photos.js' %}" defer></script>
 <p><a href="{% url 'trips' %}">Back to your trips</a></p>
 {% endblock %}
