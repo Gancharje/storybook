@@ -16,16 +16,19 @@ from functools import partial
 import pytest
 from django.contrib.auth import get_user_model
 
+from tests.l3 import PROVENANCE
 from tests.l3 import option as drafting
 from tests.l3 import visual
 from tests.test_interview_kit import (
     MEMORY,
     P01,
     PHOTOS,
+    STREET,
     TOPIC,
     Book,
     counts,
     current,
+    new_key,
     option,
     refused,
     say,
@@ -37,7 +40,10 @@ from tests.test_interview_kit import (
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.interview import rules
+from travelbook.interview import services as interview
 from travelbook.interview.models import Answer
+from travelbook.knowledge import refs as known
+from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Evidence, Memory
 from travelbook.trips import services as trips
 
@@ -446,6 +452,117 @@ def test_a_draft_scoped_to_the_whole_trip_inside_a_topic_funnel_refuses_the_answ
     assert not Claim.objects.filter(trip=book.trip, predicate="sensory").exists()
 
 
+def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
+    """The scope rule covers the subject: the plan may write a subject that
+    names the reserved trip scope, another topic or a memory outside the
+    funnel (it is accepted for the plan), and the interview does not make it a
+    claim or a request -- a claim of a topic funnel is never about anything
+    beyond the funnel. Nothing is stored for the option chosen."""
+    scope = book.aliases[TOPIC]
+    book.remember()
+    # A memory of the trip that is not about this topic: it lies outside the
+    # funnel, as another topic does.
+    told = interview.story(book.trip, text="Улица и жаровня.", idempotency_key=new_key())
+    street_memory = knowledge.record_memory(
+        book.trip,
+        summary="Улица",
+        answer_refs=[f"answer:{told['answer_id']}"],
+        claims=[],
+        topic_refs=[book.aliases[STREET]],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    outside_memory = str(known.memory_ref(street_memory))
+    funnel = food(book)
+    staged(
+        book,
+        funnel,
+        {
+            "id": "out_there",
+            "label": "О всей поездке",
+            "status": "answered",
+            "claim_drafts": [
+                {
+                    "subject_ref": WHOLE_TRIP,
+                    "scope_ref": scope,
+                    "predicate": "company",
+                    "value": "alone",
+                }
+            ],
+            "request_drafts": [],
+        },
+        {
+            "id": "out_other_topic",
+            "label": "О другой теме",
+            "status": "answered",
+            "claim_drafts": [
+                {
+                    "subject_ref": book.aliases[STREET],
+                    "scope_ref": scope,
+                    "predicate": "x",
+                    "value": 1,
+                }
+            ],
+            "request_drafts": [],
+        },
+        {
+            "id": "out_memory",
+            "label": "О другой памяти",
+            "status": "answered",
+            "claim_drafts": [
+                {
+                    "subject_ref": outside_memory,
+                    "scope_ref": scope,
+                    "predicate": "x",
+                    "value": 1,
+                }
+            ],
+            "request_drafts": [],
+        },
+        {
+            "id": "out_request",
+            "label": "О поездке в просьбе",
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": scope, "scope_ref": scope, "predicate": "fine", "value": True}
+            ],
+            "request_drafts": [
+                {
+                    "local_id": "whole",
+                    "type": "I02",
+                    "role": "sensory",
+                    "subject_ref": WHOLE_TRIP,
+                    "scope_ref": scope,
+                    "description": "Пиктограмма о всей поездке",
+                    "visual_constraints": [],
+                    "priority": "normal",
+                    "payload": {"claim_ref": "claim:option0", "icon_key": "x", "label": "x"},
+                }
+            ],
+        },
+    )
+    assert current(book)["stage"] == 1
+
+    for ident, path in (
+        ("out_there", "$.options[0].claim_drafts[0].subject_ref"),
+        ("out_other_topic", "$.options[1].claim_drafts[0].subject_ref"),
+        ("out_memory", "$.options[2].claim_drafts[0].subject_ref"),
+        ("out_request", "$.options[3].request_drafts[0].subject_ref"),
+    ):
+        before = counts(book.trip)
+        error = refused(lambda ident=ident: option(book, ident), "invalid_contract", 422)
+        assert error.details["option_id"] == ident
+        assert error.details["problems"][0]["path"] == path
+        assert "never to the whole trip" in error.details["problems"][0]["message"]
+        # Nothing was stored, and the question still waits for an answer.
+        assert counts(book.trip) == before
+        assert current(book)["stage"] == 1
+    assert not Claim.objects.filter(trip=book.trip).exists()
+
+
 def excluding(book, memory) -> None:
     """Take the memory out of force, as a person may exclude one: the plan
     made while it existed is still the plan in force (a plan is known by the
@@ -477,7 +594,10 @@ def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
 
     error = refused(lambda: option(book, "m_about"), "invalid_contract", 422)
     assert error.details["option_id"] == "m_about"
-    assert error.details["problems"][0]["path"] == "$.subject_ref"
+    # The scope rule of the interview reads the subject first now: a subject
+    # that no longer names a record is outside the funnel, and the refusal
+    # names the draft where the plan wrote it.
+    assert error.details["problems"][0]["path"] == "$.options[0].claim_drafts[0].subject_ref"
     assert counts(book.trip) == before
 
 

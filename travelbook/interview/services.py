@@ -703,6 +703,26 @@ def _option_problem(option_id: str, problems: list[dict]) -> ApiError:
     )
 
 
+def _scope_problem(option_id: str, where: str, member: str, draft: dict, funnel) -> ApiError:
+    """422 ``invalid_contract``: a draft of the option is scoped to, or is
+    about, something outside the funnel -- the reserved trip scope, another
+    topic or a memory. Nothing is stored."""
+    role = "scoped to" if member == "scope_ref" else "about"
+    return _option_problem(
+        option_id,
+        [
+            {
+                "path": f"{where}.{member}",
+                "code": "scope",
+                "message": (
+                    f"{draft[member]} is outside {funnel.scope_ref}: a draft of this funnel is "
+                    f"{role} it or to what lies inside it, never to the whole trip"
+                ),
+            }
+        ],
+    )
+
+
 def _drafts_of(at: str, claims: list, requests: list):
     """``(where, draft)`` of every draft of an option, claims first."""
     for place, draft in enumerate(claims):
@@ -718,10 +738,11 @@ def _effects(trip, revision, current: Interaction, answer: Answer) -> None:
     made from that draft of the same option, and the answer among the sources.
 
     Only the option the person chose is read: an unchosen option leaves
-    nothing. A draft scoped outside the funnel, or one ``knowledge.services``
-    refuses, refuses the answer as a whole (422 ``invalid_contract``, naming
-    the option): the transaction of the answer then stores nothing -- not the
-    claims an earlier draft of the same option had already made.
+    nothing. A draft scoped to something outside the funnel, one about
+    something outside it, or one ``knowledge.services`` refuses, refuses the
+    answer as a whole (422 ``invalid_contract``, naming the option): the
+    transaction of the answer then stores nothing -- not the claims an
+    earlier draft of the same option had already made.
     """
     funnel, variant = current.funnel, current.variant
     provenance_value = {"producer": "person", "input_hash": current.digest}
@@ -734,23 +755,17 @@ def _effects(trip, revision, current: Interaction, answer: Answer) -> None:
             continue
         at = f"$.options[{index}]"
         claims, requests = option["claim_drafts"], option["request_drafts"]
-        # Every scope is checked before anything is written.
+        # Every scope is checked before anything is written: where a draft is
+        # scoped to, and what it is about. The subject of a request draft that
+        # leans on a claim of the same option stands for that claim until the
+        # claims are made; it is read then.
         for where, draft in _drafts_of(at, claims, requests):
-            if not _inside(trip, revision, funnel, draft["scope_ref"]):
-                raise _option_problem(
-                    option["id"],
-                    [
-                        {
-                            "path": f"{where}.scope_ref",
-                            "code": "scope",
-                            "message": (
-                                f"{draft['scope_ref']} is outside {funnel.scope_ref}: a draft of "
-                                "this funnel is scoped to it or to what lies inside it, never "
-                                "to the whole trip"
-                            ),
-                        }
-                    ],
-                )
+            for member in ("scope_ref", "subject_ref"):
+                about = draft[member]
+                if member == "subject_ref" and Ref.parse(about).placeholder_index is not None:
+                    continue
+                if not _inside(trip, revision, funnel, about):
+                    raise _scope_problem(option["id"], where, member, draft, funnel)
         made: dict[int, str] = {}
         try:
             for number, draft in enumerate(claims):
