@@ -16,9 +16,12 @@ break its lines somewhere else, silently.
 The interface, in millimetres throughout:
 
 * ``capacity(spec, script)`` -- a ``Capacity``: how many lines the slot
-  holds, and an estimate of the characters that is. The estimate is
-  arithmetic, one average advance per script (``ADVANCES``), so it needs no
-  font file; what actually fits is what ``fits`` measures;
+  holds, and an estimate of the characters that is. The estimate measures
+  the average advance of the script's calibration sentence with the slot's
+  own face at its own size (``CALIBRATIONS``) and leaves ``FILL_FACTOR``
+  of the line for the ragged lines a text of paragraphs costs, so it is an
+  upper bound of that face in that script; what actually fits is what
+  ``fits`` measures;
 * ``fits(spec, text)`` -- ``(True, None)`` or ``(False, reason)``, the reason
   one of ``word_too_wide`` (a single word cannot sit on any line) or
   ``too_many_lines`` (the wrapped text needs more lines than the slot holds);
@@ -29,7 +32,8 @@ The interface, in millimetres throughout:
 numbers: the width budget of a line is the slot's width under every one of
 them. Paragraphs are measured as they will print: a newline starts a new
 line and a blank line stays a line, so an ``l5_write`` text of paragraphs
-costs what it costs. Other whitespace runs as one space.
+costs what it costs. A space or a line break separates words; a no-break
+space belongs to its word and is carried literally.
 """
 
 from __future__ import annotations
@@ -45,21 +49,25 @@ MM_PER_PT = 25.4 / 72
 # Measurements are taken at this many pixels per point and divided back down.
 SCALE = 16
 ALIGNMENTS = ("left", "center", "right", "justify")
-# The average advance of one character of running prose, in millimetres per
-# point of type size, by script. Both numbers come from the suite's own
-# boundary: the pinned test slot (eight lines of 60 mm at 10 pt Lato with a
-# 14 pt leading) holds 279 characters of the measured calibration sentence
-# and forty words -- 239 characters with their separating spaces -- of a
-# five-letter Cyrillic word, while the forty-first word does not fit. 480 mm
-# of line over those characters, divided by the 10 pt of the size, is the
-# advance. The numbers are an estimate for planning prose, not a
-# measurement: they were taken from one face at one size, they scale with
-# the size of the type and not with the face, and ``fits`` with the real
-# fonts decides what prints (the renderer of PR-28 replaces the estimate
-# with its own measurement).
-LATIN_ADVANCE_MM_PER_PT = 480.0 / 279 / 10.0
-CYRILLIC_ADVANCE_MM_PER_PT = 480.0 / 239 / 10.0
-ADVANCES = {"latin": LATIN_ADVANCE_MM_PER_PT, "cyrillic": CYRILLIC_ADVANCE_MM_PER_PT}
+# The calibration sentences of the estimate, one per script. The average
+# advance of one of their characters, measured with the slot's own face at
+# its own size, is what the estimate plans with -- measured, not assumed
+# (N3 of the third review: seven of the nine style tokens are set in Noto
+# Serif, and one Lato number stood in for every face). Times
+# ``FILL_FACTOR``: a text of paragraphs wraps into ragged lines and the
+# last line of a paragraph costs the remainder, so the estimate leaves two
+# fifths of the line for that and is an upper bound of the face it
+# measures, in both scripts. It is still an estimate for planning:
+# ``fits`` with the real fonts decides what prints, and the renderer of
+# PR-28 replaces the estimate with its own measurement.
+CALIBRATIONS = {
+    "latin": "the quick brown fox jumps over the lazy dog 0123456789",
+    "cyrillic": "съешь же ещё этих мягких французских булок, да выпей чаю",
+}
+FILL_FACTOR = 1.4
+# The product's languages and the script each is set in; another language
+# is refused (N3 of the third review).
+SCRIPT_OF_LANGUAGE = {"ru": "cyrillic", "en": "latin"}
 
 
 class FontMissing(Exception):
@@ -175,19 +183,34 @@ def capacity(spec: TextSpec, *, script: str) -> Capacity:
     """How many lines the slot holds, and what that is in characters.
 
     The characters are an estimate that takes the language into account:
-    the slot's lines at the average advance of the script (``ADVANCES``),
-    not a measurement of a given text. A Cyrillic text planned against it
-    does not overflow the slot; what actually fits is what ``fits``
-    measures with the real fonts, and the renderer replaces this estimate
-    with its own measurement."""
-    advance = ADVANCES.get(script)
-    if advance is None:
-        raise ValueError(f"{script!r} is no script: one of {sorted(ADVANCES)}")
+    the slot's lines at the average advance of the script's calibration
+    sentence, measured with the slot's own face at its own size
+    (``CALIBRATIONS``), times ``FILL_FACTOR`` for the ragged lines a text
+    of paragraphs costs. The estimate is an upper bound of that face in
+    that script, not a measurement of a given text: what actually fits is
+    what ``fits`` measures with the real fonts, and the renderer replaces
+    this estimate with its own measurement."""
+    sentence = CALIBRATIONS.get(script)
+    if sentence is None:
+        raise ValueError(f"{script!r} is no script: one of {sorted(CALIBRATIONS)}")
+    root = str(font_root())
     line_mm = spec.leading_pt * MM_PER_PT
     lines = int((spec.height_mm + 1e-9) // line_mm)
-    per_character_mm = advance * spec.size_pt
+    average_mm = _width_mm(sentence, spec.font_file, spec.size_pt, root) / len(sentence)
+    per_character_mm = average_mm * FILL_FACTOR
     characters = int(lines * spec.width_mm / per_character_mm + 1e-9) if lines else 0
     return Capacity(lines=lines, characters=characters, longest_line_mm=spec.width_mm)
+
+
+def script_of(language: str) -> str:
+    """The script a language of the book is set in; another language is
+    refused (N3 of the third review)."""
+    script = SCRIPT_OF_LANGUAGE.get(language)
+    if script is None:
+        raise ValueError(
+            f"{language!r} is no language of the book: one of {sorted(SCRIPT_OF_LANGUAGE)}"
+        )
+    return script
 
 
 def fits(spec: TextSpec, text: str) -> tuple[bool, str | None]:
@@ -207,17 +230,18 @@ def fits(spec: TextSpec, text: str) -> tuple[bool, str | None]:
 
 
 __all__ = [
-    "ADVANCES",
     "ALIGNMENTS",
-    "CYRILLIC_ADVANCE_MM_PER_PT",
-    "LATIN_ADVANCE_MM_PER_PT",
+    "CALIBRATIONS",
+    "FILL_FACTOR",
     "MM_PER_PT",
     "SCALE",
+    "SCRIPT_OF_LANGUAGE",
     "Capacity",
     "FontMissing",
     "TextSpec",
     "capacity",
     "fits",
     "font_root",
+    "script_of",
     "wrap",
 ]
