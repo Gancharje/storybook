@@ -257,8 +257,8 @@ def schedule(
     but this build's."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
-        trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = lifecycle.locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request, revision)
         if current.status == lifecycle.QUEUED:
             return current
         said = availability(trip, current, profile=found)
@@ -285,8 +285,8 @@ def retry(
     the lock as ``schedule`` says it."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
-        trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = lifecycle.locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request, revision)
         if current.status == lifecycle.QUEUED:
             return current
         said = availability(trip, current, profile=found)
