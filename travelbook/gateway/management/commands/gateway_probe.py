@@ -74,9 +74,23 @@ CALLS = (
     ("json_mode", "l5_review", "l5_review", "probe_json_mode", False),
 )
 
+# The strict JSON test is asked in JSON mode: the one parameter name a layer
+# never sends -- the probe finds out whether the model honours it.
+JSON_MODE = {"type": "json_object"}
+
 # What ends the gate: a refusal of the budget, a call of unknown fate (stop
-# and reconcile), a key the provider refused, an adapter without an answer.
-STOP = frozenset({"budget_exhausted", "budget_frozen", "outcome_unknown", "no_fixture"})
+# and reconcile), a key the provider refused, an adapter without an answer,
+# a validator of the probe that raised, a provider that failed on its side.
+STOP = frozenset(
+    {
+        "budget_exhausted",
+        "budget_frozen",
+        "outcome_unknown",
+        "no_fixture",
+        "validator_fault",
+        "provider_unavailable",
+    }
+)
 
 # The offline rehearsal reads its answers here, unless ``--fixtures`` says where.
 OFFLINE_ANSWERS = Path("tests") / "fixtures" / "gateway" / "probe"
@@ -189,7 +203,7 @@ def _one(
     stops = False
     try:
         if call == "json_mode":
-            with completer.response_format(runtime.JSON_MODE):
+            with completer.response_format(JSON_MODE):
                 done(prompt, trip=None, schema=schema, validate=validate)
             observed = "json_mode_honoured"
         else:
@@ -235,7 +249,9 @@ def run(
     result: dict[str, Any] = {
         "live": live,
         "stage": stage,
-        "snapshot_version": config.version(),
+        # The date the snapshot gives itself -- what a finding is written
+        # into; the digest of the file is the rows' ``config_version``.
+        "snapshot_version": config.dated_version(),
         "models": [],
         "stopped": None,
     }

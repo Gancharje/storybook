@@ -424,7 +424,11 @@ class BudgetGuard:
             now = timezone.now()
             row.reserved_usd += estimate
             row.paid_attempts += 1
-            if call.attempt == 1:
+            if self._counts_as_logical_call(call):
+                # One logical call of one key (the job, the operation and the
+                # fingerprint) is counted once, whatever made the rows of it:
+                # an attempt refused before it ran is numbered from one again
+                # (PR-06), and a repair is another attempt of the same call.
                 row.logical_calls += 1
             if stage:
                 _move(row, stage, "reserved_usd", estimate)
@@ -440,6 +444,20 @@ class BudgetGuard:
             kept.stage, kept.reserved_at = stage or "", now
             kept.save(update_fields=["stage", "reserved_at"])
             call.stage, call.reserved_at = stage or "", now
+
+    def _counts_as_logical_call(self, call: ModelCall) -> bool:
+        """Whether this attempt is the first ever reserved of its logical call
+        (the job, the operation and the fingerprint): only then is the
+        counter of logical calls moved. The caller holds the lock of the
+        ledger."""
+        others = ModelCall.objects.filter(
+            operation=call.operation,
+            request_fingerprint=call.request_fingerprint,
+            reserved_at__isnull=False,
+        ).exclude(pk=call.pk)
+        if call.job_id is None:
+            return not others.filter(job__isnull=True).exists()
+        return not others.filter(job_id=call.job_id).exists()
 
     def settle(self, call: ModelCall, outcome: Mapping[str, Any]) -> None:
         """One transaction: the reservation of the attempt becomes spent, at
@@ -562,7 +580,11 @@ class BudgetGuard:
         kept = call.price_snapshot
         if (
             kept.get("version") != prices.version
-            or call.config_version != prices.version
+            # The configuration a row was estimated under is the digest of the
+            # snapshot file (ruling H): a changed file is another
+            # configuration, even on the same date. The date itself is what
+            # ``price_snapshot`` keeps.
+            or call.config_version != config.version()
             or kept.get("model") != call.model
             or kept.get("input_per_million_usd") != plain(prices.input_per_million)
             or kept.get("output_per_million_usd") != plain(prices.output_per_million)
@@ -859,10 +881,14 @@ def accepted(operation: str, request_fingerprint: str) -> ModelCall | None:
 
 
 class _Tally:
-    """What one operation did with one model, over the rows that were reserved."""
+    """What one operation did with one model, over the rows that were reserved.
+
+    A logical call is counted once per key (the job, the operation and the
+    fingerprint): rows of a re-run of one job share the key and are not
+    another logical call."""
 
     def __init__(self) -> None:
-        self.fingerprints: set[str] = set()
+        self.keys: set[tuple[str | None, str]] = set()
         self.attempts = 0
         self.accepted = 0
         self.failures: dict[str, int] = {}
@@ -870,14 +896,17 @@ class _Tally:
         self.open = 0
         self.latencies: list[int] = []
         self.tokens = [0, 0, 0]
+        self.bounds = [0, 0]
         self.unreported = 0
         self.estimated = ZERO
         self.actual = ZERO
+        self.provider = ZERO
+        self.sources: dict[str, int] = {}
         self.held = ZERO
 
     def add(self, call: Mapping[str, Any]) -> None:
         self.attempts += 1
-        self.fingerprints.add(call["request_fingerprint"])
+        self.keys.add((call["job_id"], call["request_fingerprint"]))
         if call["status"] == Status.SUCCEEDED:
             self.accepted += 1
         elif call["error_category"]:
@@ -893,7 +922,13 @@ class _Tally:
             self.unreported += 1
         for index, name in enumerate(TOKEN_COLUMNS):
             self.tokens[index] += call[name] or 0
+        for index, name in enumerate(("input_bound", "output_bound")):
+            self.bounds[index] += call[name] or 0
         self.estimated += call["estimated_cost_usd"]
+        source = call["cost_source"] or "unsettled"
+        self.sources[source] = self.sources.get(source, 0) + 1
+        if call["provider_cost_usd"] is not None:
+            self.provider += call["provider_cost_usd"]
         if call["actual_cost_usd"] is None:
             self.held += call["estimated_cost_usd"]
         else:
@@ -904,7 +939,7 @@ class _Tally:
         return {
             "operation": operation,
             "model": model,
-            "logical_calls": len(self.fingerprints),
+            "logical_calls": len(self.keys),
             "paid_attempts": self.attempts,
             "accepted_outputs": self.accepted,
             "failures": dict(sorted(self.failures.items())),
@@ -920,10 +955,22 @@ class _Tally:
                 "output": self.tokens[1],
                 "reasoning": self.tokens[2],
                 "unreported_attempts": self.unreported,
+                # The bounds the calls were estimated and reserved with (one
+                # token per byte and the framing, the asked output on top):
+                # the estimate's own arithmetic, never what the provider
+                # counted.
+                "input_bound": self.bounds[0],
+                "output_bound": self.bounds[1],
             },
+            # Two figures of cost, never one (ruling F): the computed one,
+            # from the reported usage at the prices of the snapshot, and the
+            # cost the provider itself stated. ``sources`` is where each
+            # settled actual comes from.
             "cost_usd": {
                 "estimated": text(self.estimated),
                 "actual": text(self.actual),
+                "provider": text(self.provider),
+                "sources": dict(sorted(self.sources.items())),
                 "held_unknown": text(self.held),
             },
         }
@@ -932,6 +979,7 @@ class _Tally:
 _FIELDS = (
     "operation",
     "model",
+    "job_id",
     "request_fingerprint",
     "status",
     "error_category",
@@ -939,7 +987,11 @@ _FIELDS = (
     "settled_at",
     "estimated_cost_usd",
     "actual_cost_usd",
+    "provider_cost_usd",
+    "cost_source",
     "duration_ms",
+    "input_bound",
+    "output_bound",
     *TOKEN_COLUMNS,
 )
 

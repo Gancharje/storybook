@@ -57,14 +57,16 @@ def caps(settings):
 
 
 def row(*, estimate="0.10000000", model=FLASH, priced=True, **fields) -> ModelCall:
-    """A prepared call as the completer would write it: priced by the snapshot."""
+    """A prepared call as the completer would write it: priced by the snapshot,
+    estimated under the configuration of the file as it stands now -- the
+    digest of its bytes (``config_version``), with the dated prices."""
     values = {
         "operation": "l5_review",
         "attempt": 1,
         "model": model,
         "request_fingerprint": secrets.token_hex(32),
         "prompt_version": "c" * 64,
-        "config_version": "synthetic-test-snapshot-1",
+        "config_version": config.version(),
         "price_snapshot": config.prices(model).snapshot(model) if priced else {},
         "estimated_cost_usd": D(estimate),
     }

@@ -625,7 +625,10 @@ def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_
             payloads.append(json.dumps(error.payload()))
 
     with budget.stage("PR-07"):
-        attempt(lambda: done(vision(markers["picture"].encode()), trip=trip, job=job, schema="l1"))
+        # The picture's bytes are what its media type claims: the gateway
+        # reads the first ones before anything travels.
+        picture = b"RIFF\x10\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00" + markers["picture"].encode()
+        attempt(lambda: done(vision(picture), trip=trip, job=job, schema="l1"))
         attempt(
             lambda: done(
                 review(system="Read " + markers["prompt"]), trip=trip, job=job, schema="l5_review"

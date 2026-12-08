@@ -25,7 +25,9 @@ from travelbook.jobs.models import Job
 
 pytestmark = pytest.mark.django_db
 
-PICTURE = b"\x89PNG\r\n\x1a\n synthetic picture"
+# A synthetic picture whose bytes are what their media type claims: the
+# gateway reads the first ones before anything travels (PR-06).
+PICTURE = b"RIFF\x10\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00synthetic"
 
 
 @pytest.fixture

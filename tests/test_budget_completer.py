@@ -157,10 +157,21 @@ def test_the_report_says_what_the_calls_did(caps):
             "median": statistics.median(durations),
             "slowest": max(durations),
         },
-        "tokens": {"input": 1900, "output": 350, "reasoning": 0, "unreported_attempts": 2},
+        # The bounds the calls were estimated with, beside what the provider
+        # counted; and both figures of cost, with where each actual came from.
+        "tokens": {
+            "input": 1900,
+            "output": 350,
+            "reasoning": 0,
+            "unreported_attempts": 2,
+            "input_bound": sum(row.input_bound for row in rows()),
+            "output_bound": sum(row.output_bound for row in rows()),
+        },
         "cost_usd": {
             "estimated": budget.text(sum(row.estimated_cost_usd for row in rows())),
             "actual": "0.00147500",
+            "provider": "0.00000000",
+            "sources": {"unknown": 2, "usage": 2},
             "held_unknown": budget.text(unknown),
         },
     }
@@ -206,7 +217,7 @@ def test_a_vision_call_is_reserved_with_its_picture_and_settled_at_its_usage(cap
     script = Scripted(answer(L1_TEXT, usage=Usage(2400, 310, 40), duration_ms=900))
     done = make_completer(transport=script, guard=budget.BudgetGuard())
 
-    done(vision(b"\x89PNG synthetic picture"), trip=None, schema="l1")
+    done(vision(b"RIFF\x10\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00synthetic"), trip=None, schema="l1")
 
     (row,) = rows()
     assert row.operation == "l1" and row.model == "google:gemma@4-31b"
