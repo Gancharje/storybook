@@ -3,7 +3,7 @@
 ## Handoff version and repository
 
 - Handoff version: v1.4 ZCode (`TravelBook_MVP_Handoff_v1.4_ZCode.zip`; 129 of 129 checksums verified against `docs/handoff-baseline.sha256`; the package lives outside the repository).
-- Repo, branch: `Gancharje/storybook` (public), default branch `main` at `3a474a8` (PR-00 … PR-05 are merged). The Lead integrates on `main`; the lanes work on the branches listed under "Running lanes".
+- Repo, branch: `Gancharje/storybook` (public), default branch `main` at `98e22a0` (PR-00 … PR-06 are merged: seven of the thirty-seven). The Lead integrates on `main`; the lanes work on the branches listed under "Running lanes".
 - GitHub repo URL: https://github.com/Gancharje/storybook. Merge policy squash only; `main` is protected by a ruleset; six required checks (`engineering-kit`, `secret-scan`, `lint`, `security`, `test`, `docker`).
 - Working mode since 2026-12-06, on the owner's instruction: parallel contract-first lanes, one working copy, branch and test database each; the Lead integrates, runs CI and merges. Since 2026-12-07, on the owner's instruction, every pull request is implemented and corrected on the fast model (`backend-engineer-flash`: a local agent definition outside git, GLM-5.3-Flash) and every independent review runs on the stronger model (GLM-5.4); a review and a fix round alternate until the reviewer is satisfied. The scope, the acceptance criteria, the independent review and the order of merging of the 37 pull requests are unchanged. On 2026-12-06 at about 21:04 and again on 2026-12-07 at about 02:10 the usage limit of the account (tokens per five hours) stopped the agents at work — fourteen the second time; what was committed stood, what was not stood in the lanes, and every agent was resumed on 2026-12-08 at about 13:10. Agents commit each finished step at once, so that a stop loses nothing.
 
@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-06 — the Runware gateway for text and vision — on `tb/pr-06-runware-gateway` at `a875c64`: pull request https://github.com/Gancharje/storybook/pull/31; CI green at `9005a0c` (run 47713617793), the final head is pushed and run by the Lead. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
+PR-06 is merged (`98e22a0`, https://github.com/Gancharje/storybook/pull/31). PR-07 — the budget guard and the limiter — on `tb/pr-07-budget-telemetry`: its fix round runs on the fast model (the first review restated on the final PR-06: no high, eight medium, fifteen low; PR-06's integration list; the seven lows of PR-06's fourth review); the lane is moved onto the new `main` first; no pull request yet. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
 
 ## Completed PRs with evidence
 
@@ -28,6 +28,9 @@ PR-06 — the Runware gateway for text and vision — on `tb/pr-06-runware-gatew
 | PR-04 Upload and photo normalization | `e9f2f91` | https://github.com/Gancharje/storybook/pull/12 | run 47667526382 green on the final head `9359812` (six checks); `main` run 47668089689 green; the first run, 47662716929, failed on two tests that held only on a development machine (the port of the private cluster, the bytes of a PNG) |
 | PR-05 Durable jobs, revision and retry primitives | `3a474a8` | https://github.com/Gancharje/storybook/pull/29 | run 47709656802 green on the final head `89654d4` (six checks); the first run, 47694227984, green before the review |
 | CI: the test job fetches the pinned fonts | `bc1b624` | https://github.com/Gancharje/storybook/pull/30 | run on `main` green |
+| PR-06 Runware gateway and offline adapter | `98e22a0` | https://github.com/Gancharje/storybook/pull/31 | run 48161166650 green on the final head `aca0769` (six checks); `main` run 48166452100 green (1610 passed, 3 skipped; coverage 96 %) |
+
+PR-06 in full, on its final state: four independent reviews on the stronger model; the last verdict is merge (no high, no medium, seven low). What it makes true: one paid call is one recorded attempt — a prepared row is held before any request, started or not, inside the timeout; the attempts of one logical call are counted per run; the row is settled once (failed, unknown, or at its known cost) and never by a raising settle; a worker that lost its lease is fenced before its next attempt; a validator fault is a code of its own; a PAID transport needs a guard structurally; nothing of a trip or a person is in a row or a log line. The offline adapter and the snapshot of models, prices and pins are unchanged. The seven lows are recorded and taken in PR-07, the next pull request on that file, before the gateway is used in production: two race windows of milliseconds around a never-started prepared row (a partial unique index on the live prepared rows; the settlement holds to `started_at IS NULL`), the naming of an expired started row, a log level, three tests, and PR-06's records completed. The live gate was not run for PR-06 alone: it runs once with PR-07's round, on the lane of PR-07. ADR-0035.
 
 PR-05 in full, on its final state: one independent review; its findings fixed on the branch, each with a regression test — among them a failed job of a revision the trip left that was run again, a claim that was not one statement, a caller ended by a deadlock between the two roads of `enqueue`, a job of another trip that locked that trip, a blank code of a handler that could violate a constraint, a reconciler message that expired behind a backlog, the smoke handler registered in production, `JOBS_EAGER` readable in production, and a resume that dropped the moment a job was scheduled for. The Compose step of the CI proves beat, the heartbeat and a warm shutdown. ADR-0034.
 
@@ -39,25 +42,30 @@ PR-03 in full, on its final state: one independent review (4 medium and 7 low fi
 
 Each module is written against the agreed contracts and committed on its branch. None of them is integrated: what each one waits for is named. A module moves to "Completed PRs with evidence" only when its pull request is merged.
 
+Heads and states as they stood on 2026-12-09 at about 01:00, while the fix rounds were running; every lane moves again before its merge.
+
 | Module | Branch, pull request | State | Waits for |
 |---|---|---|---|
-| PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `58f7fe0`, https://github.com/Gancharje/storybook/pull/7 | implemented; 879 targeted tests; reviewed once (no high; five medium: the validator must equal what the store accepts, the paid call must be checked to run outside a transaction, a new analysis must supersede the earlier one, the real asset path must be tested, the records); the fix round runs on the fast model | PR-07; a second review after the fix round |
-| PR-09 L2 thematic grouping | `tb/pr-09-l2-grouping` at `94967a0` (stacked on PR-08), https://github.com/Gancharje/storybook/pull/22 | implemented; 1064 passed, 1 skipped in the targeted files; reviewed once (no high; five medium: the context budget must count the system message and an output reserve, tests of a removed photo and of a real upload, the records, a revision check before every paid call, a cut output must not be retried); the fix round runs on the fast model | PR-08; a second review |
-| PR-10 L3 funnel contracts and planner | `tb/pr-10-l3-planner` at `2f5b606` (stacked on PR-09), https://github.com/Gancharje/storybook/pull/27 | implemented; reviewed once (no high; three medium: `max_initial_funnels` was never applied, the trip context cost no step, a plan with no funnel was accepted; a scale test at 200 photos is owed); the fix round runs on the fast model | PR-09; a second review |
-| PR-11 Interview session | `tb/pr-11-interview-session` at `71e0021` and one uncommitted change (`answered_at`) | implemented against the service contract; 217 targeted tests at that state; being finished on the fast model (regression, records) | PR-10; then its review |
-| PR-12 Interview web interface | `tb/pr-12-interview-interface` at `6f54eea`, https://github.com/Gancharje/storybook/pull/21 | implemented against the service contract; 220 passed, 1 skipped; six checks green in CI; the pages are in English and Russian | PR-11; at integration: the barriers of the real session are 409s that the page must show as a waiting state, the stub `interview/services.py` of the branch gives way to the real one, and the tests that follow the stand-in are corrected |
-| PR-16 L5 global literary plan | `tb/pr-16-literary-plan` at `85da162`, https://github.com/Gancharje/storybook/pull/8 | implemented; 388 targeted tests; under review | real records of L1–L4 and of the interview; merge after PR-15 |
-| PR-17 L5 literary writing and text components | `tb/pr-17-literary-writing` at `94bbe19` (stacked on PR-16), https://github.com/Gancharje/storybook/pull/15 | implemented; 806 targeted tests; under review | PR-16; merge after PR-16 |
-| PR-18 Manuscript review and the generate flow | `tb/pr-18-manuscript-review` at `ce3546c` (stacked on PR-17); no pull request yet | implemented; 140 targeted tests; full suite in CI green (run 47707180490); under review | PR-17; open question for the Lead: whether a critical issue found by the model alone blocks the text |
-| PR-19 Component registry and lifecycle | `tb/pr-19-component-lifecycle` at `a963ba6`, https://github.com/Gancharje/storybook/pull/9 | implemented; 415 targeted tests; under review | merge after PR-15; at the rebase its own copy of the host-request fix gives way to `19fddaf` |
-| PR-20 Artifact production | `tb/pr-20-artifact-production` at `c3d78aa` (stacked on PR-19) | implemented; 522 targeted tests; full suite in CI green (run 47707881245); under review | PR-19 |
-| PR-21 Information graphics and decor | `tb/pr-21-info-graphics` at `75d84c7` (stacked on PR-20) | implemented; reviewed once (no high; five medium: labels of the map over node boxes, zero and negative bars, overflow never detected, decor types skipping the contract, D05 not what the handoff names); the fix round runs on the fast model, three of its commits on the branch | PR-20; a second review |
-| PR-22 Runware art provider | `tb/pr-22-art-provider` at `3005f08` (PR-07's head with PR-20 merged in) | being written on the fast model; no live call — the gate waits for the key | PR-07, PR-19, PR-20; its review |
-| PR-23 Fixed template library | `tb/pr-23-template-library` at `1d8300f`; no pull request yet | implemented; 158 targeted tests; the findings of a first review are fixed (variants are subsets of slots, overlaps refused, every refusal code tested, validation at start-up); a second review runs | a pull request, CI and merge after PR-22 |
-| PR-24 Template coverage: themes and collections | `tb/pr-24-topic-templates` at `e3b4088` (PR-23 with PR-19, PR-20 and PR-21 merged in) | being written on the fast model | PR-23; its review |
-| PR-35 Production deployment configuration (independent part) | `tb/pr-35-deployment-config` at `d69d07b`, https://github.com/Gancharje/storybook/pull/6 | implemented; 48 targeted tests; all seven checks green, the production smoke job included (run 47666020664: first release, probes over TLS, backup, a changed backup refused, the restore that undoes a change, a restart without loss, a second release, the rollback, the watchdog) | the decisions of the owner below; merge after PR-34 |
+| PR-07 Budget guard and limiter | `tb/pr-07-budget-telemetry`; no pull request yet | the fix round runs on the fast model: the first review restated on the final PR-06 (no high, eight medium, fifteen low), PR-06's integration list and its seven lows; the lane moves onto `main` first; then the live gate and the second review | nothing before it |
+| PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `eb793c5` before its fifth round, https://github.com/Gancharje/storybook/pull/7 | implemented; four reviews (the fourth: no high, one medium, seven low); the fifth round runs on the fast model with a defect CI found: Pillow searches the system's fonts by file name when a pinned font is missing, so one loader that never answers a system font is added | PR-07; then a rebase onto `main` |
+| PR-09 L2 thematic grouping | `tb/pr-09-l2-grouping` at `24045ff` (stacked on PR-08), https://github.com/Gancharje/storybook/pull/22 | implemented; four reviews, the last a merge verdict (no high, no medium, five low) | PR-08; a rebase round onto the final PR-08 takes the five lows |
+| PR-10 L3 funnel contracts and planner | `tb/pr-10-l3-planner` at `5d8fa89` before its fourth round, https://github.com/Gancharje/storybook/pull/27 | implemented; the plan's modules live in `interview`, where the architecture review puts L3 and L4; three reviews (the third: no high, two medium, fourteen low); the fourth round runs on the fast model and fixes the one subject rule of the plan and the session | PR-09 |
+| PR-11 Interview session | `tb/pr-11-interview-session` at `f1b57db`, https://github.com/Gancharje/storybook/pull/39 | implemented; three reviews, the last a merge verdict (no high, no medium, three low) | PR-10's final head; a rebase onto the moved plan (its migrations renumbered; the session's check of a subject delegates to `planning.subject_in_scope`) |
+| PR-12 Interview web interface | `tb/pr-12-interview-interface` at `bc4999c`, https://github.com/Gancharje/storybook/pull/21 | implemented; two fix rounds and a browser pass of the Lead; the page in English and Russian | PR-11; a rebase round onto the real session |
+| PR-13 L4 extraction | `tb/pr-13-l4-extraction`, https://github.com/Gancharje/storybook/pull/37 | written on the layout before the move; one review (twenty-one rulings); the second round runs | PR-11; a rebase in which L4 moves into `interview` |
+| PR-16 L5 global literary plan | `tb/pr-16-literary-plan`, https://github.com/Gancharje/storybook/pull/8 | implemented; three reviews (the second: no high, two medium, thirteen low); the third round runs | real records of L1–L4 and of the interview; merge after PR-15 |
+| PR-17 L5 literary writing and text components | `tb/pr-17-literary-writing` (stacked on PR-16), https://github.com/Gancharje/storybook/pull/15 | implemented; four reviews; the restack onto PR-16's head runs | PR-16 |
+| PR-18 Manuscript review and the generate flow | `tb/pr-18-manuscript-review` (stacked on PR-17), https://github.com/Gancharje/storybook/pull/40 | implemented; two reviews (the second: three high, two medium, twelve low — a review is asked for only from the step that completes a round; `blocked` comes from the rows, not from what the runner does not report; a refused model output can be run again by the person); the third round runs | PR-17 |
+| PR-19 Component registry and lifecycle | `tb/pr-19-component-lifecycle`, https://github.com/Gancharje/storybook/pull/9 | implemented; two reviews, the last a merge verdict (no high, no medium, ten low); a small third round takes them | merge after PR-15 |
+| PR-20 Artifact production | `tb/pr-20-artifact-production` (stacked on PR-19), https://github.com/Gancharje/storybook/pull/38 | implemented; two reviews; the third round runs (one lock order for the whole project: the trip, the job, the request) | PR-19 |
+| PR-21 Information graphics and decor | `tb/pr-21-info-graphics`, https://github.com/Gancharje/storybook/pull/41 | implemented; six reviews (the sixth: no high, one medium, five low); the seventh round runs — the production measure goes through ReportLab's own metrics of the pinned fonts, with no new runtime dependency | its order after PR-20 |
+| PR-22 Runware art provider | `tb/pr-22-art-provider` at `70e4f8d`; no pull request | written; one review (six high, eight medium, four low: block); one fix round after PR-06 and PR-07 are in `main`; no live call — the gate waits for the key | PR-07, PR-19, PR-20 |
+| PR-23 Fixed template library | `tb/pr-23-template-library`, https://github.com/Gancharje/storybook/pull/36 (draft) | implemented; five reviews; the fifth round is in (the golden tests scoped to the golden set; the sweep over the pinned style table; a section on what the next pull requests must know); CI on the new head is the gate | merge after PR-22 and PR-15 |
+| PR-24 Template coverage: themes and collections | `tb/pr-24-topic-templates` at `d6201cf`; no pull request | written; one fix round done; an integration round with the heads of PR-23 and PR-16, then a second review | PR-23 |
+| PR-25 Template coverage: stories and book pages | `tb/pr-25-template-coverage` at `2c694ad` before its second round (stacked on PR-24), https://github.com/Gancharje/storybook/pull/42 (draft) | written; one review (one high — the panorama spread; seven medium; twelve low); the second round runs | PR-23, PR-24 |
+| PR-35 Production deployment configuration (independent part) | `tb/pr-35-deployment-config`, https://github.com/Gancharje/storybook/pull/6 (draft) | implemented; all seven checks green once, the production smoke job included; a fix round after its review runs | the decisions of the owner below; merge after PR-34 |
 
-Not started: PR-13, PR-14, PR-15 (after PR-11), PR-25 … PR-34, PR-36.
+Not started: PR-14 (after PR-13, PR-10, PR-11), PR-15 (after PR-13, PR-14), PR-26 … PR-34, PR-36.
 
 Known and not done in these modules: the registration of the handlers of L1, L2 and L3 at start-up, the payload of their jobs (the hash of their input) and what a blocked barrier becomes for the runner of PR-05 — all at integration; the record of omissions with reasons in a plan is not enforced in PR-16; `reachability_report` returns `evaluated: false` until PR-21 in PR-19; the unit of the items of I07 and I09 and the period of I04 and I09 are not fields of the contract (PR-21); the deployment has no global cap setting yet and the deployment check of the `docker` job is informational. Known and not done in PR-04: the pages are in English only so far (the spec asks for RU/EN; the interview page is written in both languages in PR-12, the other pages follow before PR-31); the decisions of PR-04 are ADR-0033.
 
@@ -67,21 +75,22 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 
 | Working copy | Branch | Assignment now |
 |---|---|---|
-| `lanes/E2` | `tb/pr-06-runware-gateway` | PR-06: pull request #31, under review |
-| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07: under review |
-| `lanes/B8` | `tb/pr-08-l1-analysis` | PR-08: fix round after the review |
-| `lanes/B` | `tb/pr-09-l2-grouping` | PR-09: fix round after the review |
-| `lanes/B2` | `tb/pr-10-l3-planner` | PR-10: fix round after the review |
-| `lanes/B3` | `tb/pr-11-interview-session` | PR-11: regression and records |
+| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07: the fix round, then the live gate and the review |
+| `lanes/B8` | `tb/pr-08-l1-analysis` | PR-08: the fifth fix round |
+| `lanes/B` | `tb/pr-09-l2-grouping` | PR-09: waits for PR-08 |
+| `lanes/B2` | `tb/pr-10-l3-planner` | PR-10: the fourth fix round |
+| `lanes/B3` | `tb/pr-11-interview-session` | PR-11: waits for PR-10's final head |
+| `lanes/B13` | `tb/pr-13-l4-extraction` | PR-13: the second fix round |
 | `lanes/E` | `tb/pr-12-interview-interface` | PR-12: waits for PR-11 |
-| `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16, PR-17, PR-18: under review |
-| `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | PR-19, PR-20: under review |
-| `lanes/U` | `tb/pr-21-info-graphics` | PR-21: fix round after the review |
-| `lanes/V` | `tb/pr-22-art-provider` | PR-22: being written |
-| `lanes/T` | `tb/pr-23-template-library` | PR-23: second review |
-| `lanes/W` | `tb/pr-24-topic-templates` | PR-24: being written |
-| `lanes/R` | the branch of the records | `PROGRESS.md` and the decision records |
-| `lanes/deploy` | `tb/pr-35-deployment-config` | PR-35: waits for its turn |
+| `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16, PR-17, PR-18: fix rounds |
+| `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | PR-19, PR-20: fix rounds |
+| `lanes/U` | `tb/pr-21-info-graphics` | PR-21: the seventh fix round |
+| `lanes/V` | `tb/pr-22-art-provider` | PR-22: waits for PR-06 and PR-07 in `main` |
+| `lanes/T` | `tb/pr-23-template-library` | PR-23: CI on its fifth round |
+| `lanes/W`, `lanes/W25` | `tb/pr-24-topic-templates`, `tb/pr-25-template-coverage` | PR-24: an integration round; PR-25: the second fix round |
+| `lanes/deploy` | `tb/pr-35-deployment-config` | PR-35: a fix round after its review |
+
+`lanes/E2` (PR-06) is merged; its working copy is removed when its evidence is no longer needed.
 
 ## External blockers (owner side)
 
@@ -96,10 +105,11 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Test results
 
-- `main` at `3a474a8`: the full suite in CI, run 47709656802 — six checks green.
-- PR-06 on its lane at `a875c64`: the targeted files of the reviews green on the development machine (completer, transport, runtime, record, config, jobs worker, architecture, contracts, migrations, settings); in CI, run 47713617793 — six checks green at `9005a0c`; the full suite of the final head runs in CI, on the head the Lead pushes.
-- PR-07 on its lane: the gateway, budget, limiter, jobs, architecture and settings files → 587 passed, 1 skipped.
-- PR-23 on its lane: 158 passed. PR-23 merged with PR-19, PR-20 and PR-21: 314 passed in the publishing, graphics, decor, artwork and architecture files.
+- `main` at `98e22a0`: the full suite in CI, run 48166452100 — 1610 passed, 3 skipped, six checks green, coverage 96 %.
+- PR-06 on its final head `aca0769`: run 48161166650, six checks green (the targeted files of its reviews green on the development machine: completer, transport, runtime, record, config, jobs worker, architecture, contracts, migrations, settings).
+- Since 2026-12-08 at 22:10 the full suite is not run on the development machine (four cores, eleven agents and more at once made it fail on wall-clock tests): every lane runs its targeted test files there, and the full suite runs in CI on every pushed head.
+- PR-07 on its lane before its round: the gateway, budget, limiter, jobs, architecture and settings files → 587 passed, 1 skipped.
+- PR-23 on its lane: 158 passed; after PR-23 merged with PR-19, PR-20 and PR-21: 314 passed; after its fourth round: 334 passed on the four review files.
 - Lanes, as each reported (targeted tests on the development machine): PR-08 — 879 passed; PR-09 — 1064 passed, 1 skipped; PR-11 — 217 passed at `71e0021` with the `answered_at` change; PR-12 — 220 passed, 1 skipped; PR-16 — 388 after its rebase; PR-17 — 806 passed, 2 skipped; PR-18 — 140; PR-19 — 415 after its rebase; PR-20 — 522; PR-35 — 48.
 - Gates: offline G0 not run (the offline end-to-end run is PR-31) / live Runware G1 blocked (no live call yet) / real trip G2 blocked (photo set not provided) / art provider G3 not run / artistic review G4 not run / POD G5 out of scope / deployed G6 blocked (PR-35/36).
 - No claim of security is made from the scan hook of the development environment (Mimosa): it reported an incomplete scan before most commits, and its full audit has not been run. On 2026-12-07 its gate before a commit completed once and blocked a merge commit for five findings it rates high; none was bypassed. Four were tests reading the project's own SVG through `ET.fromstring` — replaced in PR-21 by a strict reader that refuses a document type and entity declarations. The fifth read a frozen dataclass named `Template`, built from a JSON document validated against a schema, as a template engine — the dataclass is named `PageTemplate` since (PR-23).
@@ -110,9 +120,9 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Next precise action
 
-1. PR-06: on its review — the fixes on the fast model, CI on the final head, squash merge of #31. PR-07: its pull request onto the new `main`, its review, CI, merge.
-2. The fix rounds of PR-08, PR-09, PR-10 and PR-21 end; each gets its second review; PR-11 is finished and reviewed. Then, in the order of the index: PR-08 → PR-09 → PR-10 → PR-11 → PR-12 → PR-13 → PR-14 → PR-15 → PR-16 …
-3. PR-22 and PR-24 report; each is reviewed. PR-23 gets its pull request. The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
+1. PR-07: the end of its fix round; CI on the pushed head; its pull request onto `main`; the live gate with the key outside the repository; the second review; merge.
+2. PR-08: the end of its fifth round, CI, the fifth review, a rebase onto `main`, merge. Then, in the order of the index: PR-09 → PR-10 → PR-11 → PR-12 → PR-13 → PR-14 → PR-15 → PR-16 …
+3. The fix rounds of the other lanes end; each gets its next review. PR-24 gets its integration round; PR-23 reads its CI. The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
 
 ## Runware budget ledger
 
