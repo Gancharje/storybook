@@ -774,7 +774,7 @@ def test_an_envelope_the_schema_cannot_see_is_repaired_once_then_refused(snapsho
 def test_the_vision_call_carries_one_picture_as_a_data_uri_of_the_caller_s_bytes(snapshot):
     import base64
 
-    picture = b"\xff\xd8\xff\xe0 synthetic proxy, oriented and stripped"
+    picture = b"RIFF\x30\x00\x00\x00WEBPsynthetic proxy, oriented and stripped"
     script = Scripted(answer(L1_TEXT, usage=Usage(2270, 500)))
     result = asking(script)(vision(picture), trip=None, schema="l1")
 
@@ -802,7 +802,8 @@ def test_the_vision_call_carries_one_picture_as_a_data_uri_of_the_caller_s_bytes
 
 @pytest.mark.django_db
 def test_the_fingerprint_is_one_for_one_request_and_moves_with_the_picture(snapshot):
-    for data in (b"picture A", b"picture A", b"picture B"):
+    webp = b"RIFF\x14\x00\x00\x00WEBP"
+    for data in (webp + b"picture A", webp + b"picture A", webp + b"picture B"):
         asking(Scripted(answer(L1_TEXT)))(vision(data), trip=None, schema="l1")
 
     same, again, other = rows()
@@ -819,6 +820,74 @@ def test_a_picture_for_a_model_that_reads_none_is_refused_before_anything_is_wri
     script = Scripted(answer(L1_TEXT))
     with pytest.raises(config.ConfigError, match=r"RUNWARE_MODEL_L1.*reads no image"):
         asking(script)(vision(b"bytes"), trip=None, schema="l1")
+    assert script.requests == [] and ModelCall.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_one_l1_call_reads_one_photo_and_no_more(snapshot):
+    """Spec/07: one image per L1 call. A prompt that carries two is refused
+    before any row is written and before anything is asked."""
+    script = Scripted(answer(L1_TEXT))
+    two = tuple(
+        Image(data=b"\x89PNG\r\n\x1a\n" + tail, media_type="image/png")
+        for tail in (b" first picture", b" second picture")
+    )
+    with pytest.raises(config.ConfigError, match="one photo a call"):
+        asking(script)(review(operation="l1", images=two), trip=None, schema="l1")
+    assert script.requests == [] and ModelCall.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_the_repair_of_a_vision_call_keeps_the_picture_and_adds_the_note_last(snapshot):
+    import base64
+
+    picture = b"RIFF\x20\x00\x00\x00WEBPrepair-layout-picture"
+    script = Scripted(answer(NOT_JSON), answer(L1_TEXT, usage=Usage(2270, 500)))
+    result = asking(script)(vision(picture), trip=None, schema="l1")
+    assert result.model_call_id == rows()[1].id
+
+    original, repair = script.requests
+    assert repair.has_images
+    _text, image, note_part = repair.messages[1]["content"]
+    assert image["type"] == "image_url"
+    assert base64.b64decode(image["image_url"]["url"].split(",", 1)[1], validate=True) == picture
+    note = note_part["text"]
+    assert note.startswith(completer.REPAIR_HEAD)  # the problems come last, after the picture
+    assert original.messages[1]["content"][1] == image  # the same picture travels twice
+    assert "$: not_json" in note
+
+
+def test_the_response_format_names_the_logical_call(snapshot):
+    """The format the answer is asked for is part of what the call is: a
+    request with a response format is another logical call, so a later
+    snapshot that documents one moves the fingerprint."""
+    plain = completer.logical_key(
+        review(), schema="l5_review", model=FLASH, bound=config.output_bound("l5_review")
+    )
+    forced = completer.logical_key(
+        review(),
+        schema="l5_review",
+        model=FLASH,
+        bound=config.output_bound("l5_review"),
+        response_format={"type": "json_object"},
+    )
+    assert plain != forced and len(plain) == len(forced) == 64
+
+
+@pytest.mark.django_db
+def test_a_job_of_another_trip_is_refused_before_any_row(snapshot, trip):
+    from django.contrib.auth import get_user_model
+
+    from travelbook.trips import services
+
+    other_owner = get_user_model().objects.create_user(
+        "another-owner", password="a passphrase for the test only"
+    )
+    other_trip = services.create_trip(other_owner, language="ru", consent=True)
+    job = a_job(other_trip)
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ValueError, match="another trip"):
+        asking(script)(review(), trip=trip, schema="l5_review", job=job)
     assert script.requests == [] and ModelCall.objects.count() == 0
 
 
@@ -1180,6 +1249,7 @@ def test_a_model_without_prices_makes_no_call(snapshot, settings):
     ("prompt", "schema", "reason"),
     [
         (review(prompt_version=""), "l5_review", "prompt_version"),
+        (review(prompt_version="1.2.3"), "l5_review", "prompt_version"),
         (review(operation="art_edit"), "l5_review", "makes no text call"),
         (review(operation="render"), "l5_review", "makes no text call"),
         (review(), "no_such_contract", "no such contract"),
@@ -1231,7 +1301,15 @@ def test_no_column_and_no_log_line_holds_the_key_the_prompt_or_the_answer(
         )
     assert caught.value.code == "invalid_contract"
     accepted = done(
-        review(operation="l1", images=(Image(sentinels["picture"].encode(), "image/png"),)),
+        review(
+            operation="l1",
+            images=(
+                Image(
+                    data=b"\x89PNG\r\n\x1a\n" + sentinels["picture"].encode(),
+                    media_type="image/png",
+                ),
+            ),
+        ),
         trip=trip,
         schema="l1",
         job=job,

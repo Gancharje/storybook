@@ -29,6 +29,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import re
 import time
 from collections import defaultdict, deque
@@ -46,7 +47,7 @@ from openai import APIError as SdkError
 from openai import APIResponseValidationError as SdkResponseError
 from openai import APIStatusError as SdkStatusError
 from openai import APITimeoutError as SdkTimeoutError
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI
 
 from travelbook.gateway.config import ConfigError
 from travelbook.gateway.interface import Image
@@ -133,7 +134,7 @@ class TransportError(Exception):
             raise ValueError(f"no such transport category: {category!r}")
         super().__init__(message or MESSAGES[category])
         self.category = category
-        self.retry_after = retry_after
+        self.retry_after = _seconds(retry_after)
         self.provider_request_id = _request_id(provider_request_id)
 
 
@@ -144,6 +145,19 @@ def _request_id(value: object) -> str:
     return ""
 
 
+def _seconds(value: float | None) -> float | None:
+    """A wait the provider named, as it is kept: a finite number of seconds,
+    or None. An infinite one -- ``Retry-After: inf``, or ``1e400`` -- names
+    no wait at all; no caller of the gateway waits for ever."""
+    if value is None:
+        return None
+    try:
+        finite = math.isfinite(value)
+    except TypeError:
+        return None
+    return value if finite else None
+
+
 # --- What is sent --------------------------------------------------------------------------
 
 # What a picture may be when it is sent: re-encoded, without metadata.
@@ -151,14 +165,37 @@ IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 _DATA_URI = re.compile(r"data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}")
 
 
+def _hold_the_bytes_claimed(image: Image) -> None:
+    """The bytes are what the media type claims: the provider reads the
+    bytes, not the claim, and a mismatch is refused before it travels."""
+    data, kind = image.data, image.media_type
+    if kind == "image/jpeg" and not data.startswith(b"\xff\xd8\xff"):
+        raise ValueError("an image sent to the model holds JPEG bytes")
+    if kind == "image/png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("an image sent to the model holds PNG bytes")
+    if kind == "image/webp" and (data[:4] != b"RIFF" or data[8:12] != b"WEBP"):
+        raise ValueError("an image sent to the model holds WebP bytes")
+
+
 def data_uri(image: Image) -> str:
     """The picture as a data URI made from the bytes and the media type the
     caller gave. Anything but a JPEG, a PNG or a WebP is refused: no other
-    type travels, and no address and no path is ever built here."""
+    type travels, and no address and no path is ever built here. The bytes
+    are what the type claims -- their first ones are read -- and they are
+    within the byte cap of the gateway; the picture is checked before it is
+    forwarded anywhere."""
     if image.media_type not in IMAGE_TYPES:
         raise ValueError("an image sent to the model is a JPEG, a PNG or a WebP")
     if not isinstance(image.data, bytes) or not image.data:
         raise ValueError("an image sent to the model holds bytes")
+    _hold_the_bytes_claimed(image)
+    from django.conf import settings
+
+    cap = getattr(settings, "MAX_IMAGE_BYTES", None)
+    if cap is not None and len(image.data) > cap:
+        raise ValueError(
+            f"an image sent to the model is within the {cap} bytes the gateway forwards"
+        )
     return f"data:{image.media_type};base64,{base64.b64encode(image.data).decode('ascii')}"
 
 
@@ -357,7 +394,8 @@ VISION_TIMEOUT_SECONDS = 90.0
 
 def _retry_after(error: Exception) -> float | None:
     """The seconds of a ``Retry-After`` header: a number of seconds, or an
-    HTTP date. None when the provider gave none that can be read."""
+    HTTP date. None when the provider gave none that can be read -- and a
+    value that is not finite names no wait at all: nothing waits for ever."""
     response = getattr(error, "response", None)
     headers = getattr(response, "headers", None)
     value = headers.get("retry-after") if headers is not None else None
@@ -375,7 +413,9 @@ def _retry_after(error: Exception) -> float | None:
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=UTC)
         seconds = (moment - datetime.now(UTC)).total_seconds()
-    return max(0.0, seconds) if seconds == seconds else None
+    if not math.isfinite(seconds):  # ``inf`` and ``1e400`` name no wait
+        return None
+    return max(0.0, seconds)  # a past date asks to wait no time
 
 
 def _count(value: object) -> int | None:
@@ -465,6 +505,11 @@ class RunwareTransport:
                 base_url=settings.RUNWARE_BASE_URL,
                 max_retries=0,
                 timeout=max(text_timeout, vision_timeout),
+                # One client of one HTTP library, made here once for the
+                # transport -- never one a call -- and it follows no
+                # redirect: a 3xx is one answer to read, not a second
+                # request to make of the provider.
+                http_client=DefaultHttpxClient(follow_redirects=False),
             )
         self._client = client
 

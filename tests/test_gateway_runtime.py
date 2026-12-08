@@ -139,19 +139,21 @@ def test_live_with_a_key_and_a_guard_is_the_live_transport_and_asks_the_provider
     settings.RUNWARE_API_KEY = STAND_IN_KEY
     provider = Provider(httpx2.Response(200, json=completion(GOOD)))
     made = {}
+    mocked = []
 
     class Client(openai.OpenAI):
         def __init__(self, **kwargs):
             made.update(kwargs)
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(
-        transport,
-        "OpenAI",
-        functools.partial(
-            Client, http_client=openai.DefaultHttpxClient(transport=httpx2.MockTransport(provider))
-        ),
-    )
+    def a_mocked_client(**kwargs):
+        """The HTTP client the transport makes itself, over the mock provider."""
+        http = openai.DefaultHttpxClient(transport=httpx2.MockTransport(provider), **kwargs)
+        mocked.append(http)
+        return http
+
+    monkeypatch.setattr(transport, "OpenAI", Client)
+    monkeypatch.setattr(transport, "DefaultHttpxClient", a_mocked_client)
     guard = Guard()
 
     done = runtime.default_completer(guard=guard)
@@ -162,6 +164,7 @@ def test_live_with_a_key_and_a_guard_is_the_live_transport_and_asks_the_provider
     assert made["max_retries"] == 0 and made["api_key"] == STAND_IN_KEY
     assert made["base_url"] == settings.RUNWARE_BASE_URL
     assert made["timeout"] == transport.VISION_TIMEOUT_SECONDS
+    assert made["http_client"] is mocked[0] and mocked[0].follow_redirects is False
     assert len(provider.asked) == 1
     assert json.loads(provider.asked[0].content)["model"] == "deepseek:v4@flash"
     assert result.data == json.loads(GOOD)

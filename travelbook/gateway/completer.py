@@ -84,7 +84,6 @@ from travelbook.gateway import config
 from travelbook.gateway.interface import Answer, Completer, Guard, Prompt, Validator
 from travelbook.gateway.models import (
     UNKNOWN_FATE,
-    VERSION_MAX_LENGTH,
     ErrorCategory,
     ModelCall,
     Status,
@@ -248,9 +247,17 @@ def estimate(prompt: Prompt, *, repair: str = "") -> tuple[int, int]:
     return used, config.output_bound(prompt.operation)
 
 
-def logical_key(prompt: Prompt, *, schema: str, model: str, bound: int) -> str:
+def logical_key(
+    prompt: Prompt,
+    *,
+    schema: str,
+    model: str,
+    bound: int,
+    response_format: Mapping[str, Any] | None = None,
+) -> str:
     """The fingerprint that names one logical call: the same value on the row
-    of every attempt of it, whatever re-run of the job made the attempt."""
+    of every attempt of it, whatever re-run of the job made the attempt. The
+    format the answer is asked for is part of what the call is."""
     return fingerprint(
         prompt.operation,
         model,
@@ -262,6 +269,7 @@ def logical_key(prompt: Prompt, *, schema: str, model: str, bound: int) -> str:
             "max_output_tokens": bound,
             "prompt_version": prompt.prompt_version,
             "selector": prompt.selector,
+            "response_format": response_format,
         },
     )
 
@@ -426,6 +434,8 @@ TRUNCATED_MESSAGE = (
 )
 EMPTY_MESSAGE = "The output is empty. Return the JSON object."
 _A_WORD = re.compile(r"[a-z_]{1,32}")
+# The version of a prompt is the digest of its text.
+_A_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def judge(
@@ -507,16 +517,34 @@ class _Completer:
                 f"{config.MODEL_SETTINGS[operation]} names {model!r}, which reads no image; "
                 f"the operation {operation} sends one"
             )
+        if operation == "l1" and len(prompt.images) > 1:
+            # One photo a call (spec/07): the request is the description of
+            # one accepted picture.
+            raise config.ConfigError(
+                f"the operation {operation} reads one photo a call; the prompt carries "
+                f"{len(prompt.images)}"
+            )
         version = prompt.prompt_version
-        if not isinstance(version, str) or not 1 <= len(version) <= VERSION_MAX_LENGTH:
-            raise ValueError("prompt_version is the version of the prompt text: 1 to 64 characters")
+        if not isinstance(version, str) or _A_DIGEST.fullmatch(version) is None:
+            raise ValueError(
+                "prompt_version is the version of the prompt text: the 64 hex characters "
+                "of its digest"
+            )
         # The pictures are encoded here, before any row: what cannot travel is
         # refused now, and nothing was reserved or asked.
         built = messages(prompt.system, prompt.user, prompt.images)
         bound = config.output_bound(operation)
-        digest = logical_key(prompt, schema=schema, model=model, bound=bound)
+        digest = logical_key(prompt, schema=schema, model=model, bound=bound, response_format=None)
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
+        if job is not None and trip is not None and job.trip_id != trip.pk:
+            # A row leaves with its job, and a job with its trip: a job of
+            # another trip is a mistake of the caller, refused before any
+            # row is written and before anything is asked.
+            raise ValueError(
+                "the job belongs to another trip than the one given: nothing is written "
+                "and no call is made"
+            )
         snapshots = price.snapshot(model)
         # The configuration a row was estimated under is the digest of the
         # bytes of the snapshot file: a changed file is a different

@@ -9,10 +9,10 @@ how what comes back is classified.
 """
 
 import base64
-import functools
 import json
 import logging
 from decimal import Decimal
+from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,6 +48,14 @@ BODY = "PROVIDER-BODY-SECRET do not show"
 
 JPEG = Image(data=b"\xff\xd8\xff\xe0 synthetic-jpeg-bytes", media_type="image/jpeg")
 PNG = Image(data=b"\x89PNG\r\n\x1a\n synthetic-png-bytes", media_type="image/png")
+WEBP = Image(data=b"RIFF\x18\x00\x00\x00WEBPsynthetic-webp-bytes", media_type="image/webp")
+
+
+def past_date() -> str:
+    """An HTTP date long past: the wait it names is none."""
+    from datetime import UTC, datetime
+
+    return format_datetime(datetime(2020, 1, 1, tzinfo=UTC))
 
 
 class Scripted:
@@ -175,14 +183,41 @@ def test_the_client_is_made_from_the_settings_without_the_sdk_retries(monkeypatc
 
     monkeypatch.setattr(transport, "OpenAI", Client)
     with override_settings(RUNWARE_API_KEY=STAND_IN_KEY, RUNWARE_BASE_URL=BASE):
-        made = RunwareTransport()
+        RunwareTransport()
     assert seen == {
         "api_key": STAND_IN_KEY,
         "base_url": BASE,
         "max_retries": 0,
         "timeout": transport.VISION_TIMEOUT_SECONDS,
+        "http_client": seen["http_client"],  # made by the transport, once
     }
-    assert made._client is not None  # the transport exists; the client was asked nothing
+    assert seen["http_client"].follow_redirects is False  # a 3xx is an answer, not a request
+
+
+def test_one_client_is_made_for_a_transport_not_one_a_call(monkeypatch):
+    """The HTTP client of the SDK is made once, when the transport is made --
+    never once a call. A process keeps one completer; a completer keeps one
+    transport; a transport keeps one client."""
+    clients = []
+    real_http = openai.DefaultHttpxClient
+    provider = Provider(
+        httpx2.Response(200, json=completion("{}")),
+        httpx2.Response(200, json=completion("{}")),
+    )
+
+    def a_client(**kwargs):
+        made = real_http(transport=httpx2.MockTransport(provider), **kwargs)
+        clients.append(made)
+        return made
+
+    monkeypatch.setattr(transport, "DefaultHttpxClient", a_client)
+    monkeypatch.setattr(transport, "OpenAI", openai.OpenAI)
+    with override_settings(RUNWARE_API_KEY=STAND_IN_KEY, RUNWARE_BASE_URL=BASE):
+        made = RunwareTransport()
+    made.complete(TEXT)
+    made.complete(TEXT)
+    assert len(provider.asked) == 2  # two calls, both through the one client
+    assert len(clients) == 1  # made once, when the transport was made
 
 
 def test_no_live_transport_is_made_without_a_key(monkeypatch):
@@ -290,6 +325,27 @@ def test_a_picture_that_is_not_a_jpeg_png_or_webp_makes_no_data_uri():
     assert data_uri(PNG).startswith("data:image/png;base64,")
 
 
+def test_the_bytes_are_what_the_media_type_claims():
+    """The picture is checked before it is forwarded: its first bytes are
+    read, and a type claimed over other bytes is refused."""
+    for wrong in (
+        Image(data=b"\x89PNG\r\n\x1a\n not really", media_type="image/jpeg"),
+        Image(data=b"\xff\xd8\xff\xe0 not really", media_type="image/png"),
+        Image(data=b"RIFFxxxxJPEI not really", media_type="image/webp"),
+        Image(data=b"GIF89a not really", media_type="image/webp"),
+    ):
+        with pytest.raises(ValueError, match=r"holds (JPEG|PNG|WebP) bytes"):
+            data_uri(wrong)
+    for right in (JPEG, PNG, WEBP):
+        assert data_uri(right).startswith(f"data:{right.media_type};base64,")
+
+
+def test_a_picture_above_the_byte_cap_is_refused(settings):
+    settings.MAX_IMAGE_BYTES = 8
+    with pytest.raises(ValueError, match="byte"):
+        data_uri(Image(data=b"\x89PNG\r\n\x1a\n way too many bytes", media_type="image/png"))
+
+
 def test_the_vision_call_has_its_own_timeout():
     seen = {}
 
@@ -309,10 +365,34 @@ def test_the_vision_call_has_its_own_timeout():
     class Client:
         chat = SimpleNamespace(completions=Completions())
 
-    RunwareTransport(client=Client()).complete(TEXT)
-    RunwareTransport(client=Client()).complete(VISION)
+    made = RunwareTransport(client=Client())
+    made.complete(TEXT)
+    # The bound of the handoff, sent with the call: a text call takes 60
+    # seconds (spec/00), not the vision bound.
+    assert seen["timeout"] == transport.TEXT_TIMEOUT_SECONDS == 60.0
+    made.complete(VISION)
     assert seen["timeout"] == transport.VISION_TIMEOUT_SECONDS == 90.0
-    assert transport.TEXT_TIMEOUT_SECONDS == 60.0
+
+
+def test_a_redirect_is_an_answer_not_a_second_request(monkeypatch):
+    """The client follows no redirect: a 3xx is not a second request of the
+    provider. The SDK raises its status error for it, and the gateway reads
+    it as ``protocol`` -- exactly one request was made, nothing followed."""
+    provider = Provider(refused(307))
+    monkeypatch.setattr(
+        transport,
+        "DefaultHttpxClient",
+        lambda **kwargs: openai.DefaultHttpxClient(
+            transport=httpx2.MockTransport(provider), **kwargs
+        ),
+    )
+    monkeypatch.setattr(transport, "OpenAI", openai.OpenAI)
+    with override_settings(RUNWARE_API_KEY=STAND_IN_KEY, RUNWARE_BASE_URL=BASE):
+        made = RunwareTransport()  # the client the transport makes itself
+    with pytest.raises(TransportError) as caught:
+        made.complete(TEXT)
+    assert caught.value.category == "protocol"  # an answer the API does not document
+    assert len(provider.asked) == 1  # nothing was followed
 
 
 # --- How what comes back is classified -----------------------------------------------------
@@ -324,6 +404,13 @@ def test_the_vision_call_has_its_own_timeout():
         (refused(429, headers={"retry-after": "7"}), "rate_limited", 7.0),
         (refused(429, headers={"Retry-After": "HTTP/1.1 400 Bad Request"}), "rate_limited", None),
         (refused(429), "rate_limited", None),
+        # A wait that is not a finite number names no wait at all.
+        (refused(429, headers={"retry-after": "inf"}), "rate_limited", None),
+        (refused(429, headers={"retry-after": "1e400"}), "rate_limited", None),
+        # A date in the past asks to wait no time; a large wait is kept as
+        # it was given (the runner caps what it waits).
+        (refused(429, headers={"retry-after": past_date()}), "rate_limited", 0.0),
+        (refused(429, headers={"retry-after": "100000"}), "rate_limited", 100000.0),
         (refused(503, headers={"retry-after": "3"}), "overloaded", 3.0),
         (refused(503), "overloaded", None),
         (refused(500), "server_error", None),
@@ -385,8 +472,13 @@ def test_a_timeout_and_a_lost_connection_are_of_unknown_fate():
 def test_the_sdk_s_own_retries_are_off_even_on_a_429(monkeypatch):
     provider = Provider(*(refused(429, headers={"retry-after": "0"}) for _ in range(4)))
     monkeypatch.setattr(
-        transport, "OpenAI", functools.partial(openai.OpenAI, http_client=mock_http(provider))
+        transport,
+        "DefaultHttpxClient",
+        lambda **kwargs: openai.DefaultHttpxClient(
+            transport=httpx2.MockTransport(provider), **kwargs
+        ),
     )
+    monkeypatch.setattr(transport, "OpenAI", openai.OpenAI)
     with override_settings(RUNWARE_API_KEY=STAND_IN_KEY, RUNWARE_BASE_URL=BASE):
         made = RunwareTransport()  # the client is made by the transport itself
     with pytest.raises(TransportError):
