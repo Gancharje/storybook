@@ -77,6 +77,11 @@ SELECTOR = "global"
 # plan and the writing: the gateway holds the true bound in tokens, PR-07).
 INPUT_CHAR_BUDGET = 300_000
 MESSAGE = "The review does not satisfy the contract."
+# What an input that does not fit one call is told: it says what does not
+# fit, and never blames the contract for an input of this size. Nothing is
+# cut and nothing is batched: a manuscript too big for one review is refused
+# whole (ADR-0047).
+TOO_LARGE_MESSAGE = "The manuscript does not fit one review call: nothing is cut."
 CHANGED = "The text changed since the review was made."
 
 # The issue codes of the contract. One of them is cured only by a new plan
@@ -407,7 +412,9 @@ def build_review_input(
     }
     user = _dumps(data)
     if len(user) > budget:
-        raise unprocessable("invalid_input", MESSAGE, {"characters": len(user), "bound": budget})
+        raise unprocessable(
+            "invalid_input", TOO_LARGE_MESSAGE, {"characters": len(user), "bound": budget}
+        )
     return ReviewInput(
         system=system_text(),
         user=user,
@@ -746,6 +753,7 @@ __all__ = [
     "REWRITE_CODES",
     "SCHEMA",
     "SEVERITIES",
+    "TOO_LARGE_MESSAGE",
     "Issue",
     "ReadReview",
     "ReviewInput",
