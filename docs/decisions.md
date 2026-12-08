@@ -1099,15 +1099,16 @@ call, and no version of the manuscript as a whole.
    prompt that changed — is answered 409 `conflict` as well (`DRIFTED_CALL`),
    and the runner classes it as final; a call named for another trip or unit
    is a `ValueError`, for it is not this delivery at all.
-7. The version of the text of a unit is carried by its write in force
-   (`Manuscript.text_version`): the write carries the version of the text it
-   supersedes plus one, and 1 for the first write of the unit. No plan row
-   is ever changed by a write: the query set of the plan refuses every
-   update and every removal, as it always did, and the rows of the plan are
-   the same before and after a whole book is written. The column is nullable
-   in the migration — no version is invented for a row stored before it
-   existed — and the preview API and the page state it per unit. A replan
-   makes a new plan whose units start at 1 again.
+7. The version of the text of a unit is the number of its write in force:
+   one column, `number` — the first write of a unit is 1, the write that
+   supersedes it is 2 — and there is no counter beside it. No plan row is
+   ever changed by a write: the query set of the plan refuses every update
+   and every removal, as it always did, and the rows of the plan are the
+   same before and after a whole book is written. The preview API and the
+   page state that number per unit. A replan makes a new plan whose units
+   start at 1 again. For the review of L5 (PR-18): no counter; a review and
+   an approval are keyed on the `Manuscript.id` of the write in force, and a
+   changed text is detected by comparing that id or the content hash.
 8. "One writer, written once" holds by the services and the ORM guard: the
    catalog's `add_text` makes the text component for the request of a text —
    it stores the text as it was asked for, hashes it, keeps the provenance it
@@ -1116,8 +1117,8 @@ call, and no version of the manuscript as a whole.
    refuses any text but the one the request was checked for. The query set
    of the plan refuses every update and every removal, and `apply_write` is
    the only writer of manuscripts. The manuscript rows have no database
-   trigger — the evidence rows have one (ADR-0032), and the plan rows get
-   one in PR-16's round.
+   trigger — the evidence rows have one (ADR-0032), and the plan rows have
+   one (ADR-0045).
 9. The bands of a snapshot are read once, by one reader:
    `snapshot.band_range` says what an offered band admits for a type and a
    role, and `None` when the band is offered without a word range;
@@ -1125,6 +1126,28 @@ call, and no version of the manuscript as a whole.
    plan needs. The writing and the plan check no longer read the bands
    twice, and the writing's validator no longer imports what is private to
    the plan's.
+10. What a text can keep as it was typed is one shared rule, said once
+    (`contracts.checks.unstorable` and `named`): a lone surrogate, a control
+    character other than the line breaks a record keeps (newline,
+    tabulator, return), and the bidirectional controls are refused; every
+    other format character is kept as typed — the zero-width joiner of a
+    family emoji, the zero-width space, the soft hyphen, the direction
+    marks. The writing's validator and the catalog's `text_problems` say it
+    with the same words, and the refusal names the code point. The
+    comparison of a quote (`contracts.quotes.normalize`) drops every format
+    character from both sides — the stored text keeps what was typed — and
+    the word count reads the zero-width marks U+200B–U+200D as separators,
+    so they do not join two words into one.
+11. The handlers of a paid call refuse to run inside a transaction
+    (`RuntimeError` before the first paid call): the runner (PR-05) holds no
+    transaction around a handler, and a paid call inside one would hold the
+    row of the trip across the call. The snapshot of a write is stamped with
+    what it was built for, as the plan's is, and a view stamped for another
+    trip or revision is refused by the store. The plan in force is read
+    before the revision, whose row is locked; whether it is still the plan
+    in force is one predicate of the services
+    (`services.plan_in_force`), at the loop of the writing and at the store
+    of a write alike.
 
 **Consequences.** A unit is never paid for and then refused for a reason the
 job could have known: the refusals of the input, of the cap, of the stale
@@ -1134,13 +1157,13 @@ The tolerance is a decision to revisit with the measured bands of PR-23; the
 handoff's own example story, eight words, passes under the lane's band as it
 is. The guard of the unit tie is not reachable on the paths of today — the
 validator refuses a spec the unit does not have — it is what a future path
-meets, and the database holds no rule for the tie in this PR. The version
-counts the writes of one unit, not units, and says nothing of the quality of
-a text: the review of L5 (PR-18) and the human gate decide that. What is
-left open: the bounded rewrite of a unit that may cite a protected source
-nobody cited; the range of units per job; the prompt telling the model the
-tolerance and the rule of the quoted passages — with the measured bands of
-PR-23, or in the round that revises the prompts.
+meets, and the database holds no rule for the tie in this PR. The version of
+the text of a unit is its number, counts its writes, and says nothing of the
+quality of a text: the review of L5 (PR-18) and the human gate decide that.
+What is left open: the bounded rewrite of a unit that may cite a protected
+source nobody cited; the range of units per job; the prompt telling the model
+the tolerance and the rule of the quoted passages — with the measured bands
+of PR-23, or in the round that revises the prompts.
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 

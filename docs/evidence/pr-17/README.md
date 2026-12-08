@@ -209,3 +209,64 @@ full suite: not run locally, for CI. (A full suite started through the
 wrapper before the rule of 22:10 waited out the shared lock, ran and
 completed with pytest exit 0; no further full suite was run, and none is
 claimed.) The merge gate is the CI run on the pushed head.
+
+## 8. The restack round (after the independent review v4: 0 high, 0 medium,
+4 low, 5 notes — merge after the restack)
+
+PR-16's fix round (`441dbed`) is merged with `--no-ff` (merge commit
+`2686203`; conflicts resolved by hand in `PROGRESS.md` and
+`docs/decisions.md`, both sides kept: PR-16's row and ADR-0045, PR-17's row
+and ADR-0046). Rulings R1–R7, one commit each:
+
+```
+587e42f  the write is aligned with PR-16: stamped snapshots, plan read
+         before the revision, pure check outside the transaction (R1)
+638ae6d  the number of the write is the version of the text; the counter
+         column goes (R2)
+c2042b8  one predicate for the plan in force, at the loop and at the store (R3)
+290fe22  the handlers refuse to run inside a transaction (R4)
+8340535  the shared unstorable/named; the comparison drops the invisible
+         marks; the evidence (R5, R6, R7)
+```
+
+In short: the write snapshot is stamped as the plan's is, and the store
+refuses a view stamped for another trip or revision; `apply_write` checks
+the pure writing before its transaction and reads the plan in force before
+the revision, whose row is locked; the version of the text of a unit is the
+number of its write in force (the counter column is gone, the migration
+changed in place, the database rebuilt from zero); one predicate
+(`services.plan_in_force`) decides "the plan in force is still this plan"
+at the loop and at the store; both handlers refuse to run inside a
+transaction; what a text can keep as it was typed is one shared rule
+(`contracts.checks.unstorable`/`named`) said twice in the same words, the
+quote comparison drops every format character from both sides, and the word
+count reads U+200B–U+200D as separators. The lane's handler tests run with
+`transaction=True`, as the handlers refuse the per-test transaction of the
+other tests.
+
+Commands of the round, all exit 0, the first on the database rebuilt from
+zero (`--create-db`):
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_surface.py tests/test_architecture.py tests/test_migrations.py
+267 passed
+
+python -m pytest tests/test_editorial_plan.py tests/test_editorial_input.py \
+  tests/test_contracts.py tests/test_web_pages.py tests/test_api_trips.py
+346 passed, 1 skipped
+
+python -m pytest tests/test_editorial_apply.py tests/test_knowledge.py
+128 passed
+python -m pytest tests/test_web_pages.py
+39 passed, 1 skipped
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI.
