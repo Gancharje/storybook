@@ -317,6 +317,9 @@ MAX_BRANCH_DEPTH = env.int("MAX_BRANCH_DEPTH", default=2)
 MAX_EXTRA_STEPS = env.int("MAX_EXTRA_STEPS", default=10)
 MAX_CLARIFICATIONS = env.int("MAX_CLARIFICATIONS", default=2)
 MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
+# The units of a book one job of the L5 writing may write. A plan with more
+# is written one unit, or one range of units, per job.
+WRITE_UNITS_PER_JOB = env.int("WRITE_UNITS_PER_JOB", default=40)
 MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
 MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)
 

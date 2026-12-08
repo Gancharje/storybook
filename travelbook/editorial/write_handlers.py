@@ -9,9 +9,11 @@ the registry of the jobs exists.
 
 One call writes one unit (``writing``). The payload of the job may name one
 unit (``unit_ref``) to write; without it every unit that has a text is
-written. A unit already written from the very same input is not asked again:
-a job delivered again, or retried after a later unit failed, asks only for
-what is missing.
+written, up to the cap the ``WRITE_UNITS_PER_JOB`` setting puts on one job --
+a plan over the cap is refused before the first call, and is written one
+unit or one range of units per job. A unit already written from the very
+same input is not asked again: a job delivered again, or retried after a
+later unit failed, asks only for what is missing.
 
 The single repair of an invalid output is the completer's: the validator it
 is given is the one of the writing. This module asks nothing twice on its
@@ -26,6 +28,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from django.conf import settings
 
 from travelbook.core.errors import unprocessable
 from travelbook.editorial.handlers import SnapshotSource
@@ -48,6 +52,14 @@ from travelbook.trips import services as trips
 
 NO_PLAN = "The trip has no literary plan to write from."
 NO_UNIT = "The job names no unit of the plan in force that has a text to write."
+# The cap is a setting (``WRITE_UNITS_PER_JOB``), validated at start-up with
+# the neighbouring limits. Its default here is the configured default.
+UNITS_PER_JOB = 40
+UNITS_MESSAGE = (
+    "One job writes a bounded number of units of the plan; a plan with more"
+    " units that have a text is written one unit, or one range of units, per"
+    " job."
+)
 
 
 def write_handler(
@@ -86,6 +98,13 @@ def write_handler(
             wanted = [unit for unit in wanted if str(unit_ref(unit)) == named]
             if not wanted:
                 raise unprocessable("invalid_input", NO_UNIT, {"unit_ref": named})
+        # Check first, pay second: a plan over the cap is written as several
+        # jobs, never as one boundless delivery.
+        cap = getattr(settings, "WRITE_UNITS_PER_JOB", UNITS_PER_JOB)
+        if len(wanted) > cap:
+            raise unprocessable(
+                "invalid_input", UNITS_MESSAGE, {"units": len(wanted), "cap": cap}
+            )
         in_force = manuscripts_in_force(plan)
         # The pre-flight: every unit is made to build its input once, dry --
         # with nothing written before it and the hash ignored, since only the
@@ -127,4 +146,4 @@ def write_handler(
     return handle
 
 
-__all__ = ["NO_PLAN", "NO_UNIT", "write_handler"]
+__all__ = ["NO_PLAN", "NO_UNIT", "UNITS_MESSAGE", "UNITS_PER_JOB", "write_handler"]

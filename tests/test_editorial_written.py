@@ -1122,6 +1122,30 @@ def test_the_handler_refuses_a_trip_without_a_plan_before_the_model_is_asked(tri
     assert completer.asked == []
 
 
+def test_a_plan_over_the_cap_of_one_job_is_refused_before_any_call(sparse_book, settings):
+    """One job writes a bounded number of units. A plan with more units that
+    have a text than the cap allows is refused before the model is asked: it
+    is written one unit, or one range of units, per job."""
+    book = sparse_book
+    settings.WRITE_UNITS_PER_JOB = 1
+    completer = Completer(sparse_writings(book))
+    with pytest.raises(ApiError) as caught:
+        write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details == {"units": 2, "cap": 1}
+    assert "one unit, or one range of units, per job" in error.message
+    assert completer.asked == []
+    assert everything_stored(book.trip) == NOTHING
+    # A job that names one unit is within the cap, and is written.
+    completer = Completer(sparse_writings(book))
+    write_handler(completer, lambda *_: book.snapshot)(
+        stand_in_job(book.trip, {"unit_ref": book.units_as["u01"]})
+    )
+    assert [prompt.selector for prompt in completer.asked] == [book.units_as["u01"]]
+    assert everything_stored(book.trip) == ONE_UNIT
+
+
 def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(sparse_book):
     completer = Completer(sparse_writings(sparse_book))
     with pytest.raises(ApiError) as caught:
