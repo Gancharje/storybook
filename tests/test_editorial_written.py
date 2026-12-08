@@ -1517,55 +1517,62 @@ def test_a_unit_that_makes_no_input_fails_the_job_before_the_first_call(rich_boo
     assert everything_stored(book.trip) == NOTHING
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_trip_that_moves_between_two_units_is_not_paid_for_the_next_one(sparse_book):
-    """The revision in force is checked again before every unit is paid for,
-    not once for the job: the stand-in completer moves the trip while it
-    answers for the first unit, and the second unit is not asked."""
+    """The revision in force and the plan in force are checked again before
+    every unit is paid for, not once for the job. The first unit was written
+    by an earlier delivery; while the one call this delivery still needs is
+    running, the trip moves on: that call's store refuses (409), the second
+    unit is never asked, and what was stored stays stored."""
     book = sparse_book
+    book.write(the_first(), "u01")
     inner = Completer(sparse_writings(book))
     moved = []
 
     def completer(prompt, *, trip, job=None, schema=None, validate=None):
-        if not moved:
-            moved.append(prompt.selector)
-            next_revision(trip)  # the trip moves while the first unit runs
+        moved.append(prompt.selector)
+        next_revision(trip)  # the trip moves while the remaining call runs
         return inner(prompt, trip=trip, job=job, schema=schema, validate=validate)
 
     with pytest.raises(ApiError) as caught:
         write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
     error = caught.value
     assert (error.code, error.status) == ("conflict", 409)
-    assert moved == [book.units_as["u01"]]  # the first call moved the trip
-    assert len(inner.asked) == 1  # the second unit was never asked
-    assert everything_stored(book.trip) == NOTHING
+    assert moved == [book.units_as["u02"]]  # the first unit was written already
+    assert len(inner.asked) == 1  # the second unit is the one call, and the last
+    assert everything_stored(book.trip) == ONE_UNIT  # what was stored stays stored
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_plan_that_is_replaced_between_two_units_is_not_paid_for_the_next_one(sparse_book):
-    """The plan in force is checked again before every unit is paid for: a
-    replan while the first unit runs stops the job before the second call."""
+    """The plan in force is checked again before every unit is paid for. The
+    first unit was written by an earlier delivery; while the one call this
+    delivery still needs is running, the plan is replaced: that call's store
+    refuses (409), the second unit is never asked, and what was stored stays
+    stored."""
     book = sparse_book
+    book.write(the_first(), "u01")
     inner = Completer(sparse_writings(book))
     replaced = []
 
     def completer(prompt, *, trip, job=None, schema=None, validate=None):
-        if not replaced:
-            replaced.append(prompt.selector)
-            services.apply_plan(
-                trip,
-                book.plan_output,
-                source=book.source_of_the_plan,
-                model_call_id=uuid.uuid4(),
-                expected_revision=book.revision,
-            )
+        replaced.append(prompt.selector)
+        services.apply_plan(
+            trip,
+            book.plan_output,
+            source=book.source_of_the_plan,
+            model_call_id=uuid.uuid4(),
+            expected_revision=book.revision,
+        )
         return inner(prompt, trip=trip, job=job, schema=schema, validate=validate)
 
     with pytest.raises(ApiError) as caught:
         write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert caught.value.details == {"plan_id": str(book.plan.id)}
-    assert replaced == [book.units_as["u01"]]
+    assert replaced == [book.units_as["u02"]]
     assert len(inner.asked) == 1
-    assert everything_stored(book.trip) == NOTHING
+    assert everything_stored(book.trip) == ONE_UNIT
 
 
 def test_the_handler_names_one_unit_when_the_job_does(sparse_book):

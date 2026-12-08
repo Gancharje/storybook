@@ -293,6 +293,19 @@ def ordered_units(plan: EditorialPlan) -> list[NarrativeUnit]:
     return list(plan.units.prefetch_related("texts"))
 
 
+def plan_in_force(plan: EditorialPlan, *, revision: int) -> bool:
+    """Whether ``plan`` is still the plan in force of its trip in
+    ``revision``: it is a plan of that revision, and the plan no later plan
+    supersedes there is this one. One predicate for every place that has to
+    know it again after a while -- the loop of the writing and the store of a
+    write. A read without a lock of its own; the caller confirms the trip and
+    its revision in force besides (``trips.services.revision_in_force``)."""
+    if plan.revision.number != revision:
+        return False
+    current = current_plan(plan.trip, revision=revision)
+    return current is not None and current.pk == plan.pk
+
+
 def plan_result(plan: EditorialPlan) -> dict[str, Any]:
     """What a job of the plan keeps as its result: the plan, and its units in
     their order with the text specs the writing of L5 will name."""
@@ -320,5 +333,6 @@ __all__ = [
     "make_plan",
     "ordered_units",
     "plan_for_job",
+    "plan_in_force",
     "plan_result",
 ]

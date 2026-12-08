@@ -45,7 +45,7 @@ from travelbook.editorial.manuscript import (
     written_before,
 )
 from travelbook.editorial.refs import unit_ref
-from travelbook.editorial.services import current_plan, ordered_units
+from travelbook.editorial.services import current_plan, ordered_units, plan_in_force
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.writing import CITED_KINDS, INPUT_CHAR_BUDGET, build_write_input
 from travelbook.gateway.interface import Completer
@@ -168,8 +168,7 @@ def write_handler(
             # the same again at the store; this one keeps the call from being
             # made at all.)
             trips.revision_in_force(job.trip, expected_revision=job.revision)
-            current = current_plan(job.trip, revision=job.revision)
-            if current is None or current.pk != plan.pk:
+            if not plan_in_force(plan, revision=job.revision):
                 raise conflict(PLANNED, {"plan_id": str(plan.id)})
             in_force[unit.pk] = with_blocks(
                 write_unit(job.trip, source, complete, job=job, expected_revision=job.revision)

@@ -40,7 +40,7 @@ from travelbook.editorial.models import (
     NarrativeUnit,
 )
 from travelbook.editorial.refs import unit_ref
-from travelbook.editorial.services import current_plan, ordered_units
+from travelbook.editorial.services import current_plan, ordered_units, plan_in_force
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.texts import PRODUCER, text_component
 from travelbook.editorial.write_validation import MESSAGE, ReadWrite, read_write
@@ -327,14 +327,14 @@ def uncited_protected(
 
 def _unit_in_force(trip, ref: Ref, revision) -> NarrativeUnit:
     """The unit an output names, if it is a unit of this trip whose plan is
-    the plan in force in the revision in force. Anything else is 409."""
+    the plan in force in the revision in force (``services.plan_in_force``).
+    Anything else is 409."""
     try:
         unit = NarrativeUnit.objects.select_related("plan").get(pk=ref.id, plan__trip_id=trip.pk)
     except (ValidationError, ValueError, TypeError, NarrativeUnit.DoesNotExist):
         raise conflict(NO_UNIT) from None
-    plan = unit.plan
-    if plan.revision_id != revision.pk or plan.superseded_by.exists():
-        raise conflict(PLANNED, {"plan_id": str(plan.id)})
+    if not plan_in_force(unit.plan, revision=revision.number):
+        raise conflict(PLANNED, {"plan_id": str(unit.plan.id)})
     return unit
 
 
