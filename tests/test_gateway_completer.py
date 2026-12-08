@@ -935,6 +935,12 @@ def test_a_job_of_another_trip_is_refused_before_any_row(snapshot, trip):
 def test_the_gateway_reads_no_storage_the_picture_comes_from_the_caller():
     gateway = Path(config.__file__).resolve().parent
     for path in gateway.glob("*.py"):
+        if path.name == "art.py":
+            # (PR-22) The art road is the one road of the gateway that
+            # writes what it made: the accepted picture goes to the private
+            # store under the trip's prefix (ADR-0051). Nothing else of the
+            # gateway reads or writes the storage.
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         typing_only = {
             id(inner)
