@@ -464,6 +464,10 @@ RULES = [
     ("travelbook.web.views", "travelbook.gateway.client", False),
     ("travelbook.api.views", "travelbook.gateway.client", False),
     ("travelbook.web.views", "travelbook.jobs.tasks", False),
+    # no module outside gateway calls the adapter; its interface is allowed
+    ("travelbook.editorial.services", "travelbook.gateway.client", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.adapter", False),
+    ("travelbook.editorial.assembly", "travelbook.gateway.interface", True),
     # domain code never imports settings, Celery or a URL module
     ("travelbook.core.health", "travelbook.settings.base", False),
     ("travelbook.knowledge.services", "travelbook.celery", False),

@@ -249,8 +249,8 @@ def _control_in_prose(plain: dict) -> list[Problem]:
                     Problem(
                         where,
                         "text",
-                        "the text holds a control character (U+%04X); "
-                        "a plan is written in plain prose" % ord(char),
+                        f"the text holds a control character (U+{ord(char):04X}); "
+                        "a plan is written in plain prose",
                     )
                 )
                 break  # one problem per field names the first of them

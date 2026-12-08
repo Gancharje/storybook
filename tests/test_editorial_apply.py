@@ -122,8 +122,10 @@ def apply(trip, plan, snapshot=None, *, call=CALL, expected_revision=None, budge
         expected_revision = trips_services.revision_in_force(trip).number
     options = {} if budget is None else {"budget": budget}
     data = snapshot if snapshot is not None else sparse()
-    view = data if isinstance(data, Snapshot) else Snapshot(
-        data, trip_id=trip.pk, revision=expected_revision
+    view = (
+        data
+        if isinstance(data, Snapshot)
+        else Snapshot(data, trip_id=trip.pk, revision=expected_revision)
     )
     source = build_input(view, **options)
     return services.apply_plan(
@@ -165,6 +167,7 @@ def owners(trip, registry):
     synthetic snapshot names exists for the trip of the test and is in
     force. A test registers its own answer over one of these kinds to see
     what an owner that refuses changes."""
+
     def in_force(trip_id, ref_id):
         return Target(SimpleNamespace(ref=ref_id), 1, True) if trip_id == trip.pk else None
 
@@ -539,6 +542,7 @@ def test_one_model_call_makes_one_plan(trip, owners):
     assert apply(trip, handoff.example("l5_plan")) == first
     assert EditorialPlan.objects.count() == 1
     assert NarrativeUnit.objects.count() == 2
+
     # The owners answer for the other trip as well, so that its snapshot can
     # be read and the guard of the call itself is what refuses.
     def in_force_anywhere(trip_id, ref_id):
@@ -598,6 +602,42 @@ def test_two_deliveries_of_one_job_at_the_same_moment_make_one_plan(trip):
     assert len(plans) == 2 and plans[0].pk == plans[1].pk, outcome
     assert plans[0].job_id == job.id
     assert NarrativeUnit.objects.count() == 2 and NarrativeText.objects.count() == 4
+
+
+@pytest.mark.django_db(transaction=True)
+def test_during_the_call_no_transaction_is_open_and_the_trip_row_is_free(trip):
+    """The paid call runs outside every transaction: the handler opens none,
+    and a second connection can take the row of the trip with FOR UPDATE
+    NOWAIT while the model answers. Nothing of the database waits for the
+    model, and the model waits for nothing."""
+    seen = {}
+
+    def take():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [trip.pk]
+                )
+            seen["free"] = True
+        except DatabaseError:
+            seen["free"] = False
+        finally:
+            # The thread has its own connection; the teardown needs it closed.
+            connection.close()
+
+    def complete_with_probe(prompt, *, trip, job=None, schema=None, validate=None):
+        seen["atomic"] = connection.in_atomic_block
+        watcher = threading.Thread(target=take)
+        watcher.start()
+        watcher.join(60)
+        return Answer(
+            data=handoff.example("l5_plan"), model_call_id=uuid.uuid4(), usage={}, cost_usd=None
+        )
+
+    result = plan_handler(complete_with_probe, lambda *_: sparse())(stand_in_job(trip))
+    assert seen["atomic"] is False
+    assert seen["free"] is True
+    assert result["plan_id"] == str(EditorialPlan.objects.get().id)
 
 
 # --- Written once ---------------------------------------------------------------------
@@ -963,6 +1003,7 @@ def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry
 def test_the_handler_sends_no_record_its_owner_reports_inactive(trip, registry):
     """What an owner refuses is not sent: the observation is taken out of the
     photo it belonged to, and the photo stays."""
+
     def gone(trip_id, ref_id):
         return Target(SimpleNamespace(ref=ref_id), 1, False)  # every observation
 
