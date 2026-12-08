@@ -1922,3 +1922,98 @@ message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
 `L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number
 of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
+
+## ADR-0039 — The plan of the interview: its shape, its budget, and what stands around it (PR-10)
+
+*Status: accepted (PR-10)*
+
+**Context.** L3 plans the whole interview of a trip in one call: four-stage
+funnels about the topics in force and about the memories the trip holds, the
+one trip context under its reserved scope, and the two orders the interview
+walks. Code has to prove of the answer everything that can be proven — the
+stages, the guards, the references, the orders, the budget — without judging
+what no code can judge (whether a question is grounded), and the plan has to
+be written once, versioned, reusable while the trip is unchanged, and ready
+for the interview (PR-11) to read. An independent review of the draft found
+thirteen findings, among them that `max_initial_funnels` was never applied,
+that the trip context cost no steps, and that an empty plan was accepted.
+
+**Decision.**
+
+1. The plan's shape is the answer's own: funnels with their four steps and
+   their variants stored as the validated response gave them (options
+   included, drafts inside their options), the trip context stored under
+   `funnel:trip_context`, and every reference stored canonical
+   (`core.refs.Ref.parse`) — one record, one spelling. Nothing of a plan is
+   evidence: no claim, no memory, no request is written from it.
+2. The orders are the model's. Every displayed funnel stands in exactly one
+   of `active_order` and `backlog_order`; the trip context stands in
+   neither; the code refuses a list that does not fit and never cuts one or
+   reorders one. A plan that displays no funnel is refused (`empty_plan`):
+   an interview that asks nothing is not planned.
+3. The guards: exactly one default variant per stage, every other variant
+   guarding on options of strictly earlier stages of the same funnel, two
+   variants of one stage never on the same set (ambiguity is refused, no
+   priority is picked), `next_stage` strictly forward or null.
+4. The budget (spec/00, spec/01): four steps per funnel; the trip context
+   costs the same four steps of the same global budget without standing in
+   an order; and `max_initial_funnels` of the revision caps the displayed
+   funnels that may be active — 8 by default — so the effective count is
+   `min(remaining_steps // 4, max_initial_funnels)`, told to the model in
+   the budget and refused with fixed codes (`too_many_funnels`,
+   `budget_exceeded`) when the answer does not fit. The backlog is not
+   capped.
+5. The input manifest that identifies a plan is the grouping in force —
+   each topic with its photos and objects —, the language, the scope, and
+   the memories the trip holds active, sorted, identifiers only. The
+   memories are identity because a funnel may stand on one: a memory that
+   leaves the trip takes the plan out of force with it. Claims, heroes,
+   requests and the budget are context, not identity.
+6. Writing a plan takes the row of the trip (`trips.services.
+   revision_in_force`) and then one advisory lock (`travelbook:l3-plan:
+   <trip>`); the paid call is made outside both. Under the lock, the
+   accepted plan for the input and versions in force is looked for before
+   the answer is read: a job delivered twice finds the plan and stores
+   nothing — a refused late answer raises nothing and leaves no failure
+   over a plan that stands. The barriers of L1 and L2 pass first, or 409.
+7. A plan is versioned by the SHA-256 of the system prompt and a config
+   version that hashes the contract, the catalog, the offered types, the
+   model, the rules version (a constant, `RULES_VERSION`, bumped with every
+   change of a rule the host proves or tells the model) and the hash of the
+   three cached documents the context carries. The cached documents are
+   deep-copied into every message, so one call of a worker cannot edit the
+   next one's context.
+8. The rows of a plan — plan, funnel, stage, variant — are written once:
+   the model refuses, and the database refuses again (migrations 0005 and
+   0006). Nothing of a stored plan is edited; a new plan supersedes.
+9. The measured size of one call's input (ADR item for the review's
+   finding): at 200 photos in 20 non-overlapping topics on this lane's
+   corpus, 68,454 characters (77,194 bytes); with every description,
+   observation and label at the maximum the contract of L1 allows
+   (2000/800/200), 658,164 characters (1,258,704 bytes), both printed by
+   `tests/test_l3_scale.py` and pinned with headroom. Overlapping topics
+   multiply the per-photo text. The split into per-topic generation that
+   spec/03 names as the remedy is NOT built here — it is a decision for
+   the Lead before the 200-photo gate, taken with these measures; the
+   bound exists so that growth of the message is seen, not to fix a limit
+   of the provider.
+10. The seam for PR-11: `planning.funnels_of(plan)` maps the two orders to
+    the funnel rows they name (and refuses an order naming a funnel the
+    plan does not hold); `planning.variant_for(funnel, stage, chosen)`
+    answers 409 `no_such_stage` for a stage the funnel does not hold
+    instead of a bare error; `planning.barrier` and `planning.overview`
+    read the revision in force from the database first, so a caller's
+    stale trip instance cannot read another revision's limits.
+
+**Consequences.** The interview starts only from a plan that fits the
+budget its revision keeps, and every later change of the photos, of the
+grouping, of the memories or of the versions takes it out of force without
+a row being changed. A refusal of the model names its path and code and is
+kept for the trip; the empty answer is refused twice (the one repair) and
+nothing is stored. `variant_for` cannot be sent to a stage that does not
+exist, and the orders of a plan are read as rows by one helper. The size
+of one call at the top of the range is measured, bounded in a test, and
+recorded here for the Lead's decision on per-topic generation; until that
+decision nothing is split and nothing is sent in parts. The rules version
+makes a change of a host rule a new configuration, so plans made under the
+old rules are planned again rather than half-checked.
