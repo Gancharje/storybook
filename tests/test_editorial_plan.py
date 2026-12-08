@@ -258,6 +258,39 @@ def test_a_snapshot_that_is_not_an_object_is_refused():
     ]
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/home/user/photo.jpg",
+        "C:\\Users\\anyone\\p.jpg",
+        "C:/Users/anyone/p.jpg",
+        "https://example.test/photo.jpg",
+        "ftp://host.example/file",
+        "\\\\server\\share\\p.jpg",
+    ],
+)
+def test_a_value_that_looks_like_a_path_or_a_url_is_refused(value):
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=value))
+    )
+    assert problems == [
+        {
+            "path": "$.photo_descriptions[0].note",
+            "code": "value",
+            "message": "note looks like a file path or a URL: the snapshot carries "
+            "data, not addresses",
+        }
+    ]
+
+
+def test_what_is_not_a_path_or_a_url_is_left_alone():
+    def notes(s):
+        s["photo_descriptions"][0]["note"] = "и/или в 10:30, ответ а03"
+        s["editorial_preferences"] = ["Тон сдержанный", "a=b"]
+
+    assert Snapshot(mutated(sparse(), notes)).language == "ru"
+
+
 def test_a_protected_hero_no_request_is_the_subject_of_is_refused():
     """A hero the snapshot supplies but that no available request carries is
     refused here, before the model is paid: every plan of it would fail."""

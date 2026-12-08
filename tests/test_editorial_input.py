@@ -27,7 +27,7 @@ from travelbook.editorial.assembly import (
     system_text,
 )
 from travelbook.editorial.models import InputMode
-from travelbook.editorial.snapshot import Snapshot, thaw
+from travelbook.editorial.snapshot import KEYS, Snapshot, thaw
 from travelbook.gateway.interface import Prompt
 
 FIXTURES = handoff.FIXTURES / "editorial"
@@ -48,9 +48,14 @@ def rich() -> dict:
 
 
 def serialized(snapshot: dict) -> str:
-    """The snapshot as one JSON object, as compact as it goes, keys in order."""
+    """The snapshot as it is sent: the twelve keys of the contract, as one
+    JSON object, as compact as it goes, keys in order."""
     return json.dumps(
-        snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True
+        {key: snapshot[key] for key in KEYS},
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
     )
 
 
@@ -183,12 +188,28 @@ def test_a_complete_snapshot_is_sent_as_it_is():
     source = build_input(sparse())
     assert isinstance(source, PlanInput)
     assert (source.input_mode, source.compaction) == (InputMode.COMPLETE, None)
-    assert json.loads(source.user) == sparse()
-    assert source.user == serialized(sparse())
+    assert json.loads(source.user) == {key: sparse()[key] for key in KEYS}
+    assert source.user == serialized({key: sparse()[key] for key in KEYS})
     assert source.system == system_text()
     assert source.prompt_version == prompt_version()
     assert source.schema_digest == loader.digest("l5_plan")
     assert source.schema_digest == handoff.baseline()["contracts/l5_plan.schema.json"]
+
+
+def test_only_the_twelve_keys_of_the_contract_are_sent():
+    """Whatever else the builder returned is not sent: the fixtures carry a
+    ``label``, and it does not reach the model -- complete, not as a
+    manifest."""
+    source = build_input(sparse())
+    sent = json.loads(source.user)
+    assert set(sent) == set(KEYS)
+    assert "label" not in sent and "SYNTHETIC TEST ONLY" not in source.user
+
+    snapshot = large()
+    _bound, source = manifests(snapshot)["loose"]
+    assert source.input_mode == InputMode.MANIFEST
+    assert set(json.loads(source.user)["snapshot"]) == set(KEYS)
+    assert "label" not in json.loads(source.user)["snapshot"]
 
 
 def test_the_input_hash_is_the_hash_of_what_was_sent_as_data():

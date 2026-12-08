@@ -22,10 +22,12 @@ from typing import Any
 from django.db import IntegrityError, transaction
 
 from travelbook.contracts.problems import Problem, refusal
+from travelbook.core.errors import unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.assembly import PlanInput
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
 from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
 from travelbook.editorial.validation import MESSAGE, SCHEMA, read_plan
 from travelbook.gateway.interface import Completer
@@ -122,6 +124,21 @@ def apply_plan(
     before any transaction and under no lock. The transaction holds the guard
     lookups, the check of the revision and the writes, and nothing else.
     """
+    view = source.snapshot
+    if view.trip_id != trip.pk or view.revision != expected_revision:
+        # A snapshot that does not name this trip and this revision is not
+        # the input this plan was made from: nothing of it is read.
+        raise unprocessable(
+            "invalid_input",
+            SNAPSHOT_MESSAGE,
+            {
+                "snapshot": {
+                    "trip_id": str(view.trip_id) if view.trip_id is not None else None,
+                    "revision": view.revision,
+                },
+                "expected": {"trip_id": str(trip.pk), "revision": expected_revision},
+            },
+        )
     plain = thaw(response)
     units = plain.get("units") if isinstance(plain, Mapping) else None
     canonical = {
