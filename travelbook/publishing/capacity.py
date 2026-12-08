@@ -181,9 +181,7 @@ def capacity(spec: TextSpec, *, script: str) -> Capacity:
     line_mm = spec.leading_pt * MM_PER_PT
     lines = int((spec.height_mm + 1e-9) // line_mm)
     per_character_mm = advance * spec.size_pt
-    characters = (
-        int(lines * spec.width_mm / per_character_mm + 1e-9) if lines else 0
-    )
+    characters = int(lines * spec.width_mm / per_character_mm + 1e-9) if lines else 0
     return Capacity(lines=lines, characters=characters, longest_line_mm=spec.width_mm)
 
 
