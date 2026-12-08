@@ -111,7 +111,12 @@ def _script_roles(slot) -> tuple[str, ...]:
 
 def sample_for(slot, script: str) -> str:
     """The sample words for one text slot, in the named script: the first
-    sample role the slot accepts."""
+    sample role the slot accepts, its own pair roles first (a T10 slot in
+    the pull role is set with the pull sample, not the title one)."""
+    for _pair_type, pair_role in slot.pairs:
+        found = SAMPLES.get((pair_role, script))
+        if found is not None:
+            return found
     for role in _script_roles(slot):
         found = SAMPLES.get((role, script))
         if found is not None:
@@ -132,18 +137,30 @@ def _mm(value: float, scale: int) -> float:
 
 def _draw_sample_text(draw, slot, style, origin, scale: int, script: str) -> int:
     """Set the slot's sample words with the pinned font of its style, wrapped
-    by the real measurer; returns the y where the lines end (millimetres)."""
+    by the real measurer. Only the lines the slot holds are drawn; a sample
+    that needs more lines than the slot takes is marked as an overflow at
+    its last fitting line -- never drawn over a neighbouring slot, the way
+    the production renderer would refuse it. Returns the y where the lines
+    end (millimetres)."""
     entry = library.styles()[style]
     spec = library.text_spec(slot, style)
     lines = capacity.wrap(spec, sample_for(slot, script))
+    holds = capacity.capacity(spec, script=script).lines
     font = _font(style, scale)
     color = entry.color
     left, top = origin
     x = left + _mm(slot.rect.x, scale)
     y = top + _mm(slot.rect.y, scale)
-    for line in lines:
+    for line in lines[:holds]:
         draw.text((x, y), line, fill=color, font=font)
         y += _mm(entry.leading * MM_PER_PT, scale)
+    if len(lines) > holds:
+        draw.text(
+            (x, y - _mm(entry.leading * MM_PER_PT, scale)),
+            f"+{len(lines) - holds} lines overflow",
+            fill=(170, 60, 40),
+            font=_font("small", scale),
+        )
     return (y - top) / scale
 
 

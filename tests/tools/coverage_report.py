@@ -25,8 +25,9 @@ def lines() -> list[str]:
     declares, the pages and slots that take it, the gate."""
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "travelbook.settings.test")
     import django
+    from django.apps import apps
 
-    if not django.apps.apps.ready:
+    if not apps.ready:
         django.setup()
     from travelbook.catalog import rules as catalog_rules
     from travelbook.publishing import library
