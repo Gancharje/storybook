@@ -16,7 +16,7 @@ of the screen — not on the header of the site.
 {% block stylesheet %}{{ block.super }}<link rel="stylesheet" href="{% static 'web/interview.css' %}">{% endblock %}
 
 {% block content %}
-<div class="iv" lang="{% if lang == 'ru' %}ru{% else %}en{% endif %}" data-iv data-iv-unsaved="{% if lang == 'ru' %}Текст в поле «{label}» ещё не сохранён.{% else %}Your text in “{label}” is not saved yet.{% endif %}" data-iv-dropped="{% if lang == 'ru' %}Кнопка «{label}» отправлена не была — нажмите её ещё раз.{% else %}The button “{label}” was not sent — press it again.{% endif %}">
+<div class="iv" lang="{% if lang == 'ru' %}ru{% else %}en{% endif %}" data-iv{% if interaction %} data-iv-interaction="{{ interaction.interaction_id }}"{% endif %} data-iv-unsaved="{% if lang == 'ru' %}Текст в поле «{label}» ещё не сохранён.{% else %}Your text in “{label}” is not saved yet.{% endif %}" data-iv-dropped="{% if lang == 'ru' %}Кнопка «{label}» отправлена не была — нажмите её ещё раз.{% else %}The button “{label}” was not sent — press it again.{% endif %}">
   <div class="iv-strip">
     <div class="iv-strip-row">
       <p class="iv-strip-stage">{% if interaction %}{{ interaction.progress.stage }}{% elif state.stopped %}{% include "web/interview/_t.html" with ru="Остановлено" en="Stopped" %}{% elif state.finished %}{% include "web/interview/_t.html" with ru="Завершено" en="Complete" %}{% else %}{% include "web/interview/_t.html" with ru="Интервью" en="Interview" %}{% endif %}</p>

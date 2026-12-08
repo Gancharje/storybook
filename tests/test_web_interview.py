@@ -491,6 +491,8 @@ def test_the_first_screen_is_written_in_the_language_of_the_trip(session, owner,
     # The screen says it is in the language of the trip, under the header of the site.
     (wrapper,) = [attrs for tag, attrs in page.tags if tag == "div" and "data-iv" in attrs]
     assert wrapper["lang"] == language
+    # The question the screen holds: what kept words are placed by.
+    assert wrapper.get("data-iv-interaction") == standin.FIRST
     assert f'data-iv-unsaved="{words["unsaved"].format(label="{label}")}"' in page.html
     assert f'data-iv-dropped="{words["dropped"].format(label="{label}")}"' in page.html
     # The guard's text is focused when it appears, not a button of it.
@@ -1699,6 +1701,21 @@ def test_the_stylesheet_and_the_script_are_found_and_the_script_writes_no_html()
     text = Path(script).read_text(encoding="utf-8")
     for way in ("innerHTML", "insertAdjacentHTML", "eval("):
         assert way not in text, way
+
+
+def test_the_script_guards_the_load_the_double_click_and_the_question_of_kept_words():
+    """Static, not a browser test: what the script's text must hold for the
+    three guards to be there at all. The dropped-action notice survives the
+    first load of a screen — only a restoration from the back/forward cache
+    releases the forms again; a submission in the first moments of a fresh
+    screen sends nothing (it is the second click of a double click landing
+    there); kept words carry the question they were typed for."""
+    text = Path(finders.find("web/interview.js")).read_text(encoding="utf-8")
+    (pageshow,) = re.findall(r'addEventListener\("pageshow", \(event\) => \{(.*?)\}\);', text, re.S)
+    assert pageshow.strip().startswith("if (!event.persisted)")
+    assert "restored = true" in pageshow
+    assert "performance.now() < 400" in text
+    assert "ivInteraction" in text
 
 
 def test_every_guarded_form_carries_the_input_that_holds_the_pressed_action(

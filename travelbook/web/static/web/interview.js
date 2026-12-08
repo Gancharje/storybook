@@ -2,17 +2,19 @@
    read or to answer: every form works without this file.
 
    1. One submission per form. A second press, or a second Enter, while the
-      first is on its way sends nothing. Where the browser has no
-      requestSubmit (Safari before 16), the pressed button's action goes in
-      the form's hidden carrier input, so that a Skip is never sent as a
-      Continue.
+      first is on its way sends nothing; so does a submission in the first
+      moments of a freshly loaded screen — the second click of a real double
+      click lands there. Only a screen restored from the back/forward cache
+      has its forms released again. Where the browser has no requestSubmit
+      (Safari before 16), the pressed button's action goes in the form's
+      hidden carrier input, so that a Skip is never sent as a Continue.
    2. Typed words are not left behind by accident. When a form is sent while
       another form of the screen holds text that was not saved, the person is
       asked what to do with it. "Save text" sends the form of that text
       first — so what was pressed on the other form is not sent, and the next
       screen says so, in the words of the page, until the button is pressed
-      again. What the other forms still hold is put back on the screen that
-      follows, and stays kept until it has a field to come back to.
+      again. What the other forms still hold is put back on the screen of the
+      same question, and stays kept until it has that field to come back to.
    3. Focus lands where the screen begins — a notice, or its heading — and
       the guard's own text is focused when it appears, not a button of it.
 
@@ -93,14 +95,20 @@
     form.submit();
   }
 
-  // Keep what the other forms hold for the screen that comes next; false when
-  // the browser keeps no storage for this site, and then nothing is kept.
+  // Keep what the other forms hold for the screen of the same question; false
+  // when the browser keeps no storage for this site, and then nothing is kept.
   function keep(others) {
     try {
       const now = Date.now();
       const held = {};
       others.forEach((area) => {
-        held[area.form.action] = { text: area.value, at: now };
+        held[area.form.action] = {
+          text: area.value,
+          at: now,
+          // The words belong to the question they were typed for: they are
+          // placed on that one alone, never on the next theme's cue.
+          interaction: root.dataset.ivInteraction || "",
+        };
       });
       window.sessionStorage.setItem(KEPT, JSON.stringify(held));
       return true;
@@ -123,9 +131,10 @@
   }
 
   // Put back what was kept. Words are placed once — into the empty field of
-  // the form they were typed in — and stay kept until then: a field that
-  // already holds words, or a form this screen does not have, leaves them
-  // for the screen that follows, until they expire.
+  // the form they were typed in, on the screen of the question they belong
+  // to — and stay kept until then: a field that already holds words, a form
+  // this screen does not have, or a question that has moved on, leaves them
+  // for a screen that may still come, until they expire.
   function takeBack() {
     let held;
     try {
@@ -135,13 +144,19 @@
       return;
     }
     const now = Date.now();
+    const interaction = root.dataset.ivInteraction || "";
     forms.forEach((form) => {
       const area = form.querySelector("textarea");
       const words = held[form.action];
       if (!area || !words) {
         return;
       }
-      if (area.value === "" && now - words.at < KEPT_FOR) {
+      if (
+        area.value === "" &&
+        words.interaction === interaction &&
+        interaction !== "" &&
+        now - words.at < KEPT_FOR
+      ) {
         delete held[form.action];
         area.value = words.text;
       }
@@ -188,8 +203,8 @@
       // The form of the text goes first, so the words are saved as they
       // were typed. What the pressed form would have done is not done —
       // the next screen says so — and what the other forms still hold
-      // comes back on the screen that follows; where the browser keeps no
-      // storage, the next form asks about it in its own turn.
+      // comes back on the screen of the same question; where the browser
+      // keeps no storage, the next form asks about it in its own turn.
       const others = unsaved(owner);
       owner.dataset.ivLeave = others.length && keep(others) ? "1" : "";
       drop(form, submitter || buttons(form)[0]);
@@ -204,10 +219,23 @@
     guardText.focus();
   }
 
+  // Whether this document came back from the back/forward cache: only such a
+  // restoration has its forms released and its guard hidden again.
+  let restored = false;
+
   forms.forEach((form) => {
     form.addEventListener("submit", (event) => {
       if (form.dataset.ivSent === "1") {
         // A second press, a second Enter: the first is on its way.
+        event.preventDefault();
+        return;
+      }
+      if (!restored && performance.now() < 400) {
+        // The second click of a real double click can land on the screen
+        // that follows, when the server answered inside the double-click
+        // interval. On a document that was just loaded — never on one
+        // restored from the back/forward cache — a submission this early
+        // is nobody's considered answer: it sends nothing.
         event.preventDefault();
         return;
       }
@@ -236,8 +264,14 @@
   takeBack();
   sayDropped();
 
-  // Back to a screen the browser kept: its forms are as they were drawn.
-  window.addEventListener("pageshow", () => {
+  // Back to a screen the browser kept: its forms are as they were drawn. The
+  // first load of a screen is not that: the guard it has just raised — the
+  // words that were not saved, the button that was not sent — must stay.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) {
+      return;
+    }
+    restored = true;
     guard.hidden = true;
     forms.forEach(release);
   });
