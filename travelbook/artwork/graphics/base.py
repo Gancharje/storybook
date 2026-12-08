@@ -139,6 +139,8 @@ class Refusal(ValueError):
     ``unknown_decor`` no decoration of this package carries that id;
     ``unknown_style`` a decoration is asked for a style this build does not
     own;
+    ``missing_inscription`` the stamp draws its template's word, and none
+    was given;
     ``z_order`` the decoration is placed at a z-order that is not its fixed
     one;
     ``clip`` the clip of a decoration is missing or lies outside its slot.

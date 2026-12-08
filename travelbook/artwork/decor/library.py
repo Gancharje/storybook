@@ -12,11 +12,24 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import ceil, cos, radians, sin
+from math import ceil, cos, pi, radians, sin
 
 from travelbook.artwork.decor.texture import TILE_MM, grain_data_uri
-from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, INK, INK_SOFT, PAPER, Refusal
-from travelbook.artwork.graphics.svg import Document
+from travelbook.artwork.graphics.base import (
+    ACCENT,
+    HAIRLINE,
+    INK,
+    INK_SOFT,
+    LETTER,
+    MIN_TYPE_MM,
+    PAPER,
+    Refusal,
+)
+from travelbook.artwork.graphics.svg import Document, coord
+
+# The measure of a letter for the fit checks of the drawings here, as the
+# graphics package shares it.
+_LETTER = LETTER
 
 # Drawn for this project; no third-party art is imported or bundled. The line
 # is provenance for the release record. It does not reach a page record here:
@@ -45,10 +58,10 @@ class Decor:
     license: str
     z_order: int
     clip_rule: str  # "slot" or "free"
-    draw: Callable[[Document, float, float], None]
+    draw: Callable[[Document, float, float, str | None], None]
 
 
-def _arrow(doc: Document, w: float, h: float) -> None:
+def _arrow(doc: Document, w: float, h: float, inscription: str | None) -> None:
     stroke = {"stroke": INK, "stroke-width": f"{max(0.45, min(w, h) * 0.045):.2f}", "fill": "none"}
     y = h * 0.5
     with doc.group(**stroke):
@@ -60,7 +73,7 @@ def _arrow(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _dashes(doc: Document, w: float, h: float) -> None:
+def _dashes(doc: Document, w: float, h: float, inscription: str | None) -> None:
     y = h * 0.5
     stroke = max(0.4, min(w, h) * 0.035)
     doc.line(
@@ -75,12 +88,12 @@ def _dashes(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _frame(doc: Document, w: float, h: float) -> None:
+def _frame(doc: Document, w: float, h: float, inscription: str | None) -> None:
     doc.rect(1.0, 1.0, w - 2.0, h - 2.0, fill="none", stroke=INK, stroke_width="0.55")
     doc.rect(2.6, 2.6, w - 5.2, h - 5.2, fill="none", stroke=HAIRLINE, stroke_width="0.3")
 
 
-def _medallion(doc: Document, w: float, h: float) -> None:
+def _medallion(doc: Document, w: float, h: float, inscription: str | None) -> None:
     cx, cy = w * 0.5, h * 0.5
     r = min(w, h) * 0.5 - 1.0
     doc.circle(cx, cy, r, fill="none", stroke=INK, stroke_width="0.7")
@@ -88,35 +101,43 @@ def _medallion(doc: Document, w: float, h: float) -> None:
     doc.circle(cx, cy, max(0.8, r * 0.14), fill=ACCENT)
 
 
-def _stamp(doc: Document, w: float, h: float) -> None:
-    """The stamp the handoff names D05 (``Штамп``): a round mark of
-    decorative lettering, never a fake document. The inscription is drawn as
-    abstract strokes of no language -- the payload carries no text field, and
-    the renderer invents none -- around an empty centre: no wording, no
-    date, no notched border, nothing an official mark could be mistaken
-    for."""
+def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
+    """The stamp the handoff names D05 (``Штамп``): one slightly irregular,
+    tilted outline with the inscription inside, verbatim. The word is owned
+    by the template, per language -- the library of PR-23 will hand it over,
+    and until then the payload carries it. A stamp is never dated: an
+    inscription with a digit is refused. Without an inscription nothing is
+    drawn (``missing_inscription``): the contract's fallback for this type
+    is to skip it."""
+    if not isinstance(inscription, str) or not inscription:
+        raise Refusal(
+            "missing_inscription",
+            "the stamp draws its template's word, and none was given",
+        )
+    if any(char.isdigit() for char in inscription):
+        raise Refusal("payload", "a stamp is never dated: its inscription carries no digit")
+    size = min(h * 0.32, (w - 6.0) / (len(inscription) * _LETTER))
+    if size < MIN_TYPE_MM:
+        raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
     cx, cy = w * 0.5, h * 0.5
-    radius = min(w, h) * 0.5 - 1.0
-    doc.circle(cx, cy, radius, fill="none", stroke=INK_SOFT, stroke_width="0.55")
-    band = radius * 0.72
-    doc.circle(cx, cy, band + radius * 0.2, fill="none", stroke=HAIRLINE, stroke_width="0.35")
-    # The inscription band: strokes of one length around the ring, like
-    # lettering read from too far away to read.
-    strokes = 36
-    for step in range(strokes):
-        angle = radians(step * (360 / strokes))
-        inner_x = cx + band * cos(angle)
-        inner_y = cy + band * sin(angle)
-        outer_x = cx + (band + radius * 0.16) * cos(angle)
-        outer_y = cy + (band + radius * 0.16) * sin(angle)
-        doc.line(inner_x, inner_y, outer_x, outer_y, stroke=INK_SOFT, stroke_width="0.5")
-    doc.circle(cx, cy, band, fill="none", stroke=HAIRLINE, stroke_width="0.35")
-    # The centre: a small ring and its dot, deliberately not an emblem.
-    doc.circle(cx, cy, band * 0.55, fill="none", stroke=ACCENT, stroke_width="0.4")
-    doc.circle(cx, cy, max(0.7, radius * 0.06), fill=ACCENT)
+    # One outline, tilted: an ellipse whose radius wanders a little, the way
+    # a hand draws one -- fixed arithmetic, the same wander every time.
+    tilt = radians(-4.0)
+    radius_x, radius_y = w * 0.5 - 2.5, h * 0.5 - 2.0
+    points = []
+    for step in range(40):
+        angle = step * (2 * pi / 40)
+        wobble = 1.0 + 0.035 * sin(3 * angle + 0.7) + 0.02 * sin(7 * angle + 2.1)
+        x = radius_x * wobble * cos(angle)
+        y = radius_y * wobble * sin(angle)
+        vx = cx + x * cos(tilt) - y * sin(tilt)
+        vy = cy + x * sin(tilt) + y * cos(tilt)
+        points.append(f"{coord(vx)},{coord(vy)}")
+    doc.polygon(" ".join(points), fill="none", stroke=INK_SOFT, stroke_width="0.55")
+    doc.text(cx, cy + size * 0.36, inscription, size=size, anchor="middle", weight="bold")
 
 
-def _ribbon(doc: Document, w: float, h: float) -> None:
+def _ribbon(doc: Document, w: float, h: float, inscription: str | None) -> None:
     band_top, band_bottom = h * 0.32, h * 0.68
     left, right = w * 0.14, w * 0.86
     doc.rect(left, band_top, right - left, band_bottom - band_top, fill=ACCENT)
@@ -133,7 +154,7 @@ def _ribbon(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _texture_draw(doc: Document, w: float, h: float) -> None:
+def _texture_draw(doc: Document, w: float, h: float, inscription: str | None) -> None:
     """Paper and its grain, tiled at the print scale: every tile covers
     ``TILE_MM`` of paper (the contract names the scale of print for D07), so
     the grain keeps its size on paper and never grows with the slot."""
@@ -145,7 +166,7 @@ def _texture_draw(doc: Document, w: float, h: float) -> None:
             doc.image_png(column * TILE_MM, row * TILE_MM, TILE_MM, TILE_MM, _texture())
 
 
-def _divider(doc: Document, w: float, h: float) -> None:
+def _divider(doc: Document, w: float, h: float, inscription: str | None) -> None:
     y = h * 0.5
     with doc.group(**{"stroke": INK_SOFT, "stroke-width": "0.4", "fill": "none"}):
         doc.line(w * 0.06, y, w * 0.42, y)

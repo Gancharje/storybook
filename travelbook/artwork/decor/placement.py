@@ -32,6 +32,7 @@ def placement(
     clip: Clip | None,
     *,
     template: str | None = None,
+    inscription: str | None = None,
 ) -> Graphic:
     """Draw ``item`` (a decoration or its id) for ``slot`` at layer ``z``,
     bounded by ``clip`` when the decoration's rule asks for it.
@@ -39,7 +40,8 @@ def placement(
     The layer must be the fixed z-order of the decoration, and the clip, when
     given, must lie inside the slot; anything else is refused, not drawn.
     ``template`` is the ``template_id`` of the payload: the drawing records
-    which template placed it.
+    which template placed it. ``inscription`` is the template's word for the
+    stamp (D05), which draws nothing without one.
     """
     found = decor(item) if not isinstance(item, Decor) else item
     if z != found.z_order:
@@ -69,9 +71,9 @@ def placement(
             raise Refusal("clip", f"the clip {clip!r} of {found.id} lies outside its slot")
         with document.group() as group:
             group.clip_to(x, y, width, height)
-            found.draw(document, slot.width_mm, slot.height_mm)
+            found.draw(document, slot.width_mm, slot.height_mm, inscription)
     else:
-        found.draw(document, slot.width_mm, slot.height_mm)
+        found.draw(document, slot.width_mm, slot.height_mm, inscription)
     return document.finish(decor=found.id, z=z, template=template)
 
 

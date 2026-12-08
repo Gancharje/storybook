@@ -4,12 +4,12 @@ Each decoration carries its id, its license line -- drawn for this project,
 no third-party art --, its fixed z-order and its clip rule. A placement at
 any other layer is refused, a clip outside the slot or without area is
 refused, an id that is not one of the eight is refused, and no decoration
-draws a text: the stamp (D05) carries decorative lettering that is lettering
-of no language, so it imitates no official mark. A decoration is rendered
-through the one entry point with its contract payload: style key and
-template id, of which this build owns one style. Every SVG is parsed back
-here and scanned: only the elements of a fixed whitelist, no script, no
-foreignObject, no external reference, unique ids.
+draws a text: the stamp (D05) draws its template's word and nothing without
+it, and it is never dated. A decoration is rendered through the one entry
+point with its contract payload: style key and template id, of which this
+build owns one style. Every SVG is parsed back here and scanned: only the
+elements of a fixed whitelist, no script, no foreignObject, no external
+reference, unique ids.
 """
 
 import io
@@ -34,7 +34,8 @@ IDS = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
 @pytest.mark.parametrize("decor_id", IDS)
 def test_each_decoration_places_at_its_fixed_layer(decor_id):
     item = decor(decor_id)
-    made = placement(item, SLOT, item.z_order, None)
+    inscription = "Прага" if decor_id == "D05" else None  # the stamp draws its word
+    made = placement(item, SLOT, item.z_order, None, inscription=inscription)
     assert isinstance(made, Graphic)
     assert made.decor == decor_id
     assert made.z == item.z_order
@@ -102,10 +103,15 @@ def test_a_slot_rule_defaults_the_clip_to_the_slot():
 
 
 def test_a_decoration_draws_no_text():
-    # No text anywhere: in particular the stamp (D05) carries decorative
-    # lettering that is not lettering of any language, so it imitates no
-    # official inscription and no fake document mark.
+    # No text anywhere, and the one case that proves the rule: the stamp
+    # refuses to draw at all without its inscription, so no decoration
+    # reaches a page without the template's word.
     for decor_id in IDS:
+        if decor_id == "D05":
+            with pytest.raises(Refusal) as raised:
+                placement(decor(decor_id), SLOT, decor(decor_id).z_order, None)
+            assert raised.value.code == "missing_inscription"
+            continue
         made = placement(decor(decor_id), SLOT, decor(decor_id).z_order, None)
         assert made.texts == ()
         root = strict.parse(made.svg)
@@ -113,17 +119,51 @@ def test_a_decoration_draws_no_text():
         assert list(root.iter("{http://www.w3.org/2000/svg}tspan")) == []
 
 
-def test_the_stamp_is_decorative_lettering_and_no_document():
-    made = placement(decor("D05"), SLOT, decor("D05").z_order, None)
+def test_the_stamp_draws_its_word_inside_one_outline():
+    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Прага")
     root = strict.parse(made.svg)
-    # circles and the strokes of the inscription band only: no rect of a
-    # border, no dashes of a perforated ticket edge, no machine zone, and no
-    # text -- the lettering is of no language, so no document is faked.
+    # the word and one outline, and nothing else: no ring, no tick band, no
+    # centre dot
     tags = {element.tag.split("}")[-1] for element in root.iter()}
-    assert tags <= {"svg", "defs", "circle", "line"}
-    lines = list(root.iter("{http://www.w3.org/2000/svg}line"))
-    assert len(lines) == 36  # the band of the inscription, around the ring
-    assert list(root.iter("{http://www.w3.org/2000/svg}text")) == []
+    assert tags <= {"svg", "defs", "polygon", "text"}
+    outlines = list(root.iter("{http://www.w3.org/2000/svg}polygon"))
+    assert len(outlines) == 1
+    words = list(root.iter("{http://www.w3.org/2000/svg}text"))
+    assert [element.text for element in words] == ["Прага"]  # verbatim
+    # the word sits inside the outline
+    coordinates = [
+        tuple(float(value) for value in point.split(","))
+        for point in outlines[0].attrib["points"].split()
+    ]
+    xs = [pair[0] for pair in coordinates]
+    ys = [pair[1] for pair in coordinates]
+    word = words[0]
+    assert min(xs) < float(word.attrib["x"]) < max(xs)
+    assert min(ys) < float(word.attrib["y"]) < max(ys)
+    # tilted: the leftmost and rightmost points of the outline are not level
+    left = min(coordinates)
+    right = max(coordinates)
+    assert left[1] != right[1]
+    assert_safe(made)
+
+
+def test_a_stamp_without_its_word_is_refused_through_the_entry_point():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D05"), SLOT)
+    assert raised.value.code == "missing_inscription"
+
+
+def test_a_dated_stamp_is_refused():
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Прага 2026")
+    assert raised.value.code == "payload"
+
+
+def test_an_inscription_that_does_not_fit_is_refused():
+    slot = Slot(20.0, 12.0, "topic:t1")
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), slot, decor("D05").z_order, None, inscription="ОченьДлинноеСлово")
+    assert raised.value.code == "does_not_fit"
 
 
 def test_the_texture_is_raster_this_package_drew():
@@ -159,6 +199,14 @@ def decor_request(decor_id: str, style_key: object = STYLE_KEY, template_id: obj
 
 @pytest.mark.parametrize("decor_id", IDS)
 def test_a_decoration_renders_through_the_entry_point_and_names_its_template(decor_id):
+    if decor_id == "D05":
+        # The contract gives the stamp's payload no field for its word yet
+        # (ADR-0050), so a contract-valid request refuses and the type takes
+        # its fallback: the page skips the stamp.
+        with pytest.raises(Refusal) as raised:
+            render(decor_request(decor_id), SLOT)
+        assert raised.value.code == "missing_inscription"
+        return
     made = render(decor_request(decor_id), SLOT)
     assert made.decor == decor_id
     assert made.template == "A01"

@@ -215,12 +215,16 @@ def test_samples_of_every_family_are_rasterized():
         # one row pitch of headroom, so each relation keeps to its own edge
         Slot(80, 62, "topic:t1"),
     )
-    # all eight decorations, for the visual review of the review round
+    # all eight decorations, for the visual review of the review round; the
+    # stamp draws its template's word, which the library of PR-23 hands over
     decor_slot = Slot(60, 40, "topic:t1")
     for decor_id in ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08"):
         item = decor(decor_id)
         name = item.name.lower().replace(" ", "-")
-        made[f"{decor_id.lower()}-{name}"] = placement(item, decor_slot, item.z_order, None)
+        inscription = "Прага" if decor_id == "D05" else None
+        made[f"{decor_id.lower()}-{name}"] = placement(
+            item, decor_slot, item.z_order, None, inscription=inscription
+        )
 
     # the palette sample: pixels of a real image, measured
     import io as _io
