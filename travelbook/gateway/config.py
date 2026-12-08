@@ -61,13 +61,13 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 # The most output a call asks the provider for, by operation: sent as the
 # completion bound (so that a runaway output is cut off, and refused) and
 # reserved before the call. L1 is the planning value of the handoff (spec/07:
-# 2270 input + 500 output per photo). The others are PR-06 planning values
+# 2270 input + 500 output per photo); the barrier makes no call at all (it
+# counts), so it has no bound here. The others are PR-06 planning values
 # that leave room for a full answer -- an output cut off is refused, so a
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
 OUTPUT_TOKENS = {
     "l1": 500,
-    "l1_barrier": 500,
     "l2": 8000,
     "l3": 8000,
     "l4": 8000,

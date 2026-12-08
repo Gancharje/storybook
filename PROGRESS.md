@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-06 — the Runware gateway for text and vision — on `tb/pr-06-runware-gateway` at `9005a0c`: pull request https://github.com/Gancharje/storybook/pull/31, six checks green (run 47713617793), waiting for its independent review. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
+PR-06 — the Runware gateway for text and vision — on `tb/pr-06-runware-gateway` at `a875c64`: pull request https://github.com/Gancharje/storybook/pull/31; CI green at `9005a0c` (run 47713617793), the final head is pushed and run by the Lead. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
 
 ## Completed PRs with evidence
 
@@ -97,7 +97,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 ## Test results
 
 - `main` at `3a474a8`: the full suite in CI, run 47709656802 — six checks green.
-- PR-06 on its lane at `9005a0c`: the full suite on the development machine → 1523 passed, 10 skipped, with errors only in `tests/tools/test_pg_cluster.py` (the private cluster of that tool did not answer in time on a heavily loaded machine; 44 of its tests pass when the file runs alone; in CI the file passes); in CI, run 47713617793 — six checks green.
+- PR-06 on its lane at `a875c64`: the targeted files of the reviews green on the development machine (completer, transport, runtime, record, config, jobs worker, architecture, contracts, migrations, settings); in CI, run 47713617793 — six checks green at `9005a0c`; the full suite of the final head runs in CI, on the head the Lead pushes.
 - PR-07 on its lane: the gateway, budget, limiter, jobs, architecture and settings files → 587 passed, 1 skipped.
 - PR-23 on its lane: 158 passed. PR-23 merged with PR-19, PR-20 and PR-21: 314 passed in the publishing, graphics, decor, artwork and architecture files.
 - Lanes, as each reported (targeted tests on the development machine): PR-08 — 879 passed; PR-09 — 1064 passed, 1 skipped; PR-11 — 217 passed at `71e0021` with the `answered_at` change; PR-12 — 220 passed, 1 skipped; PR-16 — 388 after its rebase; PR-17 — 806 passed, 2 skipped; PR-18 — 140; PR-19 — 415 after its rebase; PR-20 — 522; PR-35 — 48.

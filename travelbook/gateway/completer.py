@@ -235,8 +235,7 @@ ATTEMPTS_EXHAUSTED_MESSAGE = (
     "Every attempt of this call is used (the call and its one repair). Asking the "
     "job again does not give the call a new attempt: a retry does not reset the "
     "count. To ask the call again, make a new revision of the input -- that is "
-    "another logical call -- or have a person authorize one more attempt "
-    "(a capability of the jobs runner, PR-05)."
+    "another logical call."
 )
 
 # What the caller sees when a validator of the layer raises instead of
@@ -358,10 +357,12 @@ def _amount(value: Decimal) -> str:
 def outcome_of(call: ModelCall) -> dict[str, Any]:
     """What the guard is told about an attempt that has ended.
 
-    ``cost_known`` is the fact the budget needs: true when ``actual_cost_usd``
-    is final (the usage was reported, or nothing was run); false when the
-    cost may still be charged -- then ``estimated_cost_usd`` is what stays
-    held."""
+    ``attempt`` is the number of the attempt within the run that made it:
+    rows of different runs of the job may carry the same number, and the
+    identity of a row is its ``id``, not its number. ``cost_known`` is the
+    fact the budget needs: true when ``actual_cost_usd`` is final (the
+    usage was reported, or nothing was run); false when the cost may still
+    be charged -- then ``estimated_cost_usd`` is what stays held."""
     return {
         "status": call.status,
         "error_category": call.error_category or None,

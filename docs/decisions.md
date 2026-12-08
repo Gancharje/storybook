@@ -1238,13 +1238,18 @@ in place of a table built into the code.
    fate: the row ends `unknown`, the estimate stays charged, the error is
    not retryable, the job fails once, and a person ends the held call
    (PR-07's `budget_resolve`) and retries the job. Nothing is retried
-   automatically after one of these. And the words say so where the refusal
-   is raised: `attempts_exhausted` names the truth that a `retry` of the
-   job does not give the call its attempts back — the count stands — and
-   names the way to ask again, a new revision of the input, which is
-   another logical call. A person's authorization for one more attempt is
-   a capability of the jobs runner (PR-05), an integration item of this
-   record, not of the gateway.
+   automatically after one of these. The gateway's own answers to its
+   caller carry the same two meanings, and are recorded here as the 503
+   is: the provider's 503 is answered 503 (`provider_overloaded`,
+   retryable, the wait named); every other 5xx and an unreadable answer
+   are answered 502, a timeout and a lost connection 504 — of unknown
+   fate, never retried on their own. And the words say so where the
+   refusal is raised: `attempts_exhausted` names the truth that a `retry`
+   of the job does not give the call its attempts back — the count
+   stands — and names the way to ask again, a new revision of the input,
+   which is another logical call. A person's authorization for one more
+   attempt is a capability of the jobs runner (PR-05), an integration
+   item of this record, not of the gateway and not in its words yet.
 5. `ModelCall` is one row per attempt. It is written once as `prepared`
    before the provider is asked — the fingerprint of the request, the
    versions, the model, the price snapshot, the bounds of the estimate
@@ -1266,25 +1271,30 @@ in place of a table built into the code.
    job, not only inside one call. A logical call is named by its job, its
    operation and its request fingerprint — a hash without a salt of what
    the request is made of, schema, output bound, prompt version, selector
-   and response format included — and its rows carry it. Only rows that
-   were sent count as attempts: a row refused before the request ran (a
-   rate limit, a 503, a refusal of the credentials or of the request, no
-   fixture, the budget) is a record and not an attempt, and it uses up
-   nothing. The number of a new row is one more than the sent rows its key
-   already has; when two sent rows exist, the call is refused
-   (`attempts_exhausted`, not retryable) before anything is written or
-   asked. A transport that can pay refuses a call without a job before any
-   row: a paid attempt without the record of its logical call could not be
-   counted, settled or ended by a person. A row of the key that still
-   stands `prepared` always blocks, and nothing is asked while it stands:
-   with a `started_at` inside the timeout of the transport the row may
-   still be answered by its worker, and the refusal is retryable and names
-   what is left of the timeout (`attempt_underway`); past the timeout the
-   row was sent and never answered — it is settled `unknown`, its estimate
-   stays charged, the guard is told, and the new call is refused
-   (`outcome_unknown`), not retryable. A `prepared` row without a
-   `started_at` was never started: it is settled `unknown` and is not an
-   attempt.
+   and response format included — and its rows carry it. A row is an
+   attempt when it was started — it has a `started_at` — and it is not a
+   refusal before the request ran (`failed` of a `NOT_RUN` category); a
+   row that was never started is never an attempt, in this run or in a
+   later one, and it uses up nothing. The number of a new row is one more
+   than the started rows its key already has; when two exist, the call is
+   refused (`attempts_exhausted`, not retryable) before anything is
+   written or asked. A transport that can pay refuses a call without a job
+   before any row: a paid attempt without the record of its logical call
+   could not be counted, settled or ended by a person. A row of the key
+   that still stands `prepared` always blocks, and nothing is asked while
+   it stands: the wait is counted from `started_at` when the row has one,
+   from `created_at` when it does not. Inside the timeout of the transport
+   the row may still be answered by its worker, and the refusal
+   (`attempt_underway`) is retryable and names what is left of the
+   timeout; it costs the job one attempt of its own, counted by the
+   runner, which asks the job again after the named wait. Past the timeout
+   a row that was started was sent and never answered — it is settled
+   `unknown`, its estimate stays charged, the guard is told, and the new
+   call is refused (`outcome_unknown`), not retryable. A row that was
+   never started is settled `failed` at the known cost of 0, the guard
+   told as for any end, and the call goes on. The number of a row is the
+   number of its run: rows of different runs may carry the same number,
+   and the identity of a row is its `id`.
 7. The sequence of a logical call. Nothing is written or asked while the
    call cannot be made, and before every attempt — the repair included —
    the completer runs the check the caller hands in (`still_held`, with
@@ -1316,12 +1326,11 @@ in place of a table built into the code.
 8. The gateway stores no raw answer. What a paid call gave a handler, the
    handler keeps itself, through `jobs.services.checkpoint`, fenced by the
    lease; the row keeps the figures and the fingerprint, and the answer
-   lives with the job. A cancel or a stale revision between the two
-   attempts of a call would still pay the repair: the handler re-checks its
-   state before it makes the second call — a seam of this record until the
-   layers of PR-08 own it. And the cache of accepted results that PR-07's
-   `budget.accepted` begins keeps the second call from being paid at all
-   when the same logical call was accepted already.
+   lives with the job. A cancel or a stale revision between the attempts
+   of a call pays nothing more: the caller's check (`still_held`) runs
+   before every attempt, the repair included. And the cache of accepted
+   results that PR-07's `budget.accepted` begins keeps a second call from
+   being paid at all when the same logical call was accepted already.
 9. `LLM_MODE` has two values and no way from one to the other at run time.
    Offline — the default — a completer answers from fixtures and nothing
    of the live transport is made: no client, no socket, no key. Live needs
@@ -1349,11 +1358,14 @@ estimate until a person ends it (PR-07's `budget_resolve`).
 **Left open.** The runner's lease (60 s) is shorter than the vision
 timeout (90 s), against `architecture-review.md`: PR-05 lengthens it or
 bounds the call, and PR-05 owns a fenced "still held" read and the
-`retry` of an exhausted call. PR-08 and PR-09 pass `job=` with its trip
-and `still_held` on every call, take `prompt_version` of 64 hex
-characters from every prompt source, make the prompt a pure function of
-the job's input, and checkpoint the answer right after the call. PR-07
-makes `BudgetGuard.settle` idempotent per row and never raising, and
+`retry` of an exhausted call, with a person's authorization of one more
+attempt. `still_held` stays optional on a transport that can pay until
+PR-05 has that fenced read; then it is required, as `job` is. PR-08 and
+PR-09 pass `job=` with its trip and `still_held` on every call, take
+`prompt_version` of 64 hex characters from every prompt source, make the
+prompt a pure function of the job's input, and checkpoint the answer
+right after the call. PR-07 makes `BudgetGuard.settle` idempotent per
+`ModelCall.id` and never raising, with a settlement row per call id, and
 consults its accepted-result cache before paying when a `succeeded` row
 exists for the key. PR-32 verifies the role pins, the byte-identical
 snapshot and the one file of `config/` at the release gate.

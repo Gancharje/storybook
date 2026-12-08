@@ -1051,12 +1051,21 @@ def test_the_offline_adapter_makes_a_call_without_a_job(snapshot):
         assert rows()[-1].attempt == 1
 
 
-def test_the_message_of_exhausted_attempts_says_what_asking_again_takes():
-    """The truth in the words: a retry does not give the call its attempts
-    back, and the way to ask again is named."""
-    message = completer.ATTEMPTS_EXHAUSTED_MESSAGE
-    assert "a retry does not reset the count" in message
-    assert "a new revision" in message
+@pytest.mark.django_db
+def test_the_message_of_exhausted_attempts_reaches_the_caller(snapshot, trip):
+    """The words are not documentation: the error the caller gets carries
+    them -- a retry does not reset the count, and the way to ask again is a
+    new revision of the input."""
+    job = a_job(trip)
+    script = Scripted(answer(NOT_JSON), answer(GOOD, usage=Usage(1000, 200)))
+    result = asking(script)(review(), trip=trip, schema="l5_review", job=job)
+    assert result.model_call_id == rows()[1].id  # the call and its repair
+
+    with pytest.raises(ApiError) as caught:
+        asking(Scripted(answer(GOOD)))(review(), trip=trip, schema="l5_review", job=job)
+    assert caught.value.message == completer.ATTEMPTS_EXHAUSTED_MESSAGE
+    assert "a retry does not reset the count" in caught.value.message
+    assert "a new revision" in caught.value.message
 
 
 def test_a_figure_is_bounded_after_it_is_rounded_up():
