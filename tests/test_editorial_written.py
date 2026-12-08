@@ -952,10 +952,12 @@ def test_the_database_refuses_a_block_out_of_place_or_a_spec_filled_twice(sparse
 
 def test_a_block_fills_a_text_spec_of_its_own_unit(sparse_book):
     """A block of one unit's manuscript never fills the spec of another unit.
-    The database cannot say it -- the unit of a spec lives in another table,
-    and a composite key would remake the plan's models -- so the service
-    refuses the pairing (422 ``invalid_input``), with valid visual links so
-    that this rule alone can refuse it."""
+    What refuses the pairing, where: on the paths of today the writing's
+    validator refuses first (``unknown_spec``), and the service guard behind
+    it answers 422 ``invalid_input`` for a pairing that would reach the
+    blocks. The database takes such a row in this PR: no constraint is
+    possible without remaking the plan's models, and the trigger is PR-16's
+    to add."""
     book = sparse_book
     written = book.write(the_second(), "u02")
     spare = book.write(the_first(), "u01").blocks.all()[1]  # the note of unit u01
