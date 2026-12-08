@@ -1597,9 +1597,10 @@ the integration has a contract to be checked against.
    person, and the owner's isolation is kept — a trip that is not theirs is
    a 404 under a blank setting, as it is with one.
 6. A new generation supersedes the earlier one, and an earlier version
-   coming back takes its generation back into force: in both reuse paths
-   (the handler's check before anything is paid and `accept`'s under the
-   lock), the records of the generation the versions in force select are set
+   coming back takes its generation back into force: in three places (the
+   handler's check before anything is paid, `accept`'s reuse path under the
+   lock, and `accept`'s branch for a writer that did not take the lock), the
+   records of the generation the versions in force select are set
    active and every other accepted generation's are set inactive — so that
    exactly one generation is in force, whichever version is back, and no
    photo but the analysed one is touched. The analysis rows and the evidence

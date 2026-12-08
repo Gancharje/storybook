@@ -14,7 +14,6 @@ import uuid
 from pathlib import Path
 
 import pytest
-from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 from PIL import Image, ImageDraw, ImageFont

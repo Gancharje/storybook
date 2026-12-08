@@ -52,9 +52,10 @@ finding has its regression test or the change it names.
 
     bash ../../lanes/t.sh B8 tests/test_l1_validate.py tests/test_l1_prompt.py \
       tests/test_l1_pipeline.py tests/test_l1_barrier.py tests/test_l1_progress.py \
-      tests/test_l1_overlay.py tests/test_knowledge.py tests/test_architecture.py \
-      tests/test_migrations.py tests/test_storage.py tests/test_settings.py -q
-    → 523 passed, 5 skipped, exit 0
+      tests/test_l1_overlay.py tests/test_contracts.py tests/test_knowledge.py \
+      tests/test_architecture.py tests/test_migrations.py tests/test_storage.py \
+      tests/test_settings.py -q
+    → 658 passed, 5 skipped, exit 0 (the fourth review's list, last run)
     ruff check . ; ruff format --check . ; makemigrations --check --dry-run
     python -I tools/test_check_engineering_kit.py ; python -I tools/check_engineering_kit.py .
     The full suite: in CI on the head the Lead pushes (not run on the
@@ -69,14 +70,16 @@ overlays into the private storage; one of them is copied here. The picture
 shows the photo with the box of the object candidate the analysis located
 (the cup: 0.2 0.25 0.7 0.8) and the line above it saying what the number
 stands for — written in the pinned font of `TRAVELBOOK_FONT_ROOT` (the
-repository's `.fonts`, fetched by `tools/fetch_fonts.py`); where the fonts
-are missing, the legend says so instead of drawing boxes.
+repository's `.fonts`, fetched by `tools/fetch_fonts.py`). Where the fonts
+are missing, the legend says so — the labels are withheld, and the boxes
+and their numbers are drawn.
 
 Regenerate it with the command of the repository, on any trip whose photos
 are analysed (a trip is prepared offline the way the tests of
-`tests/test_l1_overlay.py` prepare theirs — drawn photos through
-`trips.services.add_assets`, analysed through the job with the fixture
-outputs). From the lane root, with the project venv:
+`tests/test_l1_overlay.py` prepare theirs — with the stand-in of
+`tests.l1.Photos` for the readable photo ids of the fixtures — drawn photos
+stored for real, analysed through the job with the fixture outputs). From
+the lane root, with the project venv:
 
     DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b8 \
     DJANGO_SETTINGS_MODULE=travelbook.settings.test \
