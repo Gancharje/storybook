@@ -123,6 +123,15 @@
           "exclusiveMinimum": 0,
           "maximum": 4800
         },
+        "label": {
+          "description": "The words of a text slot the template owns -- the label of a generated scene, for one. Both languages are required; the renderer draws them on the slot's rect instead of asking for a component.",
+          "additionalProperties": false,
+          "required": ["ru", "en"],
+          "properties": {
+            "ru": {"type": "string", "minLength": 1},
+            "en": {"type": "string", "minLength": 1}
+          }
+        },
         "same_subject_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "same_subject_roles": {
           "description": "The accepted roles the subject binding holds for; empty means it holds for every role the slot takes.",

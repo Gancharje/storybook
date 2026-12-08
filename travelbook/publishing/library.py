@@ -46,6 +46,7 @@ authored, and what the planner may do with them is another module's question.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -161,7 +162,10 @@ class Slot:
 
     ``required`` reads as "in every variant": a slot the template marks
     required is part of every choice the plan may make (and of the one
-    implicit choice when the template declares none).
+    implicit choice when the template declares none). A slot may carry a
+    ``label``: words the template itself owns, both languages of it, that
+    the renderer draws on the slot's rect -- the label of a generated
+    scene, for one.
     """
 
     id: str
@@ -172,6 +176,7 @@ class Slot:
     fit: str | None = None
     style: str | None = None
     min_dpi: float | None = None
+    label: Mapping[str, str] | None = None
     same_subject_as: str | None = None
     same_subject_roles: tuple[str, ...] = ()
     same_scope_as: str | None = None
@@ -409,6 +414,7 @@ def _slot(slot: dict) -> Slot:
         fit=slot.get("fit"),
         style=slot.get("style"),
         min_dpi=slot.get("min_dpi"),
+        label=MappingProxyType(dict(slot["label"])) if "label" in slot else None,
         same_subject_as=slot.get("same_subject_as"),
         same_subject_roles=tuple(slot.get("same_subject_roles", ())),
         same_scope_as=slot.get("same_scope_as"),

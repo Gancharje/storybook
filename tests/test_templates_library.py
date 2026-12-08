@@ -75,6 +75,7 @@ GOLDEN_RECTS = {
     ("S02", "story"): (14, 157, 152, 65),
     ("S03", "title"): (14, 23, 152, 29),
     ("S03", "scene"): (14, 61, 152, 88),
+    ("S03", "scene_label"): (14, 133, 152, 14),
     ("S03", "story"): (14, 158, 152, 64),
     ("S04", "title"): (14, 30, 152, 38),
     ("S04", "story"): (22, 81, 136, 135),
@@ -221,7 +222,12 @@ def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
     for template in library.templates().values():
         for slot in template.page().slots:
             assert slot.required is True
-            assert slot.z_index == 10
+            if slot.label is not None:
+                # the one authored exception: the label of the generated
+                # scene rides above the scene it labels (ruling C)
+                assert slot.z_index == 11
+            else:
+                assert slot.z_index == 10
             if slot.is_text:
                 assert slot.min_dpi is None
             elif slot.is_raster:
@@ -301,6 +307,37 @@ def test_a_caption_is_bound_to_the_slot_it_captions():
         for slot in template.page().slots:
             if slot.takes_role("caption"):
                 assert slot.same_subject_as is not None
+
+
+def test_the_label_of_the_generated_scene_is_a_slot_of_the_page():
+    """Ruling C: the specification says "S03 scene labeled", and the label is
+    a slot of the page that carries the words the template owns -- both
+    languages of them, read into ``Slot.label`` and returned by
+    ``variant_slots`` like any other slot. The renderer of PR-28 draws it."""
+    template = library.template("S03")
+    slot = template.slot("scene_label")
+    assert slot is not None
+    assert slot.label == {
+        "ru": "Сцена восстановлена как иллюстрация",
+        "en": "Scene recreated as an illustration",
+    }
+    assert slot.style == "small"  # the meta style, small
+    assert slot in template.variant_slots()
+    scene = template.slot("scene")
+    # it sits over the lower edge of the scene, permitted, the text on top
+    assert slot.rect.overlaps(scene.rect)
+    assert scene.permits == ("scene_label",)
+    assert slot.z_index > scene.z_index
+    assert library.problems() == ()
+
+
+def test_a_label_without_one_language_is_a_schema_violation(tmp_path):
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F61"
+    del document["pages"][0]["slots"][2]["label"]["en"]  # scene_label is the third slot
+    path = tmp_path / "label.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["schema_violation"]
 
 
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
@@ -715,6 +752,7 @@ GOLDEN_PAIRS = {
     ("S02", "story"): (("T07", "story"),),
     ("S03", "title"): TITLE_PAIRS,
     ("S03", "scene"): (("V08", "scene"),),
+    ("S03", "scene_label"): (("T04", "caption"),),
     ("S03", "story"): (("T07", "story"),),
     ("S04", "title"): TITLE_PAIRS,
     ("S04", "story"): (("T07", "story"),),
@@ -747,6 +785,7 @@ GOLDEN_BINDINGS = {
     ("A03", "sensory"): ("impression", (), None, None),
     ("S01", "caption"): ("detail", (), None, None),
     ("S02", "context_label"): ("context", (), None, None),
+    ("S03", "scene_label"): ("scene", (), None, None),
     ("S05", "beat1"): ("panel1", (), None, None),
     ("S05", "beat2"): ("panel2", (), None, None),
     ("S05", "beat3"): ("panel3", (), None, None),
@@ -767,8 +806,9 @@ MIGRATED_PAIRS = {
     ("S06", "h2"): (("T10", "title"),),
 }
 
-# The slots this pull request adds to the reference geometry (ruling C).
-ADDED_SLOTS: dict[str, tuple[str, ...]] = {}
+# The slots this pull request adds to the reference geometry (ruling C):
+# the label of the generated scene of S03, an authored addition.
+ADDED_SLOTS: dict[str, tuple[str, ...]] = {"S03": ("scene_label",)}
 
 
 def test_the_copied_reference_is_the_handoff_file():
