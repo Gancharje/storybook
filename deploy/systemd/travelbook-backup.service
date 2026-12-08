@@ -1,0 +1,24 @@
+# TravelBook: backup of the database and the private files, once a night.
+# Installed by hand on the server (docs/runbook.md, step 8). The scripts live
+# in the checkout of the repository at /opt/travelbook.
+
+[Unit]
+Description=TravelBook: backup of the database and the private files
+Documentation=file:/opt/travelbook/docs/runbook.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Operator settings (TRAVELBOOK_BACKUP_TARGET and so on). No secret belongs in
+# this file: the passphrase has a file of its own, the application its own.
+EnvironmentFile=-/etc/travelbook/operator.env
+WorkingDirectory=/opt/travelbook
+ExecStart=/bin/bash /opt/travelbook/deploy/backup.sh
+# A backup reads every private file: it takes the time it needs and gives way
+# to the application.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=3h

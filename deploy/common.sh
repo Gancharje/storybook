@@ -1,0 +1,573 @@
+#!/usr/bin/env bash
+# Functions shared by the scripts of this directory: deploy.sh, rollback.sh,
+# backup.sh, restore.sh, watchdog.sh and manage.sh. Sourced by each of them,
+# never run on its own. What the scripts do, and what the host needs for them,
+# is in docs/runbook.md.
+#
+# One rule holds for all of them: nothing reads, prints or logs a secret. The
+# environment file goes to Docker Compose, which interpolates it; its values
+# never enter this shell, the output or the process list. The only value a
+# script takes from it is the public host name.
+
+set -euo pipefail
+# Every sort, every message and every time in one alphabet, whatever the host.
+export LC_ALL=C
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COMPOSE_FILE="$REPO_ROOT/compose.production.yaml"
+PROJECT=travelbook # the ``name`` of compose.production.yaml
+
+# Where the operator keeps things. Each value can be replaced from the
+# environment of the script: the systemd units do it, the smoke test as well.
+: "${TRAVELBOOK_ENV_FILE:=/etc/travelbook/travelbook.env}"
+: "${TRAVELBOOK_STATE_DIR:=/var/lib/travelbook}"
+: "${TRAVELBOOK_BACKUP_DIR:=/var/backups/travelbook}"
+: "${TRAVELBOOK_BACKUP_PASSPHRASE_FILE:=/etc/travelbook/backup-passphrase}"
+: "${TRAVELBOOK_BACKUP_KEEP_DAYS:=14}"
+: "${TRAVELBOOK_BACKUP_TARGET:=}"
+: "${TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS:=30}"
+: "${TRAVELBOOK_CURL_CACERT:=}"
+
+# The database of the application, the role that owns it, and the scratch
+# database every verification restores into and drops again.
+DATABASE=travelbook
+DATABASE_USER=travelbook
+SCRATCH_DATABASE="${DATABASE}_restore_check"
+
+# ---- Saying and failing -------------------------------------------------------
+
+say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
+
+die() {
+    say "ERROR: $*"
+    exit 1
+}
+
+# ``set -e`` alone is not enough. Bash switches it off inside a command
+# substitution, and most functions here hand back their result through one. A
+# function that went on after a failed command could remove a backup set whose
+# archive was never written and still report success. The ERR trap reaches
+# those places. It names the program that failed, never its arguments; in a
+# substitution it only ends the substitution, and the caller reports.
+failed() {
+    local status=$? name where
+    name="${BASH_COMMAND%%[ ;|&]*}"
+    case "$name" in
+        *=\"*) name="${name#*\"}" ;; # the result of a substitution: name="$(program ...
+        *=*) name="${name#*=}" ;;
+    esac
+    where="${FUNCNAME[1]:-}"
+    if [ "$BASH_SUBSHELL" -eq 0 ]; then
+        die "a command did not succeed: $name${where:+, in $where} (${BASH_SOURCE[1]##*/}, line ${BASH_LINENO[0]}, exit status $status)"
+    fi
+    exit "$status"
+}
+trap failed ERR
+set -E
+
+require_programs() {
+    local program
+    for program in "$@"; do
+        command -v "$program" >/dev/null 2>&1 ||
+            die "$program is not installed on this host (docs/runbook.md, prerequisites)"
+    done
+}
+
+# ---- Docker Compose -----------------------------------------------------------
+
+# ``${TRAVELBOOK_IMAGE:?}`` in the Compose file makes sure that ``up`` never
+# runs without an image. Commands that start nothing (ps, exec, stop, a one-off
+# job) need the file to load all the same: until a script sets the real image,
+# they use a reference that names nothing and can never be pulled.
+export TRAVELBOOK_IMAGE="${TRAVELBOOK_IMAGE:-travelbook@sha256:$(printf '%064d' 0)}"
+
+compose() {
+    docker compose --file "$COMPOSE_FILE" --env-file "$TRAVELBOOK_ENV_FILE" "$@"
+}
+
+check_prerequisites() {
+    require_programs docker
+    [ -f "$COMPOSE_FILE" ] || die "compose.production.yaml was not found: run the scripts from a checkout"
+    [ -f "$TRAVELBOOK_ENV_FILE" ] ||
+        die "the environment file $TRAVELBOOK_ENV_FILE does not exist (docs/runbook.md, step 4)"
+    compose config --quiet || die "compose.production.yaml cannot be read with this environment file"
+}
+
+# The image reference of a release: immutable, or refused. Two forms are
+# accepted: a repository with its registry digest (what the release workflow
+# prints) and the ID of an image that is already on this host. A tag names
+# something that can be changed afterwards.
+IMAGE_REFERENCE='^([a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64}|sha256:[0-9a-f]{64})$'
+
+check_image_reference() {
+    [[ "$1" =~ $IMAGE_REFERENCE ]] ||
+        die "an image is deployed by digest only (repository@sha256:... or sha256:...), never by tag: '$1'"
+}
+
+# The ID of an image on this host (the digest of its configuration). A
+# reference by digest that is not there yet is pulled; an ID that is not there
+# is an error.
+image_id() {
+    local reference="$1" id
+    if ! id="$(docker image inspect --format '{{.Id}}' "$reference" 2>/dev/null)"; then
+        case "$reference" in
+            sha256:*) die "image $reference is not on this host" ;;
+        esac
+        say "pulling $reference"
+        docker pull "$reference" >/dev/null ||
+            die "cannot pull $reference (is the registry reachable, and logged in on this host if the package is private?)"
+        id="$(docker image inspect --format '{{.Id}}' "$reference")" ||
+            die "$reference cannot be read after the pull"
+    fi
+    printf '%s\n' "$id"
+}
+
+# The commit an image was built from (a label of the release workflow), or
+# nothing when the image has none.
+image_revision() {
+    docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null ||
+        true
+}
+
+service_container() { # $1 = service; the running container, or nothing
+    compose ps --status running --quiet "$1" 2>/dev/null || true
+}
+
+is_running() { [ -n "$(service_container "$1")" ]; }
+
+# The image ID of the running container of a service; nothing when it is not running.
+running_image_id() {
+    local container
+    container="$(service_container "$1")"
+    [ -n "$container" ] || return 0
+    docker inspect --format '{{.Image}}' "$container"
+}
+
+# The image that handles the private files: of the running web container, or
+# of the current release.
+current_image_id() {
+    local image
+    image="$(running_image_id web)"
+    if [ -z "$image" ]; then image="$(state_read current IMAGE_ID)"; fi
+    [ -n "$image" ] || die "no release image is known on this host: start the stack with deploy/deploy.sh"
+    printf '%s\n' "$image"
+}
+
+# Starts the whole stack on one image and waits until every service is healthy.
+# The migrations run first, as a dependency of web and worker. What Compose
+# says goes to the error stream: the standard output stays free for a result.
+start_stack() { TRAVELBOOK_IMAGE="$1" compose up --detach --wait --wait-timeout 300 1>&2; }
+
+# Nothing writes while web and worker are stopped; the database stays up.
+stop_application() { compose stop web worker 1>&2; }
+
+# ---- Checks on a running stack ------------------------------------------------
+
+# Liveness and readiness of the application and an answer of the worker, asked
+# inside the network. The worker's answer travels through the broker, so it
+# shows that the broker is up as well. Returns 1 when something is wrong.
+#
+# The answer of the worker is read in full before it is searched. The client
+# of ``inspect`` goes on listening until its timeout and prints one more line
+# then: a ``grep -q`` in the pipeline would be over at ``pong``, and under
+# ``pipefail`` that last line would end ``docker compose`` with SIGPIPE and
+# report a worker that answers as missing.
+check_internal() {
+    compose exec -T web python -c "
+import urllib.request
+for path in ('/healthz', '/readyz'):
+    urllib.request.urlopen('http://127.0.0.1:8000' + path, timeout=15)
+" 2>/dev/null || {
+        say "the probes of the application do not answer 200 inside the network"
+        return 1
+    }
+    local reply=""
+    reply="$(compose exec -T worker celery -A travelbook inspect ping --timeout 10 2>/dev/null)" || true
+    if ! grep pong <<<"$reply" >/dev/null; then
+        say "the worker does not answer celery inspect ping"
+        return 1
+    fi
+}
+
+smoke_internal() {
+    check_internal || die "the application does not pass the checks inside the network"
+    say "inside the network: liveness, readiness and the worker answer"
+}
+
+# The only value a script takes from the environment file: not a secret. Read
+# as Compose reads a line: a comment after a space and quotes around a value
+# are not part of it, nor is a carriage return left at the end of the line.
+env_value() {
+    awk -v name="$1" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            if (index(line, name "=") != 1) next
+            value = substr(line, length(name) + 2)
+            quote = substr(value, 1, 1)
+            if (quote == "\"" || quote == "\047") {
+                end = index(substr(value, 2), quote)
+                if (end > 0) value = substr(value, 2, end - 1)
+            } else {
+                sub(/[ \t]+#.*$/, "", value)
+                sub(/[ \t]+$/, "", value)
+            }
+            print value
+            exit
+        }' "$TRAVELBOOK_ENV_FILE"
+}
+
+# The probes through the proxy and TLS, as a visitor sees them. The name is
+# resolved to this host, so the check does not depend on where it runs.
+# Returns 1 when something is wrong.
+check_https() {
+    local domain path body
+    require_programs curl
+    domain="$(env_value TRAVELBOOK_DOMAIN)"
+    [ -n "$domain" ] || { say "TRAVELBOOK_DOMAIN is not set in the environment file"; return 1; }
+    local -a options=(--silent --show-error --noproxy '*' --resolve "${domain}:443:127.0.0.1")
+    if [ -n "$TRAVELBOOK_CURL_CACERT" ]; then options+=(--cacert "$TRAVELBOOK_CURL_CACERT"); fi
+    for path in healthz readyz; do
+        if ! body="$(curl "${options[@]}" --fail --max-time 30 "https://${domain}/${path}")"; then
+            say "https://${domain}/${path} did not answer over TLS (name, certificate or proxy)"
+            return 1
+        fi
+        printf '%s' "$body" | grep -q '"status": "ok"' || {
+            say "https://${domain}/${path} answered: $body"
+            return 1
+        }
+    done
+}
+
+smoke_https() {
+    check_https || die "the application does not pass the checks through the proxy over TLS"
+    say "through the proxy over TLS: liveness and readiness answer"
+}
+
+# What the services said, for a failure report.
+stack_state() {
+    compose ps --all || true
+    compose logs --no-color --tail 80 migrate web worker caddy || true
+}
+
+# ---- Releases: what runs now and what ran before ------------------------------
+#
+# Two files in the state directory, ``current`` and ``previous``, with lines
+# NAME=value. deploy.sh and rollback.sh exchange them; restore.sh takes the
+# image of the current release from ``current``.
+
+state_init() {
+    mkdir -p "$TRAVELBOOK_STATE_DIR"
+    chmod 700 "$TRAVELBOOK_STATE_DIR"
+}
+
+state_read() { # $1 = current|previous, $2 = name; nothing when there is neither
+    local file="$TRAVELBOOK_STATE_DIR/$1"
+    [ -f "$file" ] || return 0
+    awk -v name="$2" 'index($0, name "=") == 1 { print substr($0, length(name) + 2); exit }' "$file"
+}
+
+state_write() { # $1 = current|previous, $2 = the complete text
+    local file="$TRAVELBOOK_STATE_DIR/$1"
+    printf '%s\n' "$2" >"$file.new"
+    mv -f "$file.new" "$file"
+}
+
+state_record() { # $1 = image reference, $2 = image ID, $3 = commit, $4 = backup, $5 = migrations
+    printf 'IMAGE=%s\nIMAGE_ID=%s\nREVISION=%s\nBACKUP=%s\nMIGRATIONS=%s\n' "$1" "$2" "$3" "$4" "$5"
+}
+
+# The migrations the database records as applied, one per line; nothing when
+# the database has no such table yet or is not running.
+applied_migrations() {
+    sql "$DATABASE" --command "SELECT app || '.' || name FROM django_migrations ORDER BY 1" 2>/dev/null ||
+        true
+}
+
+# ---- Database -----------------------------------------------------------------
+
+# psql in the database container, over its local socket. $1 = database.
+sql() {
+    local database="$1"
+    shift
+    compose exec -T postgres psql --username "$DATABASE_USER" --dbname "$database" --no-psqlrc \
+        --no-align --tuples-only --set ON_ERROR_STOP=1 "$@"
+}
+
+# "<table> <rows>" of every table of the public schema, counted exactly: what
+# a verification compares.
+ROW_COUNTS_QUERY="SELECT table_name || ' ' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+
+row_counts() { sql "$1" --command "$ROW_COUNTS_QUERY"; }
+
+drop_scratch_database() {
+    sql postgres --command "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$SCRATCH_DATABASE' AND pid <> pg_backend_pid();" >/dev/null || true
+    sql postgres --command "DROP DATABASE IF EXISTS $SCRATCH_DATABASE;" >/dev/null
+}
+
+# ---- The private files --------------------------------------------------------
+
+# The named volume of the private files, by the name Docker Compose gives it.
+private_volume() {
+    docker volume inspect --format '{{.Name}}' "${PROJECT}_private-media" >/dev/null 2>&1 ||
+        die "the volume of the private files was not found: the stack has never been started here"
+    printf '%s\n' "${PROJECT}_private-media"
+}
+
+# A throwaway container of the application image with nothing but the volume of
+# the private files, mounted at /restore: no network, no environment variable
+# of the deployment (so no secret), no capability, an unprivileged user.
+#   media_container IMAGE ro PROGRAM [ARGUMENT...]  reads only
+#   media_container IMAGE rw PROGRAM [ARGUMENT...]  may write into the volume
+# In ``ro`` the root file system of the container is read-only too. In ``rw``
+# a program that needs scratch space writes into the container, which is gone
+# afterwards.
+media_container() {
+    local image="$1" mode="$2"
+    shift 2
+    local -a options=(
+        --rm --interactive --network none --user 10001:10001 --cap-drop ALL
+        --security-opt no-new-privileges:true
+        --mount "type=volume,source=$(private_volume),target=/restore"
+    )
+    if [ "$mode" = ro ]; then
+        options[-1]="${options[-1]},readonly"
+        options+=(--read-only)
+    fi
+    docker run "${options[@]}" --entrypoint "$1" "$image" "${@:2}"
+}
+
+# "<sha256>  <path>" of every regular file below a directory, sorted by path.
+LIST_FILES='set -eu; cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum'
+
+# The listing of the files inside an archive read from the standard input.
+LIST_ARCHIVE='set -eu; scratch="$(mktemp -d)" && tar -C "$scratch" -xf - && cd "$scratch" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum'
+
+# The listing of the private files as they are now. The two directories a
+# restore works in are left out: they hold a set being brought in or one being
+# replaced, not the files of the application.
+live_media_listing() { # $1 = an application image ID
+    media_container "$1" ro sh -c \
+        'set -eu; cd /restore && find . \( -name ".incoming-*" -o -name ".displaced-*" \) -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum' \
+        sh
+}
+
+# ---- Backups ------------------------------------------------------------------
+#
+# A backup set is a directory that holds:
+#   database.dump    the database, in the custom format of pg_dump
+#   media.tar        every private file
+#   migrations.txt   the migrations the database records as applied
+#   tables.txt       "<table> <rows>" of every table
+#   media.sha256     "<sha256>  <path>" of every file, read back from media.tar
+#   SHA256SUMS       the sums of the five files above
+#   manifest.txt     the time of the backup and the image of the release
+# It is stored as one encrypted archive, travelbook-<time>.tar.enc, with its
+# SHA-256 next to it. Only the encrypted archive is kept and copied.
+
+backup_directory() {
+    mkdir -p "$TRAVELBOOK_BACKUP_DIR"
+    chmod 700 "$TRAVELBOOK_BACKUP_DIR"
+}
+
+# A directory for a set being worked on: private, on the file system of the
+# backups, named so that only these scripts remove it.
+new_set_directory() { mktemp -d "$TRAVELBOOK_BACKUP_DIR/.set-XXXXXXXX"; }
+
+# Checks the passphrase file and sets the arguments of openssl for it.
+encryption_options() {
+    require_programs openssl
+    [ -s "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE" ] ||
+        die "the passphrase file $TRAVELBOOK_BACKUP_PASSPHRASE_FILE is missing or empty (docs/runbook.md, step 6)"
+    if [ "$(stat -c %a "$TRAVELBOOK_BACKUP_PASSPHRASE_FILE")" != 600 ]; then
+        say "WARNING: $TRAVELBOOK_BACKUP_PASSPHRASE_FILE should be readable by its owner only (chmod 600)"
+    fi
+    ENCRYPTION=(-aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 -pass "file:$TRAVELBOOK_BACKUP_PASSPHRASE_FILE")
+}
+
+# Refuses anything but a directory these scripts made under the backup
+# directory: the only thing that is ever removed with rm -rf.
+check_set_directory() {
+    [[ "$1" == "$TRAVELBOOK_BACKUP_DIR"/.set-* && -d "$1" ]] ||
+        die "not a backup set of this host (a directory named .set-* under $TRAVELBOOK_BACKUP_DIR): $1"
+}
+
+remove_set_directory() {
+    check_set_directory "$1"
+    rm -rf -- "$1"
+}
+
+# Reads the database and the private files into $1, an empty directory, with
+# the image $2 for the files. Web and worker must be stopped: nothing is
+# written between the two reads. The set is complete when ``seal_backup`` has
+# written its sums.
+backup_capture() {
+    local work="$1" image="$2" stamp
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    say "reading the database"
+    compose exec -T postgres pg_dump --username "$DATABASE_USER" --dbname "$DATABASE" --format=custom \
+        >"$work/database.dump" || die "the database could not be read: is the stack running?"
+    say "reading the private files"
+    media_container "$image" ro tar -C /restore --exclude='./.incoming-*' --exclude='./.displaced-*' \
+        -cf - . >"$work/media.tar"
+    applied_migrations >"$work/migrations.txt"
+    row_counts "$DATABASE" >"$work/tables.txt"
+    printf 'created=%s\nimage=%s\n' "$stamp" "$(state_read current IMAGE)" >"$work/manifest.txt"
+    say "captured at $stamp (web and worker were stopped for the reading)"
+}
+
+# Reads the archive of a set back and writes its listing and its sums. The
+# set is complete afterwards. $1 = the directory, $2 = an application image ID.
+seal_backup() {
+    local work="$1"
+    media_container "$2" rw sh -c "$LIST_ARCHIVE" <"$work/media.tar" >"$work/media.sha256" ||
+        die "media.tar cannot be read back"
+    (cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256 >SHA256SUMS)
+}
+
+# Verifies a set by restoring it: the dump into the scratch database, the files
+# by reading the archive back, both compared with what the set recorded. The
+# running system is not touched. $1 = the directory, $2 = an application image ID.
+backup_verify() {
+    local work="$1"
+    (cd "$work" && sha256sum --check --quiet SHA256SUMS) ||
+        die "a file of the set does not match its sum"
+    # Every client runs as the role of the application: the default user of
+    # the container (root) is no role of this database.
+    compose exec -T postgres pg_restore --username "$DATABASE_USER" --list <"$work/database.dump" >/dev/null ||
+        die "the database dump cannot be read"
+    drop_scratch_database
+    sql postgres --command "CREATE DATABASE $SCRATCH_DATABASE OWNER $DATABASE_USER;" ||
+        die "the scratch database $SCRATCH_DATABASE cannot be created"
+    if ! compose exec -T postgres pg_restore --username "$DATABASE_USER" \
+        --dbname "$SCRATCH_DATABASE" --exit-on-error <"$work/database.dump"; then
+        drop_scratch_database
+        die "the database dump could not be restored into $SCRATCH_DATABASE"
+    fi
+    if ! diff <(row_counts "$SCRATCH_DATABASE") "$work/tables.txt" >/dev/null; then
+        drop_scratch_database
+        die "the restored tables differ from the recorded row counts"
+    fi
+    drop_scratch_database
+    media_container "$2" rw sh -c "$LIST_ARCHIVE" <"$work/media.tar" >"$work/readback.sha256" ||
+        die "media.tar cannot be read back"
+    if ! diff "$work/readback.sha256" "$work/media.sha256" >/dev/null; then
+        rm -f -- "$work/readback.sha256"
+        die "the files read back from media.tar differ from the recorded listing"
+    fi
+    rm -f -- "$work/readback.sha256"
+    say "verified by restoring: the tables have the recorded row counts and every file reads back"
+}
+
+# Packs a verified set into an encrypted archive and removes the set. Prints
+# the path of the archive. $1 = the directory.
+backup_pack() {
+    local work="$1" created archive
+    check_set_directory "$work"
+    created="$(sed -n 's/^created=//p' "$work/manifest.txt")"
+    [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
+    archive="$TRAVELBOOK_BACKUP_DIR/travelbook-$created.tar.enc"
+    [ ! -e "$archive" ] || die "$archive exists already"
+    # Neither program prints; should one, it must not land in the path.
+    tar -C "$work" -cf "$archive.plain" . 1>&2
+    openssl enc "${ENCRYPTION[@]}" -in "$archive.plain" -out "$archive" 1>&2
+    rm -f -- "$archive.plain"
+    (cd "$TRAVELBOOK_BACKUP_DIR" && sha256sum "travelbook-$created.tar.enc" >"$archive.sha256")
+    remove_set_directory "$work"
+    printf '%s\n' "$archive"
+}
+
+# Removes the backups older than their retention. Only files named by these
+# scripts are ever removed: travelbook-*.tar.enc with its sum.
+backup_prune() {
+    [[ "$TRAVELBOOK_BACKUP_KEEP_DAYS" =~ ^[1-9][0-9]*$ ]] ||
+        die "TRAVELBOOK_BACKUP_KEEP_DAYS must be a number of days"
+    find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type f -name 'travelbook-*.tar.enc*' \
+        -mtime "+$TRAVELBOOK_BACKUP_KEEP_DAYS" -delete
+}
+
+# The same for a target that is a directory of this host. A target on another
+# host keeps its copies until the owner removes them (docs/runbook.md).
+backup_prune_target() {
+    [[ "$TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS" =~ ^[1-9][0-9]*$ ]] ||
+        die "TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS must be a number of days"
+    case "$TRAVELBOOK_BACKUP_TARGET" in
+        *:*) return 0 ;;
+    esac
+    find "$TRAVELBOOK_BACKUP_TARGET" -maxdepth 1 -type f -name 'travelbook-*.tar.enc*' \
+        -mtime "+$TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS" -delete
+}
+
+# Copies an archive and its sum to the target, and reads the copy back.
+# $1 = the archive, $2 = yes|no.
+backup_copy() {
+    local archive="$1" target
+    if [ "$2" != yes ]; then
+        say "not copied off the host on this run"
+        return 0
+    fi
+    if [ -z "$TRAVELBOOK_BACKUP_TARGET" ]; then
+        say "WARNING: TRAVELBOOK_BACKUP_TARGET is not set: this backup stays on the host and is lost with it"
+        return 0
+    fi
+    require_programs rsync
+    target="${TRAVELBOOK_BACKUP_TARGET%/}/"
+    case "$target" in
+        *:*) ;;
+        *) [ -d "$target" ] || die "TRAVELBOOK_BACKUP_TARGET is not a directory: $target" ;;
+    esac
+    rsync --archive --checksum -- "$archive" "$archive.sha256" "$target" ||
+        die "the backup could not be copied to $TRAVELBOOK_BACKUP_TARGET"
+    # A second pass with checksums finds nothing left to transfer, or the copy differs.
+    if [ -n "$(rsync --archive --checksum --dry-run --itemize-changes -- "$archive" "$archive.sha256" "$target")" ]; then
+        die "the copy of the backup differs from the backup"
+    fi
+    say "copied off the host and read back"
+    backup_prune_target
+}
+
+# Seals, verifies, packs and removes a captured set. $1 = the directory,
+# $2 = yes|no, $3 = an application image ID (default: of the current release).
+# Prints the archive and nothing else: callers keep this output as a value.
+backup_finalize() {
+    local work="$1" archive image="${3:-}"
+    check_set_directory "$work"
+    [ -f "$work/media.tar" ] || die "$work is not a captured backup set"
+    [ -n "$image" ] || image="$(current_image_id)"
+    encryption_options
+    # What a step prints goes to the error stream. A client of the database
+    # reports what it did ("CREATE DATABASE"), and the archive must be the
+    # only line a caller reads (found by the smoke job).
+    if [ ! -f "$work/SHA256SUMS" ]; then seal_backup "$work" "$image" 1>&2; fi
+    say "verifying the set by restoring it"
+    backup_verify "$work" "$image" 1>&2
+    say "encrypting"
+    archive="$(backup_pack "$work")"
+    backup_copy "$archive" "$2" 1>&2
+    backup_prune
+    say "backup: $archive"
+    printf '%s\n' "$archive"
+}
+
+# Opens an encrypted archive into $2, an empty directory, and checks every sum:
+# the one next to the archive and the ones inside it. $1 = the archive.
+backup_unpack() {
+    local archive="$1" work="$2" name
+    name="$(basename "$archive")"
+    if [ -f "$archive.sha256" ]; then
+        (cd "$(dirname "$archive")" && sha256sum --check --quiet "$name.sha256") ||
+            die "$name does not match the sum next to it"
+    else
+        say "WARNING: $name has no sum next to it; only the sums inside the archive are checked"
+    fi
+    openssl enc -d "${ENCRYPTION[@]}" -in "$archive" -out "$work/set.tar" ||
+        die "$name cannot be decrypted with the passphrase of this host"
+    # Only the members a set is made of are taken out: nothing else, whatever
+    # the archive holds.
+    tar -C "$work" -xf "$work/set.tar" ./database.dump ./media.tar ./migrations.txt ./tables.txt \
+        ./media.sha256 ./SHA256SUMS ./manifest.txt ||
+        die "$name is not a backup of this application"
+    rm -f -- "$work/set.tar"
+    (cd "$work" && sha256sum --check --quiet SHA256SUMS) ||
+        die "the files of $name do not match their sums: changed, or a wrong passphrase"
+}
