@@ -1141,3 +1141,73 @@ left open: the bounded rewrite of a unit that may cite a protected source
 nobody cited; the range of units per job; the prompt telling the model the
 tolerance and the rule of the quoted passages — with the measured bands of
 PR-23, or in the round that revises the prompts.
+
+## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
+
+*Status: accepted (PR-16, fix round)*
+
+**Context.** The independent review of PR-16 found that a redelivered job paid
+for a second plan and stored it, that the model was paid before the trip's
+state was checked, that a protected hero was "carried" by a request that only
+mentioned it among its sources, that a snapshot no plan could satisfy was
+paid for all the same, that whatever the builder returned was sent to the
+model whole, and that the plan's tables had no written-once trigger of their
+own.
+
+**Decision.**
+
+1. One job, one plan, one paid call. `EditorialPlan.job_id` is a nullable
+   unique id (no foreign key until the runner exists). The handler answers a
+   delivered job from the database before it builds anything; `apply_plan`
+   stores the job id in the plan's own transaction, under the trip lock; the
+   `model_call_id` lookup stays as the second guard. A plan for one call made
+   for another trip or input is refused with 422 `invalid_contract` and the
+   path `$.model_call_id`.
+2. Check first, pay second. The handler runs
+   `trips.services.revision_in_force` before it reads the snapshot; the
+   service keeps the authoritative check inside its transaction. A trip that
+   moved on or was deleted is 409 with nothing asked of the model.
+3. What "carrying" means. A protected asset or object is carried by an
+   available visual request whose subject it is (a request record that names
+   no subject keeps the wider rule: everything it mentions); a protected
+   story is carried by a unit scoped to it or by one of its text specs that
+   cites it -- never by a name in the unit's own sources.
+4. A snapshot no plan can satisfy is refused before the call (422
+   `invalid_input`, the path named): a protected asset or object that no
+   available request can carry, and any protected `component:` or `unit:`
+   reference, which was skipped in silence before.
+5. The three tables of a plan are written once in the database as well: a
+   trigger refuses every `UPDATE`, and every `DELETE` but the deletion of an
+   inactive or gone trip, reached through the plan a row belongs to. The
+   editorial twin of the evidence trigger (ADR-0032, item 6).
+6. The model is sent the contract and nothing else: only the twelve keys of
+   spec/03 are serialised, whatever the builder returns; a value that looks
+   like a file path or a URL is refused with its path before the call; the
+   snapshot names the trip and the revision it was built for, and
+   `apply_plan` refuses a snapshot of another trip or revision before
+   anything is read.
+7. Compaction never keeps less than `KEEP_CHARS` of a beginning, and the
+   last rung of the ladder keeps `KEEP_CHARS`, not nothing; below the bound
+   at that floor the snapshot is refused with the count against the bound.
+8. `supersedes` stays `RESTRICT` where the evidence of knowledge uses
+   `CASCADE`: a replaced plan stays as long as its successor, and both leave
+   with the deleted trip.
+9. The owners are asked about the records of the kinds they answer for, when
+   the snapshot names its trip and revision: a record reported inactive, or
+   not of the trip, is not usable and is not sent. A kind without an owner
+   is left as it is; the builders of PR-15 answer for the rest at
+   integration.
+
+**Consequences.** A job delivered twice is answered from the database: one
+paid call, one stored plan, whatever the gateway answers. The host refuses a
+snapshot whose protected records are gone rather than paying for a plan that
+cannot be accepted. The tests of the round stand in for three neighbours
+that do not exist yet -- the runner (PR-05), the gateway (PR-06/07) and the
+snapshot builder (PR-15) -- and for the owners, which answer in force for
+every record the synthetic fixtures name. The character bound is a stand-in
+for the token bound the gateway verifies (PR-07).
+
+**What is left open.** The detail batches of spec/03: the compact manifest
+says what was cut, and nothing of it is retrievable in this pull request; a
+contract test on the real output of PR-15, the token bound, and the
+registration site of the handler are rebase items.

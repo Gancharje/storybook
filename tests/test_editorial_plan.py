@@ -14,6 +14,7 @@ alone, and a test makes sure the registry of the records is never asked.
 
 import copy
 import json
+import uuid
 from types import MappingProxyType
 
 import pytest
@@ -163,14 +164,36 @@ def test_the_sparse_snapshot_is_the_context_of_the_handoff():
     ]
     assert view.excluded == {Ref("request", "detail")}
     assert Ref("request", "detail") not in view.usable
-    # What a visual request puts on the page: itself and every record it names.
+    # What a visual request puts on the page: itself and its subject. The
+    # records the request merely names in its sources are not shown by it.
     assert view.shows[Ref("request", "hero")] == {
         Ref("request", "hero"),
         Ref("asset", "p01"),
+    }
+    assert view.shows[Ref("request", "header")] == {
+        Ref("request", "header"),
+        Ref("topic", "food"),
+    }
+    assert view.protected_records == {Ref("asset", "p01"), Ref("memory", "m01")}
+
+
+def test_a_request_without_a_subject_shows_everything_it_names():
+    """A request record that offers no ``subject_ref`` keeps the wider rule:
+    every record it names is shown by it. The hero photo is unprotected
+    here: with its subject gone, no request would carry it any more."""
+    nameless = mutated(
+        sparse(),
+        lambda s: (
+            s["available_component_requests"][0].pop("subject_ref"),
+            s.update(protected_refs=["memory:m01"]),
+        ),
+    )
+    view = Snapshot(nameless)
+    assert view.shows[Ref("request", "hero")] == {
+        Ref("request", "hero"),
         Ref("topic", "food"),
         Ref("answer", "a03"),
     }
-    assert view.protected_records == {Ref("asset", "p01"), Ref("memory", "m01")}
 
 
 def test_a_record_is_known_by_the_typed_reference_of_its_own_kind():
@@ -232,6 +255,87 @@ def test_a_snapshot_no_plan_can_be_made_from_is_refused(change, path):
 def test_a_snapshot_that_is_not_an_object_is_refused():
     assert refused_snapshot([]) == [
         {"path": "$", "code": "type", "message": "the snapshot is not an object"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/home/user/photo.jpg",
+        "C:\\Users\\anyone\\p.jpg",
+        "C:/Users/anyone/p.jpg",
+        "https://example.test/photo.jpg",
+        "ftp://host.example/file",
+        "\\\\server\\share\\p.jpg",
+    ],
+)
+def test_a_value_that_looks_like_a_path_or_a_url_is_refused(value):
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=value))
+    )
+    assert problems == [
+        {
+            "path": "$.photo_descriptions[0].note",
+            "code": "value",
+            "message": "note looks like a file path or a URL: the snapshot carries "
+            "data, not addresses",
+        }
+    ]
+
+
+def test_what_is_not_a_path_or_a_url_is_left_alone():
+    def notes(s):
+        s["photo_descriptions"][0]["note"] = "и/или в 10:30, ответ а03"
+        s["editorial_preferences"] = ["Тон сдержанный", "a=b"]
+
+    assert Snapshot(mutated(sparse(), notes)).language == "ru"
+
+
+def test_a_protected_hero_no_request_is_the_subject_of_is_refused():
+    """A hero the snapshot supplies but that no available request carries is
+    refused here, before the model is paid: every plan of it would fail."""
+    problems = refused_snapshot(mutated(sparse(), lambda s: s.update(protected_refs=["asset:p02"])))
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "asset:p02 is protected, and no available request shows it: "
+            "a hero is carried by a request whose subject it is",
+        }
+    ]
+
+
+def test_a_protected_component_is_refused():
+    """A component is never carried: visuals are requests only, so every plan
+    of this snapshot would fail."""
+    supplied = mutated(
+        sparse(),
+        lambda s: s["available_component_requests"][0].update(component_refs=["component:cup"]),
+    )
+    problems = refused_snapshot(
+        mutated(supplied, lambda s: s["protected_refs"].append("component:cup"))
+    )
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "component:cup is protected, but a component is never carried by a "
+            "plan: a plan names visual requests, not components",
+        }
+    ]
+
+
+def test_a_protected_unit_is_refused_and_not_skipped_in_silence():
+    """A unit of a plan can never be protected: the plan makes its units."""
+    supplied = mutated(rich(), lambda s: s.update(units=[{"id": "unit:u01"}]))
+    problems = refused_snapshot(mutated(supplied, lambda s: s["protected_refs"].append("unit:u01")))
+    assert problems == [
+        {
+            "path": "$.protected_refs",
+            "code": "ref",
+            "message": "unit:u01 is protected, but a unit is made by the plan itself: "
+            "no plan can carry it",
+        }
     ]
 
 
@@ -322,9 +426,10 @@ def test_the_messages_say_what_is_wrong_and_nothing_of_the_inside():
 
 
 def test_the_negative_cases_of_the_handoff_assigned_to_this_pull_request_are_run():
-    """N07 and N08 are assigned to PR-16 by ``tests/test_contracts.py``. The
-    mutations are prose; each is carried out here by hand, against the
-    snapshot of the example."""
+    """N07 is assigned to PR-16 by ``tests/test_contracts.py``; N08 belongs
+    to PR-03 and is run there, and once more here against the snapshot of
+    the example. The mutations are prose; each is carried out here by
+    hand."""
     cases = {case["id"]: case for case in handoff.example("negative_cases")}
     assert (cases["N07"]["base"], cases["N08"]["base"]) == ("l5_plan", "l5_plan")
     assert cases["N07"]["mutation"] == "remove protected asset:p01 from all units"
@@ -457,6 +562,54 @@ def test_a_protected_topic_is_carried_by_the_scope_of_a_unit():
     assert plan_problems(rich_plan(), protected) == []
 
 
+def test_a_protected_topic_no_unit_is_scoped_to_is_refused():
+    """The negative of the scope rule: protecting a topic without a unit
+    scoped to it is a plan that drops it."""
+    protected = mutated(rich(), lambda s: s["protected_refs"].append("topic:streets"))
+
+    def unscoped(plan):
+        unit(plan, "streets")["scope_ref"] = "topic:food"
+
+    assert codes(plan_problems(mutated(rich_plan(), unscoped), protected)) == [
+        ("$.units", "missing_protected")
+    ]
+
+
+def test_a_protected_hero_is_not_carried_by_the_sources_of_a_request():
+    """The header collage names the protected photo among its sources, but its
+    subject is the topic: the hero is not shown by it (M1)."""
+
+    def by_the_header(plan):
+        unit(plan, "u01")["visual_request_refs"] = ["request:header"]
+
+    problems = plan_problems(mutated(sparse_plan(), by_the_header), sparse())
+    assert codes(problems) == [("$.units[0].protected_refs[0]", "protected")]
+    assert problems[0].message.startswith("asset:p01 is marked must-use here")
+
+
+def test_a_protected_story_is_not_carried_by_the_sources_of_its_unit():
+    """A unit that names the protected story among its own sources and marks
+    it must-use does not carry it: no text of the unit is about it (M1)."""
+
+    def loose(plan):
+        food = unit(plan, "food")
+        food["source_refs"].append("memory:m02")
+        food["protected_refs"] = ["memory:m02"]
+
+    problems = plan_problems(mutated(rich_plan(), loose), rich())
+    assert codes(problems) == [("$.units[1].protected_refs[0]", "protected")]
+
+    def unmarked(plan):
+        turn = unit(plan, "turn")
+        turn["protected_refs"].clear()
+        turn["scope_ref"] = "topic:food"
+        turn["source_refs"].append("memory:m02")
+
+    problems = plan_problems(mutated(rich_plan(), unmarked), rich())
+    assert codes(problems) == [("$.units", "missing_protected")]
+    assert problems[0].message.startswith("memory:m02 is protected by the user")
+
+
 # --- No new fact, no new request ---------------------------------------------
 
 
@@ -578,6 +731,23 @@ def test_a_local_id_that_is_the_id_of_a_supplied_record_is_refused():
     assert codes(plan_problems(rich_plan(), supplied_unit)) == [("$.units[1].local_id", "local_id")]
 
 
+def test_a_local_id_spelled_as_a_uuid_is_one_unit_in_every_spelling():
+    """An id written as a UUID is read in its canonical spelling wherever it
+    stands: a unit that declares itself in one spelling and is named in
+    another is one unit, not a new fact."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+
+    def spelled(plan):
+        food = unit(plan, "food")
+        food["local_id"] = hex_id
+        food["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+        unit(plan, "closing")["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+
+    problems, read = read_plan(mutated(rich_plan(), spelled), rich())
+    assert problems == []
+    assert str(read.units[5].scope) == f"unit:{uuid.UUID(hex_id)}"
+
+
 # --- No layout --------------------------------------------------------------------
 
 
@@ -696,6 +866,43 @@ def test_a_role_that_does_not_go_with_the_type_is_refused():
     problems = plan_problems(mutated(rich_plan(), wrong), rich())
     assert codes(problems) == [("$.units[3].texts[0].role", "role")]
     assert problems[0].message == "'title' is not a role of T07; it is one of: story, story_2"
+
+
+def test_a_text_type_the_registry_does_not_know_is_refused_with_its_path(monkeypatch):
+    """The registry and the contract can drift apart: a type the contract
+    allows but no entry of the registry answers for is refused as a problem
+    of the plan, with its path -- not with an error of the host."""
+    monkeypatch.setattr(validation.registry, "get", lambda _type: None)
+    problems = plan_problems(rich_plan(), rich())
+    assert [(problem.path, problem.code) for problem in problems][:2] == [
+        ("$.units[0].texts[0].type", "type"),
+        ("$.units[1].texts[0].type", "type"),
+    ]
+    assert all("is not a text type" in problem.message for problem in problems)
+
+
+def test_a_control_character_in_prose_is_refused_with_its_path():
+    """A NUL, or any other control character, would fail at the insert after
+    the call was paid; validation refuses it here, where it was written."""
+
+    def nul_title(plan):
+        plan["title"] = f"{plan['title']}\x00"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_title), rich())) == [("$.title", "text")]
+
+    def nul_intent(plan):
+        unit(plan, "food")["intent"] = "Верно\u0007сказано"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_intent), rich())) == [
+        ("$.units[1].intent", "text")
+    ]
+
+    def nul_reason(plan):
+        plan["exclusions"][0]["reason"] = "Не нужен.\x1f"
+
+    assert codes(plan_problems(mutated(rich_plan(), nul_reason), rich())) == [
+        ("$.exclusions[0].reason", "text")
+    ]
 
 
 def test_a_word_band_that_is_not_offered_is_refused():

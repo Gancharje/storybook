@@ -8,7 +8,9 @@ unit of the plan itself is replaced here by the reference the unit received.
 
 ``make_plan`` is what one job of the plan does: it asks the model through the
 completer the gateway provides, and stores what came back. The caller is
-responsible for the right to the trip: a job reaches it through its trip.
+responsible for the right to the trip: a job reaches it through its trip. One
+job makes one plan: a job delivered twice is answered from the database,
+without a second call and without a second stored plan.
 """
 
 from __future__ import annotations
@@ -19,11 +21,13 @@ from typing import Any
 
 from django.db import IntegrityError, transaction
 
-from travelbook.contracts.problems import refusal
+from travelbook.contracts.problems import Problem, refusal
+from travelbook.core.errors import unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.assembly import PlanInput
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
 from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
 from travelbook.editorial.validation import MESSAGE, SCHEMA, read_plan
 from travelbook.gateway.interface import Completer
@@ -31,15 +35,32 @@ from travelbook.trips import services as trips
 
 
 def _again(earlier: EditorialPlan, trip, source: PlanInput) -> EditorialPlan:
-    """The plan this model call already made: the same answer delivered twice
-    is one plan. A call belongs to one trip and one input."""
+    """The plan this job or this model call already made: a redelivery is one
+    plan. A plan belongs to one trip and one input; anything else is refused
+    with the path it is named by (422 ``invalid_contract``)."""
     if (
         earlier.trip_id != trip.pk
         or earlier.input_hash != source.input_hash
         or earlier.prompt_version != source.prompt_version
     ):
-        raise ValueError("this model call already made a plan for another trip or input")
+        raise refusal(
+            [
+                Problem(
+                    "$.model_call_id",
+                    "call",
+                    "this model call already made a plan for another trip or input",
+                )
+            ],
+            message=MESSAGE,
+        )
     return earlier
+
+
+def plan_for_job(job_id) -> EditorialPlan | None:
+    """The plan a job already made, if it made one: one job, one plan, one
+    paid call. A delivered job is answered from here before anything is
+    built and before the model is asked."""
+    return EditorialPlan.objects.filter(job_id=job_id).first()
 
 
 def _rows(plan: EditorialPlan, read, canonical: Mapping[str, Ref]) -> tuple[list, list]:
@@ -86,32 +107,58 @@ def apply_plan(
     *,
     source: PlanInput,
     model_call_id,
-    expected_revision: int | None = None,
+    expected_revision: int,
+    job_id=None,
 ) -> EditorialPlan:
-    """Store the plan ``response`` in the revision in force.
+    """Store the plan ``response`` in the revision ``expected_revision``.
 
-    The plan is checked again here, against the snapshot it was made from:
-    nothing is stored that the validators refuse (422 ``invalid_contract``).
-    A result made for another revision, or a deleted trip, gets 409 and
-    nothing is stored. A model call makes one plan: called again with the
-    same call, this returns that plan.
+    The revision is required: nothing is stored in whatever revision happens
+    to be in force. The plan is checked again here, against the snapshot it
+    was made from: nothing is stored that the validators refuse (422
+    ``invalid_contract``). A result made for another revision, or a deleted
+    trip, gets 409 and nothing is stored. One job makes one plan, and one
+    model call makes one plan: a redelivery of either returns the plan that
+    was stored.
+
+    Reading the plan is pure work over the response and the snapshot; it runs
+    before any transaction and under no lock. The transaction holds the guard
+    lookups, the check of the revision and the writes, and nothing else.
     """
+    view = source.snapshot
+    if view.trip_id != trip.pk or view.revision != expected_revision:
+        # A snapshot that does not name this trip and this revision is not
+        # the input this plan was made from: nothing of it is read.
+        raise unprocessable(
+            "invalid_input",
+            SNAPSHOT_MESSAGE,
+            {
+                "snapshot": {
+                    "trip_id": str(view.trip_id) if view.trip_id is not None else None,
+                    "revision": view.revision,
+                },
+                "expected": {"trip_id": str(trip.pk), "revision": expected_revision},
+            },
+        )
+    plain = thaw(response)
+    units = plain.get("units") if isinstance(plain, Mapping) else None
+    canonical = {
+        unit["local_id"]: Ref("unit", str(uuid.uuid4()))
+        for unit in units or []
+        if isinstance(unit, Mapping) and isinstance(unit.get("local_id"), str)
+    }
+    problems, read = read_plan(response, source.snapshot, canonical=canonical)
+    if problems:
+        raise refusal(problems, message=MESSAGE)
     try:
         with transaction.atomic():
-            earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+            earlier = None
+            if job_id is not None:
+                earlier = plan_for_job(job_id)
+            if earlier is None:
+                earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
             if earlier is not None:
                 return _again(earlier, trip, source)
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-            plain = thaw(response)
-            units = plain.get("units") if isinstance(plain, Mapping) else None
-            canonical = {
-                unit["local_id"]: Ref("unit", str(uuid.uuid4()))
-                for unit in units or []
-                if isinstance(unit, Mapping) and isinstance(unit.get("local_id"), str)
-            }
-            problems, read = read_plan(response, source.snapshot, canonical=canonical)
-            if problems:
-                raise refusal(problems, message=MESSAGE)
             # The plans of the revision form a line; the last one is locked
             # while the next is appended to it.
             latest = (
@@ -124,6 +171,7 @@ def apply_plan(
                 trip=trip,
                 revision=revision,
                 number=1 if latest is None else latest.number + 1,
+                job_id=job_id,
                 model_call_id=model_call_id,
                 title=read.title,
                 motif=read.motif or "",
@@ -145,8 +193,11 @@ def apply_plan(
             NarrativeText.objects.bulk_create(texts)
             return plan
     except IntegrityError:
-        # Two deliveries of one call raced: one of them stored the plan.
-        earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
+        # Two deliveries of one job, or of one call, raced: one of them
+        # stored the plan, and the one that lost the race returns it.
+        earlier = plan_for_job(job_id) if job_id is not None else None
+        if earlier is None:
+            earlier = EditorialPlan.objects.filter(model_call_id=model_call_id).first()
         if earlier is None:
             raise
         return _again(earlier, trip, source)
@@ -158,11 +209,13 @@ def make_plan(
     complete: Completer,
     *,
     job=None,
-    expected_revision: int | None = None,
+    expected_revision: int,
 ) -> EditorialPlan:
     """Ask the model for the plan of a snapshot and store it. The completer
     is the gateway's: it returns only an answer that satisfied the schema and
-    the validator of the plan, after at most one repair, and raises otherwise."""
+    the validator of the plan, after at most one repair, and raises otherwise.
+    The id of the job is stored with the plan, under the trip lock of its
+    transaction, so that a redelivery of the job never calls again."""
     answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
     return apply_plan(
         trip,
@@ -170,13 +223,15 @@ def make_plan(
         source=source,
         model_call_id=answer.model_call_id,
         expected_revision=expected_revision,
+        job_id=job.id if job is not None else None,
     )
 
 
 def current_plan(trip, *, revision: int | None = None) -> EditorialPlan | None:
     """The plan no later plan supersedes: in the revision in force, or in the
-    one named."""
-    number = trip.current_revision if revision is None else revision
+    one named. The revision in force is read from the database, not from the
+    instance: a plan of a trip that moved on is not handed back as current."""
+    number = trips.revision_in_force(trip).number if revision is None else revision
     return (
         EditorialPlan.objects.select_related("revision")
         .filter(trip_id=trip.pk, revision__number=number)
@@ -217,5 +272,6 @@ __all__ = [
     "current_plan",
     "make_plan",
     "ordered_units",
+    "plan_for_job",
     "plan_result",
 ]

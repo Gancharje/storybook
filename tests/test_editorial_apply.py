@@ -5,6 +5,13 @@ nobody's memories, and not the output of a live model. ``apply_plan`` is
 called here with the input of a snapshot; the handler is called with a
 stand-in job and a stand-in completer, because the job runner (PR-05), the
 gateway (PR-06) and the snapshot of a revision (PR-15) do not exist yet.
+
+The snapshots a job is given are stamped with their trip and revision, and
+the owners are asked about the records they answer for. The synthetic
+snapshots name records no database row of this branch stands for, so an
+``owners`` stand-in answers for those kinds here: every record a fixture
+names exists for the trip of the test and is in force. A test that needs an
+owner to refuse registers its own answer over it.
 """
 
 import copy
@@ -15,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -23,12 +30,13 @@ from tests import handoff
 from travelbook.contracts.problems import refusal
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
-from travelbook.core.refs import Ref, Verdict
+from travelbook.core.refs import Ref, Target, Verdict
 from travelbook.editorial import refs as editorial_refs
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input, prompt_version
 from travelbook.editorial.handlers import plan_handler
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.gateway.interface import Answer
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Revision, Trip
@@ -39,6 +47,9 @@ FIXTURES = handoff.FIXTURES / "editorial"
 CALL = uuid.UUID("79f1e8d2-6f6a-4d0b-9d3e-0f4c1f2a5b01")
 PHRASE = "a passphrase chosen for a test account"
 SPARSE_PLAN = "Вкусы и маленькие встречи"
+# The kinds that have an owner on this branch; PR-15 names no record of the
+# others in its snapshots either.
+OWNED_KINDS = ("observation", "object", "claim", "memory", "request", "component")
 
 
 def fixture(name: str) -> dict:
@@ -104,9 +115,19 @@ def codes(problems) -> list[tuple[str, str]]:
 
 
 def apply(trip, plan, snapshot=None, *, call=CALL, expected_revision=None, budget=None):
-    """Store a plan made for a snapshot, as the handler of the job would."""
+    """Store a plan made for a snapshot, as the handler of the job would. The
+    snapshot is stamped with what it was built for; the revision is required,
+    and without one, the revision in force now."""
+    if expected_revision is None:
+        expected_revision = trips_services.revision_in_force(trip).number
     options = {} if budget is None else {"budget": budget}
-    source = build_input(snapshot if snapshot is not None else sparse(), **options)
+    data = snapshot if snapshot is not None else sparse()
+    view = (
+        data
+        if isinstance(data, Snapshot)
+        else Snapshot(data, trip_id=trip.pk, revision=expected_revision)
+    )
+    source = build_input(view, **options)
     return services.apply_plan(
         trip,
         plan,
@@ -140,6 +161,22 @@ def stand_in_job(trip) -> SimpleNamespace:
     )
 
 
+@pytest.fixture(autouse=True)
+def owners(trip, registry):
+    """Stand-in owners for the kinds that have a real one: every record a
+    synthetic snapshot names exists for the trip of the test and is in
+    force. A test registers its own answer over one of these kinds to see
+    what an owner that refuses changes."""
+
+    def in_force(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, True) if trip_id == trip.pk else None
+
+    for kind in OWNED_KINDS:
+        registry._resolvers.pop(kind, None)
+        refs.register(kind, in_force)
+    return registry
+
+
 class Completer:
     """A stand-in for the gateway's ``complete``: it records what it was asked
     and answers with a plan, after running the validator the layer gave it,
@@ -158,12 +195,34 @@ class Completer:
         return Answer(data=self.plan, model_call_id=self.call, usage={}, cost_usd=None)
 
 
+class EveryCallNew(Completer):
+    """A gateway that never replays: every call is a new call with a fresh
+    call id and an answer of its own, as a real provider answers. Whatever
+    this stand-in is asked twice, a correct host asks it once."""
+
+    def __init__(self, plan):
+        super().__init__(plan)
+        self.made = 0
+
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+        self.asked.append((prompt, trip, job, schema, validate))
+        self.made += 1
+        plan = copy.deepcopy(self.plan)
+        plan["title"] = f"{plan['title']} (ответ №{self.made})"
+        problems = list(validate(plan)) if validate is not None else []
+        if problems:
+            raise refusal(problems)
+        return Answer(data=plan, model_call_id=uuid.uuid4(), usage={}, cost_usd=None)
+
+
 # --- Stored ------------------------------------------------------------------------
 
 
 def test_a_plan_is_stored_as_the_model_made_it(trip):
-    source = build_input(sparse())
-    plan = services.apply_plan(trip, handoff.example("l5_plan"), source=source, model_call_id=CALL)
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
+    plan = services.apply_plan(
+        trip, handoff.example("l5_plan"), source=source, model_call_id=CALL, expected_revision=1
+    )
     assert (plan.number, plan.title, plan.motif, plan.voice) == (
         1,
         SPARSE_PLAN,
@@ -385,7 +444,7 @@ def test_plans_of_another_revision_are_not_superseded(trip):
 
 
 def test_a_plan_made_for_an_earlier_revision_is_refused(trip):
-    source = build_input(sparse())
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
     assert next_revision(trip) == 2
     with pytest.raises(ApiError) as caught:
         services.apply_plan(
@@ -421,8 +480,9 @@ def test_a_plan_the_validators_refuse_stores_nothing(trip):
         services.apply_plan,
         trip,
         without_protected_hero(),
-        source=build_input(sparse()),
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
         model_call_id=CALL,
+        expected_revision=1,
     )
     assert codes(problems) == [("$.units", "missing_protected")]
     assert EditorialPlan.objects.count() == 0
@@ -432,7 +492,12 @@ def test_a_plan_the_validators_refuse_stores_nothing(trip):
 def test_a_plan_with_a_template_id_stores_nothing(trip):
     plan_made = handoff.example("l5_plan") | {"template_id": "A01"}
     problems = refused(
-        services.apply_plan, trip, plan_made, source=build_input(sparse()), model_call_id=CALL
+        services.apply_plan,
+        trip,
+        plan_made,
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
+        model_call_id=CALL,
+        expected_revision=1,
     )
     assert codes(problems) == [("$.template_id", "layout")]
     assert EditorialPlan.objects.count() == 0
@@ -441,23 +506,69 @@ def test_a_plan_with_a_template_id_stores_nothing(trip):
 # --- One call, one plan --------------------------------------------------------------
 
 
-def test_one_model_call_makes_one_plan(trip):
+def test_a_snapshot_made_for_another_trip_or_revision_stores_nothing(trip):
+    """The snapshot names what it was built for. One made for another trip
+    is refused when it is read: its records are not of this trip. One made
+    for another revision, or that names nothing at all, is refused by the
+    service before anything is read. Nothing is stored in either case."""
+    other = another_trip()
+    with pytest.raises(ApiError) as caught:
+        Snapshot(sparse(), trip_id=other.pk, revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["code"] == "ref"
+
+    for view in (
+        Snapshot(sparse(), trip_id=trip.pk, revision=2),
+        Snapshot(sparse()),
+    ):
+        source = build_input(view)
+        with pytest.raises(ApiError) as refusal_caught:
+            services.apply_plan(
+                trip,
+                handoff.example("l5_plan"),
+                source=source,
+                model_call_id=CALL,
+                expected_revision=1,
+            )
+        error = refusal_caught.value
+        assert (error.code, error.status) == ("invalid_input", 422), error.payload()
+        assert error.details["expected"] == {"trip_id": str(trip.pk), "revision": 1}
+        assert EditorialPlan.objects.count() == 0
+        assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_one_model_call_makes_one_plan(trip, owners):
     first = apply(trip, handoff.example("l5_plan"))
     assert apply(trip, handoff.example("l5_plan")) == first
     assert EditorialPlan.objects.count() == 1
     assert NarrativeUnit.objects.count() == 2
-    # A call belongs to one trip and one input.
-    with pytest.raises(ValueError, match="another trip or input"):
-        apply(another_trip(), handoff.example("l5_plan"))
-    with pytest.raises(ValueError, match="another trip or input"):
-        apply(trip, rich_plan(), rich())
+
+    # The owners answer for the other trip as well, so that its snapshot can
+    # be read and the guard of the call itself is what refuses.
+    def in_force_anywhere(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, True)
+
+    for kind in OWNED_KINDS:
+        owners._resolvers.pop(kind, None)
+        refs.register(kind, in_force_anywhere)
+    # A call belongs to one trip and one input; the refusal names the path.
+    strangers = [(another_trip(), handoff.example("l5_plan"), None), (trip, rich_plan(), rich())]
+    for stranger_trip, plan, snapshot in strangers:
+        with pytest.raises(ApiError) as caught:
+            apply(stranger_trip, plan, snapshot)
+        error = caught.value
+        assert (error.code, error.status) == ("invalid_contract", 422)
+        assert error.details["problems"][0]["path"] == "$.model_call_id"
 
 
 @pytest.mark.django_db(transaction=True)
-def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip):
-    """Redelivery under a race: the unique call makes one plan, and the
-    delivery that lost the race gets that plan back."""
-    source = build_input(sparse())
+def test_two_deliveries_of_one_job_at_the_same_moment_make_one_plan(trip):
+    """Redelivery under a race: two workers hold the same job and the gateway
+    answers each of their calls with a call id of its own. The job is the
+    identity of the plan: one plan is stored, and the delivery that lost the
+    race gets that plan back."""
+    job = stand_in_job(trip)
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=job.revision))
     both_here = threading.Barrier(2)
     outcome = {}
 
@@ -465,7 +576,12 @@ def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip)
         try:
             both_here.wait(timeout=30)
             outcome[name] = services.apply_plan(
-                trip, handoff.example("l5_plan"), source=source, model_call_id=CALL
+                trip,
+                handoff.example("l5_plan"),
+                source=source,
+                model_call_id=uuid.uuid4(),  # a fresh call, as a real gateway
+                expected_revision=job.revision,
+                job_id=job.id,
             )
         except Exception as error:  # reported by the assertions below
             outcome[name] = repr(error)
@@ -484,7 +600,44 @@ def test_two_deliveries_of_one_model_call_at_the_same_moment_make_one_plan(trip)
     assert EditorialPlan.objects.count() == 1, outcome
     plans = [value for value in outcome.values() if isinstance(value, EditorialPlan)]
     assert len(plans) == 2 and plans[0].pk == plans[1].pk, outcome
+    assert plans[0].job_id == job.id
     assert NarrativeUnit.objects.count() == 2 and NarrativeText.objects.count() == 4
+
+
+@pytest.mark.django_db(transaction=True)
+def test_during_the_call_no_transaction_is_open_and_the_trip_row_is_free(trip):
+    """The paid call runs outside every transaction: the handler opens none,
+    and a second connection can take the row of the trip with FOR UPDATE
+    NOWAIT while the model answers. Nothing of the database waits for the
+    model, and the model waits for nothing."""
+    seen = {}
+
+    def take():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [trip.pk]
+                )
+            seen["free"] = True
+        except DatabaseError:
+            seen["free"] = False
+        finally:
+            # The thread has its own connection; the teardown needs it closed.
+            connection.close()
+
+    def complete_with_probe(prompt, *, trip, job=None, schema=None, validate=None):
+        seen["atomic"] = connection.in_atomic_block
+        watcher = threading.Thread(target=take)
+        watcher.start()
+        watcher.join(60)
+        return Answer(
+            data=handoff.example("l5_plan"), model_call_id=uuid.uuid4(), usage={}, cost_usd=None
+        )
+
+    result = plan_handler(complete_with_probe, lambda *_: sparse())(stand_in_job(trip))
+    assert seen["atomic"] is False
+    assert seen["free"] is True
+    assert result["plan_id"] == str(EditorialPlan.objects.get().id)
 
 
 # --- Written once ---------------------------------------------------------------------
@@ -523,6 +676,72 @@ def test_the_rows_of_a_replaced_plan_leave_with_a_deleted_trip_too(trip):
     replan["title"] = "Другое название"
     second = apply(trip, replan, call=uuid.uuid4())
     assert second.supersedes_id is not None
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    Trip.objects.filter(pk=trip.pk).delete()
+    assert EditorialPlan.objects.count() == 0
+    assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_the_database_refuses_to_change_or_remove_a_plan(trip):
+    """The trigger of the three tables repeats what the model refuses: a raw
+    ``UPDATE``, an insert that turns into an update, and a lone ``DELETE``
+    are refused; the writes of the service and the deletion of the trip are
+    not (ADR-0032, item 6)."""
+    plan = apply(trip, handoff.example("l5_plan"))
+
+    with (
+        pytest.raises(DatabaseError, match="editorial"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "UPDATE editorial_editorialplan SET title = %s WHERE id = %s",
+            ["Другое название", plan.pk],
+        )
+    assert EditorialPlan.objects.get(pk=plan.pk).title == SPARSE_PLAN
+
+    # An insert that turns into an update changes a row all the same.
+    with (
+        pytest.raises(DatabaseError, match="editorial is written once"),
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(
+            "INSERT INTO editorial_editorialplan (id, trip_id, revision_id, number, job_id, "
+            "model_call_id, title, motif, voice, concept, exclusions, input_mode, compaction, "
+            "input_hash, prompt_version, schema_digest, supersedes_id, created_at) "
+            "SELECT id, trip_id, revision_id, number, job_id, model_call_id, title, motif, "
+            "voice, concept, exclusions, input_mode, compaction, input_hash, prompt_version, "
+            "schema_digest, supersedes_id, created_at "
+            "FROM editorial_editorialplan WHERE id = %s "
+            "ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title",
+            [plan.pk],
+        )
+    assert EditorialPlan.objects.get(pk=plan.pk).title == SPARSE_PLAN
+
+    # A lone DELETE is refused for the plan, and for a unit and a text spec
+    # of it, whose trigger reaches the trip through the plan.
+    unit_row = services.ordered_units(plan)[0]
+    for statement, arguments in (
+        ("DELETE FROM editorial_editorialplan WHERE id = %s", [plan.pk]),
+        ("DELETE FROM editorial_narrativeunit WHERE id = %s", [unit_row.pk]),
+        ("DELETE FROM editorial_narrativetext WHERE unit_id = %s", [unit_row.pk]),
+    ):
+        with (
+            pytest.raises(DatabaseError, match="editorial"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(statement, arguments)
+    assert NarrativeText.objects.filter(unit=unit_row).count() == 2
+    assert NarrativeUnit.objects.filter(plan=plan).count() == 2
+
+    # The writes of the service stay legal: the next plan of the line.
+    replan = copy.deepcopy(handoff.example("l5_plan"))
+    replan["title"] = "Другое название"
+    assert apply(trip, replan, call=uuid.uuid4()).number == 2
+
+    # And the rows leave with the trip, whose deletion is not a lone one.
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     Trip.objects.filter(pk=trip.pk).delete()
     assert EditorialPlan.objects.count() == 0
@@ -723,24 +942,127 @@ def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
-def test_the_handler_refuses_to_store_a_plan_made_for_an_earlier_revision(trip):
+def test_the_handler_refuses_a_snapshot_no_plan_can_satisfy_before_the_model_is_asked(trip):
+    """A hero the snapshot supplies but that no available request carries:
+    every plan of it would fail, so nothing is asked of the model (M2)."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    handle = plan_handler(completer, lambda *_: sparse() | {"protected_refs": ["asset:p02"]})
+    with pytest.raises(ApiError) as caught:
+        handle(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_a_record_its_owner_reports_inactive_or_foreign_is_not_usable_nor_sent(trip, registry):
+    """The owners are asked about the records of the kinds they answer for:
+    one that is inactive, or that belongs to another trip, is not usable and
+    is not sent. A kind without an owner is left as it is. The story is left
+    unprotected here: a protected record the owner refuses is the refusal of
+    the next test."""
+    unprotected = rich() | {"protected_refs": ["asset:p03"]}
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, False)  # inactive
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", gone)
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert Ref("memory", "m01") not in view.usable
+    assert Ref("memory", "m02") not in view.usable
+    assert [item["memory_ref"] for item in view.data["memories"]] == []
+    assert "memory:m0" not in json.dumps(view.data)
+    # A kind without an owner is left as it is.
+    assert Ref("asset", "p03") in view.usable
+    assert "asset:p03" in json.dumps(view.data)
+
+    def stranger(trip_id, ref_id):
+        return None if ref_id == "m02" else Target(SimpleNamespace(ref=ref_id), 1, True)
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", stranger)
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert Ref("memory", "m01") in view.usable
+    assert Ref("memory", "m02") not in view.usable
+    assert [item["memory_ref"] for item in view.data["memories"]] == ["memory:m01"]
+
+
+def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry):
+    """The owner of the protected story reports it as not of this trip: the
+    snapshot cannot supply it, and no plan can be made from that."""
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", lambda trip_id, ref_id: None)
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: rich())(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_the_handler_sends_no_record_its_owner_reports_inactive(trip, registry):
+    """What an owner refuses is not sent: the observation is taken out of the
+    photo it belonged to, and the photo stays."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, False)  # every observation
+
+    registry._resolvers.pop("observation", None)
+    registry.register("observation", gone)
+    completer = Completer(rich_plan(), CALL)
+    plan_handler(completer, lambda *_: rich())(stand_in_job(trip))
+    ((prompt, _asked_trip, _job, _schema, _validate),) = completer.asked
+    assert "observation:ob1" not in prompt.user
+    assert "observation_ref" not in prompt.user
+    # The records the owner did not refuse are still sent.
+    assert "asset:p01" in prompt.user
+    sent = json.loads(prompt.user)
+    assert sent["photo_descriptions"][0]["observations"] == []
+
+
+def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     job = stand_in_job(trip)
     assert next_revision(trip) == 2  # the trip moved on after the job was made
     with pytest.raises(ApiError) as caught:
         plan_handler(completer, lambda *_: sparse())(job)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
-    assert len(completer.asked) == 1  # the model was asked; nothing was stored
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert completer.asked == []  # nothing was built, nothing was paid
     assert EditorialPlan.objects.count() == 0
 
 
-def test_a_job_delivered_twice_makes_one_plan(trip):
+def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip):
+    """A trip removed after the job was made: deletion is the trip going
+    inactive, and it blocks new work at once (spec/01)."""
     completer = Completer(handoff.example("l5_plan"), CALL)
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: sparse())(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_a_job_delivered_twice_makes_one_plan_and_one_call(trip):
+    """Redelivery: the runner may hand the same job over twice (a worker died
+    after the plan was stored, or two workers held one job). A real gateway
+    answers every call with a fresh call id and an answer of its own, so the
+    second delivery must be answered from the database: the job made its plan,
+    the model is not asked again, and the result is the one plan."""
+    completer = EveryCallNew(handoff.example("l5_plan"))
     handle = plan_handler(completer, lambda *_: sparse())
     job = stand_in_job(trip)
-    assert handle(job) == handle(job)
-    assert EditorialPlan.objects.count() == 1
-    assert NarrativeUnit.objects.count() == 2
+    first = handle(job)
+    second = handle(job)
+    assert len(completer.asked) == 1
+    assert second == first
+    (plan,) = trip.editorial_plans.all()
+    assert plan.job_id == job.id
+    assert first["plan_id"] == second["plan_id"] == str(plan.id)
+    # The plan that is stored is the one of the first call; the second answer
+    # of the stand-in never reached the database.
+    assert plan.title.endswith("(ответ №1)") and not plan.title.endswith("(ответ №2)")
 
 
 def test_the_handler_sends_a_snapshot_within_the_bound_it_is_given(trip):

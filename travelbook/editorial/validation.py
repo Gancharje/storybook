@@ -11,11 +11,12 @@ what a text means: every rule is a fact of references.
   it: a unit, for the scope of another unit or of a text spec. Everything
   else is new and refused; the registry of the records is never asked.
 * Protected coverage. Every reference the user protected is carried by a
-  unit: a chosen hero is shown by an available visual request, a protected
-  story is scoped or cited by a unit that has a text. The kinds a unit can
-  mark as must-use must be marked, and a unit that marks one carries it. A
-  plan that leaves one out is refused (N07): the host blocks rather than
-  letting protected material vanish.
+  unit: a chosen hero is shown by an available visual request whose subject
+  it is, a protected story is scoped to a unit or cited by one of its text
+  specs, and the unit has a text. The kinds a unit can mark as must-use must
+  be marked, and a unit that marks one carries it. A plan that leaves one
+  out is refused (N07): the host blocks rather than letting protected
+  material vanish.
 * Nothing the user excluded is used.
 * No layout. The contract refuses every unknown field; the fields of the
   layout are named here again, so that the repair knows why. A position or a
@@ -32,6 +33,7 @@ chronology. That is the review of L5 (PR-18) and the human gate.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -63,7 +65,8 @@ CARRIED_KINDS = (
 _HOW = {
     "asset": "an available visual request of the unit has to show it",
     "object": "an available visual request of the unit has to show it",
-    "memory": "the unit has to be scoped to it or to cite it, and has to have a text",
+    "memory": "the unit has to be scoped to it, or one of its text specs has to cite it, "
+    "and the unit has to have a text",
     "claim": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "observation": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "answer": "a unit or one of its texts has to cite it, and the unit has to have a text",
@@ -184,18 +187,23 @@ class _Use:
 
     scope: Ref | None
     cited: frozenset[Ref]
+    # What only the text specs of the unit cite: a story is carried by a
+    # text that is about it, not by a name in the unit's own sources.
+    text_cited: frozenset[Ref]
     shows: frozenset[Ref]
     visuals: tuple[Ref, ...]
     has_text: bool
 
 
 def _carries(ref: Ref, use: _Use) -> bool:
-    """Whether a unit carries a protected reference."""
+    """Whether a unit carries a protected reference. A hero is carried by an
+    available request whose subject it is; a story by a unit scoped to it or
+    by a text spec that cites it."""
     kind = ref.kind
     if kind in ("asset", "object"):
         return ref in use.shows
     if kind == "memory":
-        return (use.scope == ref or ref in use.cited) and use.has_text
+        return (use.scope == ref or ref in use.text_cited) and use.has_text
     if kind in ("topic", "funnel"):
         return use.scope == ref
     if kind in ("answer", "observation", "claim"):
@@ -228,16 +236,42 @@ def _layout_in_text(plain: dict) -> list[Problem]:
     ]
 
 
+def _control_in_prose(plain: dict) -> list[Problem]:
+    """A control character in a prose field: refused here, with its path,
+    because the database would refuse the insert after the call was paid."""
+    found = []
+    for key, value, where, _container, _draft in members(plain):
+        if key not in _PROSE or not isinstance(value, str):
+            continue
+        for char in value:
+            if unicodedata.category(char) == "Cc":
+                found.append(
+                    Problem(
+                        where,
+                        "text",
+                        f"the text holds a control character (U+{ord(char):04X}); "
+                        "a plan is written in plain prose",
+                    )
+                )
+                break  # one problem per field names the first of them
+    return found
+
+
 def _text_spec(text: Mapping, view: Snapshot, at: str, problems: Problems) -> None:
     """A text spec names a type and a role that go together, and a capacity
     band the snapshot offers for that text."""
     component_type, role, band = text["type"], text["role"], text["word_band"]
-    if not registry.allows(component_type, role):
+    entry = registry.get(component_type)
+    if entry is None:
+        # A type the registry does not know has no roles to name; it is
+        # refused with its path, not with an error of the host.
+        problems.add(f"{at}.type", "type", f"{component_type!r} is not a text type of the contract")
+    elif not registry.allows(component_type, role):
         problems.add(
             f"{at}.role",
             "role",
             f"{role!r} is not a role of {component_type}; it is one of: "
-            + ", ".join(registry.get(component_type).slot_roles),
+            + ", ".join(entry.slot_roles),
         )
     offered = view.bands_for(component_type, role)
     if band not in offered:
@@ -252,6 +286,16 @@ def _text_spec(text: Mapping, view: Snapshot, at: str, problems: Problems) -> No
 
 # What comes back when the contract itself was not satisfied.
 _EMPTY = ReadPlan("", None, "", "", (), ())
+
+
+def _local_ref(local_id: str) -> Ref:
+    """``unit:<local id>`` with the id normalised as ``Ref.parse`` does: an
+    id spelled as a UUID in another spelling is read as the canonical one, so
+    that the plan's references to its own units resolve."""
+    try:
+        return Ref.parse(f"unit:{local_id}")
+    except ValueError:  # the contract refuses it first; kept for a direct call
+        return Ref("unit", local_id)
 
 
 def read_plan(
@@ -286,6 +330,7 @@ def read_plan(
     if problems:
         return problems.items, _EMPTY  # the shape first
     problems.extend(_layout_in_text(plain))
+    problems.extend(_control_in_prose(plain))
 
     local = Supplied(view.usable)
     reader = Reader(None, 0, local, False, problems)
@@ -329,7 +374,7 @@ def read_plan(
     declared: dict[Ref, int] = {}
     refs: list[Ref] = []
     for index, unit in enumerate(plain["units"]):
-        own = Ref("unit", unit["local_id"])
+        own = _local_ref(unit["local_id"])
         if own in view.usable:
             problems.add(
                 f"$.units[{index}].local_id",
@@ -337,7 +382,7 @@ def read_plan(
                 f"local ID {unit['local_id']!r} is the ID of a record the input supplies",
             )
         refs.append((canonical or {}).get(unit["local_id"], own))
-        local.declare("unit", unit["local_id"], refs[-1])
+        local.declare("unit", own.id, refs[-1])
         declared[refs[-1]] = index
 
     def of_the_plan(ref: Ref | None, index: int, at: str, *, own: bool) -> Ref | None:
@@ -387,6 +432,7 @@ def read_plan(
             must.setdefault(ref, position)
         texts = []
         cited = set(sources)
+        text_cited: set[Ref] = set()
         for position, text in enumerate(unit["texts"]):
             place = f"{at}.texts[{position}]"
             subject = of_the_plan(
@@ -403,6 +449,7 @@ def read_plan(
             )
             text_sources = listed(text["source_refs"], EVIDENCE_KINDS, f"{place}.source_refs")
             cited.update(text_sources)
+            text_cited.update(text_sources)
             _text_spec(text, view, place, problems)
             if subject is not None and text_scope is not None:
                 texts.append(
@@ -436,6 +483,7 @@ def read_plan(
             _Use(
                 scope=scope,
                 cited=frozenset(cited),
+                text_cited=frozenset(text_cited),
                 shows=frozenset().union(*(view.shows[ref] for ref in visuals if ref in view.shows)),
                 visuals=tuple(visuals),
                 has_text=bool(texts),

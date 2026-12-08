@@ -3,8 +3,9 @@
 The snapshot is built by ``knowledge.snapshots.build`` (PR-15) and is handed
 over as it is: a read-only mapping of twelve keys. Nothing here reads the
 database. It is read twice: before the call, to refuse a snapshot a plan
-cannot be made from (nothing protected is missing, the bands can be read);
-and after it, to check the plan against what the model was given.
+cannot be made from (nothing protected is missing, everything protected can
+be carried, the bands can be read); and after it, to check the plan against
+what the model was given.
 
 Two things are needed for that check, and both come from the snapshot alone:
 
@@ -24,12 +25,14 @@ own kind that it carries.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from typing import Any
 
 from travelbook.contracts.checks import REF_KEYS, members
 from travelbook.contracts.loader import component_types, roles
-from travelbook.contracts.problems import Problems
+from travelbook.contracts.problems import Problem, Problems
+from travelbook.core import refs
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import KINDS, Ref, valid_id
 
@@ -239,10 +242,121 @@ def _listed(data: Mapping, key: str, problems: Problems, name: str) -> list[Ref]
     return found
 
 
+def subject_of(record: object) -> Ref | None:
+    """The reference a request record is about, as its ``subject_ref`` names
+    it; None for a record that offers no subject."""
+    if not isinstance(record, dict):
+        return None
+    value = record.get("subject_ref")
+    return ref_of(value, "subject_ref") if isinstance(value, str) else None
+
+
+def _unsatisfiable(protected, shows) -> list[Problem]:
+    """The protected references that no plan can carry: a component is never
+    carried (visuals are requests only), a unit is made by the plan itself,
+    and a hero is carried only by an available request whose subject it is.
+    Refused here, before anything is paid for."""
+    found = []
+    for ref in protected:
+        if ref.kind == "component":
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, but a component is never carried by a plan: "
+                    "a plan names visual requests, not components",
+                )
+            )
+        elif ref.kind == "unit":
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, but a unit is made by the plan itself: "
+                    "no plan can carry it",
+                )
+            )
+        elif ref.kind in ("asset", "object") and not any(ref in shown for shown in shows.values()):
+            found.append(
+                Problem(
+                    f"$.{PROTECTED}",
+                    "ref",
+                    f"{ref} is protected, and no available request shows it: a hero is "
+                    "carried by a request whose subject it is",
+                )
+            )
+    return found
+
+
+def _gone_record(item: object, container: str, gone: frozenset[Ref]) -> bool:
+    """Whether a record of a list is one of the records that are gone: the
+    reference of its own kind that it carries names one of them."""
+    if not isinstance(item, dict):
+        return False
+    wanted = COLLECTIONS.get(container) or _KIND_OF_LIST.get(container)
+    if wanted is None:
+        return False
+    for key, value in item.items():
+        if not reference_key(key):
+            continue
+        for member in value if isinstance(value, list) else [value]:
+            found = ref_of(member, key, container)
+            if found is not None and found.kind == wanted and found in gone:
+                return True
+    return False
+
+
+def _keep(value: object, key: str, gone: frozenset[Ref]) -> Any:
+    """A reference member, or a list of them, without the ones that are gone;
+    None when the member itself named only a gone record."""
+    if isinstance(value, list):
+        return [item for item in value if (found := ref_of(item, key)) is None or found not in gone]
+    found = ref_of(value, key)
+    return None if found is not None and found in gone else value
+
+
+def _without(node: object, gone: frozenset[Ref]) -> Any:
+    """``node`` with nothing left that a gone record is or names: the record
+    itself is taken out of its list, and every reference to it with it."""
+    if isinstance(node, dict):
+        row = {}
+        for key, item in node.items():
+            if reference_key(key):
+                kept = _keep(item, key, gone)
+                if kept is not None:
+                    row[key] = kept
+            elif isinstance(item, list):
+                row[key] = [
+                    _without(member, gone) if isinstance(member, dict | list) else member
+                    for member in item
+                    if not _gone_record(member, key, gone)
+                ]
+            elif isinstance(item, dict):
+                row[key] = _without(item, gone)
+            else:
+                row[key] = item
+        return row
+    if isinstance(node, list):
+        return [_without(item, gone) for item in node]
+    return node
+
+
 def _refused(problems: Problems):
     """The 422 of a snapshot no plan can be made from, in the shape of a
     refusal under a code of its own."""
     return unprocessable("invalid_input", MESSAGE, {"problems": problems.as_json()})
+
+
+# A string that is a location: a path of a file system, a drive letter, a
+# URL with a scheme, or a network path. The snapshot carries data, never an
+# address of a store or of a page; a builder that lets one through is
+# refused before anything is paid for.
+_PATH_LIKE = re.compile(
+    r"^/"
+    r"|^[A-Za-z]:[\\\\/]"
+    r"|^[A-Za-z][A-Za-z0-9_+.-]*://"
+    r"|\\\\"
+)
 
 
 class Snapshot:
@@ -251,18 +365,25 @@ class Snapshot:
     ``usable`` is what the plan may name: every reference the snapshot
     supplies except what the user excluded. ``protected`` keeps the order of
     the snapshot. ``shows`` says what a visual request puts on the page: the
-    request itself and every record it names. ``records`` maps the reference
-    of a record to the record.
+    request itself and its subject. ``records`` maps the reference of a
+    record to the record.
+
+    ``trip_id`` and ``revision`` say what the snapshot was built for. When
+    they are given, the owners are asked about the records of the kinds they
+    answer for: a record that is inactive, or that belongs to another trip,
+    is not usable and is not sent. A kind without an owner is left as it is.
 
     Raises 422 ``invalid_input`` for a snapshot no plan can be made from.
     That is before anything is paid for.
     """
 
-    def __init__(self, data: Mapping):
+    def __init__(self, data: Mapping, *, trip_id=None, revision=None):
         problems = Problems()
         if not isinstance(data, Mapping):
             problems.add("$", "type", "the snapshot is not an object")
             raise _refused(problems)
+        self.trip_id = trip_id
+        self.revision = revision
         self.data = thaw(data)
         missing = [key for key in KEYS if key not in self.data]
         if missing:
@@ -273,6 +394,14 @@ class Snapshot:
         for key in (*COLLECTIONS, PROTECTED, EXCLUDED):
             if self.data.get(key) is not None and not isinstance(self.data[key], list):
                 problems.add(f"$.{key}", "type", "must be a list")
+        for key, value, where, _container, _draft in members(self.data):
+            if isinstance(value, str) and _PATH_LIKE.search(value):
+                problems.add(
+                    where,
+                    "value",
+                    f"{key} looks like a file path or a URL: the snapshot carries "
+                    "data, not addresses",
+                )
         self.language: str = language if isinstance(language, str) else ""
         self.collections = {key: self.data.get(key) or [] for key in COLLECTIONS}
         # Both lists are read as they stand and supply nothing by themselves:
@@ -282,6 +411,14 @@ class Snapshot:
         protected = _listed(self.data, PROTECTED, problems, "protected")
         if problems:
             raise _refused(problems)
+
+        # What the owners refuse is neither usable nor sent: the record and
+        # every mention of it are taken out of what the model would read.
+        gone = self._refused_by_owners(supplied, frozenset(excluded))
+        if gone:
+            self.data = _without(self.data, gone)
+            self.collections = {key: self.data.get(key) or [] for key in COLLECTIONS}
+            supplied = supplied_in(self.data, skip=(PROTECTED, EXCLUDED))
 
         self.excluded = frozenset(excluded)
         self.usable = supplied - self.excluded
@@ -308,8 +445,6 @@ class Snapshot:
                 "value",
                 "no capacity band is named; it is one of: " + ", ".join(BANDS),
             )
-        if problems:
-            raise _refused(problems)
 
         self.requests = {
             ref: record for ref, record in self.records.items() if ref.kind == "request"
@@ -317,9 +452,33 @@ class Snapshot:
         # The protected records that exist: those an input that does not fit
         # keeps whole.
         self.protected_records = frozenset(ref for ref in self.protected if ref in self.records)
-        self.shows = {
-            ref: frozenset({ref}) | supplied_in(record) for ref, record in self.requests.items()
-        }
+        # What a visual request puts on the page: itself and its subject. A
+        # request names its subject; a record that offers none keeps the
+        # wider rule -- everything it mentions is shown.
+        self.shows = {}
+        for ref, record in self.requests.items():
+            subject = subject_of(record)
+            self.shows[ref] = (
+                frozenset({ref, subject})
+                if subject is not None
+                else frozenset({ref}) | supplied_in(record)
+            )
+        problems.extend(_unsatisfiable(self.protected, self.shows))
+        if problems:
+            raise _refused(problems)
+
+    def _refused_by_owners(self, supplied: frozenset[Ref], excluded: frozenset[Ref]) -> frozenset:
+        """The records an owner answers for and refuses: inactive, or of
+        another trip. Nothing is asked where no owner answers."""
+        if self.trip_id is None or self.revision is None:
+            return frozenset()
+        return frozenset(
+            ref
+            for ref in supplied - excluded
+            if ref.kind in refs.registered()
+            and refs.resolve(self.trip_id, ref, revision=self.revision).verdict
+            in (refs.Verdict.INACTIVE, refs.Verdict.DANGLING)
+        )
 
     def bands_for(self, component_type: str, role: str) -> frozenset[str]:
         """The capacity bands offered for a text of this type in this role,
@@ -341,6 +500,7 @@ __all__ = [
     "identity_of",
     "ref_of",
     "reference_key",
+    "subject_of",
     "supplied_in",
     "thaw",
 ]

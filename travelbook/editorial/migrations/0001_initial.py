@@ -5,6 +5,64 @@ import uuid
 import django.db.models.deletion
 from django.db import migrations, models
 
+# The tables of a plan are written once. The model refuses to change a row
+# and the query set refuses an update; the database repeats it for every
+# other path: an ``UPDATE`` is always refused, and a ``DELETE`` unless the
+# trip of the row was deleted or no longer exists. A replan is a new plan,
+# never a change of the old one (ADR-0032, item 6).
+
+FUNCTION = """
+CREATE OR REPLACE FUNCTION travelbook_editorial_written_once() RETURNS trigger
+SET search_path = pg_catalog, public
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    trip uuid;
+    deleted boolean;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        RAISE EXCEPTION 'editorial is written once: an UPDATE is refused'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF TG_TABLE_NAME = 'editorial_editorialplan' THEN
+        trip := OLD.trip_id;
+    ELSIF TG_TABLE_NAME = 'editorial_narrativeunit' THEN
+        SELECT p.trip_id INTO trip
+        FROM public.editorial_editorialplan p WHERE p.id = OLD.plan_id;
+    ELSE
+        SELECT p.trip_id INTO trip
+        FROM public.editorial_editorialplan p
+        WHERE p.id = (
+            SELECT u.plan_id FROM public.editorial_narrativeunit u WHERE u.id = OLD.unit_id
+        );
+    END IF;
+    SELECT NOT t.active INTO deleted FROM public.trips_trip t WHERE t.id = trip;
+    IF deleted IS NOT DISTINCT FROM FALSE THEN
+        RAISE EXCEPTION 'editorial leaves only with a deleted trip'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN OLD;
+END
+$$
+"""
+
+TRIGGER = """
+CREATE TRIGGER editorial_written_once_{name}
+    BEFORE UPDATE OR DELETE ON {table}
+    FOR EACH ROW EXECUTE FUNCTION travelbook_editorial_written_once()
+"""
+
+DROP_TRIGGER = "DROP TRIGGER IF EXISTS editorial_written_once_{name} ON {table}"
+DROP_FUNCTION = "DROP FUNCTION IF EXISTS travelbook_editorial_written_once()"
+
+# The plan names its trip directly; a unit and a text spec reach it through
+# the plan they belong to.
+TRIGGERED = (
+    ("plan", "editorial_editorialplan"),
+    ("unit", "editorial_narrativeunit"),
+    ("text", "editorial_narrativetext"),
+)
+
 
 class Migration(migrations.Migration):
     initial = True
@@ -24,6 +82,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("number", models.PositiveSmallIntegerField()),
+                ("job_id", models.UUIDField(null=True, unique=True)),
                 ("model_call_id", models.UUIDField()),
                 ("title", models.CharField(max_length=200)),
                 ("motif", models.CharField(blank=True, max_length=500)),
@@ -423,4 +482,12 @@ class Migration(migrations.Migration):
                 fields=("unit", "local_id"), name="editorial_text_local_id"
             ),
         ),
+        migrations.RunSQL(FUNCTION, DROP_FUNCTION),
+        *[
+            migrations.RunSQL(
+                TRIGGER.format(name=name, table=table),
+                DROP_TRIGGER.format(name=name, table=table),
+            )
+            for name, table in TRIGGERED
+        ],
     ]

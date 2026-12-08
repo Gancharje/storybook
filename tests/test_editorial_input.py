@@ -27,7 +27,7 @@ from travelbook.editorial.assembly import (
     system_text,
 )
 from travelbook.editorial.models import InputMode
-from travelbook.editorial.snapshot import Snapshot, thaw
+from travelbook.editorial.snapshot import KEYS, Snapshot, thaw
 from travelbook.gateway.interface import Prompt
 
 FIXTURES = handoff.FIXTURES / "editorial"
@@ -48,9 +48,14 @@ def rich() -> dict:
 
 
 def serialized(snapshot: dict) -> str:
-    """The snapshot as one JSON object, as compact as it goes, keys in order."""
+    """The snapshot as it is sent: the twelve keys of the contract, as one
+    JSON object, as compact as it goes, keys in order."""
     return json.dumps(
-        snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":"), sort_keys=True
+        {key: snapshot[key] for key in KEYS},
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
     )
 
 
@@ -183,12 +188,28 @@ def test_a_complete_snapshot_is_sent_as_it_is():
     source = build_input(sparse())
     assert isinstance(source, PlanInput)
     assert (source.input_mode, source.compaction) == (InputMode.COMPLETE, None)
-    assert json.loads(source.user) == sparse()
-    assert source.user == serialized(sparse())
+    assert json.loads(source.user) == {key: sparse()[key] for key in KEYS}
+    assert source.user == serialized({key: sparse()[key] for key in KEYS})
     assert source.system == system_text()
     assert source.prompt_version == prompt_version()
     assert source.schema_digest == loader.digest("l5_plan")
     assert source.schema_digest == handoff.baseline()["contracts/l5_plan.schema.json"]
+
+
+def test_only_the_twelve_keys_of_the_contract_are_sent():
+    """Whatever else the builder returned is not sent: the fixtures carry a
+    ``label``, and it does not reach the model -- complete, not as a
+    manifest."""
+    source = build_input(sparse())
+    sent = json.loads(source.user)
+    assert set(sent) == set(KEYS)
+    assert "label" not in sent and "SYNTHETIC TEST ONLY" not in source.user
+
+    snapshot = large()
+    _bound, source = manifests(snapshot)["loose"]
+    assert source.input_mode == InputMode.MANIFEST
+    assert set(json.loads(source.user)["snapshot"]) == set(KEYS)
+    assert "label" not in json.loads(source.user)["snapshot"]
 
 
 def test_the_input_hash_is_the_hash_of_what_was_sent_as_data():
@@ -273,7 +294,7 @@ def test_a_large_snapshot_goes_as_a_manifest_in_which_every_record_stays():
         assert source.compaction == facts | {"snapshot_hash": sha256(complete)}, name
 
 
-def test_the_less_room_the_more_is_cut_down_to_the_identifier_and_the_length():
+def test_the_less_room_the_more_is_cut_down_to_the_floor():
     snapshot = large()
     snapshot["photo_descriptions"][0]["where"] = "у" * KEEP_CHARS
     snapshot["photo_descriptions"][0]["note"] = "я" * (KEEP_CHARS + 1)
@@ -282,16 +303,18 @@ def test_the_less_room_the_more_is_cut_down_to_the_identifier_and_the_length():
         json.loads(source.user)["compact"]["cut_after_chars"] for _bound, source in found.values()
     ]
     # tight, middle, loose: the more room, the longer the beginnings, down to
-    # the identifier and the length at the smallest bound.
+    # KEEP_CHARS at the smallest bound.
     assert cuts == sorted(cuts), cuts
     assert cuts[0] < cuts[-1]
-    # At the smallest bound that fits, a long text is reduced to its length.
+    # At the smallest bound that fits, a long text keeps its beginning of
+    # KEEP_CHARS characters: nothing is cut down to nothing.
     _bound, tight = found["tight"]
-    assert json.loads(tight.user)["compact"]["cut_after_chars"] == CUT_LADDER[-1] == 0
+    assert json.loads(tight.user)["compact"]["cut_after_chars"] == CUT_LADDER[-1] == KEEP_CHARS
     photo = json.loads(tight.user)["snapshot"]["photo_descriptions"][0]
-    # A text of at most KEEP_CHARS characters is never cut; a longer one is.
+    # A text of at most KEEP_CHARS characters is never cut; a longer one
+    # keeps the first KEEP_CHARS of itself.
     assert photo["where"] == "у" * KEEP_CHARS
-    assert photo["note"] == {"beginning": "", "total_chars": KEEP_CHARS + 1}
+    assert photo["note"] == {"beginning": "я" * KEEP_CHARS, "total_chars": KEEP_CHARS + 1}
     assert all(str(ref) in tight.user for ref in Snapshot(snapshot).usable)
 
 
@@ -360,5 +383,106 @@ def test_a_snapshot_that_fits_not_even_compact_is_refused_before_anything_is_ask
     assert error.details == {
         "characters": len(serialized(snapshot)),
         "bound": 100,
-        "cut_after_chars": 0,
+        "cut_after_chars": KEEP_CHARS,
     }
+    # The reason says the count against the bound, in words as well.
+    assert str(len(serialized(snapshot))) in error.message
+    assert "against a bound of 100" in error.message
+
+
+# --- The ladder of a full trip ----------------------------------------------------
+
+
+def two_hundred_photos() -> dict:
+    """A synthetic trip of 200 photos, as the load of spec/01 goes: every
+    description and half of the answers carry a long text."""
+    text = SENTENCE * 40  # 1,520 characters
+    snapshot = rich()
+    snapshot["photo_descriptions"] = [
+        {
+            "asset_ref": f"asset:p{number:03d}",
+            "description": f"Фото {number}. " + text,
+            "observations": [],
+            "object_refs": [],
+        }
+        for number in range(1, 201)
+    ]
+    snapshot["raw_answers"] += [
+        {"answer_ref": f"answer:b{number:03d}", "status": "answered", "text": "Ответ. " + text}
+        for number in range(10, 110)
+    ]
+    return snapshot
+
+
+def at_each_rung(snapshot: dict):
+    """``(cut, bound, input)`` for every manifest the walk builds, and the
+    bound at which nothing fits any more. Each bound is one character below
+    the manifest before it; the facts name the bound, so a rung can appear
+    at a few neighbouring bounds, and the first manifest of each rung is
+    the one the test reads."""
+    bound = len(serialized(snapshot)) - 1
+    found = []
+    while True:
+        try:
+            source = build_input(snapshot, budget=bound)
+        except ApiError:
+            return found, bound
+        cut = json.loads(source.user)["compact"]["cut_after_chars"]
+        found.append((cut, bound, source))
+        bound = len(source.user) - 1
+
+
+def test_the_ladder_of_a_200_photo_trip_holds_the_bound_and_the_floor():
+    """The trip of 200 photos goes as a manifest at every rung of the
+    ladder: the bound holds, no reference and no photo is dropped, and the
+    share of the text the model still reads is exactly the one the rung
+    promises -- at the last rung, KEEP_CHARS of every beginning, never
+    nothing."""
+    snapshot = two_hundred_photos()
+    whole = len(serialized(snapshot))
+    descriptions = [item["description"] for item in snapshot["photo_descriptions"]]
+    total = sum(len(text) for text in descriptions)
+    found, dead_bound = at_each_rung(snapshot)
+
+    first_of_rung: dict[int, tuple[int, object]] = {}
+    for cut, bound, source in found:
+        first_of_rung.setdefault(cut, (bound, source))
+    assert list(first_of_rung) == list(CUT_LADDER)
+    for cut, (bound, source) in first_of_rung.items():
+        assert len(source.user) <= bound
+        assert source.input_mode == InputMode.MANIFEST
+        sent = json.loads(source.user)["snapshot"]
+        # Nothing is dropped: every photo is there, and every reference the
+        # snapshot supplies is still named in what was sent.
+        assert [item["asset_ref"] for item in sent["photo_descriptions"]] == [
+            item["asset_ref"] for item in snapshot["photo_descriptions"]
+        ]
+        assert all(str(ref) in source.user for ref in Snapshot(snapshot).usable)
+        # The share of the text left is the one the rung keeps: a text keeps
+        # min(cut, its length) characters, and the length of the whole is
+        # said next to it.
+        kept = 0
+        for item in sent["photo_descriptions"]:
+            description = item["description"]
+            if isinstance(description, dict):
+                assert set(description) == {"beginning", "total_chars"}
+                assert len(description["beginning"]) == min(cut, description["total_chars"])
+                kept += len(description["beginning"])
+            else:
+                kept += len(description)
+        assert kept == sum(min(cut, len(text)) for text in descriptions)
+        assert kept / total == sum(min(cut, len(text)) for text in descriptions) / total
+    # The last rung keeps KEEP_CHARS of a beginning and no bound below it
+    # fits: nothing is sent, nothing is paid.
+    last_cut, _bound, last = found[-1]
+    assert last_cut == KEEP_CHARS
+    tight = json.loads(last.user)["snapshot"]["photo_descriptions"][0]["description"]
+    assert tight["beginning"] == descriptions[0][:KEEP_CHARS]
+    with pytest.raises(ApiError) as caught:
+        build_input(snapshot, budget=dead_bound)
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert error.details["characters"] == whole
+    assert error.details["bound"] == dead_bound
+    assert error.details["cut_after_chars"] == KEEP_CHARS
+    assert "against a bound of" in error.message
