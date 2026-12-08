@@ -41,7 +41,30 @@
           "style": "title"
         },
         {
-          "id": "hero",
+          "id": "hero_full",
+          "rect_mm": [
+            14,
+            61,
+            152,
+            161
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ],
+            [
+              "V07",
+              "hero"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "hero_cap",
           "rect_mm": [
             14,
             61,
@@ -58,7 +81,7 @@
               "hero"
             ]
           ],
-          "required": true,
+          "required": false,
           "z_index": 10,
           "fit": "cover",
           "min_dpi": 300
@@ -99,7 +122,7 @@
           "same_subject_roles": [
             "caption"
           ],
-          "same_subject_as": "hero"
+          "same_subject_as": "hero_cap"
         }
       ],
       "decorations": [
@@ -122,14 +145,14 @@
       "id": "no_caption",
       "slots": [
         "title",
-        "hero"
+        "hero_full"
       ]
     },
     {
       "id": "captioned",
       "slots": [
         "title",
-        "hero",
+        "hero_cap",
         "cap"
       ]
     }

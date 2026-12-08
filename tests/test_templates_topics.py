@@ -79,10 +79,10 @@ _CAPTION = ("T03", "T04", "T05")
 _PICTURE = ("V01", "V10")  # V02/V03/V04 wait for PR-22, the table says so
 _EXPECTED_FILLERS = {
     "V01": {
-        "no_caption": {"title": _TITLE, "hero": ("V01", "V07")},
+        "no_caption": {"title": _TITLE, "hero_full": ("V01", "V07")},
         "captioned": {
             "title": _TITLE,
-            "hero": ("V01", "V07"),
+            "hero_cap": ("V01", "V07"),
             "cap": ("T02", "T03", "T04", "T05"),
         },
     },
@@ -294,12 +294,21 @@ def test_a_pr24_template_says_the_scope_the_plan_fills():
 def test_v01_carries_the_no_caption_and_the_captioned_choice():
     template = library.template("V01")
     assert choice_ids(template) == ("no_caption", "captioned")
-    assert [slot.id for slot in template.variant_slots("no_caption")] == ["title", "hero"]
-    assert [slot.id for slot in template.variant_slots("captioned")] == ["title", "hero", "cap"]
+    # the sparse choice fills the page with a full-height hero; the captioned
+    # choice keeps the shorter hero and its caption band -- the two heroes
+    # overlap on the page and live in different variants
+    assert [slot.id for slot in template.variant_slots("no_caption")] == ["title", "hero_full"]
+    assert [slot.id for slot in template.variant_slots("captioned")] == [
+        "title",
+        "hero_cap",
+        "cap",
+    ]
+    assert template.slot("hero_full").rect.overlaps(template.slot("hero_cap").rect)
+    assert template.slot("hero_full").rect.bottom == template.content_box[3]
     # the caption is bound to the hero's subject for the caption role only, so
     # the slot may still carry an impression or an intro of its own
     cap = template.slot("cap")
-    assert cap.same_subject_as == "hero"
+    assert cap.same_subject_as == "hero_cap"
     assert cap.same_subject_roles == ("caption",)
 
 
