@@ -31,7 +31,7 @@ from django.db.models import Prefetch
 
 from travelbook.catalog.refs import component_ref
 from travelbook.contracts.problems import refusal
-from travelbook.core.errors import conflict
+from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.models import (
     Manuscript,
@@ -335,6 +335,25 @@ def _specs_of(unit: NarrativeUnit, source: WriteInput) -> dict[str, NarrativeTex
     return specs
 
 
+SPEC_OF_ANOTHER_UNIT = "A block fills a text spec of the unit it was written for."
+
+
+def tied_specs(specs: dict[str, NarrativeText], unit: NarrativeUnit) -> dict[str, NarrativeText]:
+    """The text specs a manuscript may fill: those of its own unit. A spec of
+    another unit is refused (422 ``invalid_input``). The database cannot say
+    this -- the unit of a spec lives in another table, and a composite key
+    would remake the plan's models (ADR-0046) -- so the service says it,
+    before any block of the manuscript is made."""
+    strangers = sorted(name for name, spec in specs.items() if spec.unit_id != unit.pk)
+    if strangers:
+        raise unprocessable(
+            "invalid_input",
+            SPEC_OF_ANOTHER_UNIT,
+            {"unit_ref": str(unit_ref(unit)), "text_specs": strangers},
+        )
+    return specs
+
+
 def _blocks(
     trip,
     specs: dict[str, NarrativeText],
@@ -408,7 +427,7 @@ def apply_write(
             # of the trip takes its turn.
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
             unit = _unit_in_force(trip, source.ref, revision)
-            specs = _specs_of(unit, source)
+            specs = tied_specs(_specs_of(unit, source), unit)
             problems, read = read_write(response, source)
             if problems:
                 raise refusal(problems, message=MESSAGE)
@@ -464,6 +483,7 @@ def write_unit(
 
 __all__ = [
     "PROTECTED_MESSAGE",
+    "SPEC_OF_ANOTHER_UNIT",
     "apply_write",
     "brief_of",
     "manuscript_of",
@@ -471,6 +491,7 @@ __all__ = [
     "manuscript_result",
     "manuscript_view",
     "manuscripts_in_force",
+    "tied_specs",
     "uncited_protected",
     "with_blocks",
     "write_unit",
