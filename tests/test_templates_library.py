@@ -719,6 +719,37 @@ def test_a_refusal_names_the_file_and_the_json_path():
     assert problem.as_json()["code"] == "unknown_type"
 
 
+def test_a_refusal_names_no_absolute_path(tmp_path):
+    """Found by the second independent review (L10): the file of a problem
+    is named from the root of the repository, never absolutely."""
+    (problem,) = library.problems([FIXTURES / "case_unknown_type.json"])
+    assert problem.file == "tests/fixtures/templates/case_unknown_type.json"
+    assert not problem.file.startswith(("/", "C:"))
+    assert library.template("V00").path == "travelbook/publishing/templates/V00.json"
+    # a file outside the repository is named, not placed
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(b"{ not json")
+    (problem,) = library.problems([outside])
+    assert problem.file == "outside.json"
+
+
+def test_a_document_that_names_a_member_twice_is_refused(tmp_path):
+    """Found by the second independent review (L11): a duplicate key was
+    read silently as its last value."""
+    bad = tmp_path / "twice.json"
+    bad.write_bytes(b'{"id": "F64", "id": "F65", "version": "2"}')
+    assert codes_of(bad) == ["unreadable_json"]
+    # a duplicate nested two levels deep is refused as well
+    nested = tmp_path / "nested.json"
+    nested.write_bytes(
+        b'{"version": "2", "pages": [{"slots": [], "slots": []}], "id": "F67",'
+        b' "family": "test_case", "description": "SYNTHETIC TEST ONLY",'
+        b' "kinds": ["topic"], "page_side": "either", "page_count": 1,'
+        b' "density": "low", "style_version": "1"}'
+    )
+    assert codes_of(nested) == ["unreadable_json"]
+
+
 def test_a_library_error_carries_its_problems():
     paths = [FIXTURES / "case_unknown_type.json", FIXTURES / "case_bad_rect.json"]
     with pytest.raises(LibraryError) as raised:

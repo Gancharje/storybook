@@ -63,6 +63,8 @@ SCHEMA = TEMPLATES / "library.schema.json"
 STYLES_SCHEMA = TEMPLATES / "styles.schema.json"
 STYLES = TEMPLATES / "styles.json"
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
+# The root of the repository: what the refusal messages name a file against.
+ROOT = Path(__file__).resolve().parents[2]
 
 # The proof page, top-left origin, millimetres; the content box of v0.3.
 PAGE_MM = (180.0, 240.0)
@@ -386,20 +388,44 @@ def _no_constants(value: str):
     raise ValueError(f"{value} is not a number JSON may hold")
 
 
+def _no_duplicates(pairs):
+    """The ``object_pairs_hook`` of the strict reading: a document that names
+    a member twice is refused, never read as its last value (found by the
+    second review, L11)."""
+    seen = {}
+    for name, value in pairs:
+        if name in seen:
+            raise ValueError(f"the member {name!r} appears twice")
+        seen[name] = value
+    return seen
+
+
+def _where(path: Path) -> str:
+    """How the messages name a file: from the root of the repository, never
+    an absolute one (found by the second review, L10); a file outside the
+    root -- a test's temporary file -- by its name alone."""
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.name
+
+
 def _read(path: Path) -> tuple[dict | None, TemplateProblem | None]:
     try:
-        document = json.loads(path.read_bytes(), parse_constant=_no_constants)
+        document = json.loads(
+            path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+        )
     except OSError as error:
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", f"the file cannot be read: {error}"
+            "unreadable_json", _where(path), "$", f"the file cannot be read: {error}"
         )
     except ValueError as error:
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", f"the file is not JSON: {error}"
+            "unreadable_json", _where(path), "$", f"the file is not JSON: {error}"
         )
     if not isinstance(document, dict):
         return None, TemplateProblem(
-            "unreadable_json", str(path), "$", "the file is not a JSON object"
+            "unreadable_json", _where(path), "$", "the file is not a JSON object"
         )
     return document, None
 
@@ -424,7 +450,7 @@ def _schema_problems(path: Path, document: dict) -> list[TemplateProblem]:
         where = "$" + "".join(
             f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
-        found.append(TemplateProblem("schema_violation", str(path), where, error.message))
+        found.append(TemplateProblem("schema_violation", _where(path), where, error.message))
     return found
 
 
@@ -495,7 +521,7 @@ def _document(document: dict, path: Path) -> TemplateRecord:
         pages=pages,
         variants=variants,
         section=Section(token=section["token"], style=section["style"]) if section else None,
-        path=str(path),
+        path=_where(path),
     )
 
 
@@ -590,7 +616,7 @@ def _template_problems(
     found_problems: list[TemplateProblem] = []
 
     def refuse(code: str, at: str, message: str) -> None:
-        found_problems.append(TemplateProblem(code, str(path), at, message))
+        found_problems.append(TemplateProblem(code, _where(path), at, message))
 
     if found.page_side not in PAGE_SIDES:
         refuse("bad_page_side", "$.page_side", f"{found.page_side!r} is no page side")
@@ -882,7 +908,7 @@ def _template_problems(
 def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
     if not isinstance(document, dict) or not isinstance(document.get("styles"), dict):
         return [
-            TemplateProblem("bad_style_table", str(path), "$", "the style table is not a table")
+            TemplateProblem("bad_style_table", _where(path), "$", "the style table is not a table")
         ]
     problems: list[TemplateProblem] = []
     table = document["styles"]
@@ -897,13 +923,13 @@ def _styles_problems(document: object, path: Path) -> list[TemplateProblem]:
         where = "$" + "".join(
             f"[{part}]" if isinstance(part, int) else f".{part}" for part in error.absolute_path
         )
-        problems.append(TemplateProblem("schema_violation", str(path), where, error.message))
+        problems.append(TemplateProblem("schema_violation", _where(path), where, error.message))
     for token, entry in table.items():
         if not _well_formed(entry):
             problems.append(
                 TemplateProblem(
                     "bad_style_entry",
-                    str(path),
+                    _where(path),
                     f"$.styles.{token}",
                     "a style entry needs a font, a pinned file, a size, a leading and a colour",
                 )
@@ -983,7 +1009,7 @@ def problems(
             collected.append(
                 TemplateProblem(
                     "duplicate_template_id",
-                    str(path),
+                    _where(path),
                     "$.id",
                     f"the id {template.id!r} is already claimed by {seen_ids[template.id].path}",
                 )
@@ -1000,11 +1026,15 @@ def _as_library(
 ) -> Library:
     templates = {}
     for path in _template_paths(paths):
-        document = json.loads(path.read_bytes(), parse_constant=_no_constants)
+        document = json.loads(
+            path.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+        )
         template = _document(document, path)
         templates[template.id] = template
     source = STYLES if styles_path is None else styles_path
-    styles_document = json.loads(source.read_bytes(), parse_constant=_no_constants)
+    styles_document = json.loads(
+        source.read_bytes(), parse_constant=_no_constants, object_pairs_hook=_no_duplicates
+    )
     return Library(MappingProxyType(templates), MappingProxyType(_styles_table(styles_document)))
 
 
