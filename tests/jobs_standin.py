@@ -136,12 +136,10 @@ class Queue:
     ):
         revision = trip.current_revision if revision is None else revision
         key = self.logical_key(trip, operation, payload, revision, prompt_version, config_version)
-        # A stale or a cancelled job does not hold its key: what was stopped
-        # may be asked for again. Any other job does, failed or done.
-        found = next(
-            (job for job in self.jobs if job.key == key and job.status not in (STALE, CANCELLED)),
-            None,
-        )
+        # A job that exists is answered as it is, whatever its state -- ended
+        # or not -- as the runner answers it: only its retry makes it run
+        # again.
+        found = next((job for job in self.jobs if job.key == key), None)
         if found is not None:
             return found, False
         job = Job(trip, operation, payload, revision, key)
@@ -154,10 +152,15 @@ class Queue:
     def progress(self, trip) -> dict:
         return {"jobs": [job.report() for job in self.jobs if job.trip_id == trip.id]}
 
-    def retry(self, job) -> Job:
-        found = self._find(job)
-        if found.status != FAILED:
-            raise errors.conflict("Only a step that failed can be tried again.")
+    def retry(self, trip, job_id) -> Job:
+        """Make the failed job run again -- a failed one, a cancelled one and
+        a stale one of the revision in force, as the runner allows; the
+        attempts are kept and nothing else is restarted."""
+        found = self._find(job_id)
+        if found.status in (QUEUED, RUNNING, DONE):
+            raise errors.conflict("Only a step that ended can be tried again.")
+        if found.trip_id != trip.id or found.revision != trip.current_revision:
+            raise errors.conflict("The job was made for another revision of the trip.")
         found.status, found.error = QUEUED, None
         self.retried.append(found.id)
         return found

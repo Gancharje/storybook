@@ -707,13 +707,11 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
     run.drain()
     repairs = {job.payload["unit_ref"]: job for job in run.repairs()}
     assert (repairs[first].status, repairs[run.ref("u02")].status) == (FAILED, DONE)
-    # The review of the round was delivered while the repair of the first unit
-    # was still out: that delivery ends stale, and asks nothing -- the step
-    # that ends the waiting asks for the review again under the same key.
-    first_review, early = run.reviews()
-    assert (first_review.status, early.status) == (DONE, STALE)
-    assert early.result is None
-    assert run.asked("l5_review") == ["global"]  # the second delivery asked nothing yet
+    # The review of the round is asked for by the step that ends it: while
+    # the repair of the first unit has no text, no review job exists at all.
+    (first_review,) = run.reviews()
+    assert first_review.status == DONE
+    assert run.asked("l5_review") == ["global"]
     state = run.state()
     assert (state["status"], state["ready"]) == ("failed", False)
     assert state["flow"]["failed"]["operation"] == "l5_write"
@@ -726,6 +724,55 @@ def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_fo
         services.retry_failed(run.trip)
     assert (caught.value.status, run.queue.retried) == (409, [])
     assert run.state()["ready"] is False
+
+
+def test_a_review_delivered_before_its_round_is_over_ends_stale_and_the_round_reaches_it(
+    runner,
+):
+    """Two repairs and two workers: the review is delivered while the first
+    repair is still out, and ends stale -- and, the runner answering an ended
+    job as it is, the step that ends the round is answered with that job and
+    asks for its retry: the review runs, and a second review row exists."""
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("generic_filler", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        ),
+        CLEAN,
+    )
+    run.run(run.reviews()[0])  # decides a repair for each unit
+    plan = services.current_plan(run.trip)
+    # The raced delivery of the round's review, while the repair of the first
+    # unit is still out: the guard ends it stale, and nothing is asked.
+    early, created = run.stands.jobs.enqueue(
+        run.trip, operation="l5_review", payload={"plan_id": str(plan.id), "after": 1}, revision=1
+    )
+    assert created is True
+    run.run(early)
+    assert (early.status, early.result) == (STALE, None)
+    assert run.asked("l5_review") == ["global"]
+    # The second worker finishes the repair of the second unit first: the
+    # round still waits for the first, and asks for nothing.
+    run.write("u02", another_title())
+    run.run(run.repairs()[1])
+    (early,) = [job for job in run.jobs("l5_review") if job.payload.get("after") == 1]
+    assert early.status == STALE  # the round's review is the one stale job
+    # The last repair completes the round: its enqueue is answered with the
+    # stale job, and the flow asks for its retry.
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.run(run.repairs()[0])
+    assert run.queue.retried == [early.id]
+    assert early.status == QUEUED
+    run.drain()
+    assert (early.status, early.result["state"]) == (DONE, "ready")
+    _first, again = Review.objects.order_by("number")
+    assert (again.issues, again.missing) == ([], [])
+    assert run.state()["ready"] is True
+    assert run.asked("l5_review") == ["global", "global"]
 
 
 def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried_again(runner):
