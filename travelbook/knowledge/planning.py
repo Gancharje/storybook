@@ -51,7 +51,7 @@ from django.db import IntegrityError, connection, transaction
 from travelbook.contracts.checks import SCOPE_KINDS
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
-from travelbook.core.errors import CONFLICT, ApiError
+from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.core.refs import KINDS, Ref
 from travelbook.knowledge import analysis, corrections, grouping, l1, l2, l3, refs, services
 from travelbook.knowledge.models import (
@@ -149,7 +149,9 @@ def snapshot(
     The plan of the whole trip is made under the reserved trip scope; a call
     about a branch names its scope, which must be a topic in force or a
     memory of the trip (``ValueError`` otherwise: that is a mistake of the
-    caller, not of a model).
+    caller, not of a model). A hero the trip cannot show -- an active photo it
+    is, so an excluded one is none -- is the named refusal ``plan_input``, not
+    retryable (L6): no call is paid for an input that makes no valid plan.
     """
     barred = corrections.state(trip).excluded
     l1_versions = l1_versions or analysis.versions_in_force()
@@ -203,7 +205,16 @@ def snapshot(
     heroes = tuple(selected_heroes)
     unknown = [hero for hero in heroes if hero not in assets]
     if unknown:
-        raise ValueError("a hero chosen is an active photo of the trip: " + ", ".join(unknown))
+        # Not a mistake of the caller to be asked again (L6): a hero that is
+        # no asset of the input -- an excluded photo, a removed one -- makes no
+        # valid plan, and the refusal says so without a retry.
+        raise ApiError(
+            "plan_input",
+            "a hero chosen is an active photo of the trip: " + ", ".join(unknown),
+            UNPROCESSABLE,
+            {"heroes": unknown},
+            retryable=False,
+        )
     memories = frozenset(
         str(refs.memory_ref(memory))
         for memory in Memory.objects.filter(trip_id=trip.id, active=True)

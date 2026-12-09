@@ -1076,11 +1076,49 @@ def test_the_input_names_the_heroes_chosen_so_far_and_the_budget_that_remains(bo
         9,
     )
     assert book.aliases[P02] in found.shown.heroes
-    # A hero is an active photo of the trip: nothing else is one.
-    with pytest.raises(ValueError, match="active photo"):
-        planning.snapshot(trip, grouping.versions_in_force(), selected_heroes=["asset:ghost"])
-    with pytest.raises(ValueError, match="active photo"):
-        planning.snapshot(trip, grouping.versions_in_force(), selected_heroes=[MEMORY])
+    # A hero is an active photo of the trip: nothing else is one. The refusal
+    # is the named one (L6) -- a runner does not ask the same input again.
+    for hero in ("asset:ghost", MEMORY):
+        with pytest.raises(ApiError) as caught:
+            planning.snapshot(trip, grouping.versions_in_force(), selected_heroes=[hero])
+        assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+            "plan_input",
+            UNPROCESSABLE,
+            False,
+        )
+
+
+def test_a_hero_the_person_excluded_later_is_a_named_refusal(book):
+    """A hero the person excluded after it was chosen is no asset of the input
+    (L6): the refusal is the named ``plan_input``, not retryable -- what the
+    runner answers by planning again, not by asking the same input twice."""
+    from travelbook.knowledge import corrections
+
+    found = planning.snapshot(
+        book.trip,
+        grouping.versions_in_force(),
+        selected_heroes=[book.aliases[P02]],
+    )
+    assert book.aliases[P02] in found.shown.assets  # the setup: a hero the trip shows
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P02],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    with pytest.raises(ApiError) as caught:
+        planning.snapshot(
+            book.trip,
+            grouping.versions_in_force(),
+            selected_heroes=[book.aliases[P02]],
+        )
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "plan_input",
+        UNPROCESSABLE,
+        False,
+    )
+    assert caught.value.details == {"heroes": [book.aliases[P02]]}
 
 
 def test_a_call_about_a_branch_names_its_scope_and_the_plan_it_hangs_on(book):
