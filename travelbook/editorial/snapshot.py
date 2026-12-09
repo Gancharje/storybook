@@ -165,8 +165,10 @@ class _Placed:
         shape is emptied and named. Lists and objects keep their shape, item by
         item; numbers and booleans are not texts (SN11: an object is walked,
         never passed as it is). The KEYS of an object are scanned like values
-        are (Q10): a key that carries a shape is emptied and named, and what
-        stood under it keeps its place."""
+        are (Q10): a key that carries a shape is emptied and named by the place
+        it rode in on, never by itself -- the key must not reach the model
+        through the diagnostic (W4) --, and what stood under it keeps its
+        place, named the same way."""
         if isinstance(value, str):
             code = _private(value)
             if code is not None:
@@ -177,7 +179,7 @@ class _Placed:
             return [self.scan(item, ref, f"{field}[{index}]") for index, item in enumerate(value)]
         if isinstance(value, dict):
             carried = {}
-            for name, item in value.items():
+            for index, (name, item) in enumerate(value.items()):
                 if not isinstance(name, str):
                     carried[name] = item
                     continue
@@ -185,8 +187,9 @@ class _Placed:
                 if code is None:
                     carried[name] = self.scan(item, ref, f"{field}.{name}")
                     continue
-                self.items.append({"code": code, "ref": ref, "detail": f"{field}.{name}"})
-                carried[""] = self.scan(item, ref, f"{field}.{name}")
+                place = f"{field}[key {index}]"
+                self.items.append({"code": code, "ref": ref, "detail": place})
+                carried[""] = self.scan(item, ref, place)
             return carried
         return value
 

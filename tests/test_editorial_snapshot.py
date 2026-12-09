@@ -577,13 +577,15 @@ def test_a_file_a_title_a_number_and_a_name_are_no_address():
 
 def test_a_key_in_a_dict_key_is_emptied():
     """A key of the private storage that rides as the key of a dict is emptied
-    and named, like a value is (Q10)."""
+    and named, like a value is (Q10) -- named by the place it rode in on, and
+    never by itself: the key must not reach the model through the diagnostic
+    (W4)."""
     key = storage.new_key(uuid.uuid4(), "original", "jpg")
     placed = snapshot._Placed([])
     carried = placed.scan({"город": {key: "тихий"}}, "memory:1", "payload")
     assert carried == {"город": {"": "тихий"}}
     assert placed.items == [
-        {"code": "storage_key", "ref": "memory:1", "detail": f"payload.город.{key}"}
+        {"code": "storage_key", "ref": "memory:1", "detail": "payload.город[key 0]"}
     ]
 
 
