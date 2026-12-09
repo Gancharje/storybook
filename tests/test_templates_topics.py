@@ -583,25 +583,22 @@ def test_a07_carries_the_no_meta_choice_so_the_optional_type_stays_optional():
     assert template.slot("meta").required is False
 
 
-def test_a_slot_fed_only_by_optional_types_is_omitted_by_a_variant():
-    """M4: a type the catalogue calls optional (a book may go without it)
-    never becomes mandatory through a slot of these pages: a slot whose
-    accepted pairs all name optional types is omitted by some declared
-    variant."""
+def test_a_slot_a_variant_omits_is_not_required():
+    """M4: no choice of these pages forces a type the book may go without.
+    The catalogue names no optional type since PR-19's final rules ("no
+    type is required or optional of its own", ADR-0048): whether a book may
+    go without a slot is the chosen variant's business, and the loader
+    already refuses a required slot outside a variant
+    (`missing_required_slot`). What is this PR's own to pin: over the ten
+    new pages, a slot a declared choice omits (A07's `no_meta`, V01's
+    `no_caption`, A08's `no_header` among them) is never required."""
     for template_id in NEW_IDS:
         template = library.template(template_id)
         for slot in template.page().slots:
-            types = {pair_type for pair_type, _ in slot.pairs}
-            if not types or not all(
-                catalog_rules.rules()[pair_type].optional for pair_type in types
+            if template.variants and any(
+                slot.id not in variant.slots for variant in template.variants
             ):
-                continue
-            assert template.variants, (template_id, slot.id)
-            assert slot.required is False, (template_id, slot.id)
-            assert any(slot.id not in variant.slots for variant in template.variants), (
-                template_id,
-                slot.id,
-            )
+                assert slot.required is False, (template_id, slot.id)
 
 
 # -- what fills the slots: the tables ----------------------------------------
