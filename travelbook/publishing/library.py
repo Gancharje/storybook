@@ -110,6 +110,11 @@ SECTION_TOKENS = ("topic", "episode")
 # The families whose pages are the book's own service, counted separately
 # from the narrative units (spec/04 line 39): they declare no unit kind.
 SERVICE_FAMILIES = ("service", "padding")
+# The one family an empty variant is a choice of: the padding page of P04
+# selects nothing by design, and the same declared-empty variant on any
+# content template is refused (the merge ruling MG1; PR-24's
+# ``empty_variant`` everywhere else).
+PADDING_FAMILY = "padding"
 # The catalogue's aspect ranges, parsed from ``format_geometry`` ("2:1-4:1"
 # and kin; a type whose geometry names no range -- I05, "the slot's own
 # geometry" -- is checked against none). The aspect a window implies for the
@@ -1259,14 +1264,16 @@ def _template_problems(
                 )
                 continue
             if not variant.slots:
-                # found by the third review (L-i): an empty variant was a
-                # selectable choice of nothing; a padding page is PR-25's
-                # own template kind, not a variant
-                refuse(
-                    "empty_variant",
-                    variant_at,
-                    f"the variant {variant.id!r} carries no slot",
-                )
+                # found by the third review (L-i), decided by the merge
+                # ruling MG1: an empty variant is the padding family's
+                # alone -- P04's `padding` choice is a page that selects
+                # nothing by design; on any content template it is refused
+                if found.family != PADDING_FAMILY:
+                    refuse(
+                        "empty_variant",
+                        variant_at,
+                        f"the variant {variant.id!r} carries no slot",
+                    )
                 continue
             seen.add(variant.id)
             chosen = set(variant.slots)

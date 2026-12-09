@@ -1240,6 +1240,19 @@ def test_an_empty_variant_is_refused_at_load():
     assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
 
 
+def test_an_empty_variant_is_a_choice_that_selects_nothing():
+    """The merge ruling MG1 decides the collision of the two lanes: an
+    empty variant is the PADDING FAMILY's alone. P04's `padding` choice
+    loads and selects nothing -- a book page that carries nothing is a
+    real choice -- and the same empty variant on a content template (this
+    fixture, family `test_case`) is still refused `empty_variant` at
+    load, PR-24's rule unchanged."""
+    padding = library.template("P04")
+    assert "padding" in padding.variant_ids()
+    assert padding.variant_slots("padding") == ()
+    assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
+
+
 def test_a_template_without_variants_keeps_the_one_implicit_default():
     template = library.template("V00")
     assert template.variants == ()
