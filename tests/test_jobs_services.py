@@ -677,9 +677,7 @@ def test_the_road_is_free_when_the_running_lease_has_expired(
     assert services.older_running(again, operation=operation) is False
 
 
-def test_another_operation_or_another_trip_never_holds_the_road(
-    trip, broker, frozen, handlers
-):
+def test_another_operation_or_another_trip_never_holds_the_road(trip, broker, frozen, handlers):
     """The road is one trip and one operation's alone: another operation of
     the same trip, and the same operation on another trip, never make a job
     defer."""
