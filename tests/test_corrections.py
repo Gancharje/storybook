@@ -25,7 +25,7 @@ from travelbook.interview.models import Answer
 from travelbook.knowledge import corrections
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Correction, Memory, Plan
+from travelbook.knowledge.models import Correction, Funnel, Memory, Plan, Stage, Variant
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
@@ -449,6 +449,35 @@ def test_a_corrected_memory_takes_the_plans_that_used_it_out_of_force(fresh):
     assert plan.status == "accepted"
     receipt = correct(book, memory_ref(memory))
     assert receipt["invalidated"]["plans"] == [str(plan.id)]
+    assert corrections.invalidated_plans(book.trip) == [plan]
+
+
+def test_a_plan_is_named_through_a_variant_that_holds_the_photo(fresh):
+    """A photo only a variant of the plan offers names the plan through the
+    variant (Q1, L2): excluded from the book, the plan stands for a corpus
+    that no longer stands. The funnel is about no record the command names;
+    the variant's photo choice is."""
+    book = fresh
+    _memory, plan = a_memory_plan(book)
+    funnel = Funnel.objects.get(plan=plan, local_id="f01")
+    stage = Stage.objects.get(funnel=funnel, stage=1)
+    Variant.objects.create(
+        trip=book.trip,
+        revision=funnel.revision,
+        funnel=funnel,
+        stage=stage,
+        position=99,
+        local_id="photo_pick",
+        guard_option_ids=[],
+        kind="single",
+        question="Который снимок?",
+        options=[],
+        photo_ids=[book.uploads[0]],
+        photo_context_only=False,
+        next_stage=None,
+    )
+    assert corrections.invalidated_plans(book.trip) == []
+    exclude(book, book.uploads[0])
     assert corrections.invalidated_plans(book.trip) == [plan]
 
 
