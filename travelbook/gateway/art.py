@@ -313,15 +313,26 @@ def read_output(payload: str | None, *, width: int, height: int) -> tuple[bytes,
     ):
         raise _Refused("the picture does not decode as the picture it says it is") from None
 
+    # Every mode becomes one the rebuild can carry the colours of, as
+    # ``artwork/images.py::_plain`` does: a palette PNG keeps the colours its
+    # palette names -- the indices alone are not the picture (M3).
     if "A" in picture.getbands() or (picture.mode == "P" and "transparency" in picture.info):
         picture = picture.convert("RGBA")
+    elif picture.mode not in ("RGB", "L"):
+        if picture.mode.startswith("I;16"):
+            # Sixteen bits hold too much for a shade: the high byte is it.
+            picture = picture.convert("I").point(lambda value: value * (1 / 256)).convert("L")
+        elif picture.mode in ("1", "I", "F"):
+            picture = picture.convert("L")
+        else:
+            picture = picture.convert("RGB")
     alpha_channel = "A" in picture.getbands()
     transparent = False
     if alpha_channel:
         lowest, _highest = picture.getchannel("A").getextrema()
         transparent = lowest < 255
-    # What is stored is rebuilt from the pixels: nothing the provider put
-    # around them -- a comment, a profile, text chunks -- is kept.
+    # What is handed back is rebuilt from the pixels: nothing the provider
+    # put around them -- a comment, a profile, text chunks -- is kept.
     clean = PillowImage.frombytes(picture.mode, picture.size, picture.tobytes())
     buffer = io.BytesIO()
     clean.save(buffer, "PNG", compress_level=PNG_LEVEL)

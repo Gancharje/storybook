@@ -824,6 +824,22 @@ def test_the_alpha_is_not_claimed_where_there_is_none(settings, tmp_path, trip):
         assert read.format == "PNG" and read.size == (8, 8)
 
 
+def test_a_palette_picture_is_read_as_the_colours_it_carries(settings, tmp_path, trip):
+    """M3: a PNG of mode ``P`` keeps its palette through the reading -- the
+    bytes are built from the colours it carries, never from bare indices."""
+    palette = PillowImage.new("P", (8, 8))
+    palette.putpalette([40, 96, 160] * 256)
+    buffer = io.BytesIO()
+    palette.save(buffer, "PNG")
+    picture, facts = art.read_output(
+        base64.b64encode(buffer.getvalue()).decode("ascii"), width=8, height=8
+    )
+    assert facts == {"alpha_channel": False, "transparent_pixels": False}
+    with PillowImage.open(io.BytesIO(picture)) as read:
+        assert read.format == "PNG" and read.size == (8, 8)
+        assert read.convert("RGB").getpixel((0, 0)) == (40, 96, 160)
+
+
 # --- The gates of the road -----------------------------------------------------------------
 
 
