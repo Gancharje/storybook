@@ -9,6 +9,8 @@ itself. The request rows a correction excludes are written as the tests' own
 stand-in for the producers (PR-19 owns their lifecycle). No model is called.
 """
 
+from datetime import timedelta
+
 import pytest
 
 from tests import l4 as mine
@@ -446,6 +448,36 @@ def test_the_state_folds_the_rows_in_the_order_they_were_written(book):
     assert ref in state.protected  # the last protection stands
     assert ref in state.excluded  # an exclusion has no way back
     assert state.corrected == {}
+
+
+def test_the_state_folds_by_the_revision_each_command_made(book, monkeypatch):
+    """A wall clock that steps back does not let an earlier protection win
+    over a later withdrawal: the fold goes by the revision each command made
+    (SN12). The withdrawal here is written after the protection, and carries
+    an earlier moment of the day."""
+    from django.utils import timezone as django_timezone
+
+    memory = memory_of(book, story_of(book))
+    ref = memory_ref(memory)
+    corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    written = django_timezone.now()
+    monkeypatch.setattr(django_timezone, "now", lambda: written - timedelta(hours=1))
+    corrections.create(
+        book.trip,
+        action="unprotect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    state = corrections.state(book.trip)
+    assert ref in state.withdrawn  # the later command wins, by its revision
+    assert ref not in state.protected
 
 
 def test_a_hero_is_withdrawn_by_name(book):

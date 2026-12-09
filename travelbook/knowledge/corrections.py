@@ -37,8 +37,9 @@ correction, an excluded memory is a memory the book may not use -- both stay
 in the corpus of the snapshot, the one with its correction carried alongside,
 the other named among the excluded references.
 
-The state a record stands in is read by folding the rows of its reference in
-the order they were written (``state``): the last protection or withdrawal
+The state a record stands in is read by folding the rows of its reference by
+the revision each command made (``state``, SN12 -- a wall clock may step
+back, the revision a command made cannot): the last protection or withdrawal
 wins, an exclusion has no way back, and the newest correction is the one the
 snapshot carries. The person's own selections -- the photo chosen as a hero --
 reach the reader as they are read from the interview: a hero is protected
@@ -212,13 +213,17 @@ def plans_using(trip, cited: Iterable[str]) -> list[Plan]:
 
 
 def state(trip) -> State:
-    """What the commands of the person say now: the rows of the trip folded in
-    the order they were written. Reads only."""
+    """What the commands of the person say now: the rows of the trip folded by
+    the revision each command made (SN12) -- the wall clock of a row may step
+    back, the revision it made cannot. The last protection or withdrawal wins,
+    an exclusion has no way back, and the newest correction is the one the
+    snapshot carries. Reads only."""
     protected: set[str] = set()
     withdrawn: set[str] = set()
     excluded: set[str] = set()
     corrected: dict[str, Correction] = {}
-    for row in Correction.objects.filter(trip_id=trip.id).order_by("created_at", "pk"):
+    rows = Correction.objects.filter(trip_id=trip.id).order_by("revision__number", "pk")
+    for row in rows:
         ref = row.target_ref
         if row.action == PROTECT:
             protected.add(ref)
