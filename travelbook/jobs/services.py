@@ -377,6 +377,30 @@ def payload_of_latest(trip, operation: str) -> dict:
     return dict(row) if row is not None else {}
 
 
+def latest_of(trip, operation: str) -> dict | None:
+    """The newest job of one operation on the trip, as the API and the page
+    see it (``FIELDS``); None when the trip has none."""
+    row = (
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .order_by("-created_at", "-pk")
+        .values(*FIELDS)
+        .first()
+    )
+    return _summary(row) if row is not None else None
+
+
+def lease_is_ours(job: Job) -> bool:
+    """Whether the worker that holds ``job`` in memory still holds its lease
+    in the database: the row is running and names the same worker. A handler
+    asks before it pays again, and stops when the answer is no."""
+    row = Job.objects.filter(
+        pk=job.pk,
+        status=Status.RUNNING,
+        lease_owner=getattr(job, "lease_owner", "") or "",
+    ).exists()
+    return row
+
+
 def progress(trip) -> dict:
     """Where the jobs of the trip are, read from the database alone: how many
     are in each status, the ones running, the ones failed with what the person
@@ -595,6 +619,8 @@ __all__ = [
     "input_hash",
     "job_payload",
     "jobs_of",
+    "latest_of",
+    "lease_is_ours",
     "pause",
     "payload_of_latest",
     "progress",

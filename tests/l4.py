@@ -14,7 +14,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
+
+from django.utils import timezone
 
 from tests.test_interview_kit import (
     P01,
@@ -33,6 +36,7 @@ from tests.test_interview_kit import (
 from tests.test_interview_kit import (
     services as interview,
 )
+from travelbook.jobs import models as job_models
 from travelbook.jobs import services as jobs
 from travelbook.knowledge import l4, l4_job
 from travelbook.knowledge import services as knowledge
@@ -48,7 +52,9 @@ STORY_TEXT = "Мы сидели у воды, пока не стемнело, и 
 @dataclass
 class Job:
     """A job as its handler sees it (``jobs.interface.Job``): the answers of
-    its boundary in the payload, the revision it was made for, the attempt."""
+    its boundary in the payload, the revision it was made for, the attempt,
+    and the lease the worker holds -- the handler asks for it before it pays,
+    and keeps its checkpoints with the job."""
 
     trip: object
     payload: Mapping = field(default_factory=dict)
@@ -56,15 +62,64 @@ class Job:
     attempts: int = 1
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     result: Mapping = field(default_factory=dict)
+    lease_owner: str = ""
+
+    @property
+    def pk(self):
+        """What the services read off the row the runner claimed."""
+        return self.id
+
+    def backed(self, row) -> Job:
+        """The job as the worker that claimed ``row`` holds it."""
+        self.id = row.id
+        self.lease_owner = row.lease_owner
+        self.result = dict(row.result or {})
+        return self
 
 
 def run(trip, payload, gateway, *, revision=None, **job) -> dict:
     """The handler of L4 on a job of these answers, against a stand-in of the
     gateway. The job is made for the revision in force, unless the test names
-    another one."""
+    another one. The stand-in stands in a real row of the jobs table --
+    running, with this lane's lease -- because the handler honours the lease
+    before it pays and keeps its checkpoints with the job."""
     made_for = trip.current_revision if revision is None else revision
+    versions = l4.Versions.current(MODEL)
+    attempts = job.pop("attempts", 1)
+    held_until = timezone.now() + timedelta(seconds=3600)
+    row, _ = job_models.Job.objects.update_or_create(
+        trip=trip,
+        revision=made_for,
+        operation=l4.OPERATION,
+        input_hash=jobs.input_hash(payload),
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+        defaults={
+            "payload": dict(payload),
+            "status": "running",
+            "lease_owner": "lane-test",
+            "lease_expires_at": held_until,
+            "attempts": attempts,
+            "max_attempts": 4,
+            "retryable": False,
+            "error": "",
+            "error_code": "",
+            "reason": "",
+            "retry_after": None,
+            "finished_at": None,
+        },
+    )
     return l4_job.make_handler(gateway, model_id=MODEL)(
-        Job(trip=trip, payload=payload, revision=made_for, **job)
+        Job(
+            trip=trip,
+            payload=payload,
+            revision=made_for,
+            attempts=attempts,
+            id=row.id,
+            result=dict(row.result or {}),
+            lease_owner=row.lease_owner,
+            **job,
+        )
     )
 
 

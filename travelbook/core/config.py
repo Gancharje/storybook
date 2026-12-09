@@ -47,6 +47,8 @@ _POSITIVE_CAPS = (
     "JOBS_RETRY_BASE_SECONDS",
     "JOBS_RETRY_MAX_SECONDS",
     "JOBS_RESEND_AFTER",
+    # The context budget of one call of L4 (PR-13), in estimated tokens.
+    "L4_INPUT_TOKENS",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's

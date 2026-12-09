@@ -15,15 +15,17 @@ import json
 import pytest
 from django.test import override_settings
 
+from tests import handoff
 from tests import l4 as mine
 from tests.l1 import Gateway
 from tests.l2 import Model
 from tests.test_interview_kit import Book, new_key
 from tests.test_interview_kit import models_in_settings as models_in_settings
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import ApiError, UNPROCESSABLE
 from travelbook.interview import services
 from travelbook.knowledge import l2, l4
-from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory
+from travelbook.knowledge import refs
+from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory, ObjectCandidate
 
 pytestmark = pytest.mark.django_db
 
@@ -104,6 +106,60 @@ def memory_ref(memory) -> str:
     from travelbook.knowledge import refs
 
     return str(refs.memory_ref(memory))
+
+
+# --- The handoff's own example (A1 of the review) -----------------------------------
+
+
+def test_the_handoff_example_applies_end_to_end(world):
+    """``handoff.example("l4")``, with its references named after the trip's
+    real records -- the answer of the example names a claim scoped to the
+    memory the same response creates (``memory:m01``): the memories stand
+    before the claims, the claims are linked to them, and the requests cite
+    what stands. One logical call, for the one chunk."""
+    story = [entry for entry in world.read.entries if entry.kind == "story"][0]
+    object_ref = str(refs.object_ref(ObjectCandidate.objects.filter(trip=world.trip).first()))
+    response = handoff.substitute(
+        handoff.example("l4"),
+        {
+            "answer:a05": story.ref,
+            "topic:food": world.aliases["topic:food"],
+            "asset:p02": world.aliases["asset:p02"],
+            "object:vendor": object_ref,
+        },
+    )
+    # The excerpt of the example names the story the claim now cites.
+    response["claims"][0]["exact_excerpt"] = "продавец предложил самим приготовить блинчик"
+    gateway = Gateway(response)
+    payload = {
+        "answers": [
+            {"ref": entry.ref, "funnel": entry.funnel, "stage": entry.stage}
+            for entry in world.read.entries
+        ],
+        "spent_steps": 0,
+        "stopped": False,
+        "finished": True,
+    }
+    result = mine.run(world.trip, payload, gateway)
+
+    assert result["asked"] is True and gateway.calls == 1
+    assert result["covered"] == len(world.read.entries)
+    extraction = mine.applied(world.trip)
+    assert extraction.counts == {
+        "claims": 1,
+        "claims_duplicate": 0,
+        "memories_created": 1,
+        "memories_updated": 0,
+        "requests": 1,
+    }
+    [memory] = Memory.objects.filter(trip=world.trip, summary__icontains="блинчик")
+    [claim] = Claim.objects.filter(trip=world.trip, predicate="offered_to_cook")
+    # The claim of the example is scoped to the memory of the same response.
+    assert claim.scope_ref == str(refs.memory_ref(memory))
+    assert claim in memory.claims.all()
+    [asked] = world.trip.component_requests.filter(producer="L4")
+    assert asked.payload["memory_ref"] == str(refs.memory_ref(memory))
+    assert extraction.action["type"] == "finish_interview"
 
 
 # --- What a run writes ----------------------------------------------------------
@@ -333,9 +389,10 @@ def every_chunk(answer) -> Model:
 
 
 def budget_between(world) -> int:
-    """A budget the whole input does not fit and each chunk does: between the
-    largest chunk and the whole input, as the estimate measures them. The read
-    is taken now, with every answer the trip holds."""
+    """A setting the whole input does not fit and each chunk does: between
+    the largest chunk and the whole input, as the estimate measures them,
+    plus the output reserve that ``context_budget`` holds back. The read is
+    taken now, with every answer the trip holds."""
     read = mine.pending_of(world)
 
     def size(entries, current=None):
@@ -350,11 +407,11 @@ def budget_between(world) -> int:
     largest = max(size(entries, name) - base for name, entries in groups.items())
     whole = size(read.entries)
     assert largest < whole - base
-    budget = base + largest + (whole - base - largest) // 2
-    with override_settings(L4_INPUT_TOKENS=budget):
-        plan = l4.chunks(read)
-    assert [chunk.funnel for chunk in plan] == list(groups), (base, largest, whole, budget)
-    return budget
+    room = base + largest + (whole - base - largest) // 2
+    with override_settings(L4_INPUT_TOKENS=room + l4.output_reserve()):
+        split = l4.chunks(read)
+    assert not split.refused and len(split.chunks) == len(groups), split
+    return room + l4.output_reserve()
 
 
 def widen(world) -> None:
@@ -413,17 +470,78 @@ def test_each_chunk_is_asked_with_its_own_funnel(world, settings):
     assert context_of(stories_chunk)["current_funnel"] is None
 
 
-def test_a_corpus_that_fits_no_chunk_is_refused(world, settings):
-    settings.L4_INPUT_TOKENS = 50
-    with pytest.raises(ApiError) as caught:
-        run(world, per_chunk)
-    assert (caught.value.status, caught.value.code, caught.value.retryable) == (
-        422,
-        "context_exceeded",
-        False,
+def test_a_group_that_fits_no_call_is_recorded_and_the_others_proceed(world, settings):
+    """A group that fits no call is refused ``context_exceeded`` before any
+    call and recorded once; the other groups are extracted."""
+    widen(world)
+    read = mine.pending_of(world)
+    groups = {
+        entry.funnel: [e for e in read.entries if e.funnel == entry.funnel]
+        for entry in read.entries
+    }
+
+    def size(entries, current=None):
+        return l2.estimate_tokens(
+            l4.serialize(read.context(entries=entries, current_funnel=current))
+        )
+
+    base = size(())
+    stories_key = None
+    funnel_key = None
+    for name, entries in groups.items():
+        if name is None:
+            stories_key = size(entries, None)
+        else:
+            funnel_key = size(entries, name) - base
+    assert stories_key is not None and funnel_key is not None
+    settings.L4_INPUT_TOKENS = l4.output_reserve() + base + funnel_key + 1
+    gateway = every_chunk(per_chunk)
+    result = mine.run(world.trip, mine.payload_of(world), gateway)
+
+    # The funnel group went through; the stories group was refused before any
+    # call of its own, and the refusal stands recorded once.
+    assert result["asked"] is True
+    applied = Extraction.objects.filter(trip=world.trip, status="applied")
+    assert applied.count() == 1
+    assert sorted(applied.get().answer_refs) == sorted(
+        entry.ref for entry in read.entries if entry.funnel
     )
-    failure = mine.failed(world.trip)
-    assert failure.failure["code"] == "context_exceeded"
-    # Nothing was cut and nothing was covered: the answers wait for the next
-    # boundary.
-    assert l4.extraction_state(world.trip)["pending"] == 5
+    refusals = Extraction.objects.filter(trip=world.trip, status="failed")
+    assert refusals.count() == 1
+    [recorded] = refusals
+    assert recorded.failure["code"] == "context_exceeded"
+    assert recorded.input_hash != ""
+    # The refusal stands: the same boundary asked again records nothing new
+    # and asks nothing for the refused group -- one call, for the funnel.
+    again = mine.run(world.trip, mine.payload_of(world), gateway)
+    assert Extraction.objects.filter(trip=world.trip, status="failed").count() == 1
+    assert gateway.calls == 1
+    assert again["extractions"] == [] and again["covered"] == 0
+    # The refused answers are not covered: they wait, named as waiting.
+    assert l4.extraction_state(world.trip)["pending"] == len(
+        [entry for entry in read.entries if not entry.funnel]
+    )
+
+
+def test_every_group_that_fits_no_call_is_recorded_and_nothing_is_called(world, settings):
+    widen(world)
+    settings.L4_INPUT_TOKENS = l4.output_reserve() + 100
+    gateway = every_chunk(per_chunk)
+    result = mine.run(world.trip, mine.payload_of(world), gateway)
+
+    assert gateway.calls == 0, "no group fits, so nothing was asked"
+    assert Extraction.objects.filter(trip=world.trip, status="applied").exists() is False
+    refusals = list(Extraction.objects.filter(trip=world.trip, status="failed"))
+    assert len(refusals) == 2
+    assert [row.failure["code"] for row in refusals] == ["context_exceeded", "context_exceeded"]
+    assert l4.extraction_state(world.trip)["pending"] == len(mine.pending_of(world).entries)
+
+
+def test_the_setting_must_hold_the_system_message_and_the_output(world, settings):
+    """``context_budget`` holds back the system message and the output of one
+    call and its repair; a setting that leaves nothing is a mistake of the
+    deployment, named as such."""
+    settings.L4_INPUT_TOKENS = 1
+    with pytest.raises(ValueError) as caught:
+        l4.context_budget()
+    assert str(caught.value).startswith("L4_INPUT_TOKENS")
