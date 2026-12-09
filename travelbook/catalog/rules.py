@@ -200,7 +200,7 @@ def _load() -> dict[str, Rule]:
             if other.startswith("D"):
                 raise ValueError(f"{where}: a decoration takes the place of nothing")
             if text and not other.startswith("T"):
-                raise ValueError(f"{where}: text is replaced by text")
+                raise ValueError(f"{where}: a text is replaced by text")
     # A frame for every type made of photos, checked with the rows (PR-20).
     _check_frames(rows)
     return rows

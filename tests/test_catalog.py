@@ -1169,17 +1169,54 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
 def test_a_read_error_in_the_middle_of_the_decode_is_asked_again_not_refused(
     world, trip, monkeypatch
 ):
-    """An OSError with the system's own error number, raised by the decode of
-    the pixels -- after the file was opened and its header read -- is the
-    storage's trouble and not the content's (E4): it raises as it is, and the
-    attempt is asked again -- never the 422 that says the file does not
-    decode. The same attempt, asked again, makes the component."""
+    """An OSError with the system's own error number, raised while the file
+    is decoded -- at the read of its header, or in the middle of its pixels
+    -- after the file was opened, is the storage's trouble and not the
+    content's (E4): it raises as it is, and the attempt is asked again --
+    never the 422 that says the file does not decode. The same attempt, asked
+    again, makes the component."""
     handoff.context(world, trip)
     hero = services.create_request(trip, item(), producer="host")
     lifecycle.approve(trip, hero)
     artwork._schedule(trip, hero, profile=PHOTOS)
     key = stored_file(trip, png(), "png")
 
+    real_open = LocalStorage.open
+    seen = {"opens": 0}
+
+    # The read of the header fails, after the open: the open itself passes,
+    # and the first read of the bytes fails with the system's own error
+    # number. The size read never reads a byte (it seeks and tells), so the
+    # failure is the picture's read.
+    def torn_read(*size):
+        raise OSError(errno.EIO, "the disk said no in the middle of the header")
+
+    def second(self, opened):
+        seen["opens"] += 1
+        if seen["opens"] == 2:
+            handle = real_open(self, opened)
+            handle.read = torn_read
+            return handle
+        return real_open(self, opened)
+
+    monkeypatch.setattr(LocalStorage, "open", second)
+    with pytest.raises(OSError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert seen["opens"] == 2  # the size read passed; the header's read failed
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(LocalStorage, "open", real_open)
+
+    # The read of the pixels fails, in the middle of the decode.
     def torn(self):
         raise OSError(errno.EIO, "the disk said no in the middle of the pixels")
 

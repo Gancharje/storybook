@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "label": "SYNTHETIC FIXTURE (PR-07): answers written by hand for the offline rehearsal of gateway_probe. Not model output, not a recording of a live call.",
+  "fixtures": [
+    {
+      "operation": "l5_review",
+      "selector": "probe_text",
+      "content": "{\"issues\": [], \"summary\": \"probe\"}",
+      "usage": {"input_tokens": 38, "output_tokens": 12},
+      "id": "fixture-gate-text"
+    },
+    {
+      "operation": "l1",
+      "selector": "probe_vision",
+      "content": "{\"asset_id\": \"asset:probe\", \"description\": \"A plain square of one colour.\", \"observations\": [{\"local_id\": \"ob1\", \"text\": \"A plain square of one colour\", \"certainty\": \"visible\"}], \"objects\": [], \"requests\": []}",
+      "usage": {"input_tokens": 2360, "output_tokens": 64},
+      "id": "fixture-gate-vision"
+    },
+    {
+      "operation": "l5_review",
+      "selector": "probe_json_mode",
+      "content": "{\"issues\": [], \"summary\": \"probe\"}",
+      "usage": {"input_tokens": 39, "output_tokens": 11},
+      "id": "fixture-gate-json"
+    }
+  ]
+}

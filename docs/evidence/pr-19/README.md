@@ -15,23 +15,27 @@ status trigger extended to inserts, an index on the component's `cache_key`
 and a GIN index on its `source_refs`. A test compares the trigger's table of
 moves with `catalog.lifecycle.TRANSITIONS`, move by move.
 
-## 2. Targeted tests (final state of the branch)
+## 2. Targeted tests (final state of the branch, 2026-12-09)
 
 ```
-bash lanes/t.sh D19 -q -p no:cacheprovider tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py
-230 passed                                            exit 0
-bash lanes/t.sh D19 -q -p no:cacheprovider tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py tests/test_architecture.py tests/test_migrations.py
-282 passed                                            exit 0
+bash lanes/t.sh D19 tests/test_catalog.py tests/test_artwork.py -q -p no:cacheprovider
+171 passed                                            exit 0
+bash lanes/t.sh D19 tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py tests/test_architecture.py tests/test_migrations.py -q -p no:cacheprovider
+292 passed                                            exit 0
 python -m ruff check .
 All checks passed!                                    exit 0
-python -m ruff format .   (then --check .)
-4 files reformatted, 201 unchanged                    exit 0
+python -m ruff format --check .
+206 files already formatted                           exit 0
 python manage.py makemigrations --check --dry-run
 No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py
+35 tests, OK                                          exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS                                 exit 0
 ```
 
-The full suite ran once under the shared lock before the records commit; its
-result is in `PROGRESS.md`.
+The full suite is not run on the development machine; it runs in CI on the
+head the Lead pushes.
 
 ## 3. What the fix round changed, finding by finding
 
@@ -140,3 +144,36 @@ merges first, so they are ruled here and taken on top of the small round:
 
 This README and `PROGRESS.md` name the head the round ends at; the records
 commit of the round is the head of the branch.
+
+## 6. The fifth round (the two commits carried from PR-20's fifth review)
+
+The Lead carried two commits of PR-20's branch onto this one by cherry-pick
+-- they change `catalog.files.measure`, which is PR-19's function:
+`0cd3c93` (DD7: the measure opens the picture once, outside the decoder's
+refusals) and `9cdea8b` (E4: a read error of the decode is the storage's,
+asked again). What `measure` now promises: the picture is opened once, and
+that open stands outside the decoder's refusals; a read error after the
+open -- an `OSError` with the system's own error number, at the read of the
+header or in the middle of the pixels, and at the digest's open -- raises
+as it is and the attempt is asked again; what remains of an `OSError`
+there, the decoder's own word, is a refusal of the content, like an absent
+file and a picture that does not decode -- the two 422s that are the
+content's stay.
+
+The two tests E4 brought call PR-20's private helper and failed here with
+`AttributeError` at `artwork._schedule`; they were adapted to this lane's
+public `artwork.schedule` (ADR-0048, item 12) -- never the rule -- and the
+read-error test shows the read of the header as well as the pixels. The
+transient tests hold one test per fact, no duplicate: the absent file at
+the first open is the 422 and the corrupt picture is the other (one
+refusal test, `test_a_file_that_is_not_there_or_not_of_the_type_is_refused`);
+the second open's failing storage is asked again, and its first open's
+contrast stands in the same test
+(`test_a_transient_storage_error_is_asked_again_not_refused`); the digest's
+open is asked again
+(`test_a_transient_storage_error_at_the_hashing_open_is_asked_again_not_refused`);
+the read error of the decode -- header, then pixels -- is asked again
+(`test_a_read_error_in_the_middle_of_the_decode_is_asked_again_not_refused`).
+No assertion was weakened or deleted.
+
+Head before the records commit: `a2dfe5f`.

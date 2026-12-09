@@ -10,6 +10,7 @@ moves on, what a worker may keep, stopping and starting again, and what
 """
 
 import hashlib
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -451,6 +452,29 @@ def test_a_job_for_a_deleted_trip_is_refused(trip, broker, handlers):
     refused(409, lambda: services.enqueue(trip, operation=operation))
     assert not Job.objects.exists()
     assert broker == []
+
+
+def test_a_record_is_of_its_own_operation_and_of_no_product(trip):
+    """(ruling of the second review, V12) A record -- the row a call made in
+    this very process leaves with -- is of the record's own operation: no
+    product's job, no handler of one, never delivered to a broker. The trip
+    is named by its id, and the revision is the one its own row carries."""
+    job = services.record(trip.id, input_hash="c" * 64)
+
+    assert job.operation == services.RECORD_OPERATION == "probe"
+    assert job.trip_id == trip.id and job.revision == trip.current_revision
+    assert (job.status, job.attempts, job.max_attempts) == (Status.SUCCEEDED, 1, 1)
+    assert job.started_at is not None and job.finished_at is not None
+    with pytest.raises(registry.NotRegistered):
+        registry.handler_for(services.RECORD_OPERATION)  # no worker claims one
+
+    # The record of a trip that does not exist, or is not active, is refused.
+    with pytest.raises(LookupError):
+        services.record(uuid.uuid4(), input_hash="d" * 64)
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    with pytest.raises(LookupError):
+        services.record(trip.id, input_hash="e" * 64)
+    assert Job.objects.count() == 1  # the first record alone stands
 
 
 def test_a_deferred_job_is_not_handed_over_before_its_time(trip, broker, frozen, handlers):
