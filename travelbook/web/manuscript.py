@@ -45,7 +45,8 @@ SEE_OTHER = 303
 GENERATE = "generate"
 APPROVE = "approve"
 RETRY = "retry"
-ACTIONS = (GENERATE, APPROVE, RETRY)
+RESUME = "resume"
+ACTIONS = (GENERATE, APPROVE, RETRY, RESUME)
 
 # The words of the page, in the two languages of a trip.
 TEXT: dict[str, dict[str, Any]] = {
@@ -72,6 +73,7 @@ TEXT: dict[str, dict[str, Any]] = {
             "empty": "The text has not been written yet.",
             "running": "The text is being made now.",
             "waiting": "The next step is waiting to run.",
+            "paused": "The work stands still: a step is held for you.",
             "stopped": "The work was stopped before the text was finished.",
             "failed": "The work stopped, and the text is not finished.",
             "blocked_proven": (
@@ -105,6 +107,7 @@ TEXT: dict[str, dict[str, Any]] = {
             "interview_open": "The interview is not closed.",
         },
         "retry": "Try the failed step again",
+        "resume": "Continue the held step",
         "confirm": (
             "I have read the {count} critical remarks of the model and confirm the text is right."
         ),
@@ -168,6 +171,10 @@ TEXT: dict[str, dict[str, Any]] = {
                 "There is no failed step to try again: the work stands as it "
                 "is, and this page offers what it offers."
             ),
+            "nothing_to_resume": (
+                "No step is held for you: the work stands as it is, and this "
+                "page offers what it offers."
+            ),
             "blocked": (
                 "A rule of the book is broken, and the check proved it: this "
                 "text cannot be approved. Make a correction (a new revision) "
@@ -203,6 +210,7 @@ TEXT: dict[str, dict[str, Any]] = {
             "empty": "Текст ещё не создавался.",
             "running": "Текст создаётся.",
             "waiting": "Следующий шаг ждёт своей очереди.",
+            "paused": "Работа остановлена: шаг ждёт вашего решения.",
             "stopped": "Работа остановлена, текст не закончен.",
             "failed": "Работа остановилась, текст не закончен.",
             "blocked_proven": (
@@ -235,6 +243,7 @@ TEXT: dict[str, dict[str, Any]] = {
             "interview_open": "Интервью не закрыто.",
         },
         "retry": "Повторить неудавшийся шаг",
+        "resume": "Продолжить остановленный шаг",
         "confirm": (
             "Я прочитал(а) критичные замечания редактора ({count}) и подтверждаю: текст верен."
         ),
@@ -297,6 +306,10 @@ TEXT: dict[str, dict[str, Any]] = {
                 "Неудавшегося шага нет: работа такова, какова она, и страница "
                 "предлагает то, что предлагает."
             ),
+            "nothing_to_resume": (
+                "Нет шага, который ждёт вашего решения: работа такова, какова "
+                "она, и страница предлагает то, что предлагает."
+            ),
             "blocked": (
                 "Правило книги нарушено, и проверка это доказала: этот текст "
                 "нельзя утвердить. Внесите исправление (появится новая "
@@ -357,9 +370,11 @@ def _missing(error: ApiError) -> Exception:
 def _words(error: ApiError, text: dict) -> str:
     """Why the service refused, in the words of the language of the trip. What
     has no words here is said as the service said it. A conflict carries its
-    reason: nothing to retry is not the trip having changed."""
-    if error.details and error.details.get("reason") == "nothing_to_retry":
-        return text["refused"]["nothing_to_retry"]
+    reason: nothing to retry, and nothing to resume, is not the trip having
+    changed."""
+    reason = (error.details or {}).get("reason")
+    if reason in ("nothing_to_retry", "nothing_to_resume"):
+        return text["refused"][reason]
     if error.code in text["refused"]:
         return text["refused"][error.code]
     return text["said"].format(message=error.message)
@@ -435,6 +450,11 @@ def narrate(state: dict, text: dict) -> dict:
         )
         step_words = text["steps"].get(failed.get("operation"), "")
         failed_line = text["failed_step"].format(step=step_words) if step_words else ""
+    # A step the runner holds for the person: the reason it kept is what the
+    # page says of it, as the service said it.
+    held = flow.get("paused") or {}
+    if held and status == "paused":
+        said = held.get("reason") or said
     written = sum(1 for unit in state["units"] if unit["written"])
     expected = sum(1 for unit in state["units"] if unit["text_specs"])
     approved = status == "approved"
@@ -480,8 +500,10 @@ def narrate(state: dict, text: dict) -> dict:
         "approved_before": approved_before,
         # The one action the page offers for a failed step, and only when
         # trying it again can change something: a refusal that says what the
-        # answer was would be refused again.
+        # answer was would be refused again. A step the runner holds has its
+        # own action: the resume of the runner, and nothing else moves it.
         "retry": bool(failed) and failed.get("retryable", True),
+        "resume": status == "paused",
         "issues": _issues(state, text),
         # The one way in is the empty trip: a flow that waits for the runner
         # is not started again, and what was stopped is not started again
@@ -550,6 +572,8 @@ def manuscript_page(request, trip_id) -> HttpResponse:
                     ),
                     acknowledge_issues=cleaned.get("issue_ids") if confirmed else None,
                 )
+            elif cleaned["action"] == RESUME:
+                services.resume_paused(owned, expected_revision=cleaned["revision"])
             else:
                 services.retry_failed(owned, expected_revision=cleaned["revision"])
         except ApiError as error:

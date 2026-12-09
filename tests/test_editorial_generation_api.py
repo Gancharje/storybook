@@ -191,6 +191,7 @@ def test_generate_refuses_an_open_interview_and_a_stale_revision_with_what_was_a
         "step": None,
         "pending": 0,
         "failed": None,
+        "paused": None,
     }
 
 
@@ -267,7 +268,13 @@ def test_the_manuscript_is_answered_with_the_text_and_the_state_around_it(ready)
         [],
         [],
     )
-    assert body["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}
+    assert body["flow"] == {
+        "status": "done",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     assert body["rounds"] == {
         "repairs": {"limit": 1, "units": {unit["unit_ref"]: 0 for unit in body["units"]}},
         "replans": {"used": 0, "limit": 1},
@@ -287,7 +294,13 @@ def test_a_review_that_blocks_the_text_is_answered_with_its_issues_and_no_failed
     assert last.status == "succeeded"
     body = manuscript_of(api(owner_of(run.trip)), run.trip)
     assert (body["status"], body["ready"], body["blocked"]["proven"]) == ("blocked", False, False)
-    assert body["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}
+    assert body["flow"] == {
+        "status": "done",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     [only] = body["review"]["issues"]
     assert (only["code"], only["severity"], only["proven"], only["unit_ref"]) == (
         "contradiction",
@@ -324,6 +337,7 @@ def test_a_running_flow_says_what_is_being_done_and_what_remains(run):
         "step": "l5_plan",
         "pending": 1,
         "failed": None,
+        "paused": None,
     }
     assert body["review"] is None and body["approval"] is None
 

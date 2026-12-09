@@ -662,7 +662,10 @@ def manuscript_state(trip) -> dict[str, Any]:
         state["ready"] = bool(state["complete"] and settled)
     if approval is not None and state["approval"]["current"]:
         state["status"] = "approved"
-    elif reported["status"] in ("failed", "running"):
+    elif reported["status"] in ("failed", "running", "paused"):
+        # The runner's own word for what holds the flow: a step that failed,
+        # a step that runs, and -- a state of its own since the paused job --
+        # the step the runner holds for the person.
         state["status"] = reported["status"]
     elif state["blocked"] is not None:
         state["status"] = "blocked"
@@ -822,6 +825,16 @@ def retry_failed(trip, *, expected_revision: int | None = None) -> dict[str, Any
     return flow.retry_failed(trip, revision=revision.number)
 
 
+def resume_paused(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
+    """Move the step of the flow that the runner holds for the person, for
+    the revision in force (409 when that is not the revision the caller
+    saw). It goes through the resume of the job runner: the held step runs
+    again, and nothing else of the flow is touched."""
+    flow, _manuscript, _reviewing = _flow()
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    return flow.resume_paused(trip, revision=revision.number)
+
+
 __all__ = [
     "apply_plan",
     "approve",
@@ -833,5 +846,6 @@ __all__ = [
     "plan_for_job",
     "plan_in_force",
     "plan_result",
+    "resume_paused",
     "retry_failed",
 ]

@@ -158,6 +158,52 @@ def test_the_runner_asks_a_retryable_failure_again_on_its_own(trip):
     assert refused.status == stands.QUEUED and refused.attempts == 1
 
 
+# --- The paused state and the resume ------------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_resume_of_the_standin_mirrors_main(trip, stranger):
+    """``resume`` queues the paused job again and clears what the pause kept;
+    a job that is not paused is 409 (it is resumed, nothing else); a job of
+    another trip, or no job at all, is 404 (main's ``_locked``); the retry
+    refuses a paused one."""
+    queue = stands.Queue()
+    left, _ = queue.enqueue(trip, operation="l5_plan", revision=1)
+    left.status = stands.PAUSED
+    next_revision(trip)  # the older revision's held job is stale from now on
+    held, _ = queue.enqueue(trip, operation="l5_write", revision=trip.current_revision)
+    held.status = stands.PAUSED
+    waiting, _ = queue.enqueue(trip, operation="l5_review", revision=trip.current_revision)
+
+    # Nothing but a paused job resumes.
+    with pytest.raises(errors.ApiError) as caught:
+        queue.resume(trip, waiting.id)
+    assert caught.value.status == 409
+    with pytest.raises(errors.ApiError) as caught:
+        queue.resume(trip, left.id)  # stale, by the revision that moved on
+    assert caught.value.status == 409
+    # A job of another trip, or no job at all, is 404.
+    other = trips_of(stranger)
+    with pytest.raises(errors.ApiError) as caught:
+        queue.resume(trip, uuid.uuid4())
+    assert (caught.value.status, caught.value.code) == (404, "not_found")
+    with pytest.raises(errors.ApiError) as caught:
+        queue.resume(other, held.id)
+    assert caught.value.status == 404
+    # The retry refuses a paused one (it is resumed).
+    with pytest.raises(errors.ApiError) as caught:
+        queue.retry(trip, held.id)
+    assert caught.value.status == 409
+    # The held one comes back queued, with nothing the pause kept.
+    queue.resume(trip, held.id)
+    assert (held.status, held.retryable, held.error, held.error_code) == (
+        stands.QUEUED,
+        False,
+        None,
+        "",
+    )
+
+
 # --- The race: the revision moves under a running job -------------------------------------------
 
 

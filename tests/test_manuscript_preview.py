@@ -50,7 +50,13 @@ STATE = {
     "ready": False,
     "blocked": None,
     "rounds": {"repairs": {"limit": 1, "units": {}}, "replans": {"used": 0, "limit": 1}},
-    "flow": {"status": "idle", "step": None, "pending": 0, "failed": None},
+    "flow": {
+        "status": "idle",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    },
     "approval": None,
 }
 PLAN = handoff.example("l5_plan")

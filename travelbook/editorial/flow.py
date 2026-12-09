@@ -121,6 +121,7 @@ WAITING_MESSAGE = (
     "completes it asks for the review again."
 )
 NOTHING_TO_RETRY = "The flow of this trip has no failed step to try again."
+NOTHING_TO_RESUME = "The flow of this trip has no step the runner holds for you."
 
 # The settings that bound the flow, and the values of the specification.
 REPAIRS_SETTING = "L5_MAX_REPAIRS_PER_UNIT"
@@ -872,7 +873,9 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     another operation on the same trip are not this layer's: only this
     flow's steps decide. ``failed`` names the step that failed and what it
     said, for the one action that helps: trying that step again -- and
-    ``retryable`` says whether trying it again can change something."""
+    ``retryable`` says whether trying it again can change something.
+    ``paused`` names the step the runner holds for the person, with the
+    reason it kept for them, while nothing else of the flow runs."""
     reported = jobs().progress(trip)
     # The ask is narrowed to this layer's steps here, in the reading of the
     # rows: the runner's ``jobs_of`` takes no filter by operation -- the ask
@@ -900,6 +903,7 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     }
     queued = sum(1 for row in rows if row.get("status") == QUEUED)
     failed = _deciding_failure(trip, failed_rows, latest)
+    paused = next((row for row in rows if row.get("status") == PAUSED), None)
     if failed is not None:
         state = FAILED
     elif running or queued:
@@ -908,8 +912,10 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
         state = "idle"
     elif any(row.get("status") == CANCELED for row in rows):
         state = "stopped"
-    elif any(row.get("status") == PAUSED for row in rows):
-        state = "waiting"  # the runner holds it for a person
+    elif paused is not None:
+        # A state of its own: the runner holds the step for the person, with
+        # the reason it kept for them -- the budget's word, not the flow's.
+        state = PAUSED
     else:
         state = "done"
     # What the queued step is, the runner does not list: it is read from the
@@ -949,6 +955,15 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
             "error_code": failed.get("error_code"),
             "retryable": _retryable(failed.get("error_code")),
         },
+        # The step the runner holds for the person, with the reason it kept
+        # for them: the one thing the resume of the runner moves.
+        "paused": None
+        if paused is None
+        else {
+            "job_id": paused["id"],
+            "operation": paused.get("operation"),
+            "reason": paused.get("reason"),
+        },
     }
 
 
@@ -965,9 +980,23 @@ def retry_failed(trip, *, revision: int | None = None) -> dict[str, Any]:
     return {"job_id": failed["job_id"], "operation": failed["operation"]}
 
 
+def resume_paused(trip, *, revision: int | None = None) -> dict[str, Any]:
+    """Move the step the runner holds for the person, through the resume of
+    the job runner -- by the trip and the id of the job, as the runner names
+    it: the held step runs again, and nothing else of the flow is touched.
+    409 when nothing is held, with the reason named."""
+    state = flow_status(trip, revision=revision)
+    paused = state["paused"]
+    if paused is None:
+        raise conflict(NOTHING_TO_RESUME, {"reason": "nothing_to_resume"})
+    jobs().resume(trip, paused["job_id"])
+    return {"job_id": paused["job_id"], "operation": paused["operation"]}
+
+
 __all__ = [
     "ACTIVE",
     "BLOCKED",
+    "NOTHING_TO_RESUME",
     "NOTHING_TO_RETRY",
     "OPERATIONS",
     "PLAN",
@@ -992,6 +1021,7 @@ __all__ = [
     "repairs_used",
     "replan_limit",
     "replans_used",
+    "resume_paused",
     "retry_failed",
     "review_flow_handler",
     "unit_flow_handler",

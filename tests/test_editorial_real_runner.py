@@ -18,6 +18,7 @@ from tests import test_jobs_support as support
 from travelbook.core.errors import ApiError
 from travelbook.editorial import flow
 from travelbook.jobs import registry
+from travelbook.jobs import services as job_services
 
 # The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
 # in the namespace of this module.
@@ -47,3 +48,18 @@ def test_the_flow_handlers_are_registered_at_start_up(trip):
     with pytest.raises(ApiError) as caught:
         registry.handler_for(flow.WRITE)(job)
     assert caught.value.message == flow.NO_PLAN
+
+
+def test_a_paused_step_is_the_flow_s_state_on_the_real_runner(trip, broker):
+    """The runner holds a job for the person -- the budget refused the call,
+    and the runner paused it with the reason a person acts on (PR-07). The
+    flow names it a state of its own, with the runner's reason, and the one
+    action that moves it is the resume of the runner."""
+    job = support.queued(trip, flow.WRITE, revision=trip.current_revision)
+    job_services.pause(trip, job.id, "The budget has no room for this model call.")
+    state = flow.flow_status(trip)
+    assert (state["status"], state["step"]) == (flow.PAUSED, flow.WRITE)
+    assert state["paused"]["reason"] == "The budget has no room for this model call."
+    answer = flow.resume_paused(trip)
+    assert answer["job_id"] == str(job.id)
+    assert support.fresh(job).status == "queued"

@@ -267,6 +267,33 @@ def test_a_retry_when_nothing_failed_is_refused_with_its_reason(run):
     assert "Неудавшегося шага нет" in text_of(response)
 
 
+def test_a_paused_flow_names_the_reason_of_the_runner_and_offers_the_resume(run):
+    """The runner holds a step for the person (the budget refused the call,
+    PR-07): the page says so in its own words, carries the reason the runner
+    kept, and offers the one form that moves it -- the resume of the
+    runner."""
+    job = run.start()
+    job.status = jobs_standin.PAUSED
+    job.reason = "The budget has no room for this model call, so it was not made."
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "Работа остановлена: шаг ждёт вашего решения." in content
+    assert "The budget has no room for this model call, so it was not made." in content
+    assert 'value="resume"' in content
+    for other in ("generate", "approve", "retry"):
+        assert f'value="{other}"' not in content
+    response = page(owner_of(run.trip)).post(path_of(run.trip), form("resume"))
+    assert response.status_code == 303
+    assert (job.status, job.reason) == (jobs_standin.QUEUED, "")
+
+
+def test_a_resume_when_nothing_is_paused_is_refused_in_words(run):
+    """A 409 that means "nothing to resume" says so, in the words of the
+    language of the trip."""
+    response = page(owner_of(run.trip)).post(path_of(run.trip), form("resume"))
+    assert response.status_code == 409
+    assert "Нет шага, который ждёт вашего решения" in text_of(response)
+
+
 def test_a_conflict_that_says_nothing_is_read_as_the_trip_having_changed(run, monkeypatch):
     """A 409 may carry no details at all -- the runner of main refuses a
     retry that another step won with no reason named. The page reads it as

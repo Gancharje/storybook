@@ -237,7 +237,13 @@ def test_the_flow_from_the_plan_to_a_ready_text_asks_each_step_once_and_nothing_
         "repairs": {"limit": 1, "units": {first: 0, second: 0}},
         "replans": {"used": 0, "limit": 1},
     }
-    assert state["flow"] == {"status": "done", "step": None, "pending": 0, "failed": None}
+    assert state["flow"] == {
+        "status": "done",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     assert review_job.result["state"] == "ready"
     assert (len(run.model.asked), len(run.jobs())) == (4, 4)
 
@@ -749,7 +755,13 @@ def test_when_the_revision_moves_while_a_unit_is_written_the_job_ends_stale(mate
         "empty",
         [],
     )
-    assert state["flow"] == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    assert state["flow"] == {
+        "status": "idle",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     assert Manuscript.objects.count() == 1  # the first unit stays as it was written
     # The new revision starts its own flow; the old one is not restarted.
     job, created = stands.jobs.enqueue(run.trip, operation="l5_plan", revision=2)
@@ -1123,7 +1135,13 @@ def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
     foreign.retryable = True
     foreign.finished_at = foreign.created_at
     state = flow.flow_status(trip)
-    assert state == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    assert state == {
+        "status": "idle",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     with pytest.raises(ApiError) as caught:
         services.retry_failed(trip)
     assert (caught.value.status, caught.value.details.get("reason")) == (
@@ -1171,6 +1189,32 @@ def test_the_ask_of_the_jobs_is_narrowed_to_this_layer_s_steps(runner, monkeypat
     assert state["flow"]["failed"] is None  # the foreign failure is not the manuscript's
 
 
+def test_a_paused_step_is_a_state_of_the_flow_with_the_reason_of_the_runner(runner):
+    """A job the runner holds for the person -- the budget refused the call
+    (PR-07) -- is a state of its own: the flow names the step, carries the
+    reason the runner kept, and offers the one action that moves it, the
+    resume of the runner."""
+    job = runner.start()
+    job.status = PAUSED
+    job.reason = "The budget has no room for this model call, so it was not made."
+    state = flow.flow_status(runner.trip)
+    assert (state["status"], state["step"], state["failed"]) == (PAUSED, "l5_plan", None)
+    assert state["paused"] == {
+        "job_id": str(job.id),
+        "operation": "l5_plan",
+        "reason": "The budget has no room for this model call, so it was not made.",
+    }
+    answer = flow.resume_paused(runner.trip)
+    assert (answer["job_id"], answer["operation"]) == (str(job.id), "l5_plan")
+    assert (job.status, job.reason) == (QUEUED, "")
+
+
+def test_a_resume_when_nothing_is_paused_is_refused_with_its_reason(runner):
+    with pytest.raises(ApiError) as caught:
+        flow.resume_paused(runner.trip)
+    assert (caught.value.status, caught.value.details.get("reason")) == (409, "nothing_to_resume")
+
+
 def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):
     """``flow_status`` honours the revision it is asked of: the jobs of the
     revision in force are nothing to a question about an earlier one, and
@@ -1182,7 +1226,13 @@ def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):
     foreign.retryable = True
     foreign.finished_at = foreign.created_at
     state = flow.flow_status(trip, revision=2)
-    assert state == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    assert state == {
+        "status": "idle",
+        "step": None,
+        "pending": 0,
+        "failed": None,
+        "paused": None,
+    }
     state = flow.flow_status(trip, revision=1)
     assert state["status"] == "failed" and state["failed"]["job_id"] == str(foreign.id)
 
@@ -1201,14 +1251,16 @@ def test_a_running_job_counts_for_the_revision_the_ask_names(world, trip, stands
 
 
 def test_a_paused_step_is_named_for_the_person_to_act_on(world, trip, stands):
-    """A job the runner holds for a person reads as waiting, and the step it
-    holds is named: that is the one whose action waits for them."""
+    """A job the runner holds for a person is a state of its own, no longer
+    reading as waiting (the rebase's ruling: the manuscript says what the
+    runner holds and why): the step it holds is named, and no step failed."""
     run = Run(stands, Material(world, trip))
     run.plan(run.material.plan)
     job = run.start()
     job.status = PAUSED
     state = flow.flow_status(run.trip)
-    assert (state["status"], state["step"], state["pending"]) == ("waiting", "l5_plan", 0)
+    assert (state["status"], state["step"], state["pending"]) == (PAUSED, "l5_plan", 0)
+    assert (state["paused"]["job_id"], state["failed"]) == (str(job.id), None)
 
 
 def test_a_repair_that_only_adds_its_citation_gets_its_own_review(world, trip, stands):

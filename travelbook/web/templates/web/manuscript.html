@@ -32,6 +32,15 @@ shown here.
       <button type="submit">{{ t.retry }}</button>
     </form>
   {% endif %}
+  {% if page.resume %}
+    <form method="post" action="" class="action">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="resume">
+      <input type="hidden" name="key" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ manuscript.revision }}">
+      <button type="submit">{{ t.resume }}</button>
+    </form>
+  {% endif %}
   {% if page.generate %}
     <form method="post" action="" class="action">
       {% csrf_token %}

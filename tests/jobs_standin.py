@@ -94,6 +94,7 @@ class Job:
         self.error = None  # what the handler refused with, as the API carries it
         self.error_code = ""
         self.retryable = False
+        self.reason = ""  # what a pause keeps for the person
         self.created_at = iso(timezone.now())
         self.started_at = None
         self.finished_at = None
@@ -119,7 +120,7 @@ class Job:
             "run_after": None,
             "error": self.error.get("message", "") if failed else "",
             "error_code": self.error.get("code", "") if failed else self.error_code,
-            "reason": "",
+            "reason": self.reason,
             "created_at": self.created_at,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -272,6 +273,24 @@ class Queue:
         found.status, found.error, found.error_code = QUEUED, None, ""
         found.retryable, found.finished_at = False, None
         self.retried.append(found.id)
+        return found
+
+    def resume(self, trip, job_id) -> Job:
+        """Queue the paused job again, as the runner of main does: what the
+        pause kept is cleared, and the job waits for its message as any
+        queued one does. A job that is not the trip's, or is no job, is 404
+        (main's ``_locked``); a paused one of a revision the trip left is
+        409, and so is one that is not paused at all."""
+        found = next((job for job in self.jobs if str(job.id) == str(job_id)), None)
+        if found is None or found.trip_id != trip.id:
+            raise errors.not_found()
+        if found.status != PAUSED:
+            raise errors.conflict("This job is not paused; there is nothing to resume.")
+        if found.revision != trip.current_revision:
+            raise errors.conflict("The job was made for another revision of the trip.")
+        found.status = QUEUED
+        found.error, found.error_code, found.reason = None, "", ""
+        found.retryable, found.finished_at = False, None
         return found
 
     def cancel(self, job) -> None:
@@ -501,6 +520,7 @@ def install(monkeypatch) -> SimpleNamespace:
         "progress",
         "jobs_of",
         "retry",
+        "resume",
         "cancel",
         "cancel_all",
         "revision_advanced",
