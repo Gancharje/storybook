@@ -113,6 +113,23 @@ def prompt(name: str) -> tuple[str, str]:
 
 
 @cache
+def prompt_next(name: str) -> tuple[str, str] | None:
+    """The NEXT VERSION of a runtime prompt, written by this project, and the
+    SHA-256 of its bytes; None where no next version is written. The copied
+    prompt of the handoff is a version too and never changes: a change of the
+    rules is a new version beside it, under ``prompts/next/``, and the hashes
+    of the earlier versions stay where the baseline holds them."""
+    path = PROMPT_DIR / "next" / f"{_prompt_name(name)}.v2.md"
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+    except UnicodeDecodeError as error:
+        raise ValueError(f"the prompt {name} is not UTF-8 text") from error
+
+
+@cache
 def _validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(_parsed(name))
 

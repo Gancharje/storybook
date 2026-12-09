@@ -35,7 +35,7 @@ from typing import Any
 
 from travelbook.catalog import registry
 from travelbook.contracts.checks import EVIDENCE_KINDS
-from travelbook.contracts.loader import digest, prompt, schema
+from travelbook.contracts.loader import digest, prompt, prompt_next, schema
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import Ref
@@ -69,9 +69,19 @@ _ORIGINALS = {
 
 @cache
 def prompt_version() -> str:
-    """The versions of the two prompt files of the writing, joined: the SHA-256
-    of ``common.md`` and that of ``l5_write.md``."""
-    return f"{prompt(COMMON)[1]}+{prompt(OPERATION)[1]}"
+    """The version the writer's words are read under: the SHA-256 of
+    ``common.md``, then the SHA-256 of the writing's role text -- the copied
+    version of the handoff and, when one is written, its next version hashed
+    together, so that a manuscript names exactly the text it was written
+    under. The hash of the copied version itself never changes; the baseline
+    holds it."""
+    copied = prompt(OPERATION)
+    following = prompt_next(OPERATION)
+    if following is None:
+        role = copied[1]
+    else:
+        role = hashlib.sha256(copied[0].encode("utf-8") + following[0].encode("utf-8")).hexdigest()
+    return f"{prompt(COMMON)[1]}+{role}"
 
 
 @cache
@@ -97,9 +107,14 @@ def _supplied() -> str:
 
 @cache
 def system_text() -> str:
-    """The trusted message: the common part, then the writing, then what is
-    supplied with them."""
-    return "\n\n".join((prompt(COMMON)[0], prompt(OPERATION)[0], _supplied()))
+    """The trusted message: the common part, then the writing and its next
+    version, then what is supplied with them."""
+    parts = [prompt(COMMON)[0], prompt(OPERATION)[0]]
+    following = prompt_next(OPERATION)
+    if following is not None:
+        parts.append(f"Next version of the writing ({OPERATION}.v2):\n{following[0]}")
+    parts.append(_supplied())
+    return "\n\n".join(parts)
 
 
 @dataclass(frozen=True, slots=True)

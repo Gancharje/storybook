@@ -172,16 +172,25 @@ def refused_input(*args, **kwargs) -> ApiError:
 # --- The system message ----------------------------------------------------------
 
 
-def test_the_system_message_is_the_two_prompt_files_and_what_is_supplied_with_them():
+def test_the_system_message_is_the_prompt_files_their_next_version_and_what_is_supplied():
     common, role = loader.prompt("common")[0], loader.prompt("l5_write")[0]
+    following, following_version = loader.prompt_next("l5_write")
     system = system_text()
     assert system.startswith(common + "\n\n" + role + "\n\n")
     # The two files are the copied ones, as their bytes were read.
     assert common == (PROMPTS / "common.md").read_bytes().decode("utf-8")
     assert role == (PROMPTS / "l5_write.md").read_bytes().decode("utf-8")
+    # The next version of the writing carries the sentence the refusal says.
+    assert (
+        following_version
+        == hashlib.sha256((PROMPTS / "next" / "l5_write.v2.md").read_bytes()).hexdigest()
+    )
+    next_block = system[len(common) + len(role) + 4 : system.index("Output schema (urn:")]
+    assert next_block == f"Next version of the writing (l5_write.v2):\n{following}\n\n"
+    assert "without quotation marks" in next_block
+    supplied = system[system.index("Output schema (urn:") :]
     # What follows is three labelled lines: the output schema, the text types
-    # with their roles, and the version of the prompt.
-    supplied = system[len(common) + len(role) + 4 :]
+    # with the roles each may take, and the version of the prompt.
     schema_line, types_line, version_line = supplied.split("\n\n")
     assert schema_line.startswith("Output schema (urn:travelbook:l5_write:v1):\n")
     assert json.loads(schema_line.split("\n", 1)[1]) == thaw(loader.schema("l5_write"))
@@ -298,16 +307,41 @@ def test_the_user_message_holds_data_only():
     }
 
 
-def test_the_prompt_version_is_the_hash_of_the_two_copied_prompt_files():
+def test_the_prompt_version_is_the_hash_of_the_role_text_and_the_next_version():
+    """The first half is the hash of ``common.md``, as the baseline records
+    it. The second is the hash of the writing's role text: the copied version
+    of the handoff and its next version hashed together -- the copied file
+    never changes, and the hash the baseline holds for it stays."""
     recorded = handoff.baseline()
-    assert prompt_version() == "+".join(
-        recorded[f"prompts/runtime/{name}.md"] for name in ("common", "l5_write")
+    copied, following = loader.prompt("l5_write"), loader.prompt_next("l5_write")
+    assert following is not None
+    role = hashlib.sha256(copied[0].encode("utf-8") + following[0].encode("utf-8")).hexdigest()
+    assert prompt_version() == f"{recorded['prompts/runtime/common.md']}+{role}"
+    raw = (PROMPTS / "l5_write.md").read_bytes() + (
+        PROMPTS / "next" / "l5_write.v2.md"
+    ).read_bytes()
+    assert (
+        prompt_version()
+        == f"{handoff.sha256(PROMPTS / 'common.md')}+{hashlib.sha256(raw).hexdigest()}"
     )
-    assert prompt_version() == "+".join(
-        handoff.sha256(PROMPTS / f"{name}.md") for name in ("common", "l5_write")
-    )
+    # The hash of the copied version itself is where it was: the baseline.
+    assert recorded["prompts/runtime/l5_write.md"] == handoff.sha256(PROMPTS / "l5_write.md")
     left, right = prompt_version().split("+")
     assert len(left) == len(right) == 64
+
+
+def test_the_next_version_is_not_a_copy_of_the_handoff():
+    """A next version is written by this project, beside the copies: the
+    folder of the copies holds exactly the prompt files of the handoff, and
+    the next version stands in a folder of its own."""
+    copied = {f"travelbook/contracts/prompts/{name}.md" for name in loader.PROMPT_NAMES}
+    found = {
+        path.relative_to(handoff.ROOT).as_posix()
+        for path in (handoff.ROOT / "travelbook/contracts/prompts").iterdir()
+        if path.is_file()
+    }
+    assert found == copied
+    assert (PROMPTS / "next" / "l5_write.v2.md").is_file()
 
 
 def test_the_prompt_the_gateway_is_asked():
