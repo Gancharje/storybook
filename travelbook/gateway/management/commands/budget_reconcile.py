@@ -64,9 +64,13 @@ def as_text() -> str:
         settled_at_no_cost = call.settled_at is not None and call.actual_cost_usd is None
         held_in = "unknown_usd" if settled_at_no_cost else "reserved_usd"
         category = f" {call.error_category}" if call.error_category else ""
+        # (ruling V4 of the second review) The line says what the LEDGER
+        # holds for the call: the reservation, the estimate with its margin
+        # (ruling M6) -- so the listing adds up to the ledger's own figures.
         lines.append(
             f"  {call.id}  {call.operation}  {call.model}  attempt {call.attempt}  "
-            f"{call.status}{category}  held {call.estimated_cost_usd:.8f} in {held_in}  "
+            f"{call.status}{category}  "
+            f"held {budget.reserved_amount(call.estimated_cost_usd):.8f} in {held_in}  "
             f"started {call.started_at or '-'}  stage {call.stage or '-'}"
         )
         lines.append(f"    {_classify(call)}")

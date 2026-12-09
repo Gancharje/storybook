@@ -265,10 +265,13 @@ def test_reconcile_lists_what_is_held_and_changes_nothing(caps):
     assert f"calls whose money is held: {len(unknown) + 1}" in text
     for call in unknown:
         (line,) = [line for line in text.splitlines() if str(call.id) in line]
-        assert f"held {call.estimated_cost_usd:.8f} in unknown_usd" in line
+        # (ruling of the second review, V4) The line says what the LEDGER
+        # holds: the reservation, the estimate with its margin -- so the
+        # listing adds up to the ledger line by line.
+        assert f"held {budget.reserved_amount(call.estimated_cost_usd):.8f} in unknown_usd" in line
         assert call.operation in line and call.model in line
     (line,) = [line for line in text.splitlines() if str(in_flight.id) in line]
-    assert "held 0.20000000 in reserved_usd" in line and "prepared" in line
+    assert "held 0.25000000 in reserved_usd" in line and "prepared" in line
     assert "frozen: no" in text
     assert "budget_resolve <model_call_id>" in text and "budget_unfreeze" not in text
     assert money_of(budget.current()) == before
