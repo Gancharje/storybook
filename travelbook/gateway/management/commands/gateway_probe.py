@@ -17,7 +17,8 @@ lists without token prices is named and not called.
 It prints, per call, the model, the provider's request id, the usage, the
 estimated and the actual cost and what was observed -- and nothing else: no
 key, no prompt text, no answer, no image. One call that ends in a refusal, an
-unknown fate or a refusal of the budget stops the gate.
+unknown fate, a refusal of the budget or a record that cannot be made stops
+the gate.
 
 ``--offline`` runs the same three calls over the fixture transport and prints
 the same shape with ``"live": false``: a rehearsal that keeps nothing -- no
@@ -358,9 +359,19 @@ def run(
                             _saying(None, call, model, "no image input in the snapshot")
                         )
                         continue
+                    try:
+                        job = _probe_job(anchor, selector, model, run_id)
+                    except LookupError as error:
+                        # (ruling of the live run of 2026-12-09) A record that
+                        # cannot be made is a clean refusal, never a traceback:
+                        # the gate stops here, before the paid call of this
+                        # entry and every one after it, and the calls already
+                        # made keep their lines.
+                        result["stopped"] = f"record_refused ({error})"
+                        return result
                     observed, row, stops = _one(
                         done,
-                        _probe_job(anchor, selector, model, run_id),
+                        job,
                         model,
                         call,
                         operation,

@@ -477,6 +477,17 @@ def test_a_record_is_of_its_own_operation_and_of_no_product(trip):
     assert Job.objects.count() == 1  # the first record alone stands
 
 
+def test_a_record_of_a_key_that_is_taken_is_refused_as_a_lookup_error(trip):
+    """(ruling of the live run of 2026-12-09, G2) One key, one record: a
+    second record of the same key is a clean refusal that names what
+    happened -- ``LookupError``, never the database's traceback. The caller
+    decides what a refused record means; here it is only refused."""
+    services.record(trip.id, input_hash="c" * 64)
+    with pytest.raises(LookupError, match="already exists"):
+        services.record(trip.id, input_hash="c" * 64)
+    assert Job.objects.count() == 1  # the first record alone stands
+
+
 def test_a_deferred_job_is_not_handed_over_before_its_time(trip, broker, frozen, handlers):
     operation = handlers(support.ok)
     job, made = services.enqueue(

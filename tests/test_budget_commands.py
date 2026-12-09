@@ -1024,6 +1024,37 @@ def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch, trip):
     assert budget.current().unknown_usd > 0  # held until a person ends it
 
 
+def test_the_gate_stops_cleanly_when_a_record_is_refused(caps, tmp_path, monkeypatch, trip):
+    """(ruling of the live run of 2026-12-09, G2) A record that cannot be
+    made is a clean refusal, never a traceback: the document says
+    ``record_refused`` and names the reason, the exit is 1, and the transport
+    is asked nothing for the rest of the run. The duplicate is forced: a
+    record made by hand of the key the run's first call will use (the run id
+    is held still, so the key is known)."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    fixed = uuid.UUID(int=0)
+    monkeypatch.setattr(gate.uuid_module, "uuid4", lambda: fixed)
+    jobs_services.record(
+        trip.id,
+        input_hash=hashlib.sha256(f"{GEMMA}/probe_text/{fixed}".encode()).hexdigest(),
+    )
+    script = gate_over(monkeypatch, paid=True)  # nothing scripted: nothing may be asked
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"].startswith("record_refused (")
+    assert "already exists" in document["stopped"]
+    (entry,) = document["models"]
+    assert entry["calls"] == []  # the refusal came before the call: no line of it
+    assert script.requests == []  # the transport was asked nothing, all run long
+    assert Job.objects.count() == 1  # the record made by hand alone stands
+
+
 def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch, trip):
     """A parameter the provider refuses is a finding, not an end."""
     no_network(monkeypatch)
