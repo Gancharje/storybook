@@ -24,7 +24,11 @@ all three -- or an ``ApiError``. In order:
    inside the timeout of the transport the refusal is retryable and names
    what is left of it (``attempt_underway``); past it, the row was sent and
    never answered -- it is settled ``unknown`` and the new call is refused
-   (``outcome_unknown``), not retryable.
+   (``outcome_unknown``), not retryable. A row that was never started is not
+   of unknown fate: nothing left, nothing can be billed -- past the timeout
+   it is settled ``failed`` at the known cost of 0, the guard told as for any
+   end, and the call goes on; the listing (``budget_reconcile``) offers it as
+   unchanged.
 3. The guard reserves the budget (``guard.reserve``, PR-07): the one place
    that can refuse before anything is asked.
 4. One attempt of the transport, with no database lock held, inside a place
