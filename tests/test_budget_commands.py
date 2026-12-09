@@ -171,7 +171,7 @@ def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened
         "--reason", "Provider lists no such request",
     )
     run(
-        "budget_resolve", str(refused.id), "--actual-usd", "1.00",
+        "budget_resolve", str(refused.id), "--actual-usd", "0.50",
         "--reason", "The figure of the provider's own account",
     )
     run("budget_unfreeze", "--reason", "Checked against the provider's usage report")
@@ -190,7 +190,7 @@ def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened
     ]
     assert report["decisions"][0]["model_call_id"] == str(timed_out.id)
     assert report["decisions"][0]["amount_usd"] is None
-    assert report["decisions"][1]["amount_usd"] == "1.00000000"
+    assert report["decisions"][1]["amount_usd"] == "0.50000000"
     assert report["decisions"][1]["model_call_id"] == str(refused.id)
     assert report["decisions"][2]["model_call_id"] == str(refused.id)
     assert all(decision["actor"] == budget.who() for decision in report["decisions"])
@@ -204,8 +204,36 @@ def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened
     assert "Provider lists no such request" in decision_lines[0]
     assert str(timed_out.id) in decision_lines[0] and budget.who() in decision_lines[0]
     assert "The figure of the provider's own account" in decision_lines[1]
-    assert "1.00000000" in decision_lines[1]
+    assert "0.50000000" in decision_lines[1]
     assert "Checked against the provider's usage report" in decision_lines[2]
+
+
+def test_the_report_exits_at_two_when_spending_is_frozen_or_the_ledger_is_at_its_cap(caps):
+    """(the spend cap of the spec, 06:22 and 08:17) Everything prints, and the
+    exit is what a deployment alerts on: 2 when spending is frozen or the
+    ledger stands at its cap, 0 while neither holds."""
+    scenario()
+    refused = ModelCall.objects.get(provider_request_id="req_b1")
+    run(
+        "budget_resolve", str(refused.id), "--actual-usd", "0.50",
+        "--reason", "The provider's own figure",
+    )
+
+    with pytest.raises(SystemExit) as caught:
+        run("budget_report")
+    assert caught.value.code == 2
+
+    # Only a person lifts it, with a reason: then the exit is 0 again.
+    run("budget_unfreeze", "--reason", "Checked against the provider's usage report")
+    run("budget_report")  # exit 0: nothing raised
+
+    # At the cap: what the ledger holds is what the quota allows, no room left.
+    ledger = budget.current()
+    caps.PROJECT_BUDGET_USD = ledger.spent_usd + ledger.reserved_usd + ledger.unknown_usd
+    with pytest.raises(SystemExit) as caught:
+        run("budget_report", "--json")
+    assert caught.value.code == 2
+    assert budget.report()["ledger"]["frozen"] is False
 
 
 # --- budget_reconcile ----------------------------------------------------------------------
@@ -881,9 +909,19 @@ def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_
     assert budget.current().frozen is True
     assert len(payloads) == 3  # the timeout, the rate limit, the refusal while frozen
 
+    def printed(*args) -> str:
+        """What a command printed, even when it exits 2 -- the spend cap makes
+        a frozen or spent-out ledger exit after it has printed everything."""
+        out, err = StringIO(), StringIO()
+        try:
+            call_command(*args, stdout=out, stderr=err)
+        except SystemExit:
+            pass
+        return out.getvalue() + err.getvalue()
+
     out = [
-        run("budget_report", "--json"),
-        run("budget_report"),
+        printed("budget_report", "--json"),
+        printed("budget_report"),
         run("budget_reconcile"),
         run("gateway_probe", "--offline", "--model", GEMMA),
     ]

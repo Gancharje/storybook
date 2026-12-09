@@ -131,11 +131,15 @@ def review() -> Prompt:
     )
 
 
-def stage_file(path, *, stages, authorized=None) -> str:
-    """A ledger file of the owner's shape: stage -> cap."""
+def stage_file(path, *, stages, authorized=None, charged=None) -> str:
+    """A ledger file of the owner's shape: stage -> cap, what the owner
+    authorized, and -- what a ledger that has recorded live runs carries --
+    what it charged already."""
     document = {"stage_caps_usd": stages}
     if authorized is not None:
         document["authorization"] = {"authorized_total_usd": authorized}
+    if charged is not None:
+        document["totals"] = {"settled_actual_usd": charged}
     path.write_text(json.dumps(document), encoding="utf-8")
     return str(path)
 
@@ -679,6 +683,48 @@ def test_the_development_cap_is_never_above_what_the_owner_authorized(caps, tmp_
     assert error.details["cap"] == "DEV_TOTAL_BUDGET_USD"
     assert error.details["limit"] == "0.15000000"
     assert guard.caps.development_usd == D("0.15")
+
+
+def test_the_development_cap_counts_what_the_ledger_file_charged(caps, tmp_path):
+    """(the spend cap of the spec, 06:22 and 08:17) The 5 USD of development
+    is one authorization, shared by the ledger file's live runs -- local and
+    deployed -- and by this database's: the cap counts both, and the numbers
+    it names say which part came from where."""
+    caps.DEV_TOTAL_BUDGET_USD = D("0.30")
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(
+        tmp_path / "ledger.json", stages={"PR-07": "0.25"}, charged="0.20"
+    )
+    guard = budget.BudgetGuard()
+    assert guard.caps.development_file_usd == D("0.20")
+    with budget.stage("PR-07"):
+        call = row(estimate="0.08000000")  # the reservation is 0.10
+        guard.reserve(call)
+        # 0.20 the file charged and 0.10 held here: the cap of 0.30 stands at.
+        error = refused(guard, row(estimate="0.00000001"))
+    assert error.details["cap"] == "DEV_TOTAL_BUDGET_USD"
+    assert error.details["limit"] == "0.30000000"
+    assert error.details["spent"] == "0.00000000"
+    assert error.details["reserved"] == "0.10000000"
+    assert error.details["file_charged_usd"] == "0.20000000"
+    assert error.details["remaining"] == "0.00000000"
+
+
+def test_a_total_that_is_not_an_amount_authorizes_nothing(caps, tmp_path):
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(
+        tmp_path / "ledger.json", stages={"PR-07": "0.25"}, charged="much"
+    )
+    with pytest.raises(config.ConfigError, match="totals"):
+        budget.read_caps()
+
+
+def test_a_development_cap_above_the_authorization_of_record_is_refused_again(caps):
+    """(the spend cap of the spec) A larger figure was refused when the
+    process started; the guard refuses it again when the caps are read."""
+    caps.DEV_TOTAL_BUDGET_USD = D("5.01")
+    with pytest.raises(config.ConfigError, match="authorization of record"):
+        budget.read_caps()
+    caps.DEV_TOTAL_BUDGET_USD = D("5.00")
+    assert budget.read_caps().development_usd == D("5.00")
 
 
 def test_the_stage_of_a_call_is_kept_even_where_no_stage_cap_is_configured(caps):

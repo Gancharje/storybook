@@ -67,6 +67,7 @@ from django.db.models import BigIntegerField, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from travelbook.core.config import AUTHORIZED_DEV_TOTAL_USD
 from travelbook.core.errors import INVALID, THROTTLED, ApiError
 from travelbook.gateway import config
 from travelbook.gateway.models import (
@@ -163,13 +164,17 @@ def stage(label: str) -> Iterator[None]:
 class Caps:
     """What the configuration allows, read when the guard is made. ``None``
     is a cap that is not configured; ``stage_usd`` is None when no stage caps
-    are, else every stage the file gives a cap."""
+    are, else every stage the file gives a cap. ``development_file_usd`` is
+    what the ledger file has charged already (the live runs it records, local
+    and deployed): the development cap of this database counts it on top of
+    what the row holds, for the one authorization of record (ADR-0008)."""
 
     project_usd: Decimal | None
     development_usd: Decimal | None
     max_calls: int | None
     max_tokens: int | None
     stage_usd: Mapping[str, Decimal] | None
+    development_file_usd: Decimal = ZERO
 
 
 def _money_setting(name: str) -> Decimal | None:
@@ -199,10 +204,14 @@ def _an_amount(value: Any) -> Decimal | None:
     return amount if amount.is_finite() and amount >= 0 else None
 
 
-def _stage_caps(path: str) -> tuple[dict[str, Decimal], Decimal | None]:
-    """``(stage -> cap, the total the owner authorized)`` of the ledger file
-    the setting names, or ``ConfigError``: a cap that cannot be read authorizes
-    nothing. Its messages name the setting and a stage, never the file's text."""
+def _stage_caps(path: str) -> tuple[dict[str, Decimal], Decimal | None, Decimal]:
+    """``(stage -> cap, the total the owner authorized, what the file charged)``
+    of the ledger file the setting names, or ``ConfigError``: a cap that cannot
+    be read authorizes nothing. Its messages name the setting and a stage,
+    never the file's text. What the file charged is the three figures of its
+    totals that the row of a ledger holds too -- what was settled, what is
+    held unknown, what is still reserved: the spend of every live run it
+    records, local or deployed."""
     try:
         document = json.loads(Path(path).read_bytes())
     except OSError:
@@ -225,19 +234,37 @@ def _stage_caps(path: str) -> tuple[dict[str, Decimal], Decimal | None]:
     authorized = None if total is None else _an_amount(total)
     if total is not None and authorized is None:
         raise config.ConfigError(f"{STAGES}: authorized_total_usd is not an amount")
-    return found, authorized
+    charged = ZERO
+    totals = document.get("totals") if isinstance(document, dict) else None
+    if totals is not None:
+        for name in ("settled_actual_usd", "unknown_usd", "reserved_usd"):
+            value = totals.get(name)
+            if value is None:
+                continue
+            amount = _an_amount(value)
+            if amount is None:
+                raise config.ConfigError(f"{STAGES}: the {name} of the totals is not an amount")
+            charged += amount
+    return found, authorized, charged
 
 
 def read_caps() -> Caps:
     """The caps of the settings, as the guard is made with them. What is set
     wrongly here was refused when the process started; this refuses it again.
     The development cap is never above the total the owner authorized in the
-    ledger file."""
+    ledger file, and never above the authorization of record (5 USD, ADR-0008):
+    a larger figure was refused at start-up and is refused here too."""
     development = _money_setting(DEVELOPMENT)
+    if development is not None and development > AUTHORIZED_DEV_TOTAL_USD:
+        raise config.ConfigError(
+            f"{DEVELOPMENT}: above the authorization of record, "
+            f"{format(AUTHORIZED_DEV_TOTAL_USD, 'f')} USD"
+        )
     stage_usd = None
+    charged = ZERO
     path = getattr(settings, STAGES, None)
     if path:
-        stage_usd, authorized = _stage_caps(str(path))
+        stage_usd, authorized, charged = _stage_caps(str(path))
         if authorized is not None and (development is None or authorized < development):
             development = authorized
     return Caps(
@@ -246,6 +273,7 @@ def read_caps() -> Caps:
         max_calls=_count_setting(CALLS),
         max_tokens=_count_setting(TOKENS),
         stage_usd=stage_usd,
+        development_file_usd=charged,
     )
 
 
@@ -303,23 +331,37 @@ def _move(row: BudgetLedger, label: str, name: str, by: Decimal) -> None:
 
 @dataclass(frozen=True, slots=True)
 class _Stand:
-    """A cap and where it stands: ``used`` is what counts against it."""
+    """A cap and where it stands: ``used`` is what counts against it. For the
+    development cap, ``file_usd`` is the part of it that the ledger file
+    charged -- live runs recorded outside this database."""
 
     name: str
     limit: Decimal | int | None
     used: Decimal | int
     unit: str  # "usd", "calls" or "tokens"
+    file_usd: Decimal = ZERO
 
 
 def _stands(row: BudgetLedger, caps: Caps) -> list[_Stand]:
     """Every cap, in the order they are checked. Against a cap of money counts
-    spent + reserved + unknown; against the counters the ledger's own count."""
+    spent + reserved + unknown -- for the development cap, what the ledger
+    file charged on top of that (ruling of the spend cap: the one
+    authorization of record is shared by local and deployed tests); against
+    the counters the ledger's own count."""
     money = row.spent_usd + row.reserved_usd + row.unknown_usd
     stands = [_Stand(PROJECT, caps.project_usd, money, "usd")]
     for label, cap in (caps.stage_usd or {}).items():
         stands.append(_Stand(f"stage:{label}", cap, sum(held(row.stages, label).values()), "usd"))
     if caps.development_usd is not None:
-        stands.append(_Stand(DEVELOPMENT, caps.development_usd, money, "usd"))
+        stands.append(
+            _Stand(
+                DEVELOPMENT,
+                caps.development_usd,
+                money + caps.development_file_usd,
+                "usd",
+                file_usd=caps.development_file_usd,
+            )
+        )
     if caps.max_calls is not None:
         stands.append(_Stand(CALLS, caps.max_calls, row.logical_calls, "calls"))
     if caps.max_tokens is not None:
@@ -351,6 +393,7 @@ def _numbers(stand: _Stand, row: BudgetLedger) -> dict[str, Any]:
         "reserved": text(amounts["reserved_usd"]),
         "unknown": text(amounts["unknown_usd"]),
         "remaining": text(_remaining(stand)),
+        **({"file_charged_usd": text(stand.file_usd)} if stand.file_usd else {}),
     }
 
 

@@ -7,9 +7,16 @@ attempts, the accepted outputs, the failures by category, the unknown
 outcomes, the latency, the tokens that were reported and the estimated versus
 the actual cost. Aggregates and identifiers only: no prompt, no answer, no
 image, no key, no name of a trip.
+
+The command still prints everything when spending is frozen or the ledger
+stands at its cap -- and then exits with 2, so that a deployment can alert on
+the one condition a person must act on (where the alert watches it is PR-36's
+to decide).
 """
 
 import json
+import sys
+from decimal import Decimal
 from typing import Any
 
 from django.core.management.base import BaseCommand
@@ -94,3 +101,16 @@ class Command(BaseCommand):
             self.stdout.write(json.dumps(report, indent=2))
         else:
             self.stdout.write(as_text(report))
+        # (the spend cap of the spec, 06:22 and 08:17) Everything was printed;
+        # what a deployment alerts on is the exit: spending is frozen, or the
+        # ledger has reached its cap -- the quota of the deployment, with no
+        # room left in it.
+        frozen = report["ledger"]["frozen"]
+        at_cap = any(
+            cap["name"] == budget.PROJECT
+            and cap["limit"] is not None
+            and Decimal(cap["remaining"]) == 0
+            for cap in report["caps"] or []
+        )
+        if frozen or at_cap:
+            sys.exit(2)
