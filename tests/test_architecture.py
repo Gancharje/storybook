@@ -49,7 +49,7 @@ ALLOWED = {
     "gateway": {"core", "contracts", "jobs"},
     "catalog": {"core", "contracts", "trips"},
     "knowledge": {"core", "contracts", "trips", "jobs", "gateway", "catalog"},
-    "interview": {"core", "contracts", "trips", "catalog", "knowledge"},
+    "interview": {"core", "contracts", "trips", "jobs", "gateway", "catalog", "knowledge"},
     "editorial": {
         "core",
         "contracts",
