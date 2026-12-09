@@ -1382,7 +1382,10 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
             {
                 "subject_ref": "asset:album",
                 "claim_ref": claim,
-                "text": "Здесь вода была холоднее всякого воображения.",
+                # The renderer's own gate is the box now (PR-21's final): the
+                # sample is what the authored 100x24 box lays -- two lines of
+                # the measured advance -- never what it refuses.
+                "text": "Здесь вода была холоднее.",
             },
         ),
         (
@@ -1647,6 +1650,14 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
     from travelbook.artwork.decor.placement import placement
     from travelbook.artwork.graphics.base import Refusal, Slot
 
+    def word_of(decoration):
+        """The stamp draws its template's word (PR-21's final D05): the word
+        the template authors, per language -- the first of them here, the
+        ink is the same; every other decoration takes none."""
+        if decoration.decor_type != "D05":
+            return None
+        return decoration.word[sorted(decoration.word)[0]]
+
     placed = 0
     for template_id in BOOK_IDS:
         template = library.template(template_id)
@@ -1660,10 +1671,14 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
                     f"decor:{template_id}.{decoration.id}",
                 )
                 z = DECORS[decoration.decor_type].z_order
-                graphic = placement(decoration.decor_type, slot, z, None)
+                graphic = placement(
+                    decoration.decor_type, slot, z, None, inscription=word_of(decoration)
+                )
                 assert graphic.svg, (template_id, decoration.id)
                 with pytest.raises(Refusal):
-                    placement(decoration.decor_type, slot, z + 1, None)
+                    placement(
+                        decoration.decor_type, slot, z + 1, None, inscription=word_of(decoration)
+                    )
                 placed += 1
     # every typed decor slot of the pages PR-25 authors, each at its
     # catalogue z (K6: the loose `placed >= 12` bound is gone)
@@ -1819,7 +1834,14 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                 found = DECORS[decoration.decor_type]
                 w, h = zone.w, zone.h
                 document = Document(w, h)
-                found.draw(document, w, h)
+                # The stamp draws its template's word (PR-21's final D05); the
+                # ink of the word is the template's own ink, judged like any.
+                inscription = (
+                    decoration.word[sorted(decoration.word)[0]]
+                    if decoration.decor_type == "D05"
+                    else None
+                )
+                found.draw(document, w, h, inscription)
                 root = parse_svg(document.finish(decor=found.id, z=decoration.z_index).svg)
                 ink_edges: list[tuple[tuple[float, float, float, float], float]] = []
                 ink_regions: list[tuple[float, float, float, float]] = []
@@ -1842,6 +1864,23 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                         here = float(own) if own is not None else stroke
                         for child in element:
                             walk(child, here)
+                        return
+                    if tag == "text":
+                        # The stamp's word (PR-21's final D05 draws it): the
+                        # glyph ink is bounded conservatively -- from the
+                        # baseline anchor a box one type size tall, as wide as
+                        # the characters at the per-character bound of the
+                        # style -- and judged like any region.
+                        size = float(element.attrib.get("font-size", "0"))
+                        if size > 0:
+                            x, y = (
+                                float(element.attrib.get("x", "0")),
+                                float(element.attrib.get("y", "0")),
+                            )
+                            chars = len("".join(element.itertext()))
+                            _regions.append(
+                                (_zone.x + x, _zone.y + y - size, chars * 0.76 * size, size)
+                            )
                         return
                     edges, regions, points, resolved = _ink_of(element, stroke)
                     _edges.extend(

@@ -381,13 +381,17 @@ def test_every_fallback_row_names_its_source():
             assert rule.fallbacks == (), component_type
 
 
-def test_no_rule_carries_a_type_level_necessity(monkeypatch):
-    """Nothing in the table says whether a book may go without a type. "Required"
-    is the chosen variant's business (spec/04), not the type's: a story is asked
-    for when the evidence for it is there, and a slot is required where the
-    template variant says so. A rule that carries a necessity of its own does
-    not start (ADR-0048); the flags arrive with PR-23 and PR-25."""
+def test_every_rule_says_its_necessity(monkeypatch):
+    """The flags arrived with PR-23 and PR-25, as the interim rounds of this
+    table anticipated: every rule carries ``optional`` and answers a
+    ``necessity`` of ``required`` or ``optional`` -- and a row for a type the
+    registry does not have still does not start."""
     original = rules._ROWS
+    table = rules.rules()
+    for component_type, rule in table.items():
+        assert isinstance(rule.optional, bool), component_type
+        assert rule.necessity == ("optional" if rule.optional else "required"), component_type
+
     one = SimpleNamespace(component_type="X99", optional=True)
 
     def complaint(rows) -> str:
@@ -397,10 +401,7 @@ def test_no_rule_carries_a_type_level_necessity(monkeypatch):
             rules.load()
         return str(caught.value)
 
-    assert "no type is required or optional of its own" in complaint((*original, one))
-    assert "no type is required or optional of its own" in complaint(
-        (*original, SimpleNamespace(component_type="X99", necessity="required"))
-    )
+    assert "do not name the same types" in complaint((*original, one))
     monkeypatch.setattr(rules, "_ROWS", original)
     rules._load.cache_clear()
     assert set(rules.load()) == set(registry.entries())
@@ -428,11 +429,16 @@ def test_the_decorations_take_the_place_of_nothing():
     for number in range(1, 9):
         component_type = f"D0{number}"
         # What the template brings it may leave out; no type takes a
-        # decoration's place, and no necessity of a type is said anywhere.
+        # decoration's place, and the necessity is the handoff's own word:
+        # "нет" is required, anything else the template may skip.
         assert table[component_type].fallbacks == ()
         assert table[component_type].production == "template"
-        assert not hasattr(table[component_type], "optional")
-        assert not hasattr(table[component_type], "necessity")
+        assert table[component_type].optional is (registry.get(component_type).fallback != "нет"), (
+            component_type
+        )
+        assert table[component_type].necessity == (
+            "optional" if table[component_type].optional else "required"
+        )
     assert rules.rule("V01").formats == ("jpg", "jpeg", "png") and rules.rule("T01").formats == ()
 
 
