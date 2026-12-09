@@ -431,6 +431,9 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     funnels of the plan in force. No barrier is raised: a trip whose photos
     are not grouped as they are now is still extracted from what it holds."""
     kept = analysis.accepted_in_force(trip, analysis.versions_in_force())
+    # The objects of the photos, read once for the whole context: the
+    # candidates the accepted analyses in force left, by their photo.
+    objects_of = services.object_inputs(trip, kept.values())
     topics: list[dict] = []
     assets: dict[str, dict] = {}
     objects: set[str] = set()
@@ -439,7 +442,11 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
         for member in topic.members:
             if member.object_ref:
                 continue
-            photo = _photo(trip, member.asset_ref, kept)
+            photo = _photo(
+                member.asset_ref,
+                kept.get(member.asset_ref),
+                objects_of.get(member.asset_ref, ()),
+            )
             photos.append(photo)
             assets[photo["asset_id"]] = photo
             objects.update(found["id"] for found in photo["objects"])
@@ -524,18 +531,14 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     )
 
 
-def _photo(trip, asset_ref: str, kept: Mapping[str, Any]) -> dict:
+def _photo(asset_ref: str, held: Any, candidates) -> dict:
     """A photo as the context carries it: the photo, the description its
-    accepted analysis gave it, and the objects L1 located in it. Compact: no
-    bounding box, no attributes."""
-    held = kept.get(asset_ref)
+    accepted analysis gave it, and the objects the analyses in force located
+    in it. Compact: no bounding box, no attributes."""
     return {
         "asset_id": asset_ref,
         "description": held.description if held is not None else "",
-        "objects": [
-            {"id": str(refs.object_ref(row)), "label": row.label}
-            for row in services.photo_objects(trip, asset_ref)
-        ],
+        "objects": [{"id": row["ref"], "label": row["label"]} for row in candidates],
     }
 
 
@@ -1504,11 +1507,18 @@ def extraction_state(trip) -> dict[str, Any]:
     )
     covered = {ref for row in applied for ref in row.answer_refs}
     named = [
-        f"answer:{answer.id}"
-        for answer in Answer.objects.filter(trip_id=trip.id).order_by("created_at", "id")
+        f"answer:{answer_id}"
+        for answer_id in Answer.objects.filter(trip_id=trip.id)
+        .order_by("created_at", "id")
+        .values_list("id", flat=True)
     ]
     waiting = [ref for ref in named if ref not in covered]
-    last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at").first()
+    last = (
+        Extraction.objects.select_related("revision")
+        .filter(trip_id=trip.id)
+        .order_by("-created_at")
+        .first()
+    )
     newest_applied = applied[-1] if applied else None
     failed = (
         len(waiting)

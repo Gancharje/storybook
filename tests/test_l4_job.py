@@ -34,7 +34,9 @@ from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import ApiError
 from travelbook.interview import l4, l4_job, services
 from travelbook.interview.models import Extraction
-from travelbook.knowledge.models import Claim
+from travelbook.knowledge import analysis
+from travelbook.knowledge.models import Claim, ObjectCandidate, PhotoAnalysis
+from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
 
@@ -110,6 +112,40 @@ def test_the_input_is_what_the_stores_hold(book):
     # What identifies the input: the covered answers' ids, and nothing else.
     assert found.input_hash() == l4.input_hash(found.entries)
     assert found.shown.originals == {entry.ref: entry.text for entry in found.entries if entry.text}
+
+
+def test_the_objects_of_a_photo_are_what_the_analyses_in_force_saw(book):
+    """The context bounds a photo's objects by the accepted analyses in
+    force: a candidate of another analysis of the same photo -- one not in
+    force -- is not what L1 located in it now."""
+    versions = analysis.versions_in_force()
+    ghost = PhotoAnalysis.objects.create(
+        trip=book.trip,
+        revision=trips.revision_in_force(book.trip),
+        asset_ref=book.aliases["asset:p01"],
+        content_hash="e" * 64,
+        status="accepted",
+        description="Другой разбор той же фотографии.",
+        model_call_id=uuid.uuid4(),
+        model_id=versions.model_id,
+        prompt_version="f" * 64,
+        config_version=versions.config_version,
+        input_hash="d" * 64,
+    )
+    ObjectCandidate.objects.create(
+        trip=book.trip,
+        revision=ghost.revision,
+        asset_ref=ghost.asset_ref,
+        label="призрак",
+        attributes=[],
+        certainty="visible",
+        analysis=ghost,
+    )
+    mine.walked(book)
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    photos = [photo for topic in found.context()["relevant_topics"] for photo in topic["photos"]]
+    [p01] = [photo for photo in photos if photo["asset_id"] == book.aliases["asset:p01"]]
+    assert [row["label"] for row in p01["objects"]] == ["чашка кофе"]
 
 
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):

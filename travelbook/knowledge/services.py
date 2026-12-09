@@ -1039,8 +1039,9 @@ def object_inputs(trip, analyses) -> dict[str, list[dict]]:
 
 
 # The reads an extraction (PR-13) is given: the claims and the memories that
-# stand, with the links between them, and the objects of one photo. The rows
-# come ordered as they were made; what they mean is decided by the caller.
+# stand, with the links between them. The rows come ordered as they were
+# made; what they mean is decided by the caller. The objects of the photos
+# are ``object_inputs``, the read the planner uses.
 
 
 def claims_standing(trip) -> list[Claim]:
@@ -1072,10 +1073,11 @@ def claims_of_subject(trip, *, subject_ref: str, scope_ref: str, predicate: str)
 def memories_standing(trip) -> list[tuple[Memory, list[Claim]]]:
     """The active memories of the trip, oldest first, each with the claims
     linked to it, oldest first -- the links read in one query, a row per
-    (memory, claim) of the through table."""
+    (memory, claim) of the through table. The claims are this trip's: the
+    link table carries no trip of its own."""
     held = list(Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"))
     linked = (
-        Claim.objects.filter(memories__in=[memory.pk for memory in held])
+        Claim.objects.filter(trip_id=trip.id, memories__in=[memory.pk for memory in held])
         .annotate(memory_pk=F("memories"))
         .order_by("memory_pk", "created_at", "pk")
     )
@@ -1083,16 +1085,6 @@ def memories_standing(trip) -> list[tuple[Memory, list[Claim]]]:
     for claim in linked:
         by_memory.setdefault(claim.memory_pk, []).append(claim)
     return [(memory, by_memory.get(memory.pk, [])) for memory in held]
-
-
-def photo_objects(trip, asset_ref: str) -> list[ObjectCandidate]:
-    """The active object candidates of one photo, oldest first: what L1
-    located in it, as the context of an extraction carries it."""
-    return list(
-        ObjectCandidate.objects.filter(trip_id=trip.id, asset_ref=asset_ref, active=True).order_by(
-            "created_at", "pk"
-        )
-    )
 
 
 __all__ = [
@@ -1107,7 +1099,6 @@ __all__ = [
     "merge_memory",
     "object_inputs",
     "observation_inputs",
-    "photo_objects",
     "record_claim",
     "record_memory",
     "record_object",

@@ -1075,6 +1075,29 @@ def test_the_claims_of_the_memories_are_read_in_one_query(world):
     assert claims_of[str(refs.memory_ref(kept))][0]["predicate"] == "led_to_quiet"
 
 
+def test_a_claim_of_another_trip_never_stands_behind_a_memory(world):
+    """The claims behind a memory are this trip's: the link table carries no
+    trip of its own, so the read names the trip -- a claim of another trip
+    joined to a memory of this one is not what the memory holds."""
+    run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
+    memory = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    [ours] = Claim.objects.filter(trip=world.trip, predicate="led_to_quiet")
+    stranger_trip = trips.create_trip(world.trip.owner, language="ru", consent=True)
+    stranger = Claim.objects.create(
+        trip=stranger_trip,
+        revision=trips.revision_in_force(stranger_trip),
+        subject_ref=world.aliases["topic:food"],
+        scope_ref=world.aliases["topic:food"],
+        predicate="led_to_quiet",
+        value="yes",
+        status="user_confirmed",
+        source_refs=[world.entries[CUE].ref],
+    )
+    memory.claims.add(stranger)
+    held = dict(knowledge.memories_standing(world.trip))
+    assert [claim.pk for claim in held[memory]] == [ours.pk]
+
+
 # --- The row of a run is written once (A18 of the review) ----------------------------
 
 
