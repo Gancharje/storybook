@@ -267,7 +267,7 @@ def test_pe_12_a_story_after_the_stop_is_saved_verbatim_and_never_reopens(book):
     assert Answer.objects.get(pk=kept["answer_id"]).text == injected
     assert Session.objects.get(trip=book.trip).status == "stopped"
     state = mine.boundary(book)
-    assert state["pending"] >= 1
+    assert state["pending"] == 1
     assert Session.objects.get(trip=book.trip).status == "stopped"
     story_ref = f"answer:{kept['answer_id']}"
     response = handoff.substitute(

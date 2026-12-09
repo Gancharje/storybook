@@ -2,9 +2,10 @@
 input it is given, what its answer must satisfy, and what is written from it.
 
 One run of L4 covers every answer of the trip that no applied extraction
-lists (``interview.l4_job`` asks for one job per boundary; the answers of the
-boundary are named in the payload of the job, and the run reads them back
-from the store). ``pending`` reads the uncovered answers and the context the
+lists (``interview.l4_job`` asks for one job per boundary once the jobs sync
+has wired the asking, not on this base; the answers of the boundary are
+named in the payload of the job, and the run reads them back from the
+store). ``pending`` reads the uncovered answers and the context the
 specification names (spec/03): the language; every uncovered answer with its
 original text exactly as stored -- the words the person typed, or the labels
 of the options the person chose, never a paraphrase --, its kind and the

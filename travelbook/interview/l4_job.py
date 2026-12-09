@@ -3,11 +3,14 @@
 A layer never enqueues, claims or retries (``jobs.interface``): the runner
 does -- and the boundary itself is not this module's either. The interview
 calls ``boundary`` in the transaction that stored an answer that ended a
-stage, ended the interview, or gave a voluntary story; ``boundary`` lists the
-answers the trip holds -- references and, for each, the funnel and stage it
-was asked in, nothing else (``entries_of``) -- and, when the runner of PR-05
-is in this base, asks it for one job of the operation ``l4``, whose message
-leaves at the commit. A structured click alone never starts an extraction.
+stage, ended the interview, or gave a voluntary story; the boundary answers
+the state of the extractions alone (``interview.l4.extraction_state``), and
+names no answers here: what a boundary names -- every answer the session
+holds, its reference and the funnel and stage it was asked in, nothing else
+(``entries_of``, ``payload_of``) -- travels on the payload of the one job of
+the operation ``l4`` the jobs sync asks for at that transaction once the
+runner of PR-05 is in this base, its message leaving at the commit. A
+structured click alone never starts an extraction.
 
 ``make_handler`` is what the runner registers for that job. Under the trip's
 lock, in a short transaction, it reads the answers of the boundary that no
@@ -57,10 +60,6 @@ from travelbook.trips import services as trips
 OPERATION = l4.OPERATION
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
-
-# The statuses a session of the interview can stand in. Their words are read
-# from the session the boundary hands over.
-STOPPED, FINISHED = "stopped", "finished"
 
 
 # --- The boundary ----------------------------------------------------------------
