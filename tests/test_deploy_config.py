@@ -2174,8 +2174,13 @@ def test_the_scripts_address_one_stack_by_name_and_directory(tmp_path):
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines[lines.index("--project-name") + 1] == "travelbook"
-    # The checkout, in whatever form the shell of the platform prints it.
-    assert lines[lines.index("--project-directory") + 1].endswith("lanes/deploy")
+    # The checkout, in whatever form the shell of the platform prints it: the
+    # directory of THIS working copy, wherever the repository is checked out
+    # (the runner of CI is not a lane; ruling Y3). Both sides go through the
+    # same conversion, for the shell of a Windows machine prints the drive
+    # form where the tools of the shell expect the POSIX one.
+    printed = Path(lines[lines.index("--project-directory") + 1])
+    assert msys_path(printed) == msys_path(ROOT)
 
 
 def test_a_database_error_is_not_swallowed_when_the_migrations_are_read(tmp_path):
