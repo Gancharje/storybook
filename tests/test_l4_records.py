@@ -21,10 +21,9 @@ from tests.l1 import Gateway
 from tests.l2 import Model
 from tests.test_interview_kit import Book, new_key
 from tests.test_interview_kit import models_in_settings as models_in_settings
-from travelbook.core.errors import ApiError, UNPROCESSABLE
+from travelbook.core.errors import ApiError
 from travelbook.interview import services
-from travelbook.knowledge import l2, l4
-from travelbook.knowledge import refs
+from travelbook.knowledge import l2, l4, refs
 from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory, ObjectCandidate
 
 pytestmark = pytest.mark.django_db
@@ -117,7 +116,7 @@ def test_the_handoff_example_applies_end_to_end(world):
     memory the same response creates (``memory:m01``): the memories stand
     before the claims, the claims are linked to them, and the requests cite
     what stands. One logical call, for the one chunk."""
-    story = [entry for entry in world.read.entries if entry.kind == "story"][0]
+    story = next(entry for entry in world.read.entries if entry.kind == "story")
     object_ref = str(refs.object_ref(ObjectCandidate.objects.filter(trip=world.trip).first()))
     response = handoff.substitute(
         handoff.example("l4"),
@@ -527,7 +526,7 @@ def test_every_group_that_fits_no_call_is_recorded_and_nothing_is_called(world, 
     widen(world)
     settings.L4_INPUT_TOKENS = l4.output_reserve() + 100
     gateway = every_chunk(per_chunk)
-    result = mine.run(world.trip, mine.payload_of(world), gateway)
+    mine.run(world.trip, mine.payload_of(world), gateway)
 
     assert gateway.calls == 0, "no group fits, so nothing was asked"
     assert Extraction.objects.filter(trip=world.trip, status="applied").exists() is False
