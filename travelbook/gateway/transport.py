@@ -971,6 +971,19 @@ class RunwareTransport:
             # Nothing about this task yet, or the conflict of a submit that
             # was answered: both are answered by the next poll.
 
+    def poll_image(self, task_uuid: UUID | str) -> Response:
+        """The answer of a task that was submitted already, polled under the
+        UUID its row keeps (PR-22, the recovery of a delivery whose worker
+        died between the start and the settle): ``getResponse`` only, never
+        a submit. Raises ``TransportError`` -- of unknown fate -- when the
+        poll cannot settle the task within the deadline."""
+        from travelbook.jobs import clock
+
+        headers, url = self._bearer()
+        started = time.monotonic()
+        entry = self._poll(url, headers, str(task_uuid), clock)
+        return _image_response(entry, int((time.monotonic() - started) * 1000))
+
 
 def _read(completion: Any, duration_ms: int) -> Response:
     """The answer as the API documents it. Anything else is ``protocol``:
