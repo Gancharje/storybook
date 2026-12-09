@@ -387,6 +387,36 @@ def test_an_unknown_outcome_stays_charged_and_is_never_settled_to_zero(caps):
     assert budget.current().reserved_usd == 0
 
 
+def test_a_settle_never_raises_and_leaves_no_hold(caps):
+    """(a) ``settle`` returns on what it cannot read: an attempt that has not
+    ended, and a figure that is not a number, are settled as unknown -- the
+    reservation stops being held and stays charged. The raises stay for the
+    operator commands."""
+    guard = budget.BudgetGuard()
+    unended_call = row()
+    guard.reserve(unended_call)
+
+    guard.settle(unended_call, {"status": "prepared", "cost_known": False, "actual_cost_usd": None})
+
+    ledger = budget.current()
+    assert (ledger.reserved_usd, ledger.unknown_usd) == (0, D("0.125"))
+    assert budget.unended() == [ModelCall.objects.get(pk=unended_call.pk)]
+
+    # A row that left with its trip: the figures come from what the guard
+    # kept, and one that cannot be read settles as unknown.
+    lost = row()
+    guard.reserve(lost)
+    ModelCall.objects.filter(pk=lost.pk).delete()
+
+    guard.settle(lost, {"status": "succeeded", "cost_known": True, "actual_cost_usd": "much"})
+
+    ledger = budget.current()
+    assert (ledger.reserved_usd, ledger.unknown_usd) == (0, D("0.25"))
+    # The call whose row left with its trip cannot be listed or ended by id:
+    # what it held stays charged (ADR-0036).
+    assert budget.unended() == [ModelCall.objects.get(pk=unended_call.pk)]
+
+
 def test_an_attempt_that_cost_more_than_its_reservation_freezes_spending(caps):
     guard = budget.BudgetGuard()
     call = row(estimate="0.00040000")

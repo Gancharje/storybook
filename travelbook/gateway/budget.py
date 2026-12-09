@@ -487,28 +487,64 @@ class BudgetGuard:
         it is false -- where it stays until a person ends the call. An
         attempt that cost more than was reserved freezes spending. Called
         again for the same attempt, or for one that was never reserved, it
-        changes nothing: money moves once per reservation."""
+        changes nothing: money moves once per reservation. It never raises on
+        what it cannot read (ruling a): an attempt that has not ended, or a
+        figure that is not a number, is settled as unknown -- one ERROR line,
+        the reservation stays charged until a person ends the call. The
+        raises stay for the operator commands (``budget.resolve``)."""
         with transaction.atomic():
             row = _locked()
             reservation = _reservation(call)
             if reservation is None or reservation.settled:
                 return
-            status = outcome.get("status")
-            if status not in (Status.SUCCEEDED, Status.FAILED, Status.UNKNOWN):
-                raise ValueError("Only an attempt that has ended is settled.")
-            known = bool(outcome.get("cost_known"))
-            actual = Decimal(str(outcome.get("actual_cost_usd"))) if known else None
-            if known and actual is None:
-                raise ValueError("A cost that is known is a number.")
+            # (L1) The figures come from the row of the call -- the gateway
+            # settles the row before it tells the guard -- never from the
+            # caller's mapping. The mapping is the fallback for a row that
+            # left with its trip: the instance the guard reserved keeps what
+            # it wrote.
+            facts = (
+                ModelCall.objects.filter(pk=call.pk)
+                .values(
+                    "status",
+                    "actual_cost_usd",
+                )
+                .first()
+            )
+            source = facts if facts is not None else outcome
+            status = source.get("status")
+            raw = source.get("actual_cost_usd")
+            unknown, actual = True, None
+            if status in (Status.SUCCEEDED, Status.FAILED, Status.UNKNOWN):
+                if raw is None:
+                    pass  # nothing was reported: the fate of the cost is unknown
+                else:
+                    try:
+                        actual = Decimal(str(raw)).quantize(CENTS)
+                        unknown = False
+                    except (InvalidOperation, TypeError, ValueError):
+                        self._unreadable(call, "the cost it reported is not a figure")
+            else:
+                self._unreadable(call, "the attempt has not ended")
+                status = Status.UNKNOWN
             call.settled_at = _settle(
                 row,
                 reservation,
                 actual=actual,
-                unknown=not known,
+                unknown=unknown,
                 status=status,
                 tokens=tuple(getattr(call, name, None) for name in TOKEN_COLUMNS),
                 call_id=call.pk,
             )
+
+    def _unreadable(self, call: ModelCall, why: str) -> None:
+        """One ERROR line for an outcome the guard cannot read. The
+        settlement stands as unknown; the fault is never raised here."""
+        logger.error(
+            "gateway: the outcome of model call %s cannot be read (%s); "
+            "its reservation is settled as unknown and stays charged",
+            call.pk,
+            why,
+        )
 
     def _admit(self, call: ModelCall, row: BudgetLedger, stage: str | None) -> Decimal:
         """The estimate of the call, when every cap has room for it; else the
