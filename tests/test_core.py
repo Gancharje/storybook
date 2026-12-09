@@ -2,6 +2,7 @@
 and the pinned fonts."""
 
 import shutil
+import sys
 from datetime import UTC, datetime, timedelta
 from datetime import timezone as fixed_offset
 from pathlib import Path
@@ -95,13 +96,26 @@ def test_the_pinned_face_answers_none_under_a_root_without_the_files(tmp_path, m
 
 
 def test_the_pinned_face_answers_none_for_a_file_of_junk_bytes(tmp_path, monkeypatch):
-    """A file of junk bytes named like the pinned font is refused too:
-    Pillow's loader may answer a system font of the same name for it, and
-    the loader checks the face against the file it was asked for."""
+    """A file of junk bytes named like the pinned font is refused even where
+    the loader can answer a system font of the pinned name: the loader checks
+    the face against the file it was asked for. The system is staged here --
+    a real font of the pinned name in a fake system directory, with the
+    variable of Pillow's search pointed at it (`WINDIR` on Windows,
+    `XDG_DATA_DIRS` on Linux) -- so the check runs on every host, not only
+    where the machine happens to carry a system font of the pinned name."""
+    source = fonts.settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
+    if not source.is_file():
+        pytest.skip("the pinned fonts are not fetched here (tools/fetch_fonts.py)")
+    if sys.platform == "darwin":
+        pytest.skip("Pillow's search reads neither WINDIR nor XDG_DATA_DIRS on darwin")
     junk = tmp_path / "lato" / "Lato-Regular.ttf"
     junk.parent.mkdir(parents=True)
     junk.write_bytes(b"not a font, only a file with the pinned name")
     monkeypatch.setattr(fonts.settings, "TRAVELBOOK_FONT_ROOT", tmp_path)
+    system = tmp_path / "system"
+    (system / "fonts").mkdir(parents=True)
+    shutil.copy(source, system / "fonts" / "Lato-Regular.ttf")
+    monkeypatch.setenv("WINDIR" if sys.platform == "win32" else "XDG_DATA_DIRS", str(system))
     assert fonts.pinned_face("lato/Lato-Regular.ttf", 20) is None
 
 
