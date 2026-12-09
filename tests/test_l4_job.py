@@ -594,6 +594,23 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     assert failure.model_call_ids == [answer_of["call"]]
 
 
+def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
+    """The split of the answers into chunks is computed once for a run (N10):
+    the groups that fit no call and the plan of the calls read one ``Split``;
+    the budget is measured once, whatever the shape of the input."""
+    mine.walked(book)
+    real = l4.chunks
+    asked = {"n": 0}
+
+    def counted(read):
+        asked["n"] += 1
+        return real(read)
+
+    monkeypatch.setattr(l4, "chunks", counted)
+    mine.run(book.trip, mine.payload_of(book), Gateway(mine.response()))
+    assert asked["n"] == 1
+
+
 # --- The runner: what a refused call and a second delivery mean ----------------------
 
 

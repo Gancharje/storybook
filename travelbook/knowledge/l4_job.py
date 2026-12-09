@@ -23,10 +23,14 @@ nothing is kept. When the call cannot be made -- the budget refuses it, the
 attempts end -- the answers stay uncovered and the next boundary covers them:
 nothing is lost, and ``knowledge.l4.extraction_state`` says so.
 
-Nothing here imports a service of the gateway or of the runner, or Celery:
-registration, enqueueing, leases, pauses and retries are wired when the
-runner and the gateway exist. What a failure means for a job is theirs; what
-the layer keeps is the reason, for the person to see. The answers are read
+Nothing here imports a module of the runner or of the gateway, or Celery:
+registration, the ends of attempts and the transports are theirs, and the
+layer tests its handler with a stand-in of either side. What it asks of the
+jobs is their public services (``travelbook.jobs.services``): the boundary
+asks for the one job, a paid call is checkpointed with it, and the lease and
+the order of two jobs are asked before anything is paid or written. What a
+failure means for a job is theirs; what the layer keeps is the reason, for
+the person to see. The answers are read
 through the reference registry (``core.refs``), which the interview answers
 for: this module imports no record of it.
 """
@@ -328,9 +332,12 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             # that fits no call.
             return _result([], asked=False, stopped="lease_lost")
         try:
-            # A group that fits no call is refused before any call, and once:
-            # its answers are not asked for again under these versions.
-            for chunk in l4.chunks(found).refused:
+            # One split of the answers: the groups that fit no call are
+            # refused before any call, and once -- their answers are not
+            # asked for again under these versions; the rest is the plan of
+            # the calls.
+            split = l4.chunks(found)
+            for chunk in split.refused:
                 hash_ = l4.input_hash(chunk.entries)
                 if (
                     l4.find_refused(
@@ -357,7 +364,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     input_hash=hash_,
                     expected_revision=job.revision,
                 )
-            plan = l4.chunks(found).chunks
+            plan = split.chunks
             for number, chunk in enumerate(plan, start=1):
                 hash_ = l4.input_hash(chunk.entries)
                 again = l4.find_applied(
