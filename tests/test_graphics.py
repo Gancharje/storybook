@@ -1084,7 +1084,7 @@ def test_the_pinned_fonts_measure_to_the_bound():
     assert math.ceil(widest * 100) / 100 == LETTER_MAX
 
 
-def test_a_fit_check_measures_wide_letters_at_the_bound():
+def test_the_fit_check_refuses_by_the_measured_width_with_no_step_down():
     # The width is the measured advance of the string in the pinned Lato
     # (with its safety margin), and the style is fixed: a line wider than
     # its box at the style's size is refused -- there is no smaller size to

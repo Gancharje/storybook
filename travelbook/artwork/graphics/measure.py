@@ -45,10 +45,13 @@ _FONTS: dict[str, object | None] = {}
 
 
 def _root():
-    """The font root of ``tools/fetch_fonts.py``, through the settings."""
+    """The font root of ``tools/fetch_fonts.py``, through the settings,
+    made absolute: a drive-relative value in the environment (``C:fonts``)
+    resolves against the drive's working directory, and ReportLab receives
+    an absolute path either way."""
     from django.conf import settings
 
-    return Path(settings.TRAVELBOOK_FONT_ROOT)
+    return Path(settings.TRAVELBOOK_FONT_ROOT).resolve()
 
 
 def _face(weight: str):

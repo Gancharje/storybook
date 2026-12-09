@@ -112,6 +112,14 @@ def test_the_root_is_read_through_the_settings():
         assert measure.string_width("Шли", 10.0) is None
 
 
+def test_the_root_is_resolved_absolute():
+    # A drive-relative value in the environment (``C:fonts`` on Windows)
+    # stays relative in the settings; the measure resolves it, so a face
+    # is always built from an absolute path.
+    with override_settings(TRAVELBOOK_FONT_ROOT="C:fonts"):
+        assert measure._root().is_absolute()
+
+
 def test_an_uncovered_character_is_refused():
     for label in ("路线", "🚇"):
         with pytest.raises(Refusal) as raised:
