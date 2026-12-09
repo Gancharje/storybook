@@ -333,6 +333,68 @@ def test_a_lost_lease_stops_the_run(monkeypatch, book):
     assert Extraction.objects.filter(trip=book.trip).exists() is False
 
 
+def test_a_lost_lease_writes_nothing_a_checkpoint_kept(book, monkeypatch):
+    """The lease is honoured before every write as well (N3): a worker that
+    lost it writes nothing -- not even what a checkpoint of an earlier attempt
+    already paid for; that answer waits for the worker that holds the job."""
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+
+    def dying_apply(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(l4, "apply", dying_apply)
+    with pytest.raises(RuntimeError):
+        mine.run(book.trip, payload, gateway)
+    monkeypatch.undo()
+    row = Job.objects.get(trip=book.trip, operation="l4", status=Status.RUNNING)
+    kept = (row.result or {}).get("answers", {})
+    assert kept and gateway.calls == 1
+    before = mine.counts(book.trip)
+    monkeypatch.setattr(jobs, "lease_is_ours", lambda job: False)
+    result = l4_job.make_handler(Gateway(mine.response()), model_id=mine.MODEL)(
+        mine.Job(trip=book.trip, payload=payload, revision=book.trip.current_revision).backed(row)
+    )
+    assert result.get("stopped") == "lease_lost"
+    assert mine.counts(book.trip) == before
+
+
+def test_a_lost_lease_records_no_refused_group(book, settings, monkeypatch):
+    """The rows of a refused group are written by the lease holder alone (N3):
+    a worker that lost the lease pays nothing and keeps nothing -- not even
+    the refusal of a group that fits no call."""
+    settings.L4_INPUT_TOKENS = l4.output_reserve() + 100
+    mine.walked(book)
+    before = mine.counts(book.trip)
+    gateway = Gateway(mine.response())
+    monkeypatch.setattr(jobs, "lease_is_ours", lambda job: False)
+    result = mine.run(book.trip, mine.payload_of(book), gateway)
+    assert result.get("stopped") == "lease_lost"
+    assert gateway.calls == 0
+    assert mine.counts(book.trip) == before
+
+
+def test_a_lost_lease_keeps_no_failure_row(book, monkeypatch):
+    """The failure row is a write like any other (N3): a worker that lost the
+    lease while the call ran keeps no row of its own -- the error still goes
+    to the runner, which fences the finish."""
+    mine.walked(book)
+    asked = {"n": 0}
+
+    def lease(job):
+        asked["n"] += 1
+        # The lease held while the run began and was lost while the call ran.
+        return asked["n"] <= 2
+
+    monkeypatch.setattr(jobs, "lease_is_ours", lease)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    assert asked["n"] >= 2, "the lease was asked before the call and before the write"
+    assert Extraction.objects.filter(trip=book.trip).exists() is False
+
+
 def test_a_moved_revision_is_409_and_keeps_nothing(book):
     mine.walked(book)
     payload = mine.payload_of(book)
