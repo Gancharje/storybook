@@ -3395,3 +3395,116 @@ matcher's ranking key (a "beauty" ordering), or invoking an LLM for the
 layout: the specification forbids it, and the ranking key of PR-26 already
 covers alternation and repeats. Rolling back: delete the publishing models
 app's rows with the trip; the pure planner holds no state.
+
+## ADR-0059 — PR-28: the renderer and the preflight; how determinism, fonts, refusals and the stored book are decided
+
+Context. PR-27 left `finalize_plan` and `render` to this PR. The card asks
+for deterministic ReportLab rendering of the plan with fixed slot geometry,
+vector text in the embedded pinned fonts (Cyrillic and Latin), safe SVG and
+raster placement (crop, clip, decor), the ACTUAL pages (content, opening as
+the title page, closing, the colophon P03 and the padding P04 the plan
+orders), byte-identical repeated renders, thumbnails and a render manifest
+that extends PR-27's (never duplicates it), and a preflight whose failures
+are NAMED, with the page and the slot: page count and size, every font
+embedded, every glyph present, image ppi against the slot's requirement,
+every required slot filled, no unpermitted overlap, the revision in force --
+and the long words of RU and EN, refused or handled as the spec says.
+
+Decision.
+
+*Determinism* is `Canvas(invariant=1)` (the document id and the information
+dictionary stop depending on the moment of making) plus an offline renderer:
+no clock, no network, no model call, stable font registration names, all
+iteration in authored order. The same plan and the same fills give
+byte-for-byte the same file; a test of two renders pins it. Nothing in the
+PDF carries a timestamp of the machine.
+
+*Fonts* are the pinned files of ADR-0004, registered from
+`capacity.font_root()` under prefixed names and embedded as TrueType subsets
+by ReportLab. A missing or unreadable file is `capacity.FontMissing`, never
+a substitute face. A character its face carries no glyph for is a
+`missing_glyph` refusal at render time and a preflight refusal before it --
+a blank box never prints.
+
+*Where the rules live*: the renderer refuses what it cannot draw honestly
+(`word_too_wide`, `too_many_lines`, `missing_glyph`, `component_missing`,
+`label_missing`, `svg_size`, the interpreter's own `svg_*` codes); the
+preflight (`publishing.preflight`) is the caller-side gate that re-judges
+the whole book and names every finding with page and slot -- the service
+refuses on any refusal-severity finding before bytes are stored, and the
+warnings (the proof profile's `low_ppi`; the print profile's hard gate
+`settings.PREFLIGHT_HARD_PPI` makes it a `ppi_below_min` refusal, spec/04:
+"below 300 warning in proof, configurable hard gate") travel in the render
+manifest. Long words are REFUSED, never shrunk and never clipped ("overflow
+no shrink", the ruling R1 of PR-25); the measurement is the matcher's own
+discipline (whole words, the no-break space in its word, the 1.02 no-kerning
+margin), so what PR-26 accepted is what PR-28 lays and what the preflight
+judges.
+
+*SVG* is drawn by `publishing.svgdraw`, an interpreter of exactly the subset
+the project's own writer emits (a fixed whitelist, millimetres, y down):
+parsed through expat with the document type declaration refused before
+anything is read, every element and attribute checked against the whitelist,
+paths converted pointwise (elliptical arcs become cubic curves), text left
+text in the pinned faces, an image only as the writer's own embedded base64
+PNG. Nothing is fetched, nothing is rasterized by a foreign engine.
+
+*The pages*: the renderer walks `plan.pages` -- a unit page draws its
+placements at the template's authored rectangles (the variant's chosen
+slots), a produced component's own `geometry.fit == "contain"` fits
+contained over the slot's fit (ADR-0049), a `cover` crop uses the
+placement's own `cut` shares (what the crop TAKES, centred), a
+`source_window` shows the window's region; the template's decorations draw
+at the catalogue's fixed layers through `artwork.decor.placement` (the
+matcher's own door), an untyped rule as the v0.3 rule line. The service and
+padding pages draw their template's own hand only (the stamp speaks the
+book's language; the labels do). No running head or folio is drawn: no
+record of this build carries the words a head would print, and printing one
+would print an invention. No source ids on the page (spec/04: audit
+separately).
+
+*The services*: `finalize_plan` is the gate between production and render --
+the layout row of the plan in force (the manifest is what the renderer
+reads; never a re-plan), not blocked, a component behind every placement, no
+production job still owed; then `finalized_at` is written once (a second
+ask, or a job delivered twice, is answered from the row). `render` rebuilds
+the stored plan from the manifest, decodes the components (a raster opened
+from the private storage, a vector's SVG text, a text's words), runs the
+preflight, renders, writes the PDF (the `pdf` category, checked against
+`key_syntax("pdf", "pdf")`) and one PNG thumbnail per page (AC21) into the
+private storage, and stores `BookRender` with the render manifest: the plan
+manifest under `plan` -- extended, never duplicated -- plus the pages with
+their geometry and placements, the fonts, the language, the files and the
+hashes. Files of a failed attempt are swept by the cleanup, as ADR-0049
+records. The PDF-side checks that need a PDF reader (page count and size,
+fonts embedded, RU/EN extraction) are proven on the actual bytes in the
+test suite with pypdf, a dev-only dependency the production image does not
+carry (`--no-dev`); the production preflight checks the recorded geometry
+against the plan and every font against the pinned files instead.
+
+*Golden geometry*: the ten golden documents of `library.GOLDEN_IDS` are the
+golden set on this base (validated against the handoff's reference
+`templates.json` with the MIGRATION_NOTES migrations applied, in PR-23).
+The comparison this PR adds is at the render level: for each golden
+document, the geometry the render records for every placement equals the
+`rect_mm` of the template JSON document itself -- file, loader, plan,
+renderer, manifest, the authored millimetres unchanged.
+
+Consequences. The trip's flow can now run layout, finalize and render as
+jobs (`finalize_plan`, `render` registered like `prepare_layout`); a past
+draft is a past `BookRender` row, download-history by the rows. The PDF
+metadata is fixed (invariant), so document hashes are meaningful keys of the
+content. What is left open: the trip-stage transitions (`producing ->
+rendered -> approved`) are the flow's to drive; a colophon's credits text
+has no record to print (the page prints the template's own hand until one
+exists); the running head/folio words wait for a plan record; the hard ppi
+gate ships off (`PREFLIGHT_HARD_PPI=false`) for the proof profile. Rollback:
+the migration's reverse drops `BookRender` and `finalized_at`; the modules
+are leaves the planner does not import.
+
+Alternative rejected. Rendering SVG through svglib (it cannot promise the
+clip and the layer discipline the writer's own subset carries) or
+rasterizing it through a foreign engine (a new dependency and a lossy page);
+scanning the PDF bytes in production for font embedding (a PDF parser in
+the runtime image for a fact the renderer already guarantees and the suite
+proves). 

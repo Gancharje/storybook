@@ -1,0 +1,132 @@
+# PR-28 — PDF renderer and preflight: evidence
+
+Lane `lanes/X28`, branch `tb/pr-28-pdf-renderer`, on the head of PR-27
+(`745855b`). Everything here was made by the production renderer itself
+(`travelbook/publishing/render` + `travelbook/publishing/svgdraw`), not by
+the development preview of PR-25 -- that preview's own proof ("every proof
+is PR-28's to repeat", ADR-0056) is repeated here on the real pages.
+
+## What the committed files show
+
+Every file below is the renderer's own output; the sheets are the PDFs
+rasterized page by page with pypdfium2 (ADR-0005), five pages across, at
+one pixel per millimetre. The sample words are the matcher battery's
+generic texts about nothing; the pictures are plain synthetic rasters
+(120, 140, 160); nothing is anybody's experience.
+
+- `golden-ten-cyrillic.pdf` / `golden-ten-latin.pdf` -- the ten golden
+  documents of the handoff (A01, A02, A03, S01, S02, S03, S04, S05, S06,
+  V00), one unit each in the golden order, wrapped into a whole book (the
+  opening, the closing, the colophon; the spread of P05 counts its two):
+  13 pages each, 177038 / 175886 bytes. Cyrillic is set in Noto Serif and
+  Lato with the RU sample words, Latin with the EN ones; the labels speak
+  the book's language (S03's scene label is the EN "Scene recreated as an
+  illustration" in the latin copy), and the colophon's stamp (D05) draws
+  its word (RU "Путешествие" / EN "Journey").
+- `sheet-golden-cyrillic.png` / `sheet-golden-latin.png` -- contact sheets
+  of those PDFs: the ten golden pages and the book's own, in order. What
+  to see: the authored geometry of each golden document (the hero pages
+  with header/hero/details and their captions, the literary pages, the
+  comic's three panels with their beats, the two-story page), the rules
+  and decorations at the catalogue's layers, the vector text.
+- `book-28-cyrillic.pdf` / `book-28-latin.pdf` -- the whole AC20
+  regression book: an opening, twenty topics, four story units, a closing
+  -- 28 physical pages (155699 / 155115 bytes), the colophon and the
+  padding page included.
+- `sheet-book-cyrillic.png` / `sheet-book-latin.png` -- contact sheets of
+  the 28-page book: density alternating, no immediate template repeats,
+  every page with its title, its crops and its captions.
+
+Both PDFs pass the preflight (`preflight.check` / `check_result`: page
+count and size, fonts, glyphs, required slots, overlaps, ppi) with zero
+refusal findings; the two renders of one plan are byte-for-byte identical
+(test `test_two_renders_of_one_plan_are_the_same_bytes`).
+
+## How the copies were made
+
+From the root of the lane working copy (the pinned fonts under `.fonts`
+via `TRAVELBOOK_FONT_ROOT`):
+
+    python -m tests.tools.book_render docs/evidence/pr-28 both
+
+Output: `cyrillic: golden-ten 13 pages (177038 bytes), book 28 pages
+(155699 bytes)` / `latin: golden-ten 13 pages (175886 bytes), book 28
+pages (155115 bytes)`, exit 0. Re-running the command reproduces the same
+bytes (the renderer is deterministic; `invariant=1`).
+
+## What proves the card (tests, one pytest process each)
+
+- `tests/test_publishing_renderer.py` — 20 tests: two renders of one plan
+  are the same bytes (and a changed text changes them); the page count and
+  the 180 x 240 mm proof size read back from the bytes with pypdf; RU and
+  EN text extracted from the bytes; every font the pages set text with is
+  an embedded TrueType subset (`FontFile2`); `missing_glyph` refuses (a
+  character the pinned face carries no glyph for), `word_too_wide` and
+  `too_many_lines` refuse (never shrink, never clip); a `cover` crop draws
+  the placement's cut region, `contain` keeps the whole source, a spread's
+  window shows its region (read back from the PDF image objects); a
+  project SVG draws and its text is extracted; a document that is not the
+  writer's own subset is refused by name (doctype, script element, remote
+  image, wrong geometry); the colophon and padding pages draw the
+  template's own hand (the stamp's word); the label speaks the book's
+  language; no source id is printed on the page.
+- `tests/test_publishing_preflight.py` — 13 tests: one per rule --
+  `plan_blocked`, `slot_missing`, `component_missing`, the permitted
+  overlap of S03 draws no finding and the same choice without the permit
+  is `slot_overlap`, `missing_glyph`, `word_too_wide` and `too_many_lines`
+  in RU and EN, `low_ppi` warning in the proof profile and
+  `ppi_below_min` refusal with the hard gate on, a source at its slot's
+  dpi draws none, and after the render `page_count_mismatch`,
+  `page_size_mismatch`, `unembedded_font`; `refuse` raises on a refusal
+  and never on a warning.
+- `tests/test_publishing_render_service.py` — 11 tests over real rows:
+  the gate finalizes once (a second ask from the row); a plan with no
+  layout, a missing component and a production still owed are named 409
+  conflicts; a moved revision refuses the gate (current revision only);
+  a job delivered twice is answered from the row; the render needs the
+  finalized row; the stored book carries the PDF under its hash, one
+  thumbnail per page, and the manifest (the plan manifest extended, never
+  duplicated, with pages, files, hashes, warnings); two renders of one
+  plan make two drafts of the same bytes; the registry knows
+  `finalize_plan` and `render`.
+- `tests/test_publishing_pages.py` — 65 tests: the regression over the
+  whole library (AC20, AC21) -- all 31 templates x all 53 declared
+  variants render and preflight clean (a spread renders its two pages in
+  one choice); the golden geometry comparison for the ten golden
+  documents (the geometry the render records for every placement equals
+  the `rect_mm` of the template JSON document itself); the AC20 book of
+  28 pages renders whole, preflight clean, one thumbnail per page; with
+  every socket refused the render completes (no network, no model call).
+
+Counts and exit codes are in `PROGRESS.md`, as the workflow keeps them.
+
+## Golden geometry: what the golden set is here
+
+The golden set on this base is the packaged library's ten golden documents
+(`library.GOLDEN_IDS`), which PR-23 validated against the handoff's
+reference `contracts/templates.json` with the migrations of
+`contracts/MIGRATION_NOTES.md` applied (ADR-0052). This PR compares
+against that set at the render level
+(`test_the_golden_geometry_comes_out_of_the_render_unchanged`): the
+rectangles the render records equal the JSON documents' authored
+`rect_mm`, and the pages are the proof page's 180 x 240 mm. The raw v0.3
+reference file itself lives in the external handoff, outside the
+repository; the comparison to it is PR-23's pinned test, not re-done here.
+
+## Limits, honestly
+
+- Not POD-ready (the card's own limit): no bleed, no trim marks, no
+  printer profile; the proof page is 180 x 240 mm, no full POD spine or
+  cover claim (spec/04).
+- The ppi hard gate ships off (`PREFLIGHT_HARD_PPI=false`): below a
+  slot's `min_dpi` is a warning in the proof profile; the refusal is the
+  print profile's decision.
+- No running head or folio: no record carries the words; the zones stay
+  white. The colophon's credits text has no record to print; the page
+  carries the template's own hand (rule + stamp).
+- PDF-side checks (page count, size, fonts embedded, RU/EN extraction)
+  are proven with pypdf in the suite; the production image does not carry
+  pypdf (`uv sync --locked --no-dev`), so the production preflight judges
+  the recorded geometry and the font files, not the bytes.
+- The full suite is not run locally (the rule of 2026-12-08 22:10); CI
+  runs it on the head the Lead pushes.

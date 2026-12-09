@@ -16,6 +16,15 @@ PR-21 adds no runtime dependency: its renderers measure their text with
 ReportLab, already a runtime dependency; fonttools stays a development
 tool. (Recorded 2026-12-08, the seventh round of PR-21.)
 
+PR-28 adds no runtime dependency either: the renderer draws with ReportLab
+and Pillow, already pinned, rasterizes thumbnails with pypdfium2, already
+pinned (ADR-0005); pypdf, which reads the rendered bytes back in the test
+suite, stays a development dependency and is not carried by the production
+image (`uv sync --locked --no-dev`). One setting is added,
+`PREFLIGHT_HARD_PPI` (environment, default false: the proof profile's ppi
+warning against the print profile's hard gate). The PR-28 row of the table
+is unchanged. (Recorded 2026-12-10.)
+
 The index order is kept as the order of merging: it is consistent with every
 dependency below. "—" means none. "Base" is PR-03: schemas, prompts, examples,
 registry, knowledge records and the reference resolution.
