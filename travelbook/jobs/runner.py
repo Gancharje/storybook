@@ -33,7 +33,6 @@ import math
 import os
 import socket
 import threading
-import time
 import uuid
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
@@ -167,6 +166,12 @@ def extend(job_id, token: str, *, now: datetime | None = None, lease=None) -> bo
     )
 
 
+def _default_pause(stop: threading.Event, interval: float) -> None:
+    """The wait of one beat: on the heart's own stop event, so a stop that
+    arrives mid-wait ends the wait at once."""
+    stop.wait(interval)
+
+
 class Heartbeat:
     """Extends the lease of a claimed job while its handler runs.
 
@@ -177,13 +182,15 @@ class Heartbeat:
     the lease may run out; the reconciler then gives the job to another
     worker, and this one is fenced.
 
-    The wait between two beats is the real ``time.sleep`` — unless another is
-    given, to the construction (``pause=...``) or to the class, where a test
-    gives one that moves the clock of the jobs instead of waiting on the wall
-    (``clock.py``): no beat of a test races a wall.
+    The wait between two beats is the heart's own: the default pause is
+    exactly ``stop.wait(interval)`` — a stop that arrives mid-wait wakes the
+    heart at once. Another pause may be given, to the construction
+    (``pause=...``) or to the class, where a test gives one that moves the
+    clock of the jobs instead of waiting (``clock.py``): no beat of a test
+    races a wall.
     """
 
-    pause = staticmethod(time.sleep)
+    pause = staticmethod(_default_pause)
 
     def __init__(
         self,
@@ -191,7 +198,7 @@ class Heartbeat:
         token: str,
         *,
         lease: timedelta | None = None,
-        pause: Callable[[float], None] | None = None,
+        pause: Callable[[threading.Event, float], None] | None = None,
     ):
         self.job_id = job_id
         self.token = token
@@ -222,7 +229,7 @@ class Heartbeat:
     def _loop(self) -> None:
         try:
             while not self._stop.is_set():
-                self._pause(self.interval)
+                self._pause(self._stop, self.interval)
                 if self._stop.is_set():
                     break
                 try:

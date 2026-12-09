@@ -147,7 +147,13 @@ so the reconciler takes nothing back — proven on the clock of the jobs, the
 beats moving the clock themselves, red first on this machine (`AssertionError:
 fenced`, with the extension removed by a temporary local edit and reverted)
 and green three times in a row; the commands and exit codes stand in
-`PROGRESS.md`, the section "Fix on the jobs carried out of PR-07".
+`PROGRESS.md`, the section "Fix on the jobs carried out of PR-07". Amended
+by the ruling on the seam's default (the branch's last commit): the pause of
+the heart is not a sleep — its default is the heart's own `stop.wait(interval)`,
+the same call, the same thread and the same order as before the fix, so a
+stop arriving mid-wait wakes the heart at once; the beats of the test take
+the stop event and the interval, move the clock and then wait as the test
+needs.
 
 ```
 python -m ruff check .                    All checks passed!            exit 0

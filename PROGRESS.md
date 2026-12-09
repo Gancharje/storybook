@@ -121,8 +121,9 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 A small follow-up pull request from `main` (not one of the numbered PRs), closing the two lows PR-07's merge carried forward. Made on the lane `lanes/F1` from `df872d1` = `main`; the Lead reads the diff, pushes and opens the pull request.
 
-- The heartbeat test of PR-05 (`test_the_heartbeat_keeps_the_lease_while_the_handler_runs`) raced the wall clock: a lease of 0.3 s, a handler asleep 0.6 s, a reconciler at 0.4 s — under load the threads are delayed and the test failed without any defect (the third and fourth rounds above recorded it as environmental; on this head it failed alone too). It now proves the same guarantee — the heartbeat extends the lease while the handler runs, so the reconciler takes nothing back — on the clock of the jobs (`frozen`): the pause of the heart is a callable the class and the construction accept (`travelbook/jobs/runner.py`, `Heartbeat.pause`, the real `time.sleep` by default) and the test's beat moves the clock itself; the reconciler runs at a tenth past the expiry the claim wrote, while the handler holds the job; the handler waits until a beat has moved the lease past 0.55 s, bounded, never on the wall. No assertion loosened, no timing constant enlarged; with the default pause the production path is the same sequence of statements.
+- The heartbeat test of PR-05 (`test_the_heartbeat_keeps_the_lease_while_the_handler_runs`) raced the wall clock: a lease of 0.3 s, a handler asleep 0.6 s, a reconciler at 0.4 s — under load the threads are delayed and the test failed without any defect (the third and fourth rounds above recorded it as environmental; on this head it failed alone too). It now proves the same guarantee — the heartbeat extends the lease while the handler runs, so the reconciler takes nothing back — on the clock of the jobs (`frozen`): the pause of the heart is a callable the class and the construction accept (`travelbook/jobs/runner.py`, `Heartbeat.pause`, the heart's own `stop.wait(interval)` by default) and the test's beat moves the clock itself; the reconciler runs at a tenth past the expiry the claim wrote, while the handler holds the job; the handler waits until a beat has moved the lease past 0.55 s, bounded, never on the wall. No assertion loosened, no timing constant enlarged; the default pause is exactly the `stop.wait(interval)` the loop called before the seam — the same call, the same thread, the same order — so a stop arriving mid-wait wakes the heart at once (trued by the ruling on this fix: the default it replaced, the real `time.sleep`, let a stop be noticed only when the sleep ended).
 - `jobs.services.record` named every integrity error as a taken key. Now only a violation whose constraint is `jobs_job_key` — read the way psycopg 3 exposes it, on the driver error the `django.db` wrapper carries in `__cause__` (`diag.constraint_name`) — becomes the `LookupError` of G2, its message unchanged; any other integrity error is raised as it is. The gate's handling of `LookupError` (`gateway_probe`) and the job runner's callers are unchanged.
+- The ruling on this fix corrected the seam's default (the branch's last commit): the round's ruling had said the production behaviour with default arguments is byte-for-byte the same path; it was not — with the default `time.sleep` a stop arriving mid-sleep is noticed only when the sleep ends, where `Event.wait` woke at once. The pause now receives the heart's own stop event and the interval, and the default is exactly `stop.wait(interval)` — the same call, the same thread, the same order as before the fix; the test's beat takes the stop event and the interval, moves the frozen clock and then waits as the test needs; the heartbeat test's assertions stand verbatim and every other test of the two files is green unchanged.
 
 Both proofs red first, on this machine, one pytest process at a time; the full suite is not run locally — it is CI's, on the head the Lead pushes. Nothing was added to `docs/dependencies.md`.
 
@@ -141,6 +142,23 @@ bash lanes/t.sh F1 tests/test_jobs_worker.py tests/test_jobs_services.py -q -p n
 bash lanes/t.sh F1 tests/test_budget_commands.py tests/test_budget_guard.py tests/test_architecture.py \
   tests/test_migrations.py -q -p no:cacheprovider
     144 passed                                                                         exit 0
+python -m ruff check .  All checks passed!         python -m ruff format --check .  222 files already formatted
+python manage.py makemigrations --check --dry-run  No changes detected              — all exit 0
+python -I tools/test_check_engineering_kit.py  35 tests OK
+python -I tools/check_engineering_kit.py .     engineering kit: PASS                — both exit 0
+```
+
+The ruling on the seam's default (the branch's last commit) proved again, same machine, one pytest process at a time; full suite: not run locally, for CI:
+
+```
+bash lanes/t.sh F1 tests/test_jobs_worker.py::test_the_heartbeat_keeps_the_lease_while_the_handler_runs -q -p no:cacheprovider
+    after the correction, three runs in a row: 1 passed (6.01 s / 46.01 s / 8.25 s)      exit 0, exit 0, exit 0
+    with the extension removed by a temporary local edit (reverted after the proof):
+        1 failed — AssertionError: fenced                                                exit 1
+bash lanes/t.sh F1 tests/test_jobs_worker.py tests/test_jobs_services.py -q -p no:cacheprovider
+    141 passed                                                                           exit 0
+bash lanes/t.sh F1 tests/test_budget_commands.py tests/test_budget_guard.py -q -p no:cacheprovider
+    84 passed                                                                            exit 0
 python -m ruff check .  All checks passed!         python -m ruff format --check .  222 files already formatted
 python manage.py makemigrations --check --dry-run  No changes detected              — all exit 0
 python -I tools/test_check_engineering_kit.py  35 tests OK

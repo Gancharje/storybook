@@ -1177,9 +1177,11 @@ def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
     raced."""
     monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
 
-    def beat(seconds: float) -> None:
+    def beat(stop: threading.Event, seconds: float) -> None:
         """One wait of the heart: the clock moves by it, and the machine
-        yields once, so the handler's thread and the test have their turn."""
+        yields once, so the handler's thread and the test have their turn.
+        The stop event is left alone: waiting on it is waiting on the wall,
+        and no beat of this test races one."""
         frozen.advance(seconds)
         time.sleep(0.001)
 
