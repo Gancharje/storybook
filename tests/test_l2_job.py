@@ -160,6 +160,26 @@ def test_in_live_mode_one_job_runs_through_register_and_the_runner(
 # --- What a refusal means for the job ---------------------------------------------
 
 
+def test_the_blocked_codes_of_the_runner_are_the_codes_the_barriers_raise():
+    """(W6 of the integration review) The runner keeps a blocked state apart
+    from a stale writer by the codes the layers refuse with: the set is tied
+    to the errors the barriers really answer with -- the barrier of L1 and
+    the two reasons of the barrier of L2 -- as the gateway's own sets are
+    held to its codes (``test_limiter``). A code renamed on one side is a
+    failure here, not a job that pauses for ever or goes stale."""
+    from travelbook.jobs import runner
+    from travelbook.knowledge import analysis, grouping
+
+    raised = {
+        analysis.AnalysisBlocked(
+            analysis.Coverage((analysis.AssetState("asset:p01", "pending"),))
+        ).code,
+        grouping.GroupingBlocked("missing", 1).code,
+        grouping.GroupingBlocked("stale", 1).code,
+    }
+    assert raised == runner.BLOCKED_CODES
+
+
 @pytest.mark.parametrize(
     ("code", "message", "status"),
     [
@@ -524,6 +544,45 @@ def test_the_budget_of_a_call_holds_to_what_the_snapshot_documents(trip):
         # A documented context bigger than the setting changes nothing.
         assert runtime.documented_context("l2") == 1_000_000
         assert l2.context_budget() == 300_000
+
+
+def test_the_start_up_check_holds_to_the_budget_in_force():
+    """(W6 of the integration review) The check the start makes of the budget
+    of L2 reads the budget in force -- ``context_budget()``, the one the plan
+    holds to -- not the raw setting: where the dated snapshot documents a
+    smaller context than ``L2_INPUT_TOKENS``, the start refuses a reserve the
+    documented budget cannot hold, exactly as the plan would at run time. A
+    setting the snapshot does not undercut is checked as it always was."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    from travelbook.knowledge import l2
+    from travelbook.knowledge.apps import KnowledgeConfig
+
+    app = object.__new__(KnowledgeConfig)  # the check reads the settings, not the app
+    check = KnowledgeConfig._check_the_budget_of_l2
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT,
+        RUNWARE_MODEL_L2="google:gemma@4-31b",
+        L2_INPUT_TOKENS=300_000,
+        L2_OUTPUT_TOKENS=262_144,
+    ):
+        # The plan holds to the documented context; the raw setting would
+        # leave room enough, and the plan would refuse at the first job.
+        assert l2.context_budget() == 262_144
+        with pytest.raises(ImproperlyConfigured, match="snapshot"):
+            check(app)
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT,
+        RUNWARE_MODEL_L2="google:gemma@4-31b",
+        L2_INPUT_TOKENS=300_000,
+        L2_OUTPUT_TOKENS=50_000,
+    ):
+        # The documented budget holds the system message, the contract and
+        # this reserve: the start says nothing.
+        assert l2.context_budget() == 262_144
+        check(app)
 
 
 def test_the_validators_problem_list_is_capped():
