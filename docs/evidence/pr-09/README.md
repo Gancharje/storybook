@@ -29,7 +29,7 @@ python -m pytest tests/test_l2_grouping.py tests/test_l2_records.py \
     tests/test_l2_scale.py tests/test_l2_topics.py tests/test_l2_validate.py \
     tests/test_l2_prompt.py tests/test_l1_with_photos.py \
     tests/test_l2_with_photos.py tests/test_architecture.py \
-    tests/test_knowledge.py tests/test_settings.py -q
+    tests/test_knowledge.py tests/test_settings.py tests/test_l1_pipeline.py -q
 499 passed, 1 skipped                                 exit 0
 python -m ruff check .
 All checks passed!                                    exit 0

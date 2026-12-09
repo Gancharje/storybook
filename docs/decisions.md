@@ -1818,8 +1818,9 @@ promised without one.
    the versions in force, whose topics are the ones in force — or
    `GroupingBlocked`, which says whether there is none yet or the one on
    record is not about the photos of now, and how many photos the trip waits
-   to have grouped. The barrier reads the revision under the lock of the
-   trip row and 409s when the trip is not at the revision the caller names.
+    to have grouped. The barrier reads the revision and looks for the
+    grouping in one transaction under the lock of the trip row, and 409s when
+    the trip is not at the revision the caller names.
 4. Between paid calls. The job reads the revision again under the lock of
    the trip row before every call: an edit of the trip while a chunk was on
    its way stops the job before the next call is paid for, and a conflict is
