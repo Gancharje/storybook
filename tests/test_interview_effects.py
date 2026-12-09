@@ -26,7 +26,6 @@ from tests.test_interview_kit import (
     Book,
     counts,
     current,
-    new_key,
     option,
     refused,
     say,
@@ -37,10 +36,9 @@ from tests.test_interview_kit import (
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
-from travelbook.catalog.models import ComponentRequest
+from travelbook.catalog import services as catalog
 from travelbook.interview import rules
 from travelbook.interview.models import Answer
-from travelbook.knowledge import corrections
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Evidence
 from travelbook.trips import services as trips
@@ -457,44 +455,26 @@ def story_of(book) -> str:
     return f"answer:{answer.id}"
 
 
-def citing_request(book, story: str) -> str:
-    """A request of the trip that names the memory, as a producer stands one:
-    the rows a command must find are the tests' own stand-in (the producers'
-    lifecycle is PR-19's), as the tests of the corrections write theirs. Its
-    reference."""
-    asked = ComponentRequest.objects.create(
-        trip=book.trip,
-        revision=book.trip.revisions.get(number=book.trip.current_revision),
-        producer="L4",
-        type="V08",
-        role="scene",
-        subject_ref=book.aliases[MEMORY],
-        scope_ref=book.aliases[MEMORY],
-        source_refs=[story],
-        payload={"description": "Сцена вокзала"},
-        visual_constraints=[],
-        dependencies=[],
-        allowed_representation="",
-        status="candidate",
-        spec_version="1.0",
-        priority="normal",
-        description="Вокзал ночью",
-    )
-    return str(knowledge.ref_of(asked))
-
-
-def barred(book, target_ref: str) -> dict:
-    """The person bars a record of the trip from the book, as the route takes
-    a command: one row, in the revision it makes. The closure takes what stands
-    on it out of force -- the memory made from the story, the request that
-    cited the memory --, and the plan stays in force, for it cites none of what
-    the command took: a plan that cited it would stand in force no more (W1)."""
-    return corrections.create(
+def citing_request(book, story: str):
+    """A request of the trip that names the memory, as a producer stands one
+    (``knowledge.create_request``; the payload contract of V08 names the
+    memory the scene stands on). The row."""
+    memory = book.aliases[MEMORY]
+    return knowledge.create_request(
         book.trip,
-        action="exclude",
-        target_ref=target_ref,
-        idempotency_key=new_key(),
-        request_hash="a" * 64,
+        {
+            "local_id": "gone",
+            "type": "V08",
+            "role": "scene",
+            "subject_ref": memory,
+            "scope_ref": memory,
+            "description": "Вокзал ночью",
+            "visual_constraints": [],
+            "priority": "normal",
+            "source_refs": [story],
+            "payload": {"memory_ref": memory, "description": "Сцена вокзала", "constraints": []},
+        },
+        producer="L4",
     )
 
 
@@ -511,15 +491,20 @@ def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
             "label": "О дороге",
             "status": "answered",
             "claim_drafts": [
-                {"subject_ref": gone, "scope_ref": scope, "predicate": "about", "value": True}
+                {
+                    "subject_ref": str(knowledge.ref_of(gone)),
+                    "scope_ref": scope,
+                    "predicate": "about",
+                    "value": True,
+                }
             ],
             "request_drafts": [],
         },
     )
-    # The plan was made while the record stood; the person bars the story, and
-    # what stood on it -- the memory, the request the draft names -- stands out
-    # of force after.
-    barred(book, story)
+    # The person takes the request out of the book directly in the catalog:
+    # no command row, nothing named, so the plan stays in force -- and the
+    # store refuses the option whose draft names a request no longer in force.
+    catalog.exclude(book.trip, [gone])
     assert current(book) is not None
     before = counts(book.trip)
 
@@ -549,7 +534,7 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
                     "local_id": "gone",
                     "type": "I02",
                     "role": "sensory",
-                    "subject_ref": gone,
+                    "subject_ref": str(knowledge.ref_of(gone)),
                     "scope_ref": scope,
                     "description": "Пиктограмма о том, чего больше нет",
                     "visual_constraints": [],
@@ -559,7 +544,7 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
             ],
         },
     )
-    barred(book, story)
+    catalog.exclude(book.trip, [gone])
     assert current(book) is not None
     before = counts(book.trip)
 

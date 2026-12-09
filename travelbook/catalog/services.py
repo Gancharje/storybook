@@ -340,6 +340,26 @@ def citing(trip, refs: Iterable[str]) -> list[ComponentRequest]:
     )
 
 
+def citing_excluded(trip, refs: Iterable[str]) -> list[ComponentRequest]:
+    """The requests of the trip that stand ``excluded`` and name one of
+    ``refs`` -- as their subject, their scope, or among their sources: the
+    reach the closure of a command took out of the book, folded over the
+    commands (Q14; F2). One query, filtered by the references: not every
+    request loaded, whatever the requests number."""
+    named = sorted({ref for ref in refs if isinstance(ref, str)})
+    if not named:
+        return []
+    reach = Q()
+    for ref in named:
+        reach |= Q(subject_ref=ref) | Q(scope_ref=ref) | Q(source_refs__contains=[ref])
+    return list(
+        ComponentRequest.objects.filter(trip_id=trip.pk)
+        .filter(status=EXCLUDED)
+        .filter(reach)
+        .order_by("created_at", "pk")
+    )
+
+
 def exclude(trip, requests: Iterable[ComponentRequest]) -> int:
     """Take ``requests`` of this trip out of the book (PR-15): the status a
     command of the person leaves behind, written here, where the statuses of
@@ -394,6 +414,7 @@ __all__ = [
     "TEXT_MAX_LENGTH",
     "add_text",
     "citing",
+    "citing_excluded",
     "create_checked_request",
     "create_request",
     "exclude",

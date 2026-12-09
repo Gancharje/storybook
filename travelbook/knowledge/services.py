@@ -929,9 +929,10 @@ def named_refs_of_trip(trip) -> set[str]:
     """What the commands of the person name out of force in the trip, read
     once for the trip (Q1, W3): the references its correct and exclude
     commands name, the memories made from the answers they named, the memories
-    holding the claims they corrected, and every memory of the trip that is in
-    force no more (W1) -- the set ``named_refs_of`` folded over the rows, in
-    four queries whatever the commands number. The one function the planning's
+    holding the claims they corrected, every memory of the trip that is in
+    force no more (W1), and the requests that stand ``excluded`` and cite any
+    of these (F2) -- the set ``named_refs_of`` folded over the rows, in five
+    queries whatever the commands number. The one function the planning's
     read is (``corrections.invalidated_plans``); the receipt of a command
     names its own reach instead, per command (``invalidate``, F6) -- the plans
     that cite what THAT command took out of force."""
@@ -960,6 +961,12 @@ def named_refs_of_trip(trip) -> set[str]:
     if claims:
         named.update(str(refs.memory_ref(memory)) for memory in _memories_holding_any(trip, claims))
     named.update(str(refs.memory_ref(memory)) for memory in memories_out_of_force(trip))
+    # A request the closure stood excluded is what a command took out of force
+    # as much as the record it cited (F2): a plan whose drafts name it stands
+    # for a corpus that no longer stands. A request the person excluded over
+    # the catalog with no command behind it names nothing here -- nothing of
+    # what a command took (the carried item of F2).
+    named.update(str(ref_of(asked)) for asked in catalog.citing_excluded(trip, named))
     return named
 
 
@@ -1073,12 +1080,15 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
     # The receipt names the plans that cite what THIS command took out of
-    # force -- its target, or a memory it deactivated, the demotion chain
-    # included (W1) --, per command (F6): the same three queries whatever the
-    # command rows number. What the whole trip holds out of force is the one
-    # read the planning makes (``named_refs_of_trip``, W3).
+    # force -- its target, a memory it deactivated, the demotion chain
+    # included (W1), or a request it stood excluded (F2) --, per command (F6):
+    # the same few queries whatever the command rows number. What the whole
+    # trip holds out of force is the one read the planning makes
+    # (``named_refs_of_trip``, W3).
     if changed:
-        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, {named_ref, *gone})]
+        taken["plans"] = [
+            str(plan.id) for plan in plans_citing(trip, {named_ref, *gone, *taken["requests"]})
+        ]
     return taken
 
 

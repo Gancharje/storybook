@@ -677,6 +677,49 @@ def test_a_plan_citing_a_memory_of_a_corrected_answer_is_out_of_force(fresh):
     assert planning.in_force(book.trip) is None
 
 
+def test_a_plan_citing_a_request_the_closure_excluded_is_out_of_force(fresh):
+    """The closure stands the request that cited the record ``excluded``; a
+    plan whose draft names that request cites what the command took out of
+    force all the same (F2): the receipt names it, and what ``planning`` reads
+    takes the plan out of force. The funnel is about no record the command
+    names; the draft's subject is."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    citation = request_of(
+        book.trip,
+        subject_ref=memory_ref(memory),
+        scope_ref=memory_ref(memory),
+        source_refs=[answer_ref],
+    )
+    gone = str(knowledge.ref_of(citation))
+    funnel = book.fixtured("context.json")["funnels"][1]
+    funnel["steps"][0]["variants"][0]["options"] = [
+        {
+            "id": "m_about",
+            "label": "О дороге",
+            "status": "answered",
+            "claim_drafts": [
+                {
+                    "subject_ref": gone,
+                    "scope_ref": book.aliases["topic:food"],
+                    "predicate": "about",
+                    "value": True,
+                }
+            ],
+            "request_drafts": [],
+        }
+    ]
+    plan = book.plan(funnel, active=[funnel["local_id"]])
+    assert planning.in_force(book.trip) == plan
+    receipt = exclude(book, answer_ref)
+    assert receipt["invalidated"]["requests"] == [gone]
+    assert receipt["invalidated"]["plans"] == [str(plan.id)]
+    assert planning.in_force(book.trip) is None
+
+
 def test_the_overview_of_a_named_plan_names_the_named_plan(fresh):
     """A named plan that is not the newest accepted one is described by its
     own fields (L7): the plan_id, the revision it was made in and the scopes
