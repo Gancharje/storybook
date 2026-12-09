@@ -1044,39 +1044,55 @@ def test_the_barrier_reads_the_revision_under_the_lock_of_the_trip_row(analysed,
     )
 
 
+def sqlstate_of(error: Exception) -> str | None:
+    """The SQLSTATE a database error carries -- the wrapper's own, or the
+    cause's (the driver's)."""
+    state = getattr(error, "sqlstate", None)
+    if state is None and error.__cause__ is not None:
+        state = getattr(error.__cause__, "sqlstate", None)
+    return state
+
+
+def take_the_row(trip_id: str) -> str | None:
+    """The SQLSTATE a ``FOR UPDATE NOWAIT`` of the trip's row was refused
+    with, or None when the row was taken: the probe of the barrier's lock,
+    on this thread's own connection."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [trip_id])
+        return None
+    except DatabaseError as error:
+        return sqlstate_of(error)
+    finally:
+        connection.close()
+
+
 @pytest.mark.django_db(transaction=True)
 def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed, trip, monkeypatch):
     """The barrier holds the row of the trip from the revision read to the
-    look for the grouping: the look says when the revision read has returned,
-    and a third connection that probes the row with ``FOR UPDATE NOWAIT``
-    there is refused -- the lock is still the barrier's while it looks for the
-    grouping, so no writer can come between the revision and the grouping it
-    read (ADR-0038, review v4 Q1). When the barrier is done it answers with
-    the grouping of the photos and analyses of now."""
+    look for the grouping: once the look has started, a third connection that
+    probes the row with ``FOR UPDATE NOWAIT`` there is refused -- with the
+    SQLSTATE a lock refused at once carries, ``55P03``, not any database
+    error (W5 of the integration review) -- the lock is still the barrier's
+    while it looks for the grouping, so no writer can come between the
+    revision and the grouping it read (ADR-0038, review v4 Q1). When the
+    barrier is done the row is free again: the same probe now succeeds, and
+    the barrier answers with the grouping of the photos and analyses of now."""
     first = run(trip, Gateway(grouped(analysed)))
     versions = in_force(trip)
-    revision_read = trips_services.revision_in_force
-    read_returned = threading.Event()
     look_started = threading.Event()
     probe_finished = threading.Event()
-    probe = {"refused": False}
+    probe = {"refused": False, "sqlstate": None}
     real_find_accepted = grouping.find_accepted
 
-    def say_when_read(*given, **named):
-        found = revision_read(*given, **named)
-        # The revision read of the barrier has returned: from here to the end
-        # of its transaction, the row of the trip is the barrier's.
-        read_returned.set()
-        return found
-
     def look_under_the_lock(*given, **named):
-        # The look for the grouping runs only once the probe has tried the
-        # row, so the probe always sees the barrier's transaction.
-        assert probe_finished.wait(30), "the probe never tried the row of the trip"
+        # The look announces itself before it waits: the probe is started
+        # only once the look holds the transaction, so the probe always sees
+        # the barrier's lock.
         look_started.set()
+        assert probe_finished.wait(30), "the probe never tried the row of the trip"
         return real_find_accepted(*given, **named)
 
-    monkeypatch.setattr(trips_services, "revision_in_force", say_when_read)
     monkeypatch.setattr(grouping, "find_accepted", look_under_the_lock)
     found = {}
     looker_done = threading.Event()
@@ -1098,25 +1114,30 @@ def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed,
                 cursor.execute(
                     "SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [str(trip.id)]
                 )
-        except DatabaseError:
+        except DatabaseError as error:
             probe["refused"] = True
+            probe["sqlstate"] = sqlstate_of(error)
         finally:
             connection.close()
             probe_finished.set()
 
     prober = threading.Thread(target=try_the_row)
-    assert read_returned.wait(30), "the barrier never read the revision"
+    assert look_started.wait(30), "the barrier never looked for the grouping"
     prober.start()
     prober.join(30)
     assert probe["refused"], (
         "a third connection took the row of the trip while the barrier looked for the grouping"
     )
+    assert probe["sqlstate"] == "55P03", probe
     looker.join(30)
     assert looker_done.is_set()
     assert look_started.is_set()
     grouping_found = found["grouping"]
     assert not isinstance(grouping_found, BaseException), found
     assert grouping_found.pk == uuid.UUID(first["grouping_id"])
+    # Once the looker is done the row is free again: the same probe now
+    # succeeds -- the barrier left no lock behind.
+    assert take_the_row(str(trip.id)) is None, "the barrier left the row of the trip locked"
 
 
 @runs_the_handler
