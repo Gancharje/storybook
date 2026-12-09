@@ -153,20 +153,22 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
     if suffix not in IMAGE_SUFFIXES:
         return Stored(key, suffix, content_hash=_digest(storage, key), size=size)
     # The pixel cap is read from the header, before the pixels are decoded.
-    try:
-        with storage.open(key) as handle:
-            header = Image.open(handle)
-            width, height = header.size
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        raise Refused("the file does not decode as an image") from None
-    if width * height > settings.MAX_IMAGE_PIXELS:
-        raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
-    try:
-        with storage.open(key) as handle:
+    # One open serves the header and the pixels, and stands outside the
+    # decoder's refusals: what the storage raises on the way in is its own
+    # trouble, and is never a refusal of the content -- only what the decoder
+    # says of the bytes it was handed is.
+    with storage.open(key) as handle:
+        try:
             image = Image.open(handle)
+            width, height = image.size
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            raise Refused("the file does not decode as an image") from None
+        if width * height > settings.MAX_IMAGE_PIXELS:
+            raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
+        try:
             image.load()
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
-        raise Refused("the file does not decode as an image") from None
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            raise Refused("the file does not decode as an image") from None
     if image.format != DECODED_AS[suffix]:
         raise Refused(NOT_AS_NAMED)
     return Stored(key, suffix, _digest(storage, key), size, width, height, _alpha(image))

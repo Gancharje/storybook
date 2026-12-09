@@ -984,6 +984,32 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
 
+    # The same trouble at the open that carries the header and the pixels is
+    # the storage's as well, not the content's: it raises as it is, and is
+    # never the refusal that says the file does not decode.
+    seen = {"opens": 0}
+
+    def second(self, opened):
+        seen["opens"] += 1
+        if seen["opens"] == 2:
+            raise PermissionError("the disk said no")
+        return real_open(self, opened)
+
+    monkeypatch.setattr(LocalStorage, "open", second)
+    with pytest.raises(PermissionError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert seen["opens"] == 2  # the size read passed; the picture's open failed
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
     monkeypatch.setattr(LocalStorage, "open", real_open)
     made = lifecycle.register_file(
         trip,
