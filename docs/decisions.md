@@ -1407,8 +1407,11 @@ automatic retry alone: the person's retry of a refused output is never
 taken from it, for on main a 422 is `retryable: False` and following the
 record there would strand the revision the refusal left, with no way
 out named (the person's retry makes a new paid call; `UNRETRYABLE` of
-this lane stands until then); 9. use `checkpoint` and `job.result`, and
-rewrite the redelivery tests against the real runner; 10. decide the
+this lane stands until then); 9. build the checkpoint of the review's paid
+call on main's `jobs.checkpoint`, and rewrite the redelivery tests against
+the real runner: today, without it, a review call whose storing failed is
+paid again on a retry -- what a run stored it stores for itself alone, and
+the job keeps nothing of the call to replay; 10. decide the
 phase moves against main's `trips.move_phase` table.
 
 **Consequences.** The model can stop a text but cannot fail it: what the
