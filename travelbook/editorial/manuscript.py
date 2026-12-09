@@ -557,11 +557,21 @@ def write_unit(
 
     The job is the runner's (PR-05), and the fence of a paid call holds here
     as it holds in the plan handler (PR-16): the lease is ours before the
-    call and before the write, and the gateway runs it again before every
-    attempt of the call, the repair included (``still_held``). What the call
-    gave is kept with the job before anything is written: a worker that dies
-    between the call and the write never pays twice -- a redelivery reads
-    the checkpoint and asks once."""
+    call and before the write, and the gateway runs the fence again before
+    every attempt of the call, the repair included (``still_held``): the
+    lease is ours, and the trip is in the revision the write was made for.
+    What the call gave is kept with the job before anything is written: a
+    worker that dies between the call and the write never pays twice -- a
+    redelivery reads the checkpoint and asks once."""
+
+    def still_held(_job) -> None:
+        """What the gateway runs before every attempt of the call, the
+        repair included: the lease is ours, and the trip is still in the
+        revision this write was made for -- the read the handler makes
+        before every unit."""
+        jobs.lease_is_ours(job)
+        trips.revision_in_force(trip, expected_revision=expected_revision)
+
     kept = _kept_answer(job, source)
     if kept is not None:
         # A call this job already paid for: applied, never asked again.
@@ -580,7 +590,7 @@ def write_unit(
         job=job,
         schema=SCHEMA,
         validate=source.problems,
-        still_held=jobs.lease_is_ours,
+        still_held=still_held,
     )
     # What the call gave is kept with the job before it is written: a worker
     # that stops here is answered from the checkpoint, and a redelivery asks

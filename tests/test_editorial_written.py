@@ -382,6 +382,38 @@ def sparse_writings(book: Book, **others: dict) -> dict:
     }
 
 
+class Fenced(Completer):
+    """The plain stand-in, run the way the gateway runs it (PR-06): it runs
+    ``still_held`` before every attempt of the call, the repair included,
+    and a raise of it is the end of the call -- nothing is asked and nothing
+    is paid after it. ``between`` runs between two attempts: the wall-clock
+    time in which a cancel lands, or the trip moves. ``attempted`` holds the
+    selector of every attempt that was made, the repairs included; an
+    attempt still_held refused is no attempt."""
+
+    def __init__(self, writings, between=None):
+        super().__init__(writings)
+        self.between = between or (lambda: None)
+        self.attempted = []  # the selector of each attempt, in their order
+
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
+        self.asked.append(prompt)
+        self.given.append((trip, job, schema, validate))
+        outputs = self.writings.get(prompt.selector)
+        assert outputs, f"no writing stands in for {prompt.selector}"
+        problems = []
+        for attempt, output in enumerate(outputs[:2]):
+            if still_held is not None:
+                still_held(job)
+            self.attempted.append(prompt.selector)
+            problems = list(validate(output))
+            if not problems:
+                return Answer(data=output, model_call_id=uuid.uuid4(), usage={}, cost_usd=None)
+            self.refused.append((prompt.selector, attempt, problems))
+            self.between()
+        raise refusal(problems, message="The text does not satisfy the contract.")
+
+
 # --- Stored --------------------------------------------------------------------------
 
 
@@ -2044,6 +2076,30 @@ def test_a_conflict_between_two_units_ends_the_job_stale(
     assert (row.status, row.retryable) == (Status.STALE, False)
     assert [prompt.selector for prompt in inner.asked] == [book.units_as["u01"]]
     assert everything_stored(book.trip) == ONE_UNIT
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_revision_move_before_the_repair_is_not_paid(sparse_book, broker, handlers):
+    """The fence the gateway runs before every attempt of the call holds for
+    the repair too: the trip moves between the refused attempt and the
+    repair, and the repair is not paid. The lease alone still held there --
+    so ``still_held`` checks the revision with it, as the read the handler
+    makes before every unit."""
+    book = sparse_book
+    wrong = mutated(the_first(), lambda s: s["blocks"][0].update({"text": "     "}))
+    ref = book.units_as["u01"]
+    inner = Fenced(
+        {ref: [wrong, book.output(the_first(), "u01")]},
+        between=lambda: next_revision(book.trip),
+    )
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.STALE
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.STALE, False)
+    # One attempt was paid: the refused one. The repair never ran.
+    assert inner.attempted == [ref]
+    assert everything_stored(book.trip) == NOTHING
 
 
 @pytest.mark.django_db(transaction=True)
