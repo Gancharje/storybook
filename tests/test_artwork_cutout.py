@@ -270,14 +270,26 @@ def test_a_license_is_read_from_what_its_file_says():
 
 def test_a_four_clause_license_is_read_as_what_it_is_and_refused():
     """The advertising clause is the fourth clause: a file that carries it
-    names BSD-4-Clause, and that is not a license this build may use -- a
-    three-clause text with the clause smuggled in is not read as BSD-3."""
-    four = P.BSD_3 + (
-        "may be used to endorse or promote products derived from this software\n"
-        "without specific prior written permission.\n"
-    )
+    names BSD-4-Clause, and that is not a license this build may use. The
+    clause is found whatever the wrapping: on one line, or wrapped in the
+    middle of the sentence."""
+    four = P.BSD_3 + "without specific prior written permission.\n"
     named = segmentation.license_named(four)
     assert named == "BSD-4-Clause" and named not in segmentation.ALLOWED_LICENSES
+    wrapped = P.BSD_3.replace(
+        "this software.",
+        "this software without\nspecific prior\nwritten permission.\n",
+    )
+    assert segmentation.license_named(wrapped) == "BSD-4-Clause"
+
+
+def test_a_wrapped_clause_of_a_three_clause_license_is_still_found():
+    """The neither-the-name clause read through a wrap: still BSD-3."""
+    wrapped = P.BSD_3.replace(
+        "Neither the name of",
+        "Neither\nthe name of",
+    )
+    assert segmentation.license_named(wrapped) == "BSD-3-Clause"
 
 
 def test_a_license_is_named_at_the_head_of_its_file_and_not_as_a_substring():

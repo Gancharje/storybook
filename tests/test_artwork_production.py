@@ -506,9 +506,10 @@ def test_a_key_of_another_trip_is_not_read(world, trip, r):
     )
 
 
-def test_the_file_is_measured_again_after_it_is_read(world, trip, r, settings):
+def test_the_file_is_measured_again_after_it_is_read(world, trip, r, settings, monkeypatch):
     """What a header declares and what a decoder delivers can disagree: the
-    caps are read again over the bytes that arrived."""
+    caps are read again over the bytes that arrived and over the pixels that
+    came out. Through the job, the refusal is a 422 that names the photo."""
     request = queued(trip, ask(trip, r, "V01"))
     settings.MAX_IMAGE_BYTES = len(r["one"]) - 1
     before = stored()
@@ -516,6 +517,33 @@ def test_the_file_is_measured_again_after_it_is_read(world, trip, r, settings):
         production.produce(trip, request, target=(900, 600))
     assert status_of(request) == "queued" and Component.objects.count() == 0
     assert stored() == before
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        trip=trip,
+        revision=trip.current_revision,
+        payload={"request": str(request.pk), "target": [900, 600]},
+        attempts=1,
+        result={},
+    )
+    with pytest.raises(ApiError) as caught:
+        production.handle(job)
+    assert caught.value.details == {"reason": caught.value.message, "path": "$.payload.asset_id"}
+    assert status_of(request) == "failed"
+
+    # The pixels are read again over what the decoder delivered, not over
+    # what the header declared: a decoder that lies is caught.
+    big = P.picture(size=(3000, 2000), seed=91)
+    lying_decoded = images.Decoded(image=big, size=images.Size(640, 427), color="untagged")
+
+    def lying(data, *, limit=None, max_pixels=None):
+        return lying_decoded
+
+    monkeypatch.setattr(images, "decode", lying)
+    settings.MAX_IMAGE_PIXELS = 1000
+    request = queued(trip, ask(trip, r, "V01", role="detail"))
+    with pytest.raises(images.Refused, match="more pixels than this build reads"):
+        production.produce(trip, request, target=(900, 600))
+    assert Component.objects.count() == 0
 
 
 def test_a_speck_the_analysis_located_is_not_a_subject(world, trip, r):
@@ -620,12 +648,12 @@ def test_a_settle_moves_only_a_request_that_still_waits(world, trip, r):
     request = queued(trip, ask(trip, r, "V01"))
     lifecycle.exclude(trip, request)
     # An excluded request is final: a late report of its job changes nothing.
-    production._settle_failed(request)
+    production._settle_failed(SimpleNamespace(id=uuid.uuid4(), lease_owner="worker"), request)
     assert status_of(request) == "excluded"
     # Nor does one that was made meanwhile.
     made = queued(trip, ask(trip, r, "V01", role="detail"))
     production.produce(trip, made, target=(900, 600))
-    production._settle_failed(made)
+    production._settle_failed(SimpleNamespace(id=uuid.uuid4(), lease_owner="worker"), made)
     assert status_of(made) == "ready"
 
 

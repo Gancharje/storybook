@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, transaction
-from django.db.models import Q
+from django.db.models import Exists, Q
 from django.utils import timezone
 
 from travelbook.artwork import capabilities, evidence, images, photos, segmentation, services
@@ -676,42 +676,40 @@ def _unacceptable(error: Refused) -> ApiError:
     )
 
 
-def _settle_failed(request: ComponentRequest) -> None:
+def _settle_failed(job: Job, request: ComponentRequest) -> None:
     """The job of a request ended without its file: the request does not wait
     for it any more. queued → failed, with a compare-and-set on the request's
     revision: only a request that is still queued of the revision it was made
     in moves. One that was excluded, made or retried meanwhile stays as it is,
     and so does a request of a revision this job is not for.
 
+    The fence is in the statement's own WHERE: the settle lands only while
+    this worker still holds the job -- the row running under its lease. A
+    worker that lost the job -- it was cancelled, paused, or its lease ran
+    out and another worker took it -- settles nothing; the one that holds it,
+    or the reconciliation, decides. A job that no row carries -- the handler
+    asked directly, as a test does -- is fenced by nobody.
+
     One statement, and no lock: the one order of the locks (ADR-0048, item
     10) is held by the moves that lock, and an update of one row closes no
     cycle. A request that a deleted trip took with it matches nothing, and
     nothing is written."""
-    moved = lifecycle.ComponentRequest.objects.filter(
-        pk=request.pk,
-        status=lifecycle.QUEUED,
-        revision_id=request.revision_id,
-    ).update(status=lifecycle.FAILED, updated_at=timezone.now())
+    owner = getattr(job, "lease_owner", "")
+    held = Q(
+        Exists(jobs.Job.objects.filter(pk=job.id, status=jobs.Status.RUNNING, lease_owner=owner))
+    )
+    absent = ~Q(Exists(jobs.Job.objects.filter(pk=job.id)))
+    moved = (
+        lifecycle.ComponentRequest.objects.filter(
+            pk=request.pk,
+            status=lifecycle.QUEUED,
+            revision_id=request.revision_id,
+        )
+        .filter(held | absent)
+        .update(status=lifecycle.FAILED, updated_at=timezone.now())
+    )
     if moved:
         request.status = lifecycle.FAILED
-
-
-def _still_held(job: Job) -> bool:
-    """Whether this worker still holds the job: the row as the database has
-    it is running under this worker's lease. A job that no row carries --
-    the handler asked directly, as a test does -- is fenced by nobody."""
-    row = jobs.Job.objects.filter(pk=job.id).only("status", "lease_owner").first()
-    if row is None:
-        return True
-    return row.status == jobs.Status.RUNNING and row.lease_owner == getattr(job, "lease_owner", "")
-
-
-def _settle(job: Job, request: ComponentRequest) -> None:
-    """The settle, fenced by the lease: a worker that lost the job -- it was
-    cancelled, paused, or its lease ran out and another worker took it --
-    settles nothing; the one that holds it, or the reconciliation, decides."""
-    if _still_held(job):
-        _settle_failed(request)
 
 
 def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
@@ -725,34 +723,39 @@ def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
     trip is read for production -- at the top of
     ``artwork.services.availability``, and inside ``enqueue`` before a job
     is made. ``skip`` names one request the reconciliation leaves alone: the
-    door that re-queues its dead job (``retry``) answers to it. Answers how
-    many requests were failed."""
-    settled = 0
+    door that re-queues its dead job (``retry``) answers to it. The trip's
+    jobs are read once and the decision is made here, in Python; the settle
+    is one statement, whatever the number of requests. Answers how many
+    requests were failed."""
     waiting = lifecycle.ComponentRequest.objects.filter(trip_id=trip.pk, status=lifecycle.QUEUED)
     if skip is not None:
         waiting = waiting.exclude(pk=getattr(skip, "pk", skip))
-    waiting = waiting.only("pk", "revision_id")
-    for request in waiting:
-        mine = jobs.Job.objects.filter(
-            trip_id=trip.pk,
-            operation=OPERATION,
-            payload__contains={REQUEST: str(request.pk)},
+    waiting = list(waiting.only("pk", "revision_id"))
+    if not waiting:
+        return 0
+    known: set[str] = set()
+    live_by_request: dict[str, bool] = {}
+    for row in jobs.Job.objects.filter(trip_id=trip.pk, operation=OPERATION).only(
+        "payload", "status", "retry_after"
+    ):
+        named = (row.payload or {}).get(REQUEST)
+        known.add(named)
+        live = row.status in (jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED) or (
+            row.status == jobs.Status.FAILED and row.retry_after is not None
         )
-        if not mine.exists():
-            continue
-        if mine.filter(
-            Q(status__in=(jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED))
-            | Q(status=jobs.Status.FAILED, retry_after__isnull=False)
-        ).exists():
-            continue  # live: its handler, or the runner's retry, settles it
-        moved = lifecycle.ComponentRequest.objects.filter(
-            pk=request.pk,
-            status=lifecycle.QUEUED,
-            revision_id=request.revision_id,
-        ).update(status=lifecycle.FAILED, updated_at=timezone.now())
-        if moved:
-            settled += 1
-    return settled
+        live_by_request[named] = live_by_request.get(named, False) or live
+    gone = [
+        request
+        for request in waiting
+        if str(request.pk) in known and not live_by_request.get(str(request.pk), False)
+    ]
+    if not gone:
+        return 0
+    return lifecycle.ComponentRequest.objects.filter(
+        pk__in=[request.pk for request in gone],
+        status=lifecycle.QUEUED,
+        revision_id__in={request.revision_id for request in gone},
+    ).update(status=lifecycle.FAILED, updated_at=timezone.now())
 
 
 def _kept(job: Job, request: ComponentRequest) -> dict | None:
@@ -810,7 +813,7 @@ def handle(job: Job) -> dict:
     if kept is not None:
         return kept
     if request.type not in MADE_BY:
-        _settle(job, request)
+        _settle_failed(job, request)
         raise _unacceptable(
             Refused(
                 f"{request.type} is not made by this module", code="invalid_input", path="$.type"
@@ -819,19 +822,19 @@ def handle(job: Job) -> dict:
     try:
         target = _target(payload)
     except Refused as error:
-        _settle(job, request)
+        _settle_failed(job, request)
         raise _unacceptable(error) from None
     try:
         component = produce(job.trip, request, target=target, expected_revision=job.revision)
     except Refused as error:
-        _settle(job, request)
+        _settle_failed(job, request)
         raise _unacceptable(error) from error
     except ApiError as error:
         # A final end settles it; one that another attempt may pass -- a
         # provider that did not answer, a transient trouble of the storage --
         # leaves the request queued for the runner's retry.
         if not error.retryable:
-            _settle(job, request)
+            _settle_failed(job, request)
         raise
     return {"component": str(component.id), "content_hash": component.content_hash}
 
