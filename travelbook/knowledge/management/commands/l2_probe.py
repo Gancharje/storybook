@@ -76,6 +76,27 @@ def _require_live() -> None:
         raise CommandError("PROJECT_BUDGET_USD is unset: live calls are blocked.")
 
 
+def _stage_is_known(stage: str) -> None:
+    """The stage the operator named is one the process knows, before
+    anything is queued: under stage caps an unknown label is refused by the
+    guard only at the first call, which pauses the job -- the gate says the
+    known labels here instead (as the review of PR-08 found for ``l1_probe``;
+    its round fixes that gate the same way)."""
+    path = getattr(settings, "DEV_STAGE_BUDGETS_PATH", None)
+    if not path:
+        return
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        known = sorted(document.get("stage_caps_usd", {}))
+    except (OSError, ValueError):
+        raise CommandError(
+            "DEV_STAGE_BUDGETS_PATH cannot be read, so no stage is known: the gate "
+            "does not start."
+        ) from None
+    if stage not in known:
+        raise CommandError(f"--stage {stage} is none of the stages the process knows: {known}.")
+
+
 def _anchor(trip_id: str) -> tuple[str, int]:
     """The trip of the gate, named by its id: made once by the operator, and
     the trip the records of the calls leave with. Refused before anything is
@@ -136,6 +157,7 @@ def run(
                 f"no fixture answers at {directory}: pass --fixtures <directory> "
                 "(a directory of synthetic answers)."
             )
+    _stage_is_known(stage)
     anchor, revision = _anchor(trip_id)
     photos = _corpus_of(anchor)
     try:
