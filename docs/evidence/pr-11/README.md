@@ -219,7 +219,7 @@ one commit each (ADR-0040 item 17). R8 is a record, no code: "fewer than four
 steps left gives no replan" is built as "the replacement starts no funnel", so
 a replan of such a walk would be paid for and start nothing — the integration
 item of PR-14, with a test that the gateway stand-in is not called (ADR-0040
-item 16). R2 and R7 are the records: this section, the correction of item 13
+item 17). R2 and R7 are the records: this section, the correction of item 13
 (`interview/l3.py` counts funnels, and `planning._over_the_cap` takes a plan
 over the cap out of force), the numbering note of item 16 — item 15's
 migration numbers, sections 4–5 above and the PROGRESS rows before the
