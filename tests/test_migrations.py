@@ -1,9 +1,14 @@
 """Migrations: complete, applied in order, and nothing left to generate."""
 
+import uuid
+
 import pytest
 from django.core.management import call_command
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.db.migrations.executor import MigrationExecutor
+
+from travelbook.interview.models import Plan
+from travelbook.trips import services as trips_services
 
 # The triggers of migration 0002 of the interview, by name.
 PLAN_TABLES_WRITTEN_ONCE = (
@@ -62,3 +67,46 @@ def test_the_tables_of_a_plan_are_written_once_in_the_database():
         "interview_questionvariant",
         "interview_stage",
     ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_reverse_of_the_replacement_migration_refuses_rather_than_loses(trip):
+    """The reverse of ``0004_plan_replacement`` is Django's own: on an empty
+    table it unapplies to ``0003_plan_compaction`` and applies again. When
+    two accepted plans of one identity stand (replacements 0 and 1), the
+    four-field accepted uniqueness the reverse brings back is violated: it
+    raises ``IntegrityError`` and rolls back whole, and nothing of the rows
+    or of the migration state is lost."""
+    # On an empty table the reverse is sound: there and back again.
+    call_command("migrate", "interview", "0003", verbosity=0)
+    call_command("migrate", "interview", verbosity=0)
+    # One identity, two accepted plans: the first plan and its replacement.
+    revision = trips_services.revision_in_force(trip)
+    identity = {
+        "input_hash": "a" * 64,
+        "model_id": "fixture:l3",
+        "prompt_version": "b" * 64,
+        "config_version": "c" * 64,
+    }
+    first = Plan.objects.create(
+        trip=trip, revision=revision, status="accepted",
+        model_call_ids=[str(uuid.uuid4())], **identity,
+    )
+    second = Plan.objects.create(
+        trip=trip, revision=revision, status="accepted", replacement=1,
+        supersedes=first, model_call_ids=[str(uuid.uuid4())], **identity,
+    )
+
+    with pytest.raises(IntegrityError):
+        call_command("migrate", "interview", "0003", verbosity=0)
+
+    # Nothing is lost: the reverse rolled back whole, the leaf applies again,
+    # and the rows are as they were written.
+    call_command("migrate", "interview", verbosity=0)
+    [kept_first, kept_second] = (
+        Plan.objects.filter(trip=trip, status="accepted").order_by("replacement").only(
+            "id", "replacement", "supersedes"
+        )
+    )
+    assert (kept_first.pk, kept_second.pk) == (first.pk, second.pk)
+    assert (kept_second.replacement, kept_second.supersedes_id) == (1, first.pk)
