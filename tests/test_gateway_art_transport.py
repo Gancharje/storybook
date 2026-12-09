@@ -287,6 +287,70 @@ def test_a_conflict_says_the_task_exists_and_the_original_is_polled(live_setting
     assert http.calls[1]["body"] == [{"taskType": "getResponse", "taskUUID": FLUX_TASK}]
 
 
+def test_a_conflict_that_names_the_task_by_its_code_is_polled(live_settings):
+    """M1: the conflict may name the task in its ``taskUUID`` field under the
+    code ``conflictTaskUUID`` -- read as the conflict it is, answered by
+    polling, never as a failure and never by a second submit."""
+    http = FakeHttp(
+        ok({"errors": [{"code": "conflictTaskUUID", "taskUUID": FLUX_TASK}]}),
+        processing_of(FLUX_TASK),
+        ok({"data": [answer_of("iiii", FLUX_TASK)]}),
+    )
+    response = made(http).infer_image(flux_request())
+    assert response.content == "iiii"
+    assert http.calls[1]["body"] == [{"taskType": "getResponse", "taskUUID": FLUX_TASK}]
+    assert len(http.calls) == 3
+
+
+def test_an_error_that_names_the_task_is_read_by_its_code(live_settings):
+    """M1: an error of the body that names this task under a code the
+    catalog names is read as what that code says -- an overload with its
+    wait, a refusal of the credentials, a refusal of the request -- and only
+    a code no catalog names is a task that was accepted and then failed."""
+    http = FakeHttp(
+        ok({"errors": [{"code": "serviceOverloaded", "taskUUID": FLUX_TASK, "retryAfter": 5}]})
+    )
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "rate_limited"
+    assert ended.value.retry_after == 5.0
+
+    http = FakeHttp(
+        ok({"errors": [{"code": "invalidApiKey", "taskUUID": FLUX_TASK, "message": "see docs"}]})
+    )
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "refused"
+    assert "see docs" not in str(ended.value)
+
+    http = FakeHttp(
+        ok({"errors": [{"code": "someUnheardOfCode", "taskUUID": FLUX_TASK, "message": "x"}]})
+    )
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "server_error"
+
+
+def test_an_error_about_another_task_is_not_this_task_s(live_settings):
+    http = FakeHttp(
+        ok({"errors": [{"code": "someUnheardOfCode", "taskUUID": OTHER_TASK, "message": "x"}]}),
+        ok({"data": [answer_of("kkkk", FLUX_TASK)]}),
+    )
+    assert made(http).infer_image(flux_request()).content == "kkkk"
+
+
+def test_a_status_answer_with_a_body_names_its_wait(live_settings):
+    """M1: a 429 the provider answered with keeps the wait its body names,
+    so the runner may honour it."""
+    http = FakeHttp(
+        (429, json.dumps({"errors": [{"code": "tooManyRequests", "retryAfter": 30}]}).encode())
+    )
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "rate_limited"
+    assert ended.value.retry_after == 30.0
+
+
 def test_a_task_still_processing_is_not_a_failure(live_settings):
     http = FakeHttp(
         ok(acknowledged()),
