@@ -901,6 +901,52 @@ def test_the_round_s_ask_tolerates_a_retry_another_step_won(runner, monkeypatch)
     assert run.asked("l5_review") == ["global", "global"]
 
 
+def test_the_round_s_ask_is_answered_when_the_revision_moved_under_the_retry(
+    runner, monkeypatch
+):
+    """The runner refuses the retry of a job that was made for a revision the
+    trip has left (409), and its ``jobs_of`` -- the jobs of the revision in
+    force -- no longer carries that job: the ask is answered with the job as
+    the runner held it, and raises nothing."""
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("generic_filler", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        ),
+        CLEAN,
+    )
+    run.run(run.reviews()[0])
+    plan = services.current_plan(run.trip)
+    early, _created = run.stands.jobs.enqueue(
+        run.trip, operation="l5_review", payload={"plan_id": str(plan.id), "after": 1}, revision=1
+    )
+    run.run(early)
+    assert early.status == STALE
+
+    def the_revision_moved(_trip, job_id):
+        # Another step's correction moved the trip while the ask was being
+        # answered: the runner holds the retry for the revision it left, and
+        # the trip, read again, is at the next one.
+        written.next_revision(run.trip)
+        asking = next(job for job in run.queue.jobs if job.status == RUNNING)
+        asking.trip.refresh_from_db(fields=["current_revision"])
+        run.queue.revision_advanced(asking.trip, 2)  # the runner stales what is still to run
+        raise ApiError("conflict", "The job was made for another revision of the trip.", 409)
+
+    monkeypatch.setattr(run.stands.jobs, "retry", the_revision_moved)
+    run.write("u02", another_title())
+    run.run(run.repairs()[1])  # the round still waits for the first repair
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    ask = run.repairs()[0]
+    run.run(ask)  # the ask: the retry is refused -- the revision moved -- and is answered
+    assert early.status == STALE  # answered as the runner held it, not asked for again
+    assert (ask.status, ask.result) == (STALE, None)  # the revision moved under the write
+
+
 def test_a_same_words_second_repair_does_not_stall_the_round(runner, settings):
     """With two repairs allowed for a unit, the second repair of one may
     write the very words its review had read: that unit's write answers the

@@ -439,11 +439,14 @@ def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_fo
         try:
             jobs().retry(job.trip, job.id)
         except ApiError:
-            # Another step's retry won the race: the job runs again already,
-            # and the runner refuses a second one. The ask goes with the job
-            # as the runner holds it now.
-            row = next(row for row in jobs().jobs_of(trip) if row["id"] == str(job.id))
-            job.status = row["status"]
+            # Another step's retry won the race -- or the revision moved and
+            # the runner refuses the retry of a job it no longer reports (its
+            # ``jobs_of`` is the jobs of the revision in force). The ask goes
+            # with the job as the runner holds it now, or as the enqueue
+            # answered it, when no row reports it any more.
+            row = next((row for row in jobs().jobs_of(trip) if row["id"] == str(job.id)), None)
+            if row is not None:
+                job.status = row["status"]
     return job
 
 
