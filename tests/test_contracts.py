@@ -173,6 +173,7 @@ def test_nothing_else_was_copied():
             handoff.ROOT / "travelbook/contracts/schemas",
             handoff.ROOT / "travelbook/contracts/prompts",
             handoff.ROOT / "travelbook/catalog/data",
+            handoff.ROOT / "config",
             handoff.EXAMPLES,
         )
         for path in folder.iterdir()

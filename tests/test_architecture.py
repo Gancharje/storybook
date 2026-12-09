@@ -10,6 +10,8 @@ hide its origin) and checked against the layered module map:
   for entry points as well;
 * entry points (``api``, ``web``) never import the provider adapter and never
   a task module; tasks are called through ``jobs`` services;
+* outside ``gateway``, only ``gateway.interface`` and ``gateway.runtime`` are
+  imported: every path to a paid transport passes the guard, structurally;
 * ``jobs.tasks``, Celery and its broker library are used only inside ``jobs``;
 * a domain package ``__init__`` imports no project module: no re-exports;
 * domain code makes no dynamic import (``importlib``, ``__import__``, ``exec``,
@@ -27,6 +29,7 @@ What this test cannot see, and a review therefore covers:
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -76,6 +79,11 @@ ENTRY_MODULES = {"api", "web"}
 DOMAIN_MODULES = set(ALLOWED) | ENTRY_MODULES
 # The provider adapter: entry points call services, never an adapter.
 ADAPTER_MODULES = {"gateway"}
+# The public face of the gateway (ruling D): outside it, only these two files
+# are imported -- the types a layer speaks, and the accessor that hands out a
+# completer. The transport, the completer, the record and the configuration
+# are the gateway's own.
+GATEWAY_PUBLIC = ("interface", "runtime")
 # Files of the project package itself (settings, Celery, root URL, WSGI) may
 # import each other, the entry points and the shared kernel, nothing else.
 PROJECT_FILES = {"", "settings", "apps", "celery", "urls", "wsgi"}
@@ -266,6 +274,21 @@ def violations(scan=None) -> list[str]:
                     f"{module}:{line} imports {written} (entry points never call an "
                     "adapter; call a service)"
                 )
+            elif (
+                own_top != "gateway"
+                and target_top == "gateway"
+                and split(origin)[1] not in GATEWAY_PUBLIC
+            ):
+                # Ruling D: every path to a paid transport passes the guard,
+                # structurally -- a caller outside gateway reaches the types
+                # (``gateway.interface``) and the accessor
+                # (``gateway.runtime``), never a transport, a completer, a
+                # record or the configuration.
+                found.append(
+                    f"{module}:{line} imports {written} (outside gateway only "
+                    "gateway.interface and gateway.runtime are imported; call a "
+                    "service, never an adapter)"
+                )
             elif target_top != own_top and target_top not in ALLOWED.get(own_top, DOMAIN_MODULES):
                 found.append(
                     f"{module}:{line} imports {written} (allowed for {own_top}: "
@@ -370,6 +393,40 @@ def dynamic_imports() -> list[str]:
     ]
 
 
+# A model looked up by its label (``apps.get_model``) is a way around the
+# module map: the rows of another app are reached through its services and
+# through the relations the models of this app declare, never by a label.
+# The exceptions are named here, in ONE place -- module: fragments of the
+# line that is allowed. Today none is needed in the gateway (ruling of the
+# second review, V11: the anchor of the gate is named by its id, and its
+# revision is read through the foreign key the jobs declare).
+_LABEL_LOOKUPS: dict[str, tuple[str, ...]] = {}
+
+
+def label_lookup_problems(module: str, source: str) -> list[str]:
+    """The models looked up by their label in one module, but for the
+    exceptions named in ``_LABEL_LOOKUPS``."""
+    allowed = _LABEL_LOOKUPS.get(module, ())
+    found = []
+    for number, line in enumerate(source.splitlines(), start=1):
+        if "get_model(" not in line:
+            continue
+        if any(fragment in line for fragment in allowed):
+            continue
+        found.append(f"{module}:{number} looks a model up by its label: {line.strip()}")
+    return found
+
+
+def label_lookups() -> list[str]:
+    """``label_lookup_problems`` for every domain module of the project."""
+    return [
+        problem
+        for module, path, _ in iter_python_files()
+        if split(module)[0] not in PROJECT_FILES
+        for problem in label_lookup_problems(module, path.read_text(encoding="utf-8"))
+    ]
+
+
 def test_the_allowed_table_is_acyclic():
     remaining = {module: set(targets) for module, targets in ALLOWED.items()}
     resolved = []
@@ -441,8 +498,16 @@ def named(*entries) -> dict[str, list[Entry]]:
 
 
 RULES = [
-    # a higher layer may import every module the table lists
-    ("travelbook.knowledge.services", "travelbook.gateway.client", True),
+    # a higher layer may import every module the table lists -- except the
+    # gateway's own files: ruling D leaves it interface and runtime only.
+    ("travelbook.knowledge.services", "travelbook.gateway.client", False),
+    # the gateway's public face is its interface and its runtime, nothing else
+    ("travelbook.knowledge.services", "travelbook.gateway.interface", True),
+    ("travelbook.knowledge.services", "travelbook.gateway.runtime", True),
+    ("travelbook.knowledge.services", "travelbook.gateway.completer", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.transport", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.config", False),
+    ("travelbook.catalog.services", "travelbook.gateway.models", False),
     ("travelbook.trips.services", "travelbook.jobs.services", True),
     ("travelbook.web.views", "travelbook.knowledge.services", True),
     ("travelbook.trips.services", "travelbook.trips.models", True),
@@ -530,10 +595,10 @@ def test_domain_package_init_may_import_nothing_from_the_project():
 
 
 def test_a_module_bound_to_another_name_is_followed_to_its_origin():
-    # artwork/producers binds the provider client to a name; publishing imports
-    # that name, which stands for the whole module.
+    # artwork/producers binds a public gateway module to a name; publishing
+    # imports that name, which stands for the whole module.
     scan = {
-        "travelbook.artwork.producers": [(3, "travelbook.gateway.client", None, "client")],
+        "travelbook.artwork.producers": [(3, "travelbook.gateway.interface", None, "client")],
         "travelbook.publishing.renderer": [(7, "travelbook.artwork.producers", "client", "client")],
     }
     problems = violations(scan)
@@ -628,8 +693,9 @@ def test_a_module_name_assigned_outside_an_app_config_is_a_reference():
 
 
 def test_a_model_named_by_label_and_relation_strings_are_not_imports():
-    # Invisible to this test on purpose, and so left to review: a relation
-    # string is how a lower layer refers to a model without importing it.
+    # A relation string is how a lower layer refers to a model without
+    # importing it; the label lookup beside it is caught by the rule of its
+    # own (``test_no_label_lookup_of_a_model_in_domain_code``), not here.
     source = (
         "from django.apps import apps\n"
         "from django.db import models\n"
@@ -637,6 +703,33 @@ def test_a_model_named_by_label_and_relation_strings_are_not_imports():
         'trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)\n'
     )
     assert dynamic_import_problems("travelbook.catalog.services", source) == []
+
+
+def test_a_label_lookup_in_domain_code_is_found():
+    source = 'from django.apps import apps\nTrip = apps.get_model("trips", "Trip")\n'
+    assert label_lookup_problems("travelbook.gateway.runtime", source) == [
+        "travelbook.gateway.runtime:2 looks a model up by its label: "
+        'Trip = apps.get_model("trips", "Trip")'
+    ]
+
+
+def test_a_label_lookup_exception_is_named_in_one_place(monkeypatch):
+    # The exceptions live in the one table, and hold for the module that
+    # names them alone.
+    source = 'Trip = apps.get_model("trips", "Trip")\n'
+    assert label_lookup_problems("travelbook.trips.services", source) != []
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_LABEL_LOOKUPS",
+        {"travelbook.trips.services": ('get_model("trips"')},
+    )
+    assert label_lookup_problems("travelbook.trips.services", source) == []
+    assert label_lookup_problems("travelbook.gateway.runtime", source) != []
+
+
+def test_no_label_lookup_of_a_model_in_domain_code():
+    problems = label_lookups()
+    assert not problems, "\n".join(problems)
 
 
 def test_every_module_of_the_map_exists():

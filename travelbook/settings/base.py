@@ -222,6 +222,12 @@ LOGGING = {
         # Named so that it does not depend on Django's own default: a refused
         # host, a failed CSRF check, a body over the limit of the server.
         "django.security": {"level": "WARNING"},
+        # The provider SDK and its HTTP library write the request line at
+        # DEBUG and INFO. Whatever the root logger is set to, neither is
+        # read: a call of the gateway is named in its own log
+        # (gateway.completer) or not at all.
+        "openai": {"level": "WARNING"},
+        "httpx2": {"level": "WARNING"},
         "travelbook": {"level": "INFO"},
     },
 }
