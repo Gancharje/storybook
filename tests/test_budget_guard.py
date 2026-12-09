@@ -1030,34 +1030,49 @@ def test_a_decision_is_append_only_in_the_database(caps):
     assert BudgetDecision.objects.count() == 1
 
 
-def test_a_succeeded_call_is_resolved_once_and_a_second_resolve_moves_nothing(caps):
-    """(M1) The figure is written on a SUCCEEDED row too: the person's figure
-    of the provider stands on the row, the settled money does not move, and
-    a second resolve of the same call is refused."""
+def test_a_succeeded_call_settled_at_its_cost_is_refused_and_one_without_a_cost_is_ended(caps):
+    """(ruling of the second review, V2; was M1's own case) A SUCCEEDED row
+    the ledger settled at a known cost is refused: the money stands as it
+    settled. One that succeeded without a cost the ledger ever learned is
+    ended at the person's figure, once: the figure stands on the row, the
+    hold becomes spent, and a second resolve is refused."""
     guard = budget.BudgetGuard()
     call = row()
     guard.reserve(call)
     end(guard, call, actual="0.00080000", tokens=(1000, 200, None))
     before = totals(budget.current())
 
+    with pytest.raises(LookupError, match="succeeded"):
+        budget.resolve(
+            call.id, actual_usd=D("0.002"), reason="Figure of the provider console", actor="tester"
+        )
+    assert BudgetDecision.objects.count() == 0
+    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == D("0.0008")
+    assert totals(budget.current()) == before  # the money settled already; nothing moves
+
+    # A succeeded call whose cost the ledger never learned: settled unknown.
+    other = row(request_fingerprint="9" * 64)
+    guard.reserve(other)
+    end(guard, other, status="succeeded", actual=None, tokens=(100, 10, None))
+
     decision, ledger = budget.resolve(
-        call.id, actual_usd=D("0.002"), reason="Figure of the provider console", actor="tester"
+        other.id, actual_usd=D("0.002"), reason="Figure of the provider console", actor="tester"
     )
 
     assert decision.command == Decision.RESOLVED_AT_FIGURE and decision.amount_usd == D("0.002")
-    kept = ModelCall.objects.get(pk=call.pk)
+    kept = ModelCall.objects.get(pk=other.pk)
     assert (kept.status, kept.error_category, kept.actual_cost_usd) == (
         "succeeded",
         "",
         D("0.002"),
     )
-    assert totals(ledger) == before  # the money settled already; nothing moves
+    assert ledger.spent_usd == before[0] + D("0.002")
+    assert ledger.unknown_usd == 0
 
     with pytest.raises(LookupError):
-        budget.resolve(call.id, actual_usd=D("0.02"), reason="again", actor="tester")
+        budget.resolve(other.id, actual_usd=D("0.02"), reason="again", actor="tester")
     assert BudgetDecision.objects.count() == 1
-    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == D("0.002")
-    assert totals(budget.current()) == before
+    assert ModelCall.objects.get(pk=other.pk).actual_cost_usd == D("0.002")
 
 
 def test_an_abandoned_reservation_is_found_and_ended(caps):
