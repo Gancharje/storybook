@@ -68,12 +68,19 @@ KEY_MESSAGE = (
 KEY_USED_MESSAGE = "This Idempotency-Key was used for another request."
 EXPECTED_REVISION_MESSAGE = "expected_revision is the number of a revision: a whole number from 1."
 
+# The order the rows were made in, as the pk of the database is: the ids are
+# uuids, and their sort is no order of creation.
+_MADE = 0
+
 
 class Job:
     """One job: what its handler sees (``id``, ``trip``, ``revision``,
     ``payload``, ``attempts``, ``result``) and what the runner keeps of it."""
 
     def __init__(self, trip, operation, payload, revision, key):
+        global _MADE
+        _MADE += 1
+        self.seq = _MADE
         self.id = uuid.uuid4()
         self.operation = operation
         self.revision = revision
@@ -193,7 +200,9 @@ class Queue:
         failed -- newest first -- and the newest job of each operation."""
         revision = trip.current_revision
         rows = [
-            job.report() for job in self.jobs if job.trip_id == trip.id and job.revision == revision
+            dict(job.report(), seq=job.seq)
+            for job in self.jobs
+            if job.trip_id == trip.id and job.revision == revision
         ]
         counts = dict.fromkeys(STATUSES, 0)
         for row in rows:
@@ -208,18 +217,18 @@ class Queue:
             # ``started_at``, ``pk`` (main's ``progress``).
             for row in sorted(
                 (row for row in rows if row["status"] == RUNNING),
-                key=lambda row: (row["started_at"] or "", row["id"]),
+                key=lambda row: (row["started_at"] or "", row["seq"]),
             )
         ]
         # ``-finished_at``, ``pk`` (main's ``progress``): newest finished
-        # first, and rows that ended together in the order of their ids.
+        # first, and rows that ended together in the order they were made.
         failed = sorted(
             (row for row in rows if row["status"] == FAILED),
-            key=lambda row: row["id"],
+            key=lambda row: row["seq"],
         )
         failed.sort(key=lambda row: row["finished_at"] or "", reverse=True)
         latest = {}
-        for row in sorted(rows, key=lambda row: (row["created_at"], row["id"])):
+        for row in sorted(rows, key=lambda row: (row["created_at"], row["seq"])):
             latest[row["operation"]] = row
         return {
             "revision": revision,
