@@ -225,9 +225,7 @@ def run(
             # by THIS run's calls and the exit stays at 1. A kept answer of
             # this job's own earlier attempt (M6) is not reuse: its call rows
             # are the job's.
-            "reused": bool(
-                kept is not None and kept.status == "accepted" and not calls["calls"]
-            ),
+            "reused": bool(kept is not None and kept.status == "accepted" and not calls["calls"]),
         },
         "calls": calls["calls"],
         "calls_cost_usd": calls["cost_usd"],

@@ -821,9 +821,7 @@ def test_a_redelivery_after_a_crash_between_the_call_and_the_commit_asks_once(
     "binding",
     ["asset_ref", "input_hash", "model_id", "prompt_version", "config_version"],
 )
-def test_a_checkpoint_of_another_photo_input_model_prompt_or_config_is_not_kept(
-    trip, binding
-):
+def test_a_checkpoint_of_another_photo_input_model_prompt_or_config_is_not_kept(trip, binding):
     """(M6) The checkpoint answers for one photo, one input, one model, one
     prompt version and one config version: a recorded answer whose binding
     differs is not kept -- the photo is analysed again. One test per

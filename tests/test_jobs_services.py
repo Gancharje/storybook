@@ -150,6 +150,7 @@ def test_handed_puts_the_handler_back_after_a_normal_and_an_exceptional_exit(han
     registered is taken out for the block and put back after it -- after a
     normal exit and after an exceptional one -- and for an operation with
     nothing before, nothing is left behind."""
+
     def gate(job):
         return {}
 
@@ -164,9 +165,11 @@ def test_handed_puts_the_handler_back_after_a_normal_and_an_exceptional_exit(han
     with registry.handed(operation, gate):
         assert registry.handler_for(operation) is gate
     assert registry.handler_for(operation) is support.ok  # back after a normal exit
-    with pytest.raises(RuntimeError, match="the gate ended badly"):
-        with registry.handed(operation, gate):
-            raise RuntimeError("the gate ended badly")
+    with (
+        pytest.raises(RuntimeError, match="the gate ended badly"),
+        registry.handed(operation, gate),
+    ):
+        raise RuntimeError("the gate ended badly")
     assert registry.handler_for(operation) is support.ok  # back after an exceptional one
 
 
@@ -175,9 +178,11 @@ def test_handed_refuses_a_handler_that_is_not_callable_as_register_does(handlers
     that is not callable is refused with the same sentence, and nothing is
     lent."""
     operation = handlers(support.ok)
-    with pytest.raises(TypeError, match="must be callable"):
-        with registry.handed(operation, "not callable"):
-            pass  # never entered
+    with (
+        pytest.raises(TypeError, match="must be callable"),
+        registry.handed(operation, "not callable"),
+    ):
+        pass  # never entered
     assert registry.handler_for(operation) is support.ok
 
 

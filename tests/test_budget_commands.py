@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import DatabaseError
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
@@ -1378,9 +1378,7 @@ def test_a_second_run_over_a_photo_already_accepted_exits_at_one_and_says_so(
         # A new revision: the next run makes a NEW job for the same photo --
         # an ended job is not re-asked through, it is printed as it stands.
         move_on(trip)
-        out, code = the_probe_printed(
-            "--offline", "--trip", str(trip.id), "--asset", "asset:p01"
-        )
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
 
     second = json.loads(out)
     assert second["asked_in_this_run"] is True  # this run made the job
@@ -1534,7 +1532,7 @@ def test_the_l1_probe_refuses_to_start_without_what_lets_a_call_be_made(
         the_probe_printed("--live", "--trip", str(trip.id), "--asset", "asset:p01")
     # A label the caps do not know is refused at the start, with the known
     # ones named: a typo must not pause a job mid-run as stage_unknown.
-    with pytest.raises(CommandError, match="known stages are.*PR-08"):
+    with pytest.raises(CommandError, match=r"known stages are.*PR-08"):
         the_probe_printed(
             "--live", "--stage", "PR-8", "--trip", str(trip.id), "--asset", "asset:p01"
         )
