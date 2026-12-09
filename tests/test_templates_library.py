@@ -421,11 +421,12 @@ def test_a_library_that_lacks_any_must_carry_file_stops_the_start(
     tmp_path, monkeypatch, template_id
 ):
     """L-k, and the fourth round's D1: the packaged library is the whole
-    palette, so the must-carry list is all twenty documents -- the golden
-    ten and the pages of PR-24 alike. A file that fell away, A04.json among
-    them (the refusal covered the golden ten only, so a package without
-    A04.json started and ``template("A04")`` was None), is a refusal at load
-    with its own code, and the start stops."""
+    palette, so the must-carry list is all thirty-one documents -- the
+    golden ten, the pages of PR-24 and the pages of PR-25 alike. A file
+    that fell away, A04.json among them (the refusal covered the golden
+    ten only, so a package without A04.json started and ``template("A04")``
+    was None), is a refusal at load with its own code, and the start
+    stops."""
     for must_id in library.MUST_CARRY_IDS:
         shutil.copy(TEMPLATES_DIR / f"{must_id}.json", tmp_path / f"{must_id}.json")
     (tmp_path / f"{template_id}.json").unlink()
@@ -433,6 +434,27 @@ def test_a_library_that_lacks_any_must_carry_file_stops_the_start(
     found = library.problems()
     assert {problem.code for problem in found} == {"missing_template_file"}
     assert found[-1].message.endswith(repr(template_id))
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError):
+            library.load()
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_a_library_that_lacks_the_spread_file_stops_the_start(tmp_path, monkeypatch):
+    """The fifth round's N1: the must-carry list covers the pages of PR-25
+    too, S08 among them. The list held the golden ten and PR-24's ten, so a
+    package without S08.json started and ``template("S08")`` was None --
+    the defect PR-24's D1 closed for its own pages, reopened by the eleven
+    documents this pull request adds."""
+    for must_id in (*library.MUST_CARRY_IDS, "S08"):
+        shutil.copy(TEMPLATES_DIR / f"{must_id}.json", tmp_path / f"{must_id}.json")
+    (tmp_path / "S08.json").unlink()
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert found[-1].message.endswith(repr("S08"))
     library._packaged.cache_clear()
     try:
         with pytest.raises(LibraryError):

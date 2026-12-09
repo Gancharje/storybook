@@ -95,11 +95,17 @@ VERSION = "2"
 GOLDEN_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
 # The ten pages PR-24 adds around them (PR-24.md; spec/04 line 32).
 PR24_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
-# The must-carry list of ALL TWENTY documents the packaged library holds: a
-# file missing from it stops the start (L-k of the third review; D1 of the
-# fourth -- the refusal covered the golden ten only, so without A04.json the
-# application started and ``template("A04")`` was None).
-MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS
+# The eleven pages PR-25 adds (PR-25.md; spec/04 line 32): the story
+# continuation S07 and the two-page story S08, the evaluation pages I02P and
+# I03P, the map page M01, the artifact collage D01P and the book pages
+# P01-P05 (opening, closing, service, padding, facing-page panorama).
+PR25_IDS = ("S07", "S08", "I02P", "I03P", "M01", "D01P", "P01", "P02", "P03", "P04", "P05")
+# The must-carry list of ALL THIRTY-ONE documents the packaged library
+# holds: a file missing from it stops the start (L-k of the third review; D1
+# of the fourth and N1 of the fifth -- the refusal covered the golden ten
+# only at first, then the golden and PR-24's twenty, so without S08.json the
+# application started and ``template("S08")`` was None).
+MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS + PR25_IDS
 STYLES_VERSION = "1"
 PAGE_SIDES = ("left", "right", "either", "spread")
 DENSITIES = ("low", "medium", "high")
@@ -1614,8 +1620,9 @@ def _collect(
     if paths is None:
         # the packaged library is the whole book's palette: a file that fell
         # away stops the start, not a page that plans without it (L-k) --
-        # the must-carry list is all twenty documents, not the golden ten
-        # only (D1). A file that is there but was refused is named by its
+        # the must-carry list is all thirty-one documents, not the golden
+        # ten only (D1, N1). A file that is there but was refused is named
+        # by its
         # own refusal; a file whose stem names one must-carry id while the
         # document inside carries another is a missing file with a false
         # name on it (Z3).
