@@ -1595,6 +1595,36 @@ def test_schedule_fail_and_retry_follow_the_table(world, trip):
     conflict(lifecycle.approve, trip, spec)
 
 
+def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
+    """``schedule`` is called by the layout's ``enqueue`` only, inside its
+    transaction -- the one door to a production (ADR-0048; PR-20 closes it).
+    A request left queued by a caller that stopped after ``schedule`` is the
+    door's defect, not the lifecycle's; what the lifecycle promises is that
+    ``schedule`` alone never leaves a request it cannot itself move on: its
+    own services end a queued request -- the production's report, or the
+    host hiding it -- or make it."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    lifecycle.approve(trip, spec)
+    lifecycle.schedule(trip, spec)
+    assert ComponentRequest.objects.get(pk=spec.pk).status == "queued"
+
+    # The production's own report ends it, and asks it again.
+    assert artwork.fail(trip, spec).status == "failed"
+    assert artwork.retry(trip, spec).status == "queued"
+    # The host hiding it ends it too, and an excluded request is final.
+    assert lifecycle.exclude(trip, spec).status == "excluded"
+    conflict(lifecycle.schedule, trip, spec)
+
+    # Or the lifecycle makes it: a queued text is written.
+    made = text_spec(world, trip)
+    lifecycle.approve(trip, made)
+    artwork.schedule(trip, made)
+    component = services.add_text(trip, made, "Текст", provenance_value=HOST)
+    assert made.status == "ready" and component.text == "Текст"
+    assert Component.objects.count() == 1
+
+
 def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_force(world, trip):
     handoff.context(world, trip)
     dependency = text_spec(world, trip)
