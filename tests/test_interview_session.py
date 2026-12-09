@@ -30,6 +30,7 @@ from tests.test_interview_kit import (
     refused,
     say,
     walk,
+    waiting,
 )
 from tests.test_interview_kit import (
     book as book,
@@ -294,22 +295,46 @@ def test_a_trip_without_photos_shows_nothing_either(trip):
 def test_each_barrier_in_turn_refuses_the_display_and_nothing_is_shown(book):
     """A photo added under way: the analysis of L1, the grouping of L2 and the
     plan each say in turn that the trip is not as it was, and nothing new is
-    shown until all three are ready."""
+    shown -- the display and the answer of the prompt that waited alike --
+    until all three are ready."""
     book.plan(book.fixtured("pe-07.json")["funnels"][0], active=["f01"])
     shown = current(book)
     assert shown is not None
 
+    def answer():
+        # The revision moved with the photo, so the answer names none: the
+        # barrier is what refuses it, and nothing is stored.
+        return services.answer(
+            book.trip,
+            interaction_id=shown["interaction_id"],
+            question_version=shown["question_version"],
+            option_ids=["s1_taste"],
+            idempotency_key=new_key(),
+        )
+
     added = book.add_photos(PHOTOS[2])
     refused(lambda: current(book), "analysis_incomplete")
+    before = counts(book.trip)
+    refused(answer, "analysis_incomplete")
+    assert counts(book.trip) == before
     book.analyse(added)
     refused(lambda: current(book), "grouping_stale")
+    before = counts(book.trip)
+    refused(answer, "grouping_stale")
+    assert counts(book.trip) == before
     book.group([book.uploads])
     refused(lambda: current(book), "plan_stale")
+    before = counts(book.trip)
+    refused(answer, "plan_stale")
+    assert counts(book.trip) == before
 
-    # The prompt that waited is still the only one; nothing else was shown.
+    # The prompt that waited is still the only one, and it still waits,
+    # unanswered.
     assert [row.id for row in Interaction.objects.filter(trip=book.trip)] == [
         uuid.UUID(shown["interaction_id"])
     ]
+    kept = waiting(book)
+    assert (kept.pending, kept.answered_at) == (True, None)
 
 
 # --- A stale revision, another plan -----------------------------------------

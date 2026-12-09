@@ -33,6 +33,7 @@ from tests.test_interview_kit import (
     refused,
     say,
     skip,
+    waiting,
 )
 from tests.test_interview_kit import (
     book as book,
@@ -853,8 +854,10 @@ def excluding(book, memory) -> None:
 
 def test_a_memory_a_draft_names_gone_takes_the_plan_out_of_force(book):
     """A memory a draft of the plan names goes out of force: the plan stands
-    on it, and the interview is refused as a whole -- nothing is answered,
-    and the refusal says why (``plan_stale``, cause ``memory``)."""
+    on it, and the interview is refused as a whole -- the display and the
+    answer of the prompt that waits alike. Nothing is answered, the refusal
+    says why (``plan_stale``, cause ``memory``), and the prompt still waits,
+    unanswered."""
     memory = book.remember()
     scope = book.aliases[TOPIC]
     gone = book.aliases[MEMORY]
@@ -871,14 +874,25 @@ def test_a_memory_a_draft_names_gone_takes_the_plan_out_of_force(book):
             "request_drafts": [],
         },
     )
-    assert current(book) is not None
+    shown = current(book)
+    assert shown is not None
     excluding(book, memory)
     before = counts(book.trip)
 
     error = refused(lambda: current(book), "plan_stale")
     assert error.details == {"reason": "stale", "cause": "memory"}
+    error = refused(lambda: say(book, shown, option_ids=["m_about"]), "plan_stale")
+    assert error.details == {"reason": "stale", "cause": "memory"}
     assert counts(book.trip) == before
     assert not Claim.objects.filter(trip=book.trip).exists()
+    # The prompt that waited is the one that still waits, and no answer was
+    # written on it.
+    kept = waiting(book)
+    assert (kept.id, kept.pending, kept.answered_at) == (
+        uuid.UUID(shown["interaction_id"]),
+        True,
+        None,
+    )
 
 
 def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(book):
