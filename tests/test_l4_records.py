@@ -477,6 +477,43 @@ def test_a_retracted_claim_cannot_be_linked_again(world):
     assert claim not in memory.claims.all() or claim.status == "retracted"
 
 
+def test_a_retracted_claim_is_refused_by_the_validator_on_the_paid_answer(world):
+    """The validator reads what the store will refuse (N2): a memory that
+    extends another and links a retracted claim is refused where the one
+    repair of the gateway still sees it -- the answer never comes back from
+    the gateway, and nothing is applied."""
+    run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
+    memory = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    [claim] = Claim.objects.filter(trip=world.trip, predicate="led_to_quiet")
+    # The retracted claim stands linked: the claims of the memories in force
+    # are in the context, so the universe check alone does not catch it.
+    memory.claims.add(claim)
+    Claim.objects.filter(pk=claim.pk).update(status="retracted")
+
+    services.story(world.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    story = mine.pending_of(world).entries[-1]
+    response = mine.response(
+        memories=[
+            mine.memory_entry(
+                "m01",
+                [story.ref],
+                "Вечер у воды, и он был тихий.",
+                existing=memory_ref(memory),
+                claim_refs=[str(refs.claim_ref(claim))],
+            )
+        ]
+    )
+    gateway = Gateway(response)
+    with pytest.raises(ApiError) as caught:
+        mine.run(world.trip, mine.payload_of(world), gateway)
+    problems = caught.value.details["problems"]
+    assert problems[0]["path"] == "$.memories[0].claim_refs[0]"
+    assert "retracted" in problems[0]["message"]
+    assert gateway.answers == [], "refused at the gateway, not by the store after it"
+    memory.refresh_from_db()
+    assert story.ref not in memory.original_answer_refs, "nothing of the answer was applied"
+
+
 # --- What the store refuses, the handler refuses as a refusal (A14) -------------------
 
 

@@ -890,12 +890,10 @@ def _merge_problems(trip, revision: int, memory: Mapping, index: int, problems) 
             claimed = resolve(trip.id, Ref.parse(text), revision=revision)
         except ValueError:
             continue  # written wrongly: the envelope says so
-        retracted = (
-            claimed.ok
-            and isinstance(claimed.record, Claim)
-            and claimed.record.status == Claim.Status.RETRACTED
-        )
-        if retracted:
+        # A retracted claim is INACTIVE, and the verdict carries no record to
+        # read a status from: what the store refuses to link, the validator
+        # refuses here, where the one repair of the gateway still sees it.
+        if claimed.verdict.name == "INACTIVE":
             problems.add(
                 f"$.memories[{index}].claim_refs[{position}]",
                 "ref",

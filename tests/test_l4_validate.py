@@ -17,7 +17,7 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.interview import services
 from travelbook.knowledge import l4, refs
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Memory
+from travelbook.knowledge.models import Claim, Memory
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
@@ -261,6 +261,29 @@ def test_a_memory_of_this_trip_in_force_is_accepted(world):
         world, mine.response(memories=[memory_updating(world, memory_ref_of(kept))])
     )
     assert found == []
+
+
+def test_a_retracted_claim_linked_to_a_memory_is_refused(world):
+    """A memory that extends another and links a claim names a claim of this
+    trip in force: a retracted one is refused by the validator -- what the
+    store would refuse only after the call was paid for (N2). A retracted
+    claim that a memory still links stands in the context (the claims of the
+    memories in force are shown), so the universe check alone does not catch
+    it; the verdict of the resolver does, as ``existing_ref``'s is: INACTIVE
+    answers with no record, and the verdict alone says why."""
+    kept = mine.remember(world)
+    claim = mine.the_claim(world.trip)
+    kept.claims.add(claim)
+    Claim.objects.filter(pk=claim.pk).update(status=Claim.Status.RETRACTED)
+    memory = dict(
+        evening_memory(world),
+        local_id="m02",
+        existing_ref=memory_ref_of(kept),
+        claim_refs=[str(refs.claim_ref(claim))],
+    )
+    found = problems_of(world, mine.response(memories=[memory]))
+    assert codes(found) == ["ref"]
+    assert "retracted" in found[0].message
 
 
 # --- The photos a memory keeps apart ----------------------------------------------------
