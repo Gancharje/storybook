@@ -28,7 +28,7 @@ from travelbook.editorial.models import Approval
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 PHRASE = "a passphrase chosen for a test account"
 NO_STORE = "private, no-store"
@@ -90,17 +90,19 @@ def ready(run) -> flow_tests.Run:
 
 
 def a_failed_review(run) -> None:
-    """The second unit is written with a quotation nobody said; the repair
-    keeps one; the second review proves it again and no repair is left: the
-    text stands blocked on a fault the check proved."""
-    story = review_tests.written.the_second()
-    story["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
-    run.to_the_review(second=story)
+    """The stored row of the second unit holds a quotation nobody said, and
+    the repair keeps one -- both rows are the hand's, for the writer refuses
+    such words at the write (its check of the quoted passages). The round's
+    own review proves the words again and no repair is left: the text stands
+    blocked on a fault the check proved."""
+    run.to_the_review()
+    review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)
     said = review(issue("invented_quote", sources=["answer:a05"]))
     run.review(said, said)
-    again = flow_tests.another_title()
-    again["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
-    run.write("u02", again)
+    run.write("u02", flow_tests.another_title())  # the words of the answer, it seems
+    (repair,) = run.repairs()
+    run.run(repair)
+    review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)  # the words stand again
     run.drain()
     assert run.reviews()[-1].status == "succeeded"
     assert run.state()["blocked"]["proven"] is True
@@ -221,6 +223,7 @@ def test_a_flow_that_waits_for_the_runner_offers_no_form(run, world, trip):
         run.material.plan,
         source=build_input(run.material.snapshot),
         model_call_id=uuid.uuid4(),
+        expected_revision=run.trip.current_revision,
     )
     content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
     assert "Следующий шаг ждёт своей очереди." in content
