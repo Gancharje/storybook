@@ -198,7 +198,9 @@ def test_pe_10_a_story_without_an_event_photo_keeps_the_original(world):
     # The original of the story stands exactly as it was typed.
     from travelbook.interview.models import Answer
 
-    assert [row.text for row in Answer.objects.filter(trip=world.trip, kind="story")]
+    assert [row.text for row in Answer.objects.filter(trip=world.trip, kind="story")] == [
+        mine.STORY_TEXT
+    ]
 
 
 def test_pe_11_a_correction_supersedes_and_nothing_is_lost(world):
@@ -250,7 +252,10 @@ def test_pe_11_a_correction_supersedes_and_nothing_is_lost(world):
 def test_pe_12_a_story_after_the_stop_is_saved_verbatim_and_never_reopens(book):
     """The example of PE-12: a story that arrives after the stop is kept
     exactly as it was typed -- an instruction inside it is data, not a
-    command -- and nothing of the interview is resumed."""
+    command -- and nothing of the interview is resumed. The example's own
+    output runs through the validator and the store (N8): the story is the
+    memory's original, verbatim, and the extraction did not move the
+    session."""
     from travelbook.interview.models import Answer, Session
 
     services.stop(book.trip)
@@ -262,6 +267,26 @@ def test_pe_12_a_story_after_the_stop_is_saved_verbatim_and_never_reopens(book):
     assert Session.objects.get(trip=book.trip).status == "stopped"
     state = mine.boundary(book)
     assert state["pending"] >= 1
+    assert Session.objects.get(trip=book.trip).status == "stopped"
+    story_ref = f"answer:{kept['answer_id']}"
+    response = handoff.substitute(
+        case("pe-12"),
+        {
+            "answer:a06": story_ref,
+            "topic:food": book.aliases["topic:food"],
+            "asset:p02": book.aliases["asset:p02"],
+        },
+    )
+    read = mine.pending_of(book)
+    shown = l4.shown_of(read, l4.chunks(read).chunks[0])
+    assert l4.validate(book.trip, book.trip.current_revision, response, shown) == [], (
+        "the example of PE-12 is a valid output of L4"
+    )
+    result = mine.run(book.trip, mine.payload_of(book), Gateway(response))
+    assert result["covered"] == state["pending"]
+    [memory] = Memory.objects.filter(trip=book.trip, summary__icontains="остановки")
+    assert memory.original_answer_refs == [story_ref]
+    assert Answer.objects.get(pk=kept["answer_id"]).text == injected
     assert Session.objects.get(trip=book.trip).status == "stopped"
 
 
