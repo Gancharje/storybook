@@ -319,9 +319,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             # again when it comes back -- its pending set is recomputed then.
             # The named outcome is one the runner queues without consuming an
             # attempt, so the deferral costs nothing.
-            raise ApiError(
-                DEFERRED_CODE, DEFERRED_MESSAGE, errors.CONFLICT, job_id=str(job.id)
-            )
+            raise ApiError(DEFERRED_CODE, DEFERRED_MESSAGE, errors.CONFLICT, job_id=str(job.id))
         versions = l4.Versions.current(model_id)
         applied: list[dict] = []
         calls: list = []

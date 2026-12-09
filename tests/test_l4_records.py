@@ -1064,9 +1064,13 @@ def test_the_claims_of_the_memories_are_read_in_one_query(world):
     kept.claims.add(claim)
     with CaptureQueriesContext(connection) as found:
         read = mine.pending_of(world)
-    joins = [row["sql"] for row in found.captured_queries if "knowledge_memory_claims" in row["sql"]]
+    joins = [
+        row["sql"] for row in found.captured_queries if "knowledge_memory_claims" in row["sql"]
+    ]
     assert len(joins) == 1, joins
-    claims_of = {memory_row["id"]: memory_row["claims"] for memory_row in read.context()["memories"]}
+    claims_of = {
+        memory_row["id"]: memory_row["claims"] for memory_row in read.context()["memories"]
+    }
     assert claims_of[str(refs.memory_ref(memory))][0]["predicate"] == "led_to_quiet"
     assert claims_of[str(refs.memory_ref(kept))][0]["predicate"] == "led_to_quiet"
 
