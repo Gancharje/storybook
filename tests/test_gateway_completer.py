@@ -879,6 +879,43 @@ def test_the_response_format_names_the_logical_call(snapshot):
 
 
 @pytest.mark.django_db
+def test_two_calls_that_differ_only_in_the_format_have_two_fingerprints(snapshot):
+    """(ruling V14 of the second review; (h)) The format feeds the
+    fingerprint where the logical call is made: two complete calls that
+    differ in nothing else carry two fingerprints, and the repair of a call
+    asked with a format keeps the fingerprint of that call -- neither can be
+    answered with the other's stored result."""
+    script = Scripted(
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="plain_1"),
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="asked_1"),
+        answer(NOT_JSON),
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="repair_1"),
+    )
+    done = asking(script)
+    done(review(), trip=None, schema="l5_review")
+    with completer.response_format({"type": "json_object"}):
+        done(review(), trip=None, schema="l5_review")
+        done(review(user="Repair me."), trip=None, schema="l5_review")
+
+    plain, asked, repair_original, repair = rows()
+    assert plain.request_fingerprint != asked.request_fingerprint
+    # A repair is another attempt of the same logical call, format included.
+    assert repair_original.request_fingerprint == repair.request_fingerprint
+    assert repair_original.request_fingerprint != plain.request_fingerprint
+    # The same format asked again is the same logical call: one fingerprint.
+    assert (
+        completer.logical_key(
+            review(),
+            schema="l5_review",
+            model=FLASH,
+            bound=config.output_bound("l5_review"),
+            response_format={"type": "json_object"},
+        )
+        == asked.request_fingerprint
+    )
+
+
+@pytest.mark.django_db
 def test_a_job_of_another_trip_is_refused_before_any_row(snapshot, trip):
     from django.contrib.auth import get_user_model
 

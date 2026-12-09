@@ -445,6 +445,35 @@ def test_a_figure_that_is_not_finite_or_is_negative_is_unreadable(caps):
         assert ledger.frozen is False
 
 
+def test_a_mapping_that_differs_from_the_row_moves_nothing_of_its_own(caps):
+    """(ruling V14 of the second review; L1) The figures a settlement moves
+    come from the row of the call -- the gateway settles the row before it
+    tells the guard. A caller's mapping that says something else is the
+    fallback for a row that is gone, never an authority."""
+    guard = budget.BudgetGuard()
+    call = row()
+    guard.reserve(call)
+    ModelCall.objects.filter(pk=call.pk).update(
+        status="succeeded",
+        actual_cost_usd=D("0.05000000"),
+        finished_at=call.created_at,
+    )
+
+    guard.settle(
+        call,
+        {
+            **outcome_of(call),
+            "status": "succeeded",
+            "cost_known": True,
+            "actual_cost_usd": "0.99000000",
+        },
+    )
+
+    ledger = budget.current()
+    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (D("0.05"), 0, 0)
+    assert ledger.frozen is False
+
+
 def test_an_attempt_that_cost_more_than_its_reservation_freezes_spending(caps):
     guard = budget.BudgetGuard()
     call = row(estimate="0.00040000")
