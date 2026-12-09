@@ -1534,8 +1534,12 @@ boundary happens.
    the originals are the covered answers -- what the person chose or said --
    so an excerpt of what the person was offered and did not choose cannot
    pass. Event and context photos are real, active photos of the trip, and
-   `existing_ref` a memory of this trip in force. A request is checked as
-   PR-11 checks a draft (`knowledge.services.request_problems`, producer
+   `existing_ref` a memory of this trip in force. Whether a photo belongs to
+   the episode a memory tells is judged by nobody here (N05): the host
+   refuses what it can prove -- a photo that is not of the trip, an overlap
+   with the held context photos -- and the semantic part of N05 stays with
+   QA; the fixture `n05-negative.json` keeps the case. A request is checked
+   as PR-11 checks a draft (`knowledge.services.request_problems`, producer
    `L4`), its text a quote of a cited answer or the value of a cited claim
    (ADR-0015).
 6. How records are written. The memories stand first, without their claims
