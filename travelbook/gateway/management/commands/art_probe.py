@@ -43,6 +43,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.test import override_settings
 
 from travelbook.core.errors import ApiError
+from travelbook.core.storage import LocalStorage
 from travelbook.gateway import art, budget, config, runtime
 from travelbook.gateway.interface import Image
 from travelbook.gateway.transport import FLUX_AIR, QWEN_AIR
@@ -133,10 +134,12 @@ def _require_paid(stage: str | None) -> str:
     return stage
 
 
-def _saying(artwork: art.Artwork | None, smoke: str, model: str, observed: str) -> dict[str, Any]:
+def _saying(
+    artwork: art.Artwork | None, smoke: str, model: str, observed: str, *, key: str | None = None
+) -> dict[str, Any]:
     """One line of the gate: the smoke, the model, what was observed and --
-    for an accepted picture -- its facts and its cost. Nothing of what was
-    sent, and no image."""
+    for an accepted picture -- its facts, its cost and the key the probe
+    stored it under. Nothing of what was sent, and no image."""
     if artwork is None:
         return {"smoke": smoke, "model": model, "observed": observed}
     return {
@@ -153,8 +156,8 @@ def _saying(artwork: art.Artwork | None, smoke: str, model: str, observed: str) 
         "height": artwork.height,
         "alpha_channel": artwork.alpha_channel,
         "transparent_pixels": artwork.transparent_pixels,
-        "key": artwork.key,
-        "stored": True,
+        "key": key,
+        "stored": key is not None,
     }
 
 
@@ -181,7 +184,7 @@ def run(*, stage: str, trip: str | None = None) -> dict[str, Any]:
             continue
         references = (Image(data=_png(), media_type="image/png"),) if with_reference else ()
         entry_model = model
-        observed, artwork = "accepted", None
+        observed, artwork, stored_key = "accepted", None, None
         stops = False
         with override_settings(**{MODEL_SETTINGS[operation]: model}):
             try:
@@ -198,7 +201,17 @@ def run(*, stage: str, trip: str | None = None) -> dict[str, Any]:
                 observed, stops = error.code, error.code in STOP
             except config.ConfigError as error:
                 observed = f"not_configured ({error})"[:120]
-        result["smokes"].append(_saying(artwork, smoke, entry_model, observed))
+        if artwork is not None:
+            # The caller stores (ruling 5 of the review): the road returned
+            # the validated, metadata-free bytes, and the probe puts them in
+            # the private store under the scope of its own. The save is
+            # whole-or-nothing, and what was paid for is never asked of the
+            # model again: a smoke that was refused after payment is
+            # recorded with its code and no file of it exists.
+            stored_key = LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(
+                scope.id, "art", artwork.png, "png"
+            )
+        result["smokes"].append(_saying(artwork, smoke, entry_model, observed, key=stored_key))
         if stops:
             result["stopped"] = observed
             break

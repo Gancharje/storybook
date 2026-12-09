@@ -29,12 +29,13 @@ from the provider.
    asking again is the runner's decision, as a new delivery -- never a
    second task inside this one.
 6. The row is settled with what the provider reported, then the guard is
-   told; the outcome table is in ADR-0051. The picture is decoded and
-   validated before anything is stored, and stored in the private store
-   under the trip's prefix. No component row is written here: a component
-   needs a request of the planner (a later PR), so the road returns the
-   picture's record -- the provenance a component will carry -- to its
-   caller.
+   told; the outcome table is in ADR-0051. What was made is decoded and
+   validated before it leaves, as metadata-free PNG bytes -- the gateway
+   stores nothing (ruling 5 of the review): the caller stores the bytes
+   under the trip's prefix of the private store, as PR-20's producer does.
+   No component row is written here: a component needs a request of the
+   planner (a later PR), so the road returns the picture's record -- the
+   bytes, the provenance a component will carry -- to its caller.
 
 One attempt per delivery; the cap of paid attempts of one logical call is
 the core's own two, counted from the rows. Everything else -- a task that
@@ -64,7 +65,6 @@ from django.utils import timezone
 from PIL import Image as PillowImage
 
 from travelbook.core.errors import UNPROCESSABLE, ApiError
-from travelbook.core.storage import LocalStorage
 from travelbook.gateway import budget, completer, config, limiter, runtime
 from travelbook.gateway.interface import Guard, Image
 from travelbook.gateway.models import UNKNOWN_FATE, ErrorCategory, ModelCall, Status
@@ -212,12 +212,15 @@ def api_error(
 
 @dataclass(frozen=True, slots=True)
 class Artwork:
-    """What one accepted art call made: the picture in the private store and
-    everything a component of it will name. ``mode`` is ``text_to_image`` or
-    ``edit``; ``label`` is ``interpretive`` -- the picture is generated, and
-    is never shown as a photograph of the trip. ``cost_usd`` is what the
-    provider reported, or None while it has not: the reservation then stays
-    held until a person ends the call."""
+    """What one accepted art call made: the picture's bytes -- validated,
+    metadata-free PNG -- and everything a component of it will name. The
+    gateway stores nothing (ruling 5 of the review): the caller stores the
+    bytes under the trip's prefix of the private store, as PR-20's producer
+    does, and ``content_hash`` is what it checks them against. ``mode`` is
+    ``text_to_image`` or ``edit``; ``label`` is ``interpretive`` -- the
+    picture is generated, and is never shown as a photograph of the trip.
+    ``cost_usd`` is what the provider reported, or None while it has not:
+    the reservation then stays held until a person ends the call."""
 
     model_call_id: UUID
     task_uuid: UUID
@@ -225,7 +228,7 @@ class Artwork:
     attempt: int
     mode: str
     label: str
-    key: str
+    png: bytes
     content_hash: str
     width: int
     height: int
@@ -250,7 +253,6 @@ class Artwork:
             "attempt": self.attempt,
             "mode": self.mode,
             "label": self.label,
-            "key": self.key,
             "content_hash": self.content_hash,
             "width": self.width,
             "height": self.height,
@@ -378,10 +380,10 @@ class _ArtRoad:
         job: Any = None,
     ) -> Artwork:
         """One logical call, in the order of the module docstring. ``trip``
-        is the caller's scope: the picture is stored under its id, and the
-        road keeps nothing else of it. One call makes ONE attempt of the
-        transport; asking again is the runner's decision, as a new
-        delivery."""
+        is the caller's scope: its id is what the caller stores the picture
+        under, and the road keeps nothing else of it. One call makes ONE
+        attempt of the transport; asking again is the runner's decision, as
+        a new delivery."""
         if operation not in OPERATIONS:
             raise config.ConfigError(f"the operation {operation!r} makes no image call")
         model, _capability, price = _configured(operation)
@@ -455,7 +457,6 @@ class _ArtRoad:
                 digest,
                 job,
                 job_id,
-                trip=trip,
                 width=width,
                 height=height,
                 references=tuple(references),
@@ -550,7 +551,6 @@ class _ArtRoad:
                 response.provider_request_id,
                 duration=response.duration_ms,
             )
-            key = LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", picture, "png")
             used_seed = response.seed if response.seed is not None else seed
             provenance = {
                 "producer": "runware",
@@ -575,7 +575,7 @@ class _ArtRoad:
                 attempt=attempt,
                 mode=EDIT if references else TEXT_TO_IMAGE,
                 label=LABEL,
-                key=key,
+                png=picture,
                 content_hash=hashlib.sha256(picture).hexdigest(),
                 width=draft.width,
                 height=draft.height,
@@ -598,7 +598,6 @@ class _ArtRoad:
         job: Any,
         job_id: str | None,
         *,
-        trip: Any,
         width: int,
         height: int,
         references: tuple[Image, ...],
@@ -654,7 +653,6 @@ class _ArtRoad:
                         self._recover(
                             row,
                             job_id,
-                            trip=trip,
                             width=width,
                             height=height,
                             references=references,
@@ -720,7 +718,6 @@ class _ArtRoad:
         row: ModelCall,
         job_id: str | None,
         *,
-        trip: Any,
         width: int,
         height: int,
         references: tuple[Image, ...],
@@ -806,7 +803,7 @@ class _ArtRoad:
             attempt=row.attempt,
             mode=EDIT if references else TEXT_TO_IMAGE,
             label=LABEL,
-            key=LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", picture, "png"),
+            png=picture,
             content_hash=hashlib.sha256(picture).hexdigest(),
             width=width,
             height=height,

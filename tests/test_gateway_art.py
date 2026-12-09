@@ -754,18 +754,24 @@ def test_the_alpha_of_what_was_made_is_reported_as_it_is(
     assert artwork.transparent_pixels is expected_transparent
 
 
-def test_what_is_stored_is_pixels_without_the_provider_s_metadata(settings, tmp_path, trip, guard):
+def test_what_the_road_returns_is_pixels_without_the_provider_s_metadata(
+    settings, tmp_path, trip, guard
+):
+    """Ruling 5: the gateway stores nothing. The road hands the validated
+    bytes back, and the caller stores them under the trip's prefix; the
+    bytes are the pixels alone, nothing the provider put around them."""
     configure(settings, tmp_path)
     scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
     artwork = ask(road(scripted, guard=guard), trip=trip)
-    trip_id, category, _stem, suffix = parse_key(artwork.key)
-    assert category == "art" and suffix == "png" and trip_id == str(trip.id)
-    with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(artwork.key) as stored:
-        data = stored.read()
-    assert hashlib.sha256(data).hexdigest() == artwork.content_hash
-    with PillowImage.open(io.BytesIO(data)) as read:
+    assert hashlib.sha256(artwork.png).hexdigest() == artwork.content_hash
+    with PillowImage.open(io.BytesIO(artwork.png)) as read:
         assert read.format == "PNG" and read.size == FLUX_SIZE
         assert not read.info  # no comment, no profile, no text chunks
+    key = LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", artwork.png, "png")
+    trip_id, category, _stem, suffix = parse_key(key)
+    assert category == "art" and suffix == "png" and trip_id == str(trip.id)
+    stored = [item for item in Path(settings.MEDIA_ROOT_PRIVATE).rglob("*") if item.is_file()]
+    assert len(stored) == 1  # the one file the caller made, not the road
 
 
 def test_the_alpha_is_not_claimed_where_there_is_none(settings, tmp_path, trip):
@@ -1087,7 +1093,7 @@ class StubRoad:
 
 def an_artwork(**changes):
     """One accepted artwork as the gate reads it: the record of a call that
-    succeeded."""
+    succeeded, with the bytes the caller stores."""
     values = {
         "model_call_id": uuid.uuid4(),
         "task_uuid": uuid.uuid4(),
@@ -1095,7 +1101,7 @@ def an_artwork(**changes):
         "attempt": 1,
         "mode": art.TEXT_TO_IMAGE,
         "label": art.LABEL,
-        "key": f"{uuid.uuid4()}/art/{uuid.uuid4()}.png",
+        "png": png_bytes(8, 8),
         "content_hash": "b" * 64,
         "width": 1024,
         "height": 1024,
@@ -1180,15 +1186,22 @@ def test_the_gate_records_an_overload_and_goes_on(settings, tmp_path, monkeypatc
     assert len(road.calls) == 2
 
 
-def test_the_gate_prints_the_facts_of_an_accepted_picture(settings, tmp_path, monkeypatch):
+def test_the_gate_stores_what_it_accepted_and_prints_its_facts(settings, tmp_path, monkeypatch):
+    """The gate stores as the caller does (ruling 5): under the scope of its
+    own, in the private store, and the line it prints names the key."""
     configure(settings, tmp_path)
+    settings.MEDIA_ROOT_PRIVATE = tmp_path / "private"
     road = StubRoad([an_artwork(), an_artwork()])
     art_probe = gated(settings, tmp_path, monkeypatch, road)
     result = art_probe.run(stage="PR-22")
     assert result["stopped"] is None
+    scope = result["scope"]
     first = result["smokes"][0]
     assert first["observed"] == "accepted"
     assert first["stored"] is True and first["model"] == FLUX
+    assert first["key"] is not None and first["key"].startswith(f"{scope}/art/")
+    stored = [item for item in (tmp_path / "private").rglob("*") if item.is_file()]
+    assert len(stored) == 2  # one file per accepted smoke, stored by the gate
     assert first["cost_usd"] == budget.text(D("0.00600000"))
     line = json.dumps(first)
     assert "ink" not in line and "Synthetic" not in line  # no prompt text is printed
