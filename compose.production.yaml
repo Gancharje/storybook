@@ -195,13 +195,12 @@ services:
       DATABASE_URL: postgresql://travelbook_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in the environment file}@postgres:5432/travelbook
     volumes:
       - private-media:/app/private-media
-    # The root is read-only; the manifest of the static files is written at
-    # every start (deploy/entrypoint.sh) into this tmpfs, which dies with the
-    # container and holds nothing private.
+    # The root is read-only, and nothing writes at the start of the service:
+    # the static files are carried by the image, collected at build time
+    # (ruling Y2). Scratch space comes from the tmpfs below.
     read_only: true
     tmpfs:
       - /tmp
-      - /app/staticfiles
     depends_on:
       migrate:
         condition: service_completed_successfully

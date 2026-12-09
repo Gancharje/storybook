@@ -38,8 +38,16 @@ COPY deploy/entrypoint.sh /app/deploy/entrypoint.sh
 # Code and dependencies belong to root: the application can read, not write.
 COPY . /app
 RUN mkdir -p /app/private-media /app/staticfiles \
-    && chown travelbook:travelbook /app/private-media /app/staticfiles \
+    && chown travelbook:travelbook /app/private-media \
     && chmod 755 /app/deploy/entrypoint.sh
+# The static files of this exact code are collected at build time and carried
+# by the image (ruling Y2): the web process reads them and writes nothing at
+# its start. The start-up validation runs in every process, so the collection
+# needs a signing key and a host; the key is generated for this one build,
+# signs no session and is carried in no layer of the image.
+RUN key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" && \
+    DJANGO_SECRET_KEY="$key" ALLOWED_HOSTS=localhost \
+    python manage.py collectstatic --noinput --clear
 USER travelbook
 EXPOSE 8000
 ENTRYPOINT ["/app/deploy/entrypoint.sh"]

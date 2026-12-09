@@ -341,11 +341,32 @@ def test_the_application_is_unprivileged_on_one_image_named_by_digest(production
         url = services[name]["environment"][database_url]
         assert url.startswith("postgresql://travelbook_app:"), name
         assert "${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD" in url
-    # The container of the web process collects the static files at every
-    # start: the manifest goes to a tmpfs, the root stays read-only.
-    assert "/app/staticfiles" in services["web"]["tmpfs"]
+    # The static files are carried by the image, collected at build time
+    # (ruling Y2): web mounts no tmpfs over them and writes nothing at its
+    # start; the root stays read-only.
+    assert "/app/staticfiles" not in services["web"].get("tmpfs", [])
     assert "tmpfs" not in services["postgres"]
     assert "tmpfs" not in services["redis"]
+
+
+def test_the_static_files_are_carried_by_the_image_and_written_by_nobody():
+    """Ruling Y2 (the red ``production-smoke`` job): the tmpfs mounted at the
+    static root is not writable by the application user, and the first start
+    of web died collecting into it. The image carries its static files
+    instead: they are collected at build time, into the image, and neither
+    the entry point nor the web service writes anything at start. The signing
+    key the collection needs (the start-up validation runs in every process)
+    is generated for that one build and carried in no layer."""
+    dockerfile = text_of("Dockerfile")
+    build = dockerfile[dockerfile.index("COPY . /app"):dockerfile.index("USER travelbook")]
+    assert "collectstatic --noinput --clear" in build
+    assert "RUN" in build
+    entrypoint = text_of("deploy/entrypoint.sh")
+    assert "collectstatic" not in entrypoint
+    # A worker still starts only against a migrated database.
+    assert "migrate --check" in entrypoint
+    # The web service mounts no tmpfs over the static root.
+    assert "/app/staticfiles" not in text_of(PRODUCTION)
 
 
 def test_the_data_services_cannot_gain_a_privilege_and_keep_their_least_caps(production):
