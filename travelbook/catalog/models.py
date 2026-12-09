@@ -144,7 +144,7 @@ class ComponentRequest(models.Model):
 
 class Origin(models.TextChoices):
     """Where a component comes from. ``text`` is added to the five of spec/02:
-    text is the one component that is neither a file nor a crop (ADR-0035)."""
+    text is the one component that is neither a file nor a crop (ADR-0048)."""
 
     DOCUMENT = "document", "Document"
     PHOTO_CROP = "photo_crop", "Crop of a photo"
@@ -205,6 +205,12 @@ class Component(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # What may be written to a row that exists: what the review made of it,
+    # and that it was switched off. Everything else is written once, when the
+    # row is made -- a correction makes a new component (ADR-0048). The
+    # database repeats this for every other path (migration ``0003``).
+    _CHANGEABLE = frozenset({"active", "review_status", "updated_at"})
+
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -251,6 +257,20 @@ class Component(models.Model):
                 name="catalog_component_production",
             ),
         ]
+        indexes = [
+            # The component made from one resolved input is found, not made
+            # twice; what was made from a reference is found when the person
+            # corrects or excludes it (the GIN index of migration ``0003``).
+            models.Index(fields=["cache_key"], name="catalog_component_cache"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.type} {self.role} ({self.origin})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            fields = kwargs.get("update_fields")
+            # The review and the switching off are written, and nothing else.
+            if fields is None or not set(fields) <= self._CHANGEABLE:
+                raise RuntimeError("A component is written once; it is reviewed or switched off.")
+        super().save(*args, **kwargs)

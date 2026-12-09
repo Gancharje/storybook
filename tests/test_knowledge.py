@@ -24,6 +24,7 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.utils import timezone
 
 from tests import handoff
+from travelbook.catalog import lifecycle as catalog_lifecycle
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import (
     Component,
@@ -37,6 +38,7 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import DuplicateLocalId, LocalIds, Ref, Verdict
+from travelbook.jobs import services as jobs
 from travelbook.knowledge import models as knowledge
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services
@@ -49,6 +51,7 @@ from travelbook.knowledge.models import (
     Relation,
 )
 from travelbook.trips import services as trips_services
+from travelbook.trips.limits import as_json, current
 from travelbook.trips.models import Revision, Trip
 
 pytestmark = pytest.mark.django_db
@@ -90,11 +93,20 @@ def item_of(component_type="V01", role="hero", payload=None, **changes) -> dict:
 
 
 def next_revision(trip) -> int:
-    """Move a trip to its next revision, as the services of PR-05 will."""
+    """Move a trip to its next revision, the way the services that write one
+    do (PR-05): under the lock of the trip's row, with the limits in force,
+    and the jobs of the revision left behind marked stale."""
     with transaction.atomic():
-        number = trip.current_revision + 1
-        Revision.objects.create(trip=trip, number=number, reason=Revision.Reason.CREATED, limits={})
+        held = trips_services.revision_in_force(trip)
+        number = held.number + 1
+        Revision.objects.create(
+            trip=trip,
+            number=number,
+            reason=Revision.Reason.ASSETS_ADDED,
+            limits=as_json(current()),
+        )
         Trip.objects.filter(pk=trip.pk).update(current_revision=number)
+        jobs.revision_advanced(trip, number)
     return trips_services.revision_in_force(trip).number
 
 
@@ -559,7 +571,10 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     spec = services.create_request(
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
-    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
+    catalog_lifecycle.approve(trip, spec)
+    component = catalog.add_text(
+        trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"}
+    )
     everything = [seen, candidate, claim, memory, scene, component]
 
     def read(record):
@@ -568,14 +583,15 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     assert all(read(record).verdict is Verdict.RESOLVED for record in everything)
 
     # What the host does when a person excludes, retracts or refuses something.
-    # No service changes a status yet; that comes with the pull requests that
-    # give the person those actions.
+    # The claim, the memory and the components have their services; for the
+    # rest no service changes a status yet, and the test writes what those
+    # pull requests will.
     Observation.objects.filter(pk=seen.pk).update(active=False)
     ObjectCandidate.objects.filter(pk=candidate.pk).update(active=False)
     Claim.objects.filter(pk=claim.pk).update(status=Claim.Status.RETRACTED)
     Memory.objects.filter(pk=memory.pk).update(active=False)
     ComponentRequest.objects.filter(pk=scene.pk).update(status=RequestStatus.EXCLUDED)
-    Component.objects.filter(pk=component.pk).update(review_status=ReviewStatus.REJECTED)
+    catalog.review(trip, component, ReviewStatus.REJECTED)
 
     for record in everything:
         outcome = read(record)
@@ -592,8 +608,14 @@ def test_a_component_that_was_switched_off_is_no_longer_in_force(world, trip):
     spec = services.create_request(
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
-    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
-    Component.objects.filter(pk=component.pk).update(active=False)
+    catalog_lifecycle.approve(trip, spec)
+    component = catalog.add_text(
+        trip, spec, "Вкусы путешествия", provenance_value={"producer": "L5"}
+    )
+    # The host switches a component off with its request -- the one write
+    # beside the review, and the row says so (ADR-0048: written once).
+    catalog_lifecycle.exclude(trip, spec)
+    assert Component.objects.get(pk=component.pk).active is False
     assert refs.resolve(trip.id, component_ref(component), revision=1).verdict is Verdict.INACTIVE
 
 
@@ -1038,9 +1060,10 @@ def test_a_text_component_is_made_for_a_text_request(world, trip):
     spec = services.create_request(
         trip, item_of("T07", "story", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
+    catalog_lifecycle.approve(trip, spec)
     text = "Запомнилось предложение продавца.\nЯ так и не решился."
     component = catalog.add_text(
-        spec, text, provenance_value={"producer": "L5", "model_call": str(uuid.uuid4())}
+        trip, spec, text, provenance_value={"producer": "L5", "model_call": str(uuid.uuid4())}
     )
 
     assert (component.type, component.role, component.origin) == ("T07", "story", Origin.TEXT)
@@ -1061,15 +1084,17 @@ def test_only_a_text_request_takes_a_text(world, trip):
     handoff.context(world, trip)
     visual = services.create_request(trip, item_of(), producer="host")
     with pytest.raises(ValueError, match="only a text request"):
-        catalog.add_text(visual, "text", provenance_value=L1)
+        catalog.add_text(trip, visual, "text", provenance_value=L1)
     spec = services.create_request(
         trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
     )
 
     def add(text, provenance_value=L1):
-        return refused(catalog.add_text, spec, text, provenance_value=provenance_value)[0][
-            "message"
-        ]
+        found = refused(catalog.add_text, trip, spec, text, provenance_value=provenance_value)
+        # One cause at a time: the refusal carries the one thing that was
+        # wrong with what was given, not a bundle.
+        assert len(found) == 1, found
+        return found[0]["message"]
 
     assert add("") == "text: the text is empty"
     assert add("x" * (catalog.TEXT_MAX_LENGTH + 1)) == (
@@ -1460,7 +1485,8 @@ def test_a_trip_that_was_corrected_and_produced_can_be_removed(world, trip):
         item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "Вкусы"}),
         producer="L5",
     )
-    catalog.add_text(request, "Вкусы", provenance_value={"producer": "L5"})
+    catalog_lifecycle.approve(trip, request)
+    catalog.add_text(trip, request, "Вкусы", provenance_value={"producer": "L5"})
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     Trip.objects.filter(pk=trip.pk).delete()
     assert not Trip.objects.filter(pk=trip.pk).exists()
@@ -1541,6 +1567,11 @@ def test_a_request_made_by_the_host_meets_the_contract_of_its_item(world, trip):
     # A request of a model response without its local ID is still refused.
     problem = refused(catalog.create_request, trip, picture, producer="L1")[0]
     assert (problem["path"], problem["code"]) == ("$.local_id", "local_id")
+    # So is one whose local ID is no id at all, on either road in.
+    malformed = item_of(local_id="a cup")
+    for make in (catalog.create_request, services.create_request):
+        problem = refused(make, trip, malformed, producer="L1")[0]
+        assert (problem["path"], problem["code"]) == ("$.local_id", "local_id")
 
 
 def test_a_text_asked_for_by_l1_to_l4_is_stored_only_through_knowledge(world, trip):
@@ -1549,6 +1580,7 @@ def test_a_text_asked_for_by_l1_to_l4_is_stored_only_through_knowledge(world, tr
     problem = refused(catalog.create_request, trip, quote, producer="L4")[0]
     assert (problem["path"], problem["code"]) == ("$.type", "text")
     checked = services.create_request(trip, quote, producer="L4")
-    own = refused(catalog.add_text, checked, "Свой текст", provenance_value=L4)[0]
+    own = refused(catalog.add_text, trip, checked, "Свой текст", provenance_value=L4)[0]
     assert own["path"] == "$"
-    assert catalog.add_text(checked, A05, provenance_value=L4).text == A05
+    catalog_lifecycle.approve(trip, checked)
+    assert catalog.add_text(trip, checked, A05, provenance_value=L4).text == A05
