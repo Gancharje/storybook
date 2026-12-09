@@ -127,3 +127,11 @@ THE_TABLE += [
     "/api/v1/trips/<uuid:trip_id>/topics",
     "/api/v1/trips/<uuid:trip_id>/topics/",
 ]
+
+# Lane B — PR-15
+# The commands of the person over a record of the trip (spec/02): the API
+# route with and without the slash.
+THE_TABLE += [
+    "/api/v1/trips/<uuid:trip_id>/corrections",
+    "/api/v1/trips/<uuid:trip_id>/corrections/",
+]

@@ -60,3 +60,18 @@ urlpatterns += [
     path("trips/<uuid:trip_id>/topics", l2.TopicsView.as_view()),
     path("trips/<uuid:trip_id>/topics/", l2.TopicsView.as_view()),
 ]
+
+# Lane B — PR-15
+# The commands of the person over a record of the trip: correct, exclude,
+# protect, withdraw a protection. The key of the command is the
+# Idempotency-Key header (spec/02).
+from travelbook.api import corrections  # noqa: E402
+
+urlpatterns += [
+    path(
+        "trips/<uuid:trip_id>/corrections",
+        corrections.CorrectionsView.as_view(),
+        name="api_corrections",
+    ),
+    path("trips/<uuid:trip_id>/corrections/", corrections.CorrectionsView.as_view()),
+]
