@@ -4,17 +4,6 @@ the grouping and the versions in force, that a new grouping supersedes, that
 a late answer is refused, and that a failed call keeps its reason and makes no
 plan.
 
-The photos, their analyses, the groupings and the outputs are synthetic
-(``tests.l3``). The assets service and the gateway do not exist on this lane:
-``tests.l1`` and ``tests.l2`` stand in for them. No model is called.
-"""
-
-"""The job of L3 for a trip, end to end against the stand-ins: what is stored
-when the model answers, that nothing is asked twice while the plan matches
-the grouping and the versions in force, that a new grouping supersedes, that
-a late answer is refused, and that a failed call keeps its reason and makes no
-plan.
-
 Most tests run against the dict stand-ins of ``tests.l1`` and ``tests.l2``;
 the tests of the payload on real rows create ``trips.Asset`` rows directly
 (no stand-in installed). No model is called.
@@ -355,8 +344,6 @@ def test_the_reuse_block_rechecks_the_trip_under_the_row_lock(book, monkeypatch)
     trip = book.trip
     run(trip, Model(about))  # a standing, in-force plan
     Trip.objects.filter(pk=trip.pk).update(phase="planning_interview")
-
-    real = analysis.active_assets
 
     def tombstones_between_reads(t):
         # The trip is tombstoned after the caller's read of the revision: it

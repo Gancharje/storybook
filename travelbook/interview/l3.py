@@ -945,8 +945,10 @@ def _named(text: object) -> str:
     (a problem message is kept for the trip, and nothing of the model's is
     unbounded there)."""
     named = repr(text) if isinstance(text, str) else str(text)
-    return named if len(named) <= NAMED_TEXT_MAX_LENGTH else (
-        f"{named[:NAMED_TEXT_MAX_LENGTH]}… ({len(named)} characters)"
+    return (
+        named
+        if len(named) <= NAMED_TEXT_MAX_LENGTH
+        else (f"{named[:NAMED_TEXT_MAX_LENGTH]}… ({len(named)} characters)")
     )
 
 
@@ -1478,9 +1480,9 @@ __all__ = [
     "OPERATION",
     "PHOTO_TEXT_FLOOR",
     "PLAN",
-    "ROLE_PROMPT",
     "PROMPT_VERSION",
     "REPAIR_ALLOWANCE_BYTES",
+    "ROLE_PROMPT",
     "RULES_VERSION",
     "RUNGS",
     "SCHEMA",

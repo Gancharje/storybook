@@ -1133,7 +1133,9 @@ that the trip context cost no steps, and that an empty plan was accepted.
    next one's context.
 8. The rows of a plan — plan, funnel, stage, question variant — are
    written once: the model refuses, and the database refuses again
-   (`interview/migrations/0002_plan_tables_written_once`, whose function
+   (`interview/migrations/0002_plan_tables_written_once` — which migration
+   `0004_plan_replacement` extends to the replacement column and its
+   five-field accepted uniqueness — whose function
    `travelbook_plan_written_once` sets its own search path; the tables come
    from `0001_plan_funnels`, and the compaction record of item 9 from
    `0003_plan_compaction`). Nothing of a stored plan is edited; a new plan
@@ -1198,9 +1200,11 @@ that the trip context cost no steps, and that an empty plan was accepted.
     `interview.planning` and `interview.l3_job` are the three modules; the
     rows are `interview_plan`, `interview_funnel`, `interview_stage` and
     `interview_questionvariant` — the model of a question variant is
-    `QuestionVariant` — under the app's migrations `0001_plan_funnels` and
+    `QuestionVariant` — under the app's migrations `0001_plan_funnels`,
     `0002_plan_tables_written_once` (the written-once function of this app,
-    with its own search path). The records of what L1 and L2 made, and of
+    with its own search path), `0003_plan_compaction` (the compaction
+    record of item 9) and `0004_plan_replacement` (the replacement column
+    and the five-field accepted uniqueness of item 5). The records of what L1 and L2 made, and of
     claims and memories, stay in `knowledge`, and the plan reads them only
     through `knowledge.services` (the module map: `knowledge` never imports
     `interview`). The handler of the operation `l3` is registered by
