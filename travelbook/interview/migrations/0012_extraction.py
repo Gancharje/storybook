@@ -5,24 +5,24 @@ import uuid
 
 from django.db import migrations, models
 
-# An extraction is written once, as a plan is (0005): the model refuses to
+# An extraction is written once, as a plan is (0002): the model refuses to
 # change a row, and the database repeats it for every other path. A run is
 # known by what it covered and under which versions, so nothing of it is ever
-# changed. The function is the one of 0002: it reads the operation and the
-# trip of the row.
+# changed. The function is the one of 0002 of this app: it reads the operation
+# and the trip of the row.
 
 TRIGGER = """
 CREATE TRIGGER extraction_written_once
-    BEFORE UPDATE OR DELETE ON knowledge_extraction
-    FOR EACH ROW EXECUTE FUNCTION travelbook_evidence_written_once()
+    BEFORE UPDATE OR DELETE ON interview_extraction
+    FOR EACH ROW EXECUTE FUNCTION travelbook_plan_written_once()
 """
 
-DROP_TRIGGER = "DROP TRIGGER IF EXISTS extraction_written_once ON knowledge_extraction"
+DROP_TRIGGER = "DROP TRIGGER IF EXISTS extraction_written_once ON interview_extraction"
 
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("knowledge", "0005_plan_funnels"),
+        ("interview", "0011_remove_answer_interview_answer_shape_and_more"),
     ]
 
     operations = [
@@ -65,7 +65,7 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="extraction",
             index=models.Index(
-                fields=["trip", "status", "-created_at"], name="knowledge_extraction_latest"
+                fields=["trip", "status", "-created_at"], name="interview_extraction_latest"
             ),
         ),
         migrations.AddConstraint(
@@ -73,21 +73,21 @@ class Migration(migrations.Migration):
             constraint=models.UniqueConstraint(
                 condition=models.Q(("status", "applied")),
                 fields=("trip", "input_hash", "prompt_version", "config_version"),
-                name="knowledge_extraction_applied",
+                name="interview_extraction_applied",
             ),
         ),
         migrations.AddConstraint(
             model_name="extraction",
             constraint=models.CheckConstraint(
                 condition=models.Q(("status__in", ("applied", "failed"))),
-                name="knowledge_extraction_status",
+                name="interview_extraction_status",
             ),
         ),
         migrations.AddConstraint(
             model_name="extraction",
             constraint=models.CheckConstraint(
                 condition=models.Q(("model_id", ""), _negated=True),
-                name="knowledge_extraction_model",
+                name="interview_extraction_model",
             ),
         ),
         migrations.AddConstraint(
@@ -100,7 +100,7 @@ class Migration(migrations.Migration):
                         ("input_hash", ""), ("input_hash__regex", "^[0-9a-f]{64}$"), _connector="OR"
                     ),
                 ),
-                name="knowledge_extraction_hashes",
+                name="interview_extraction_hashes",
             ),
         ),
         migrations.AddConstraint(
@@ -144,7 +144,7 @@ class Migration(migrations.Migration):
                         template="jsonb_typeof(%(expressions)s) IN ('object', 'null')",
                     ),
                 ),
-                name="knowledge_extraction_json",
+                name="interview_extraction_json",
             ),
         ),
         migrations.AddConstraint(
@@ -171,7 +171,7 @@ class Migration(migrations.Migration):
                     models.Q(("failure__isnull", False), ("status", "failed")),
                     _connector="OR",
                 ),
-                name="knowledge_extraction_shape",
+                name="interview_extraction_shape",
             ),
         ),
         migrations.RunSQL(TRIGGER, DROP_TRIGGER),
