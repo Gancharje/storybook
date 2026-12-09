@@ -224,12 +224,18 @@ class Queue:
             "latest": latest,
         }
 
-    def jobs_of(self, trip) -> list[dict]:
+    def jobs_of(self, trip, operation=None) -> list[dict]:
         """The jobs of the revision in force of the trip, newest first, as
-        the runner of main shows them."""
+        the runner of main shows them. ``operation`` narrows the question to
+        one operation, or to a tuple of them -- the filter by operation that
+        the real services of PR-05 are asked for at the rebase."""
         revision = trip.current_revision
         rows = [
-            job.report() for job in self.jobs if job.trip_id == trip.id and job.revision == revision
+            job.report()
+            for job in self.jobs
+            if job.trip_id == trip.id
+            and job.revision == revision
+            and (operation is None or job.operation in operation)
         ]
         return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)
 
