@@ -1154,6 +1154,25 @@ letters --, and the fourth found ten low ones (nine new, and L-c not
 closed), all fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-23/README.md`).
 
+*Catch-up onto the final base (2026-12-09, lane T).* The lane carries early
+copies of the PRs below it, so this round merged instead of rebasing: first
+PR-19's final head `7aec832` (the catalog and the artwork modules take that
+final state wholesale; the lane's early copies give way), then `main`
+`df872d1` (PR-07's final, squashed; the budget, the gateway and the jobs
+take main's state). Nothing of PR-23's own needed re-applying or
+renumbering: it owns no migration (nothing shares a number with the base's
+`catalog/0003`), no copied constant and no stand-in -- its modules read
+`catalog.rules.rule(...)`, `catalog.registry.get(...)` and the setting
+`TRAVELBOOK_FONT_ROOT`, all as the final base keeps them. The artwork doors
+`schedule` and `retry` stay public on PR-19's final head (ADR-0048, item
+12), and nothing of PR-23 calls them. After the merges PR-23's four review
+files pass 343 tests (exit 0); PR-19's named files with
+`tests/test_migrations.py` pass 244 (exit 0); PR-07's fourteen named files
+pass 617, 1 skipped, with the one wall-clock heartbeat failure that fails
+alone on the re-run as well -- environmental, not changed; ruff, the format
+check, `makemigrations --check --dry-run` and the two engineering-kit
+commands all exit 0.
+
 ## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
 
 *Status: accepted (PR-04)*

@@ -227,3 +227,54 @@ this section only travels with the lane):
 - **PR-22 (the art provider).** The ask for the S03 scene carries the
   aspect of the largest free area, 152 x 72 mm, so the generated picture
   keeps its subject out of the band the label reserves.
+
+## 6. The catch-up onto the final base (2026-12-09, lane T)
+
+The lane carries early copies of the PRs below it, so the catch-up merged
+instead of rebasing, one merge per head: PR-19's final head `7aec832` first
+(the catalog and the artwork modules take that final state; the lane's early
+copies give way), then `main` `df872d1` (PR-07's final, squashed; the
+budget, the gateway and the jobs take main's state). Nothing of PR-23's own
+was re-applied by hand and nothing was renumbered: PR-23 owns no migration,
+no copied constant and no stand-in for a helper the base provides. Its
+modules read `catalog.rules.rule(...)`, `catalog.registry.get(...)` and the
+setting `TRAVELBOOK_FONT_ROOT`, all as the final base keeps them; the
+artwork doors `schedule` and `retry` stay public on PR-19's final head
+(ADR-0048, item 12), and nothing of PR-23 calls them.
+
+```
+bash lanes/t.sh T tests/test_templates_library.py tests/test_templates_capacity.py \
+  tests/test_architecture.py tests/test_contracts.py -q -p no:cacheprovider
+343 passed in 173.86s                                                    exit 0
+bash lanes/t.sh T tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py \
+  tests/test_migrations.py -q -p no:cacheprovider
+244 passed in 38.33s                                                     exit 0
+bash lanes/t.sh T tests/test_budget_guard.py tests/test_budget_completer.py \
+  tests/test_budget_commands.py tests/test_limiter.py tests/test_gateway_completer.py \
+  tests/test_gateway_record.py tests/test_gateway_runtime.py tests/test_migrations.py \
+  tests/test_architecture.py tests/test_settings.py tests/test_gateway_config.py \
+  tests/test_jobs_support.py tests/test_jobs_services.py tests/test_jobs_worker.py \
+  -q -p no:cacheprovider
+617 passed, 1 skipped, 1 failed in 531.45s                               exit 1
+  (the failure is tests/test_jobs_worker.py::
+   test_the_heartbeat_keeps_the_lease_while_the_handler_runs; the file
+   alone: 1 failed, 59 passed in 146.02s -- the real clock under this
+   machine's load, the same false failure PR-07's and PR-19's records
+   carry; environmental, not changed)
+python -m ruff check .
+All checks passed!                                                       exit 0
+python -m ruff format --check .
+241 files already formatted                                              exit 0
+python manage.py makemigrations --check --dry-run
+No changes detected                                                      exit 0
+python -I tools/test_check_engineering_kit.py
+OK                                                                       exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS                                                    exit 0
+```
+
+PR-19's and PR-07's named test files are byte for byte as their final heads
+keep them (`tests/test_catalog.py`, `tests/test_knowledge.py`,
+`tests/test_artwork.py`, `tests/test_architecture.py` equal to `7aec832`;
+the fourteen PR-07 files equal to `df872d1`). The full suite is not run on
+the development machine; it runs in CI on the head the Lead pushes.
