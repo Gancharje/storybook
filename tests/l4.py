@@ -81,13 +81,15 @@ def run(trip, payload, gateway, *, revision=None, created_at=None, **job) -> dic
     """The handler of L4 on a job of these answers, against a stand-in of the
     gateway. The job is made for the revision in force, unless the test names
     another one. The stand-in stands in a real row of the jobs table --
-    running, with this lane's lease -- because the handler honours the lease
-    before it pays and keeps its checkpoints with the job. ``created_at``
-    backdates the row: the order of two jobs of a trip is the order of the
-    boundaries that made them."""
+    running, with this lane's lease and the attempt's start, as a claimed row
+    carries them -- because the handler honours the lease before it pays and
+    keeps its checkpoints with the job. ``created_at`` backdates the row: the
+    order of two jobs of a trip is the order of the boundaries that made
+    them, and the attempt starts then too."""
     made_for = trip.current_revision if revision is None else revision
     versions = l4.Versions.current(MODEL)
     attempts = job.pop("attempts", 1)
+    began = created_at if created_at is not None else timezone.now()
     held_until = timezone.now() + timedelta(seconds=3600)
     row, _ = job_models.Job.objects.update_or_create(
         trip=trip,
@@ -101,6 +103,7 @@ def run(trip, payload, gateway, *, revision=None, created_at=None, **job) -> dic
             "status": "running",
             "lease_owner": "lane-test",
             "lease_expires_at": held_until,
+            "started_at": began,
             "attempts": attempts,
             "max_attempts": 4,
             "retryable": False,
