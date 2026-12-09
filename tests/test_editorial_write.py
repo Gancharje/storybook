@@ -845,8 +845,10 @@ def test_a_text_with_a_character_that_cannot_be_stored_is_refused(text):
     output["blocks"][0]["text"] = text
     problems, _source = problems_of(output, snapshot=story_admits(8))
     assert codes(problems) == [("$.blocks[0].text", "text")]
+    # The whole sentence of the rule's home (``unstorable_message``), the
+    # same words the store says.
     assert problems[0].message == (
-        f"the text holds U+{ord(text[-1]):04X}, a character that cannot be stored as it was typed"
+        f"the text holds U+{ord(text[-1]):04X}, which cannot be kept as it was typed"
     )
 
 
@@ -868,7 +870,8 @@ def test_a_text_with_a_format_character_is_kept_as_it_was_typed(text):
 def test_the_catalog_refuses_the_same_characters_in_a_stored_text():
     """The same rule, at the place that stores a text: what the validator
     refuses, the catalog refuses again (``contracts.checks.unstorable``),
-    with the words PR-16's round gave the store."""
+    in the same words -- the whole sentence the rule's home exports
+    (``contracts.checks.unstorable_message``)."""
     refusal = ["the text holds U+202E, which cannot be kept as it was typed"]
     assert catalog.text_problems("Не только еда") == []
     assert catalog.text_problems("Не\u202eтолько еда") == refusal

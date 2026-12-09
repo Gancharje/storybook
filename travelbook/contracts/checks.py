@@ -56,6 +56,15 @@ def named(character: str) -> str:
     return f"U+{ord(character):04X}"
 
 
+def unstorable_message(where: str, character: str) -> str:
+    """The whole sentence about a refused character, the same words wherever
+    the rule is said: a validator of a layer says it of an answer, and the
+    services say it again when they store the text the answer asked for.
+    ``where`` is what holds the character -- the text, the label, a field of
+    the output."""
+    return f"{where} holds {named(character)}, which cannot be kept as it was typed"
+
+
 # The members of an output that hold a typed reference, or a list of them.
 # Names that end in ``_ref`` or ``_refs`` are references everywhere in the
 # contracts; the others are named one by one. Not every ``id`` is one: the id
@@ -329,4 +338,5 @@ __all__ = [
     "named",
     "reference_problems",
     "unstorable",
+    "unstorable_message",
 ]

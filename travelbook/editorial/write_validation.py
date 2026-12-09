@@ -40,7 +40,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from travelbook.contracts.checks import envelope_problems, members, named, unstorable
+from travelbook.contracts.checks import (
+    envelope_problems,
+    members,
+    unstorable,
+    unstorable_message,
+)
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.contracts.quotes import holding, normalize, quote_problem, quoted_runs
 from travelbook.core.refs import Ref
@@ -266,11 +271,7 @@ def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
     # one. Every other format character is kept as it was typed.
     held = unstorable(text)
     if held is not None:
-        problems.add(
-            f"{at}.text",
-            "text",
-            f"the text holds {named(held)}, a character that cannot be stored as it was typed",
-        )
+        problems.add(f"{at}.text", "text", unstorable_message("the text", held))
 
 
 def read_write(response: Mapping, source: WriteInput) -> tuple[list[Problem], ReadWrite]:
