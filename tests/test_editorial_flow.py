@@ -853,6 +853,73 @@ def test_the_state_reads_a_block_from_the_rows_when_the_runner_reports_as_main_d
     assert [row["code"] for row in state["blocked"]["issues"]] == ["contradiction"]
 
 
+def test_two_overlapping_first_writes_still_ask_for_the_review(runner):
+    """Two workers, the first writes: the worker of the second unit decides
+    the round's end on the rows as they stand after its own write -- the
+    first unit's write landed while it was with the model -- and the review
+    is asked for exactly once."""
+    run = runner
+    run.plan(run.material.plan)
+    run.run(run.start())
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+    first, second = run.jobs("l5_write")
+
+    def the_other_worker_finishes(_prompt, _job):
+        run.model.on_call = None  # the interleaved ask does not re-enter
+        run.run(first)
+        run.drain()
+
+    run.model.on_call = the_other_worker_finishes
+    run.run(second)
+    run.model.on_call = None
+    run.review(CLEAN)
+    (review_job,) = run.jobs("l5_review")
+    run.run(review_job)
+    assert run.asked("l5_review") == ["global"]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert len(run.jobs("l5_review")) == 1
+
+
+def test_two_overlapping_repairs_still_ask_for_the_round_s_review(runner):
+    """Two workers, the repairs of one round: the worker of the second unit
+    decides on the rows as they stand after its own write -- the first unit's
+    repair landed while it was with the model -- and the round's review is
+    asked for once, over both repairs."""
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("generic_filler", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        )
+    )
+    run.run(run.reviews()[0])  # the round's repairs are decided and queued
+    first, second = run.repairs()
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.write("u02", a_third_title())
+
+    def the_other_repair_finishes(_prompt, _job):
+        run.model.on_call = None  # the interleaved ask does not re-enter
+        run.run(first)
+        run.drain()
+
+    run.model.on_call = the_other_repair_finishes
+    run.run(second)
+    run.model.on_call = None
+    run.review(CLEAN)
+    (review_job,) = [job for job in run.jobs("l5_review") if job.payload.get("after") == 1]
+    run.run(review_job)
+    assert run.asked("l5_review") == ["global", "global"]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    repairs_answered = {job.payload["unit_ref"] for job in run.repairs()}
+    assert repairs_answered == {run.ref("u01"), run.ref("u02")}
+
+
 def test_a_repair_refused_for_its_words_is_the_person_s_to_ask_again(runner):
     """The output the model brought was refused, and the runner does not ask
     it again on its own: the answer would be the same. The person can: the

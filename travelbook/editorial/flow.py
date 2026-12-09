@@ -565,10 +565,6 @@ def unit_flow_handler(
                 schema=SCHEMA,
                 validate=source.problems,
             )
-            # A repair whose words are the words its review read changes no
-            # text: the write answers the review, and the round's review is
-            # the review of those words, asked for once and never paid for
-            # twice.
             stored = in_force[unit.pk] = with_blocks(
                 apply_write(
                     job.trip,
@@ -579,6 +575,12 @@ def unit_flow_handler(
                     answers=review,
                 )
             )
+            # The round's end is decided on what the rows hold NOW, after
+            # this write: another worker may have finished its own repair
+            # while this one was with the model, and the view read before the
+            # call knew nothing of it.
+            in_force = manuscripts_in_force(plan)
+            stored = in_force[unit.pk]
         result = manuscript_result(plan, [unit], {unit.pk: stored}) | {
             "repair": review is not None,
             "complete": _is_complete(units, in_force),
