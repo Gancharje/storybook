@@ -1646,6 +1646,17 @@ call. `trips.services.assets_active` counts every photo that is not
 removed, whatever its readiness, so the barrier refuses while a photo of
 the trip is not ready yet; what the analysis may open stays
 `trips.services.assets_ready`, and PR-05 brings the statuses between.
+Two facts as the rebase onto main left them, recorded for the syncs. Until
+PR-07 stands a budget refusal does not exist as a state of its own — the
+guard is not there — and when one comes, today's wiring keeps it as a
+failure of the photo (every `ApiError` that is not a 409 is kept by
+`l1_job._keep_failure`), while the runner of PR-05 pauses the job whose
+error code names the budget (`jobs/runner.py:60`, `jobs/runner.py:280-291`);
+what a budget refusal becomes for the photo and for the job is PR-07's sync
+to decide. And in an offline deployment the registration builds the
+completer of the mode at the start, so an `l1` job now runs and ends FAILED
+`no_fixture` — one `ModelCall` row and one failed analysis per run — where,
+before the rebase brought the gateway, it ended `not_registered`.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the

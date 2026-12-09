@@ -9,10 +9,14 @@ production, a stand-in in a test -- and commits the answer through
 what it registers for the barrier: every active photo analysed, or the job
 refuses and says which are not.
 
-Nothing here imports a service of the gateway or of the runner, or Celery:
-registration, enqueueing, leases, pauses and retries are wired when the runner
-and the gateway exist. What a failure means for a job is theirs; what the
-layer keeps is the reason, per photo, for the person to see.
+Nothing here imports a service of the runner, or Celery: enqueueing, leases,
+pauses and retries stay the runner's, and so does what a failure means for a
+job; what the layer keeps is the reason, per photo, for the person to see.
+The gateway is asked through the ``Completer`` a handler is handed
+(``gateway.interface``, types only). ``register``, called at the
+application's start, makes the two handlers and registers them: offline it
+builds the completer of the mode there; live it hands one resolved at the
+first job.
 """
 
 from __future__ import annotations

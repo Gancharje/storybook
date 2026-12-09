@@ -41,30 +41,44 @@ system's font directories.
   not ready), removed photos, and the real road of the retry.
 - The progress route and page (`tests/test_l1_progress.py`), on real photos;
   the overlay command and its picture (`tests/test_l1_overlay.py`); the
-  storage keys and the pinned fonts (`tests/test_storage.py`,
-  `tests/test_core.py`); the blank-setting refusals and the 503 of a
-  deployment without a model; the migrations, the architecture map and the
-  knowledge services (`tests/test_migrations.py`, `tests/test_architecture.py`,
-  `tests/test_knowledge.py`).
+  storage keys and the pinned-font loader `travelbook/core/fonts.py`
+  (`tests/test_storage.py`, `tests/test_core.py`); the blank-setting
+  refusals and the 503 of a deployment without a model; the migrations, the
+  architecture map and the knowledge services (`tests/test_migrations.py`,
+  `tests/test_architecture.py`, `tests/test_knowledge.py`).
 
-Five independent reviews were fixed in this branch: the first (9 findings),
+Six independent reviews were fixed in this branch: the first (9 findings),
 the second (FIX FIRST — 0 high, 4 medium, 11 low; rulings T1–T8), the third
 (FIX FIRST — 0 high, 1 medium, 7 low; rulings F1–F9), the fourth (FIX FIRST —
-0 high, 1 medium, 7 low, of `eb793c5`) and the fifth (MERGE, of the rebased
-lane). Each finding has its regression test or the change it names.
+0 high, 1 medium, 7 low, of `eb793c5`), the fifth (MERGE, of `05e3709`,
+before the rebase) and the sixth (FIX FIRST — one medium, the CI failure: no
+process could start in `LLM_MODE=live`; the rest low, of the rebased lane
+`045fda2`), fixed by the round on `045fda2`. Each finding has its regression
+test or the change it names.
 
 ## Commands (development machine, lane database `lane_b8`)
 
-    bash ../../lanes/t.sh B8 tests/test_l1_validate.py tests/test_l1_prompt.py \
-      tests/test_l1_pipeline.py tests/test_l1_barrier.py tests/test_l1_progress.py \
-      tests/test_l1_overlay.py tests/test_contracts.py tests/test_knowledge.py \
-      tests/test_architecture.py tests/test_migrations.py tests/test_storage.py \
-      tests/test_settings.py tests/test_core.py -q
-    → 515 passed, exit 0 on the rebased lane (the database rebuilt from zero)
-    ruff check . ; ruff format --check . ; makemigrations --check --dry-run
-    python -I tools/test_check_engineering_kit.py ; python -I tools/check_engineering_kit.py .
-    The full suite: in CI on the head the Lead pushes (not run on the
-    development machine).
+The sixth round, on the files the sixth review's rulings name:
+
+    bash ../../lanes/t.sh B8 tests/test_gateway_config.py tests/test_l1_pipeline.py \
+      tests/test_jobs_worker.py tests/test_celery.py tests/test_settings.py \
+      tests/test_core.py tests/test_l1_barrier.py tests/test_l1_overlay.py \
+      tests/test_architecture.py -q
+    → 424 passed, 1 skipped, exit 0
+    ruff check . → "All checks passed!"
+    ruff format --check . → "226 files already formatted"
+    DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b8 \
+    DJANGO_SETTINGS_MODULE=travelbook.settings.test \
+    python manage.py makemigrations --check --dry-run → "No changes detected"
+
+The worker's heartbeat test, timed with the real clock (0.3 s lease, 0.6 s
+handler), failed twice in the first runs of this batch under the machine's
+load and passes alone; no commit of the round touches the jobs code. CI
+decides the batch and the full suite, on the head the Lead pushes.
+
+The fifth round's batch (twelve files → 515 passed, 5 skipped, exit 0 on
+the rebased lane), the kit checks and that round's lint are on the earlier
+records.
 
 ## The overlay artifact
 

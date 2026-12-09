@@ -733,9 +733,7 @@ class MovesRevision(Scripted):
 
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
-def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
-    two_photos, trip
-):
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(two_photos, trip):
     """The ``still_held`` the handler hands the real completer of the gateway
     is the runner's own read, run before every paid attempt -- the repair
     included. The first answer is refused (it analyses p01, the job names
