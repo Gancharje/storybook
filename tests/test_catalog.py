@@ -24,6 +24,7 @@ import re
 import threading
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -809,27 +810,32 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
         outcome: dict[str, object] = {}
         trip_held = threading.Event()
         rest = threading.Event()
-        maker = threading.Thread()
 
-        def held_then_wait(this_trip, *args, **kwargs):
+        def held_then_wait(
+            this_trip, *args, this_name="maker", this_held=trip_held, this_rest=rest, **kwargs
+        ):
             """Hold the trip's row for the making alone: the real read runs,
             then this thread waits until the exclusion is waiting behind it."""
             revision = real_revision(this_trip, *args, **kwargs)
-            if threading.current_thread() is maker:
-                trip_held.set()
-                rest.wait(timeout=30)
+            if threading.current_thread().name == this_name:
+                this_held.set()
+                this_rest.wait(timeout=30)
             return revision
 
-        monkeypatch.setattr(trips_services, "revision_in_force", held_then_wait)
+        monkeypatch.setattr(
+            trips_services,
+            "revision_in_force",
+            partial(held_then_wait, this_name="maker"),
+        )
 
-        def hide(this_spec=spec, this_outcome=outcome):
+        def hide(this_spec=spec, this_outcome=outcome, this_rest=rest):
             try:
                 lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_spec.pk))
                 this_outcome["exclude"] = "excluded"
             except ApiError as error:
                 this_outcome["exclude"] = error.status
             finally:
-                rest.set()
+                this_rest.set()
                 # Each thread has its own connection; the test's teardown needs them closed.
                 connection.close()
 
@@ -844,7 +850,7 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
             finally:
                 connection.close()
 
-        maker = threading.Thread(target=write)
+        maker = threading.Thread(target=write, name="maker")
         first = threading.Thread(target=hide)
         maker.start()
         assert trip_held.wait(timeout=30), outcome  # the making holds the trip's row
@@ -891,28 +897,33 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
         outcome: dict[str, object] = {}
         trip_held = threading.Event()
         rest = threading.Event()
-        registrar = threading.Thread()
 
-        def held_then_wait(this_trip, *args, **kwargs):
+        def held_then_wait(
+            this_trip, *args, this_name="registrar", this_held=trip_held, this_rest=rest, **kwargs
+        ):
             """Hold the trip's row for the registration alone: the real read
             runs, then this thread waits until the exclusion is waiting
             behind it."""
             revision = real_revision(this_trip, *args, **kwargs)
-            if threading.current_thread() is registrar:
-                trip_held.set()
-                rest.wait(timeout=30)
+            if threading.current_thread().name == this_name:
+                this_held.set()
+                this_rest.wait(timeout=30)
             return revision
 
-        monkeypatch.setattr(trips_services, "revision_in_force", held_then_wait)
+        monkeypatch.setattr(
+            trips_services,
+            "revision_in_force",
+            partial(held_then_wait, this_name="registrar"),
+        )
 
-        def hide(this_photo=photo, this_outcome=outcome):
+        def hide(this_photo=photo, this_outcome=outcome, this_rest=rest):
             try:
                 lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_photo.pk))
                 this_outcome["exclude"] = "excluded"
             except ApiError as error:
                 this_outcome["exclude"] = error.status
             finally:
-                rest.set()
+                this_rest.set()
                 connection.close()
 
         def register(this_photo=photo, this_key=key, this_outcome=outcome):
@@ -933,7 +944,7 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
             finally:
                 connection.close()
 
-        registrar = threading.Thread(target=register)
+        registrar = threading.Thread(target=register, name="registrar")
         first = threading.Thread(target=hide)
         registrar.start()
         assert trip_held.wait(timeout=30), outcome  # the registration holds the trip's row
