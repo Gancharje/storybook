@@ -197,6 +197,7 @@ def _keep_failure(
     versions: l4.Versions,
     error: BaseException,
     *,
+    job: Job,
     input_hash,
     model_call_ids,
     expected_revision,
@@ -205,12 +206,16 @@ def _keep_failure(
     """Keep why an attempt failed, for the trip and under the versions.
 
     A conflict is not a failure of the extraction: the revision moved on or
-    the trip went, and nothing is kept for it. When the reason itself cannot
-    be kept -- the database is gone, the revision moved on during the call --
+    the trip went, and nothing is kept for it. A worker that lost its lease
+    writes nothing: the failure row is a write like any other, and the
+    runner's own end of the attempt stands. When the reason itself cannot be
+    kept -- the database is gone, the revision moved on during the call --
     the error still goes to the runner, which keeps its own. The attempt is
     named when the caller knows it: the call of a refused answer stands in
     the gateway's own ledger of calls, and the attempt names which one."""
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    if not jobs.lease_is_ours(job):
         return
     failure = failure_of(error)
     if attempt is not None:
@@ -317,6 +322,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         applied: list[dict] = []
         calls: list = []
         sent = None
+        if not jobs.lease_is_ours(job):
+            # The lease was lost before anything was sent: this worker pays
+            # nothing and writes nothing -- not even the refusal of a group
+            # that fits no call.
+            return _result([], asked=False, stopped="lease_lost")
         try:
             # A group that fits no call is refused before any call, and once:
             # its answers are not asked for again under these versions.
@@ -389,6 +399,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     jobs.checkpoint(
                         job, {CHECKPOINT: {hash_: {"answer": answered, "call": str(call_id)}}}
                     )
+                if not jobs.lease_is_ours(job):
+                    # The lease was lost between the call and the write -- or
+                    # while a checkpointed answer waited: the write is made by
+                    # the worker the lease still holds.
+                    return _result(applied, asked=True, stopped="lease_lost")
                 written = l4.apply(
                     trip,
                     job.payload,
@@ -410,6 +425,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 trip,
                 versions,
                 error,
+                job=job,
                 input_hash=sent,
                 model_call_ids=calls,
                 expected_revision=job.revision,
