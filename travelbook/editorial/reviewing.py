@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 
 from travelbook.contracts.checks import envelope_problems, named, unstorable
-from travelbook.contracts.loader import digest, prompt, schema
+from travelbook.contracts.loader import digest, prompt, prompt_next, schema
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import holding, quoted_runs
 from travelbook.core.errors import conflict, unprocessable
@@ -60,7 +60,12 @@ from travelbook.editorial.models import EditorialPlan, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.services import current_plan, ordered_units
 from travelbook.editorial.snapshot import Snapshot, thaw
-from travelbook.editorial.writing import CITED_KINDS, EVIDENCE_NAMES, observation_record
+from travelbook.editorial.writing import (
+    CITED_KINDS,
+    EVIDENCE_NAMES,
+    NEXT_SEPARATOR,
+    observation_record,
+)
 from travelbook.gateway.interface import Completer, Prompt
 from travelbook.trips import services as trips
 
@@ -125,8 +130,20 @@ _LINK_KINDS = ("request", "component", "asset")
 @cache
 def prompt_version() -> str:
     """The versions of the two prompt files of the review, joined: the SHA-256
-    of ``common.md`` and that of ``l5_review.md``."""
-    return f"{prompt(COMMON)[1]}+{prompt(OPERATION)[1]}"
+    of ``common.md``, then that of the review's role text -- the copied
+    version and, when one is written, its next version hashed together with
+    the separator that sets it apart, as the writer's version is. The hash of
+    the copied version itself never changes; the versions baseline
+    (``loader.next_versions``) pins the next version's file."""
+    copied = prompt(OPERATION)
+    following = prompt_next(OPERATION)
+    if following is None:
+        role = copied[1]
+    else:
+        role = hashlib.sha256(
+            (copied[0] + NEXT_SEPARATOR + following[0]).encode("utf-8")
+        ).hexdigest()
+    return f"{prompt(COMMON)[1]}+{role}"
 
 
 @cache
@@ -140,9 +157,14 @@ def _supplied() -> str:
 
 @cache
 def system_text() -> str:
-    """The trusted message: the common part, then the review, then what is
-    supplied with them."""
-    return "\n\n".join((prompt(COMMON)[0], prompt(OPERATION)[0], _supplied()))
+    """The trusted message: the common part, then the review and its next
+    version behind the neutral separator, then what is supplied with them."""
+    parts = [prompt(COMMON)[0], prompt(OPERATION)[0]]
+    following = prompt_next(OPERATION)
+    if following is not None:
+        parts.append(NEXT_SEPARATOR + following[0])
+    parts.append(_supplied())
+    return "\n\n".join(parts)
 
 
 def _dumps(value: Any) -> str:
