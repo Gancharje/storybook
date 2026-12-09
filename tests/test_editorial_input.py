@@ -18,6 +18,7 @@ from travelbook.contracts import loader
 from travelbook.core.errors import ApiError
 from travelbook.editorial.assembly import (
     CUT_LADDER,
+    INPUT_CHAR_BUDGET,
     KEEP_CHARS,
     OPERATION,
     SELECTOR,
@@ -28,6 +29,8 @@ from travelbook.editorial.assembly import (
 )
 from travelbook.editorial.models import InputMode
 from travelbook.editorial.snapshot import KEYS, Snapshot, thaw
+from travelbook.gateway import config as gateway_config
+from travelbook.gateway.completer import estimate as gateway_estimate
 from travelbook.gateway.interface import Prompt
 
 FIXTURES = handoff.FIXTURES / "editorial"
@@ -486,3 +489,42 @@ def test_the_ladder_of_a_200_photo_trip_holds_the_bound_and_the_floor():
     assert error.details["bound"] == dead_bound
     assert error.details["cut_after_chars"] == KEEP_CHARS
     assert "against a bound of" in error.message
+
+
+def test_the_input_bound_stays_within_the_context_the_snapshot_prices():
+    """The character bound of the plan against the model the dated snapshot
+    prices for ``l5_plan`` -- the row of ``deepseek:v4@flash`` (snapshot
+    ``1.1-candidate-2026-12-05``, prices 0.076 and 0.153 USD per million
+    tokens, source ``https://runware.ai/models/deepseek-v4-flash``). The
+    gateway estimates one token per UTF-8 byte of the messages, framing on
+    top, and reserves the output bound beside the input: at the input bound,
+    the estimate of a maximal input stays inside the context the snapshot
+    documents. A snapshot or a constant that drifts breaks this test."""
+    model, capability, prices = gateway_config.check_call(OPERATION)
+    assert "deepseek" in model
+    assert prices.input_per_million is not None and prices.output_per_million is not None
+    assert prices.source == "https://runware.ai/models/deepseek-v4-flash"
+    assert prices.version == "1.1-candidate-2026-12-05"
+    context = capability.context_tokens_candidate
+    assert context is not None
+
+    # The greatest input the plan sends complete: a snapshot that fills the
+    # bound to its last characters.
+    snapshot = fixture("sparse_snapshot")
+    one_answer = {
+        "answer_ref": "answer:x0",
+        "status": "answered",
+        "text": SENTENCE * 30,
+    }
+    empty = len(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")))
+    whole = len(json.dumps(one_answer, ensure_ascii=False, separators=(",", ":")))
+    room = INPUT_CHAR_BUDGET - 2_000 - empty
+    snapshot["raw_answers"] = [
+        {**one_answer, "answer_ref": f"answer:x{number}"} for number in range(room // whole)
+    ]
+    source = build_input(snapshot)
+    assert source.input_mode == InputMode.COMPLETE
+    assert len(source.user) <= INPUT_CHAR_BUDGET
+
+    input_tokens, output_tokens = gateway_estimate(source.prompt())
+    assert input_tokens + output_tokens <= context
