@@ -488,6 +488,22 @@ def test_a_repair_that_writes_the_very_same_text_is_not_reviewed_again(runner):
     assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 1)
 
 
+def test_a_reordering_of_a_block_s_citations_costs_no_review(runner):
+    """What a block cites is part of what a review read; the ORDER of its
+    references is not: the same text with the same citations in another order
+    is the text its review read, and no second review is paid for it."""
+    run = runner
+    run.to_the_review()
+    run.review(review(issue("repetition", unit="u01", spec="note", severity="major")), CLEAN)
+    reordered = written.the_first()
+    reordered["blocks"][1]["source_refs"] = ["answer:a02", "answer:a01"]
+    run.write("u01", reordered)  # the repair cites the same answers, the other way round
+    run.drain()
+    assert run.asked("l5_review") == ["global"] and Review.objects.count() == 1
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 1)
+
+
 # --- Protected content ------------------------------------------------------------------------
 
 
