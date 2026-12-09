@@ -24,9 +24,10 @@ from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
 
-# The bidirectional controls: they can make text read other than it is, so
-# they are refused where every other format character is kept as typed.
-_BIDI_CONTROLS = frozenset("‪‫‭‮⁦⁧⁨⁩")
+# The bidirectional controls, written as escapes: they can make text read
+# other than it is, so they are refused where every other format character
+# is kept as typed; as literals they would be what they forbid.
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def unstorable(text: object) -> str | None:
