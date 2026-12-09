@@ -1056,6 +1056,7 @@ REFUSED_CASES = (
     ("decor_outside_page", "decor_outside_page"),
     ("bad_decor_rect", "bad_decor_rect"),
     ("duplicate_variant_id", "duplicate_variant_id"),
+    ("duplicate_variant_of_empty", "duplicate_variant_id"),
     ("reserved_variant_id", "reserved_variant_id"),
     ("unknown_variant_slot", "unknown_variant_slot"),
     ("bad_fit", "bad_fit"),

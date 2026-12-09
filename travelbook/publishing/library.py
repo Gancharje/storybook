@@ -1383,6 +1383,11 @@ def _template_problems(
                     f"the variant id {variant.id!r} is taken twice",
                 )
                 continue
+            # the id is registered before the empty branch (the fifth
+            # round's N3): an ALLOWED empty variant -- the padding family's
+            # -- takes its id too, so a second variant of the same id is a
+            # duplicate wherever the first one was empty
+            seen.add(variant.id)
             if not variant.slots:
                 # found by the third review (L-i), decided by the merge
                 # ruling MG1: an empty variant is the padding family's
@@ -1395,7 +1400,6 @@ def _template_problems(
                         f"the variant {variant.id!r} carries no slot",
                     )
                 continue
-            seen.add(variant.id)
             chosen = set(variant.slots)
             unknown = sorted(name for name in chosen if name not in all_names)
             if unknown:
