@@ -350,8 +350,8 @@ The record of the releases is in `/var/lib/travelbook/current` and
 * **Rate limits and the invitation throttle** are the application's (PR-30).
   The proxy caps the size of a request body per route and answers 413 before
   the application sees it: the upload routes of the assets take one batch
-  (MAX_PHOTOS x MAX_IMAGE_BYTES, plus the multipart frame, rounded up to
-  `TRAVELBOOK_UPLOAD_MAX_BYTES`), every other route 1 MiB. The application
+  (10 files x MAX_IMAGE_BYTES, plus the multipart frame, up to
+  `TRAVELBOOK_UPLOAD_MAX_BYTES`, 256 MiB), every other route 1 MiB. The application
   keeps enforcing the byte cap of a photo and the count of a batch. It also
   bounds the time a request may take, on both sides of it (the Caddyfile and
   `--timeout` of gunicorn; the numbers and their reasons in ADR-0054).

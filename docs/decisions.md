@@ -1074,21 +1074,30 @@ numbers, so that the rebase does not reopen it.
    the web container that rolsuper, rolcreatedb and rolcreaterole are false,
    that the role owns no table, and that `ALTER TABLE … DISABLE TRIGGER` is
    refused.
-5. *Proxy and application server (K7).* Caddy caps the body per route: the
-   upload routes of the assets take `TRAVELBOOK_UPLOAD_MAX_BYTES`, default
-   4096 MiB — the batch maximum of the settings (MAX_PHOTOS 200 ×
-   MAX_IMAGE_BYTES 20 MiB = 4000 MiB) plus room for the multipart frame,
-   rounded up; every other route 1 MiB, orders of magnitude above the largest
-   JSON or form the application takes (a story of MAX_STORY_CHARS 12000
-   characters). Too large is 413 before Django. Caddy bounds the time on both
-   sides: read_body 1h, read_header 30s, write 30m, idle 10m; the transport
-   to the application dial_timeout 10s and response_header_timeout 120s (the
-   application side is bounded by read_body and by gunicorn's own timeout).
-   Gunicorn runs with `--timeout 3600`: one maximum batch of the cap over a
-   link at a bit over 1 MiB/s, and `--graceful-timeout 30`.
-   `--forwarded-allow-ips="*"` trusts the forwarded headers on every address
-   of the Compose network, which holds our containers only: web publishes no
-   port, Caddy overwrites the headers a visitor sent.
+5. *Proxy and application server (K7).* Caddy caps the body per route with
+   two mutually exclusive matchers (found by the second review): `@upload`
+   (method POST, a path regular expression over both upload routes, the
+   assets of the API and the form of the trip page) takes
+   `TRAVELBOOK_UPLOAD_MAX_BYTES`; `@not_upload`, its negation, caps every
+   other route at 1 MiB, orders of magnitude above the largest JSON or form
+   the application takes (a story of MAX_STORY_CHARS 12000 characters). The
+   cap is one constant, 256 MiB (found by the second review: 4096 MiB was
+   against the limits of main): one upload carries at most 10 files of
+   MAX_IMAGE_BYTES (10 x 20 MiB = 200 MiB) and the multipart frame of ten
+   files fits in the rest; it is named in the template, handed to the proxy
+   by compose.production.yaml and exported by the scripts of deploy/
+   (deploy/common.sh). Too large is 413 before Django. Caddy bounds the time
+   on both sides: read_body 1h, read_header 30s, write 30m, idle 10m; the
+   transport to the application dial_timeout 10s and
+   response_header_timeout 120s (the application side is bounded by
+   read_body and by gunicorn's own timeout). Gunicorn runs with three sync
+   workers and `--timeout 900` (the ruled range is 900 to 1200 s): the time
+   of one maximum upload of the cap on a slow link at half a mebibyte per
+   second, with time to answer; a longer ceiling would only hide a stuck
+   request longer. `--graceful-timeout 30`. `--forwarded-allow-ips="*"`
+   trusts the forwarded headers on every address of the Compose network,
+   which holds our containers only: web publishes no port, Caddy overwrites
+   the headers a visitor sent.
 6. *Hardening (K8).* web, worker, migrate and caddy run with a read-only
    root; scratch space is tmpfs (/tmp everywhere, /app/staticfiles for web,
    where the entrypoint rewrites the manifest of the static files at every
