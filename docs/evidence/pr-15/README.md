@@ -633,3 +633,152 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS  exit
 No database `connection timeout expired` was met, and the ordering flake of
 section 11 did not return (the file passed every run of the round). The full
 suite is not run on this computer; the Lead pushes the head and reads CI.
+
+## 13. The sixth review round (2026-12-10, rulings M1 and L1–L7 of
+`zcode-env/reviews/pr-15-review-v5.md`)
+
+The fifth review's verdict was FIX FIRST on one line: one medium in its own
+line (M1), the rest lows none of the round introduced. The lane took them over
+fresh at `d058df0`; the Lead's rulings bind. One commit per ruling, records
+last, true for the final head. The full suite is not run locally, for CI.
+The proof set: the reviewer's seven files plus `tests/test_architecture.py`
+and `tests/test_migrations.py`, ruff, format, `makemigrations --check
+--dry-run`, the two engineering-kit commands.
+
+- M1 — `test_the_state_costs_the_same_whatever_the_boundary_named`
+  (`tests/test_l4_job.py`): seen red first (1 failed; the exact line:
+  `assert len(five.captured_queries) == len(one.captured_queries)` --
+  `assert 16 == 6`). `extraction_state` hoists
+  `covered_refs(trip, named_refs)` once; the comprehension reads the set. The
+  page asked the two queries of the read once per answer named -- a full
+  interview, on the order of a hundred queries.
+- L1 — two tests, one commit. `test_a_memory_the_person_excluded_is_refused`
+  (`tests/test_l4_validate.py`): seen red first (1 failed; the exact line:
+  `assert codes(found) == ["ref"]` -- the head accepted the answer whole).
+  `test_a_merge_does_not_extend_a_memory_the_person_excluded`
+  (`tests/test_corrections.py`): seen red first (1 failed; the exact line:
+  `Failed: DID NOT RAISE ApiError` at the `refused` helper,
+  `tests/test_corrections.py:83`). `_memory_problems` refuses `existing_ref`
+  naming a memory the person excluded -- the refusal the photos of a memory
+  already get (F2) --, and `merge_memory` refuses the store's own read of the
+  exclusion's set (`_excluded_refs`: the rows of the `exclude` commands, one
+  query, where the import of `corrections` would run the wrong way round).
+  The row keeps its state (`active` stands; the reversible set is what the
+  readers honour, and `test_l4_validate.py::test_an_excluded_memory_is_
+  refused` stays as it is).
+- L2 — three tests, one commit. `test_a_request_naming_a_record_the_person_
+  excluded_is_refused` (`tests/test_l4_validate.py`): seen red first (1
+  failed; the exact line: `assert codes(found) == ["ref"]` -- the request was
+  accepted whole). `test_the_inputs_of_l3_carry_no_claim_or_request_the_
+  exclusion_bars` (`tests/test_l3_plan.py`): seen red first (1 failed; the
+  failing line: `assert str(refs.claim_ref(claim)) not in {row["id"] for row
+  in barred.source.known_claims}` -- a claim about the excluded photo still
+  stood in the known claims). `test_a_draft_about_a_record_the_person_
+  excluded_is_refused` (`tests/test_l3_plan.py`): seen red first (1 failed;
+  the exact line: `Failed: DID NOT RAISE ApiError` at the `refused` helper,
+  `tests/test_l3_plan.py:87` -- the claim draft about the photo was accepted
+  and the plan stored). Built as ruled: `services.request_problems` takes
+  `barred` (both readers hold the set: `l4.validate` passes the set it reads
+  already, `planning.validate` reads it once), and refuses a request whose
+  subject, scope, sources or payload references name a barred record;
+  `_claim_problems` refuses a claim draft whose subject or scope is one;
+  `known_claims` leaves out a claim naming an excluded record as its subject
+  or scope; `available_requests` leaves out a request naming one -- the reach
+  a command reads (subject, scope, sources). Nothing was stored on the red
+  drafts' road after the fix (the `counts` assertions hold).
+- L4 — `test_a_claim_confirmed_on_a_corrected_answer_and_on_a_memory_the_
+  chain_takes_later` (`tests/test_corrections.py`), the test the reviewer
+  names: seen red first (1 failed; the exact line: `assert later.status ==
+  "uncertain"` answering `AssertionError: assert 'user_confirmed' ==
+  'uncertain'`). The demotion repeats until nothing flips: each pass reads
+  what the last wrote, the holders of the pass's demoted claims leave force
+  with their reason (Q2), and the chain stops at the pass that demotes
+  nothing. The receipt names every claim the chain demoted and every memory
+  it took.
+- L6 — `test_a_hero_the_person_excluded_later_is_a_named_refusal` and the
+  rewritten assertions of
+  `test_the_input_names_the_heroes_chosen_so_far_and_the_budget_that_remains`
+  (`tests/test_l3_plan.py`). The red here is the old test's own: the test
+  that enshrined the bare `ValueError` was seen red first against the named
+  refusal (1 failed; the exact line: its `with pytest.raises(ValueError,
+  match="active photo")` answering `ApiError: a hero chosen is an active
+  photo of the trip: asset:ghost`), and was rewritten to assert the refusal,
+  as the rules require for a test that pins the found-broken behaviour; the
+  new test of the excluded hero was written with the change (before it, the
+  same snapshot raised the bare `ValueError` the old test caught).
+  `planning.snapshot` raises `ApiError("plan_input", ..., 422,
+  retryable=False)` naming the heroes that are no assets of the input; a
+  runner answers by planning again, not by asking the same input twice.
+- L7 — `test_the_context_reads_the_claims_of_every_memory_once`
+  (`tests/test_l4_job.py`), in the style of M1's: seen red first (1 failed;
+  the exact line: `assert len(three.captured_queries) ==
+  len(first.captured_queries)`). `_read` prefetches the claims of the
+  standing memories -- one read for them all, as the memories are one.
+- L3 — the extension of `test_what_the_person_excluded_stands_out_of_the_
+  context` (`tests/test_l4_job.py`): seen red first (1 failed; the exact
+  line: `assert excluded["photo"] not in carried["event_asset_ids"]`
+  answering `assert 'asset:4017...' not in ['asset:4017...']`). Ruled
+  condition held: the stored row is still read for the problems
+  (`_merge_problems` reads `held.event_asset_ids` and `held.context_asset_
+  ids`), so the two lists of the context leave the excluded photo out while
+  the row keeps its photos whole (asserted against the store). The one
+  exception the fifth round named stands removed; the records say so.
+- L5 (records, last) — the docstrings of `corrections.invalidated_plans` and
+  `knowledge.services.named_refs_of_trip` say the receipt names its own
+  reach, per command (F6), and `invalidated_plans` is the one trip-wide read
+  the planning makes; the module docstring of `corrections` names no
+  exception for the photos a standing memory keeps; `decisions.md` marks the
+  superseded sentences (the third round's item 1, the fourth round's items 1
+  and 4, the fifth round's item 3 and the consequences' "one exception") and
+  carries the sixth-round amendment; the comparison of the last extraction
+  with the newest applied one in `extraction_state` breaks the tie of one
+  moment by the id (`(created_at, pk) > (created_at, pk)`), as every
+  newest-row read of the diff does (F9's tiebreak taken past the reads).
+
+Commands of the round (through the lane wrapper, against `lane_b15`):
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py tests/test_catalog.py tests/test_l4_job.py \
+     tests/test_l3_plan.py tests/test_l4_validate.py tests/test_architecture.py \
+     tests/test_migrations.py -q -p no:cacheprovider
+238 passed  (229 before the round; +9 tests: M1 1, L1 2, L2 3, L4 1, L6 1, L7 1)
+                                                     exit 0
+bash lanes/t.sh B15 tests/test_l4_job.py -q -p no:cacheprovider
+28 passed   (after M1, L7)                           exit 0
+bash lanes/t.sh B15 tests/test_l4_validate.py tests/test_l3_plan.py tests/test_l4_job.py -q -p no:cacheprovider
+87 passed   (after L2)                               exit 0
+bash lanes/t.sh B15 tests/test_l4_validate.py tests/test_corrections.py tests/test_knowledge.py -q -p no:cacheprovider
+137 passed  (after L1; test_knowledge.py holds the other merge_memory tests)
+                                                     exit 0
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py -q -p no:cacheprovider
+88 passed   (after L4)                               exit 0
+bash lanes/t.sh B15 tests/test_l3_plan.py -q -p no:cacheprovider
+38 passed   (after L6)                               exit 0
+bash lanes/t.sh B15 tests/test_l4_job.py tests/test_l4_validate.py -q -p no:cacheprovider
+51 passed   (after L3)                               exit 0
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_catalog.py -q -p no:cacheprovider
+77 passed   (after L2, before the L4 commit)         exit 0
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -X utf8 tools/test_check_engineering_kit.py -> OK (35 tests)     exit 0
+python -X utf8 tools/check_engineering_kit.py .   -> engineering kit: PASS  exit 0
+```
+
+Commits of the round, one per ruling in the ruled order: `8935719` (M1),
+`db1ec61` (L1), `e3fe22c` (L2), `93a02a8` (L4), `3dc7e7d` (L6), `b2bb6ba`
+(L7), `3ddef94` (L3), and the records commit (this section, the ADR's
+sixth-round amendment, `PROGRESS.md`).
+
+No new runtime dependency, no live model call, no network call, no spending.
+No database `connection timeout expired` and no ordering flake was met. The
+full suite is not run on this computer (the rule of 2026-12-08 22:10); the
+Lead pushes the head and reads CI.

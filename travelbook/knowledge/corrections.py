@@ -43,9 +43,11 @@ honor it: an answer a ``correct`` or an ``exclude`` names is covered
 does not pay for what the person barred from the book -- W2, F1), and what an
 ``exclude`` names stands out of the contexts the layers are given (W2): the
 excluded memory, claim and photo stand in no context of L4 and in no input of
-L3 -- a photo a standing memory keeps among its own event and context photos
-is named there still, for the memory keeps its row whole --, and an excluded
-memory is no scope of a branch.
+L3 -- the photo a standing memory keeps among its own event and context
+photos included (L3: the context reads the photos the book may use, the row
+keeps its own) --, an excluded memory is no scope of a branch, and no reader
+extends a memory the person excluded (L1: the store refuses it as the
+validator does).
 
 Every other record keeps its force: a corrected memory is a memory with a
 correction, an excluded memory is a memory the book may not use -- both stay
@@ -276,10 +278,11 @@ def invalidated_plans(trip) -> list[Plan]:
     from a corrected or excluded answer, or a memory holding a corrected claim,
     or a memory the closure of a command took out of force (W1). What the
     commands name is the store's one read for the trip
-    (``knowledge.services.named_refs_of_trip``, W3): the receipt of a command
-    and ``knowledge.planning`` read the same set, once per trip, whatever the
-    command rows number. A protection and its withdrawal name nothing out of
-    force."""
+    (``knowledge.services.named_refs_of_trip``, W3), once per trip, whatever
+    the command rows number -- the one read ``knowledge.planning`` makes. The
+    receipt of a command names its own reach instead, per command (F6): the
+    plans that cite what THAT command took out of force. A protection and its
+    withdrawal name nothing out of force."""
     return plans_using(trip, knowledge_services.named_refs_of_trip(trip))
 
 

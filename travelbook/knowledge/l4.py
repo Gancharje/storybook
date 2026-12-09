@@ -1542,7 +1542,10 @@ def extraction_state(trip) -> dict[str, Any]:
         if last is not None
         and last.status == FAILED
         and not scheduled
-        and (newest_applied is None or last.created_at > newest_applied.created_at)
+        and (
+            newest_applied is None
+            or (last.created_at, last.pk) > (newest_applied.created_at, newest_applied.pk)
+        )
         else 0
     )
     return {

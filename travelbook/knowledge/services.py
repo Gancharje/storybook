@@ -931,10 +931,10 @@ def named_refs_of_trip(trip) -> set[str]:
     commands name, the memories made from the answers they named, the memories
     holding the claims they corrected, and every memory of the trip that is in
     force no more (W1) -- the set ``named_refs_of`` folded over the rows, in
-    four queries whatever the commands number. The one function that decides
-    the set: the receipt of a command (``invalidate``) and the plans
-    ``knowledge.planning`` reads (``corrections.invalidated_plans``) name the
-    plans that cite it."""
+    four queries whatever the commands number. The one function the planning's
+    read is (``corrections.invalidated_plans``); the receipt of a command
+    names its own reach instead, per command (``invalidate``, F6) -- the plans
+    that cite what THAT command took out of force."""
     named: set[str] = set()
     rows = list(
         Correction.objects.filter(trip_id=trip.id)

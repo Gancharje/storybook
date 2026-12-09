@@ -1752,13 +1752,16 @@ snapshot needs nothing of their code, and every use the card names for them
 
 **Amended (the third review round of PR-15, 2026-12-09; rulings Q1-Q14).**
 
-1. What a command names out of force, besides the record it names, is decided
+1. What a command names out of force, besides the record it names, was decided
    by one function of the store, `knowledge.services.named_refs_of` (Q1): the
    memories made from a corrected or excluded answer, and the memories holding
    a corrected claim, read from the rows whatever their `active` stands at.
    The receipt of the command and `corrections.invalidated_plans`, which
    `knowledge.planning` reads, name the plans that cite that one set; a
    funnel about a memory whose answer was corrected stands in force no more.
+   (The function per record was removed in the fourth round, W3; its
+   successor is `named_refs_of_trip`, and the receipt reads per command
+   since F6.)
 2. A deactivation keeps its reason (Q2): `Memory.inactive_reason` stands
    beside `active` (migration `0009`, after `0008` -- the model had no place
    for it; at the integration the two are renumbered, the fourth round's item
@@ -1830,7 +1833,9 @@ snapshot needs nothing of their code, and every use the card names for them
    holding a claim whose every source left force -- is named by the receipt
    of the command and stands in force no more (`planning.in_force` answers
    None for it). The receipt of a command and `knowledge.planning` read the
-   same function.
+   same function. (The receipt half of that sentence is superseded by the
+   fifth round's item 5, F6: the receipt names what THAT command took out of
+   force, per command; `invalidated_plans` stays the one trip-wide read.)
 2. An answer a `correct` names is covered before its extraction is applied
    (W2, the money rule "no paid call on a corrected input"):
    `knowledge.l4.pending` reads the corrections once -- one query -- and
@@ -1850,11 +1855,12 @@ snapshot needs nothing of their code, and every use the card names for them
    for the command rows, one each for the memories made from the answers and
    holding the claims, one for the inactive memories -- whatever the command
    rows number; `invalidate` names the receipt's plans by the same function.
-   The demotion of the closure compares with every reference out of force in
-   the trip (L3): a claim confirmed on two answers stands when one of them is
-   corrected and loses the confirmation when the other follows
-   (`_out_of_force_refs`: the command rows' targets and the inactive
-   memories).
+   (The receipt clause of that sentence is superseded by the fifth round's
+   item 5, F6: per command.) The demotion of the closure compares with every
+   reference out of force in the trip (L3): a claim confirmed on two answers
+   stands when one of them is corrected and loses the confirmation when the
+   other follows (`_out_of_force_refs`: the command rows' targets and the
+   inactive memories).
 5. A diagnostic never carries the text it refused (W4): a private shape found
    in the KEY of an object is named by the place it rode in on
    (`field[key N]`), and what stood under the emptied key is named the same
@@ -1882,10 +1888,11 @@ call; the person's own words reach the model untouched and nothing else
 carries a key or an address -- in the document, and not through the
 diagnostics either. An answer the person corrected, or excluded, is never
 paid for again (the fifth round's item 1), and what the person excluded
-reaches no context of L4 and no input of L3 -- the one exception, named with
-the fifth round's item 3: a photo a standing memory keeps among its own event
-and context photos is named in the context of L4 still, for the memory keeps
-its row whole.
+reaches no context of L4 and no input of L3 -- with no exception since the
+sixth round (its item 3): the photo a standing memory keeps among its own
+event and context photos is named in the context of L4 no more, while the
+row of the memory keeps its photos, and the snapshot names them as the row
+holds them.
 What is not here: the interview's pages do not
 show the trip context yet (the snapshot splits its answers for the display
 that will); a command does not replace the plan -- the plan a command
@@ -1923,7 +1930,8 @@ describe.
    (F2: `validate` reads the excluded references once, `_memory_problems`
    refuses). The one exception, named with the consequences above: a photo a
    standing memory keeps among its own event and context photos is named in
-   the context still, for the memory keeps its row whole.
+   the context still, for the memory keeps its row whole. (That exception is
+   removed by the sixth round's item 3.)
 4. The run and the page cover by the one read (F3): `l4.covered_refs` is the
    one helper of `pending` and `extraction_state`, and an answer a correction
    covers waits no more -- the page says `pending 0`.
@@ -1946,4 +1954,54 @@ describe.
    `extraction_state` order by `created_at`, then `pk`; the test of the
    catalog reads the selectable requests as a set, as the store's total order
    (`created_at, pk`) intends.
+
+**Amended (the sixth review round of PR-15, 2026-12-10; rulings M1 and L1-L7
+of `zcode-env/reviews/pr-15-review-v5.md`).**
+
+1. The page reads the covered answers once (M1): `extraction_state` hoists
+   `covered_refs(trip, named_refs)` out of the comprehension that counted the
+   waiting answers, which asked the two queries of the read once per answer
+   named -- a full interview cost on the order of a hundred queries. The
+   count of the read is the same for one answer and for five.
+2. An excluded memory is extended by no reader (L1): `existing_ref` is
+   refused for a memory the person excluded -- the refusal the photos of a
+   memory already get --, and `merge_memory` does not extend one (the store
+   reads the exclusion's set, the rows of the `exclude` commands, where the
+   import of `corrections` would run the wrong way round). The row keeps its
+   state: `active` stands, the exclusion is the set the readers honour. A
+   story that names the memory is kept -- the words of the person stand --
+   but the extraction of that story cannot reach for the memory.
+3. The drafts and the inputs of the plan name no record the person excluded
+   (L2): `services.request_problems` takes a `barred` parameter -- both
+   readers of the drafts hold the set, `l4.validate` and `planning.validate`
+   --, and refuses a request whose subject, scope, sources or payload
+   references name a barred record; `_claim_problems` refuses a claim draft
+   whose subject or scope is one; `known_claims` leaves out a claim that
+   names an excluded record as its subject or its scope, and
+   `available_requests` leaves out a request that names one -- the reach a
+   command reads (subject, scope, sources). A request about an excluded
+   record is stored no more as `candidate` for PR-16 to offer.
+4. The excluded photo a standing memory keeps is named in the context of L4
+   no more (L3): the memory's own event and context photo lists leave what
+   the person excluded out, for the store reads the stored row where it
+   proves what it proves (`_merge_problems`), and the row keeps its photos
+   whole. The one exception the fifth round named stands removed (the fifth
+   round's item 3 carries the mark).
+5. The demotion of the closure repeats until nothing flips (L4): a claim
+   confirmed on a corrected answer and on a memory that the chain takes only
+   after the first pass -- because it holds a claim demoted in that pass --
+   loses its confirmation in the second; the receipt names it.
+6. A hero that is no asset of the input is the named refusal `plan_input`,
+   not retryable (L6): an excluded photo, a removed one -- a hero chosen is
+   an active photo of the trip, so an excluded one is none -- makes no valid
+   plan, and the runner answers by planning again, not by asking the same
+   input twice. No caller passes heroes yet; the refusal stands ready.
+7. The claims of the standing memories are one read for them all (L7), in
+   the context of L4 as in the snapshot's read: not one query per memory.
+8. The records say what the code says: the docstrings of
+   `corrections.invalidated_plans` and `named_refs_of_trip` name the receipt
+   as per command (F6), the module docstring of `corrections` names no
+   exception for the photos a standing memory keeps, and the comparison of
+   the last extraction with the newest applied one breaks the tie of one
+   moment by the id (`created_at, pk`, F9's tiebreak taken past the reads).
 
