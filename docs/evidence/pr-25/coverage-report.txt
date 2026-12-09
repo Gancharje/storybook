@@ -1,11 +1,11 @@
-D01 | template | supported | S07.arrow | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D02 | template | supported | P05.dots | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D03 | template | supported | S08.story_frame | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D04 | template | supported | P02.medallion | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D05 | template | supported | P03.stamp | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D06 | template | supported | P04.ribbon | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D07 | template | supported | P01.texture | - | template-owned: the matcher of PR-26 fills it, never the person's content
-D08 | template | supported | D01P.rule_1 I02P.rule_1 I03P.rule_1 M01.rule_1 P02.rule_1 P03.rule_1 P04.rule_1 S07.rule_1 S08.rule_1 | - | template-owned: the matcher of PR-26 fills it, never the person's content
+D01 | template | supported | S07.arrow | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D02 | template | supported | P05.dots | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D03 | template | supported | S08.frame_left S08.frame_top S08.frame_right S08.frame_bottom | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D04 | template | supported | P02.medallion | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D05 | template | supported | P03.stamp | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D06 | template | supported | P04.ribbon | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D07 | template | supported | P01.texture | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D08 | template | supported | D01P.rule_1 I02P.rule_1 I03P.rule_1 M01.rule_1 P02.rule_1 P03.rule_1 P04.rule_1 S07.rule_1 S08.rule_1 | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
 I01 | vector | supported | I01P.rating | - | -
 I02 | vector | supported | A03.sensory I01P.rating | - | -
 I03 | vector | supported | A03.favorite I01P.rating | - | -

@@ -8,7 +8,7 @@ roles; and a full one -- hero, impression, details, captions -- likewise.
 No slot accepts a type the catalogue gives no such role; the protected hero
 occurs once per choice and accepts the original photo; optional content is a
 separate variant, never a blank region. The matcher that really plans these
-pages is PR-25.
+pages is PR-26.
 
 The fillability tables say what fills each slot of every new template and
 variant, split by what this branch really makes and what waits. What the
@@ -742,7 +742,7 @@ def test_a_sparse_topic_of_hero_and_title_is_reachable_by_role_set():
     """A unit that carries only a title and a hero has a declared variant
     whose role set is exactly the unit's: every slot of the choice takes one
     of the unit's roles and no other. This is the role-set reading of
-    reachability, the part a table can know; the matcher of PR-25 weighs
+    reachability, the part a table can know; the matcher of PR-26 weighs
     photo count, aspect, fit and producers, and decides the real fit."""
     matches = []
     for template, variant_id in choices():

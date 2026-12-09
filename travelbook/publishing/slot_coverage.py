@@ -153,7 +153,9 @@ def row(component_type: str) -> Row:
             production=rule.production,
             status=status,
             slots=" ".join(placements) if placements else "-",
-            gates="-",
+            # a decoration has no variant gate by nature; the column says so
+            # instead of the bare "-" a gate-less content type carries
+            gates="none by nature" if placements else "-",
             note=note or owned_note,
         )
     gates = _gates(component_type)

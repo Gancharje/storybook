@@ -747,6 +747,8 @@ REFUSED_CASES = (
     ("bad_source_window", "bad_source_window"),
     ("overlapping_source_windows", "overlapping_source_windows"),
     ("same_asset_missing", "same_asset_target_missing"),
+    ("same_asset_bound_without_window", "same_asset_needs_window"),
+    ("same_asset_target_without_window", "same_asset_needs_window"),
     ("source_window_aspect", "source_window_aspect"),
     ("service_kind", "service_kind_refused"),
     ("kinds_missing", "kinds_missing"),

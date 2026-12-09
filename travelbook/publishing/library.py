@@ -37,7 +37,7 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
-``bad_source_window``, ``same_asset_target_missing``,
+``bad_source_window``, ``same_asset_target_missing``, ``same_asset_needs_window``,
 ``overlapping_source_windows``, ``source_window_aspect``,
 ``bad_decor_type``, ``decor_z_authored``, ``decor_z_missing``,
 ``service_kind_refused``, ``kinds_missing``,
@@ -976,6 +976,25 @@ def _template_problems(
                     f"{at}.same_asset_as",
                     f"same_asset_as names {target!r}, which is no slot of the template",
                 )
+            elif target is not None:
+                # a binding is two windows on one asset: both slots carry a
+                # window (review v2, J8 1)
+                if slot.source_window is None:
+                    refuse(
+                        "same_asset_needs_window",
+                        f"{at}.same_asset_as",
+                        f"the slot {slot.id!r} is bound to another asset but carries "
+                        "no source_window",
+                    )
+                elif target in all_names:
+                    bound = found.find_slot(target)
+                    if bound is not None and bound.source_window is None:
+                        refuse(
+                            "same_asset_needs_window",
+                            f"{at}.same_asset_as",
+                            f"same_asset_as names {target!r}, which carries no "
+                            "source_window",
+                        )
             if slot.takes_role("caption"):
                 if slot.same_subject_as is None:
                     refuse(

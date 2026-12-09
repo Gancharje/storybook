@@ -223,10 +223,9 @@ CYRILLIC_SAMPLES = (
         "small",
         "Книга собрана из ответов, историй и фотографий одного путешествия. Текст написан по "
         "словам владельца альбома и сверён с ними дословно там, где приведены цитаты. Сцены, "
-        "восстановленные как иллюстрация, помечены на своих страницах. Тираж — один экземпляр, "
-        "для семьи и для друзей.",
+        "восстановленные как иллюстрация, помечены на своих страницах.",
     ),
-    ("P03", "edition", "small", "Первое издание: осень 2024, напечатано в одном экземпляре"),
+    ("P03", "edition", "small", "Первое издание: осень 2024"),
     ("P04", "note", "small", "Между главами"),
     (
         "P05",
@@ -572,10 +571,11 @@ def test_a_generated_choice_always_has_a_brother_without_art():
 
 def test_the_decorations_are_template_owned_and_reach_no_content_slot():
     """D01-D08 are the drawings the templates own (the loader refuses them
-    as accepted pairs of any slot); their placements and their kind
-    vocabulary are authored in PR-26, every page carrying at least a rule
-    (the separator) where one belongs. Their provider -- the template
-    itself -- is always available."""
+    as accepted pairs of any slot); the pages of PR-25 author their
+    placements and the loader reads the vocabulary from
+    ``artwork.decor`` -- the deterministic fill of a decor slot is
+    PR-26's. Their provider -- the template itself -- is always
+    available."""
     for component_type in ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08"):
         rule = catalog_rules.rules()[component_type]
         assert rule.production == "template"
@@ -1129,10 +1129,11 @@ def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
 
 def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
     """G8: every graphics slot the pages add is rendered by PR-21's
-    renderers at the slot's own size -- the chart band of I02P at 124x124
-    for I04, I07 and I09, the palette band at 152x28, the callout at
-    100x24 riding its photo, the process column at 72x144, and the map of
-    M01 at 120x92."""
+    renderers at the slot's own size, with FULL payloads -- the process
+    with its six confirmed steps, the map with several nodes and edges --
+    and each slot's aspect is checked against the minimum its type's
+    contract names. I05's contract names no aspect ("геометрия слота"),
+    so its 100x24 slot has no contract minimum to miss (review v2, J8 7)."""
     from tests.test_graphics import _png_bytes, req
     from travelbook.artwork.graphics import Slot, render
 
@@ -1203,6 +1204,10 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
                 "steps": [
                     {"label": "Паром в шесть утра", "claim_ref": claim},
                     {"label": "Рынок у пристани", "claim_ref": claim},
+                    {"label": "Дорога вдоль берега", "claim_ref": claim},
+                    {"label": "Обед у маяка", "claim_ref": claim},
+                    {"label": "Вечерний дождь", "claim_ref": claim},
+                    {"label": "Последний автобус", "claim_ref": claim},
                 ]
             },
         ),
@@ -1211,8 +1216,17 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
             "map",
             "V11",
             {
-                "nodes": [{"id": "a", "label": "Пристань", "source_refs": ["answer:a1"]}],
-                "edges": [],
+                "nodes": [
+                    {"id": "a", "label": "Пристань", "source_refs": ["answer:a1"]},
+                    {"id": "b", "label": "Рынок", "source_refs": ["answer:a1"]},
+                    {"id": "c", "label": "Маяк", "source_refs": ["answer:a2"]},
+                    {"id": "d", "label": "Лагуна", "source_refs": ["answer:a2"]},
+                ],
+                "edges": [
+                    {"a": "a", "b": "b", "relation": "по дороге", "source_refs": ["answer:a1"]},
+                    {"a": "b", "b": "c", "relation": "пешком", "source_refs": ["answer:a2"]},
+                    {"a": "c", "b": "d", "relation": "на лодке", "source_refs": ["answer:a2"]},
+                ],
                 "schematic": True,
             },
         ),
@@ -1227,6 +1241,23 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
     for template_id, slot_id, component_type, payload in wanted:
         slot = library.template(template_id).slot(slot_id)
         assert (slot.rect.w, slot.rect.h) == sizes[(template_id, slot_id)]
+        found_range = library.aspect_ranges().get(component_type)
+        aspect = slot.rect.w / slot.rect.h
+        if found_range is not None:
+            assert found_range[0] <= aspect <= found_range[1], (
+                template_id,
+                slot_id,
+                component_type,
+                aspect,
+            )
+        elif component_type == "I08":
+            # the contract names two shapes -- "3:1 или 1:2" -- not a range:
+            # the slot is the 1:2 shape
+            assert aspect == pytest.approx(0.5), (template_id, slot_id, aspect)
+        else:
+            # I05: "геометрия слота" -- the contract gives no range, the
+            # slot's own geometry is the contract
+            assert component_type == "I05"
         sources = payload.pop("_sources", None) or {}
         subject = payload.get("subject_ref", claim)
         request = req(
