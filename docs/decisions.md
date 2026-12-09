@@ -1159,7 +1159,7 @@ that the trip context cost no steps, and that an empty plan was accepted.
    the Lead): **one call stays**; the per-topic generation that spec/03
    names is not built in this MVP. What is built instead: the measure of
    one call's input is its UTF-8 byte length plus a framing computed from
-   the real system message — the two prompt files, 3,447 bytes — plus an
+   the real system message — the two prompt files, 3,911 bytes — plus an
    allowance of 8,192 bytes for the problem list of the one repair; and the
    budget is the setting `L3_INPUT_BYTES`, 300,000 bytes by default,
    validated as a positive integer at start-up. A data message over the
@@ -1184,9 +1184,9 @@ that the trip context cost no steps, and that an empty plan was accepted.
    42-character references, one collection (V01) asked for per analysed
    photo, forty claims of a replan, the topics overlapping at 1.4
    memberships per photo, the longest texts (`tests/test_l3_scale.py`,
-   printed and pinned) — 1,686,152 bytes whole, 1,321,992 after the first
-   rung, 78,913 at the last, which alone fits the default budget: the
-   second rung, 313,992, is over it. What identical request blocks may be
+   printed and pinned) — 1,686,274 bytes whole, 1,322,114 after the first
+   rung, 79,035 at the last, which alone fits the default budget: the
+   second rung, 314,114, is over it. What identical request blocks may be
    sent once as a type with its references: not built — the runtime prompt
    of L3 names its input ("topics/objects/descriptions, known claims,
    capability summary …") without describing the list of what the trip has
