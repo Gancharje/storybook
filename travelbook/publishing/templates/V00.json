@@ -1,0 +1,120 @@
+{
+  "version": "2",
+  "id": "V00",
+  "family": "visual",
+  "description": "Без личных ответов: фото и документальная подпись",
+  "kinds": [
+    "topic",
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            59,
+            152,
+            116
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ],
+            [
+              "V07",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "cap",
+          "rect_mm": [
+            14,
+            184,
+            152,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ],
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_roles": [
+            "caption"
+          ],
+          "same_subject_as": "hero"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            54,
+            166,
+            54
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

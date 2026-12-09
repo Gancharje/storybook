@@ -1009,6 +1009,170 @@ no high and four medium findings; the medium ones and seven low ones are
 fixed in the same pull request, each with a regression test
 (`docs/evidence/pr-03/README.md`).
 
+## ADR-0052 — The fixed template library: one record per template, its variants, and what it refuses
+
+*Status: accepted (PR-23)*
+
+**Context.** PR-23 imports the ten v0.3 geometries as versioned documents
+(`travelbook/publishing/templates`, schema v2) behind a strict validator, and
+the second independent review of the branch found the variants half-defined,
+the character estimate one number for every language, no label for the
+generated scene of S03, and the reference geometry compared only where a
+developer had set `TRAVELBOOK_HANDOFF_DIR`. The lead of the architecture
+review ruled on the disputed points; this record states what was decided and
+what is left to later pull requests.
+
+**Decision.**
+
+1. The record of one template is `TemplateRecord`: one template of the
+   library -- the fixed geometry of its pages. Not `Template`: a security
+   scanner read a constructor of that name, built from a template document,
+   as a template engine. Not `PageTemplate`: it holds one or two pages, and
+   that name is the renderer's own (PR-28).
+2. The document: `version` (`"2"`, named by the schema's `$id`), `id`,
+   `family`, `description` (required: a document without one is a
+   `schema_violation`), `kinds`, `page_side`, `page_count` (one page, or the
+   two of a spread), `density`, `style_version`, `margins`, `section` (a
+   token the plan fills, and the typography it is set in: metadata without a
+   rectangle), `pages` of slots and decorations, `variants`. A slot carries a
+   rect (x, y, width, height in millimetres, top-left origin -- a decoration
+   names two corners), the explicit `accepted_pairs` of (type, role)
+   (absent on a labelled slot, whose owner the template is -- 7),
+   `required`, `z_index`, `fit`, `style`, `min_dpi`, the `same_subject_as` /
+   `same_scope_as` / `same_memory_as` bindings, `permits_overlap_with`, and
+   -- authored by this pull request -- `label`: words the template itself
+   owns, both languages of them.
+3. What a variant is. Without declared variants a template offers one
+   choice, `default`: every slot of the page. With declared variants
+   `default` does not exist -- it is not in `variant_ids()`, and
+   `variant_slots("default")` raises `UnknownVariant`; the union of the
+   declared variants is the whole slot list, each declared variant is
+   validated as a whole layout, and every slot of a chosen variant is
+   mandatory: `required` reads "in every variant". An empty variant
+   (`slots: []`) is refused at load with its own code, `empty_variant` --
+   a padding page is PR-25's own template kind, not a variant (L-i of the
+   third review).
+4. The layout rules: text is never covered and never hidden; two boxes that
+   share area need a permit and distinct z-orders; a decoration lies below
+   every slot it crosses -- a rule that runs strictly inside a slot crosses
+   it, a rule on its border covers nothing. A text a raster slot permits
+   reserves its rectangle: `free_area` names what is left of the slot
+   (N5 of the third review), for the page or for one variant
+   (`variant_id`; a label that lives in no variant reserves nothing there).
+   The renderer of PR-28 fits the picture into the largest piece by area --
+   on S03 that is (14, 61, 152, 72) -- and never tiles the pieces; PR-22 is
+   asked for the aspect of that largest piece. A frame or a mask around a
+   photo is not expressible in schema v2; it is a gap, recorded in 11.
+5. The kind of a slot -- text, raster, vector -- follows the production the
+   catalogue declares for its types (`travelbook/catalog/rules.py`), never
+   the prefix of a type id (V11 is a vector map). A raster slot carries `fit`
+   and `min_dpi`; a fit carried by a slot of any kind must be `contain` or
+   `cover`.
+6. `capacity(spec, script)` estimates, it does not measure a text: the
+   lines come from the geometry, the characters from the average advance of
+   the script's calibration sentence (`CALIBRATIONS` in
+   `travelbook/publishing/capacity.py`), measured with the slot's own face
+   at its own size, times `FILL_FACTOR` (1.4: the estimate spends five
+   sevenths of a line and leaves two sevenths for the ragged remainders a
+   text of paragraphs costs). Measured per face and per script, it is a
+   conservative estimate of what fits in the face it measures -- seven of
+   the nine style tokens are set in Noto Serif, and one Lato number
+   standing for every face was not (N3 of the third review). The product's
+   languages map to scripts in code (`script_of`: `ru` to Cyrillic, `en` to
+   Latin; another language refused). `fits()` with the real fonts stays
+   what decides what prints, and the renderer of PR-28 replaces the
+   estimate with its own measurement.
+7. The label of a generated scene. The specification says "S03 scene labeled"
+   (AC16: a generated scene is visibly interpretive, never documentary). The
+   label is a slot of the page that the template itself owns --
+   `scene_label`, over the lower edge of the scene under an explicit permit,
+   set in the meta style `small`, carrying `label` with both languages.
+   Ownership is exclusive: a labelled slot declares no `accepted_pairs` and
+   no `same_subject_as`, the schema refuses both beside a `label` and so is
+   a `required` slot; the loader exposes `Slot.owned`, refuses a label on a
+   slot that names a fit or a dpi (a raster or a vector slot), refuses a
+   label sitting over anything but a generated slot, and measures both
+   texts with `fits()`, refusing the label when one of them does not sit.
+   The closure of a variant runs both ways: a variant that carries the
+   generated slot a label sits over carries the label, and a label is never
+   carried without its slot; a label may live in no variant when its slot
+   lives in none. Not decoration D05: the catalogue's carrier for
+   template-owned words is a decoration whose input is an inscription of the
+   template library, while the scene label is bound to one generated slot of
+   the page -- it follows that slot through the variants and reserves its
+   band of the picture, so it is authored as a slot, and the renderer of
+   PR-28 draws its words instead of asking for a component.
+8. The reference is compared in CI. `contracts/templates.json` of the handoff
+   is copied byte for byte into the repository, beside the synthetic examples
+   (`tests/fixtures/handoff/templates.json`, registered in
+   `tests/handoff.py` against `docs/handoff-baseline.sha256`), and compared
+   always: geometry, style and mode per slot, and the accepted pairs, with
+   the six migrated slots of `contracts/MIGRATION_NOTES.md` and the added
+   label in explicit tables, and `GOLDEN_PAIRS` / `GOLDEN_BINDINGS` pinning
+   the pairs and the target of every binding.
+9. The refusal codes. A document that breaks a rule is refused at load with
+   a stable code; the codes and their tests live on the module docstring of
+   `library.py`, and a test reads the list back and demands its own test for
+   each. JSON is read strictly: no NaN or Infinity, no member named twice.
+   The file a refusal names is relative to the root of the repository,
+   never absolute, and a sentence names no error of the machine (L-f of the
+   third review); the string of `LibraryError` carries the sentences, so a
+   start that does not happen says why. The packaged library must carry the
+   file of every golden id (`GOLDEN_IDS`): one that fell away stops the
+   start with `missing_template_file`.
+10. The validation at start-up. `publishing.ready` reads the library through
+    the cached packaged loader: a broken library stops the start, and the
+    validated copy is the one every later reader gets, not a fresh read of
+    files that could have moved. Because the owned labels are measured at
+    load, the start needs the pinned fonts too: a font root without them is
+    refused there and then (`FontMissing` from `ready()`), it is never
+    substituted at run time (Z5).
+11. Gaps, deliberate, left to their pull requests. To PR-25: a page without
+    slots, an honest kind for the service and padding pages (v0.3 calculated
+    them but carried no kind), and margins of a spread (a verso may want its
+    own, mirrored). To PR-26: no function turns capacity bands into code --
+    the planner measures with `fits()`. Beyond schema v2: a frame or a mask
+    around a photo is not expressible; the renderer owns that question.
+
+**Consequences.** A template engineer adds to this library without touching
+the loader: a new document is one JSON file, and the golden tables pin the
+ten golden ids and their own slots -- `GOLDEN_IDS` is what the golden
+comparison is scoped to, so a lane that carries more documents than the ten
+(scoped to its own ids by PR-24) breaks none of these tests. A new optional
+member of a slot is a schema property and a dataclass field, added, never
+renamed. The six migrated pairs stay explicit in `MIGRATED_PAIRS`; the
+reference comparison treats them and the label as the only departures from
+the handoff geometry, and compares the subject bindings with the reference's
+own. The planner of PR-26 receives `TemplateRecord`, `variant_slots` and
+`fits()`; the renderer of PR-28 receives `Slot.label`, `Slot.owned` and
+`free_area`, draws the owned labels, and replaces the capacity estimate with
+its own measurement. No high finding and no medium finding after the second
+review was reported by the independent reviews; the second found seven
+medium findings (M1-M7) and fourteen low ones, the third found four medium
+findings and fifteen low ones -- named over five N letters and fourteen L
+letters --, and the fourth found ten low ones (nine new, and L-c not
+closed), all fixed in the same pull request, each with a regression test
+(`docs/evidence/pr-23/README.md`).
+
+*Catch-up onto the final base (2026-12-09, lane T).* The lane carries early
+copies of the PRs below it, so this round merged instead of rebasing: first
+PR-19's final head `7aec832` (the catalog and the artwork modules take that
+final state wholesale; the lane's early copies give way), then `main`
+`df872d1` (PR-07's final, squashed; the budget, the gateway and the jobs
+take main's state). Nothing of PR-23's own needed re-applying or
+renumbering: it owns no migration (nothing shares a number with the base's
+`catalog/0003`), no copied constant and no stand-in -- its modules read
+`catalog.rules.rule(...)`, `catalog.registry.get(...)` and the setting
+`TRAVELBOOK_FONT_ROOT`, all as the final base keeps them. The artwork doors
+`schedule` and `retry` stay public on PR-19's final head (ADR-0048, item
+12), and nothing of PR-23 calls them. After the merges PR-23's four review
+files pass 343 tests (exit 0); PR-19's named files with
+`tests/test_migrations.py` pass 244 (exit 0); PR-07's fourteen named files
+pass 617, 1 skipped, with the one wall-clock heartbeat failure that fails
+alone on the re-run as well -- environmental, not changed; ruff, the format
+check, `makemigrations --check --dry-run` and the two engineering-kit
+commands all exit 0.
+
 ## ADR-0033 — A photo is decoded before it is stored, and identified by what it is
 
 *Status: accepted (PR-04)*
@@ -1538,3 +1702,128 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
+## ADR-0048 — The component registry and its lifecycle: what the catalog rules
+
+*Status: accepted (PR-19)*
+
+**Context.** PR-19 gives the catalog its production half: how each of the 39
+types is made, where a request stands, and what was made for it. The
+handoff's `components.json` is the registry, byte for byte; spec/04 speaks
+of production, fallbacks and required slots. The two do not agree
+everywhere, the contracts carry no field for several facts the production
+needs, and no template library exists yet. The rulings below are what the
+code holds; each names the pull request that revisits it.
+
+**Decision.**
+
+1. The sixth origin. `text` is the origin of the one component that is
+   neither a file nor a crop. A text component has the origin `text`, a file
+   never does, and the database refuses the other combination
+   (`catalog_component_content`). ADR-0035 says nothing of it: the citation
+   on the model is this record's.
+2. The table of statuses, and the trigger. candidate → approved, excluded;
+   approved → queued, ready, excluded; queued → ready, failed, excluded;
+   failed → queued, excluded; ready → excluded; excluded is final. A request
+   is born a candidate and nothing else, and it is ready only once its
+   component exists: a trigger repeats the table for every path that is not
+   the services (migration `0003`). Only a selected request is produced
+   (AC15): text is written for a request that was approved or queued, never
+   for a candidate.
+3. Written once. A component is written when it is made: its origin, file
+   key, content hash, generator, sources, provenance and the rest never
+   change. The model refuses every write beside what the review made of it
+   and that it was switched off; a trigger repeats it, and a row leaves only
+   with a deleted trip. A correction makes a new component. What the review
+   made of a component is written by `catalog.services.review`.
+4. The cache key. The key of a request hashes what it asks and what its
+   records said when it was resolved: the payload, the references, and the
+   dependencies' facts — the status of the request each dependency names and
+   the component's content hash, whether it is active and what the review
+   made of it — with the claims of a memory in one order, by reference,
+   never the order the database returned. A changed record gives another
+   key, whatever reference strings stayed the same.
+5. Numbers are grounded. A unit, a period and the bounds of a scale are what
+   the person's answer supplies: a member that is present and that no cited
+   record carries is invented, the request is not available, and the type
+   takes its fallback — as the period of I04 and I09 already does (ADR-0015).
+   One claim is cited once inside a table, a chart and a process: the same
+   claim under two labels would show one number as two.
+6. Necessity is a property of the slots. No rule of the catalog says whether
+   a book may go without a type: "required" is the chosen variant's slots
+   (spec/04), activation is evidence-conditional (ADR-0015), and a rule that
+   carries a necessity of its own does not start. The flags arrive with the
+   template library (PR-23) and the layout planning (PR-25).
+7. One source per fallback row. `components.json` (hash-checked) is the
+   authority for what takes a type's place, with two rows where spec/04 is
+   stricter and wins: V02 falls back to V01 or V10 — the same subject, or a
+   detail — and never to a generated V03, for a real photo is never replaced
+   by art on its own; V12 has no fallback type (the artifact is omitted),
+   never a context photo in place of a document. A test names the source of
+   every row.
+8. Host-only fields. A request item that carries `status`, `file_key`,
+   `content_hash`, `cache_key`, `active`, `review_status`, `generator`,
+   `geometry` or `production_version` is refused with a problem of its own:
+   the host alone sets them. A host request carries no local id, and a
+   malformed one is refused on the way in and discarded on the records —
+   harmless either way.
+9. The profile seam. Whether a way of making a type exists here and now is a
+   profile: the productions that have a producer (`artwork.capabilities`),
+   which the catalog takes as its own port (`rules.Capabilities`) and no
+   build's notion is imported. `register_file` takes the profile and
+   refuses, with 409, a file for a production with no producer; "ready"
+   says a producer stands behind the file. A schedule and a retry say the
+   payload and the capability again under the lock: producible is nobody's
+   word but this build's. The one door to a production is the layout's
+   `enqueue`, which calls `schedule` inside its transaction (PR-20 closes
+   it): a request left queued by a caller that stopped after `schedule` is
+   the door's defect, not the lifecycle's — what the lifecycle promises is
+   that `schedule` alone never leaves a request it cannot itself move on.
+10. One lock order. The row of the trip is locked first, the row of the
+    request second, everywhere: approve, schedule, retry, the making of a
+    text and the registering of a file read the revision in force before
+    they lock the request; exclude, fail and materialize already did. Two
+    writers take turns instead of each holding what the other waits for.
+11. Cost and version. Reading what a request cites is one resolver call per
+    distinct reference; the resolvers answer one reference at a time, so
+    nothing is read in bulk yet — the cost is bounded by the payload
+    contract's own limits and is recorded here until a bulk read exists.
+    `in_force_problems` re-runs the contract as it is now: `spec_version` is
+    not compared, for contract versioning is not in this pull request.
+12. The doors of this lane stay public. `catalog.lifecycle.schedule` and
+    `.retry` stay in `__all__`, and so does `artwork.services.schedule`:
+    PR-20 names its helper private (`_schedule`) when it closes the one door
+    to a production (item 9), and this lane keeps its public names — the
+    only makers of a jobless queued request remain the lifecycle's own
+    services, which is the promise item 9 states, held by
+    `test_a_request_scheduled_and_left_there_is_not_stranded`.
+
+**Consequences.** A component whose content would have to change is not
+changed: the database holds one component per request, so the record is left
+behind and a new request asks again; a reviewer's refusal moves the
+availability, not the row. What the host alone sets cannot leak in through a
+model response, and nothing is born ready. A request of an earlier revision
+is refused before its row is locked, so the deadlock the first review found
+is not reachable from any pair of moves. The reference comparison accepts
+either spelling of a UUID, as the database does. In the registering of a
+file, an absent file is the producer's defect and is refused with its
+reason; a storage that fails to read a file that is there -- permissions,
+an I/O error -- raises as it is and the attempt is asked again; the file a
+failed attempt leaves behind is an orphan, and PR-30 collects the orphans.
+The two commits PR-20's fifth review ruled for this file (DD7, E4) are
+carried onto this branch: `measure` opens the picture once, outside the
+decoder's refusals, and a read error of the decode -- an `OSError` with the
+system's own error number, at the read of the header or in the middle of
+the pixels, and at the digest's open -- raises as it is and the attempt is
+asked again; what remains of an `OSError` there, the decoder's own word, is
+a refusal of the content, like an absent file and a picture that does not
+decode.
+
+Integration items, each to the pull request that owns it: the claims and the
+requests carry no field for a unit, a period or a scale — PR-13 and PR-23
+add them, and until then I04, I07 and I09 are unavailable and fall back to
+their text. `generator.model_call` is bound to no model-call record — the
+gateway is not on main; PR-22 binds it, and owns retry's attempt cap and
+budget hook. L5's own text requests enter the lifecycle as selected — their
+writer calls `approve` until PR-17 selects them itself.
+`reachability_report` stays a stub that says so until PR-25 gives it the
+library and the profile.

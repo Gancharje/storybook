@@ -1,0 +1,37 @@
+{
+  "version": "2",
+  "id": "F46",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "cozy",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "version": "2",
+  "id": "S02",
+  "family": "story",
+  "description": "История + контекстное фото, не доказательство события",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "context",
+          "rect_mm": [
+            14,
+            61,
+            152,
+            72
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "context"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "context_label",
+          "rect_mm": [
+            14,
+            137,
+            152,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "context"
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            14,
+            157,
+            152,
+            65
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            153,
+            166,
+            153
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

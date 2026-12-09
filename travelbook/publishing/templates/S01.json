@@ -1,0 +1,158 @@
+{
+  "version": "2",
+  "id": "S01",
+  "family": "topic_story",
+  "description": "Короткий эпизод на странице темы",
+  "kinds": [
+    "topic",
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            84
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            14,
+            153,
+            95,
+            67
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        },
+        {
+          "id": "detail",
+          "rect_mm": [
+            116,
+            157,
+            49,
+            41
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ],
+            [
+              "V02",
+              "detail"
+            ],
+            [
+              "V03",
+              "detail"
+            ],
+            [
+              "V04",
+              "detail"
+            ],
+            [
+              "V10",
+              "detail"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "caption",
+          "rect_mm": [
+            116,
+            201,
+            49,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "detail"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            148,
+            166,
+            148
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

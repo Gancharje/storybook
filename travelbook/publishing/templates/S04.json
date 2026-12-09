@@ -1,0 +1,76 @@
+{
+  "version": "2",
+  "id": "S04",
+  "family": "story",
+  "description": "Без пригодного визуального источника: литературная страница",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            30,
+            152,
+            38
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            22,
+            81,
+            136,
+            135
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "literary"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            22,
+            73,
+            71,
+            73
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "version": "2",
+  "id": "F33",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a variant closure case, not a production template.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            90,
+            152,
+            67
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "cap",
+          "rect_mm": [
+            14,
+            200,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "hero"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "main",
+      "slots": [
+        "title",
+        "hero",
+        "cap"
+      ]
+    },
+    {
+      "id": "quiet",
+      "slots": [
+        "title",
+        "cap"
+      ]
+    }
+  ]
+}

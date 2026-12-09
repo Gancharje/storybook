@@ -179,6 +179,14 @@ def test_nothing_else_was_copied():
         for path in folder.iterdir()
         if path.is_file()
     }
+    # Beside the examples, the fixtures folder of the handoff holds the copied
+    # reference of contracts/templates.json (PR-23); the README that says the
+    # examples are synthetic is written here, not copied.
+    found |= {
+        path.relative_to(handoff.ROOT).as_posix()
+        for path in handoff.FIXTURES.iterdir()
+        if path.is_file() and path.name != "README.md"
+    }
     assert found == copied
 
 

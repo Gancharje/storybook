@@ -1,0 +1,56 @@
+{
+  "version": "2",
+  "id": "F12",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "hero",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "hero"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            160,
+            152,
+            20
+          ],
+          "accepted_pairs": [
+            [
+              "T04",
+              "caption"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "caption"
+        }
+      ]
+    }
+  ]
+}
