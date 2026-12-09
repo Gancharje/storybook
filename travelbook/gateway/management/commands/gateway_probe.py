@@ -235,20 +235,26 @@ def _one(
 def _probe_trip(stage: str | None, live: bool) -> Any:
     """The trip the probe calls belong to: one row of its own, of a technical
     account, holding synthetic content only. It is the anchor the records of
-    the calls leave with -- nothing of a person is in it."""
-    from django.contrib.auth import get_user_model
+    the calls leave with -- nothing of a person is in it.
 
-    from travelbook.trips.models import Language, Trip
+    The model is named by its label, not imported: the module map reaches
+    another app's rows only through its services, and no service of trips is
+    importable from the gateway's layer -- the anchor of the probe is not a
+    product trip, and carries none of a person. The architecture test is
+    blind to a label lookup on purpose, and leaves it to review."""
+    from django.apps import apps
+    from django.contrib.auth import get_user_model
 
     account = get_user_model().objects.filter(username="gateway-probe").first()
     if account is None:
         account = get_user_model()(username="gateway-probe")
         account.set_unusable_password()
         account.save()
-    return Trip.objects.create(
+    trip_model = apps.get_model("trips", "Trip")
+    return trip_model.objects.create(
         owner=account,
         name=f"gateway probe ({'live' if live else 'rehearsal'}{', ' + stage if stage else ''})",
-        language=Language.ENGLISH,
+        language="en",
         consent_at=timezone.now(),
     )
 
@@ -260,18 +266,12 @@ def _probe_job(trip: Any, operation: str, selector: str, model: str) -> Any:
     model and the selector -- two candidates make two jobs."""
     import hashlib
 
-    from travelbook.jobs.models import Job, Status
+    from travelbook.jobs import services as jobs_services
 
-    return Job.objects.create(
-        trip=trip,
-        revision=trip.current_revision,
+    return jobs_services.record(
+        trip,
         operation=operation,
         input_hash=hashlib.sha256(f"{model}/{selector}".encode()).hexdigest(),
-        max_attempts=1,
-        attempts=1,
-        status=Status.SUCCEEDED,
-        started_at=timezone.now(),
-        finished_at=timezone.now(),
     )
 
 

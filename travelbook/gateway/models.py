@@ -246,6 +246,18 @@ class ModelCall(models.Model):
                 condition=models.Q(stage="") | models.Q(stage__regex=STAGE_PATTERN),
                 name="gateway_call_stage",
             ),
+            # One prepared row per logical call of one job (PR-06's own fourth
+            # review, its L1, taken in PR-07's migration): a second worker that
+            # writes its own while another stands is refused by the database,
+            # and the gateway reads that as ``attempt_underway``. The rows of a
+            # call that belongs to no job stand outside this index: they are
+            # settled before the next is written, and the gate and the probe
+            # make one call at a time.
+            models.UniqueConstraint(
+                fields=["job", "operation", "request_fingerprint"],
+                condition=models.Q(status=Status.PREPARED),
+                name="gateway_call_one_prepared",
+            ),
         ]
         indexes = [
             # What each operation cost, over time.
