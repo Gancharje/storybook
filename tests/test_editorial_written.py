@@ -110,6 +110,28 @@ def let_exist(world, trip, snapshot: dict) -> dict:
     aliases = {}
     for photo in snapshot["photo_descriptions"]:
         world.add("asset", photo["asset_ref"].partition(":")[2], trip)
+        # The objects a photo shows are records of the knowledge: the
+        # snapshot names them, and an owner answers for the kind.
+        for label in photo.get("object_refs", []):
+            made = knowledge.record_object(
+                trip,
+                asset_ref=photo["asset_ref"],
+                label=f"Объект примера: {label.partition(':')[2]}",
+                bbox=None,
+                attributes=[],
+                certainty="visible",
+                provenance_value=L1,
+            )
+            aliases[label] = f"object:{made.id}"
+        for seen in photo.get("observations", []):
+            made = knowledge.record_observation(
+                trip,
+                asset_ref=photo["asset_ref"],
+                text=seen["text"],
+                certainty=seen["certainty"],
+                provenance_value=L1,
+            )
+            aliases[seen["observation_ref"]] = f"observation:{made.id}"
     # The answers of the context of the trip and those of the interview.
     for answer in [*snapshot["trip_context"], *snapshot["raw_answers"]]:
         world.add("answer", answer["answer_ref"].partition(":")[2], trip, text=answer.get("text"))
@@ -1564,15 +1586,17 @@ def test_the_handler_refuses_to_store_a_write_made_for_an_earlier_revision(spars
 
 @pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked(sparse_book):
-    """The trip was removed while its job was queued: the handler learns it
-    before the first paid call, and nothing is asked or stored."""
+    """The trip was removed while its job was queued: the read of the plan in
+    force answers None for what is gone (a read of a deleted trip is never a
+    conflict), the job is refused 422 before the first paid call, and nothing
+    is asked or stored."""
     book = sparse_book
     completer = Completer(sparse_writings(book))
     Trip.objects.filter(pk=book.trip.pk).update(active=False, deleted_at=timezone.now())
     with pytest.raises(ApiError) as caught:
         write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
-    assert (caught.value.code, caught.value.status) == ("conflict", 409)
-    assert caught.value.message == "The trip was deleted."
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details == {"revision": 1}
     assert completer.asked == []
     assert everything_stored(book.trip) == NOTHING
 

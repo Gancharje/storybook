@@ -270,3 +270,67 @@ python -I tools/check_engineering_kit.py .
 ```
 
 full suite: not run locally, for CI.
+
+## 9. The small round after the restack (review v5: rulings R8–R10)
+
+```
+db3cd63  the writer's prompt carries the sentence about quotation marks, as
+         the next version (R8)
+18fc022  PR-16's third and fourth rounds merged in (R9: `8a90014`, `--no-ff`)
+04e8203  the merged handler tests run outside a transaction, and the store's
+         words stand (R9 follow-up)
+```
+
+- R8: one helper for the quoted runs (`contracts.quotes.quoted_runs`) and
+  one threshold — a run of one word that has a letter is a quotation, a run
+  without a letter (a number, a date) is not. A format character inside a
+  run neither hides it nor splits it: `normalize` drops every `Cf` character
+  from both sides of the comparison. The refusal says what the prompt says:
+  a title, a name or a sign is written without quotation marks. The
+  sentence is carried by the NEXT VERSION of the writer's prompt
+  (`prompts/next/l5_write.v2.md`, read by `loader.prompt_next`); the copied
+  prompt of the handoff is never edited, and the hash the baseline holds for
+  it stays. The recorded prompt version hashes the copied text and the next
+  version together, so a manuscript names exactly what it was written under.
+- R9: PR-16's third and fourth rounds (`c95bf25`, then its head `8a90014`)
+  merged with `--no-ff`; the record conflicts keep both sides; the shared
+  rule of `contracts.checks` is one copy (both lanes had added the same
+  text); the store's wording of the refusal ("which cannot be kept as it was
+  typed") stands, and the three handler tests of PR-16's fourth round run
+  with `transaction=True`, as the handlers refuse the per-test transaction
+  of the others. Recorded, not this lane's work: PR-16's lane takes the
+  `transaction=True` marks and the `plan_handler` error; `Manuscript.number`
+  is the version of a unit's text, and PR-18 keys on `Manuscript.id` of the
+  write in force.
+- R10: this file and `PROGRESS.md` name the heads and the rounds, and the
+  version of a unit's text is called by its name: the number of the write.
+
+The merge fallout, aligned in two follow-up commits (`660a444`, `04e8203`,
+`8996d49`): `checks.py` keeps ONE copy of the shared `unstorable`/`named`
+(both lanes had added the same text); the store's wording of the refusal
+("which cannot be kept as it was typed") stands and the tests say it; the
+handler tests of PR-16's fourth round run `transaction=True` here, as the
+handlers refuse the per-test transaction of the others; the `Book` fixture
+now makes the objects and observations a snapshot names (PR-16's merged
+snapshot refuses a snapshot of the wrong trip — a name without a record —
+instead of leaving it out); and a deleted trip's read of the plan in force
+answers None (a read of what is gone is never a conflict), so the handler
+refuses a deleted trip with 422 `invalid_input` before the first paid call.
+
+Commands of the round, all exit 0 (one pytest process at a time):
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_contracts.py tests/test_editorial_apply.py tests/test_knowledge.py \
+  tests/test_editorial_plan.py tests/test_editorial_input.py tests/test_surface.py \
+  tests/test_architecture.py tests/test_migrations.py tests/test_web_pages.py
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI.
