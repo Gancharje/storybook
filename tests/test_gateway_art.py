@@ -446,6 +446,40 @@ def test_a_connection_lost_on_the_submission_makes_no_second_uuid(settings, tmp_
     assert ModelCall.objects.count() == 1
 
 
+def test_a_task_that_was_submitted_never_ends_not_run(settings, tmp_path, trip, guard, monkeypatch):
+    """H2, through the road: the provider accepted the submit, then every
+    poll is refused with a 429. The attempt ends of unknown fate -- the
+    estimate stays held, the row is never settled at zero, and no second
+    task is made for it."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+
+    def http(url, headers, body, timeout):
+        task = json.loads(body)[0]
+        if task["taskType"] == "imageInference":
+            return 200, json.dumps({"data": [], "errors": []}).encode()
+        return 429, b"{}"
+
+    transport = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        poll_deadline=0.05,
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("travelbook.jobs.clock.uniform", lambda low, high: low)
+    with pytest.raises(ApiError) as raised:
+        ask(road(transport, guard=guard), trip=trip)
+    error = raised.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.UNKNOWN and call.actual_cost_usd is None
+    assert BudgetLedger.objects.get(singleton=1).unknown_usd == budget.reserved_amount(FLUX_CEILING)
+    assert ModelCall.objects.count() == 1  # one attempt, and no second task
+
+
 # --- The one task of one submit, through the native transport ------------------------------
 
 BODY_OK = "the provider answered"

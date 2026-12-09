@@ -917,8 +917,19 @@ class RunwareTransport:
             # ``deliveryMethod`` is async: the submit answers no picture. The
             # task is polled under the UUID that named it from the start; a
             # conflict says it exists already and is polled the same way --
-            # never submitted a second time.
-            entry = self._poll(url, headers, task_uuid, clock)
+            # never submitted a second time. The task was accepted: nothing
+            # "not run" escapes the polling now. A poll that cannot finish,
+            # whatever it answers with -- a rate limit, a refusal of the
+            # credentials, a refusal of the request -- leaves the fate of the
+            # task unknown, named by the deadline's category.
+            try:
+                entry = self._poll(url, headers, task_uuid, clock)
+            except TransportError as error:
+                if error.category in NOT_RUN:
+                    raise TransportError(
+                        TIMEOUT, provider_request_id=error.provider_request_id
+                    ) from None
+                raise
         return _image_response(entry, int((time.monotonic() - started) * 1000))
 
     def _poll(
