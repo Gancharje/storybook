@@ -74,3 +74,16 @@ What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
 phase check of `resume` against `trips.move_phase` at the entry points of
 PR-12, and the one-record idempotency of the project at the integration of the
 runner.
+
+PR-13 (L4 extraction), integrated onto PR-11 of 2026-12-09: no new runtime
+dependency. L4 moved with the planner into `travelbook.interview` (`l4`,
+`l4_job`, the row `interview.Extraction`, migration `interview/0012_extraction`
+after the session's `0011`), and the trip's records are read through
+`knowledge.services` (`claims_standing`, `claims_of_subject`,
+`memories_standing`, `object_inputs`). What gates it: the jobs sync -- the job
+asking itself at boundaries, the checkpoint of a paid call, the lease, the
+deferral and `job_deferred` are its, with the runner (the exact list stands in
+ADR-0042's integration passage and in `docs/evidence/pr-13/README.md`, §7), and
+it must be done before PR-14 and PR-15 are accepted. At the same integration
+the output bound of one call and its repair (`OUTPUT_RESERVE`, 8000) is
+re-tuned with the gateway's real bound.

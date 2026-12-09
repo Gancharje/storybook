@@ -7,6 +7,11 @@ server addresses or personal paths. No live model call was made: the gateway
 is stood in for by `tests.l1.Gateway` and `tests.l2.Model`, which run the
 validators the layer gave them, exactly as `gateway.complete` would.
 
+Sections 1–6 are the pre-integration lane: its base carried PR-05, PR-06 and
+PR-07 as their contracts only, so the runner, the gateway and the budget
+those sections speak of are not on this head. The passage at the end --
+section 7, the integration onto PR-11's head -- is what holds on this head.
+
 The code of the four fix rounds stands in the commits up to `68f945c` (the
 third round runs `9a36e45` … `9c77e32`: one commit per ruling N1–N14 of the
 second review, then the lint of the round's own files, then those records;
@@ -177,10 +182,11 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
 ## 7. The integration onto PR-11's head (2026-12-09)
 
 The lane's 40 own commits after the last foreign commit `8c58134` were moved
-onto `40b84a9`, the final head of PR-11, by cherry-pick (the lane's history
-after `8c58134` holds two merge commits of other lanes' heads, which a
-rebase would replay as its own): 39 applied, one -- `d4a1cd95` (the lint of
-the fourth round) -- became empty, its only file being
+onto `40b84a9`, the head PR-11 had when the round began, by cherry-pick (the
+lane's history after `8c58134` holds two merge commits of other lanes'
+heads, which a rebase would replay as its own): 39 applied, one --
+`d4a1cd95` (the lint of the fourth round) -- became empty, its only file
+being
 `tests/test_jobs_services.py`, which the base does not carry. The
 dropped-before-the-move commits: two merges (the heads of PR-07 and of the
 early PR-11), one PR-05, two PR-06, six PR-07, two PROGRESS records commits
@@ -198,7 +204,7 @@ session's `0011` (the table `interview_extraction`, its constraints and
 index `interview_extraction_*`, the written-once trigger this app's own
 function of `0002`). The trip's records are read through `knowledge.services`
 (`claims_standing`, `claims_of_subject`, `memories_standing`,
-`photo_objects`); what a resolved reference names is told by the reference's
+`object_inputs`); what a resolved reference names is told by the reference's
 kind; the output bound of one call and its repair is `OUTPUT_RESERVE`
 (8000, PR-06's bound) until the gateway is integrated. The job asking of a
 boundary, the checkpoint, the lease, the deferral and `job_deferred` are the
@@ -209,6 +215,52 @@ the jobs sync, as ADR-0042's integration passage says; X9 answered: the
 `F("memories")` of the one-query read resolves to the `memories` column of
 the through table of `Claim` (the link of the claim to its memory), and the
 grouping by it is what the one-query test reads.
+
+The deferral, as an exact list. What is not on this head stands on the branch
+`tb/backup-pr-13-pre-integration` at `bc6ff86`; the jobs sync brings each
+item back when it wires the runner at the move onto `main`'s lineage, and
+none of it may still be open when PR-14 and PR-15 are accepted. By subject:
+
+- the job asking itself at boundaries (enqueue after commit): the boundary
+  asked `jobs.enqueue` for the one job of the operation `l4` inside the
+  transaction that stored the answer -- the spec and the project's own rules
+  demand it, so it is "implemented, waiting for integration", not done. On
+  this head `boundary` answers the state alone, and its test was rewritten
+  to the naming form
+  (`test_a_boundary_names_its_answers_and_a_structured_click_names_none`);
+- the checkpoint of a paid call, with its 3 tests
+  (`test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again`,
+  `test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call`,
+  `test_a_lost_lease_writes_nothing_a_checkpoint_kept`);
+- the lease asked before every call and write, with its 4 tests
+  (`test_a_lost_lease_stops_the_run`,
+  `test_a_lost_lease_writes_nothing_a_checkpoint_kept`,
+  `test_a_lost_lease_records_no_refused_group`,
+  `test_a_lost_lease_keeps_no_failure_row`);
+- the stale and newest-job reads of the state, with their 2 tests
+  (`test_the_newest_job_of_the_state_is_read_once`,
+  `test_the_state_when_the_newest_job_went_stale`);
+- the runner-section tests: the budget refusing the call, the attempts
+  ending, the deferral behind an older live one, the redelivery asking once,
+  the whole road through the real runner
+  (`test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pending`,
+  `test_the_attempts_ending_fails_the_job_and_the_answers_stay_pending`,
+  `test_a_younger_job_defers_while_an_older_one_runs_and_keeps_its_attempts`,
+  `test_a_redelivered_job_asks_once`, `test_the_whole_road_through_the_real_runner`);
+- the maker's lazy build, with its test
+  (`test_the_maker_builds_the_completer_once_lazily`) -- `register_maker`
+  itself is restored on this head (the app config points at it again, and
+  the seam test of the round of 2026-12-10 covers the import), the test of
+  the behaviour runs with the jobs sync's.
+
+14 tests of `tests/test_l4_job.py` were dropped at the move -- not 12 and
+not 18: the 16 that survive, with the 21 of `test_l4_validate.py` and the 34
+of `test_l4_records.py`, are the 71 this section ran. (One test was not
+dropped but rewritten: the enqueuing boundary became the naming one, the
+first bullet above. The checkpoint and the lease share one test, which is
+why the subjects count 3 and 4 over 13 distinct tests.) What the fifth round
+-- the code items of review v4, 2026-12-10 -- changed on top is told in
+`PROGRESS.md`.
 
 The round's runs, one pytest process at a time, from the working copy:
 
@@ -234,10 +286,14 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
 The seven files of PR-10 (`tests/test_l3_*.py`) and PR-11's own test files
 (`test_interview_kit`, `test_interview_records`, `test_interview_transitions`,
 `test_interview_effects`, `test_interview_budget`, `test_migrations`) are
-byte-identical to the base on this head (compared against `40b84a9`); the
-one test file of PR-11 that changed, `tests/test_interview_session.py`, was
-changed by PR-13's own commit `ddbd0847` (the boundary's state in the answer
-of the last question) and passes here. The files PR-13's rounds shared with
-the base (`test_interview_contract`, `test_interview_stop`, `test_settings`,
-`test_contracts`, `test_core_refs`, `test_knowledge`) carry PR-13's own
-additions and pass green. Full suite: not run locally, for CI.
+byte-identical to the base on this head (compared against `40b84a9`). The
+PR-11 test files PR-13 edits are three, not one:
+`tests/test_interview_session.py` (the boundary's state in the answer of the
+last question, PR-13's own commit `ddbd0847`), and
+`tests/test_interview_contract.py` and `tests/test_interview_stop.py` (the
+one-text rule and the refusals of the rounds). Beside the tests, PR-13
+changes PR-11's own refusal detail once: `interview/services.py` names the
+refused character in `details["text"]` (the unstorable character is told as
+`TEXT_UNSTORABLE ({named})`). PR-12's lane needs the same two edits of its
+stop test (`lanes/E/tests/test_interview_stop.py:430, 466`) when its base
+takes this head. Full suite: not run locally, for CI.

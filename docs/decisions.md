@@ -1559,6 +1559,10 @@ one -- the scheduled boundary of L4 arrives with PR-13.
 
 *Status: accepted (PR-13)*
 
+Read this record in two parts: items 1–9 and the passages between are the
+pre-integration lane; the passage at the end -- the integration onto PR-11's
+head -- is what holds on this head.
+
 **Context.** The interview stores every answer with its original text
 (ADR-0040), but nothing yet reads what a person said. Spec/01 and spec/03
 give L4 the boundary: `L4 called on new narrative, out-of-plan answers or
@@ -1774,7 +1778,8 @@ and the few words of the comment there are all that says why; more words are
 the jobs sync's to give.
 
 **The integration onto PR-11's head (the round of 2026-12-09).** The lane's
-39 own commits were cherry-picked onto `40b84a9`, the final head of PR-11
+39 own commits were cherry-picked onto `40b84a9`, the head PR-11 had when the
+round began
 (one own commit was already the base's, and one lint commit applied to a file
 of the jobs the base does not carry, so it holds nothing here); the records
 were re-told after each pick where the two histories met. On this base the
@@ -1798,7 +1803,25 @@ the lease before every call and write, the deferral behind an older live one
 and the `job_deferred` outcome are the jobs sync's, with the runner: the
 boundary answers the state alone, the handler stands without them, and the
 tests that pinned them run there (the seam of `interview.apps` names both
-registrations, deferred like `l3`'s). What the state counts, told for this
+registrations, deferred like `l3`'s). The deferral, as an exact list: what
+is not on this head stands on the branch `tb/backup-pr-13-pre-integration`
+at `bc6ff86`, the jobs sync brings each item back when it wires the runner
+at the move onto `main`'s lineage, and none of it may still be open when
+PR-14 and PR-15 are accepted. By subject: the job asking itself at
+boundaries (enqueue after commit -- the spec and the project's own rules
+demand it: "implemented, waiting for integration", not done; the boundary
+answers the state alone here, its enqueue test rewritten to the naming
+form); the checkpoint of a paid call (3 tests); the lease before every call
+and write (4 tests); the stale and newest-job reads of the state (2 tests);
+the runner-section tests (the budget refusing the call, the attempts ending,
+the deferral, the redelivery, the whole road through the real runner -- 5
+tests); the maker's lazy build (its test; `register_maker` itself is
+restored on this head, the app config points at it again). 14 tests of
+`test_l4_job.py` were dropped at the move -- not 12 and not 18: the 16 that
+survive, with the 21 of the validator and the 34 of the records, are the 71
+the evidence README's section 7 ran (the checkpoint and the lease share one
+test, which is why the subjects count 3 and 4 over 13 distinct tests; the
+exact test names stand in that section). What the state counts, told for this
 base: the answers of the trip no applied extraction lists, read from the
 store; there the newest job's payload narrows it to what the last boundary
 named, and the job's own state is answered with it. What held the move
