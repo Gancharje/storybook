@@ -1118,20 +1118,20 @@ def test_a_type_this_build_does_not_make_is_refused_at_the_first_attempt(world, 
 
 def test_the_reconciliation_reads_the_trip_once_what_ever_the_queue(world, trip):
     """One read of the jobs, one read of the queue, one update: the query
-    count of the reconciliation is constant in how many requests wait."""
+    count of the reconciliation is constant in how many requests wait -- one
+    waiting request of the trip against five of it, the count the same."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
     counts = []
     for number in (1, 5):
-        for user_number in range(number):
-            user = get_user_model().objects.create_user(
-                f"probe-{number}-{user_number}", password="a passphrase chosen for a probe"
-            )
-            user_trip = trip_services.create_trip(user, language="ru", consent=True)
-            world.add("topic", "food", user_trip)
-            one = P.photo(size=(640, 427), seed=user_number + 41)
-            (ref,) = add_photos(user_trip, one)
+        user = get_user_model().objects.create_user(
+            f"probe-{number}", password="a passphrase chosen for a probe"
+        )
+        user_trip = trip_services.create_trip(user, language="ru", consent=True)
+        world.add("topic", "food", user_trip)
+        files = [P.photo(size=(640, 427), seed=seed + 41) for seed in range(number)]
+        for ref in add_photos(user_trip, *files):
             request = queued(
                 user_trip,
                 knowledge.create_request(
@@ -1148,7 +1148,7 @@ def test_the_reconciliation_reads_the_trip_once_what_ever_the_queue(world, trip)
                 ),
             )
             production.enqueue(user_trip, request, (900, 600))
-            next_revision(user_trip)
+        next_revision(user_trip)
         with CaptureQueriesContext(connection) as captured:
             production.reconcile(user_trip)
         counts.append(len(captured))
