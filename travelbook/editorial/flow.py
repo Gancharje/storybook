@@ -284,6 +284,7 @@ def decide(
     repair_limit: int,
     replan_limit: int,
     missing: list | None = None,
+    in_force: Mapping | None = None,
 ) -> Decision:
     """What follows a review, from its issues and what was used of the bounds.
 
@@ -301,6 +302,11 @@ def decide(
     read again from the text in force): a source a repair has since cited is
     not missing any more, whatever the review's record says, and the words of
     the text being the same does not keep the repair from counting.
+
+    ``in_force`` is the text in force, when the caller has it read: a unit
+    whose write answers this review has spent its repair of this round on it,
+    and has no room for a second one -- the job that would carry it exists
+    already, and nothing would run.
     """
     uncited = list(review.missing) if missing is None else [str(ref) for ref in missing]
     # A remark that a protected source is missing stands only for what is
@@ -321,6 +327,10 @@ def decide(
     chosen: dict[UUID, dict] = {}
 
     def has_room(unit) -> bool:
+        if in_force is not None and unit.pk in in_force and in_force[unit.pk].answers_id == (
+            review.id
+        ):
+            return False  # its write answers this review: no second repair of the same one
         return unit.pk in chosen or repairs.get(unit.pk, 0) < repair_limit
 
     uncited_protected = []
@@ -336,11 +346,11 @@ def decide(
     for unit in ordered:
         own = mine.get(str(unit_ref(unit)), [])
         if unit.pk not in chosen:
-            if repairs.get(unit.pk, 0) >= repair_limit or not any(
+            if not has_room(unit) or not any(
                 issue["code"] in REWRITE_CODES and issue.get("severity") in REPAIR_SEVERITIES
                 for issue in own
             ):
-                continue  # nothing a rewrite cures, or written again as often as it may be
+                continue  # no room for a repair of this review, or nothing a rewrite cures
             chosen[unit.pk] = {"unit": unit, "carry": []}
         chosen[unit.pk]["issues"] = [*own, *_missing_issues(issues, chosen[unit.pk]["carry"])]
     if uncited_protected:
@@ -437,6 +447,18 @@ def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_fo
     return job
 
 
+def _still_missing(review: Review, in_force: Mapping) -> list[str]:
+    """What the review named missing that no text cites now: a repair has
+    cured what it cites, whatever the review's record says."""
+    cited = {
+        Ref.parse(ref)
+        for row in in_force.values()
+        for block in row.blocks.all()
+        for ref in block.component.request.source_refs
+    }
+    return [ref for ref in review.missing if Ref.parse(ref) not in cited]
+
+
 def _round_pending(trip, plan: EditorialPlan, answered, units, in_force: Mapping) -> bool:
     """Whether the round the text now completes still waits for a repair of
     its own: the review is asked for by the step that ends the round -- the
@@ -453,6 +475,8 @@ def _round_pending(trip, plan: EditorialPlan, answered, units, in_force: Mapping
         replans=replans_used(trip, plan.revision.number),
         repair_limit=repair_limit(),
         replan_limit=replan_limit(),
+        missing=_still_missing(last, in_force),
+        in_force=in_force,
     )
     return bool(pending_repairs(earlier, last, in_force))
 
@@ -654,7 +678,14 @@ def review_flow_handler(
         if last is not None:
             # What the last review decided, read again from the rows: the same
             # decision it made, whatever its own repairs did since.
-            earlier = decide(plan, last, repairs=repairs_used(units, before=last), **bounds)
+            earlier = decide(
+                plan,
+                last,
+                repairs=repairs_used(units, before=last),
+                missing=_still_missing(last, in_force),
+                in_force=in_force,
+                **bounds,
+            )
             pending = pending_repairs(earlier, last, in_force)
             if pending:
                 raise conflict(WAITING_MESSAGE)  # the repair that ends the round asks again
@@ -678,7 +709,12 @@ def review_flow_handler(
             # does not change the words, and what it cured is cured.
             review = reviewed
             decision = decide(
-                plan, review, repairs=repairs_used(units), missing=source.uncited, **bounds
+                plan,
+                review,
+                repairs=repairs_used(units),
+                missing=source.uncited,
+                in_force=in_force,
+                **bounds,
             )
         else:
             review = review_manuscript(
@@ -689,6 +725,7 @@ def review_flow_handler(
                 review,
                 repairs=repairs_used(units, before=review),
                 missing=source.uncited,
+                in_force=in_force,
                 **bounds,
             )
         return _follow(job.trip, plan, review, decision)
@@ -778,6 +815,8 @@ def _deciding_failure(trip, failed: list[Mapping], latest: Mapping[str, Mapping]
                 replans=replans_used(trip, plan.revision.number),
                 repair_limit=repair_limit(),
                 replan_limit=replan_limit(),
+                missing=_still_missing(last, in_force),
+                in_force=in_force,
             )
             pending = pending_repairs(decision, last, in_force)
         waiting = missing or bool(pending)
