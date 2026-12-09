@@ -162,6 +162,20 @@ class Migration(migrations.Migration):
                 name="gateway_ledger_frozen",
             ),
         ),
+        # One prepared row per logical call of one job (PR-06): a second
+        # worker that writes its own while another stands is refused by the
+        # database, and the gateway reads that as ``attempt_underway``. The
+        # rows of a call that belongs to no job stand outside this index:
+        # they are settled before the next is written, and the gate and the
+        # probe make one call at a time.
+        migrations.AddConstraint(
+            model_name="modelcall",
+            constraint=models.UniqueConstraint(
+                fields=["job", "operation", "request_fingerprint"],
+                condition=models.Q(("status", "prepared")),
+                name="gateway_call_one_prepared",
+            ),
+        ),
         migrations.AddConstraint(
             model_name="budgetledger",
             constraint=models.CheckConstraint(

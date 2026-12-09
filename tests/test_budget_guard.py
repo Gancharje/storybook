@@ -483,10 +483,28 @@ def test_a_reservation_is_made_once_and_money_moves_once(caps):
     guard = budget.BudgetGuard()
     call = row()
     guard.reserve(call)
-    with pytest.raises(RuntimeError):
-        guard.reserve(call)  # the same row again: a fault, and nothing moves
+    # (b) The same row again -- another end of it stands in its place: a
+    # retryable 429, of a code that is neither 409 nor 422 nor one that
+    # pauses a job, and nothing moves.
+    with pytest.raises(ApiError) as caught:
+        guard.reserve(call)
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    assert error.details["retry_after_seconds"] >= 1
     assert budget.current().reserved_usd == D("0.125")
     assert budget.current().paid_attempts == 1
+
+    # A row that was settled by a person while the attempt stood ready: the
+    # same refusal -- the row is not ours to reserve.
+    settled_other = row()
+    guard.reserve(settled_other)
+    ModelCall.objects.filter(pk=settled_other.pk).update(
+        status="failed", error_category="internal", actual_cost_usd=0, finished_at=call.created_at
+    )
+    with pytest.raises(ApiError) as caught:
+        guard.reserve(settled_other)
+    assert caught.value.code == "attempt_underway"
+    assert budget.current().paid_attempts == 2  # the refusal reserved nothing
 
     # A row the guard never reserved has nothing to settle.
     end(guard, row(), actual="0.01")

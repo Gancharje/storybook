@@ -1349,6 +1349,139 @@ def test_a_never_started_row_past_its_timeout_is_settled_and_the_call_gets_its_r
 
 
 @pytest.mark.django_db
+def test_a_second_prepared_row_of_one_key_is_refused(snapshot, trip):
+    """(PR-06) One prepared row per logical call of one job: the partial
+    unique index refuses the write of a second, and what the caller sees is
+    the retryable ``attempt_underway`` -- the row that stands is another
+    worker's attempt."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    fingerprint = completer.logical_key(
+        review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+    )
+    ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=fingerprint,
+        prompt_version=VERSION,
+        config_version=completer.config.version(),
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+    )
+    guard = Guard()
+    script = Scripted(answer(GOOD))
+
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    assert script.requests == []  # nothing was asked on another worker's attempt
+    assert ModelCall.objects.count() == 1  # the standing row, and no second one
+    assert guard.outcomes == []
+
+
+@pytest.mark.django_db
+def test_a_row_that_started_between_the_read_and_the_expiry_is_not_settled(
+    snapshot, trip, monkeypatch
+):
+    """(PR-06, ruling L2) The settlement of a never-started row holds to
+    ``started_at IS NULL``: a row that started between the read and the
+    settlement is not settled failed at 0 -- it was sent, its fate is
+    unknown, and the new call is refused ``attempt_underway``. Nothing was
+    asked by this run."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    row = ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=completer.logical_key(
+            review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+        ),
+        prompt_version=VERSION,
+        config_version=completer.config.version(),
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+    )
+    ModelCall.objects.filter(pk=row.pk).update(
+        created_at=timezone.now() - timedelta(seconds=transport.TEXT_TIMEOUT_SECONDS + 5)
+    )
+    real_now = completer.timezone.now
+    started = []
+
+    def now():
+        moment = real_now()
+        if not started:
+            # The start write of the worker that holds the row, between the
+            # read of the count and the settlement of the expiry.
+            started.append(moment)
+            ModelCall.objects.filter(pk=row.pk).update(started_at=moment)
+        return moment
+
+    monkeypatch.setattr(completer.timezone, "now", now)
+    guard = Guard()
+    script = Scripted(answer(GOOD))
+
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    assert error.details["retry_after_seconds"] > 0
+    assert script.requests == []
+    kept = ModelCall.objects.get(pk=row.pk)
+    assert kept.started_at is not None and kept.status == "prepared"  # not ours to settle
+    assert guard.outcomes == []
+
+
+@pytest.mark.django_db
+def test_the_unknown_fate_the_caller_reads_is_the_row_that_was_sent(snapshot, trip):
+    """(PR-06, ruling L3) The refusal of an expired row names the row that
+    was SENT and never answered -- its id is in the details, so a person can
+    find what may have been billed; a row that was never started was settled
+    failed at 0, and is not the fate the caller asks about."""
+    job = a_job(trip)
+    model = config.model_for("l5_review")
+    sent = ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=completer.logical_key(
+            review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+        ),
+        prompt_version=VERSION,
+        config_version=completer.config.version(),
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+    )
+    # Started, and past its timeout: the wait is counted from started_at,
+    # so the start itself must be older than the timeout of the transport.
+    ModelCall.objects.filter(pk=sent.pk).update(
+        created_at=timezone.now() - timedelta(seconds=transport.TEXT_TIMEOUT_SECONDS + 30),
+        started_at=timezone.now() - timedelta(seconds=transport.TEXT_TIMEOUT_SECONDS + 5),
+    )
+    guard = Guard()
+    script = Scripted(answer(GOOD))
+
+    with pytest.raises(ApiError) as caught:
+        asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
+    assert error.details["model_call_id"] == str(sent.id)  # the one that was sent
+    kept = ModelCall.objects.get(pk=sent.pk)
+    assert (kept.status, kept.error_category) == ("unknown", "timeout")
+    assert kept.actual_cost_usd is None  # held until a person ends it
+    assert [outcome["status"] for outcome in guard.outcomes] == ["unknown"]
+    assert script.requests == []
+
+
+@pytest.mark.django_db
 def test_a_row_settled_between_the_reserve_and_the_request_is_not_asked(snapshot, trip):
     """The write that starts the attempt holds to the row it saw: a row that
     was settled meanwhile is no longer ours to ask, and no request is

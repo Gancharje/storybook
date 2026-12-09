@@ -429,16 +429,34 @@ class BudgetGuard:
     def reserve(self, call: ModelCall) -> None:
         """One transaction: the row is locked, every cap is checked against
         what counts for it plus the estimate of the call, and -- only when
-        all of them have room -- the estimate is added to ``reserved_usd``.
-        A refusal changes nothing. The call's row gets its stage and the
-        moment it was reserved; a row that was reserved already, or that is
-        no longer prepared, is a fault and reserves nothing."""
+        all of them have room -- the reservation (the estimate with its
+        margin, ruling M6) is added to ``reserved_usd``. A refusal of the
+        caps changes nothing. A row that was reserved already, or that is no
+        longer prepared -- a person or another worker has it -- is refused
+        with a retryable 429 (ruling b: a code that is neither 409 nor 422
+        nor one that pauses a job), naming the wait; the job runner asks
+        again and the attempt it made is its own."""
         stage = STAGE.get()
         with transaction.atomic():
             row = _locked()
             kept = ModelCall.objects.select_for_update().filter(pk=call.pk).first()
             if kept is None or kept.reserved_at is not None or kept.status != Status.PREPARED:
-                raise RuntimeError("A model call is reserved once, while it is prepared.")
+                raise ApiError(
+                    # The word of the gateway for "another end of this call
+                    # stands in its place": the row was settled already, or
+                    # is with another worker. Nothing was reserved here.
+                    "attempt_underway",
+                    "Another end of this model call stands in its place; nothing was "
+                    "reserved. The call is asked again after the wait it names.",
+                    THROTTLED,
+                    {
+                        "model_call_id": str(call.pk),
+                        "retry_after": 1.0,
+                        "retry_after_seconds": 1.0,
+                    },
+                    retryable=True,
+                    job_id=None if call.job_id is None else str(call.job_id),
+                )
             # What is held is the reservation (ruling M6): the estimate with
             # its margin, which is also what counted against the caps and
             # what the freeze compares against.
