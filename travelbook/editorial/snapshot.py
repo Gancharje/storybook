@@ -189,10 +189,12 @@ def build(trip, *, revision: int | None = None) -> Built:
         if record.hero_ref:
             heroes.append(record.hero_ref)
 
-    claims = [
-        _claim_row(claim, str(knowledge_refs.claim_ref(claim)), state, placed)
-        for claim in reading.claims_in_force(trip)
-    ]
+    claims: list[dict[str, Any]] = []
+    claim_refs: list[str] = []
+    for claim in reading.claims_in_force(trip):
+        ref = str(knowledge_refs.claim_ref(claim))
+        claim_refs.append(ref)
+        claims.append(_claim_row(claim, ref, state, placed))
 
     memory_rows = reading.memories_of(trip)
     memories = [_memory_row(memory, state, placed) for memory in memory_rows if memory.active]
@@ -213,7 +215,13 @@ def build(trip, *, revision: int | None = None) -> Built:
     held_memories = frozenset(
         str(knowledge_refs.memory_ref(memory)) for memory in memory_rows if memory.active
     )
-    in_force = frozenset(asset_refs) | frozenset(answer_refs) | held_memories
+    # The claims in force count as records of the corpus, as the photos, the
+    # answers and the memories do (SN1): an excluded claim stands in the
+    # corpus and stands out of the book, so it is named among the excluded
+    # references, and no diagnostic says of it what is not true.
+    in_force = (
+        frozenset(asset_refs) | frozenset(answer_refs) | frozenset(claim_refs) | held_memories
+    )
     protected, excluded = _person_refs(state, heroes, in_force, placed)
 
     document: dict[str, Any] = {

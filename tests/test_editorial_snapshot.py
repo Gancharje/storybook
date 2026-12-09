@@ -307,6 +307,36 @@ def test_a_photo_without_an_accepted_analysis_is_named(book):
     ]
 
 
+def test_an_excluded_claim_is_in_excluded_refs_and_named_by_no_diagnostic(fresh):
+    """A claim the person excluded stands in the corpus and stands out of the
+    book: it is named among the excluded references, like a memory is, and no
+    diagnostic says of it what is not true (SN1)."""
+    book = fresh
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    ref = str(knowledge_refs.claim_ref(claim))
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash=KEY,
+    )
+    document = snapshot.build(book.trip).document
+    assert ref in document["excluded_refs"]
+    assert document["coverage"]["diagnostics"] == []
+    assert ref in {row["id"] for row in document["claims"]}
+
+
 # --- What is sent, and what is not ---------------------------------------------------
 
 
