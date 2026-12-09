@@ -60,14 +60,19 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 
 # The most output a call asks the provider for, by operation: sent as the
 # completion bound (so that a runaway output is cut off, and refused) and
-# reserved before the call. L1 is the planning value of the handoff (spec/07:
-# 2270 input + 500 output per photo); the barrier makes no call at all (it
+# reserved before the call. L1 was the handoff's planning value (spec/07:
+# 2270 input + 500 output per photo) until the live gate of 2026-12-10 (run
+# 4) showed 500 cutting off a complete, correct answer inside its fifth
+# object -- about 110 tokens per object in the trip's language, so a full
+# list does not fit -- and ending the photo FAILED; ruled 2000, with the L1
+# prompt (a new version) stating the size the answer is asked for: at most 8
+# observations, 8 objects, 3 requests. The barrier makes no call at all (it
 # counts), so it has no bound here. The others are PR-06 planning values
 # that leave room for a full answer -- an output cut off is refused, so a
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
 OUTPUT_TOKENS = {
-    "l1": 500,
+    "l1": 2_000,
     "l2": 8000,
     "l3": 8000,
     "l4": 8000,

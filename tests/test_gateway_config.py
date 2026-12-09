@@ -277,7 +277,12 @@ def test_a_call_that_cannot_be_estimated_is_refused_before_it_is_made(snapshot, 
 
 
 def test_the_output_bounds_are_the_planning_values():
-    assert config.output_bound("l1") == 500
+    # Ruling N1 of the live gate of 2026-12-10 (run 4): five objects took the
+    # whole 500, the answer was cut off and the photo ended FAILED; 2000 is
+    # the ruled bound (ADR-0037). Pinned by the constant: the reservation and
+    # the estimated cost derive from it, never from a literal.
+    assert config.OUTPUT_TOKENS["l1"] == 2000
+    assert config.output_bound("l1") == config.OUTPUT_TOKENS["l1"]
     assert config.TEXT_OPERATIONS == ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
     assert set(config.OUTPUT_TOKENS) >= set(config.TEXT_OPERATIONS)
     assert all(bound >= 100 for bound in config.OUTPUT_TOKENS.values())
