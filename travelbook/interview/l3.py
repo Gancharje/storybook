@@ -779,7 +779,9 @@ def within_budget(context: Mapping[str, Any], *, budget: int | None = None) -> S
                 "invalid_input",
                 f"The input of the plan does not fit one call: {size} bytes and the "
                 f"budget is {budget} ({BUDGET_SETTING}); the last rung of the "
-                "compaction leaves the topics and the identifiers only.",
+                "compaction leaves the topics and the identifiers only. The trip "
+                "waits in planning_interview until the operator raises "
+                f"{BUDGET_SETTING} or lowers what a plan is asked for.",
                 UNPROCESSABLE,
                 {"bytes": size, "budget": budget},
             )
