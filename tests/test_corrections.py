@@ -1,0 +1,454 @@
+"""The commands of the person over the records of a trip (PR-15):
+``knowledge.corrections`` -- what it stores, what it refuses, and what it
+names as out of force.
+
+The trip is real (``tests.test_interview_kit``): its photos analysed and
+grouped by the real jobs of L1 and L2, its plan applied from the synthetic
+fixtures, its memory made from a story the person gave through the interview
+itself. The request rows a correction excludes are written as the tests' own
+stand-in for the producers (PR-19 owns their lifecycle). No model is called.
+"""
+
+import pytest
+
+from tests import l4 as mine
+from tests.l3 import PROVENANCE
+from tests.test_interview_kit import Book, new_key
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from travelbook.catalog.models import ComponentRequest
+from travelbook.core.errors import ApiError
+from travelbook.interview import services as interview
+from travelbook.interview.models import Answer
+from travelbook.knowledge import corrections
+from travelbook.knowledge import refs as knowledge_refs
+from travelbook.knowledge import services as knowledge
+from travelbook.knowledge.models import Correction, Memory, Plan
+from travelbook.trips import services as trips
+
+pytestmark = pytest.mark.django_db
+
+STORY = "Долго ждали на вокзале, и поезд пришёл ночью."
+FIX = "На самом деле мы уехали только утром следующего дня."
+
+
+@pytest.fixture
+def book(trip):
+    """The trip of the kit, with the plan of ``pe-07`` in force."""
+    planned = Book(trip).begin()
+    planned.plan(planned.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    return planned
+
+
+@pytest.fixture
+def fresh(trip):
+    """The trip of the kit with no plan yet: a plan of the test's own is the
+    first one, and is written as the model answered it."""
+    return Book(trip).begin()
+
+
+def story_of(book) -> str:
+    """A story the person gave through the interview itself; its reference."""
+    kept = interview.story(book.trip, text=STORY, idempotency_key=new_key())
+    return f"answer:{kept['answer_id']}"
+
+
+def memory_of(book, answer_ref: str) -> Memory:
+    """A memory in force made from that story, the way L4 records one. It is
+    the memory the fixtures name ``memory:m01``: the first of the trip."""
+    memory = knowledge.record_memory(
+        book.trip,
+        summary="Дорога домой",
+        answer_refs=[answer_ref],
+        claims=[],
+        topic_refs=[book.aliases["topic:food"]],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    book.aliases.setdefault("memory:m01", str(knowledge_refs.memory_ref(memory)))
+    return memory
+
+
+def memory_ref(memory) -> str:
+    return str(knowledge_refs.memory_ref(memory))
+
+
+def refused(call, code: str, status: int):
+    """The call is refused with the code and the status named."""
+    with pytest.raises(ApiError) as caught:
+        call()
+    assert (caught.value.code, caught.value.status) == (code, status), caught.value.payload()
+    return caught.value
+
+
+def held(book_or_trip):
+    """The trip, whether the test named the trip or the kit's ``Book``."""
+    return getattr(book_or_trip, "trip", book_or_trip)
+
+
+def correct(book_or_trip, target_ref: str, text: str = FIX, **given) -> dict:
+    return corrections.create(
+        held(book_or_trip),
+        action="correct",
+        target_ref=target_ref,
+        text=text,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+        **given,
+    )
+
+
+def exclude(book_or_trip, target_ref: str) -> dict:
+    return corrections.create(
+        held(book_or_trip),
+        action="exclude",
+        target_ref=target_ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+
+
+# --- What a command stores -------------------------------------------------------
+
+
+def test_a_correction_is_written_once_in_the_revision_it_makes(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    at = book.trip.current_revision
+    receipt = correct(book, memory_ref(memory))
+    assert receipt["revision"] == at + 1
+    book.trip.refresh_from_db()
+    assert book.trip.current_revision == at + 1
+    row = Correction.objects.get(trip=book.trip)
+    assert (row.action, row.target_ref, row.text) == ("correct", memory_ref(memory), FIX)
+    assert row.revision.number == at + 1
+    # Written once, like every word of the person.
+    with pytest.raises(RuntimeError):
+        row.text = "другие слова"
+        row.save()
+
+
+def test_the_original_stands_and_the_correction_rides_alongside(book):
+    answer_ref = story_of(book)
+    correct(book, answer_ref)
+    stored = Answer.objects.get(pk=answer_ref.removeprefix("answer:"), trip=book.trip)
+    assert stored.text == STORY  # the words of the person, exactly as they were given
+
+
+# --- What a command refuses --------------------------------------------------------
+
+
+def test_a_correction_carries_words_and_the_other_commands_say_nothing(book):
+    answer_ref = story_of(book)
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="correct",
+            target_ref=answer_ref,
+            text="   ",
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid_input",
+        422,
+    )
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="exclude",
+            target_ref=answer_ref,
+            text="прочь",
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid",
+        400,
+    )
+
+
+def test_a_command_of_no_kind_is_refused(book):
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="protect",
+            target_ref=str(knowledge_refs.claim_ref(claim)),
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid",
+        400,
+    )
+    refused(
+        lambda: correct(book, book.uploads[0]),  # a photo: nothing to correct in it
+        "invalid",
+        400,
+    )
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="expunge",
+            target_ref=book.uploads[0],
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid",
+        400,
+    )
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="exclude",
+            target_ref="not-a-ref",
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid",
+        400,
+    )
+
+
+def test_the_words_must_be_storable_and_short_enough(book):
+    answer_ref = story_of(book)
+    caught = refused(
+        lambda: corrections.create(
+            book.trip,
+            action="correct",
+            target_ref=answer_ref,
+            text="не было\u0000такого",
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid_input",
+        422,
+    )
+    assert "U+0000" in caught.details["text"][0]
+    limit = trips.limits_of(book.trip).max_story_chars
+    refused(
+        lambda: corrections.create(
+            book.trip,
+            action="correct",
+            target_ref=answer_ref,
+            text="слово " * (limit // 6 + 2),
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        ),
+        "invalid_input",
+        422,
+    )
+
+
+def test_a_record_of_another_trip_is_not_found(trip):
+    """The trip of another person holds records of its own; from this trip the
+    command names nothing at all (404), whoever owns the other trip."""
+    other = Book(trips.create_trip(trip.owner, language="ru", consent=True)).begin()
+    memory = knowledge.record_memory(
+        other.trip,
+        summary="Чужая дорога",
+        answer_refs=[story_of(other)],
+        claims=[],
+        topic_refs=[other.aliases["topic:food"]],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    refused(lambda: correct(trip, memory_ref(memory)), "not_found", 404)
+
+
+def test_a_record_out_of_force_is_conflict(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    exclude(book, answer_ref)
+    refused(lambda: correct(book, memory_ref(memory)), "conflict", 409)
+
+
+def test_a_stale_revision_is_conflict_and_writes_nothing(book):
+    answer_ref = story_of(book)
+    at = book.trip.current_revision
+    refused(lambda: correct(book, answer_ref, expected_revision=1), "conflict", 409)
+    assert book.trip.current_revision == at
+    assert Correction.objects.filter(trip=book.trip).count() == 0
+
+
+# --- What a command takes out of force ----------------------------------------------
+
+
+def test_a_corrected_answer_takes_its_memories_out_of_force(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    other = memory_of(book, story_of(book))  # a memory of another story stands
+    receipt = correct(book, answer_ref)
+    memory.refresh_from_db()
+    other.refresh_from_db()
+    assert memory.active is False
+    assert other.active is True
+    assert receipt["invalidated"]["memories"] == [memory_ref(memory)]
+
+
+def test_an_excluded_answer_takes_its_memories_out_of_force(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    exclude(book, answer_ref)
+    memory.refresh_from_db()
+    assert memory.active is False
+
+
+def request_of(trip, *, subject_ref, scope_ref, source_refs, status="candidate"):
+    """A request as a producer stands it (PR-19 owns the lifecycle; here the
+    test writes the rows a correction must find)."""
+    return ComponentRequest.objects.create(
+        trip=trip,
+        revision=trip.revisions.get(number=trip.current_revision),
+        producer="L4",
+        type="V08",
+        role="scene",
+        subject_ref=subject_ref,
+        scope_ref=scope_ref,
+        source_refs=source_refs,
+        payload={"description": "Сцена вокзала"},
+        visual_constraints=[],
+        dependencies=[],
+        allowed_representation="",
+        status=status,
+        spec_version="1.0",
+        priority="normal",
+        description="Вокзал ночью",
+    )
+
+
+def test_a_correction_excludes_the_requests_that_cited_it(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    citation = request_of(
+        book.trip,
+        subject_ref=memory_ref(memory),
+        scope_ref=memory_ref(memory),
+        source_refs=[answer_ref],
+    )
+    kept = request_of(
+        book.trip,
+        subject_ref=book.uploads[0],
+        scope_ref=book.aliases["topic:food"],
+        source_refs=[book.uploads[0]],
+    )
+    receipt = correct(book, memory_ref(memory))
+    citation.refresh_from_db()
+    kept.refresh_from_db()
+    assert citation.status == "excluded"
+    assert kept.status == "candidate"
+    assert len(receipt["invalidated"]["requests"]) == 1
+
+
+def test_a_corrected_memory_takes_the_plans_that_used_it_out_of_force(fresh):
+    """A funnel about the memory stands in a plan made for the corpus the
+    memory was part of; corrected, the memory makes that plan one for a corpus
+    that no longer stands (the acceptance of the card)."""
+    book = fresh
+    memory = memory_of(book, story_of(book))
+    context = book.fixtured("context.json")
+    book.plan(
+        context["funnels"][0],
+        context["funnels"][1],
+        book.fixtured("pe-09.json")["funnels"][0],
+        active=["f01"],
+        backlog=["m01"],
+    )
+    plan = Plan.objects.get(trip=book.trip, funnels__local_id="m01")
+    assert plan.status == "accepted"
+    receipt = correct(book, memory_ref(memory))
+    assert receipt["invalidated"]["plans"] == [str(plan.id)]
+    assert corrections.invalidated_plans(book.trip) == [plan]
+
+
+def test_a_protection_and_its_withdrawal_take_nothing_out_of_force(book):
+    memory = memory_of(book, story_of(book))
+    ref = memory_ref(memory)
+    for action in ("protect", "unprotect"):
+        corrections.create(
+            book.trip,
+            action=action,
+            target_ref=ref,
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        )
+    assert corrections.invalidated_plans(book.trip) == []
+    state = corrections.state(book.trip)
+    assert ref not in state.protected
+    assert ref in state.withdrawn
+
+
+def test_the_state_folds_the_rows_in_the_order_they_were_written(book):
+    memory = memory_of(book, story_of(book))
+    ref = memory_ref(memory)
+    corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    corrections.create(
+        book.trip,
+        action="unprotect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    exclude(book, ref)
+    state = corrections.state(book.trip)
+    assert ref in state.protected  # the last protection stands
+    assert ref in state.excluded  # an exclusion has no way back
+    assert state.corrected == {}
+
+
+def test_a_hero_is_withdrawn_by_name(book):
+    """A hero the person chose is protected by the choosing alone; the
+    withdrawal names the photo, and the protection is gone (AC13)."""
+    mine.walk(book)
+    heroes = [row.hero_ref for row in Answer.objects.filter(trip=book.trip) if row.hero_ref]
+    assert len(heroes) == 1
+    corrections.create(
+        book.trip,
+        action="unprotect",
+        target_ref=heroes[0],
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    assert corrections.state(book.trip).withdrawn == frozenset({heroes[0]})
+
+
+def test_an_already_excluded_request_is_not_taken_again(book):
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    citation = request_of(
+        book.trip,
+        subject_ref=memory_ref(memory),
+        scope_ref=memory_ref(memory),
+        source_refs=[answer_ref],
+        status="excluded",
+    )
+    receipt = correct(book, memory_ref(memory))
+    assert receipt["invalidated"]["requests"] == []
+    citation.refresh_from_db()
+    assert citation.status == "excluded"

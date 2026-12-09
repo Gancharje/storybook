@@ -60,6 +60,12 @@ REQUEST_SCOPE_KINDS = (*SCOPE_KINDS, "unit")
 # The producers that are the four reading layers; L5 is the one that writes.
 LAYER_PRODUCERS = (Producer.L1, Producer.L2, Producer.L3, Producer.L4)
 
+# The statuses a request can still be chosen from (a snapshot of L5 carries
+# exactly these), and the status a command of the person leaves behind when it
+# takes a request out of the book (PR-15).
+SELECTABLE = (RequestStatus.CANDIDATE, RequestStatus.APPROVED)
+EXCLUDED = RequestStatus.EXCLUDED
+
 # The longest text a component holds, as the payload contract says of T01–T10.
 TEXT_MAX_LENGTH = 12_000
 # The longest "allowed representation" the request table holds.
@@ -322,9 +328,11 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
 
 __all__ = [
     "ALLOWED_REPRESENTATION_MAX_LENGTH",
+    "EXCLUDED",
     "LAYER_PRODUCERS",
     "PAYLOAD_REFS",
     "REQUEST_SCOPE_KINDS",
+    "SELECTABLE",
     "TEXT_MAX_LENGTH",
     "add_text",
     "create_checked_request",
