@@ -588,6 +588,88 @@ def test_make_plan_refuses_an_unstamped_snapshot_before_the_model_is_asked(trip)
     assert EditorialPlan.objects.count() == 0
 
 
+def test_the_stamp_error_of_a_revision_only_mismatch_says_what_it_was(trip):
+    """A snapshot stamped for another revision, of the right trip: the
+    message says it was not built for the trip and revision of this plan,
+    and the two revisions are named."""
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=2))
+    with pytest.raises(ApiError) as caught:
+        services.apply_plan(
+            trip,
+            handoff.example("l5_plan"),
+            source=source,
+            model_call_id=CALL,
+            expected_revision=1,
+        )
+    assert caught.value.message == (
+        "The snapshot was not built for the trip and revision of this plan."
+    )
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+
+
+def test_a_local_id_in_two_spellings_is_refused_by_the_service(trip):
+    """The service refuses on its own road what the validators refuse: one
+    local id declared twice, in two spellings, is a problem at the second
+    declaration, and nothing is stored."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+    plan = rich_plan()
+    plan["units"][1]["local_id"] = str(uuid.UUID(hex_id))
+    plan["units"][1]["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+    plan["units"][4]["local_id"] = hex_id
+
+    problems = refused(
+        services.apply_plan,
+        trip,
+        plan,
+        source=build_input(Snapshot(rich(), trip_id=trip.pk, revision=1)),
+        model_call_id=CALL,
+        expected_revision=1,
+    )
+    assert codes(problems) == [("$.units[4].local_id", "duplicate_local_id")]
+    assert EditorialPlan.objects.count() == 0
+    assert NarrativeUnit.objects.count() == 0
+
+
+def test_an_omitted_record_may_be_named_in_the_exclusions_of_a_manifest(trip, registry):
+    """What the manifest shows may be named: the references the owners
+    refused are named in it, and the plan may say it left them out. In the
+    text of a unit the same reference is refused as before."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "m02")
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", gone)
+    unprotected = a_large_snapshot() | {"protected_refs": ["asset:p03"]}
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert view.omitted == {Ref("memory", "m02")}
+    source = build_input(view, budget=half_of(unprotected))
+    assert source.input_mode == "manifest"
+
+    plan = rich_plan()
+    # The story is named in the plan of the fixture wherever it stands: the
+    # unit is scoped to it and its text is about it. What the owners refused
+    # may be named only where the plan says it left the candidate out, so
+    # the unit reads elsewhere first.
+    turn = plan["units"][2]
+    turn["scope_ref"] = "topic:food"
+    turn["texts"][0]["subject_ref"] = "topic:food"
+    turn["texts"][0]["scope_ref"] = "topic:food"
+    turn["protected_refs"] = []
+    plan["exclusions"].append({"ref": "memory:m02", "reason": "История вне книги."})
+    assert source.problems(plan) == []
+    stored = services.apply_plan(trip, plan, source=source, model_call_id=CALL, expected_revision=1)
+    assert {"ref": "memory:m02", "reason": "История вне книги."} in stored.exclusions
+
+    cited_plan = copy.deepcopy(plan)
+    cited_plan["units"][1]["source_refs"].append("memory:m02")
+    assert [problem.code for problem in source.problems(cited_plan)] == ["new_ref"]
+
+    scoped_plan = copy.deepcopy(plan)
+    scoped_plan["units"][2]["scope_ref"] = "memory:m02"
+    assert [problem.code for problem in source.problems(scoped_plan)] == ["new_ref"]
+
+
 def test_a_redelivery_with_another_input_answers_the_plan_of_the_job(trip):
     """The job is the identity of the plan: a redelivery whose input hashes
     differently is answered with the plan the job made, and nothing new is
@@ -1154,6 +1236,26 @@ def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     sent = json.loads(prompt.user)
     assert sent["trip_context"] == []
     assert "answer:t01" not in prompt.user and "Ехали на четыре дня" not in prompt.user
+
+
+def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, registry):
+    """The trip context is a list of answer rows; a shape the omission
+    cannot read leaves the refused record standing in it, and the snapshot
+    is refused rather than sent."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "t01")
+
+    registry._resolvers.pop("answer", None)
+    registry.register("answer", gone)
+    shaped = rich() | {"trip_context": {"answer_ref": "answer:t01", "text": "Ехали на четыре дня."}}
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: shaped)(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["path"] == "$.trip_context"
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
 
 
 def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry):

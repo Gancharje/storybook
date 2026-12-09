@@ -111,13 +111,13 @@ def _checked_stamp(source: PlanInput, trip, expected_revision: int) -> None:
     if view.trip_id is None or view.revision is None:
         raise unprocessable(
             "invalid_input",
-            f"{SNAPSHOT_MESSAGE} This one names no trip and no revision.",
+            f"{SNAPSHOT_MESSAGE} This one names no trip or no revision.",
             {"revision": None, "expected_revision": expected_revision},
         )
     if view.trip_id != trip.pk or view.revision != expected_revision:
         raise unprocessable(
             "invalid_input",
-            "The snapshot names another trip than the plan is made for.",
+            "The snapshot was not built for the trip and revision of this plan.",
             {"revision": view.revision, "expected_revision": expected_revision},
         )
 
