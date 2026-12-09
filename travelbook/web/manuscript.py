@@ -468,9 +468,7 @@ def narrate(state: dict, text: dict) -> dict:
                 "number": unit["order"] + 1,
                 "label": text["kinds"].get(unit["kind"], unit["kind"]),
                 "version": (
-                    text["text_version"].format(number=unit["number"])
-                    if unit["number"]
-                    else ""
+                    text["text_version"].format(number=unit["number"]) if unit["number"] else ""
                 ),
                 "written": unit["written"],
                 "blocks": unit["blocks"],

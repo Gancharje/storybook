@@ -32,9 +32,9 @@ from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
 from travelbook.editorial import flow, manuscript, reviewing, services, writing
 from travelbook.editorial.assembly import build_input
-from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
