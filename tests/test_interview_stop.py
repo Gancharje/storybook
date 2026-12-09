@@ -186,7 +186,8 @@ def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
     """The plan is in force and the interview is stopped, but the walk has
     nothing left to show: the prompt that waited is stale for good and the
     budget of steps is spent. Resuming it would end the interview at once, so
-    it is refused -- by the walk's own answer -- and changes nothing."""
+    it is refused -- by the walk's own answer, the room test, with the plan
+    in force -- and changes nothing."""
     shown = current(spicy)
     say(spicy, shown, option_ids=["s1_taste"])
     services.stop(spicy.trip)
@@ -198,9 +199,12 @@ def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
     revisions = spicy.trip.revisions
     tighter = {
         **revisions.get(number=spicy.trip.current_revision).limits,
-        "max_system_steps": 2,
+        "max_system_steps": 5,
     }
     revisions.filter(number=spicy.trip.current_revision).update(limits=tighter)
+    # Pinned premise: the plan holds its one funnel under the tightened
+    # budget, so the refusal below is the room test, not a missing plan.
+    assert services.planning.in_force(spicy.trip) is not None
     before = counts(spicy.trip)
 
     error = refused(services.resume, "conflict", 409, spicy.trip)
@@ -237,6 +241,9 @@ def test_the_state_does_not_offer_a_resume_the_walk_has_no_room_for(spicy):
         "max_system_steps": STEPS,
     }
     revisions.filter(number=spicy.trip.current_revision).update(limits=tighter)
+    # Pinned premise: "no plan in force" refuses the same way "no room" does;
+    # here the plan is in force, and the refusal below is the room's.
+    assert services.planning.in_force(spicy.trip) is not None
     services.stop(spicy.trip)
 
     state = services.state(spicy.trip)
