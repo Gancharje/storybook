@@ -603,7 +603,7 @@ def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_te
     # The repair of the second unit dropped the citation its review had read:
     # that is another text, so the first plan's round asked its own review,
     # and the review that asked for the new plan is that round's.
-    first_review, replans_round = Review.objects.filter(plan=first_plan).order_by("number")
+    _first_review, replans_round = Review.objects.filter(plan=first_plan).order_by("number")
     assert replan.payload == {"replan_of": str(replans_round.id)}
     assert (second_plan.number, second_plan.supersedes_id) == (2, first_plan.id)
     assert replan.result["replan_of"] == replan.payload["replan_of"]
@@ -1100,7 +1100,10 @@ def test_a_retry_of_a_job_is_answered_anew_even_when_a_run_stored_an_answer():
     model = jobs_standin.Scripted({("l5_write", "global"): [written.the_first(), another_title()]})
     prompt = SimpleNamespace(operation="l5_write", selector="global")
     job = SimpleNamespace(id="job-1", attempts=1)
-    call = lambda: model(prompt, trip=None, job=job, validate=lambda _output: [])
+
+    def call():
+        return model(prompt, trip=None, job=job, validate=lambda _output: [])
+
     first = call()
     assert call() is first  # re-entry inside one run: the run's own answer
     assert model.asked == [("l5_write", "global")]

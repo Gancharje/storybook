@@ -676,7 +676,7 @@ def approve(
     of the trip finds nothing here (404). A request sent again under its key
     is read under the lock of the trip and gets the answer that was kept.
     """
-    flow, manuscript, reviewing = _flow()
+    flow, _manuscript, reviewing = _flow()
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
     ack_review = _acknowledged_review(acknowledge_review)

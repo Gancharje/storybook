@@ -150,10 +150,102 @@ of the state; fixed with that key, the file green.
 Eleven commits on the branch for the round, one per group, each green in the
 tests it touched; the counts per group are in `PROGRESS.md`.
 
+## Fourth round: the rulings T1–T10 (the fourth review said FIX FIRST)
+
+The fourth review found 2 high, 3 medium and 12 low; the round applies the
+Lead's rulings T1–T10, one commit per group, on the same branch. The Bandit
+finding of CI on `8d67da6` (run 48223679508, the `security` job): B613 —
+`_BIDI_CONTROLS` held the nine bidirectional controls as LITERAL characters
+in `travelbook/contracts/checks.py:29`. Fixed by `5a06ed1`: the nine
+controls written as escapes, exactly PR-08's rule (the lane's copy had held
+eight — U+202C was missing and is added there). CI on `5a06ed1`: run
+48228633075.
+
+- T1 (H1, two workers overlap and the round never gets its review): the
+  write handler re-reads `manuscripts_in_force(plan)` after its own write
+  and decides the round's end on that view. Committed by the interrupted
+  round as `8385823` and verified against the ruling by this round. Tests:
+  `test_two_overlapping_first_writes_still_ask_for_the_review`,
+  `test_two_overlapping_repairs_still_ask_for_the_round_s_review` (the
+  `on_call` interleaving, a repair finishing during the other's call).
+- T2 (H2, the way out of a proven block does not work): `still_missing` is
+  the review of the words in force. Committed as `ffef8ba`, verified.
+  Test: `test_the_protection_removed_the_block_does_not_follow_to_the_next_revision`.
+- T3 (M1, another layer's job becomes the state): `flow_status` filters
+  `running`, `failed` and `latest` by this layer's `OPERATIONS` and reads
+  the queue through `jobs_of(trip)`. Committed as `4e82d88`, verified.
+  Test: `test_another_operation_s_jobs_are_not_the_manuscript_s`.
+- T4 (M2, a same-words repair that changes citations): every block's
+  `source_refs` enter `text_hash`, so a citation-only change gets its own
+  review; `approve` opens only for `ready` or `blocked`; ADR-0047 records
+  that this reverses the second review's note. Commit `ec07c7d`. Test:
+  `test_a_repair_that_only_adds_its_citation_gets_its_own_review`
+  (seen red without the fix: only one review row existed).
+- T5 (M3): `normalize` drops every character of the category Cf before the
+  comparison. Commit `ad75413`. Tests: the soft hyphen in
+  `test_what_an_exact_quote_is` and the joiner case of
+  `test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original`
+  (both seen red without the fix).
+- T8 (the stand-in replays per job, not per run): `job.attempts` enters the
+  replay key. Commit `6850551`. Test:
+  `test_a_retry_of_a_job_is_answered_anew_even_when_a_run_stored_an_answer`
+  (seen red without the fix: the retry replayed the stored answer); the
+  missing-protected page test feeds its answers per run now.
+- T9 (the lows), commit `fe29e54`: L1 one filter (`_open_remarks`) is the
+  gate's list and the page names the same ids; L2 a bare float
+  `acknowledge_issues=1.5` is 400 (service and API, red seen); L3 `approve`
+  and the state take the review of the words (`review_of_words`), the state
+  settles a text back to earlier words on that review's decision read with
+  every repair made (red seen:
+  `test_the_approval_of_a_text_back_to_earlier_words_binds_that_review`);
+  L4 a same-words second repair does not stall with
+  `L5_MAX_REPAIRS_PER_UNIT` of 2 (`test_a_same_words_second_repair_does_not_stall_the_round`);
+  L5 the constraint checks an array of STRINGS (model and migration 0003
+  through `db.json_array_of_strings` — `jsonb_path_exists`, for a CHECK of
+  PostgreSQL holds no subquery), tests forward and reverse (red seen: the
+  first version of the test tripped the trip+revision uniqueness, so the
+  reverse row is made for another trip);
+  L8 `error.details` guarded where a 409 may carry no details; L9 the words
+  of an answer another unit cites are no invention — the comparison is with
+  every `source.originals` (red seen:
+  `test_a_quote_of_an_answer_another_unit_cites_is_no_invention`);
+  L11 the nine bidirectional controls, one test for each
+  (`test_each_bidirectional_control_is_refused`); L12 `flow_status`
+  honours `revision` (test), a paused step is named with its action (test,
+  red seen), the round's ask tolerates a 409 of a retry another step won
+  and re-reads the job (test), the local `named` that shadowed the import
+  is renamed.
+- T6 (E6, the construction test cannot fail): a title set in quotation
+  marks is written through the writer's road and the test demands the
+  refusal at the write or a naming issue of the review — it fails were the
+  writer to store it and the code to say nothing. Commit `d6711c1`.
+- T7 (E4, the stand-in pinned to main, as far as this lane can): the
+  stand-in pinned by literals copied from main — the values of `Status` in
+  their order, `FIELDS` in its order, `retry` per status, `enqueue`
+  answering the same job with `made` false in every status. Commit
+  `f2e93c3`. Known-not-done on this lane: the real-runner flow test (plan,
+  write, review, approve through `travelbook.jobs.runner`), the T1 race on
+  the real runner, and the shape test `tests/test_jobs_standin_shape.py`
+  parametrized over the real services and the stand-in.
+- T10: the records — ADR-0047 trued (the payload and the result are no
+  hook; `flow_status` reads `jobs_of(trip)` and counts from its rows; the
+  integration item 2 is done on this lane; the ask of a round tolerates the
+  409 of a retry another step won), the stale-review comments of `flow.py`
+  trued, this README and `PROGRESS.md`. This records commit is the head of
+  the round.
+
 ## What is left open
 
-- The ten integration items of the review (the Lead, at the rebase), and the
-  hooks shaped for the stand-ins: `services._close_interview`, `flow.jobs`,
-  the payload/result in the runner's `progress`, `editorial.idempotency`.
+- The hooks shaped for the stand-ins that remain: `services._close_interview`,
+  `flow.jobs()`, `editorial.idempotency`; `retryable` read from the runner
+  (`UNRETRYABLE` of this lane stands until then); the integration items
+  3–10 as ADR-0047 numbers them (the Lead, at the rebase).
+- Known-not-done on this lane (T7): the real-runner flow test, the T1 race
+  on the real runner, `tests/test_jobs_standin_shape.py`.
+- PR-17's rebase ledger: `contracts/quotes.py` whole; the writer's refusal
+  rule (the lane fixtures that store `QUOTE_NOT_SAID` through the writer
+  become hand-built rows); `write_validation.py:197` with
+  `test_editorial_write.py:672-680` flipped in the same commit; one copy of
+  `unstorable` and `named`.
 - PE-21 stays `not_run` for the model (offline orchestration test only).
 - No live call was made; nothing here proves factual truth of a text.
