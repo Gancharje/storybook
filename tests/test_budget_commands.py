@@ -132,6 +132,10 @@ def test_the_report_command_prints_the_report_as_json_and_as_text(caps):
     assert "calls:  logical 3  paid attempts 4  accepted 2" in text
     assert "tokens: input 1900  output 350  reasoning 0" in text
     assert "cap PROJECT_BUDGET_USD: limit 1.00000000" in text
+    # (M5) The four figures of cost keep their names apart in the summary:
+    # an estimate is never shown as a measured cost.
+    for word in ("estimated", "computed", "provider", "held"):
+        assert word in text
     (line,) = [line for line in text.splitlines() if line.startswith("l5_review")]
     for word in (FLASH, "0.00147500", "invalid_output 1", "timeout 1"):
         assert word in line

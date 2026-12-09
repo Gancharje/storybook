@@ -44,10 +44,16 @@ def as_text(report: dict[str, Any]) -> str:
             f"cap {cap['name']}: limit {cap['limit']}  used {cap['used']}  "
             f"remaining {cap['remaining']}"
         )
+    # The four figures of cost keep their names apart (ruling M5):
+    # ``estimated`` is the bound the calls were reserved with, ``computed``
+    # the cost of what the provider counted at the prices of the snapshot,
+    # ``provider`` what the provider itself stated -- kept beside, never in
+    # the place of, the computed one -- and ``held`` the estimate of a call
+    # whose fate or cost is unknown. An estimate is never shown as measured.
     lines.append(
         f"{'operation':<12} {'model':<24} {'logical':>7} {'paid':>5} {'accepted':>8} "
         f"{'unknown':>7} {'median ms':>9} {'slow':>7} {'in/out/reason':>16} "
-        f"{'estimated':>12} {'actual':>12} {'held':>12}  failures"
+        f"{'estimated':>12} {'computed':>12} {'provider':>12} {'held':>12}  failures"
     )
     for group in report["by_operation_and_model"]:
         tokens = group["tokens"]
@@ -60,7 +66,8 @@ def as_text(report: dict[str, Any]) -> str:
             f"{group['paid_attempts']:>5} {group['accepted_outputs']:>8} "
             f"{group['unknown_outcomes']:>7} {latency['median']!s:>9} "
             f"{latency['slowest']!s:>7} {counted:>16} "
-            f"{cost['estimated']:>12} {cost['actual']:>12} {cost['held_unknown']:>12}  "
+            f"{cost['estimated']:>12} {cost['actual']:>12} {cost['provider']:>12} "
+            f"{cost['held_unknown']:>12}  "
             f"{failures or '-'}"
         )
     return "\n".join(lines)

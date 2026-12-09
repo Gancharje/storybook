@@ -185,6 +185,30 @@ def test_the_report_says_what_the_calls_did(caps):
     }
 
 
+def test_the_report_carries_the_provider_s_figure_and_its_source(caps):
+    """(M5) The report carries both figures of cost -- the one computed from
+    the reported usage at the prices of the snapshot, and the cost the
+    provider itself stated, with where each actual came from; the estimate is
+    kept apart from both and never shown as measured."""
+    script = Scripted(
+        answer(GOOD, usage=Usage(1000, 200), cost_usd=D("0.003"), provider_request_id="req_p1"),
+        answer(GOOD, cost_usd=D("0.002"), provider_request_id="req_p2"),
+    )
+    done = make_completer(transport=script, guard=budget.BudgetGuard())
+    done(review(), trip=None, schema="l5_review")
+    done(review(user="Another synthetic manuscript."), trip=None, schema="l5_review")
+
+    (group,) = budget.report()["by_operation_and_model"]
+
+    assert group["cost_usd"]["estimated"] == budget.text(
+        sum(row.estimated_cost_usd for row in rows())
+    )
+    assert group["cost_usd"]["actual"] == "0.00280000"  # 0.0008 computed, 0.002 provider-sourced
+    assert group["cost_usd"]["provider"] == "0.00500000"  # what the provider stated, beside it
+    assert group["cost_usd"]["sources"] == {"provider": 1, "usage": 1}
+    assert group["cost_usd"]["held_unknown"] == "0.00000000"
+
+
 def test_the_report_is_empty_before_the_first_call_and_names_an_empty_ledger(caps):
     report = budget.report()
     assert report["ledger"]["spent_usd"] == "0.00000000"
