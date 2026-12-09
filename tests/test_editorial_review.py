@@ -401,18 +401,40 @@ def test_missing_protected_is_only_a_remark_when_the_source_is_cited(world, trip
     assert (only["origin"], only["proven"], found.missing) == ("model", False, [])
 
 
+def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world, trip):
+    """One threshold, the writer's and the review's: a text whose quoted runs
+    are the traveller's own words -- a one-word name among them -- passes the
+    writer and is quoted by no issue of the code; the H1 test holds the other
+    end, a run that is in no answer."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    story = written.the_second()
+    story["blocks"][1]["text"] = (
+        "Продавец предложил: «самому приготовить блинчик», и запомнился «Продавец»."
+    )
+    write_the(book, u02=story)
+    assert book.write(story, "u02") is not None  # the writer stored it
+    found = reviewing.review_manuscript(
+        book.trip,
+        reviewing.build_review_input(book.plan, book.snapshot),
+        a_review(for_the(book, CLEAN)),
+    )
+    assert [row for row in found.issues if row["code"] == "invented_quote"] == []
+    assert found.issues == []
+
+
 def test_quoted_runs_are_what_a_text_sets_in_quotation_marks():
     runs = reviewing.quoted_runs
     assert runs('Он сказал: «Приготовьте сами». Книга «Мастер». "two words here"') == [
         "Приготовьте сами",
+        "Мастер",
         "two words here",
     ]
     assert runs(f"„Drei Worte{chr(0x201D)} und {chr(0x201C)}four words here{chr(0x201D)}") == [
         "Drei Worte",
         "four words here",
     ]
-    assert runs("don't stop; 'one' 12 30") == []  # apostrophes, one word, digits only
-    assert runs("«Один»") == []  # a quoted single word is left alone
+    assert runs("don't stop; 12 30") == []  # apostrophes quote nothing; digits quote nothing
+    assert runs("«Один»") == ["Один"]  # one word with a letter is a quotation
 
 
 # --- Storing a review ------------------------------------------------------------------------
