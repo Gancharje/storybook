@@ -1141,6 +1141,19 @@ def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):
     assert state["status"] == "failed" and state["failed"]["job_id"] == str(foreign.id)
 
 
+def test_a_running_job_counts_for_the_revision_the_ask_names(world, trip, stands):
+    """The runner's running rows carry no revision: what runs now runs for
+    the revision in force. ``flow_status`` asked for that revision keeps
+    them -- the step and the pending count do not fall silent mid-run."""
+    run = Run(stands, Material(world, trip))
+    run.plan(run.material.plan)
+    job = run.start()
+    job.status = RUNNING
+    state = flow.flow_status(run.trip, revision=1)
+    assert (state["status"], state["step"], state["pending"]) == ("running", "l5_plan", 1)
+    assert flow.flow_status(run.trip)["status"] == "running"
+
+
 def test_a_paused_step_is_named_for_the_person_to_act_on(world, trip, stands):
     """A job the runner holds for a person reads as waiting, and the step it
     holds is named: that is the one whose action waits for them."""

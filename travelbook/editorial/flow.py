@@ -857,11 +857,10 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
         if row.get("operation") in OPERATIONS
         and (revision is None or row.get("revision") == revision)
     ]
+    # The running rows carry no revision on main: what runs now runs for the
+    # revision in force, so they are kept whatever revision is asked of.
     running = [
-        row
-        for row in reported.get("running") or []
-        if row.get("operation") in OPERATIONS
-        and (revision is None or row.get("revision") == revision)
+        row for row in reported.get("running") or [] if row.get("operation") in OPERATIONS
     ]
     failed_rows = [
         row
