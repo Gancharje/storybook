@@ -3,7 +3,7 @@
 # An option of the plan that states nothing (``not_tried``, ``unknown``,
 # ``declined``) makes the answer say so and keeps its id in ``option_ids``: the
 # person chose it, and which option it was is part of what was answered. The
-# constraint of 0001 asked a status that is not ``answered`` to carry no
+# constraint of 0005 asked a status that is not ``answered`` to carry no
 # option at all; it now asks it to carry no photo and no words. No row needs a
 # backfill: the constraint is only widened.
 
@@ -12,7 +12,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("interview", "0001_initial"),
+        ("interview", "0005_initial"),
         ("trips", "0002_asset"),
     ]
 

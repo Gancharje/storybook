@@ -3,13 +3,13 @@
 # ``answered_at``: when a prompt was answered, next to ``shown_at`` as the
 # contract of PR-11 names the two. It is written once, as the prompt stops
 # waiting: the model writes it only together with ``pending``, and the trigger
-# of 0001 -- replaced here -- refuses to write it at any other moment, or to
+# of 0005 -- replaced here -- refuses to write it at any other moment, or to
 # write it again. A prompt that went stale under another plan stops waiting
 # without it. No row needs a backfill: an answer carries when it was written.
 
 from django.db import migrations, models
 
-# The function of 0001, as it was.
+# The function of 0005, as it was.
 BEFORE = """
 CREATE OR REPLACE FUNCTION travelbook_interaction_shown_once() RETURNS trigger
 SET search_path = pg_catalog, public
@@ -77,8 +77,8 @@ $$
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("interview", "0002_answer_status_keeps_its_option"),
-        ("knowledge", "0005_plan_funnels"),
+        ("interview", "0006_answer_status_keeps_its_option"),
+        ("interview", "0004_plan_replacement"),
         ("trips", "0002_asset"),
     ]
 

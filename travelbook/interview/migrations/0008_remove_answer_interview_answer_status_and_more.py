@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("interview", "0003_prompt_answered_at"),
+        ("interview", "0007_prompt_answered_at"),
         ("trips", "0002_asset"),
     ]
 

@@ -64,7 +64,8 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ("knowledge", "0005_plan_funnels"),
+        ("interview", "0004_plan_replacement"),
+        ("knowledge", "0002_evidence_written_once"),
         ("trips", "0002_asset"),
     ]
 
