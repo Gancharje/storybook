@@ -107,7 +107,21 @@ def main() -> int:
         with open(arguments.archive, "ab") as handle:
             handle.write(mac_of(arguments.archive, key, 0))
         return 0
-    stored = Path(arguments.archive).read_bytes()[-MAC_BYTES:]
+    # The stored MAC is the last 32 bytes, read from where they are: an
+    # archive is read once for the MAC of its body and once for these bytes,
+    # never into memory as a whole. An archive shorter than its MAC never
+    # reaches the comparison: refused before the seek, which cannot go that
+    # far back.
+    if os.path.getsize(arguments.archive) < MAC_BYTES:
+        print(
+            f"{Path(arguments.archive).name} is smaller than its authentication code"
+            f" of {MAC_BYTES} bytes",
+            file=sys.stderr,
+        )
+        return 1
+    with open(arguments.archive, "rb") as handle:
+        handle.seek(-MAC_BYTES, os.SEEK_END)
+        stored = handle.read(MAC_BYTES)
     if not hmac.compare_digest(mac_of(arguments.archive, key, MAC_BYTES), stored):
         print(
             f"{Path(arguments.archive).name} does not match its authentication code",

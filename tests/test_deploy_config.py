@@ -1468,6 +1468,20 @@ def test_the_authenticator_seals_an_archive_and_reads_a_passphrase_line(tmp_path
     refused = crypto("verify", str(sealed), *arguments)
     assert refused.returncode == 1, refused.stderr
     assert "does not match its authentication code" in refused.stderr
+    # An archive shorter than its MAC is refused before any comparison, with
+    # a named message and no traceback; the MAC of an empty archive goes
+    # round (S7).
+    short = tmp_path / "short.bin"
+    short.write_bytes(os.urandom(10))
+    refused_short = crypto("verify", str(short), *arguments)
+    assert refused_short.returncode == 1, refused_short.stderr
+    assert "smaller than" in refused_short.stderr
+    assert "Traceback" not in refused_short.stderr
+    empty = tmp_path / "empty.bin"
+    empty.write_bytes(b"")
+    assert crypto("append-mac", str(empty), *arguments).returncode == 0
+    assert empty.stat().st_size == 32
+    assert crypto("verify", str(empty), *arguments).returncode == 0
 
 
 RSYNC = r"""
