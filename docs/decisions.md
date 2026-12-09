@@ -1854,29 +1854,60 @@ promised without one.
    contract, the component registry, the types a grouping may ask for and
    the model; how the corpus is split is not part of it.
 
-**Waiting for integration (named here, not built here).** The enqueuer
-passes `{"input_hash": …}` in the payload of the job and the L2 versions ride
-in the payload, because the stable key of a job hashes the payload (spec/01).
-Who registers the `l2` handler at start-up is the runner's (PR-05).
-`AnalysisBlocked` and `GroupingBlocked` are 409s, and the runner of PR-05
-ends every 409 as stale: a blocked state needs another signal, which the Lead
-decides at integration. The component requests of a superseded grouping stay
-`candidate` and point at topics that are retracted now: `RequestStatus` on
-this branch has no status for that, none is invented, and naming them is part
-of PR-19's integration. A checkpoint callback between chunks, and the reuse
-of the answers of chunks between attempts of a job, belong to the runner of
-PR-05; the job here starts every attempt from the first chunk.
+**The integration onto the final PR-05, PR-06/07 and PR-08 (2026-12-09).**
+The lane moved onto the head that carries the three (`7605a96`) and the
+integration made one implementation of them. The runner's own services are
+the handler's seams now: `register` makes the handler at the application's
+start (offline the completer of the mode is built there, live one resolved
+at the first job, a blank `RUNWARE_MODEL_L2` refused at the start) and the
+runner enters the handler outside any transaction, where it pays. A blocked
+barrier is not a stale writer: `analysis_incomplete`, `not_grouped` and
+`grouping_stale` pause the job with the sentence the layer wrote, until a
+person resumes it, while a real `conflict` stays stale. The gateway's pause
+codes are no failure of the grouping: nothing was paid that the job could
+use, and no grouping failed for a budget refusal. The gateway binds the
+call of `l2` to the budget the layer plans with — the completion bound and
+the reserve are `L2_OUTPUT_TOKENS`, and the input budget holds to what the
+dated snapshot documents for the configured model when it is smaller (the
+measured numbers stay PR-32's). The validator of the layer hands the
+gateway at most `MAX_REPORTED` problems, as many as an error answer carries.
+Every validator that names an unstorable character says it with the words
+the writers write the record with (`services._text`), and the rule itself is
+the one copy the base hands on (`core.text.unstorable` through
+`contracts.checks`); the corpus is what `trips.services.assets_ready` hands
+over, so a photo still being normalised is counted among the waiting, not
+grouped quietly without. The attempt of a job is kept only as the column
+holds it (1 < attempt ≤ 32767, else None), and a delivery past the runner's
+cap (`max_attempts`) pays for no new call. The checkpoint of PR-05 keeps the
+answer of every paid call with the job, keyed by the exact bytes of its
+prompt: an attempt that runs again answers the chunks it paid for from what
+is stored — a prompt of one job is paid for once (PR-07's note (c)) — and
+where the stored answer of an asked prompt cannot be read again, the job
+pauses with the reason named instead of paying twice.
+
+**Still waiting (named, not built here).** The enqueuer that passes
+`{"input_hash": …}` in the payload of the job — the L2 versions ride in the
+payload, because the stable key of a job hashes the payload (spec/01) — and
+who moves the trip on to grouping; a layer changes no phase. The component
+requests of a superseded grouping stay `candidate` and point at topics that
+are retracted now: naming them is PR-19's integration, none is invented
+here. A refusal the gateway counts as a wait (`busy`, `attempt_underway`)
+is not an attempt of the job; whether a failed grouping should be kept for
+it is PR-07's to decide — the runner re-queues with a wait, and the layer
+keeps no failure for a pause. The measured tokens and the reserve against a
+verified context are PR-32's live gate.
 
 **Consequences.** A corpus that fits no chunk and an index that fits no
 reconciliation fail with `context_exceeded` and nothing stored: fail rather
-than silent truncation. The tests that run the handler run it outside
-transactions (one fixture of `tests/l2.py`, taken by those tests alone), two
-tests drive the seam with PR-04 on real uploaded rows, and the size tests
-derive their budgets from the same estimator the plan uses — a known limit
-of the tests, recorded with the pull request's evidence. The budgets remain
-estimates until PR-32 measures them; an operator lowers them under a
-verified context, and start-up refuses a reserve that leaves no room for the
-system message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
-`L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number of
-at least one is refused by the validation of the settings when Django
+than silent truncation. The tests that run the handler — and, on the final
+PR-08, the fixtures that pay for the analysis of L1 — run outside
+transactions (one mark, `runs_the_handler`), two tests drive the seam with
+PR-04 on real uploaded rows, and the size tests derive their budgets from
+the same estimator the plan uses — a known limit of the tests, recorded
+with the pull request's evidence. The budgets remain estimates until PR-32
+measures them; a smaller documented context of the snapshot holds at run
+time, and start-up refuses a reserve that leaves no room for the system
+message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
+`L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number
+of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
