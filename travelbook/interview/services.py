@@ -232,6 +232,25 @@ def _line(trip, place: int, total: int, number: int) -> str:
     )
 
 
+def _resumable(trip, session: Session | None, plan, pending) -> bool:
+    """Whether ``resume`` would open this stopped interview: a prompt of the
+    plan in force waits, or the walk can still display one -- the very test
+    ``resume`` refuses by. No plan in force, or the walk with nothing left to
+    show -- the prompt that waited stale for good, the position at the end of
+    the order, or no room for the next funnel -- leaves it refused."""
+    if session is None or plan is None:
+        return False
+    limits = trips.limits_of(trip)
+    follows = session.plan_id != plan.id
+    position = 0 if follows else session.position
+    waits = not follows and pending is not None
+    if follows:
+        room = session.steps_displayed + STEPS <= limits.max_system_steps
+    else:
+        room = admits(limits, session, steps=STEPS, funnels=1)
+    return waits or (position < len(plan.active_order) and room)
+
+
 def _state(trip, revision, session: Session | None, plan, pending) -> dict[str, Any]:
     """The state of the interview, as ``state``, ``stop`` and ``resume`` answer it."""
     stopped = session is not None and session.status == STOPPED
@@ -243,8 +262,9 @@ def _state(trip, revision, session: Session | None, plan, pending) -> dict[str, 
     return {
         "stopped": stopped,
         "finished": session is not None and session.status == FINISHED,
-        # A stopped interview resumes while the plan it needs is in force.
-        "resume_allowed": stopped and plan is not None,
+        # A stopped interview resumes while the resume would change something:
+        # the same room test ``resume`` refuses by.
+        "resume_allowed": stopped and _resumable(trip, session, plan, pending),
         "progress": {
             "answered": answered,
             "remaining": _remaining(plan, session, pending),
@@ -299,7 +319,6 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
         plan = planning.in_force(trip)
         if plan is None:
             raise conflict(CANNOT_RESUME, {"reason": "not_allowed_now"})
-        limits = trips.limits_of(trip)
         # The walk's own answer, on the session as the walk would find it: a
         # session of another plan follows the plan in force first (``_follow``)
         # -- what was reserved and not shown is released, the position and the
@@ -307,15 +326,9 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
         # -- and what was displayed is never given back. A resume is worth it
         # while a prompt of the plan in force waits, or the walk can still
         # display one; resuming an interview that would end at once changes
-        # nothing, and is refused here.
-        follows = session.plan_id != plan.id
-        position = 0 if follows else session.position
-        waits = not follows and _pending(session) is not None
-        if follows:
-            room = session.steps_displayed + STEPS <= limits.max_system_steps
-        else:
-            room = admits(limits, session, steps=STEPS, funnels=1)
-        if not waits and (position >= len(plan.active_order) or not room):
+        # nothing, and is refused here. ``_state`` offers the resume by the
+        # same test (``resume_allowed``).
+        if not _resumable(trip, session, plan, _pending(session)):
             raise conflict(CANNOT_RESUME, {"reason": "not_allowed_now"})
         session.status = OPEN
         session.save()
