@@ -1170,6 +1170,35 @@ through the production renderer (PR-28).
   title size) leaves 44 mm or 32 mm of the slot unused, above the rule at
   y 86.
 
+**The catch-up onto the merged heads** (the second integration round,
+2026-12-09): the lane merged, in this order and one at a time, PR-21's
+head `a32bc8f` (PR-19's final head `7aec832`, PR-20's work and PR-21's
+integration round), PR-23's head `d4795c7` (PR-23 with `main` `df872d1`,
+the final PR-06 and PR-07) and PR-16's head `d5e0acb` (PR-16's own
+commits on `main` `df872d1`). This PR has no migration, none was
+renumbered, and `makemigrations --check --dry-run` detects no changes on
+the merged tree; after every merge the records kept every section once.
+What PR-24 had adapted to an old state of the PRs below is read from the
+final heads now: the M4 pin no longer asks the catalogue which type is
+optional -- PR-19's final rules carry no `optional` at all ("no type is
+required or optional of its own", ADR-0048; the loader raises on a rule
+that names one) -- so the pin says the final model's own truth, that a
+slot a declared choice omits is never required. The callout budget PR-21
+exposes (`callout_budget` in `travelbook.artwork.graphics`) needs no
+import here: no slot of the ten pages is a callout, and the producer
+sets were already derived from `graphics.RENDERERS` and the catalogue's
+rules, from no copied constant. The second review's rulings D1-D8 stood
+from the fourth round and nothing new was left to this lane in the
+reviews' lists (PR-21's integration lists name PR-19, PR-22, PR-23,
+PR-27, PR-28 and PR-35); PR-24 has no paid job, so the runner item does
+not arise. Counts of the run on the merged head, one pytest process per
+list, every list exit 0: this PR's nine files 559 passed; PR-16's seven
+review files 417; PR-19's five named files 306; PR-20's eight named
+files 460; PR-21's seven files 300; PR-23's four review files 372;
+`ruff check .` and `ruff format --check .` clean (290 files); the two
+engineering-kit commands OK and PASS. Full suite: not run locally, for
+CI.
+
 ## ADR-0052 — The fixed template library: one record per template, its variants, and what it refuses
 
 *Status: accepted (PR-23)*

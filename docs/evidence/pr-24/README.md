@@ -92,6 +92,78 @@ workspace root, one pytest process at a time:
 - The full suite is not run on this computer (the rule of
   2026-12-08 22:10); CI runs it on the head the Lead pushes.
 
+## Commands and results (the catch-up onto the three merged heads)
+
+The second integration round, 2026-12-09, from the workspace root, one
+pytest process at a time. The lane merged, in this order, each dry-run
+first (`git merge-tree --write-tree`):
+
+- `git -c core.attributesFile=W/zcode-env/union-attributes.txt merge
+  --no-ff a32bc8f` — PR-21's lane head (PR-19's final head `7aec832`,
+  PR-20's work, PR-21's integration round) → merge `5bc58c9`; 24
+  conflicted files, all early copies of the merged PRs' own files: the
+  final version won, PR-24's only edit to one of them (a ruff-format
+  join in `tests/test_graphics.py`) is obsolete in PR-21's final
+  parametrized test, and PR-16's early wording of the gateway rule in
+  `tests/test_architecture.py` is superseded by PR-16's own final
+  (`GATEWAY_PUBLIC`), which the third merge brought;
+- `merge --no-ff d4795c7` — PR-23's lane head (PR-23 with `main`
+  `df872d1`) → merge `6e6b04e`; five conflicted catalog/artwork files
+  where the merged head's copies are byte-identical to PR-19's final
+  `7aec832` while this lane already holds PR-20's and PR-21's work on
+  top: this lane's versions kept, nothing of PR-23's own touched;
+- `merge --no-ff d5e0acb` — PR-16's lane head (PR-16 on `main`
+  `df872d1`) → merge `a629348`; PR-16's final files taken for
+  `travelbook/editorial/` and its tests (its final `OWNED_KINDS` already
+  answers PR-24's stand-in owner fix `1e1716b`), and in
+  `travelbook/catalog/services.py` PR-16's own `unstorable`/`named`
+  rule of `text_problems` re-applied by hand on top of the PR-19/20/21
+  state.
+
+No migration of this PR exists, none was renumbered; after every merge
+the records kept every section once (no duplicated `## ` heading, no
+duplicated `| \`lanes/\`` row, no duplicated ADR heading or long line).
+
+The items: the reviews' lists for PR-24 were all applied in the fourth
+round (D1–D8) and the golden-scoping item of PR-23's third review in the
+lane's earlier work — nothing new left to this lane (PR-21's integration
+lists name PR-19, PR-22, PR-23, PR-27, PR-28 and PR-35). PR-21's
+`callout_budget` needs no import: no slot of the ten pages is a callout,
+and the producer sets derive from `graphics.RENDERERS` and the catalogue
+rules, from no copied constant. The one place adapted to an old state:
+`tests/test_templates_topics.py` read `Rule.optional`, which PR-19's
+final rules no longer carry ("no type is required or optional of its
+own", ADR-0048) — the pin now asserts, over the ten pages, that a slot a
+declared choice omits is never required (commit `1a34379`; red before as
+`AttributeError: 'Rule' object has no attribute 'optional'`). PR-24 has
+no paid job, so the runner item does not arise.
+
+Counts on the merged head `1a34379`, every list one pytest process,
+`-q -p no:cacheprovider`, exit 0:
+
+- this PR's nine files (`test_templates_library.py`, `test_core_refs.py`,
+  `test_contracts.py`, `test_architecture.py`, `test_migrations.py`,
+  `test_templates_capacity.py`, `test_templates_topics.py`,
+  `test_templates_contact_sheet.py`, `test_editorial_apply.py`) —
+  559 passed (128.66 s);
+- PR-16's seven review files (its five plus `test_editorial_plan.py`,
+  `test_architecture.py`, `test_migrations.py`) — 417 passed;
+- PR-19's five named files — 306 passed;
+- PR-20's eight named files — 460 passed;
+- PR-21's seven files (`test_measure.py` and its six) — 300 passed;
+- PR-23's four review files — 372 passed;
+- `python -m ruff check .` — "All checks passed!", exit 0;
+  `python -m ruff format --check .` — 290 files already formatted, exit 0;
+- `python manage.py makemigrations --check --dry-run` — no changes
+  detected, exit 0;
+- `python -I tools/test_check_engineering_kit.py` — OK, exit 0;
+  `python -I tools/check_engineering_kit.py .` — PASS, exit 0.
+
+Full suite: not run on this computer (the rule of 2026-12-08 22:10); CI
+runs it on the head the Lead pushes. The environmental wall-clock test
+(`tests/test_jobs_worker.py::test_the_heartbeat_keeps_the_lease_while_the_handler_runs`)
+is not in any of the lists above and did not run.
+
 ## Left open (recorded in ADR-0053)
 
 The photo producers of PR-20 and the generated types of PR-22: every image
