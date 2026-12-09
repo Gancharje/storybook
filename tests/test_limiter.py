@@ -10,6 +10,7 @@ script here is never live evidence."""
 import json
 import math
 import threading
+import time
 from datetime import timedelta
 from decimal import Decimal
 
@@ -247,6 +248,39 @@ def test_a_place_past_its_expiry_is_free_again():
     # The test is over: leave the abandoned hold cleanly, so that no cleanup
     # of the interpreter runs a query after the session is gone.
     abandoned.__exit__(None, None, None)
+    held.clear()
+
+
+def test_the_row_keeps_the_greater_expiry():
+    """(ruling of the second review, V7) A hold's expiry is the transport
+    timeout of its own call: the row expires when every hold it carries has,
+    so a shorter hold cannot end the row early and free places that are
+    still running."""
+    gate = limiter.Limiter(vision=1, text=2, art=1)
+    with gate.place("text", seconds=600):
+        first = CallPlace.objects.get(pk="text").expires_at
+        with gate.place("text", seconds=30):
+            second = CallPlace.objects.get(pk="text").expires_at
+            assert second == first  # the greater expiry is kept
+        assert gate.in_flight("text") == 1  # the short hold gave back its own
+    assert gate.in_flight("text") == 0
+
+
+def test_a_give_back_after_a_reclaimed_expiry_takes_no_other_calls_place():
+    """(ruling of the second review, V7) A worker that comes back after its
+    own hold expired gives nothing back: its place was reclaimed with the
+    row's expiry, and the hold that stands now is not its own."""
+    gate = limiter.Limiter(vision=1, text=1, art=1)
+    abandoned = gate.place("text", seconds=0.05)
+    abandoned.__enter__()
+    held.append(abandoned)
+    time.sleep(0.2)  # the hold's own expiry passes: the row is reclaimable
+
+    with gate.place("text", seconds=30):  # the reclaimed row, taken again
+        assert gate.in_flight("text") == 1
+        abandoned.__exit__(None, None, None)  # the dead worker's late give-back
+        assert gate.in_flight("text") == 1  # the standing hold keeps its place
+    assert gate.in_flight("text") == 0
     held.clear()
 
 

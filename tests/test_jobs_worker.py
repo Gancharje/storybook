@@ -1129,6 +1129,24 @@ def test_the_settings_of_the_waits_are_whole_positive_seconds():
     assert settings.JOBS_RESEND_AFTER == 120
 
 
+def test_the_wait_a_refusal_names_is_asked_with_the_jitter_of_the_runner(monkeypatch):
+    """(ruling of the second review, V7) The wait the provider or the gateway
+    names is drawn with the jitter of the runner, as its own backoff is: two
+    workers refused together do not ask again in lockstep. The wait is never
+    longer than the longest wait of the runner."""
+    named = ApiError("rate_limited", "The provider asks to wait.", 429, {"retry_after_seconds": 30})
+    endless = ApiError(
+        "rate_limited", "The provider asks to wait.", 429, {"retry_after_seconds": 10**6}
+    )
+    monkeypatch.setattr(clock, "uniform", lambda low, high: low)  # a third down
+    assert runner.asked_wait(named) == timedelta(seconds=30 * 2 / 3)
+    assert runner.asked_wait(endless) == timedelta(seconds=300 * 2 / 3)
+    monkeypatch.setattr(clock, "uniform", lambda low, high: high)  # a third up
+    assert runner.asked_wait(named) == timedelta(seconds=30 * 4 / 3)
+    assert runner.asked_wait(endless) == timedelta(seconds=300)  # the cap
+    assert runner.asked_wait(ApiError("busy", "No place.", 429)) is None  # none named, none made
+
+
 def test_the_backoff_uses_the_settings(monkeypatch, settings):
     settings.JOBS_RETRY_BASE_SECONDS = 2
     settings.JOBS_RETRY_MAX_SECONDS = 7

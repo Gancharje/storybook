@@ -31,7 +31,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -58,7 +58,9 @@ BUSY_MESSAGE = (
 )
 # What a refused call is asked to wait: one second. A place is held for one
 # attempt, which ends in seconds; the limiter knows no better number, and the
-# job runner may add its own jitter to it.
+# job runner draws the wait it asks with its own jitter (ruling V7 of the
+# second review), so that two workers refused together do not ask again in
+# lockstep.
 BUSY_RETRY_AFTER_SECONDS = 1.0
 
 
@@ -70,13 +72,16 @@ def _row(kind: str) -> CallPlace | None:
     return row
 
 
-def _take(kind: str, limit: int, seconds: float, job_id: str | None) -> None:
-    """One place of ``kind``, or the ``busy`` refusal. The row is locked for
-    the read, and the take itself is ONE conditional UPDATE -- held to the
-    row as it was read, so two processes cannot take the same place: the
-    second one waits for the lock and reads what the first wrote.
-    ``seconds`` is the transport timeout of the call: the expiry the hold is
-    given, when the row frees again even if the worker died."""
+def _take(kind: str, limit: int, seconds: float, job_id: str | None) -> datetime:
+    """One place of ``kind``, or the ``busy`` refusal; answers the expiry the
+    hold itself was given. The row is locked for the read, and the take
+    itself is ONE conditional UPDATE -- held to the row as it was read, so
+    two processes cannot take the same place: the second one waits for the
+    lock and reads what the first wrote. ``seconds`` is the transport
+    timeout of the call: the expiry the hold is given, when the row frees
+    again even if the worker died. The row keeps the greater expiry (ruling
+    V7 of the second review): it expires when every hold it carries has, so
+    a shorter hold cannot end the row early."""
     now = timezone.now()
     expiry = now + timedelta(seconds=seconds)
     with transaction.atomic():
@@ -110,7 +115,7 @@ def _take(kind: str, limit: int, seconds: float, job_id: str | None) -> None:
         taken = CallPlace.objects.filter(pk=kind, expires_at=row.expires_at).update(
             taken=1 if expired else row.taken + 1,
             limit=limit,
-            expires_at=expiry,
+            expires_at=expiry if expired else max(row.expires_at, expiry),
             updated_at=now,
         )
         if not taken:  # defensive: the row changed under the lock
@@ -128,13 +133,19 @@ def _take(kind: str, limit: int, seconds: float, job_id: str | None) -> None:
                 retryable=True,
                 job_id=job_id,
             )
+        return expiry
 
 
-def _give(kind: str) -> None:
+def _give(kind: str, expiry: datetime) -> None:
     """Give the place back: one off the count of the row, never below zero,
-    while the row has not expired since the take. An expired row was
-    reclaimed as a whole -- nothing of it can still be running -- and its
-    count is not ours to touch; the row frees at its own expiry."""
+    while neither the hold nor the row has expired. A hold past its own
+    timeout was reclaimed with the row's expiry -- a give-back after a
+    reclaimed expiry (ruling V7 of the second review) takes no other call's
+    place, and the row frees what is left at its own expiry. A row that has
+    expired was reclaimed as a whole -- nothing of it can still be running
+    -- and its count is not ours to touch."""
+    if expiry <= timezone.now():
+        return
     CallPlace.objects.filter(pk=kind, expires_at__gte=timezone.now()).update(
         taken=Greatest(Value(0), F("taken") - 1, output_field=IntegerField()),
         updated_at=timezone.now(),
@@ -171,11 +182,11 @@ class Limiter:
             raise ValueError(f"no such kind of call: {kind!r}")
         if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
             raise ValueError("a place is held for a positive number of seconds")
-        _take(kind, self._limits[kind], float(seconds), job_id)
+        expiry = _take(kind, self._limits[kind], float(seconds), job_id)
         try:
             yield
         finally:
-            _give(kind)
+            _give(kind, expiry)
 
 
 _default: Limiter | None = None
