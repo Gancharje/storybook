@@ -492,3 +492,45 @@ def test_after_a_b_and_a_the_overlay_names_the_generation_in_force(trip, monkeyp
     kept = analysis.accepted_in_force(trip, versions())[asset_ref]
     assert kept.pk == first.analysis.pk
     assert [candidate.label for candidate in overlay.boxes_of(kept)] == ["чашка кофе"]
+
+
+def test_after_a_then_b_the_overlay_names_the_generation_without_anything_running_again(
+    trip, monkeypatch
+):
+    """A, then B (another prompt version), and then the prompt is restored:
+    neither ``accept`` nor the job runs again. The barrier passes -- the
+    versions in force select A's generation -- while A's records are still
+    inactive (the flags were left with B), and the overlay of A names A's
+    candidate all the same: the overlay reads its generation, not the flags.
+    Reverting that read to the flags makes this test red."""
+    added = photos_added(trip, 1)
+    asset_ref = added[0]["ref"]
+    real_prompt = versions().prompt_version
+
+    def stored():
+        return analysis.accept(
+            trip,
+            for_photo(handoff.example("l1"), asset_ref),
+            asset_ref=asset_ref,
+            content_hash=added[0]["content_hash"],
+            model_call_id=uuid.uuid4(),
+            model_id=MODEL,
+            prompt_version=versions().prompt_version,
+            config_version=versions().config_version,
+            input_hash="d" * 64,
+        )
+
+    a_generation = stored()
+    monkeypatch.setattr(l1, "PROMPT_VERSION", "b" * 64)
+    b_generation = stored()
+    monkeypatch.setattr(l1, "PROMPT_VERSION", real_prompt)
+
+    # Nothing runs here: the state is read as B left it.
+    assert analysis.barrier(trip, versions()).complete is True
+    a1 = PhotoAnalysis.objects.get(pk=a_generation.analysis.pk)
+    b1 = PhotoAnalysis.objects.get(pk=b_generation.analysis.pk)
+    assert [kept.active for kept in a1.object_candidates.all()] == [False]
+    assert [kept.active for kept in b1.object_candidates.all()] == [True]
+    kept = analysis.accepted_in_force(trip, versions())[asset_ref]
+    assert kept.pk == a1.pk
+    assert [candidate.label for candidate in overlay.boxes_of(kept)] == ["чашка кофе"]

@@ -778,7 +778,7 @@ def test_without_a_model_configured_the_handlers_are_refused_when_they_are_made(
     assert PhotoAnalysis.objects.count() == 0
 
 
-def test_a_blank_model_id_is_refused_whatever_the_setting_says(trip):
+def test_a_blank_model_id_is_refused_when_the_maker_is_made(trip):
     """An explicitly blank id is no model: the maker refuses it when it is
     made, so the job is never run, nothing is paid and nothing is kept."""
     [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
@@ -789,6 +789,33 @@ def test_a_blank_model_id_is_refused_whatever_the_setting_says(trip):
         l1_job.make_barrier_handler(model_id="   ")
     assert gateway.calls == 0
     assert PhotoAnalysis.objects.count() == 0
+
+
+def test_the_handlers_are_registered_at_the_worker_start(monkeypatch):
+    """The worker's start registers both makers: with the setting configured,
+    both operations have their handler; a blank setting ends the START with
+    the ValueError — never a per-job retry of a start-up mistake."""
+    from django.conf import settings as real_settings
+
+    from travelbook.jobs import registry as job_registry
+
+    # The start that ran when the application was set up.
+    assert job_registry.handler_for("l1") is not None
+    assert job_registry.handler_for("l1_barrier") is not None
+
+    # A start of its own, on a cleared registry.
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+    assert sorted(job_registry.registered()) == ["l1", "l1_barrier"]
+
+    monkeypatch.setattr(real_settings, "RUNWARE_MODEL_L1", "")
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    try:
+        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+            l1_job.register()
+        assert job_registry.registered() == ()
+    finally:
+        monkeypatch.undo()
 
 
 def test_a_proxy_that_cannot_be_read_is_a_failure_of_the_photo(world, trip, photos, private_media):

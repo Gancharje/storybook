@@ -206,10 +206,12 @@ class Gateway:
         self.asked: list[Prompt] = []
         self.schemas: list[str | None] = []
         self.answers: list[Answer] = []
+        self.held_checks: list[object] = []
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None) -> Answer:
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
         self.asked.append(prompt)
         self.schemas.append(schema)
+        self.held_checks.append(still_held)
         if not self.outputs:
             raise AssertionError("the model was asked once more than the test answers")
         output = self.outputs.pop(0)
@@ -221,6 +223,8 @@ class Gateway:
         problems = list(validate(answer)) if validate is not None else []
         if problems:
             raise refusal(problems)
+        if still_held is not None and job is not None:
+            still_held(job)
         answer = Answer(
             data=answer,
             model_call_id=uuid.uuid4(),

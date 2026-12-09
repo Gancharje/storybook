@@ -94,6 +94,17 @@ def test_the_pinned_face_answers_none_under_a_root_without_the_files(tmp_path, m
     assert called == []
 
 
+def test_the_pinned_face_answers_none_for_a_file_of_junk_bytes(tmp_path, monkeypatch):
+    """A file of junk bytes named like the pinned font is refused too:
+    Pillow's loader may answer a system font of the same name for it, and
+    the loader checks the face against the file it was asked for."""
+    junk = tmp_path / "lato" / "Lato-Regular.ttf"
+    junk.parent.mkdir(parents=True)
+    junk.write_bytes(b"not a font, only a file with the pinned name")
+    monkeypatch.setattr(fonts.settings, "TRAVELBOOK_FONT_ROOT", tmp_path)
+    assert fonts.pinned_face("lato/Lato-Regular.ttf", 20) is None
+
+
 def test_the_pinned_face_is_read_from_its_file_under_the_root(tmp_path, monkeypatch):
     source = fonts.settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
     if not source.is_file():

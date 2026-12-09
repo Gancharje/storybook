@@ -12,3 +12,10 @@ class KnowledgeConfig(AppConfig):
         from travelbook.knowledge import refs
 
         refs.register_resolvers()
+
+        # Say who runs the operations of L1. Both makers are called here, at
+        # the worker's start: a blank model setting or id is refused now, and
+        # the start ends with the error — never a per-job retry.
+        from travelbook.knowledge import l1_job
+
+        l1_job.register()

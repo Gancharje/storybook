@@ -1574,7 +1574,9 @@ the integration has a contract to be checked against.
    output contract, the rules of the role, and the service validators of the
    records to be written (what the services refuse when they store, the
    validator refuses first, and both apply the one rule of a storable text:
-   `contracts.checks.unstorable` refuses exactly a lone surrogate (Cs), a
+   `core.text.unstorable` — the rule lives in the lowest layer, which every
+   app may import, and `contracts.checks` hands it on — refuses exactly a
+   lone surrogate (Cs), a
    control character (Cc) other than `\n`, `\t` and `\r`, and the bidi
    controls of Cf — U+202A, U+202B, U+202C, U+202D, U+202E, U+2066, U+2067,
    U+2068, U+2069 — and names the code point it refuses; every other

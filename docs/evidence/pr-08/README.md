@@ -13,9 +13,12 @@ writer of the records (`analysis.py`), the bbox QA overlay
 (`overlay.py`, `manage.py l1_overlay`), and the progress route and page
 (`api/l1.py`, `web/l1.py`). The records live in `travelbook/knowledge/models.py`;
 the decisions are `docs/decisions.md`, ADR-0037. The gate of the storage rule
-is `contracts.checks.unstorable` — the one rule of a storable text, said by
-the validator, applied by the knowledge services and by the catalog's
-`text_problems`.
+is `core.text.unstorable` — the one rule of a storable text lives in
+`travelbook/core/text.py` (the lowest layer, which every app may import),
+said by the validator, applied by the knowledge services and by the catalog's
+`text_problems`, and handed on by `contracts.checks`. The pinned fonts are
+loaded by `travelbook/core/fonts.py`, which never lets Pillow search the
+system's font directories.
 
 ## What was tested (all offline, against the lane's own database)
 
@@ -31,22 +34,24 @@ the validator, applied by the knowledge services and by the catalog's
   again), and every generation makes the request for the photo itself. The
   parity property has its own tests: what the pre-call validator refuses, the
   writer refuses with the same verdict, per fixture case and for the cases of
-  the two review rounds (forward request references, unstorable characters in
+  the review rounds (forward request references, unstorable characters in
   every free text).
 - The barrier (`tests/test_l1_barrier.py`): the counts, what is run again, the
   photos that are not ready yet (the barrier refuses while any active photo is
   not ready), removed photos, and the real road of the retry.
 - The progress route and page (`tests/test_l1_progress.py`), on real photos;
   the overlay command and its picture (`tests/test_l1_overlay.py`); the
-  storage keys (`tests/test_storage.py`); the blank-setting refusals and the
-  503 of a deployment without a model; the migrations, the architecture map
-  and the knowledge services (`tests/test_migrations.py`,
-  `tests/test_architecture.py`, `tests/test_knowledge.py`).
+  storage keys and the pinned fonts (`tests/test_storage.py`,
+  `tests/test_core.py`); the blank-setting refusals and the 503 of a
+  deployment without a model; the migrations, the architecture map and the
+  knowledge services (`tests/test_migrations.py`, `tests/test_architecture.py`,
+  `tests/test_knowledge.py`).
 
-Three independent reviews were fixed in this branch: the first (9 findings),
-the second (FIX FIRST — 0 high, 4 medium, 11 low, the Lead's rulings binding)
-and the third (FIX FIRST — 0 high, 1 medium, 7 low, rulings T1–T8). Each
-finding has its regression test or the change it names.
+Five independent reviews were fixed in this branch: the first (9 findings),
+the second (FIX FIRST — 0 high, 4 medium, 11 low; rulings T1–T8), the third
+(FIX FIRST — 0 high, 1 medium, 7 low; rulings F1–F9), the fourth (FIX FIRST —
+0 high, 1 medium, 7 low, of `eb793c5`) and the fifth (MERGE, of the rebased
+lane). Each finding has its regression test or the change it names.
 
 ## Commands (development machine, lane database `lane_b8`)
 
@@ -54,8 +59,8 @@ finding has its regression test or the change it names.
       tests/test_l1_pipeline.py tests/test_l1_barrier.py tests/test_l1_progress.py \
       tests/test_l1_overlay.py tests/test_contracts.py tests/test_knowledge.py \
       tests/test_architecture.py tests/test_migrations.py tests/test_storage.py \
-      tests/test_settings.py -q
-    → 658 passed, 5 skipped, exit 0 (the fourth review's list, last run)
+      tests/test_settings.py tests/test_core.py -q
+    → 515 passed, exit 0 on the rebased lane (the database rebuilt from zero)
     ruff check . ; ruff format --check . ; makemigrations --check --dry-run
     python -I tools/test_check_engineering_kit.py ; python -I tools/check_engineering_kit.py .
     The full suite: in CI on the head the Lead pushes (not run on the
@@ -72,7 +77,9 @@ shows the photo with the box of the object candidate the analysis located
 stands for — written in the pinned font of `TRAVELBOOK_FONT_ROOT` (the
 repository's `.fonts`, fetched by `tools/fetch_fonts.py`). Where the fonts
 are missing, the legend says so — the labels are withheld, and the boxes
-and their numbers are drawn.
+and their numbers are drawn. The test of the pinned legend skips with
+"the pinned fonts are not fetched here (tools/fetch_fonts.py)" where the
+fonts are not on the machine.
 
 Regenerate it with the command of the repository, on any trip whose photos
 are analysed (a trip is prepared offline the way the tests of

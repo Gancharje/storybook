@@ -34,6 +34,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref, valid_id
 from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
 from travelbook.gateway.interface import Completer, Image, Validator
+from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, l1, services
 from travelbook.trips import services as trips
@@ -285,12 +286,20 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 image=image,
             )
             sent = l1.input_hash(prompt)
+
+            def still_held(job: Job) -> None:
+                # Run by the completer before every attempt, the repair
+                # included: the same read the handler opened with, so that a
+                # job whose revision moved on while it waited asks nothing.
+                trips.revision_in_force(trip, expected_revision=job.revision)
+
             answer = completer(
                 prompt,
                 trip=trip,
                 job=job,
                 schema=l1.SCHEMA,
                 validate=make_validator(trip, revision.number, asset_ref),
+                still_held=still_held,
             )
             applied = analysis.accept(
                 trip,
@@ -343,6 +352,20 @@ def make_barrier_handler(*, model_id: str | None = None) -> Handler:
     return count
 
 
+def register() -> None:
+    """Make the two handlers the ones that run ``l1`` and ``l1_barrier``.
+
+    Both makers are called here, when the application starts: a blank
+    ``RUNWARE_MODEL_L1`` or a blank model id is refused now, and the worker's
+    start ends with the error -- never a per-job retry of a start-up
+    mistake."""
+    from travelbook.gateway import runtime
+
+    completer = runtime.default_completer()
+    registry.register(OPERATION, make_handler(completer))
+    registry.register(BARRIER_OPERATION, make_barrier_handler())
+
+
 __all__ = [
     "ASSET_KEY",
     "BARRIER_OPERATION",
@@ -353,4 +376,5 @@ __all__ = [
     "make_handler",
     "make_validator",
     "proxy_image",
+    "register",
 ]

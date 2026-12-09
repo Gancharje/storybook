@@ -215,14 +215,12 @@ def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root(tmp_path, mon
 
     label = "чашка кофе"
     pinned_ink, _ = ink_and_width(label, pinned)
-    fallback_ink, fallback_width = ink_and_width(label, fallback)
+    fallback_ink, _ = ink_and_width(label, fallback)
     assert pinned_ink != fallback_ink
-    # The pinned face draws the word in letters of different widths, while
-    # the fallback puts a box of one width in the place of every letter: the
-    # word's ink runs wider and narrower than a row of those boxes would.
-    _, pinned_word = ink_and_width("чашка", pinned)
-    _, pinned_stem = ink_and_width("iiii", pinned)
-    assert abs(pinned_word - pinned_stem) > fallback_width / len(label)
+    # Two Cyrillic letters of the pinned face advance differently: equal
+    # advances are the row of equal boxes a fallback draws in the place of
+    # every letter it cannot show.
+    assert pinned.getlength("ш") != pinned.getlength("г")
 
     # And through the picture itself: every line of the list holds the
     # pinned ink.
