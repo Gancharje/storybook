@@ -149,8 +149,14 @@ def run(
             )
         directory = None
     else:
-        # The completer of the mode, over the fixtures of the rehearsal: the
-        # offline rehearsal of a live-mode process is said at the gate.
+        # The rehearsal builds no paid client, even in a live-mode process:
+        # ``completer_of_mode`` chooses by LLM_MODE (the review of PR-08
+        # found the same in ``l1_probe``), so the gate refuses here, before
+        # anything is built. PR-08's own tenth round replaces this refusal
+        # with a public read of the fixture completer on ``runtime`` --
+        # adopted at this lane's final move.
+        if runtime.mode() != "offline":
+            raise CommandError("--offline does not run in a live-mode process.")
         directory = Path(fixtures or (Path(settings.BASE_DIR) / OFFLINE_ANSWERS))
         if not directory.is_dir():
             raise CommandError(
