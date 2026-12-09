@@ -1411,6 +1411,40 @@ def test_a_failed_swap_names_what_is_kept_and_starts_nothing(tmp_path):
     assert not [line for line in calls if "redis-cli" in line], calls
 
 
+def test_a_failed_broker_flush_starts_nothing_and_names_what_is_kept(tmp_path):
+    """Ruling Y6 (M2): the broker is emptied only after the database swap
+    succeeded -- and a flush that fails is a failure on a half-restored
+    state. The phase ``swapped`` is set when the swap is in, so the flush
+    fails into it: the displaced database is named, and nothing is started on
+    the database of the backup under the files of before."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = script_environment(
+        tmp_path, COUNTS_FILE=counts.as_posix(), FLUSHALL_RC="1"
+    )
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-safety-backup",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "web and worker stay stopped" in result.stderr
+    assert "travelbook_displaced_" in result.stderr
+    calls = docker_calls(Path(environment["CALL_LOG"]))
+    assert not [line for line in calls if " up " in line], calls
+    assert not [line for line in calls if " restart " in line], calls
+    # The flush was asked, after the swap: the failure is about the state
+    # that was already replaced.
+    flushes = lines_with(calls, "FLUSHALL")
+    restores = [
+        index for index, line in enumerate(calls) if " pg_restore " in line and "--exit-on-error" in line
+    ]
+    assert flushes and restores and flushes[0] > restores[0], calls
+
+
 def test_a_verify_only_restore_touches_nothing_of_the_volume(tmp_path):
     """Found by the review: the EXIT trap mounted the live volume read-write
     to clean a directory that a --verify-only run never created (M7)."""
@@ -2040,7 +2074,7 @@ case "$1" in
                 fi
                 ;;
             *"SELECT app || '.' || name"*) printf 'accounts.0001_initial\n' ;;
-            *" redis-cli FLUSHALL"*) ;;
+            *" redis-cli FLUSHALL"*) exit "${FLUSHALL_RC:-0}" ;;
             *" stop "*) exit "${STOP_RC:-0}" ;;
             *" exec "*python*) ;;
             *" exec "*celery*) printf -- '-> celery@one: OK\n pong\n' ;;

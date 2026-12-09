@@ -303,17 +303,22 @@ if ! swap_database "$work/database.dump"; then
     phase=swapped
     die "the database could not be restored (see above)"
 fi
+# From here the backup is in the database (ruling Y6): the phase ``swapped``
+# is set before the broker is emptied, so a failure of the flush takes the
+# branch that names the displaced database and starts nothing on the mixed
+# state -- the database of the backup under the files of before.
+phase=swapped
 # The broker holds job identifiers of the state from before: it is emptied
 # only now, when the restored database is the one that stays, so that the
 # reconciler of the application rebuilds the queue from it. A flush before a
 # failed swap would have emptied the broker of a state that kept serving.
-compose exec -T redis redis-cli FLUSHALL >/dev/null
+if ! compose exec -T redis redis-cli FLUSHALL >/dev/null; then
+    die "the broker could not be emptied: the database of the backup is in place and web and worker stay stopped (docs/runbook.md, Restore)"
+fi
 if ! media_container "$id" rw sh -c "$SWAP" sh "$incoming" "$displaced_media"; then
-    phase=swapped
     die "the private files could not be exchanged: the database holds the backup, the files from before are in /restore/$displaced_media or at the root, the others in /restore/$incoming (docs/runbook.md, Restore)"
 fi
 media_swapped=yes
-phase=swapped
 
 # The row counts are checked twice on purpose. Right after the swap the
 # restored database is the backup exactly; after the migrations it must still
