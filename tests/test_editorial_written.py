@@ -58,6 +58,7 @@ from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.writing import _NEXT_SEPARATOR as SEPARATOR
 from travelbook.editorial.writing import build_write_input, prompt_version
 from travelbook.gateway.interface import Answer
+from travelbook.jobs import runner as jobs_runner
 from travelbook.jobs import services as jobs_services
 from travelbook.jobs import tasks
 from travelbook.jobs.models import Job, Status
@@ -2176,6 +2177,92 @@ def test_a_revision_move_before_the_repair_is_not_paid(sparse_book, broker, hand
     assert (row.status, row.retryable) == (Status.STALE, False)
     # One attempt was paid: the refused one. The repair never ran.
     assert inner.attempted == [ref]
+    assert everything_stored(book.trip) == NOTHING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_cancel_between_units_leaves_the_second_unit_unasked(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """The lease is ours before every call: the job is canceled once the
+    first unit of a delivery is stored, and the second unit is not asked --
+    nothing more is paid for a job the person stopped."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_write_unit = write_handlers.write_unit
+    stored = []
+
+    def cancel_once_the_first_unit_is_stored(trip, source, complete, **kwargs):
+        written = real_write_unit(trip, source, complete, **kwargs)
+        stored.append(str(source.ref))
+        if len(stored) == 1:
+            jobs_services.cancel(book.trip, job.pk)
+        return written
+
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    monkeypatch.setattr(write_handlers, "write_unit", cancel_once_the_first_unit_is_stored)
+    # The person ends the job; the worker that holds no lease any more
+    # changes nothing of the row (``FENCED``), and the cancel stands in it.
+    assert tasks.run(str(job.pk)) == jobs_runner.FENCED
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.CANCELED, False)
+    assert [prompt.selector for prompt in inner.asked] == [book.units_as["u01"]]
+    assert everything_stored(book.trip) == ONE_UNIT
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_cancel_before_the_repair_leaves_it_unpaid(sparse_book, broker, handlers):
+    """The gateway runs the fence before every attempt of the call, the
+    repair included (``still_held``): the job is canceled between the
+    refused attempt and the repair, and the repair is not paid -- one
+    refused attempt is all the model saw of the unit."""
+    book = sparse_book
+    wrong = mutated(the_first(), lambda s: s["blocks"][0].update({"text": "     "}))
+    ref = book.units_as["u01"]
+    canceled = []
+
+    def cancel_once():
+        if not canceled:
+            canceled.append(1)
+            jobs_services.cancel(book.trip, job.pk)
+
+    inner = Fenced({ref: [wrong, book.output(the_first(), "u01")]}, between=cancel_once)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == jobs_runner.FENCED
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.CANCELED, False)
+    assert inner.attempted == [ref]
+    assert everything_stored(book.trip) == NOTHING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_lease_lost_between_the_checkpoint_and_the_write_stores_nothing(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """The lease is ours once more after the checkpoint, before the write: a
+    cancel landing between the two stores nothing. What the checkpoint kept
+    stays (it was written while the lease was ours); the write it was kept
+    for never happens."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_checkpoint = jobs_services.checkpoint
+    canceled = []
+
+    def cancel_after_the_checkpoint(job, data):
+        real_checkpoint(job, data)
+        if not canceled:
+            canceled.append(1)
+            jobs_services.cancel(book.trip, job.pk)
+
+    monkeypatch.setattr(jobs_services, "checkpoint", cancel_after_the_checkpoint)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == jobs_runner.FENCED
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.CANCELED, False)
+    assert f"unit_answer:{book.units_as['u01']}" in row.result
     assert everything_stored(book.trip) == NOTHING
 
 
