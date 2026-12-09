@@ -386,7 +386,7 @@ def test_the_application_command_admits_one_maximum_upload():
     match = re.search(r'^CMD \["gunicorn"(.*?)\]$', command, re.MULTILINE | re.DOTALL)
     assert match
     arguments = re.findall(r'"([^"]+)"', match.group(1))
-    assert arguments[arguments.index("--timeout") + 1] == "3600"
+    assert arguments[arguments.index("--timeout") + 1] == "900"
     assert arguments[arguments.index("--graceful-timeout") + 1] == "30"
     assert arguments[arguments.index("--forwarded-allow-ips") + 1] == "*"
     assert arguments[arguments.index("--workers") + 1] == "3"
@@ -526,7 +526,7 @@ def test_the_rendered_stack_holds_the_site_and_the_secrets_of_the_environment():
         "TRAVELBOOK_DOMAIN",
         "TRAVELBOOK_UPLOAD_MAX_BYTES",
     }
-    assert services["caddy"]["environment"]["TRAVELBOOK_UPLOAD_MAX_BYTES"] == "4096MiB"
+    assert services["caddy"]["environment"]["TRAVELBOOK_UPLOAD_MAX_BYTES"] == "256MiB"
 
 
 def as_received(environment: dict) -> dict[str, str]:
@@ -2509,16 +2509,23 @@ def test_the_proxy_terminates_tls_for_the_site_and_speaks_to_the_application():
 
 
 def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
-    """Ruling K7: the upload routes of the application admit one batch (the
-    batch maximum of the settings via TRAVELBOOK_UPLOAD_MAX_BYTES), every
-    other route a small cap that still admits the largest JSON or form
-    (MAX_STORY_CHARS characters); too large is 413 before Django. The time is
-    bounded on both sides of the proxy: reading a body, the headers, and the
-    transport to the application."""
+    """Ruling K7 and the second review (S4): the two caps are mutually
+    exclusive matchers -- a plain second request_body capped EVERY request --
+    and the upload matcher covers both upload routes, the assets of the API
+    and the form of the trip page. Too large is 413 before Django. The time
+    is bounded on both sides of the proxy."""
     text = text_of(CADDYFILE)
-    assert "@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/" in text
+    routes = "^/api/v1/trips/[^/]+/assets/?$|^/trips/[^/]+/?$"
+    assert f"\t@upload {{\n\t\tmethod POST\n\t\tpath_regexp {routes}\n\t}}" in text
+    assert (
+        "\t@not_upload {\n\t\tnot {\n\t\t\tmethod POST\n"
+        f"\t\t\tpath_regexp {routes}\n\t\t}}\n\t}}"
+    ) in text
     assert "\trequest_body @upload {\n\t\tmax_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}\n\t}" in text
-    assert "request_body {\n\t\tmax_size 1MiB\n\t}" in text
+    assert "\trequest_body @not_upload {\n\t\tmax_size 1MiB\n\t}" in text
+    # No cap without a matcher: the catch-all of the first review capped
+    # every request at the small size.
+    assert not re.search(r"^\trequest_body \{$", text, re.MULTILINE)
     for needed in (
         "read_body 1h",
         "read_header 30s",
@@ -2533,6 +2540,24 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     assert 'header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"' in text
     assert 'header ?X-Content-Type-Options "nosniff"' in text
     assert 'header ?X-Frame-Options "DENY"' in text
+
+
+def test_the_upload_cap_is_one_constant_set_by_the_scripts(tmp_path):
+    """Found by the second review: 4096 MiB was against the limits of main,
+    whose upload takes at most 10 photos of 20 MiB per request. One upload is
+    200 MiB plus the multipart frame of ten files: 256 MiB, one constant in
+    the scripts, the template and the compose file (S4)."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    exported = run_bash(
+        "-c", 'source deploy/common.sh; printf \'%s\\n\' "$TRAVELBOOK_UPLOAD_MAX_BYTES"',
+        environment=environment,
+    )
+    assert exported.returncode == 0, exported.stderr
+    assert exported.stdout.strip() == "256MiB"
+    set_values, _left_out = template()
+    assert set_values["TRAVELBOOK_UPLOAD_MAX_BYTES"] == "256MiB"
+    compose_text = text_of(PRODUCTION)
+    assert "${TRAVELBOOK_UPLOAD_MAX_BYTES:-256MiB}" in compose_text
 
 
 def uses_of(document: dict) -> list[str]:

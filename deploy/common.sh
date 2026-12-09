@@ -62,6 +62,13 @@ read_operator_env
 : "${TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS:=30}"
 : "${TRAVELBOOK_CURL_CACERT:=}"
 
+# The cap of one upload request body, handed to the proxy of the stack when a
+# script starts it: one upload takes at most 10 photos of MAX_IMAGE_BYTES
+# (10 x 20 MiB = 200 MiB) and the multipart frame of ten files fits in the
+# rest of 256 MiB (ADR-0054). One constant, here and in the environment
+# template: the proxy caps the body before the application reads it.
+export TRAVELBOOK_UPLOAD_MAX_BYTES="${TRAVELBOOK_UPLOAD_MAX_BYTES:-256MiB}"
+
 # The database of the application, the role that owns it, and the scratch
 # database every verification restores into and drops again. The scratch has
 # the time and the process in its name: a leftover from an interrupted run

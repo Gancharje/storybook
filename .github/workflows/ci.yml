@@ -561,6 +561,12 @@ jobs:
             | grep -oE 'security\.[EW][0-9]{3}' | LC_ALL=C sort -u | paste -sd , -)"
           test "$ids" = "security.W021" || {
             echo "the deployment checklist reported: ${ids:-nothing}"; exit 1; }
+      - name: The proxy configuration is valid for Caddy itself
+        run: |
+          set -euo pipefail
+          compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T caddy \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: The proxy refuses a body that is too big and admits a small upload
         run: |
           set -euo pipefail
@@ -568,7 +574,7 @@ jobs:
           code() { curl "${tls[@]}" --output /dev/null --write-out '%{http_code}' "$@"; }
           trip=00000000-0000-0000-0000-000000000000
           # The cap of the upload routes is 12 MiB in this run (the template
-          # default is 4096 MiB; a test of the real cap would carry 4 GiB).
+          # default is 256 MiB; a test of the real cap would carry it whole).
           dd if=/dev/zero of="$RUNNER_TEMP/too-big" bs=1M count=16 status=none
           # Over the cap of the upload route, the proxy answers 413 before
           # the application sees the request.
@@ -577,16 +583,20 @@ jobs:
           # Every other route is capped at 1 MiB: a form endpoint as well.
           test "$(code --request POST --data-binary @"$RUNNER_TEMP/too-big" \
             "https://$SITE/accounts/login/")" = 413
-          # A multi-file upload well under the cap passes the proxy; the
-          # answer is the application's (nobody owns this trip), never 413.
-          # At the rebase onto main the same request creates the photos and
+          # A 2 MiB POST on both upload routes is under the cap of this run:
+          # the proxy admits it and the application answers -- the API for a
+          # trip nobody owns, the page form with its redirect to the sign-in.
+          # At the rebase onto main the same requests create the photos and
           # this step asserts them; this base has no upload endpoint yet.
           for n in 1 2 3; do head -c 1000000 /dev/zero > "$RUNNER_TEMP/photo-$n"; done
-          code_answer="$(code --request POST \
+          api_answer="$(code --request POST \
             -F "photo=@$RUNNER_TEMP/photo-1" -F "photo=@$RUNNER_TEMP/photo-2" \
             "https://$SITE/api/v1/trips/$trip/assets")"
-          test "$code_answer" != 413
-          echo "the upload through the proxy was answered $code_answer by the application"
+          test "$api_answer" != 413
+          form_answer="$(code --request POST \
+            -F "photo=@$RUNNER_TEMP/photo-3" "https://$SITE/trips/$trip/")"
+          test "$form_answer" != 413
+          echo "both uploads passed the proxy: the application answered $api_answer and $form_answer"
       - name: A release that cannot serve puts the previous release back
         run: |
           set -euo pipefail

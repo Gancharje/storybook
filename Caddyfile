@@ -41,17 +41,28 @@
 	header ?X-Content-Type-Options "nosniff"
 	header ?X-Frame-Options "DENY"
 
-	# The upload routes of the application (the assets of a trip) admit one
-	# batch: files times bytes plus the multipart frame, from the settings via
-	# TRAVELBOOK_UPLOAD_MAX_BYTES (compose.production.yaml). Every other
-	# route -- the largest JSON or form the application takes is a story of
-	# MAX_STORY_CHARS characters, orders of magnitude below -- stops at a
-	# small cap. Too large is answered 413 here, before Django sees it.
-	@upload path /api/v1/trips/*/assets /api/v1/trips/*/assets/
+	# The upload routes of the application: the assets of a trip over the API,
+	# and the form of the trip page for a reader without scripts. The two
+	# matchers are mutually exclusive -- every request matches exactly one of
+	# them; a plain second directive would have capped every request at the
+	# small size (found by the second review). A body over the cap is
+	# answered 413 here, before Django sees it; every other route is capped
+	# at 1 MiB, orders of magnitude above the largest JSON or form the
+	# application takes (a story of MAX_STORY_CHARS characters).
+	@upload {
+		method POST
+		path_regexp ^/api/v1/trips/[^/]+/assets/?$|^/trips/[^/]+/?$
+	}
+	@not_upload {
+		not {
+			method POST
+			path_regexp ^/api/v1/trips/[^/]+/assets/?$|^/trips/[^/]+/?$
+		}
+	}
 	request_body @upload {
 		max_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}
 	}
-	request_body {
+	request_body @not_upload {
 		max_size 1MiB
 	}
 
