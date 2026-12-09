@@ -21,6 +21,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
 
+from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import new_key
 from travelbook.core import storage
 from travelbook.interview.models import Answer, Session
@@ -292,3 +293,50 @@ def test_the_route_answers_no_other_method(owner, trip):
     client = api(owner)
     answer = client.get(reverse("api_corrections", args=[trip.id]))
     assert answer.status_code == 405
+
+
+def test_a_command_asks_the_boundary_again(owner, trip):
+    """The command that took the pending extraction stale asks the boundary
+    again, at the revision the command made: the answers wait for the
+    extraction they were promised (SN3, AC23)."""
+    from tests import l4 as mine
+    from tests.test_interview_kit import Book
+    from travelbook.jobs.models import Job
+    from travelbook.knowledge import l4
+
+    book = Book(trip).begin()
+    book.plan(book.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    mine.walk(book)
+    job = Job.objects.get(trip=trip, operation="l4", status="queued")
+    client = api(owner)
+    csrf = token(client)
+    answer = post(
+        client,
+        trip,
+        {"action": "protect", "target_ref": book.uploads[0]},
+        key=new_key(),
+        csrf=csrf,
+    )
+    assert answer.status_code == 201, answer.json()
+    body = answer.json()
+    assert body["jobs"] == [str(job.id)]
+    job.refresh_from_db()
+    assert job.status == "stale"
+    again = Job.objects.filter(trip=trip, operation="l4", status="queued").exclude(pk=job.pk).get()
+    trip.refresh_from_db()
+    assert again.revision == trip.current_revision
+    assert l4.extraction_state(trip)["pending"] >= 1
+
+
+def test_a_command_on_a_trip_without_an_interview_asks_nothing(owner, trip):
+    client = api(owner)
+    csrf = token(client)
+    answer = post(
+        client,
+        trip,
+        {"action": "protect", "target_ref": asset_of(trip)},
+        key=new_key(),
+        csrf=csrf,
+    )
+    assert answer.status_code == 201
+    assert "extraction" not in answer.json()

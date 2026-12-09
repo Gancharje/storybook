@@ -6,11 +6,15 @@ The view parses and answers. Ownership comes first — the trip of another is
 404 before anything of the command is read — and the transaction, the lock of
 the trip, the replay of a command sent again and what the command took out of
 force are the services' (``travelbook.trips.services``,
-``travelbook.knowledge.corrections``): nothing here looks at a model.
+``travelbook.knowledge.corrections``). When the command took a pending
+extraction stale, the route has the interview ask its boundary again
+(``travelbook.interview.services.boundary_again``) — the session is the
+interview's, and the extraction is asked inside the command's transaction.
 """
 
 from travelbook.api.http import ApiView, json_object
 from travelbook.api.trips import answered
+from travelbook.interview import services as interview
 from travelbook.knowledge import corrections
 from travelbook.trips import services
 
@@ -21,7 +25,9 @@ class CorrectionsView(ApiView):
     as the ``Expected-Revision`` header and is then compared under the lock
     (409, nothing written). A command sent again under its key is answered
     with what it answered first; under the same key for another command, 409.
-    The answer names what the command took out of force."""
+    The answer names what the command took out of force, and the jobs it took
+    stale; with a pending extraction among them, the interview is asked for
+    the extraction again (SN3, AC23)."""
 
     def post(self, request, trip_id, *args, **kwargs):
         data = json_object(request)
@@ -42,6 +48,6 @@ class CorrectionsView(ApiView):
                 request_hash=fingerprint,
                 expected_revision=expected,
             )
-            return services.Answer(201, receipt)
+            return services.Answer(201, interview.boundary_again(trip, receipt))
 
         return answered(services.answer_request(request.user, trip_id, key, fingerprint, change))

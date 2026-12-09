@@ -513,3 +513,34 @@ def test_a_plan_a_command_named_is_never_reused(fresh):
     )
 
 
+# --- A command names the jobs it took stale (SN3) ----------------------------------
+
+
+def test_a_command_names_the_jobs_it_took_stale(book):
+    """The command that ends the pending extraction names it, and the job is
+    stale from the command's revision on (AC23)."""
+    from travelbook.jobs.models import Job
+
+    mine.walk(book)  # the funnel's end asked for the extraction of the answers
+    job = Job.objects.get(trip=book.trip, operation="l4", status="queued")
+    receipt = corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=book.uploads[0],
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    assert receipt["jobs"] == [str(job.id)]
+    job.refresh_from_db()
+    assert job.status == "stale"
+
+
+def test_a_command_without_queued_jobs_names_none(book):
+    receipt = corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=book.uploads[0],
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    assert receipt["jobs"] == []

@@ -1074,4 +1074,26 @@ def story(
         return {"answer_id": str(stored.id), "job_state": job_state}
 
 
-__all__ = ["answer", "interaction", "resume", "state", "stop", "story"]
+def boundary_again(trip, receipt: dict[str, Any]) -> dict[str, Any]:
+    """The command of the person that took pending extractions stale asks the
+    boundary of the interview again (SN3, AC23): the answers the staled jobs
+    covered wait for the extraction they were promised, now at the revision
+    the command made. The receipt of the command gains the state of the
+    extractions under ``extraction`` when the boundary was asked.
+
+    Nothing is asked when the command took no job stale, and nothing for a
+    trip without an interview. Called by the route of the commands, inside its
+    transaction: the job's message leaves at the commit. Nothing here raises:
+    the command stands whatever the configuration says
+    (``knowledge.l4_job.boundary``).
+    """
+    if not receipt.get("jobs"):
+        return receipt
+    session = Session.objects.filter(trip_id=trip.pk).first()
+    if session is None:
+        return receipt
+    receipt["extraction"] = l4_job.boundary(trip, session)
+    return receipt
+
+
+__all__ = ["answer", "boundary_again", "interaction", "resume", "state", "stop", "story"]

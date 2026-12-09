@@ -50,11 +50,15 @@ from typing import Any
 
 from django.db.models import Q
 
+from django.db import transaction
+
 from travelbook.catalog import services as catalog
 from travelbook.contracts.checks import members
 from travelbook.core.errors import conflict, invalid, not_found, unprocessable
 from travelbook.core.refs import Ref, Verdict, resolve
 from travelbook.core.refs import reason as ref_reason
+from travelbook.jobs import services as jobs
+from travelbook.knowledge import l4
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge_services
 from travelbook.knowledge.models import Correction, Funnel, Memory, Plan, Variant
@@ -159,31 +163,40 @@ def create(
     request_hash: str,
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
-    """One command of the person, inside the caller's transaction: the trip to
+    """One command of the person, in one transaction of its own: the trip to
     its next revision, the row written once, and what the command took out of
-    force named in the answer. The receipt is what the endpoint keeps for the
+    force named in the answer. ``jobs`` names the queued extractions the
+    command took stale (the revision moved, so their result would not be
+    kept); the route asks the boundary of the interview again for the answers
+    they covered (SN3, AC23). The receipt is what the endpoint keeps for the
     day the command is sent again."""
-    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-    ref = _ref(target_ref)
-    _check_command(trip, action, ref, text)
-    _check_target(trip, ref, revision.number)
-    made = trips.advance_revision(trip, trips.REASON_CORRECTED)
-    row = Correction.objects.create(
-        trip=trip,
-        revision=made,
-        action=action,
-        target_ref=str(ref),
-        text=text if action == CORRECT else "",
-        idempotency_key=idempotency_key,
-        request_hash=request_hash,
-    )
-    return {
-        "correction_id": str(row.id),
-        "action": action,
-        "target_ref": str(ref),
-        "revision": made.number,
-        "invalidated": _invalidate(trip, action, ref),
-    }
+    with transaction.atomic():
+        # The extractions that wait for a worker are taken stale by the
+        # revision this command is about to make; they are named before, so
+        # that the answer says what the command ended (SN3).
+        waiting = jobs.waiting_of(trip, l4.OPERATION)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        ref = _ref(target_ref)
+        _check_command(trip, action, ref, text)
+        _check_target(trip, ref, revision.number)
+        made = trips.advance_revision(trip, trips.REASON_CORRECTED)
+        row = Correction.objects.create(
+            trip=trip,
+            revision=made,
+            action=action,
+            target_ref=str(ref),
+            text=text if action == CORRECT else "",
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+        )
+        return {
+            "correction_id": str(row.id),
+            "action": action,
+            "target_ref": str(ref),
+            "revision": made.number,
+            "invalidated": _invalidate(trip, action, ref),
+            "jobs": [str(job.id) for job in waiting],
+        }
 
 
 def _invalidate(trip, action: str, ref: Ref) -> dict[str, list[str]]:

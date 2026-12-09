@@ -389,6 +389,18 @@ def latest_of(trip, operation: str) -> dict | None:
     return _summary(row) if row is not None else None
 
 
+def waiting_of(trip, operation: str) -> list[Job]:
+    """The jobs of ``operation`` on the trip that have not run and wait for a
+    worker -- a queued one, or a paused one --, oldest first. The rows, so
+    that the service that advances the revision can name what it is about to
+    take stale (``revision_advanced``)."""
+    return list(
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .filter(status__in=(Status.QUEUED, Status.PAUSED))
+        .order_by("created_at", "pk")
+    )
+
+
 def lease_is_ours(job: Job) -> bool:
     """Whether the worker that holds ``job`` in memory still holds its lease
     in the database: the row is running and names the same worker. A handler
@@ -627,4 +639,5 @@ __all__ = [
     "resume",
     "retry",
     "revision_advanced",
+    "waiting_of",
 ]
