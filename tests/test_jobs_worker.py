@@ -33,6 +33,7 @@ import travelbook
 from tests import test_jobs_support as support
 from travelbook.core.errors import ApiError, conflict, throttled
 from travelbook.jobs import clock, reconcile, runner, services, tasks
+from travelbook.jobs.interface import DEFERRED_CODE, DEFERRED_MESSAGE
 from travelbook.jobs.models import Job, Status
 from travelbook.trips.models import Trip
 
@@ -122,6 +123,11 @@ def the_provider_names_an_endless_wait(job):
 def returning_text(job):
     """A handler that returns what a job cannot keep."""
     return "a text, not a mapping"
+
+
+def the_work_waits(job):
+    """A handler that defers: another attempt of the same work holds the road."""
+    raise ApiError(DEFERRED_CODE, DEFERRED_MESSAGE, 409, job_id=str(job.id))
 
 
 # --- Claim and run -----------------------------------------------------------------
@@ -364,6 +370,91 @@ def test_a_later_attempt_reads_what_the_earlier_one_kept_of_its_paid_call(
     assert tasks.run(str(job.pk)) == SUCCEEDED
     assert paid == [1]  # paid for once
     assert support.fresh(job).result == {"written": "the answer of the model", "attempt": 2}
+
+
+# --- A handler that defers ----------------------------------------------------------
+
+
+def test_a_worker_that_lost_the_lease_does_not_write_the_deferred_verdict(
+    trip, broker, frozen, handlers
+):
+    """The fence wins over the verdict: a worker whose lease was replaced
+    changes nothing with its "not now" -- the attempt that holds the job
+    keeps it, running."""
+    started = threading.Event()
+    proceed = threading.Event()
+
+    def handler(job):
+        started.set()
+        assert proceed.wait(30)
+        return {"by": "second"}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    first = runner.claim(str(job.pk), "first")
+    frozen.advance(settings.JOBS_LEASE_SECONDS + 1)
+    assert reconcile.reconcile(now=frozen.at)["requeued"] == 1
+    second = support.in_background(lambda: tasks.run(str(job.pk)))
+    assert started.wait(30)
+    try:
+        deferred = ApiError(DEFERRED_CODE, DEFERRED_MESSAGE, 409, job_id=str(first.id))
+        assert runner.finish(first, deferred) == runner.FENCED
+        row = support.fresh(job)
+        assert (row.status, row.attempts, row.finished_at) == (RUNNING, 2, None)
+    finally:
+        proceed.set()
+        second.join(30)
+    assert second.outcome == SUCCEEDED, second.outcome
+    assert support.fresh(job).result == {"by": "second"}
+
+
+def test_the_checkpoint_of_a_deferred_attempt_survives(trip, broker, frozen, handlers):
+    """The checkpoint is kept with the job: an attempt that paid and deferred
+    leaves the result alone, and the redelivery reads what was paid -- a
+    second call never made."""
+    paid = []
+
+    def handler(job):
+        if "paid" not in job.result:
+            paid.append(job.attempts)
+            services.checkpoint(job, {"paid": "call"})
+            the_work_waits(job)  # raises: the attempt defers after its call
+        return {"written": job.result["paid"]}
+
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    assert tasks.run(str(job.pk)) == QUEUED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.result) == (QUEUED, 0, {"paid": "call"})
+    assert (row.run_after is not None, row.finished_at is None) == (True, True)
+    # The wait of the deferral has passed: the reconciler hands the job over,
+    # and the redelivery writes what the first attempt paid for.
+    frozen.advance(settings.JOBS_RETRY_BASE_SECONDS + 1)
+    assert reconcile.reconcile(now=frozen.at)["resent"] == 1
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+    assert paid == [1]
+    assert support.fresh(job).result == {"written": "call"}
+
+
+def test_a_handler_that_defers_unconditionally_never_consumes_an_attempt(
+    trip, broker, frozen, handlers
+):
+    """The named outcome is raised by a handler that has seen another
+    attempt of the same work running (ADR-0042). The truth pinned here: a
+    handler that raises it always loops without spending -- the runner
+    queues the job again, the reconciler hands it over, no attempt is
+    consumed and nothing ends the loop (there is no cap; recorded, not
+    changed)."""
+    operation = handlers(the_work_waits)
+    job = support.queued(trip, operation)
+    for _round in range(2):
+        assert tasks.run(str(job.pk)) == QUEUED
+        row = support.fresh(job)
+        assert (row.status, row.attempts) == (QUEUED, 0)
+        assert (row.error, row.error_code, row.retryable) == ("", "", False)
+        # The reconciler hands the deferred job over once its wait has passed.
+        frozen.advance(settings.JOBS_RETRY_BASE_SECONDS + 1)
+        assert reconcile.reconcile(now=frozen.at)["resent"] == 1
 
 
 # --- Crash and restart -------------------------------------------------------------
