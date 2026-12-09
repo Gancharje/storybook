@@ -1666,7 +1666,9 @@ library and the profile.
 ## ADR-0049 — The production of a photo component: what ends it, what bounds it, what it may rest on
 
 *Status: accepted (PR-20; amended in its fix rounds, the last after its
-fifth review)*
+fifth review; amended once more after the catch-up onto PR-19's final head
+`7aec832` and the main line it carries -- PR-06's final gateway and PR-07's
+final budget guard and limiter)*
 
 **Context.** PR-20 makes V01, V06, V07, V10 and V12 with Pillow and V02
 through a local segmenter, on the host, from the original a request names.
@@ -1780,6 +1782,22 @@ record is where they are decided.
     them: `trips.Asset` rows through the upload service of PR-04, never
     records of an agreed shape. What a photo is named by is the reference
     the upload answer declares.
+12. The production makes no model call. `production.handle` and everything
+    it reaches (``produce``, ``photos``, ``images``, ``segmentation``)
+    import nothing of the gateway: a photo component is made with Pillow
+    and, for a cutout, the local segmenter alone. What PR-07's guard rules
+    for a paid path therefore has no work to do here, recorded rather than
+    tested against a path that cannot occur: no budget refusal can arise in
+    the handler, so the gateway's pause codes can never reach it and the
+    runner never pauses a production job for the budget; and a
+    `ConfigError` first seen inside a job -- PR-07's wiring resolves the
+    completer at the job's first ask for it (``gateway/runtime.py``) --
+    cannot arise either, for the job never asks. The registration an app's
+    ``ready()`` makes resolves no completer and builds no guard: a process
+    starts in live mode without either and nothing is paid -- the test
+    holds the gateway's completer unasked, runs a job of the operation
+    through the runner in the same live process, and counts no row of a
+    model call.
 
 **Consequences.** The lock order is one everywhere -- the trip's row, then
 the request's, then the job's, as the doors hold it (ADR-0048, item 10,

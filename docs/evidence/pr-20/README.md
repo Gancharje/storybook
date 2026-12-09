@@ -4,11 +4,12 @@ Commands run on the development machine (Windows x64), one pytest process at
 a time under the load rules of 2026-12-08/09, against the lane's own
 database. Nothing here contains secrets, server addresses or personal
 paths. The head of the sixth fix round's code is `2ba2e00` (the records
-commit follows it); the full suite is not run locally — it runs in CI, on
-the head the Lead pushes. Sections 1–4 record the third round's evidence
-(counts kept current by the rounds after it); section 5 is the fifth
-round's, after the fourth fix round; section 6 is the sixth round's, after
-the fifth fix round.
+commit follows it); the catch-up onto PR-19's final head `7aec832` and the
+main line is section 7, whose records commit is the head of the branch. The
+full suite is not run locally — it runs in CI, on the head the Lead pushes.
+Sections 1–4 record the third round's evidence (counts kept current by the
+rounds after it); section 5 is the fifth round's, after the fourth fix
+round; section 6 is the sixth round's, after the fifth fix round.
 
 ## 1. Environment
 
@@ -248,3 +249,112 @@ python manage.py makemigrations --check --dry-run
 The six commits of the round, in order: `a2bd493` (E1), `3736825` (E2),
 `dd407b3` (E3), `92c98a0` (E4), `2ba2e00` (the E3 test's line, formatted);
 the records commit follows. Full suite: not run locally, for CI.
+
+## 7. The catch-up onto PR-19's final head and the main line (2026-12-09)
+
+PR-19's final head `7aec832` (branch `tb/pr-19-component-lifecycle`) —
+PR-19's five rounds with the two commits carried from this lane's fifth
+review (DD7, E4) and their adapted tests, standing on `09a557b`: main
+`4cd4636` with PR-05's real runner, PR-06's final gateway and PR-07's final
+budget guard and limiter — is merged no-ff as `576fa54` ("PR-20: PR-19's
+final head merged in, with the main line"). One merge, not a rebase: the
+lane's own history already merges PR-19's earlier heads. The tree is clean
+after it.
+
+The conflicts, what each side wanted and what was kept:
+
+| File | The sides | Kept, and why |
+|---|---|---|
+| `travelbook/catalog/lifecycle.py` | PR-19's final (the owner) against the lane's copies of its earlier rounds | PR-19's final; this lane's own edits re-applied by hand: the byte size is the catalog's own measurement (Y12), the schedule/retry docstrings name the private moves `_schedule`/`_retry` (DD5, E2, E5) |
+| `travelbook/catalog/rules.py` | the same | PR-19's final, its own wording ("a text is replaced by text") with it; PR-20's frames section re-applied on top (`PRINT_PPI`, `MIN_PLACE_MM`, `Frame`, `frames()`, the check against the rows) |
+| `tests/test_catalog.py` | PR-19's final adapted tests (the rule for DD7/E4) against the lane's sixth-round state | PR-19's final, with the richer read-error test that shows the header read as well as the pixels (797c7f8); PR-20's own edits re-applied by hand and renamed to the private moves: the two forced race tests (DD3), the `byte_size` assertions (Y12), `TEXT_ONLY` named outright, `time`/`partial` imports |
+| `tests/test_artwork.py` | both added | The lane's version: the sixth-round state is the newer evolution of the same file — PR-20's capability assertions, `_schedule`/`_retry` names, `LOCAL`; nothing of PR-19's final is missing from it |
+| `travelbook/artwork/capabilities.py`, `materialize.py`, `services.py` | both added (PR-19's lane carried early copies) | The lane's version: the owner's, six fix rounds ahead (LOCAL, the certainty check, `_schedule`/`_retry`, the reconciliation in `availability`) |
+| `docs/evidence/pr-19/README.md` | both added | PR-19's final (its fifth-round section) |
+| `PROGRESS.md` | both | Every section once: theirs' main-line records (Current PR, Completed PRs, the lane snapshot of 01:00, the main-line test bullets, PR-19's fifth round), this lane's PR-20 rows and round bullets re-applied; the duplicated pending-table block of the base dropped, each module row once; the decisions paragraph once (theirs', ADR-0048 in it, ADR-0036 named by its final title, `0049` in the numbering) |
+| `docs/decisions.md` | both | ADR-0048: theirs' item 12 amended to the merged truth — the lifecycle's doors stay public, the artwork moves are private since the fifth review (E2); theirs' DD7/E4 consequences paragraph; the lane's ADR-0049 kept once |
+
+The items of the round:
+
+- **P1** — the two carried fixes are PR-19's final versions, once:
+  `travelbook/catalog/files.py` and `tests/test_knowledge.py` are
+  byte-identical to `7aec832`. The two test files P1 touched, and why:
+  `tests/test_catalog.py` — PR-19's adapted tests stand (the read-error
+  test shows the header read, the transient tests are one per fact), and on
+  top of them this lane's own edits are re-applied, renamed where E2 made
+  the moves private (`artwork._schedule`, `artwork._retry` in the carried
+  tests too); `tests/test_artwork.py` — the lane's sixth-round state kept,
+  which contains PR-19's final of every test it has and this lane's own
+  edits besides. Nothing is tested twice (one race test per file race, one
+  read-error test with both scenarios) and nothing is lost.
+- **P2** — the handler under PR-07's final guard. (a) recorded, no code:
+  the production makes no model call, so no budget refusal can arise in it
+  and the gateway's pause codes can never reach the runner through it
+  (ADR-0049, item 12). (b) done: the registration an app's `ready()` makes
+  resolves no completer and builds no guard; the K1 test of the review is
+  mirrored for this operation — `test_the_registration_starts_live_without_a_guard_and_nothing_is_paid`
+  pins `LLM_MODE=live` with no key, holds `gateway.runtime.default_completer`
+  unasked while `ArtworkConfig.ready()` registers, then runs a job of the
+  operation through the runner in the same live process: the request is
+  ready, the completer was never asked for, `ModelCall` holds no row.
+  Commit `161d2bb`. (c) decided by PR-07's final wiring, recorded: the case
+  does not hold here — `production.handle` (`travelbook/artwork/production.py:829`)
+  reaches no completer (the module imports none, `:33`–`:55`), so no
+  `ConfigError` can be first seen inside a production job and nothing is
+  retried as `internal_error` for one; nothing to change.
+- **P3** — nothing to remove and nothing to rewire: no stand-in of this
+  lane stands for the gateway, the budget or the limiter (the only
+  stand-ins are the segmenter's in `tests/test_artwork_cutout.py`, which
+  the base does not replace — no licensed local model exists offline); no
+  setting of PR-20 collides with PR-07's (`ART_MODEL_CACHE` beside
+  PR-07's); the one PR-20 line on `travelbook/jobs/` is the checkpoint
+  docstring (DD8). `docs/dependencies.md`: nothing added — the row stays
+  Write 04, 19; Merge after 19; the base now carries PR-06 and PR-07
+  through PR-19's final head, and this module uses neither (no gateway
+  import).
+
+Counts and exit codes, one pytest process at a time, exactly the commands
+printed (`bash lanes/t.sh D <files> -q -p no:cacheprovider`):
+
+```
+tests/test_artwork.py tests/test_catalog.py tests/test_knowledge.py
+     (PR-19's three files, unchanged except as P1 says)
+→ 242 passed                                            exit 0
+
+tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py
+     tests/test_artwork_cutout.py tests/test_artwork_photos.py
+     tests/test_artwork_production.py tests/test_architecture.py
+     tests/test_migrations.py
+→ 456 passed                                            exit 0
+   (446 before the catch-up, on `946bc30`; +1 the P2 test, +9 PR-19's)
+
+tests/test_budget_guard.py tests/test_budget_commands.py
+     tests/test_gateway_config.py   (byte-identical to `7aec832`)
+→ 130 passed                                            exit 0
+
+tests/test_jobs_worker.py tests/test_jobs_services.py tests/test_settings.py
+     tests/test_architecture.py tests/test_migrations.py
+→ 323 passed, 1 skipped, 1 failed                       exit 1
+   the failure is test_the_heartbeat_keeps_the_lease_while_the_handler_runs,
+   real threads and real clock; it fails alone on this machine under load
+   the same way (the file and the runner are byte-identical to `7aec832`,
+   where PR-07's records show the same false failure) — environmental,
+   never changed.
+```
+
+```
+python -m ruff check .            → All checks passed!      exit 0
+python -m ruff format --check .   → 244 files already formatted   exit 0
+python manage.py makemigrations --check --dry-run
+                                  → No changes detected     exit 0
+python -I tools/test_check_engineering_kit.py
+                                  → OK                      exit 0
+python -I tools/check_engineering_kit.py .
+                                  → engineering kit: PASS   exit 0
+```
+
+The lane database was migrated to the merged state (PR-07's gateway
+migrations and the jobs' `0002_job_waits` applied by the wrapper). Full
+suite: not run locally, for CI. ADR-0049 amended (the status, item 12);
+`PROGRESS.md` — the PR-20 row, this section in Test results, the lane row;
+`docs/dependencies.md` — nothing added.
