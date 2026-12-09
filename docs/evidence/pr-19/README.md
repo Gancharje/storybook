@@ -109,3 +109,34 @@ what `0002` made, the dependencies said again at make time, canonical
 reference comparison, the profile port as a Protocol of the catalog and
 nothing stored ready without a producer, each named test proving its name,
 and the docstrings as the code is now.
+
+## 5. The fourth round (from PR-20's review), and its follow-up
+
+Two findings of PR-20's third review live in PR-19's files, and PR-19
+merges first, so they are ruled here and taken on top of the small round:
+
+- A storage that FAILS to read a file that is there -- permissions, an I/O
+  error -- goes through `register_file` as the `OSError` it is: the attempt
+  is asked again (the job runner's), never a 422 for what the content is
+  not at fault for; a refusal of the content stays a 422. An ABSENT file is
+  another thing, ruled in the follow-up: a key that was never saved stays
+  absent, it is the producer's defect, and it is refused with its reason
+  ("the file is not in the private storage"). The file a failed attempt
+  leaves is an orphan, recorded for PR-30 (ADR-0048, consequences). Tests:
+  `test_a_transient_storage_error_is_asked_again_not_refused` (a
+  `PermissionError` of the storage; red without the fix, green with it: the
+  same attempt asked again makes the component), the absent-file case of
+  `test_a_file_that_is_not_there_or_not_of_the_type_is_refused` and of
+  `test_no_generated_path_exists_in_this_build` (both back to the 422 with
+  its named reason).
+- The one door to a production: `schedule` is called by the layout's
+  `enqueue` only, inside its transaction (PR-20 closes the door); a request
+  left queued by a caller that stopped after `schedule` is the door's
+  defect, not the lifecycle's. What the lifecycle promises is stated in
+  ADR-0048 (item 9) and in the docstring, and held by
+  `test_a_request_scheduled_and_left_there_is_not_stranded`: the
+  lifecycle's own services end a queued request -- failed and asked again,
+  or excluded -- or make it.
+
+This README and `PROGRESS.md` name the head the round ends at; the records
+commit of the round is the head of the branch.

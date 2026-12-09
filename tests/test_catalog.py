@@ -1022,6 +1022,54 @@ def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
     assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
 
 
+def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monkeypatch):
+    """A failure of the storage to read a file that is there -- permissions,
+    an I/O error -- is not the file's content: it raises as it is, and the
+    attempt is asked again -- never a 422 for what the content is not at
+    fault for. An absent file is another thing: the producer's refusal, and
+    a 422 with its reason. Nothing is stored, and the request stays where
+    the production left it; the file a failed attempt leaves is an orphan
+    for PR-30 (ADR-0048). The same attempt, asked again, makes the
+    component."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    artwork.schedule(trip, hero, profile=PHOTOS)
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    key = stored_file(trip, png(), "png")
+
+    def closed(self, opened):
+        raise PermissionError("the disk said no")
+
+    real_open = LocalStorage.open
+    monkeypatch.setattr(LocalStorage, "open", closed)
+    with pytest.raises(PermissionError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(LocalStorage, "open", real_open)
+    made = lifecycle.register_file(
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )
+    assert hero.status == "ready" and made.file_key == key
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
+
+
 def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     handoff.context(world, trip)
     schematic = {
@@ -1614,6 +1662,36 @@ def test_schedule_fail_and_retry_follow_the_table(world, trip):
     services.add_text(trip, spec, "Текст", provenance_value=L5)
     assert conflict(lifecycle.fail, trip, spec).details == {"status": "ready"}
     conflict(lifecycle.approve, trip, spec)
+
+
+def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
+    """``schedule`` is called by the layout's ``enqueue`` only, inside its
+    transaction -- the one door to a production (ADR-0048; PR-20 closes it).
+    A request left queued by a caller that stopped after ``schedule`` is the
+    door's defect, not the lifecycle's; what the lifecycle promises is that
+    ``schedule`` alone never leaves a request it cannot itself move on: its
+    own services end a queued request -- the production's report, or the
+    host hiding it -- or make it."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    lifecycle.approve(trip, spec)
+    lifecycle.schedule(trip, spec)
+    assert ComponentRequest.objects.get(pk=spec.pk).status == "queued"
+
+    # The production's own report ends it, and asks it again.
+    assert artwork.fail(trip, spec).status == "failed"
+    assert artwork.retry(trip, spec).status == "queued"
+    # The host hiding it ends it too, and an excluded request is final.
+    assert lifecycle.exclude(trip, spec).status == "excluded"
+    conflict(lifecycle.schedule, trip, spec)
+
+    # Or the lifecycle makes it: a queued text is written.
+    made = text_spec(world, trip)
+    lifecycle.approve(trip, made)
+    artwork.schedule(trip, made)
+    component = services.add_text(trip, made, "Текст", provenance_value=HOST)
+    assert made.status == "ready" and component.text == "Текст"
+    assert Component.objects.count() == 1
 
 
 def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_force(world, trip):

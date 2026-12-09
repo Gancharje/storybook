@@ -1174,7 +1174,8 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
         generator=GEN,
         profile=ART,
     )
-    # A file that is not there makes nothing ready either.
+    # A file that is not there is the producer's defect: it is refused with
+    # its reason, and nothing is made of it.
     photo = lifecycle.approve(trip, ask(trip, r, "V01"))
     assert codes(
         refused(

@@ -116,8 +116,12 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
     photo is taken within (settings) are checked first: a file is refused
     before it is hashed, and an image is refused on its header, before its
     pixels are decoded. ``formats`` are the formats the component's type
-    takes (the registry). ``Refused`` names what is wrong; nothing of the
-    storage -- no path, no directory -- is in the message.
+    takes (the registry). ``Refused`` names what is wrong with the file's
+    CONTENT, an absent file with it: a key that was never saved stays
+    absent, and that is the producer's refusal. A failure to READ a file
+    that is there is the storage's and not the content's: that ``OSError``
+    raises as it is, and the caller asks the attempt again. Nothing of the
+    storage -- no path, no directory -- is in a refusal's message.
     """
     try:
         _trip, category, _stem, suffix = parse_key(key)
@@ -135,10 +139,10 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
         with storage.open(key) as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
+    except FileNotFoundError:
+        raise Refused("the file is not in the private storage") from None
     except InvalidKey as error:
         raise Refused(str(error)) from None
-    except OSError:
-        raise Refused("the file is not in the private storage") from None
     if size > settings.MAX_IMAGE_BYTES:
         raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_BYTES} bytes")
     if suffix == "pdf":

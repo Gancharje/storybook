@@ -448,7 +448,12 @@ def register_file(
         return again
 
     # The file is read before anything is locked: a producer writes a file
-    # once, under a key of its own, and nothing changes it afterwards.
+    # once, under a key of its own, and nothing changes it afterwards. What
+    # the measure refuses is the file's content, and is the producer's 422;
+    # a failure of the storage itself raises as it is -- the attempt is
+    # asked again (the job runner's), never a 422 for what the content is
+    # not at fault for. The file a failed attempt leaves is an orphan for
+    # PR-30 (ADR-0048).
     try:
         stored = files.measure(trip.id, key, found_rule.formats)
     except files.Refused as error:
@@ -683,7 +688,12 @@ def schedule(
     what the records can say: the request is an approved request of this
     revision, with every reference and dependency in force. Scheduling a
     request that is scheduled already changes nothing. Enqueueing the job is
-    the job runner's (PR-05): this moves the record and nothing else.
+    the job runner's (PR-05): this moves the record and nothing else. The
+    one door to a production is the layout's ``enqueue``, which calls this
+    inside its transaction (PR-20 closes it): a request left queued by a
+    caller that stopped after ``schedule`` is the door's defect, not the
+    lifecycle's -- what the lifecycle promises is that ``schedule`` alone
+    never leaves a request it cannot itself move on (ADR-0048).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
