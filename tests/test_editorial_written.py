@@ -43,7 +43,7 @@ from travelbook.contracts.quotes import normalize
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Target, Verdict
-from travelbook.editorial import manuscript, services, write_handlers
+from travelbook.editorial import manuscript, services, write_handlers, writing
 from travelbook.editorial.assembly import build_input
 from travelbook.editorial.models import (
     EditorialPlan,
@@ -2025,6 +2025,83 @@ def test_a_crash_between_the_call_and_the_write_asks_once(
     # One call per unit across both attempts: the redelivery paid for nothing
     # a second time -- the first unit is answered from the checkpoint.
     assert [prompt.selector for prompt in inner.asked] == [
+        book.units_as["u01"],
+        book.units_as["u02"],
+    ]
+    assert everything_stored(book.trip) == BOTH_UNITS
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_kept_answer_under_another_version_of_the_prompt_is_not_kept(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """A kept answer is kept only under the version of the prompt it was
+    made under: the deploy changes the writer's words between the attempt
+    that kept the call and the retry, and the unit is asked again -- the
+    old answer is not applied under a version it never saw."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_apply_write = manuscript.apply_write
+    crashed = []
+
+    def crashes_once(trip, response, **kwargs):
+        if not crashed:
+            crashed.append(1)
+            # The deploy lands here: the writer's words have a next version.
+            # A version is two SHA-256 hashes joined by a plus (the shape the
+            # store keeps); the words themselves are not what is compared.
+            next_version = "a" * 64 + "+" + "b" * 64
+            monkeypatch.setattr(writing, "prompt_version", lambda: next_version)
+            raise RuntimeError("the worker died between the call and the write")
+        return real_apply_write(trip, response, **kwargs)
+
+    monkeypatch.setattr(manuscript, "apply_write", crashes_once)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    jobs_services.retry(book.trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    # The unit whose version moved was asked again; the other was not.
+    assert [prompt.selector for prompt in inner.asked] == [
+        book.units_as["u01"],
+        book.units_as["u01"],
+        book.units_as["u02"],
+    ]
+    assert everything_stored(book.trip) == BOTH_UNITS
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_kept_answer_of_a_moved_input_is_not_kept(sparse_book, broker, handlers, monkeypatch):
+    """A kept answer is kept only for the input it was made for: the input
+    moves between the attempt that kept the call and the retry -- an answer
+    of the trip was edited -- and the unit is asked again, from the input it
+    has now. No refusal dead-ends the job: every retry of a kept answer of
+    another input would fail the same way."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_apply_write = manuscript.apply_write
+    crashed = []
+
+    def crashes_once(trip, response, **kwargs):
+        if not crashed:
+            crashed.append(1)
+            # The person edits an answer of the trip: the input of the unit
+            # moves under the kept call.
+            book.snapshot["raw_answers"][0]["text"] = (
+                "Смешанные впечатления: часть блюд понравилась."
+            )
+            raise RuntimeError("the worker died between the call and the write")
+        return real_apply_write(trip, response, **kwargs)
+
+    monkeypatch.setattr(manuscript, "apply_write", crashes_once)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    jobs_services.retry(book.trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    # The unit whose input moved was asked again; the other was not.
+    assert [prompt.selector for prompt in inner.asked] == [
+        book.units_as["u01"],
         book.units_as["u01"],
         book.units_as["u02"],
     ]

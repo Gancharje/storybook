@@ -71,7 +71,8 @@ STAMPED_MESSAGE = (
 UNSTAMPED_MESSAGE = STAMPED_MESSAGE + " This one names no trip or no revision."
 # What a kept paid call is stored under in ``job.result`` (the checkpoint of
 # the writing), with the ref of the unit it writes: the answer as the
-# gateway accepted it, the id of the call, and the input it was made for.
+# gateway accepted it, the id of the call, the input it was made for, and
+# the version of the prompt it was made under.
 KEPT = "unit_answer"
 SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
 DRIFTED_CALL = (
@@ -527,18 +528,19 @@ def apply_write(
 
 def _kept_answer(job, source: WriteInput) -> Mapping[str, Any] | None:
     """What an earlier attempt of this job kept of the paid call for this
-    unit, when it was made for this input. A kept answer of another input is
-    not applied: the job is refused, for a checkpoint that cannot be trusted
-    is a bug."""
+    unit, when it was made for this input under this version of the prompt.
+    A kept answer of another input, or under another version of the prompt,
+    is not kept: the unit is asked again, from the input it has now -- a
+    refusal would dead-end every retry of the job the same way."""
     kept = (job.result or {}).get(f"{KEPT}:{source.ref}")
     if kept is None:
         return None
-    if not isinstance(kept, Mapping) or kept.get("input_hash") != source.input_hash:
-        raise unprocessable(
-            "invalid_input",
-            "The call this job kept was made for another input; nothing is applied.",
-            {"unit": str(source.ref)},
-        )
+    if (
+        not isinstance(kept, Mapping)
+        or kept.get("input_hash") != source.input_hash
+        or kept.get("prompt_version") != source.prompt_version
+    ):
+        return None
     return kept
 
 
@@ -602,6 +604,7 @@ def write_unit(
                 "data": answer.data,
                 "model_call_id": str(answer.model_call_id),
                 "input_hash": source.input_hash,
+                "prompt_version": source.prompt_version,
             }
         },
     )
