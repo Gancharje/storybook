@@ -2,7 +2,7 @@
   "version": "2",
   "id": "M01",
   "family": "map",
-  "description": "Схематическая карта с заметками; без известной географии остаётся текст маршрута",
+  "description": "Схематическая карта с заметками; без известной географии остаётся текст маршрута, и карта печатается без заметок",
   "kinds": [
     "topic"
   ],
@@ -23,7 +23,7 @@
             14,
             21,
             152,
-            28
+            38
           ],
           "accepted_pairs": [
             [
@@ -43,9 +43,9 @@
           "id": "map",
           "rect_mm": [
             30,
-            58,
+            64,
             120,
-            96
+            92
           ],
           "accepted_pairs": [
             [
@@ -85,24 +85,6 @@
           "same_subject_as": "map"
         },
         {
-          "id": "places",
-          "rect_mm": [
-            30,
-            58,
-            120,
-            110
-          ],
-          "accepted_pairs": [
-            [
-              "T02",
-              "intro"
-            ]
-          ],
-          "required": false,
-          "z_index": 10,
-          "style": "body"
-        },
-        {
           "id": "notes",
           "rect_mm": [
             14,
@@ -114,9 +96,53 @@
             [
               "T05",
               "impression"
+            ],
+            [
+              "T02",
+              "intro"
             ]
           ],
-          "required": true,
+          "required": false,
+          "z_index": 10,
+          "style": "body"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            14,
+            178,
+            152,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        },
+        {
+          "id": "places",
+          "rect_mm": [
+            30,
+            64,
+            120,
+            150
+          ],
+          "accepted_pairs": [
+            [
+              "T02",
+              "intro"
+            ],
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
           "z_index": 10,
           "style": "body"
         }
@@ -127,18 +153,19 @@
           "kind": "rule",
           "rect_mm": [
             14,
-            52,
+            61,
             166,
-            52
+            61
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
         }
       ]
     }
   ],
   "variants": [
     {
-      "id": "with_map",
+      "id": "with_notes",
       "slots": [
         "title",
         "map",
@@ -147,11 +174,19 @@
       ]
     },
     {
-      "id": "no_map",
+      "id": "map_only",
       "slots": [
         "title",
-        "places",
-        "notes"
+        "map",
+        "map_cap",
+        "edition"
+      ]
+    },
+    {
+      "id": "places_only",
+      "slots": [
+        "title",
+        "places"
       ]
     }
   ]

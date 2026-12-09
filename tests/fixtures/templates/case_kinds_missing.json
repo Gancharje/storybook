@@ -1,0 +1,35 @@
+{
+  "version": "2",
+  "id": "F88",
+  "family": "story",
+  "description": "SYNTHETIC TEST ONLY: a narrative page that declares no unit kind is refused.",
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "kinds": [],
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "story",
+          "rect_mm": [
+            22,
+            66,
+            136,
+            148
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "literary"
+        }
+      ]
+    }
+  ]
+}

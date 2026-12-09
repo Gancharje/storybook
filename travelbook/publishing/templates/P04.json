@@ -2,15 +2,12 @@
   "version": "2",
   "id": "P04",
   "family": "padding",
-  "description": "Техническая страница выравнивания: пустая или с одной короткой заметкой",
-  "kinds": [
-    "topic",
-    "episode"
-  ],
+  "description": "Техническая страница выравнивания: пустая или с одной короткой заметкой; никакой главы она не открывает",
   "page_side": "either",
   "page_count": 1,
   "density": "low",
   "style_version": "1",
+  "kinds": [],
   "pages": [
     {
       "slots": [
@@ -24,8 +21,8 @@
           ],
           "accepted_pairs": [
             [
-              "T02",
-              "intro"
+              "T05",
+              "impression"
             ]
           ],
           "required": false,
@@ -43,7 +40,20 @@
             113,
             108
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
+        },
+        {
+          "id": "ribbon",
+          "kind": "ribbon",
+          "rect_mm": [
+            40,
+            60,
+            140,
+            76
+          ],
+          "z_index": 5,
+          "decor_type": "D06"
         }
       ]
     }

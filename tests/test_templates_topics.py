@@ -281,28 +281,31 @@ def waiting_fillers(slot):
     return tuple(sorted({pair_type for pair_type, _ in slot.pairs if pair_type in WAITING}))
 
 
-def produced_table():
+def produced_table(ids):
     found = {}
-    for template in library.templates().values():
-        if template.id not in NEW_IDS:
-            continue
+    for template_id in ids:
+        template = library.template(template_id)
         rows = {}
         for variant_id in choice_ids(template):
             rows[variant_id] = {
-                slot.id: produced_fillers(slot) for slot in template.variant_slots(variant_id)
+                slot.id: produced_fillers(slot)
+                for page in range(template.page_count)
+                for slot in template.variant_slots(variant_id, page=page)
             }
-        found[template.id] = rows
+        found[template_id] = rows
     return found
 
 
-def waiting_table():
+def waiting_table(ids):
     found = {}
-    for template_id in NEW_IDS:
-        rows = {
-            slot.id: waiting_fillers(slot)
-            for slot in library.template(template_id).page().slots
-            if waiting_fillers(slot)
-        }
+    for template_id in ids:
+        template = library.template(template_id)
+        rows = {}
+        for variant_id in choice_ids(template):
+            for page in range(template.page_count):
+                for slot in template.variant_slots(variant_id, page=page):
+                    if waiting_fillers(slot):
+                        rows[slot.id] = waiting_fillers(slot)
         found[template_id] = rows
     return found
 
@@ -604,12 +607,12 @@ def test_a_slot_fed_only_by_optional_types_is_omitted_by_a_variant():
 
 
 def test_the_fillability_table_names_the_producers_of_every_new_slot():
-    found = produced_table()
+    found = produced_table(NEW_IDS)
     assert found == _EXPECTED_PRODUCED
 
 
 def test_the_waiting_rows_name_the_types_without_a_producer():
-    found = waiting_table()
+    found = waiting_table(NEW_IDS)
     assert found == _EXPECTED_WAITING
 
 
@@ -822,14 +825,17 @@ def test_a_title_longer_than_the_slot_holds_is_named_too_many_lines():
 
 
 def geometry_signature(slots):
-    """The geometry of one choice: rectangle and roles per slot, the slot ids
-    left out. Two choices with the same signature are the same layout with
-    different names."""
+    """The geometry of one page of a choice: rectangle, roles and source
+    window per slot, the slot ids left out. Two pages with the same
+    signature show the same layout with different names; a window is part
+    of the geometry, for two choices may show one asset through different
+    windows."""
     return tuple(
         sorted(
             (
                 (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h),
                 tuple(sorted({role for _, role in slot.pairs})),
+                slot.source_window,
             )
             for slot in slots
         )
@@ -837,91 +843,96 @@ def geometry_signature(slots):
 
 
 def choice_signature(template, variant_id):
-    """The signature over every page of the choice: a spread is judged by
-    both of its pages, not by the first one alone (since PR-25)."""
-    return geometry_signature(
-        [
-            slot
-            for page in range(template.page_count)
-            for slot in template.variant_slots(variant_id, page=page)
-        ]
+    """The signature over every page of the choice, page by page (since the
+    review's second round, G2: the subset rule compares coverage per page
+    of a spread, never the spread flattened)."""
+    return tuple(
+        geometry_signature(template.variant_slots(variant_id, page=page))
+        for page in range(template.page_count)
     )
 
 
 def distinctness_problems(records):
-    """The distinctness rule of PR-24 over the given records: no two choices
-    of one record share a geometry, and a choice that is a pure removal of
-    another one must fill the vertical area of what it omits (a subset that
-    leaves the omitted band uncovered pads the count and is refused). Since
-    PR-25 a choice with no slots is a padding page (the schema names
-    ``slots: []`` a padding choice): it is skipped here -- it covers nothing,
-    so it can neither collide with a geometry nor pad the count."""
+    """The distinctness rule of PR-24 over the given records, per page since
+    the review's second round (G2): no two choices of one record share the
+    geometry of every page, and where one choice is a subset of another ON
+    A PAGE, the slots it omits there must be covered by the bands of the
+    slots it keeps on that page (a subset that leaves the omitted band
+    uncovered pads the count and is refused). Since PR-25 a choice with no
+    slots is a padding page (the schema names ``slots: []`` a padding
+    choice): it is skipped here -- it covers nothing, so it can neither
+    collide with a geometry nor pad the count."""
     found = []
     for template in records:
-        signatures = {}
+        page_sets: dict[str, dict[int, set]] = {}
+        page_slots: dict[str, dict[int, list]] = {}
         for variant_id in choice_ids(template):
-            slots = [
-                slot
+            per_page_slots = {
+                page: template.variant_slots(variant_id, page=page)
                 for page in range(template.page_count)
-                for slot in template.variant_slots(variant_id, page=page)
-            ]
-            if not slots:
+            }
+            if not any(per_page_slots.values()):
                 continue
-            signatures[variant_id] = geometry_signature(slots)
-        names = sorted(signatures)
+            page_slots[variant_id] = per_page_slots
+            page_sets[variant_id] = {
+                page: set(geometry_signature(slots)) for page, slots in per_page_slots.items()
+            }
+        names = sorted(page_sets)
         for position, first in enumerate(names):
             for second in names[position + 1 :]:
-                first_set, second_set = set(signatures[first]), set(signatures[second])
-                if first_set == second_set:
+                pages = sorted(page_sets[first])
+                if all(page_sets[first][page] == page_sets[second][page] for page in pages):
                     found.append((template.id, first, second))
                     continue
-                smaller, larger = (
-                    (first, second)
-                    if first_set < second_set
-                    else ((second, first) if second_set < first_set else (None, None))
-                )
-                if smaller is None:
-                    continue
-                # a pure removal: the omitted bands must still be covered by
-                # the smaller choice's own slots
-                larger_slots = [
-                    slot
-                    for page in range(template.page_count)
-                    for slot in template.variant_slots(larger, page=page)
-                ]
-                smaller_slots = [
-                    slot
-                    for page in range(template.page_count)
-                    for slot in template.variant_slots(smaller, page=page)
-                ]
-                covered = sorted((slot.rect.y, slot.rect.bottom) for slot in smaller_slots)
-                removed = [slot.rect for slot in larger_slots if slot not in smaller_slots]
-                for rect in removed:
-                    if not any(low <= rect.y and rect.bottom <= high for low, high in covered):
-                        found.append((template.id, smaller, larger, rect.y))
+                for page in pages:
+                    first_set, second_set = page_sets[first][page], page_sets[second][page]
+                    smaller, larger = (
+                        (first, second)
+                        if first_set < second_set
+                        else ((second, first) if second_set < first_set else (None, None))
+                    )
+                    if smaller is None:
+                        continue
+                    # a pure removal on this page: the omitted slots must be
+                    # covered by the bands of the slots the smaller choice
+                    # keeps on the same page
+                    smaller_slots = page_slots[smaller][page]
+                    larger_slots = page_slots[larger][page]
+                    smaller_tuples = page_sets[smaller][page]
+                    covered = sorted((slot.rect.y, slot.rect.bottom) for slot in smaller_slots)
+                    removed = [
+                        slot
+                        for slot in larger_slots
+                        if geometry_signature([slot]) not in smaller_tuples
+                    ]
+                    for slot in removed:
+                        rect = slot.rect
+                        if not any(low <= rect.y and rect.bottom <= high for low, high in covered):
+                            found.append((template.id, smaller, larger, page, rect.y))
     return found
 
 
-def test_the_library_holds_48_distinct_usable_layouts():
+def test_the_library_holds_52_distinct_usable_layouts():
     """One layout per declared variant (the implicit single variant where a
     template declares none): the ten golden pages of PR-23, the fifteen
-    choices of PR-24 and the twenty-three usable choices of PR-25 -- the
+    choices of PR-24 and the twenty-seven usable choices of PR-25 -- the
     empty padding choice of P04 is not a layout and is not counted. The
     specification's target of 24 is long passed; the count is pinned once,
-    here; the distinctness is geometry (rectangles and roles, ids left
-    out), and the subset rule of the review holds over the library."""
+    here; the distinctness is geometry per page (rectangles, roles and
+    source windows, ids left out), and the subset rule of the review holds
+    over the library, page by page."""
     signatures = {}
     for template, variant_id in choices():
         signatures[(template.id, variant_id)] = choice_signature(template, variant_id)
-    signatures = {name: sig for name, sig in signatures.items() if sig}
+    signatures = {name: sig for name, sig in signatures.items() if any(sig)}
     golden = sum(1 for template_id, _ in signatures if template_id in ALL_IDS)
     pr24 = sum(1 for template_id, _ in signatures if template_id in NEW_IDS)
     pr25 = sum(1 for template_id, _ in signatures if template_id in BOOK_IDS)
     assert golden == 10
     assert pr24 == 15
-    assert pr25 == 23
-    assert len(signatures) == 48, sorted(signatures)
-    assert len(set(signatures.values())) == 48
+    assert pr25 == 27
+    assert len(signatures) == 52, sorted(signatures)
+    assert len(set(signatures.values())) == 52
     assert distinctness_problems(library.templates().values()) == []
 
 

@@ -182,7 +182,20 @@
             166,
             52
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
+        },
+        {
+          "id": "arrow",
+          "kind": "arrow",
+          "rect_mm": [
+            128,
+            28,
+            160,
+            44
+          ],
+          "z_index": 5,
+          "decor_type": "D01"
         }
       ]
     }

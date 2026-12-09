@@ -1,4 +1,4 @@
-"""The fixed template library: ten measured pages, and what refuses a bad one.
+"""The fixed template library: the measured pages, and what refuses a bad one.
 
 ``templates/`` holds the production library: one JSON document per template,
 written to the v0.3 geometries of the handoff's ``contracts/templates.json``
@@ -8,6 +8,14 @@ roles would lie, no hardcoded section label (a template carries a ``section``
 token the plan fills with words, never the words), decorations owned by the
 template (its id and its ``style_version``). The handoff file itself stays a
 baseline outside the production code and is not read here.
+
+Since PR-25 a slot may name ``source_window``, the part of the source it
+shows as fractions of it, and ``same_asset_as``, the id of the slot whose
+component it shows: the facing-page panorama is ONE component seen through
+TWO authored windows, and the windows, not the loader, leave out what would
+land in the fold. A decoration may name its catalogue type (``decor_type``,
+D01..D08); the drawing stays template-owned. A template of the service and
+padding families declares no unit kind.
 
 A document is read once through the strict schema beside the files and then
 through the rules of this module; a document that breaks one of them is
@@ -29,6 +37,9 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
+``bad_source_window``, ``same_asset_target_missing``,
+``overlapping_source_windows``, ``source_window_aspect``,
+``bad_decor_type``, ``service_kind_refused``, ``kinds_missing``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -46,6 +57,7 @@ authored, and what the planner may do with them is another module's question.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -79,6 +91,16 @@ UNIT_KINDS = ("opening", "topic", "episode", "episode_group", "closing")
 # What a ``section`` token may name: the scope a plan fills in, never a label
 # a template hardcodes.
 SECTION_TOKENS = ("topic", "episode")
+# The families whose pages are the book's own service, counted separately
+# from the narrative units (spec/04 line 39): they declare no unit kind.
+SERVICE_FAMILIES = ("service", "padding")
+# The catalogue's aspect ranges, parsed from ``format_geometry`` ("2:1-4:1"
+# and kin; a type whose geometry names no range -- I05, "the slot's own
+# geometry" -- is checked against none). The aspect a window implies for the
+# WHOLE source is the slot's aspect divided by the window's: a window that
+# shows half the width of a slot 152 by 108 implies a source of 304 by 108.
+_WINDOW_RANGE = re.compile(r"(\d+)\s*:\s*(\d+)\s*[–-]\s*(\d+)\s*:\s*(\d+)")
+DECOR_TYPES = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
@@ -189,7 +211,10 @@ class Slot:
     implicit choice when the template declares none). A slot may carry a
     ``label``: words the template itself owns, both languages of it, that
     the renderer draws on the slot's rect -- the label of a generated
-    scene, for one.
+    scene, for one. It may also carry a ``source_window`` (the part of the
+    source it shows, as fractions of it) and ``same_asset_as`` (the slot
+    whose component it shows): two slots of one asset are two authored
+    windows on one component, never two components.
     """
 
     id: str
@@ -205,6 +230,8 @@ class Slot:
     same_subject_roles: tuple[str, ...] = ()
     same_scope_as: str | None = None
     same_memory_as: str | None = None
+    same_asset_as: str | None = None
+    source_window: tuple[float, float, float, float] | None = None
     permits: tuple[str, ...] = ()
 
     @property
@@ -238,13 +265,20 @@ class Slot:
 
 @dataclass(frozen=True, slots=True)
 class Decoration:
-    """A drawing the template owns; ``owner`` names the template and its style."""
+    """A drawing the template owns; ``owner`` names the template and its style.
+
+    ``decor_type`` names the catalogue's decoration type the drawing stands
+    for (D01..D08) when the page authors one: the matcher of PR-26 fills it
+    deterministically, never from the person's content. A plain rule names
+    none.
+    """
 
     id: str
     kind: str
     rect: Rect
     z_index: int
     owner: str
+    decor_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -454,8 +488,23 @@ def _schema_problems(path: Path, document: dict) -> list[TemplateProblem]:
     return found
 
 
+@cache
+def aspect_ranges() -> dict[str, tuple[float, float]]:
+    """The catalogue's aspect ranges by type, parsed from ``format_geometry``
+    ("2:1–4:1" and kin); a type whose geometry names no range -- I05 names
+    "the slot's own geometry" -- is in no range and is checked against none."""
+    found: dict[str, tuple[float, float]] = {}
+    for component_type, entry in registry.entries().items():
+        match = _WINDOW_RANGE.search(entry.format_geometry or "")
+        if match:
+            first_w, first_h, second_w, second_h = (int(part) for part in match.groups())
+            found[component_type] = tuple(sorted((first_w / first_h, second_w / second_h)))
+    return found
+
+
 def _slot(slot: dict) -> Slot:
     rect = Rect(*(float(value) for value in slot["rect_mm"]))
+    window = slot.get("source_window")
     return Slot(
         id=slot["id"],
         rect=rect,
@@ -470,6 +519,8 @@ def _slot(slot: dict) -> Slot:
         same_subject_roles=tuple(slot.get("same_subject_roles", ())),
         same_scope_as=slot.get("same_scope_as"),
         same_memory_as=slot.get("same_memory_as"),
+        same_asset_as=slot.get("same_asset_as"),
+        source_window=tuple(float(value) for value in window) if window is not None else None,
         permits=tuple(slot.get("permits_overlap_with", ())),
     )
 
@@ -496,6 +547,7 @@ def _document(document: dict, path: Path) -> TemplateRecord:
                     ),
                     z_index=decor["z_index"],
                     owner=owner,
+                    decor_type=decor.get("decor_type"),
                 )
                 for decor in page.get("decorations", ())
             ),
@@ -512,7 +564,7 @@ def _document(document: dict, path: Path) -> TemplateRecord:
         id=document["id"],
         family=document["family"],
         description=document["description"],
-        kinds=tuple(document["kinds"]),
+        kinds=tuple(document.get("kinds", ())),
         page_side=document["page_side"],
         page_count=document["page_count"],
         density=document["density"],
@@ -625,6 +677,17 @@ def _template_problems(
     unknown_kinds = [kind for kind in found.kinds if kind not in UNIT_KINDS]
     if unknown_kinds:
         refuse("bad_unit_kind", "$.kinds", f"no narrative unit has the kind {unknown_kinds[0]!r}")
+    if found.family in SERVICE_FAMILIES:
+        # the book's own service pages are counted separately from the
+        # narrative units (spec/04 line 39): they declare no kind
+        if found.kinds:
+            refuse(
+                "service_kind_refused",
+                "$.kinds",
+                f"a template of the {found.family!r} family declares no unit kind",
+            )
+    elif not found.kinds:
+        refuse("kinds_missing", "$.kinds", "the template declares no unit kind")
     if found.section is not None and found.section.token not in SECTION_TOKENS:
         refuse("bad_section", "$.section.token", f"{found.section.token!r} is no section token")
     if found.section is not None and found.section.style not in style_tokens:
@@ -726,6 +789,45 @@ def _template_problems(
         for slot in page.slots:
             pages_of_id.setdefault(slot.id, []).append(page.index)
 
+    # Windows of one asset may not overlap: slots bound by ``same_asset_as``
+    # (directly or through a chain) show one component, and two windows that
+    # share area would print its middle twice. Windows that only touch at an
+    # edge show disjoint halves and are fine.
+    asset_parent = {slot.id: slot.id for page in found.pages for slot in page.slots}
+
+    def asset_root(name: str) -> str:
+        while asset_parent[name] != name:
+            asset_parent[name] = asset_parent[asset_parent[name]]
+            name = asset_parent[name]
+        return name
+
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.same_asset_as in asset_parent:
+                asset_parent[asset_root(slot.id)] = asset_root(slot.same_asset_as)
+    window_groups: dict[str, list] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.source_window is not None:
+                window_groups.setdefault(asset_root(slot.id), []).append(slot)
+    for root, members in window_groups.items():
+        for position, first in enumerate(members):
+            for second in members[position + 1 :]:
+                x_over = min(
+                    first.source_window[0] + first.source_window[2],
+                    second.source_window[0] + second.source_window[2],
+                ) - max(first.source_window[0], second.source_window[0])
+                y_over = min(
+                    first.source_window[1] + first.source_window[3],
+                    second.source_window[1] + second.source_window[3],
+                ) - max(first.source_window[1], second.source_window[1])
+                if x_over > EPS and y_over > EPS:
+                    refuse(
+                        "overlapping_source_windows",
+                        "$",
+                        f"the windows of {first.id!r} and {second.id!r} overlap on one asset",
+                    )
+
     for page in found.pages:
         where = f"$.pages[{page.index}]"
         names = [slot.id for slot in page.slots]
@@ -816,6 +918,45 @@ def _template_problems(
                         f"{at}.{bound}",
                         f"{bound} names {target!r}, which is no slot of the template",
                     )
+            if slot.source_window is not None:
+                window_x, window_y, window_w, window_h = slot.source_window
+                if (
+                    window_x < -EPS
+                    or window_y < -EPS
+                    or window_w <= EPS
+                    or window_h <= EPS
+                    or window_x + window_w > 1 + EPS
+                    or window_y + window_h > 1 + EPS
+                ):
+                    refuse(
+                        "bad_source_window",
+                        f"{at}.source_window",
+                        "the window leaves the source: it needs x, y >= 0, w, h > 0 "
+                        "and x + w, y + h <= 1",
+                    )
+                else:
+                    # the aspect the WHOLE source must have for this window to
+                    # fill the slot: the slot's own aspect divided by the
+                    # window's (a window of half the width on a slot 152 by
+                    # 108 implies a source of 304 by 108)
+                    implied = (slot.rect.w / slot.rect.h) * (window_h / window_w)
+                    for pair_type in sorted({kind for kind, _ in slot.pairs}):
+                        found_range = aspect_ranges().get(pair_type)
+                        if found_range and not (found_range[0] - EPS <= implied <= found_range[1] + EPS):
+                            refuse(
+                                "source_window_aspect",
+                                pair_at,
+                                f"the window implies a whole source of aspect "
+                                f"{implied:.3f}, outside the {found_range[0]:g}:1 to "
+                                f"{found_range[1]:g}:1 the contract of {pair_type!r} gives",
+                            )
+            target = slot.same_asset_as
+            if target is not None and (target == slot.id or target not in all_names):
+                refuse(
+                    "same_asset_target_missing",
+                    f"{at}.same_asset_as",
+                    f"same_asset_as names {target!r}, which is no slot of the template",
+                )
             if slot.takes_role("caption"):
                 if slot.same_subject_as is None:
                     refuse(
@@ -850,6 +991,12 @@ def _template_problems(
         for index, decoration in enumerate(page.decorations):
             at = f"{where}.decorations[{index}]"
             rect = decoration.rect
+            if decoration.decor_type is not None and decoration.decor_type not in DECOR_TYPES:
+                refuse(
+                    "bad_decor_type",
+                    f"{at}.decor_type",
+                    f"{decoration.decor_type!r} is no decoration type of the catalogue",
+                )
             if rect.w < -EPS or rect.h < -EPS or (rect.w <= EPS and rect.h <= EPS):
                 refuse("bad_decor_rect", f"{at}.rect_mm", "the decoration has no extent")
                 continue
@@ -911,7 +1058,12 @@ def _template_problems(
                 selected = [slot for slot in page.slots if slot.id in chosen]
                 _layout_problems(selected, page.decorations, variant_at, refuse)
                 for slot in selected:
-                    for bound in ("same_subject_as", "same_scope_as", "same_memory_as"):
+                    for bound in (
+                        "same_subject_as",
+                        "same_scope_as",
+                        "same_memory_as",
+                        "same_asset_as",
+                    ):
                         target = getattr(slot, bound)
                         if target is not None and target not in chosen:
                             refuse(
@@ -1104,6 +1256,7 @@ def text_spec(slot: Slot, token: str, *, alignment: str = "left") -> capacity.Te
 
 __all__ = [
     "CONTENT_BOX_MM",
+    "DECOR_TYPES",
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",
@@ -1112,6 +1265,7 @@ __all__ = [
     "PAGE_SIDES",
     "SCHEMA",
     "SECTION_TOKENS",
+    "SERVICE_FAMILIES",
     "STYLES",
     "TEMPLATES",
     "UNIT_KINDS",
@@ -1128,6 +1282,7 @@ __all__ = [
     "TemplateRecord",
     "UnknownVariant",
     "Variant",
+    "aspect_ranges",
     "load",
     "problems",
     "styles",

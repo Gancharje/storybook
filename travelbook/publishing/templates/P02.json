@@ -78,7 +78,20 @@
             94,
             78
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
+        },
+        {
+          "id": "medallion",
+          "kind": "medallion",
+          "rect_mm": [
+            80,
+            40,
+            100,
+            60
+          ],
+          "z_index": 5,
+          "decor_type": "D04"
         }
       ]
     }

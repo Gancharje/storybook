@@ -68,7 +68,20 @@
             166,
             61
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
+        },
+        {
+          "id": "story_frame",
+          "kind": "frame",
+          "rect_mm": [
+            20,
+            64,
+            160,
+            216
+          ],
+          "z_index": 5,
+          "decor_type": "D03"
         }
       ]
     },
@@ -80,7 +93,7 @@
             24,
             58,
             132,
-            156
+            142
           ],
           "accepted_pairs": [
             [
@@ -91,16 +104,13 @@
           "required": false,
           "z_index": 10,
           "fit": "cover",
-          "min_dpi": 300,
-          "permits_overlap_with": [
-            "context_label"
-          ]
+          "min_dpi": 300
         },
         {
           "id": "context_label",
           "rect_mm": [
             24,
-            196,
+            204,
             132,
             14
           ],
@@ -119,7 +129,7 @@
             ]
           ],
           "required": false,
-          "z_index": 11,
+          "z_index": 10,
           "style": "caption",
           "same_subject_as": "context"
         },

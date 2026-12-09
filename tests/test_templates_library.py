@@ -187,38 +187,41 @@ GOLDEN_RECTS = {
     ("S07", "character_cap"): (118, 146, 48, 24),
     ("S08", "title"): (14, 21, 152, 38),
     ("S08", "story"): (22, 66, 136, 148),
-    ("S08", "context"): (24, 58, 132, 156),
-    ("S08", "context_label"): (24, 196, 132, 14),
+    ("S08", "context"): (24, 58, 132, 142),
+    ("S08", "context_label"): (24, 204, 132, 14),
     ("S08", "scene"): (24, 58, 132, 156),
     ("S08", "scene_label"): (24, 196, 132, 14),
     ("I02P", "title"): (14, 21, 152, 28),
     ("I02P", "chart"): (28, 58, 124, 124),
     ("I02P", "note"): (14, 190, 152, 24),
+    ("I02P", "edition"): (14, 190, 152, 24),
     ("I03P", "title"): (14, 21, 152, 28),
     ("I03P", "source"): (14, 58, 152, 84),
     ("I03P", "source_cap"): (14, 144, 152, 14),
     ("I03P", "palette"): (14, 164, 152, 28),
     ("I03P", "palette_note"): (14, 196, 152, 18),
-    ("I03P", "subject"): (14, 58, 152, 100),
-    ("I03P", "subject_cap"): (14, 160, 152, 14),
-    ("I03P", "callout"): (14, 180, 152, 34),
+    ("I03P", "subject"): (14, 58, 152, 126),
+    ("I03P", "subject_cap"): (14, 188, 152, 26),
+    ("I03P", "callout"): (60, 156, 100, 24),
     ("I03P", "process"): (14, 58, 72, 144),
     ("I03P", "proc_note"): (92, 58, 74, 156),
-    ("M01", "title"): (14, 21, 152, 28),
-    ("M01", "map"): (30, 58, 120, 96),
+    ("M01", "title"): (14, 21, 152, 38),
+    ("M01", "map"): (30, 64, 120, 92),
     ("M01", "map_cap"): (30, 158, 120, 14),
-    ("M01", "places"): (30, 58, 120, 110),
     ("M01", "notes"): (14, 176, 152, 38),
-    ("D01P", "title"): (14, 21, 152, 28),
-    ("D01P", "artifact"): (14, 58, 72, 96),
+    ("M01", "edition"): (14, 178, 152, 36),
+    ("M01", "places"): (30, 64, 120, 150),
+    ("D01P", "title"): (14, 21, 152, 38),
+    ("D01P", "artifact"): (14, 64, 72, 90),
     ("D01P", "artifact_cap"): (14, 156, 72, 24),
-    ("D01P", "photo"): (94, 58, 72, 96),
+    ("D01P", "photo"): (94, 64, 72, 90),
     ("D01P", "photo_cap"): (94, 156, 72, 24),
-    ("D01P", "photo1"): (14, 58, 74, 104),
-    ("D01P", "photo1_cap"): (14, 164, 74, 16),
-    ("D01P", "photo2"): (92, 58, 74, 104),
-    ("D01P", "photo2_cap"): (92, 164, 74, 16),
+    ("D01P", "photo1"): (14, 64, 74, 100),
+    ("D01P", "photo1_cap"): (14, 166, 74, 14),
+    ("D01P", "photo2"): (92, 64, 74, 100),
+    ("D01P", "photo2_cap"): (92, 166, 74, 14),
     ("D01P", "note"): (14, 186, 152, 28),
+    ("D01P", "edition"): (14, 186, 152, 28),
     ("P01", "title_big"): (14, 64, 152, 64),
     ("P01", "subtitle"): (14, 140, 152, 30),
     ("P01", "meta"): (14, 178, 152, 14),
@@ -230,9 +233,11 @@ GOLDEN_RECTS = {
     ("P03", "edition"): (22, 168, 136, 14),
     ("P04", "note"): (67, 114, 46, 14),
     ("P05", "pan_left"): (14, 76, 152, 108),
-    ("P05", "place"): (14, 192, 152, 14),
+    ("P05", "pan_left_full"): (14, 76, 152, 108),
     ("P05", "pan_right"): (14, 76, 152, 108),
+    ("P05", "pan_right_full"): (14, 76, 152, 108),
     ("P05", "pan_cap"): (14, 192, 152, 22),
+    ("P05", "whole_cap"): (14, 192, 152, 22),
 }
 
 # The v0.3 rules (two corners); a line is one zero extent.
@@ -262,17 +267,25 @@ GOLDEN_DECOR = {
     ("C01", "rule_1"): (14, 52, 166, 52),
     ("C02", "rule_1"): (14, 52, 166, 52),
     ("I01P", "rule_1"): (14, 52, 166, 52),
-    # The authored rules of PR-25's pages. P01 and P05 carry no decoration:
-    # a title page and a facing-page panorama are drawn clean.
+    # The authored rules and decor slots of PR-25's pages (G5): a decor slot
+    # names the catalogue's decoration type it stands for; the frame of S08
+    # surrounds its story, drawn beneath it.
     ("S07", "rule_1"): (14, 52, 166, 52),
+    ("S07", "arrow"): (128, 28, 160, 44),
     ("S08", "rule_1"): (14, 61, 166, 61),
+    ("S08", "story_frame"): (20, 64, 160, 216),
     ("I02P", "rule_1"): (14, 52, 166, 52),
     ("I03P", "rule_1"): (14, 52, 166, 52),
-    ("M01", "rule_1"): (14, 52, 166, 52),
-    ("D01P", "rule_1"): (14, 52, 166, 52),
+    ("M01", "rule_1"): (14, 61, 166, 61),
+    ("D01P", "rule_1"): (14, 61, 166, 61),
     ("P02", "rule_1"): (22, 78, 94, 78),
+    ("P02", "medallion"): (80, 40, 100, 60),
     ("P03", "rule_1"): (22, 120, 158, 120),
+    ("P03", "stamp"): (130, 60, 158, 88),
     ("P04", "rule_1"): (67, 108, 113, 108),
+    ("P04", "ribbon"): (40, 60, 140, 76),
+    ("P01", "texture"): (14, 14, 166, 58),
+    ("P05", "dots"): (30, 188, 150, 188),
 }
 
 # Family and density as the v0.3 reference carries them.
@@ -393,6 +406,20 @@ def test_the_library_rectangles_are_the_pinned_millimetres():
     assert found == GOLDEN_RECTS
 
 
+# The drawing family a decor slot's kind names, and the catalogue's
+# decoration type it stands for; the golden rules carry no decor_type.
+KIND_DECOR_TYPES = {
+    "rule": "D08",
+    "arrow": "D01",
+    "dots": "D02",
+    "frame": "D03",
+    "medallion": "D04",
+    "stamp": "D05",
+    "ribbon": "D06",
+    "texture": "D07",
+}
+
+
 def test_the_rules_are_the_pinned_lines_of_their_templates():
     found = {
         (template.id, decoration.id): (
@@ -408,9 +435,19 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
     assert found == GOLDEN_DECOR
     for template in library.templates().values():
         for decoration in template.page().decorations:
-            assert decoration.kind == "rule"
-            assert decoration.z_index == 5
+            assert decoration.z_index == (4 if decoration.kind == "texture" else 5)
             assert decoration.owner == template.owner
+            if template.id in ALL_IDS:
+                assert decoration.kind == "rule" and decoration.decor_type is None
+            elif decoration.kind == "rule":
+                # the plain rules of PR-24's pages name no type; the pages
+                # of PR-25 name D08
+                assert decoration.decor_type in (None, "D08"), (template.id, decoration.id)
+            else:
+                assert KIND_DECOR_TYPES.get(decoration.kind) == decoration.decor_type, (
+                    template.id,
+                    decoration.id,
+                )
 
 
 def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
@@ -697,6 +734,13 @@ REFUSED_CASES = (
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
     ("memory_subject_conflict", "memory_subject_conflict"),
+    ("bad_source_window", "bad_source_window"),
+    ("overlapping_source_windows", "overlapping_source_windows"),
+    ("same_asset_missing", "same_asset_target_missing"),
+    ("source_window_aspect", "source_window_aspect"),
+    ("service_kind", "service_kind_refused"),
+    ("kinds_missing", "kinds_missing"),
+    ("bad_decor_type", "bad_decor_type"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -1180,22 +1224,24 @@ GOLDEN_PAIRS = {
     ("S08", "scene_label"): (("T04", "caption"),),
     ("I02P", "title"): TITLE_PAIRS,
     ("I02P", "chart"): (("I04", "number"), ("I07", "chart"), ("I09", "comparison")),
-    ("I02P", "note"): (("T05", "impression"),),
+    ("I02P", "note"): (("T05", "impression"), ("T02", "intro")),
+    ("I02P", "edition"): (("T09", "meta"),),
     ("I03P", "title"): TITLE_PAIRS,
     ("I03P", "source"): (("V01", "detail"),),
     ("I03P", "source_cap"): CAPTION_PAIRS,
     ("I03P", "palette"): (("I06", "palette"),),
-    ("I03P", "palette_note"): (("T05", "sensory"),),
+    ("I03P", "palette_note"): (("T05", "sensory"), ("T02", "intro")),
     ("I03P", "subject"): (("V01", "detail"),),
     ("I03P", "subject_cap"): CAPTION_PAIRS,
     ("I03P", "callout"): (("I05", "callout"),),
     ("I03P", "process"): (("I08", "process"),),
-    ("I03P", "proc_note"): (("T05", "impression"),),
+    ("I03P", "proc_note"): (("T05", "impression"), ("T02", "intro")),
     ("M01", "title"): TITLE_PAIRS,
     ("M01", "map"): (("V11", "map"),),
     ("M01", "map_cap"): CAPTION_PAIRS,
-    ("M01", "places"): (("T02", "intro"),),
-    ("M01", "notes"): (("T05", "impression"),),
+    ("M01", "notes"): (("T05", "impression"), ("T02", "intro")),
+    ("M01", "edition"): (("T09", "meta"),),
+    ("M01", "places"): (("T02", "intro"), ("T09", "meta")),
     ("D01P", "title"): TITLE_PAIRS,
     ("D01P", "artifact"): (("V12", "artifact"),),
     ("D01P", "artifact_cap"): CAPTION_PAIRS,
@@ -1205,7 +1251,8 @@ GOLDEN_PAIRS = {
     ("D01P", "photo1_cap"): CAPTION_PAIRS,
     ("D01P", "photo2"): COLLECTION_PAIRS,
     ("D01P", "photo2_cap"): CAPTION_PAIRS,
-    ("D01P", "note"): (("T05", "impression"),),
+    ("D01P", "note"): (("T05", "impression"), ("T02", "intro")),
+    ("D01P", "edition"): (("T09", "meta"),),
     ("P01", "title_big"): TITLE_PAIRS,
     ("P01", "subtitle"): (("T02", "intro"),),
     ("P01", "meta"): (("T09", "meta"),),
@@ -1213,13 +1260,15 @@ GOLDEN_PAIRS = {
     ("P02", "phrase"): (("T10", "pull"),),
     ("P02", "final_quote"): (("T06", "quote"),),
     ("P02", "phrase_center"): (("T10", "pull"),),
-    ("P03", "credits"): (("T02", "intro"),),
+    ("P03", "credits"): (("T05", "impression"),),
     ("P03", "edition"): (("T09", "meta"),),
-    ("P04", "note"): (("T02", "intro"),),
+    ("P04", "note"): (("T05", "impression"),),
     ("P05", "pan_left"): (("V07", "scene"),),
-    ("P05", "place"): (("T09", "meta"),),
+    ("P05", "pan_left_full"): (("V07", "scene"),),
     ("P05", "pan_right"): (("V07", "scene"),),
+    ("P05", "pan_right_full"): (("V07", "scene"),),
     ("P05", "pan_cap"): CAPTION_PAIRS,
+    ("P05", "whole_cap"): CAPTION_PAIRS,
 }
 
 # The target of every binding a slot of the library carries:
@@ -1281,8 +1330,15 @@ GOLDEN_BINDINGS = {
     ("D01P", "photo_cap"): ("photo", (), None, None),
     ("D01P", "photo1_cap"): ("photo1", (), None, None),
     ("D01P", "photo2_cap"): ("photo2", (), None, None),
-    ("P05", "pan_right"): ("pan_left", (), None, None),
     ("P05", "pan_cap"): ("pan_right", (), None, None),
+    ("P05", "whole_cap"): ("pan_left_full", (), None, None),
+}
+
+# The asset bindings: the slots that show another slot's component, with
+# the slot they show -- the two windows of each panorama variant.
+GOLDEN_ASSET_BINDINGS = {
+    ("P05", "pan_right"): "pan_left",
+    ("P05", "pan_right_full"): "pan_left_full",
 }
 
 # The six slots that contracts/MIGRATION_NOTES.md moves away from the
@@ -1377,8 +1433,11 @@ def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
 def test_golden_bindings_name_the_target_of_every_binding():
     """Every slot that binds itself to another slot, to a memory scope or to
     a scope is in the table, and the table names no unbound slot. Every page
-    of a template is read, the second page of a spread included."""
+    of a template is read, the second page of a spread included. The asset
+    bindings (``same_asset_as``, the windows of one panorama) are pinned
+    beside them, in their own table."""
     found = {}
+    assets = {}
     for template in library.templates().values():
         for page in template.pages:
             for slot in page.slots:
@@ -1394,7 +1453,10 @@ def test_golden_bindings_name_the_target_of_every_binding():
                         slot.same_memory_as,
                         slot.same_scope_as,
                     )
+                if slot.same_asset_as is not None:
+                    assets[(template.id, slot.id)] = slot.same_asset_as
     assert found == GOLDEN_BINDINGS
+    assert assets == GOLDEN_ASSET_BINDINGS
 
 
 def test_the_schema_ranges_agree_with_the_loader():

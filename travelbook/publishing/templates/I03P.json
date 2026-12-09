@@ -114,6 +114,10 @@
             [
               "T05",
               "sensory"
+            ],
+            [
+              "T02",
+              "intro"
             ]
           ],
           "required": false,
@@ -127,7 +131,7 @@
             14,
             58,
             152,
-            100
+            126
           ],
           "accepted_pairs": [
             [
@@ -138,15 +142,18 @@
           "required": false,
           "z_index": 10,
           "fit": "cover",
-          "min_dpi": 300
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "callout"
+          ]
         },
         {
           "id": "subject_cap",
           "rect_mm": [
             14,
-            160,
+            188,
             152,
-            14
+            26
           ],
           "accepted_pairs": [
             [
@@ -170,10 +177,10 @@
         {
           "id": "callout",
           "rect_mm": [
-            14,
-            180,
-            152,
-            34
+            60,
+            156,
+            100,
+            24
           ],
           "accepted_pairs": [
             [
@@ -182,7 +189,7 @@
             ]
           ],
           "required": false,
-          "z_index": 10,
+          "z_index": 11,
           "same_subject_as": "subject"
         },
         {
@@ -214,6 +221,10 @@
             [
               "T05",
               "impression"
+            ],
+            [
+              "T02",
+              "intro"
             ]
           ],
           "required": false,
@@ -231,7 +242,8 @@
             166,
             52
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
         }
       ]
     }

@@ -93,6 +93,20 @@
           "z_index": 10,
           "style": "title"
         }
+      ],
+      "decorations": [
+        {
+          "id": "texture",
+          "kind": "texture",
+          "rect_mm": [
+            14,
+            14,
+            166,
+            58
+          ],
+          "z_index": 4,
+          "decor_type": "D07"
+        }
       ]
     }
   ],

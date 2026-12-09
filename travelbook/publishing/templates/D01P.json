@@ -2,7 +2,7 @@
   "version": "2",
   "id": "D01P",
   "family": "collection",
-  "description": "Артефакт и фотография рядом; без артефакта остаются две фотографии",
+  "description": "Артефакт и фотография рядом; без артефакта остаются две фотографии, и без заметок остаётся сам коллаж",
   "kinds": [
     "topic",
     "episode"
@@ -24,7 +24,7 @@
             14,
             21,
             152,
-            28
+            38
           ],
           "accepted_pairs": [
             [
@@ -44,9 +44,9 @@
           "id": "artifact",
           "rect_mm": [
             14,
-            58,
+            64,
             72,
-            96
+            90
           ],
           "accepted_pairs": [
             [
@@ -90,9 +90,9 @@
           "id": "photo",
           "rect_mm": [
             94,
-            58,
+            64,
             72,
-            96
+            90
           ],
           "accepted_pairs": [
             [
@@ -152,9 +152,9 @@
           "id": "photo1",
           "rect_mm": [
             14,
-            58,
+            64,
             74,
-            104
+            100
           ],
           "accepted_pairs": [
             [
@@ -187,9 +187,9 @@
           "id": "photo1_cap",
           "rect_mm": [
             14,
-            164,
+            166,
             74,
-            16
+            14
           ],
           "accepted_pairs": [
             [
@@ -214,9 +214,9 @@
           "id": "photo2",
           "rect_mm": [
             92,
-            58,
+            64,
             74,
-            104
+            100
           ],
           "accepted_pairs": [
             [
@@ -249,9 +249,9 @@
           "id": "photo2_cap",
           "rect_mm": [
             92,
-            164,
+            166,
             74,
-            16
+            14
           ],
           "accepted_pairs": [
             [
@@ -284,11 +284,33 @@
             [
               "T05",
               "impression"
+            ],
+            [
+              "T02",
+              "intro"
             ]
           ],
-          "required": true,
+          "required": false,
           "z_index": 10,
           "style": "body"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            14,
+            186,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
         }
       ],
       "decorations": [
@@ -297,11 +319,12 @@
           "kind": "rule",
           "rect_mm": [
             14,
-            52,
+            61,
             166,
-            52
+            61
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
         }
       ]
     }
@@ -319,6 +342,17 @@
       ]
     },
     {
+      "id": "artifact_meta",
+      "slots": [
+        "title",
+        "artifact",
+        "artifact_cap",
+        "photo",
+        "photo_cap",
+        "edition"
+      ]
+    },
+    {
       "id": "photos_only",
       "slots": [
         "title",
@@ -327,6 +361,17 @@
         "photo2",
         "photo2_cap",
         "note"
+      ]
+    },
+    {
+      "id": "photos_meta",
+      "slots": [
+        "title",
+        "photo1",
+        "photo1_cap",
+        "photo2",
+        "photo2_cap",
+        "edition"
       ]
     }
   ]

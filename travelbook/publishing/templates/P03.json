@@ -2,14 +2,12 @@
   "version": "2",
   "id": "P03",
   "family": "service",
-  "description": "Служебная страница: колофон или одна строка выходных данных",
-  "kinds": [
-    "closing"
-  ],
+  "description": "Служебная страница книги: колофон или одна строка выходных данных; никакой главы она не открывает",
   "page_side": "either",
   "page_count": 1,
   "density": "low",
   "style_version": "1",
+  "kinds": [],
   "pages": [
     {
       "slots": [
@@ -23,8 +21,8 @@
           ],
           "accepted_pairs": [
             [
-              "T02",
-              "intro"
+              "T05",
+              "impression"
             ]
           ],
           "required": false,
@@ -60,7 +58,20 @@
             158,
             120
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
+        },
+        {
+          "id": "stamp",
+          "kind": "stamp",
+          "rect_mm": [
+            130,
+            60,
+            158,
+            88
+          ],
+          "z_index": 5,
+          "decor_type": "D05"
         }
       ]
     }

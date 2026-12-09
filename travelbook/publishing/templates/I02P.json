@@ -76,12 +76,34 @@
             [
               "T05",
               "impression"
+            ],
+            [
+              "T02",
+              "intro"
             ]
           ],
-          "required": true,
+          "required": false,
           "z_index": 10,
           "style": "body",
           "same_subject_as": "chart"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            14,
+            190,
+            152,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
         }
       ],
       "decorations": [
@@ -94,8 +116,27 @@
             166,
             52
           ],
-          "z_index": 5
+          "z_index": 5,
+          "decor_type": "D08"
         }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "chart_note",
+      "slots": [
+        "title",
+        "chart",
+        "note"
+      ]
+    },
+    {
+      "id": "chart_meta",
+      "slots": [
+        "title",
+        "chart",
+        "edition"
       ]
     }
   ]
