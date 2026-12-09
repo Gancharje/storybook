@@ -777,9 +777,13 @@ class Extraction(Stamped):
 
     A row is written once and never changed: the model refuses, and the
     database refuses again (migration ``0006``). A failed attempt is a row of
-    its own with ``failure`` saying why in words that are safe to show; its
-    ``input_hash`` and its calls are empty when nothing was sent. An
-    extraction leaves with its trip.
+    its own with ``failure`` saying why in words that are safe to show: a
+    refused answer with its problems and the attempt that was refused, a group
+    that fits no call with its code alone. What was sent stands in
+    ``input_hash`` with the calls that sent it -- the chunk an earlier attempt
+    paid for included; a group refused before anything was sent carries no
+    call, and its ``input_hash`` is the identity of the group, which the run
+    reads to find the refusal again. An extraction leaves with its trip.
     """
 
     class Status(models.TextChoices):
