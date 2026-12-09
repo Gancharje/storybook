@@ -99,10 +99,15 @@ read_operator_env() {
         line="${line%$'\r'}"
         case "$line" in
             '#'*) continue ;;
-            TRAVELBOOK_[A-Z0-9_]*=*) ;;
+            TRAVELBOOK_*) ;;
             *) continue ;;
         esac
         name="${line%%=*}"
+        # The names of the deployment, and nothing that only looks like one
+        # (ruling L2): a setting the file means but writes wrong -- a dash, a
+        # lowercase letter -- is refused, not silently ignored as a comment.
+        [[ "$name" =~ ^TRAVELBOOK_[A-Z0-9_]+$ ]] ||
+            die "$TRAVELBOOK_OPERATOR_FILE: the setting $name is not a name of this deployment (TRAVELBOOK_, then capitals, digits and underscores only)"
         value="${line#*=}"
         case "$value" in
             \"*\") value="${value#\"}"

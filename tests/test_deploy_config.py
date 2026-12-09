@@ -1925,8 +1925,10 @@ def test_the_operator_file_takes_only_settings_names_and_plain_values(tmp_path):
     """Found by the second review (S10): a name outside the deployment's
     shape was taken as read, a value with a backquote or a dollar would be
     evaluated by a shell later, and a file writable by others went unnoticed.
-    All three are refused now. The mode is asked of the stat stand-in: the
-    file system of a Windows development machine has no POSIX modes."""
+    All three are refused now, and every name the file can hold is tried, so
+    that a reader that passes one silently can fail (rulings Y10 and L2).
+    The mode is asked of the stat stand-in: the file system of a Windows
+    development machine has no POSIX modes."""
     operator = tmp_path / "operator.env"
     environment, _calls, _volume = script_environment(
         tmp_path, TRAVELBOOK_OPERATOR_FILE=operator.as_posix()
@@ -1957,6 +1959,20 @@ esac
     kept = run_bash("-c", program, environment=environment)
     assert kept.returncode == 0, kept.stderr
     assert kept.stdout == "3\n"
+    # Every name the file can hold is tried (rulings Y10 and L2): a name that
+    # only looks like one of the deployment is refused, with the name in the
+    # message -- never taken as read, never silently ignored as a comment.
+    for refused_line in (
+        "TRAVELBOOK_=nothing",
+        "TRAVELBOOK_lower=nothing",
+        "TRAVELBOOK_Bad-Name=nothing",
+        "TRAVELBOOK_BA.D=nothing",
+    ):
+        write(refused_line + "\n")
+        refused = run_bash("-c", program, environment=environment)
+        assert refused.returncode == 1, (refused_line, refused.stderr)
+        assert "is not a name of this deployment" in refused.stderr
+        assert refused_line.split("=")[0] in refused.stderr, refused.stderr
     write("TRAVELBOOK_BACKUP_TARGET=`rm -rf /`\nTRAVELBOOK_BACKUP_KEEP_DAYS=3\n")
     evaluated = run_bash("-c", program, environment=environment)
     assert evaluated.returncode == 1, evaluated.stderr
