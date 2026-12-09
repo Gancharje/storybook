@@ -8,8 +8,9 @@ hide its origin) and checked against the layered module map:
   project files (settings, Celery, URL and WSGI modules);
 * another module's ``models`` are reached only through that module's services,
   for entry points as well;
-* entry points (``api``, ``web``) never import the provider adapter and never
-  a task module; tasks are called through ``jobs`` services;
+* no module outside ``travelbook.gateway`` imports the provider adapter --
+  its interface excepted, which every layer takes as an argument; a task
+  module is never imported from outside ``jobs``;
 * ``jobs.tasks``, Celery and its broker library are used only inside ``jobs``;
 * a domain package ``__init__`` imports no project module: no re-exports;
 * domain code makes no dynamic import (``importlib``, ``__import__``, ``exec``,
@@ -74,8 +75,10 @@ ALLOWED = {
 }
 ENTRY_MODULES = {"api", "web"}
 DOMAIN_MODULES = set(ALLOWED) | ENTRY_MODULES
-# The provider adapter: entry points call services, never an adapter.
+# The provider adapter: only gateway touches it, its interface excepted.
+# Every layer imports the interface; the client and the rest are gateway's.
 ADAPTER_MODULES = {"gateway"}
+GATEWAY_INTERFACE = "travelbook.gateway.interface"
 # Files of the project package itself (settings, Celery, root URL, WSGI) may
 # import each other, the entry points and the shared kernel, nothing else.
 PROJECT_FILES = {"", "settings", "apps", "celery", "urls", "wsgi"}
@@ -261,10 +264,14 @@ def violations(scan=None) -> list[str]:
                     f"{module}:{line} imports {written} from {origin} (models of another "
                     "module are reached only through its services)"
                 )
-            elif own_top in ENTRY_MODULES and target_top in ADAPTER_MODULES:
+            elif (
+                own_top != "gateway"
+                and target_top in ADAPTER_MODULES
+                and origin != GATEWAY_INTERFACE
+            ):
                 found.append(
-                    f"{module}:{line} imports {written} (entry points never call an "
-                    "adapter; call a service)"
+                    f"{module}:{line} imports {written} (never call an adapter; "
+                    "only gateway does, and layers import its interface)"
                 )
             elif target_top != own_top and target_top not in ALLOWED.get(own_top, DOMAIN_MODULES):
                 found.append(
@@ -442,7 +449,7 @@ def named(*entries) -> dict[str, list[Entry]]:
 
 RULES = [
     # a higher layer may import every module the table lists
-    ("travelbook.knowledge.services", "travelbook.gateway.client", True),
+    ("travelbook.knowledge.services", "travelbook.gateway.interface", True),
     ("travelbook.trips.services", "travelbook.jobs.services", True),
     ("travelbook.web.views", "travelbook.knowledge.services", True),
     ("travelbook.trips.services", "travelbook.trips.models", True),
@@ -464,6 +471,10 @@ RULES = [
     ("travelbook.web.views", "travelbook.gateway.client", False),
     ("travelbook.api.views", "travelbook.gateway.client", False),
     ("travelbook.web.views", "travelbook.jobs.tasks", False),
+    # no module outside gateway calls the adapter; its interface is allowed
+    ("travelbook.editorial.services", "travelbook.gateway.client", False),
+    ("travelbook.knowledge.services", "travelbook.gateway.adapter", False),
+    ("travelbook.editorial.assembly", "travelbook.gateway.interface", True),
     # domain code never imports settings, Celery or a URL module
     ("travelbook.core.health", "travelbook.settings.base", False),
     ("travelbook.knowledge.services", "travelbook.celery", False),
@@ -531,17 +542,15 @@ def test_domain_package_init_may_import_nothing_from_the_project():
 
 def test_a_module_bound_to_another_name_is_followed_to_its_origin():
     # artwork/producers binds the provider client to a name; publishing imports
-    # that name, which stands for the whole module.
+    # that name, which stands for the whole module. Both are the adapter now:
+    # the import that binds it, and the one that follows the name to it.
     scan = {
         "travelbook.artwork.producers": [(3, "travelbook.gateway.client", None, "client")],
         "travelbook.publishing.renderer": [(7, "travelbook.artwork.producers", "client", "client")],
     }
     problems = violations(scan)
-    assert len(problems) == 1, problems
-    assert problems[0].startswith(
-        "travelbook.publishing.renderer:7 imports travelbook.artwork.producers.client "
-        "(allowed for publishing:"
-    )
+    assert len(problems) == 2, problems
+    assert all("never call an adapter" in problem for problem in problems)
 
 
 def test_the_broker_library_counts_as_celery():

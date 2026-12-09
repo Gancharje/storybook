@@ -49,7 +49,7 @@ def registry():
 
 # Lane A — PR-04
 def kinds_resolved_by_this_pull_request():
-    return "asset", "observation", "object", "claim", "memory", "request", "component"
+    return "asset", "observation", "object", "claim", "memory", "request", "component", "unit"
 
 
 def test_the_convention_has_eleven_kinds_in_the_order_of_the_specification():
