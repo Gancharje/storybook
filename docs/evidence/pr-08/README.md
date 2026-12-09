@@ -172,8 +172,10 @@ changed because of them:
    id. The schema and the validator are unchanged. This is a new prompt
    version: the revision is recorded in `tests/handoff.PROMPT_REVISIONS`, the
    v1.3 baseline stays the immutable A/B baseline
-   (`docs/handoff-baseline.sha256`), and the version that runs moved from
-   `10ae7b9a…` to `e3873986…`.
+   (`docs/handoff-baseline.sha256`), and the revision's own hash moved from
+   `10ae7b9a…` to `e3873986…` — superseded by the ninth round's `cd4c788a…`;
+   the version that runs, the prompt version on every row, is the pinned
+   `289bdc39…` (`tests/test_l1_prompt.py`).
 3. **The repair answered `{}`** (MEDIUM, open). With one thing refused, the
    repair answered an empty object (3 output tokens) and was refused
    `missing_field`. Nothing changed in the gateway's repair this round:
@@ -282,11 +284,16 @@ Open items for PR-32's calibration, with this evidence: the empty object
 `{}` — 5 of the 15 recorded answers of the live runs, brought back by the
 repair twice (runs 5 and A), not brought back twice (run 4; run B's repair
 failed on the stray key); the stray leading character on the first key of
-an object — 2 of the 15 recorded answers carry it, as `-asset_id` (run 1 on
-`70354c6`; the first element of `observations` and of `objects` was not an
-object either, and the raw text was not kept: the gate keeps nothing of an
-answer) and as `)asset_id` (run B on `1fc8c86`); calibration on real
-photographs (G2), none of this drawn set being one.
+an object — 3 of the 15 recorded answers carry it, by answers: run 1's two
+on `70354c6` (as `-asset_id` and as `-local_id`; the first element of
+`observations` and of `objects` was not an object either, and the raw text
+was not kept: the gate keeps nothing of an answer) and run B's repair on
+`1fc8c86` (as `)asset_id`); calibration on real photographs (G2), none of
+this drawn set being one. On the snapshot's default L1 model, 2 of the 7
+calls of the ninth round's gate ended FAILED `invalid_contract`, and a
+retry cannot re-ask (`attempts_exhausted`, the 422 branch of
+`gateway/completer.py`) — such a photo stays unanalysed until a new
+revision analyses it again.
 
 The money of the ninth round and its follow-up: eleven settled calls —
 0.00205148 USD on `70354c6` (entries `L-0013` … `L-0019`; run 2 made no

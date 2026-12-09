@@ -9,7 +9,8 @@ by the operator through ``trips.services.create_trip`` (ruling of the second
 review, V11, that PR-07's gate runs under) -- and this process runs it, once,
 as a worker would. ``--stage`` names the cap of development the call is made
 under, when the process carries stage caps. The command writes no user and no
-trip: the photo is on the trip already, named by ``--asset``.
+trip: the photo is on the trip already, named by ``--asset``. Only synthetic
+photographs may be named with ``--live``.
 
 It prints a document -- the job's status, code and reason (what a paused job
 keeps for the person), whether THIS run asked the
@@ -24,12 +25,16 @@ analysis was already in force -- the job asked nothing -- exits at 1, and
 the document says so with ``reused``), 1
 in every other case. A gate that cannot start says why and exits 1, never a
 traceback: the mid-run roads end in a ``CommandError`` too. Nothing of the
-model's answer reaches the document or a log: a
-failure names the problems, the code and the sentence the handler kept. To
+model's answer reaches the document or a log beyond what a failure must say:
+the problems of a refused answer quote the tokens of it that failed, with
+the code and the sentence the handler kept. To
 ask an ended job's work again, the operator retries that job through the jobs
 API (`jobs.services.retry(trip, job_id)`, the route of PR-05: a failed,
 canceled or stale job of the revision in force -- a succeeded one needs no
-retry, its analysis is in force); this gate adds no retry of its own.
+retry, its analysis is in force); a paused job is ``resume``d
+(``jobs.services.resume(trip, job_id)``), not retried; and after a retry or
+a resume this gate still runs nothing on a worker -- the work waits for one.
+This gate adds no retry of its own.
 
 ``--offline`` runs the same one analysis over the fixture transport, as
 PR-07's gate rehearses: the same road, at no cost, over recorded synthetic

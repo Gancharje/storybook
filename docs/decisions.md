@@ -1709,9 +1709,11 @@ found that the pipeline could not pass live:
 2. **The prompt states the form of a new local id.** With the format asked,
    the answer came back bare JSON and the validator refused one thing: the
    model wrote `obs:1` — a colon is the mark of a typed id that already
-   exists (`asset:p01`). Ruled: the prompt (a new version, `e3873986…` after
-   `10ae7b9a…`; the v1.3 baseline stays the immutable A/B baseline of
-   `docs/handoff-baseline.sha256`, the revision is recorded in
+   exists (`asset:p01`). Ruled: the prompt (a new revision, `e3873986…` after
+   `10ae7b9a…`, superseded by N1's `cd4c788a…`; the version that runs — the
+   prompt version on every row — is the pinned `289bdc39…` of
+   `tests/test_l1_prompt.py`; the v1.3 baseline stays the immutable A/B
+   baseline of `docs/handoff-baseline.sha256`, the revision is recorded in
    `tests/handoff.PROMPT_REVISIONS`) states the form in one sentence with
    examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
    The schema and the validator are unchanged.
@@ -1723,7 +1725,8 @@ found that the pipeline could not pass live:
    it calls `accept`; a redelivery finds the checkpoint, validates the kept
    answer read-only, and commits it — the transport's request count stays at
    one. The jobs interface names the lease token (`lease_owner`) the fence
-   holds to.
+   holds to. It holds the whole answer — not a digest of it — until the job
+   succeeds, and for good on a job that never commits.
 4. **The start reads what the completer reads** (M4). `config.problems`
    calls `capability()` and `prices()` for every configured model: a price
    that is not a figure, a `verified_live` that is not true or false, a
@@ -1821,12 +1824,17 @@ photo and its analysis (the run-by-run table and the evidence:
     first key of an object, the same class as run 1's `-asset_id` — and
     the job was refused `invalid_contract`, nothing stored, the cost
     recorded; its refusal carried two problems, each distinct once (N2
-    behaving live). The open items of item 10 stand trued: the empty
-    object is 5 of the 15 recorded answers of the live runs (brought back
-    twice, runs 5 and A; not twice — run 4, and run B's repair failed on
-    the stray key); the stray leading character is 2 of the 15, as
-    `-asset_id` and as `)asset_id`; calibration on real photographs
-    (G2) waits for the owner's set.
+    behaving live). The open items of item 10 stand trued, counted in one
+    unit, the recorded answers: the empty object is 5 of the 15 of the live
+    runs (brought back twice, runs 5 and A; not twice — run 4, and run B's
+    repair failed on the stray key); the stray leading character is 3 of
+    the 15 — run 1's two (as `-asset_id` and as `-local_id`) and run B's
+    repair (as `)asset_id`); calibration on real photographs (G2) waits for
+    the owner's set. The consequence for PR-32's calibration: on the
+    snapshot's default L1 model, 2 of the 7 calls of the ninth round's gate
+    ended FAILED `invalid_contract`, and a retry cannot re-ask — the job
+    ends `attempts_exhausted` (`gateway/completer.py`, the 422 branch) —
+    such a photo stays unanalysed until a new revision analyses it again.
 
 *Amended in the tenth round.* The stage `PR-08` (cap 0.10) was created by
 the Lead on 2026-12-09 inside the owner-authorized total of 5.00 USD — the

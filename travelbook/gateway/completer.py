@@ -786,8 +786,9 @@ class _Completer:
                     model=model,
                     messages=tuple(built),
                     max_output_tokens=bound,
-                    # Nothing the snapshot documents for the model; only the
-                    # probe of PR-07 names a format, to find out about it.
+                    # Nothing the snapshot documents for the model; a caller
+                    # names a format to find out about it -- the probe of
+                    # PR-07, and L1's logical call since PR-08's live probe.
                     response_format=asked_format,
                     operation=operation,
                     fingerprint=digest,
