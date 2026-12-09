@@ -11,6 +11,7 @@ in for by ``tests.l1.Gateway``, which runs the validators the layer gave it.
 No model is called.
 """
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -558,6 +559,25 @@ def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
     assert failure.input_hash == sent
     assert failure.failure["attempt"] == 1
     assert failure.failure["code"] == "provider_unavailable"
+
+
+def test_a_refused_call_keeps_the_id_the_gateway_answered(book):
+    """A call that gave no accepted answer is paid for all the same, and the
+    refusal the gateway raises carries its id in the details (N6c): the row of
+    the failure names it, as it names the calls that were answered."""
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    read = mine.pending_of(book)
+    sent = l4.input_hash(read.entries)
+    refused = refusal([Problem("$.memories[0]", "ref", "the claim does not hold")])
+    refused.details["model_call_id"] = str(uuid.uuid4())
+    gateway = Gateway(refused)
+    with pytest.raises(ApiError):
+        mine.run(book.trip, payload, gateway)
+    failure = mine.failed(book.trip)
+    assert failure.input_hash == sent
+    assert failure.model_call_ids == [refused.details["model_call_id"]]
+    assert failure.failure["problems"] != []
 
 
 def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeypatch):

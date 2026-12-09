@@ -216,7 +216,9 @@ def _keep_failure(
     kept -- the database is gone, the revision moved on during the call --
     the error still goes to the runner, which keeps its own. The attempt is
     named when the caller knows it: the call of a refused answer stands in
-    the gateway's own ledger of calls, and the attempt names which one."""
+    the gateway's own ledger of calls, and the attempt names which one. A
+    refusal of the gateway carries the id of the call it refused in its
+    details; the row names it, as it names a call that was answered."""
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
         return
     if not jobs.lease_is_ours(job):
@@ -224,6 +226,11 @@ def _keep_failure(
     failure = failure_of(error)
     if attempt is not None:
         failure = {**failure, "attempt": attempt}
+    if isinstance(error, ApiError):
+        carried = (error.details or {}).get("model_call_id")
+        named = {str(call) for call in model_call_ids}
+        if isinstance(carried, str) and carried and carried not in named:
+            model_call_ids = [*model_call_ids, carried]
     with contextlib.suppress(Exception):
         l4.record_failure(
             trip,
