@@ -280,8 +280,8 @@ services:
       TRAVELBOOK_DOMAIN: ${TRAVELBOOK_DOMAIN:?set TRAVELBOOK_DOMAIN in the environment file}
       # The cap of an upload request body, read by the Caddyfile: one upload
       # takes at most 10 photos of 20 MiB plus the multipart frame of ten
-      # files (ADR-0054). The same constant is exported by the scripts of
-      # deploy/ (deploy/common.sh).
+      # files (ADR-0054). The template carries the same constant; the scripts
+      # export nothing, so the environment file decides (ruling Y4).
       TRAVELBOOK_UPLOAD_MAX_BYTES: ${TRAVELBOOK_UPLOAD_MAX_BYTES:-256MiB}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

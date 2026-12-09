@@ -3063,19 +3063,30 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     assert 'header ?Referrer-Policy "same-origin"' in text
 
 
-def test_the_upload_cap_is_one_constant_set_by_the_scripts(tmp_path):
+def test_the_upload_cap_is_one_constant_the_environment_file_sets(tmp_path):
     """Found by the second review: 4096 MiB was against the limits of main,
     whose upload takes at most 10 photos of 20 MiB per request. One upload is
     200 MiB plus the multipart frame of ten files: 256 MiB, one constant in
-    the scripts, the template and the compose file (S4)."""
+    the template and in the default of the compose file (S4). The scripts of
+    deploy/ export NOTHING (ruling Y4): an export of the shell beats the
+    environment file in Compose's interpolation, and a cap lowered in the
+    file for one run -- the smoke's 12 MiB -- would silently stay at 256 MiB."""
     environment, _calls, _volume = script_environment(tmp_path)
-    exported = run_bash(
+    plain = run_bash(
         "-c",
-        "source deploy/common.sh; printf '%s\\n' \"$TRAVELBOOK_UPLOAD_MAX_BYTES\"",
+        "source deploy/common.sh; printf '%s\\n' \"${TRAVELBOOK_UPLOAD_MAX_BYTES-UNSET}\"",
         environment=environment,
     )
-    assert exported.returncode == 0, exported.stderr
-    assert exported.stdout.strip() == "256MiB"
+    assert plain.returncode == 0, plain.stderr
+    assert plain.stdout.strip() == "UNSET"
+    # What the caller exports on purpose is still the caller's.
+    from_caller = run_bash(
+        "-c",
+        "source deploy/common.sh; printf '%s\\n' \"$TRAVELBOOK_UPLOAD_MAX_BYTES\"",
+        environment={**environment, "TRAVELBOOK_UPLOAD_MAX_BYTES": "12MiB"},
+    )
+    assert from_caller.returncode == 0, from_caller.stderr
+    assert from_caller.stdout.strip() == "12MiB"
     set_values, _left_out = template()
     assert set_values["TRAVELBOOK_UPLOAD_MAX_BYTES"] == "256MiB"
     compose_text = text_of(PRODUCTION)
