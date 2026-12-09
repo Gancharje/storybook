@@ -1449,16 +1449,26 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
 6. A person ends a call whose fate or cost the ledger still holds
    (`budget_resolve`), by its id: at the provider's figure, or as unchanged.
    It is decided once (ruling M1): a second resolve of the same call is
-   refused and moves nothing. It refuses a prepared row younger than the
-   timeout of the transport (ruling L5) and a row that holds nothing. The
-   listing (`budget_reconcile`) classifies a prepared row by the rule of
-   PR-06's own fourth review (ruling d). The hold of a call that belongs to no
-   job is listed by `unended()` and ended as any other. The hold of a row
-   whose trip is gone is not endable by id: the row leaves with its trip (the
-   cascade of the job), what it held stays charged in the ledger's totals, and
-   the guard settles such a call from what it kept; `budget_resolve` says so
-   when an unknown id is asked (ruling L13, as the schema of the records
-   holds it).
+   refused and moves nothing, and a call that succeeded and settled at a
+   known cost is refused as well -- the money stands as it settled (ruling
+   V2 of the second review); one that succeeded without a cost the ledger
+   ever learned is ended at the person's figure (V2), and a person's accept
+   of a call is no resolve, and does not stand in the way of one (V3). It
+   refuses a prepared row younger than the timeout of the transport (ruling
+   L5) and a row that holds nothing. The listing (`budget_reconcile`)
+   classifies a prepared row by the rule of PR-06's own fourth review
+   (ruling d) and says what the LEDGER holds, the reservation with its
+   margin (V4). The hold of a call that belongs to no job is listed by
+   `unended()` and ended as any other. The hold of a row whose trip is gone
+   is not endable by id: the row leaves with its trip (the cascade of the
+   job), and the guard settles such a call from what it kept -- a row
+   deleted mid-call is settled at the real outcome, the hold never kept
+   (V1). What the ledger still holds for no row -- the difference between
+   the ledger and the calls the listing can name -- `budget_reconcile`
+   prints as held for no row, and a person releases it with
+   `budget_resolve --uncharged --reason`: the decision names no call, its
+   `model_call_id` is NULL (V1; where L13 left the hold charged, a person
+   ends it now).
 7. Which codes pause a job: `budget_exhausted` and `budget_frozen`, the
    gateway's own refusals, and `result_accepted` -- a call that was made and
    accepted already, whose second payment the gateway refuses (ruling c) until
@@ -1471,14 +1481,21 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
    attempt of the same call still out -- cost nothing and are bounded by
    `MAX_WAITS`; past the bound the job pauses with the reason a person can act
    on (ruling M3, L14). `PAUSE_CODES` is defined once, in the job runner
-   (ruling L10).
+   (ruling L10), and one test holds it, and the waits, to the codes the
+   gateway refuses with (V8). The wait the limiter invents (`busy`) is drawn
+   with the jitter of the runner, a third up or down; a wait the provider
+   named, and one that names what is left of a timeout, are kept as they
+   stand (V7).
 9. The limiter's store is PostgreSQL (`gateway.CallPlace`, in PR-07's own
    migration): one row per kind of paid call, the place taken by ONE
    conditional UPDATE under the lock of the row, the hold given the transport
    timeout as its expiry and given back in `finally` -- a worker that died
-   gives its place back with time. The bound holds across processes, with no
-   new dependency (ruling M3); the limiter of a process is made once, under a
-   lock, when its completer is made (ruling L12).
+   gives its place back with time. The row keeps the greater expiry of the
+   holds it carries, and a give-back for a hold past its own expiry reclaims
+   nothing: the place was freed with the row's expiry (V7). The bound holds
+   across processes, with no new dependency (ruling M3); the limiter of a
+   process is made once, under a lock, when its completer is made (ruling
+   L12).
 10. The accepted result of a logical call is kept by the key of the logical
     call -- the job, the operation and the request fingerprint, the response
     format included in the fingerprint -- and is consulted before anything is

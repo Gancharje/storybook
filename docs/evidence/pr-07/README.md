@@ -2,22 +2,34 @@
 
 Commands run on the development machine (Windows x64) against the lane's own
 database (`lane_e3`, PostgreSQL 16 on 127.0.0.1:5433), on 2026-12-09, at the
-head of `tb/pr-07-budget-telemetry` after the fix round of the review. Nothing
-here contains secrets, server addresses or personal paths.
+head of `tb/pr-07-budget-telemetry` after its third round — the lows of the
+second review (`zcode-env/reviews/pr-07-lows-v1.md`, rulings V1–V14), one
+commit per ruling, rebased onto `main` (`4cd4636`) by the Lead before the
+round. Nothing here contains secrets, server addresses or personal paths.
 
 ## 1. Environment
 
-No dependency changed. No live model call was made: the Runware key does not
-exist on this machine, and the live gate of the review (`gateway_probe --live
---stage PR-07 --model google:gemma@4-31b --model deepseek:v4@flash`) was not
-run. Its result, the entry in `docs/budget-ledger.json`, and the report and
-reconciliation after it remain for the Lead's authorized session (ADR-0036,
-point 12). The ledger file stands at $0.00 charged.
+No dependency changed (`docs/dependencies.md` holds the PR-07 line: base PR-06,
+the live gate of at most 0.25 USD; nothing added). No live model call was
+made: the Runware key does not exist on this machine, and the live gate —
+`gateway_probe --live --stage PR-07 --trip <anchor> --model
+google:gemma@4-31b --model deepseek:v4@flash`, where the anchor trip is made
+once by the operator through `trips.services.create_trip(user, *,
+language=..., consent=True)` and named by its id — was not run. Its result,
+the entry in `docs/budget-ledger.json`, and the report and reconciliation
+after it remain for the Lead's authorized session (ADR-0036, point 12). The
+ledger file stands at $0.00 charged.
 
-## 2. Targeted tests (final state of the branch)
+## 2. Step A, verified before the round (the Lead's rebase, checks of the lane)
 
-The files the review names, plus the gateway configuration and the jobs
-support of the lane's runner tests:
+```
+python -m ruff check .                    All checks passed!            exit 0
+python -m ruff format --check .           222 files already formatted   exit 0
+python manage.py makemigrations --check --dry-run
+                          No changes detected                           exit 0
+```
+
+The twelve files the review names, first attempt at the rebased head:
 
 ```
 bash lanes/t.sh E3 tests/test_budget_guard.py tests/test_budget_completer.py \
@@ -25,87 +37,117 @@ bash lanes/t.sh E3 tests/test_budget_guard.py tests/test_budget_completer.py \
   tests/test_gateway_record.py tests/test_gateway_runtime.py tests/test_migrations.py \
   tests/test_architecture.py tests/test_settings.py tests/test_gateway_config.py \
   tests/test_jobs_support.py -q -p no:cacheprovider
-459 passed, 1 skipped                                exit 0
+241 passed, 1 skipped, 218 errors (setup) in 158.07s                   exit 1
 ```
 
-Run twice: once after the fix round's code (in 122.11s) and once at the final
-head, after the formatter joined three lines of committed files
-(`travelbook/jobs/runner.py`, `tests/test_gateway_runtime.py`: token-stream
-identical to the head before it; `tests/test_limiter.py`: the same tuple with
-explicit parentheses), with the affected files run again:
+The 218 errors are all `connection timeout expired` against the lane's
+database on the shared cluster — the same warning appears under
+`makemigrations --check` — environmental, not a red test. The database
+answered again, and the same command was re-run:
 
 ```
-bash lanes/t.sh E3 tests/test_budget_commands.py tests/test_limiter.py \
-  tests/test_gateway_runtime.py -q -p no:cacheprovider
-55 passed                                            exit 0
-bash lanes/t.sh E3 tests/test_jobs_worker.py -q -p no:cacheprovider
-58 passed, 1 failed                                  exit 1
+459 passed, 1 skipped in 48.61s                                        exit 0
+```
+
+which is the count the second round recorded. No test that was green at the
+review's head `72a7690` is red now.
+
+## 3. The third round (V1–V14), final state of the branch
+
+The twelve files the review names, plus the two jobs files the round's
+changes touch (`travelbook/jobs/runner.py` — the wait the limiter invents is
+asked with the jitter of the runner; `travelbook/jobs/services.py` — a record
+names the trip by its id and is of the record's own operation):
+
+```
+bash lanes/t.sh E3 tests/test_budget_guard.py tests/test_budget_completer.py \
+  tests/test_budget_commands.py tests/test_limiter.py tests/test_gateway_completer.py \
+  tests/test_gateway_record.py tests/test_gateway_runtime.py tests/test_migrations.py \
+  tests/test_architecture.py tests/test_settings.py tests/test_gateway_config.py \
+  tests/test_jobs_support.py tests/test_jobs_services.py tests/test_jobs_worker.py \
+  -q -p no:cacheprovider
+613 passed, 1 skipped, 1 failed in 206.87s                             exit 1
 ```
 
 The one failure is `test_the_heartbeat_keeps_the_lease_while_the_handler_runs`
 (`tests/test_jobs_worker.py`): a real-threads, real-clock test of PR-05's
-lease. It failed with the lease value never extended while the same run's
-other heartbeat test passed; it passed once in isolation in the same session
-and failed in every other run. No file it exercises was changed by this round
-(`travelbook/jobs/runner.py` differs from the head before it by formatting
-only), and it is not in the review's command list. Recorded here for the
-Lead; not changed by this lane.
+lease — the worker is fenced when the reconciler runs while the handler is
+still in its `time.sleep`. It is the same false failure the second round
+recorded (the lease never extended under load), at a head before this round
+as well; it passed alone twice in this session and failed alone three times
+afterwards, with the code identical. No file it exercises was changed by this
+round's code in a way that reaches it (`runner.asked_wait` only reads the
+code of an error). Recorded for the Lead; not changed by this lane.
 
 ```
-python -m ruff check .
-All checks passed!                                   exit 0
-python -m ruff format --check .
-221 files already formatted                          exit 0
+python -m ruff check .                    All checks passed!            exit 0
+python -m ruff format --check .           222 files already formatted   exit 0
 python manage.py makemigrations --check --dry-run
-No changes detected                                  exit 0
+                          No changes detected                           exit 0
+python -I tools/test_check_engineering_kit.py
+                          Ran 35 tests ... OK                           exit 0
+python -I tools/check_engineering_kit.py .
+                          engineering kit: PASS                         exit 0
 ```
 
 The full suite runs in CI, on the head the Lead pushes.
 
-## 3. What the fix round changed
+## 4. What the third round changed (one commit per ruling)
 
-Found already committed (verified against the review's rulings, each with its
-tests): the lane onto PR-06's final gateway (Step 0); M1 resolve once; M2 the
-token cap reserves the call's own bounds; M3 the limiter's places in
-PostgreSQL with the wait bound of a job; M4 the guard and limiter kept after
-the rebase; M5 the four figures of cost; M6 the estimate with its margin; M7
-the append-only decisions; (a)–(e), (i) of PR-06's integration list; PR-07's
-L1, L3, L5, L10, L12, L14; PR-06's fourth review L1–L4 and L6.
+- V1: a row deleted mid-call is settled at the real outcome through the
+  completer's `_end` (the fields stand on the instance, the guard's own
+  fallback settles them; the hold is never kept); `budget_reconcile` prints
+  what is held for no row — the difference between the ledger and the calls
+  it can list; `budget_resolve --uncharged --reason` releases it with a
+  decision whose `model_call_id` is NULL.
+- V2: `budget_resolve` refuses a succeeded call settled at a known cost; one
+  that succeeded without a known cost is ended at the person's figure, the
+  figure written on the row (the guard-level test of M1's own case rewritten
+  to the ruled behaviour).
+- V3: only the two resolve commands count as a resolve; a person's accept
+  does not stand in the way of ending the call, and `budget_accept` refuses
+  a call that is not succeeded.
+- V4: the listing says what the LEDGER holds — the reservation with its
+  margin — so the lines add up to the ledger.
+- V5: the calls cap admits by the same predicate the counter counts with; at
+  exactly the cap a re-run of a counted call is admitted.
+- V6: a cost is a finite non-negative figure; NaN, a negative figure and
+  Infinity settle as unknown, never as known.
+- V7: the limiter's row keeps the greater expiry of its holds; a give-back
+  for a hold past its own expiry reclaims nothing; the runner draws the
+  limiter's own `busy` wait with `clock.uniform` — a wait the provider
+  named, and one that names what is left of a timeout, are kept as they
+  stand (first applied wider, corrected after PR-06's
+  never-below-Retry-After contract failed).
+- V8: one test holds the runner's pause and wait codes to the codes the
+  gateway refuses with.
+- V9: ADR-0035 amended (dated note): an `attempt_underway` wait costs the
+  job no attempt.
+- V10: the report's stream is read where the command exits 2, and every
+  reason of the exit names itself in what was printed; a gate that stopped
+  exits with 1 and still prints its document.
+- V11: the gate names its anchor trip by `--trip <id>` — made once by the
+  operator through `trips.services.create_trip`; the command writes no user
+  and no trip of its own; the records read the revision through the anchor
+  trip's own row (`jobs.services.trip_state`, through the foreign key the
+  jobs declare); the architecture test refuses `get_model(` in domain code,
+  with the exceptions named in one place (`_LABEL_LOOKUPS`, today empty).
+- V12: a record is of the record's own operation (`probe`), never a
+  product's; no handler answers for it; a unit test of its own.
+- V13: ADR-0036 amended (dated note): a stage file blocks every product call
+  that names its operation as its stage until the file lists it (for PR-35
+  and PR-36); the double count of a database whose spend is also written
+  into the ledger file refuses sooner and never overspends.
+- V14: the two proofs the review found missing: two completer calls that
+  differ only in the response format carry two fingerprints (and a repair
+  keeps its own call's); a caller's mapping that differs from the row moves
+  the row's figure, never its own.
 
-Left uncommitted by the interrupted round, completed and committed here:
+Records last: ADR-0036's points 3, 6, 8, 9 and 12 state the behaviour of the
+final head; PROGRESS.md carries the round's result; this file is the
+evidence. The full suite is CI's, on the head the Lead pushes.
 
-- L7: the reason required for every manual move (the parser refuses its
-  absence; both resolve paths write it), and `budget_report` lists the
-  decisions a person made, in the JSON and in the text, in the order they
-  happened — with tests, including the report's listing of three decisions.
-- L4: in a paid mode the caps are read when Django starts; an unreadable file
-  stops the process before a transport exists; offline it is left to the
-  completer — tested through `GatewayConfig.ready`.
-- L9: the rounding of an amount stated (eight places, ties half up) and one
-  definition per figure of the report (counted at reserve).
-- L11: a call of a job names the job's operation for its stage when the
-  caller set none — tested; a call of no job keeps no stage.
-- L8: the test that a paused job's row holds the sentence and none of the
-  figures of the cap (the refusal carries them for the operator only).
-
-Two defects of the committed round were found by the review's own tests and
-fixed: the partial unique index of one prepared row stood in the migration
-alone, so `makemigrations` wanted to remove it (declared in the model's Meta
-now); and the gate imported the models of `trips` and `jobs` directly against
-the module map (the job of a probe call is written by
-`jobs.services.record` — a record, not work, delivered to no broker — and
-the anchor trip is named by its label, which the architecture test is blind
-to on purpose and leaves to review).
-
-The spend cap of the spec (06:22, 08:17), implemented and tested here:
-`DEV_TOTAL_BUDGET_USD` may not exceed the authorization of record, 5 USD
-(a constant; refused at start-up and again when the caps are read); the
-development cap counts what the ledger file charged — the live runs it
-records, local and deployed — on top of this database's row;
-`budget_report` exits with 2 when spending is frozen or the ledger stands
-at the project cap.
-
-## 4. Not done here
+## 5. Not done here
 
 The live gate (no key on this machine — see above); the entry in
 `docs/budget-ledger.json` (the Lead writes it after the live gate); the push

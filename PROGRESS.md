@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-06 is merged (`98e22a0`, https://github.com/Gancharje/storybook/pull/31). PR-07 — the budget guard and the limiter — on `tb/pr-07-budget-telemetry`: its fix round runs on the fast model (the first review restated on the final PR-06: no high, eight medium, fifteen low; PR-06's integration list; the seven lows of PR-06's fourth review); the lane is moved onto the new `main` first; no pull request yet. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
+PR-06 is merged (`98e22a0`, https://github.com/Gancharje/storybook/pull/31). PR-07 — the budget guard and the limiter — on `tb/pr-07-budget-telemetry`: the lane is rebased onto `main` (`4cd4636`), and its third round — the fifteen lows of the second review (MERGE, `zcode-env/reviews/pr-07-lows-v1.md`, rulings V1–V14) — is committed on the lane, one commit per ruling, each with its tests (see `docs/evidence/pr-07/README.md`). What remains before the squash: the Lead pushes and reads CI, then the live gate (`gateway_probe --live --stage PR-07 --trip <anchor> --model google:gemma@4-31b --model deepseek:v4@flash`), the ledger entry, and PR #45. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
 
 ## Completed PRs with evidence
 
@@ -46,7 +46,7 @@ Heads and states as they stood on 2026-12-09 at about 01:00, while the fix round
 
 | Module | Branch, pull request | State | Waits for |
 |---|---|---|---|
-| PR-07 Budget guard and limiter | `tb/pr-07-budget-telemetry`; no pull request yet | the fix round runs on the fast model: the first review restated on the final PR-06 (no high, eight medium, fifteen low), PR-06's integration list and its seven lows; the lane moves onto `main` first; then the live gate and the second review | nothing before it |
+| PR-07 Budget guard and limiter | `tb/pr-07-budget-telemetry`, https://github.com/Gancharje/storybook/pull/45 | the third round is committed on the lane (the second review: MERGE, fifteen low; rulings V1–V14, one commit per ruling, tests first where a change or a proof was the point); CI, the live gate and the ledger entry are the Lead's | the Lead: push, CI, the live gate with `--trip`, the ledger entry, then the squash of PR #45 |
 | PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `eb793c5` before its fifth round, https://github.com/Gancharje/storybook/pull/7 | implemented; four reviews (the fourth: no high, one medium, seven low); the fifth round runs on the fast model with a defect CI found: Pillow searches the system's fonts by file name when a pinned font is missing, so one loader that never answers a system font is added | PR-07; then a rebase onto `main` |
 | PR-09 L2 thematic grouping | `tb/pr-09-l2-grouping` at `24045ff` (stacked on PR-08), https://github.com/Gancharje/storybook/pull/22 | implemented; four reviews, the last a merge verdict (no high, no medium, five low) | PR-08; a rebase round onto the final PR-08 takes the five lows |
 | PR-10 L3 funnel contracts and planner | `tb/pr-10-l3-planner` at `5d8fa89` before its fourth round, https://github.com/Gancharje/storybook/pull/27 | implemented; the plan's modules live in `interview`, where the architecture review puts L3 and L4; three reviews (the third: no high, two medium, fourteen low); the fourth round runs on the fast model and fixes the one subject rule of the plan and the session | PR-09 |
@@ -75,7 +75,7 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 
 | Working copy | Branch | Assignment now |
 |---|---|---|
-| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07: fix round of the review done on the lane (records included); push, CI and the live gate are the Lead's |
+| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07: the third round (the lows of the second review) committed; push, CI and the live gate are the Lead's |
 | `lanes/B8` | `tb/pr-08-l1-analysis` | PR-08: the fifth fix round |
 | `lanes/B` | `tb/pr-09-l2-grouping` | PR-09: waits for PR-08 |
 | `lanes/B2` | `tb/pr-10-l3-planner` | PR-10: the fourth fix round |
@@ -110,6 +110,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 - Since 2026-12-08 at 22:10 the full suite is not run on the development machine (four cores, eleven agents and more at once made it fail on wall-clock tests): every lane runs its targeted test files there, and the full suite runs in CI on every pushed head.
 - PR-07 on its lane before its round: the gateway, budget, limiter, jobs, architecture and settings files → 587 passed, 1 skipped.
 - PR-07's fix round of the review (at the lane's head after it) ran the files the review names plus the gateway configuration and the jobs worker: budget guard, budget completer, budget commands, limiter, gateway completer, record, runtime, migrations, architecture, settings, gateway config → 451 passed, 1 skipped, after two committed defects of the round were fixed (the partial index stood in the migration alone; the gate reached other apps' models directly); settings, budget guard and budget commands → 197 passed, 1 skipped with the spend cap of the review; the commands file alone → 28 passed. Full suite in CI, on the head the Lead pushes.
+- PR-07's third round (the lows of the second review, V1–V14), at the lane's head after it — commands and exit codes in `docs/evidence/pr-07/README.md`: the twelve files the review names → 465 passed, 1 skipped (a first attempt failed with 218 database-connection timeouts on the shared cluster, green on the re-run); the files the round's changes touch besides — jobs worker → 59 passed, 1 failed (`test_the_heartbeat_keeps_the_lease_while_the_handler_runs`, real threads and real clock; passed alone in the same session — environmental, not changed); jobs services → 60 passed; the full suite is CI's, on the head the Lead pushes.
 - PR-23 on its lane: 158 passed; after PR-23 merged with PR-19, PR-20 and PR-21: 314 passed; after its fourth round: 334 passed on the four review files.
 - Lanes, as each reported (targeted tests on the development machine): PR-08 — 879 passed; PR-09 — 1064 passed, 1 skipped; PR-11 — 217 passed at `71e0021` with the `answered_at` change; PR-12 — 220 passed, 1 skipped; PR-16 — 388 after its rebase; PR-17 — 806 passed, 2 skipped; PR-18 — 140; PR-19 — 415 after its rebase; PR-20 — 522; PR-35 — 48.
 - Gates: offline G0 not run (the offline end-to-end run is PR-31) / live Runware G1 blocked (no live call yet) / real trip G2 blocked (photo set not provided) / art provider G3 not run / artistic review G4 not run / POD G5 out of scope / deployed G6 blocked (PR-35/36).
