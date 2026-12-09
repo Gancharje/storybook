@@ -847,6 +847,26 @@ def test_the_call_counter_refuses_at_its_limit_in_the_transaction_of_the_money(c
     assert (ledger.paid_attempts, ledger.logical_calls) == (3, 2)
 
 
+def test_at_exactly_the_calls_cap_a_rerun_of_a_counted_call_is_admitted(caps):
+    """(ruling of the second review, V5) The calls cap admits by the same
+    predicate the counter counts with: a re-run of a logical call the ledger
+    counted already is no logical call more -- it is admitted where the cap
+    stands at its limit, and it counts nothing if it runs."""
+    caps.MAX_LLM_CALLS = 1
+    guard = budget.BudgetGuard()
+    first = row(request_fingerprint="a" * 64)
+    guard.reserve(first)
+    end(guard, first, actual="0.01000000")
+    assert budget.current().logical_calls == 1
+
+    again = row(request_fingerprint="a" * 64)  # the re-run: same key, a new row
+    guard.reserve(again)
+    end(guard, again, actual="0.01000000")
+
+    ledger = budget.current()
+    assert (ledger.logical_calls, ledger.paid_attempts) == (1, 2)
+
+
 def test_the_token_counter_refuses_once_the_reported_tokens_reached_it(caps):
     caps.MAX_PROJECT_TOKENS = 1000
     guard = budget.BudgetGuard()

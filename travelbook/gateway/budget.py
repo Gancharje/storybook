@@ -682,13 +682,16 @@ class BudgetGuard:
         for stand in _stands(row, caps):
             if stand.name not in wanted:
                 continue
-            # What this call adds to a counter: a first attempt is one logical
-            # call more (a repair is not); the call's own estimate in tokens
-            # (M2) -- the bounds on its row, never a flat one.
+            # What this call adds to a counter: a logical call the ledger
+            # never counted is one more (a repair is not, and neither is a
+            # re-run of one counted already -- the same predicate the counter
+            # itself moves by, ruling V5 of the second review); the call's
+            # own estimate in tokens (M2) -- the bounds on its row, never a
+            # flat one.
             if stand.unit == "usd":
                 share: Decimal | int = reserved_amount(estimate)
             elif stand.unit == "calls":
-                share = 1 if call.attempt == 1 else 0
+                share = 1 if self._counts_as_logical_call(call) else 0
             else:
                 share = (call.input_bound or 0) + (call.output_bound or 0)
                 stand = _Stand(stand.name, stand.limit, stand.used + held_bounds, stand.unit)
