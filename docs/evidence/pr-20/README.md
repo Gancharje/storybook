@@ -26,13 +26,14 @@ tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py
 tests/test_artwork_cutout.py tests/test_artwork_photos.py
 tests/test_artwork_production.py tests/test_architecture.py
 tests/test_migrations.py
-→ 416 passed                                            exit 0
+→ 434 passed                                            exit 0
 ```
 
-"Before" in the sections below counts the same files at the head the
-second review read (`3ce78d3`), after its first fix round: 307 passed.
-The round added the tests of the rulings (Y1–Y17) and re-pinned the ones
-that passed while behaviour was broken.
+"Before" in the sections below counts the same eight files: 307 passed at
+the head the second review read (`3ce78d3`, after the first fix round);
+416 passed at the head the third review read (`53986f1`, after the second
+fix round). The rounds added the tests of the rulings and re-pinned the
+ones that passed while behaviour was broken.
 
 ```
 python -m ruff check .            → All checks passed!      exit 0
