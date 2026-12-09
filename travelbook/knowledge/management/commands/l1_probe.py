@@ -110,10 +110,22 @@ def _asset_ref(given: Any) -> str:
 def run(
     *, live: bool, trip_id: str, asset: str, stage: str | None, fixtures: str | None
 ) -> dict[str, Any]:
-    """The gate, as the document it prints. The completer is built before the
-    job is queued; the runner runs the one job in this process, under the
-    stage the operator named when the process carries stage caps; the rows
-    are read where their services keep them."""
+    """The gate, as the document it prints. ``--stage`` is checked at the
+    start: a label the process's stage caps do not know refuses the gate with
+    the known ones named. The completer is built before the job is queued;
+    the runner runs the one job in this process, under the stage the operator
+    named when the process carries stage caps; the rows are read where their
+    services keep them."""
+    if stage is not None:
+        # A typo must not pause a job mid-run as stage_unknown: the label is
+        # refused here, with the known ones named (PR-07's gate checks the
+        # same way).
+        known = runtime.stage_caps()
+        if known is not None and stage not in known:
+            raise CommandError(
+                f"the stage {stage!r} is not one the process's stage caps know: "
+                f"the known stages are {', '.join(sorted(known))}."
+            )
     if live:
         _require_live()
         if stage is None and getattr(settings, "DEV_STAGE_BUDGETS_PATH", None):

@@ -1464,6 +1464,12 @@ def test_the_l1_probe_refuses_to_start_without_what_lets_a_call_be_made(
     caps.DEV_STAGE_BUDGETS_PATH = stage_file(tmp_path / "probe.json", stages={"PR-08": "0.10"})
     with pytest.raises(CommandError, match="--stage"):
         the_probe_printed("--live", "--trip", str(trip.id), "--asset", "asset:p01")
+    # A label the caps do not know is refused at the start, with the known
+    # ones named: a typo must not pause a job mid-run as stage_unknown.
+    with pytest.raises(CommandError, match="known stages are.*PR-08"):
+        the_probe_printed(
+            "--live", "--stage", "PR-8", "--trip", str(trip.id), "--asset", "asset:p01"
+        )
     caps.DEV_STAGE_BUDGETS_PATH = None
     assert ModelCall.objects.count() == 0
 

@@ -18,7 +18,7 @@ provider on its own.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -138,6 +138,19 @@ def stage(label: str) -> Any:
     return budget.stage(label)
 
 
+def stage_caps() -> Mapping[str, Decimal] | None:
+    """The stage caps the process carries, as the budget reads them: ``None``
+    when the process carries none. A gate checks the label the operator gave
+    against these before anything runs and refuses an unknown one with the
+    known ones named -- a typo must not pause a job mid-run as
+    ``stage_unknown``. A caps file that cannot be read is said as a
+    ``ValueError``: a gate that cannot start says why and stops."""
+    try:
+        return budget.read_caps().stage_usd
+    except config.ConfigError as error:
+        raise ValueError(str(error)) from None
+
+
 __all__ = [
     "MODES",
     "call_rows_of",
@@ -146,4 +159,5 @@ __all__ = [
     "fixture_completer",
     "mode",
     "stage",
+    "stage_caps",
 ]
