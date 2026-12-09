@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cache
@@ -46,7 +45,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
 
-from travelbook.contracts.checks import envelope_problems
+from travelbook.contracts.checks import envelope_problems, named, unstorable
 from travelbook.contracts.loader import digest, prompt, schema
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import holding, quoted_runs
@@ -118,11 +117,6 @@ QUOTE_FOUND = "The passage «{run}» of this text is in no answer cited for it."
 # Who found an issue: the model, or the code on its own.
 MODEL = "model"
 CODE = "code"
-
-# What no word of a review may hold: a control character (Cc) that cannot be
-# stored, a surrogate half (Cs), a bidi control (Cf) that could reorder the
-# text on the screen. A line break and a tab are text.
-REFUSED_CATEGORIES = ("Cc", "Cs", "Cf")
 
 # What a visual link of a block may name, as in the writing.
 _LINK_KINDS = ("request", "component", "asset")
@@ -445,15 +439,15 @@ def _not_supplied(ref: Ref, source: ReviewInput) -> tuple[str, str]:
 
 def _words_problems(path: str, value: str, problems: Problems) -> None:
     """The words of a review are stored as they came and shown to a person:
-    one character that cannot be stored, or that could reorder the text on
-    the screen, refuses the review whole."""
-    if any(
-        unicodedata.category(char) in REFUSED_CATEGORIES and char not in "\n\t" for char in value
-    ):
+    one character the records cannot keep as it was typed refuses the review
+    whole -- the shared rule of the contracts, said here with its name."""
+    character = unstorable(value)
+    if character is not None:
         problems.add(
             path,
             "text",
-            "the text holds a control character, a surrogate or a bidi control",
+            f"the text holds {named(character)}, which the records of a trip "
+            "cannot keep as it was typed",
         )
 
 

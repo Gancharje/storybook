@@ -269,9 +269,10 @@ def test_the_same_issue_reported_twice_is_refused(world, trip):
 
 
 def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world, trip):
-    """The words of a review are stored as they came: a character that cannot
-    be stored, and one that could reorder the text on the screen, refuse the
-    review whole, and nothing of it is stored."""
+    """The words of a review are stored as they came: a character the records
+    cannot keep as it was typed, and one that could reorder the text on the
+    screen, refuse the review whole, and nothing of it is stored. Every other
+    format character is kept as typed, with the line breaks a record keeps."""
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
     write_the(book)
     source = reviewing.build_review_input(book.plan, book.snapshot)
@@ -283,6 +284,7 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
     assert [(problem["path"], problem["code"]) for problem in error.details["problems"]] == [
         ("$.issues[0].explanation", "text")
     ]
+    assert "U+0000" in error.details["problems"][0]["message"]
     assert Review.objects.count() == 0
     # A bidi control would reorder what a person reads.
     said = for_the(book, review(summary="Проверка всей \u202e рукописи."))
@@ -291,7 +293,27 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
     assert [(problem["path"], problem["code"]) for problem in caught.value.details["problems"]] == [
         ("$.summary", "text")
     ]
+    assert "U+202E" in caught.value.details["problems"][0]["message"]
     assert Review.objects.count() == 0
+    # What the records keep, they keep as it was typed: the return of a
+    # multi-line remark, the joiner of a family emoji, the soft hyphen.
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # the joiner holds it together
+    said = "Этого нет в рассказе путешественника.\rОн говорил иначе " + family
+    kept = for_the(
+        book,
+        review(
+            issue(
+                "repetition",
+                explanation=said,
+                suggestion="Убери это место\u00ad, или замени его тем, что рассказано.",
+            )
+        ),
+    )
+    found = reviewing.review_manuscript(book.trip, source, a_review(kept))
+    [only] = found.issues
+    assert only["explanation"] == said
+    assert only["suggestion"] == "Убери это место\u00ad, или замени его тем, что рассказано."
+    assert Review.objects.count() == 1
 
 
 @pytest.mark.parametrize(
