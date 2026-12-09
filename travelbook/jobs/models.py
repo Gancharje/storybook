@@ -85,6 +85,10 @@ class Job(models.Model):
     # The number of the attempt in progress, or of the last one: 1 for the first.
     attempts = models.PositiveIntegerField(default=0)
     max_attempts = models.PositiveIntegerField()
+    # How many times in a row the gateway answered with a wait (a 429 that
+    # named one) and the call was not made: a wait is not one of the job's
+    # attempts (PR-07), so it is counted here, bounded by the runner.
+    waits = models.PositiveIntegerField(default=0)
     # When a failed job may run again, and when a job may first be claimed.
     retry_after = models.DateTimeField(null=True, blank=True)
     run_after = models.DateTimeField(null=True, blank=True)

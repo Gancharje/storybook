@@ -11,12 +11,15 @@ private storage. The two are kept apart here:
   is real: a text that was checked, or a file that was opened, hashed,
   decoded and measured (``catalog.files``) -- never what a producer claims;
 * every move re-reads the request under a lock, in the revision in force: a
-  result made for another revision gets 409 and nothing is stored.
+  result made for another revision gets 409 and nothing is stored. The row
+  of the trip is locked first, the row of the request second -- one order
+  for every move, so that two writers take turns instead of each holding
+  what the other waits for (ADR-0048).
 
 The table of moves::
 
     from        to
-    candidate   approved, ready, excluded
+    candidate   approved, excluded
     approved    queued, ready, excluded
     queued      ready, failed, excluded
     failed      queued, excluded
@@ -28,9 +31,10 @@ request (editorial, knowledge, interview, the pages). ``schedule``, ``fail``
 and ``retry`` are called through ``artwork.services``, which alone knows
 whether a way of making the type exists. ``add_text`` and ``register_file``
 are where a component comes into being, and they end in ``made``. The
-database repeats the table for every other path (migration ``0002``): an
-``UPDATE`` to a status that does not follow from the last one is refused, and
-so is ``ready`` for a request that has no component.
+database repeats the table for every other path (migration ``0003``): a
+request is born a candidate, an ``UPDATE`` to a status that does not follow
+from the last one is refused, and so is ``ready`` for a request that has no
+component.
 """
 
 from __future__ import annotations
@@ -54,7 +58,7 @@ from travelbook.catalog.models import (
     ReviewStatus,
 )
 from travelbook.contracts.checks import EVIDENCE_KINDS, members
-from travelbook.contracts.problems import MAX_REPORTED, Problem, Problems, refusal
+from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import holding
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
@@ -86,19 +90,24 @@ GENERATOR_KEYS = frozenset(
 
 CANDIDATE, APPROVED, QUEUED, READY, FAILED, EXCLUDED = RequestStatus.values
 
-# From each status, to which a request may move. ``excluded`` is final.
+# From each status, to which a request may move. ``excluded`` is final. A
+# request is born a candidate and nothing else; only what the host selected
+# is made (AC15), so a candidate is approved first and nothing is made of a
+# candidate directly.
 TRANSITIONS: dict[str, frozenset[str]] = {
-    CANDIDATE: frozenset({APPROVED, READY, EXCLUDED}),
+    CANDIDATE: frozenset({APPROVED, EXCLUDED}),
     APPROVED: frozenset({QUEUED, READY, EXCLUDED}),
     QUEUED: frozenset({READY, FAILED, EXCLUDED}),
     FAILED: frozenset({QUEUED, EXCLUDED}),
     READY: frozenset({EXCLUDED}),
     EXCLUDED: frozenset(),
 }
-# Text is written for a request that was not excluded or failed: L5 writes
-# the blocks of its plan, and PR-03 made a text for any such request. A file
-# is made only for a request that was selected for the book.
-TEXT_FROM = (CANDIDATE, APPROVED, QUEUED)
+# Text is written for a request that was selected (approved or queued): only
+# selected requests are produced (AC15). L5's own requests enter the
+# lifecycle as selected -- the plan selected them -- which their writer
+# makes true with ``approve`` until PR-17 selects them itself (ADR-0048).
+# A file is made only for a request that was selected as well.
+TEXT_FROM = (APPROVED, QUEUED)
 FILE_FROM = (APPROVED, QUEUED)
 
 
@@ -121,9 +130,11 @@ def item_of(request: ComponentRequest) -> dict:
 
 
 def in_force_problems(trip_id, revision: int, request: ComponentRequest) -> list[Problem]:
-    """What is no longer true of a stored request at this revision: the
-    contract it was validated against, its type and role, and every reference
-    -- which may have been retracted, excluded or switched off since."""
+    """What is no longer true of a stored request at this revision: it is
+    read again against the contract as it is now -- ``spec_version`` is not
+    compared, for contract versioning is not in this pull request
+    (ADR-0048) -- with its type and role, and every reference, which may
+    have been retracted, excluded or switched off since."""
     return services.request_problems(
         trip_id,
         revision,
@@ -135,18 +146,21 @@ def in_force_problems(trip_id, revision: int, request: ComponentRequest) -> list
 def source_links(request: ComponentRequest) -> list[str]:
     """The references a request is made from: its sources, what its payload
     names and what it depends on, of the kinds a person may correct or
-    exclude -- each once, in the order the request names them. What a request
-    is about (its subject and its scope) is not a source: it is kept apart,
-    as ``subject_ref``."""
+    exclude -- each once, in the order the request names them, compared as
+    they are written canonically: one record is one reference, however its
+    UUID is spelled. What a request is about (its subject and its scope) is
+    not a source: it is kept apart, as ``subject_ref``."""
     found: list[str] = []
 
     def take(value) -> None:
-        if (
-            isinstance(value, str)
-            and value.partition(":")[0] in SOURCE_KINDS
-            and value not in found
-        ):
-            found.append(value)
+        if not isinstance(value, str) or value.partition(":")[0] not in SOURCE_KINDS:
+            return
+        try:
+            written = str(Ref.parse(value))
+        except ValueError:
+            written = value
+        if written not in found:
+            found.append(written)
 
     for value in request.source_refs:
         take(value)
@@ -253,6 +267,7 @@ def quote_problems(
 
 
 def text_target(
+    trip: Trip,
     request: ComponentRequest,
     text: str,
     *,
@@ -263,20 +278,33 @@ def text_target(
     for a request that is ready and already holds this text, the component it
     has -- so that a text given again makes nothing twice.
 
-    A quote written by L5 (T06, T08) is word for word in a cited answer, which
-    ``original_text`` reads; for a request of L1–L4 the text is the payload
-    text, which was compared when the request was stored. A request whose
-    evidence is no longer in force, or that still waits for its option, gets
-    none.
+    Everything is said about the row as the database holds it: whether the
+    text is the one an L1–L4 request was checked for, and whether a quote
+    written by L5 (T06, T08) is word for word in a cited answer, which
+    ``original_text`` reads. A request whose evidence is no longer in force,
+    or that still waits for its option, gets none.
 
     Called by ``services.add_text`` inside its transaction; the caller then
     makes the component and calls ``made``.
     """
-    if request.type in QUOTE_TYPES and request.producer not in services.LAYER_PRODUCERS:
-        found = [f"text: {problem}" for problem in quote_problems(request, text, original_text)]
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    current = locked(trip, request, revision)
+    if not current.type.startswith("T"):
+        raise ValueError("only a text request takes a text")
+    if current.producer in services.LAYER_PRODUCERS and text != current.payload.get("text"):
+        raise refusal(
+            [
+                Problem(
+                    "$",
+                    "content",
+                    "text: a text asked for by L1–L4 is the quote the request was checked for",
+                )
+            ]
+        )
+    if current.type in QUOTE_TYPES and current.producer not in services.LAYER_PRODUCERS:
+        found = [f"text: {problem}" for problem in quote_problems(current, text, original_text)]
         if found:
             raise refusal([Problem("$", "content", problem) for problem in found])
-    current = _locked(request.trip, request)
     if current.status == READY:
         component = component_of(current)
         if component is not None and component.text == text:
@@ -284,9 +312,10 @@ def text_target(
         raise _status_conflict(current)
     if current.status not in TEXT_FROM:
         raise _status_conflict(current)
-    revision = _revision(request.trip, current, expected_revision)
+    _made_for(current, revision)
     problems = [
-        *in_force_problems(request.trip_id, revision.number, current),
+        *in_force_problems(trip.id, revision.number, current),
+        *dependency_problems(trip.id, revision.number, current.dependencies),
         *waiting_problems(current),
     ]
     if problems:
@@ -350,6 +379,7 @@ def _admitted(current: ComponentRequest, origin: str, key: str) -> Component | N
 
 
 def register_file(
+    trip: Trip,
     request: ComponentRequest,
     key: str,
     *,
@@ -359,8 +389,10 @@ def register_file(
     geometry: dict | None = None,
     generator: dict | None = None,
     expected_revision: int | None = None,
+    profile: rules.Capabilities,
 ) -> Component:
-    """The file component made for a request, and the request is then ready.
+    """The file component made for a request of ``trip``, and the request is
+    then ready.
 
     Nothing the producer says of its file is taken as fact: the file is
     opened under ``key`` -- a key the storage made, in the namespace of the
@@ -372,12 +404,24 @@ def register_file(
     through a provider, never beside one. The request must have been selected
     (approved or queued): nothing is made for a candidate. A cutout (V02)
     must have real transparency with something in front of it.
+
+    ``profile`` is the ways of making a component that have a producer in
+    this build and configuration (``rules.Capabilities``): ready means a
+    producer stands behind the file, and a file for a production with none is
+    refused, whatever the producer that made it says (ADR-0048). The type,
+    the origin and the producer are said again, under the lock, about the row
+    as the database holds it.
     """
     found_rule = rules.rule(request.type)
     if found_rule is None or found_rule.production == "text":
         raise ValueError("only a request for a file takes a file")
     if origin not in found_rule.origins:
         raise ValueError(f"{request.type} is not made as {origin!r}")
+    if not profile.can(found_rule.production):
+        raise conflict(
+            f"{request.type} is made by {found_rule.production}, which has no producer here",
+            {"type": request.type, "production": found_rule.production},
+        )
     problems = Problems()
     for problem in provenance.problems(provenance_value):
         problems.add("$.provenance", "provenance", problem)
@@ -396,7 +440,7 @@ def register_file(
     # Nothing is read from the storage for a request that is in no state to
     # take a file. The same look is taken again under the lock below.
     try:
-        held = ComponentRequest.objects.only("status").get(pk=request.pk)
+        held = ComponentRequest.objects.only("status").get(pk=request.pk, trip_id=trip.id)
     except ComponentRequest.DoesNotExist:
         raise ValueError("the request is not a request of this trip") from None
     again = _admitted(held, origin, key)
@@ -404,9 +448,14 @@ def register_file(
         return again
 
     # The file is read before anything is locked: a producer writes a file
-    # once, under a key of its own, and nothing changes it afterwards.
+    # once, under a key of its own, and nothing changes it afterwards. What
+    # the measure refuses is the file's content, and is the producer's 422;
+    # a failure of the storage itself raises as it is -- the attempt is
+    # asked again (the job runner's), never a 422 for what the content is
+    # not at fault for. The file a failed attempt leaves is an orphan for
+    # PR-30 (ADR-0048).
     try:
-        stored = files.measure(request.trip_id, key, found_rule.formats)
+        stored = files.measure(trip.id, key, found_rule.formats)
     except files.Refused as error:
         raise refusal([Problem("$.file", "file", str(error))]) from None
     if request.type == "V02" and not stored.alpha:
@@ -439,15 +488,36 @@ def register_file(
                 ]
             )
         measured["alpha"] = stored.alpha
+    # What the file takes is the catalog's own measurement, never the
+    # producer's number (ADR-0049, item 6).
+    measured["byte_size"] = stored.size
 
     with transaction.atomic():
-        current = _locked(request.trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = locked(trip, request, revision)
+        # The row as the database holds it is what counts: the type, the
+        # origin and the producer are said again about it.
+        locked_rule = rules.rule(current.type)
+        if locked_rule is None or locked_rule.production == "text":
+            raise ValueError("only a request for a file takes a file")
+        if origin not in locked_rule.origins:
+            raise ValueError(f"{current.type} is not made as {origin!r}")
+        if not profile.can(locked_rule.production):
+            raise conflict(
+                f"{current.type} is made by {locked_rule.production}, which has no producer here",
+                {"type": current.type, "production": locked_rule.production},
+            )
+        if current.type == "V02" and not stored.alpha:
+            raise refusal(
+                [Problem("$.file", "file", files.NO_ALPHA)], message="The cutout is not a cutout."
+            )
         again = _admitted(current, origin, key)
         if again is not None:
             return again
-        revision = _revision(request.trip, current, expected_revision)
+        _made_for(current, revision)
         found = [
-            *in_force_problems(request.trip_id, revision.number, current),
+            *in_force_problems(trip.id, revision.number, current),
+            *dependency_problems(trip.id, revision.number, current.dependencies),
             *waiting_problems(current),
         ]
         if found:
@@ -482,12 +552,17 @@ def may_move(from_status: object, to_status: object) -> bool:
     return from_status != to_status and to_status in TRANSITIONS.get(from_status, ())
 
 
-def _locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
+def locked(trip: Trip, request: ComponentRequest, revision) -> ComponentRequest:
     """The request as the database holds it now, locked for the transaction.
-    A request of another trip, or none, is a mistake of the caller."""
+    ``revision`` is the one ``trips.services.revision_in_force`` returned:
+    the row of the trip is locked before the row of the request, by
+    construction -- there is no lock of a request without it. The lock is of
+    the request's row alone, so a revision written meanwhile waits its turn
+    instead of the two rows holding each other. A request of another trip,
+    or none, is a mistake of the caller."""
     try:
         return (
-            ComponentRequest.objects.select_for_update()
+            ComponentRequest.objects.select_for_update(of=("self",))
             .select_related("revision")
             .get(pk=request.pk, trip_id=trip.id)
         )
@@ -495,16 +570,17 @@ def _locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
         raise ValueError("the request is not a request of this trip") from None
 
 
-def _revision(trip: Trip, current: ComponentRequest, expected_revision: int | None):
-    """The revision in force, which must be the one the request was made in:
-    a request of an earlier revision is not approved, made or scheduled."""
-    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+def _made_for(current: ComponentRequest, revision) -> None:
+    """The request must have been made for the revision in force: a request
+    of an earlier revision is not approved, made or scheduled. The revision
+    was read -- and the row of the trip locked -- before the request's row
+    was: one order everywhere, so that two writers take turns instead of
+    waiting for each other (ADR-0048)."""
     if current.revision_id != revision.pk:
         raise conflict(
             "The request was made for an earlier revision.",
             {"revision": revision.number, "request_revision": current.revision.number},
         )
-    return revision
 
 
 def _status_conflict(current: ComponentRequest) -> ApiError:
@@ -538,24 +614,11 @@ def made(current: ComponentRequest) -> ComponentRequest:
     return current
 
 
-def _may_be_made(
-    trip: Trip,
-    current: ComponentRequest,
-    revision,
-    producible: bool,
-    problems: list[Problem],
-) -> None:
-    """What a request needs before its production is scheduled: a way of
-    making the type (said by the caller, who knows the capabilities), and
-    every reference and dependency in force."""
-    if not producible:
-        raise conflict(
-            "The request cannot be made here and now.",
-            {
-                "status": current.status,
-                "problems": [problem.as_json() for problem in problems[:MAX_REPORTED]],
-            },
-        )
+def _may_be_made(trip: Trip, current: ComponentRequest, revision) -> None:
+    """What a request needs before its production is scheduled: every
+    reference and dependency in force, and no option waited for. Whether a
+    way of making the type exists is said by ``artwork.services``, which
+    re-checks it under the same lock."""
     found = [
         *in_force_problems(trip.id, revision.number, current),
         *dependency_problems(trip.id, revision.number, current.dependencies),
@@ -575,12 +638,13 @@ def approve(trip: Trip, request: ComponentRequest, *, expected_revision: int | N
     Nothing is produced by an approval; approving again changes nothing.
     """
     with transaction.atomic():
-        current = _locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = locked(trip, request, revision)
         if current.status == APPROVED:
             return current
         if current.status != CANDIDATE:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
+        _made_for(current, revision)
         problems = [
             *in_force_problems(trip.id, revision.number, current),
             *waiting_problems(current),
@@ -598,8 +662,8 @@ def exclude(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     in the same transaction: what was excluded is not rendered. An excluded
     request is not brought back; a new revision asks again."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = _locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status == EXCLUDED:
             return current
         _move(current, EXCLUDED)
@@ -614,27 +678,33 @@ def schedule(
     trip: Trip,
     request: ComponentRequest,
     *,
-    producible: bool,
-    problems: list[Problem] | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """approved → queued: the production of the request is scheduled.
 
-    ``producible`` says whether a way of making the type exists here and now;
-    it is ``artwork.services.availability`` that knows, and ``problems`` what
-    it found. What cannot be made is not scheduled, and neither is a request
-    with a reference or a dependency out of force. Scheduling a request that
-    is scheduled already changes nothing. Enqueueing the job is the job
-    runner's (PR-05): this moves the record and nothing else.
+    Whether a way of making the type exists here and now is said by
+    ``artwork.services._schedule``, which re-checks it under this lock --
+    ``producible`` is nobody's word but this build's. What is checked here is
+    what the records can say: the request is an approved request of this
+    revision, with every reference and dependency in force. Scheduling a
+    request that is scheduled already changes nothing. Enqueueing the job is
+    the job runner's (PR-05): this moves the record and nothing else. The
+    one door to a production is the layout's ``enqueue``, which calls the
+    private move inside its transaction and makes the job with it (PR-20
+    closes it): a request left queued by a caller that stopped after
+    ``schedule`` is the door's defect, not the lifecycle's -- what the
+    lifecycle promises is that ``schedule`` alone never leaves a request it
+    cannot itself move on (ADR-0048).
     """
     with transaction.atomic():
-        current = _locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != APPROVED:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
-        _may_be_made(trip, current, revision, producible, problems or ())
+        _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
         return current
@@ -645,8 +715,8 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     or was excluded meanwhile, is left as it is -- a late report of a job
     finds nothing to change. A request that is ready does not fail."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = _locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status in (FAILED, EXCLUDED):
             return current
         if current.status != QUEUED:
@@ -660,20 +730,20 @@ def retry(
     trip: Trip,
     request: ComponentRequest,
     *,
-    producible: bool,
-    problems: list[Problem] | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """failed → queued, under what ``schedule`` asks: a failed production is
-    tried again only for what can be made now."""
+    tried again only for what can be made now, as ``artwork.services._retry``
+    says under this lock."""
     with transaction.atomic():
-        current = _locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != FAILED:
             raise _status_conflict(current)
-        revision = _revision(trip, current, expected_revision)
-        _may_be_made(trip, current, revision, producible, problems or ())
+        _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
         return current
@@ -697,9 +767,18 @@ def component_in_force(request: ComponentRequest) -> bool:
 
 def components_from(trip: Trip, ref: Ref | str) -> QuerySet[Component]:
     """The components of a trip that were made from ``ref``: the answer to
-    "what did this evidence produce", for a correction or an exclusion."""
+    "what did this evidence produce", for a correction or an exclusion. The
+    reference is compared as it is written canonically: a record is one
+    reference, however its UUID is spelled."""
+    if isinstance(ref, Ref):
+        written = str(ref)
+    else:
+        try:
+            written = str(Ref.parse(ref))
+        except ValueError:
+            written = ref
     return Component.objects.filter(
-        request__trip_id=trip.id, source_refs__contains=[str(ref)]
+        request__trip_id=trip.id, source_refs__contains=[written]
     ).select_related("request")
 
 
@@ -722,6 +801,7 @@ __all__ = [
     "generator_problems",
     "in_force_problems",
     "item_of",
+    "locked",
     "made",
     "may_move",
     "quote_problems",

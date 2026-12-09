@@ -12,11 +12,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import ceil, cos, pi, radians, sin
 
-from travelbook.artwork.decor.texture import grain_data_uri
-from travelbook.artwork.graphics.base import ACCENT, HAIRLINE, INK, INK_SOFT, PAPER, Refusal
-from travelbook.artwork.graphics.svg import Document
+from travelbook.artwork.decor.texture import TILE_MM, grain_data_uri
+from travelbook.artwork.graphics.base import (
+    ACCENT,
+    HAIRLINE,
+    INK,
+    INK_SOFT,
+    MIN_TYPE_MM,
+    PAPER,
+    Refusal,
+)
+from travelbook.artwork.graphics.measure import text_width
+from travelbook.artwork.graphics.svg import Document, coord
 
 # Drawn for this project; no third-party art is imported or bundled. The line
 # is provenance for the release record. It does not reach a page record here:
@@ -45,10 +54,10 @@ class Decor:
     license: str
     z_order: int
     clip_rule: str  # "slot" or "free"
-    draw: Callable[[Document, float, float], None]
+    draw: Callable[[Document, float, float, str | None], None]
 
 
-def _arrow(doc: Document, w: float, h: float) -> None:
+def _arrow(doc: Document, w: float, h: float, inscription: str | None) -> None:
     stroke = {"stroke": INK, "stroke-width": f"{max(0.45, min(w, h) * 0.045):.2f}", "fill": "none"}
     y = h * 0.5
     with doc.group(**stroke):
@@ -60,7 +69,7 @@ def _arrow(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _dashes(doc: Document, w: float, h: float) -> None:
+def _dashes(doc: Document, w: float, h: float, inscription: str | None) -> None:
     y = h * 0.5
     stroke = max(0.4, min(w, h) * 0.035)
     doc.line(
@@ -75,12 +84,12 @@ def _dashes(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _frame(doc: Document, w: float, h: float) -> None:
+def _frame(doc: Document, w: float, h: float, inscription: str | None) -> None:
     doc.rect(1.0, 1.0, w - 2.0, h - 2.0, fill="none", stroke=INK, stroke_width="0.55")
     doc.rect(2.6, 2.6, w - 5.2, h - 5.2, fill="none", stroke=HAIRLINE, stroke_width="0.3")
 
 
-def _medallion(doc: Document, w: float, h: float) -> None:
+def _medallion(doc: Document, w: float, h: float, inscription: str | None) -> None:
     cx, cy = w * 0.5, h * 0.5
     r = min(w, h) * 0.5 - 1.0
     doc.circle(cx, cy, r, fill="none", stroke=INK, stroke_width="0.7")
@@ -88,26 +97,67 @@ def _medallion(doc: Document, w: float, h: float) -> None:
     doc.circle(cx, cy, max(0.8, r * 0.14), fill=ACCENT)
 
 
-def _seal(doc: Document, w: float, h: float) -> None:
-    """A scalloped decorative circle: deliberately not a document mark. No
-    text, no date ring, no notched border -- nothing a stamp, ticket or
-    receipt could be mistaken for."""
+def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
+    """The stamp the handoff names D05 (``Штамп``): one slightly irregular,
+    tilted outline with the inscription inside, verbatim. The word is owned
+    by the template, per language, and the producer that reads the template
+    record (PR-23) hands it here -- it never comes from a payload and is
+    never invented. A stamp is never dated: an inscription with a digit is
+    refused. Without an inscription nothing is drawn
+    (``missing_inscription``): the contract's fallback for this type is to
+    skip it."""
+    if not isinstance(inscription, str) or not inscription:
+        raise Refusal(
+            "missing_inscription",
+            "the stamp draws its template's word, and none was given",
+        )
+    if any(char.isdigit() for char in inscription):
+        raise Refusal("payload", "a stamp is never dated: its inscription carries no digit")
+    # The word is measured in the pinned Lato bold. The rule keeps four
+    # millimetres on each side of the slot for the tilt (4 degrees) and the
+    # wobble of the hand-drawn outline -- and the size steps down, inside
+    # the range the style allows, until all four corners of the word's box
+    # lie inside the outline's worst-wobbled ellipse; below the minimum
+    # type the stamp refuses (any slot geometry D05 takes).
+    per_em = text_width(inscription, 1.0, bold=True)
     cx, cy = w * 0.5, h * 0.5
-    r = min(w, h) * 0.5 - 1.0
+    tilt = radians(-4.0)
+    radius_x, radius_y = w * 0.5 - 2.5, h * 0.5 - 2.0
+    cos_t, sin_t = cos(tilt), sin(tilt)
+
+    def corners_inside(size: float) -> bool:
+        half_w = text_width(inscription, size, bold=True) / 2
+        baseline = cy + size * 0.36
+        for dx in (-half_w, half_w):
+            for dy in (baseline - cy - size * 0.8, baseline - cy + size * 0.2):
+                ex = dx * cos_t + dy * sin_t
+                ey = dy * cos_t - dx * sin_t
+                if (ex / (radius_x * 0.945)) ** 2 + (ey / (radius_y * 0.945)) ** 2 > 1.0:
+                    return False
+        return True
+
+    size = min(h * 0.32, (w - 8.0) / per_em)
+    if size < MIN_TYPE_MM:
+        raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
+    while not corners_inside(size):
+        candidate = round(size - 0.1, 2)
+        if candidate < MIN_TYPE_MM:
+            raise Refusal("does_not_fit", f"the inscription {inscription!r} does not fit the stamp")
+        size = max(candidate, MIN_TYPE_MM)
     points = []
-    for step in range(48):
-        radius = r if step % 2 == 0 else r * 0.93
-        angle = radians(step * (360 / 48))
-        x = cx + radius * cos(angle)
-        y = cy + radius * sin(angle)
-        points.append(f"{x:.2f},{y:.2f}")
-    doc.polygon(" ".join(points), fill="none", stroke=INK_SOFT, stroke_width="0.5")
-    doc.circle(
-        cx, cy, r * 0.72, fill="none", stroke=ACCENT, stroke_width="0.4", stroke_dasharray="1.4 1.1"
-    )
+    for step in range(40):
+        angle = step * (2 * pi / 40)
+        wobble = 1.0 + 0.035 * sin(3 * angle + 0.7) + 0.02 * sin(7 * angle + 2.1)
+        x = radius_x * wobble * cos(angle)
+        y = radius_y * wobble * sin(angle)
+        vx = cx + x * cos(tilt) - y * sin(tilt)
+        vy = cy + x * sin(tilt) + y * cos(tilt)
+        points.append(f"{coord(vx)},{coord(vy)}")
+    doc.polygon(" ".join(points), fill="none", stroke=INK_SOFT, stroke_width="0.55")
+    doc.text(cx, cy + size * 0.36, inscription, size=size, anchor="middle", weight="bold")
 
 
-def _ribbon(doc: Document, w: float, h: float) -> None:
+def _ribbon(doc: Document, w: float, h: float, inscription: str | None) -> None:
     band_top, band_bottom = h * 0.32, h * 0.68
     left, right = w * 0.14, w * 0.86
     doc.rect(left, band_top, right - left, band_bottom - band_top, fill=ACCENT)
@@ -124,12 +174,19 @@ def _ribbon(doc: Document, w: float, h: float) -> None:
     )
 
 
-def _texture_draw(doc: Document, w: float, h: float) -> None:
+def _texture_draw(doc: Document, w: float, h: float, inscription: str | None) -> None:
+    """Paper and its grain, tiled at the print scale: every tile covers
+    ``TILE_MM`` of paper (the contract names the scale of print for D07), so
+    the grain keeps its size on paper and never grows with the slot."""
     doc.rect(0, 0, w, h, fill=PAPER)
-    doc.image_png(0, 0, w, h, _texture())
+    columns = ceil(w / TILE_MM)
+    rows = ceil(h / TILE_MM)
+    for row in range(rows):
+        for column in range(columns):
+            doc.image_png(column * TILE_MM, row * TILE_MM, TILE_MM, TILE_MM, _texture())
 
 
-def _divider(doc: Document, w: float, h: float) -> None:
+def _divider(doc: Document, w: float, h: float, inscription: str | None) -> None:
     y = h * 0.5
     with doc.group(**{"stroke": INK_SOFT, "stroke-width": "0.4", "fill": "none"}):
         doc.line(w * 0.06, y, w * 0.42, y)
@@ -153,7 +210,7 @@ DECORS: dict[str, Decor] = {
         Decor("D02", "Dashed rule", LICENSE, 31, "free", _dashes),
         Decor("D03", "Frame", LICENSE, 40, "slot", _frame),
         Decor("D04", "Medallion", LICENSE, 45, "free", _medallion),
-        Decor("D05", "Decorative seal", LICENSE, 20, "free", _seal),
+        Decor("D05", "Stamp", LICENSE, 20, "free", _stamp),
         Decor("D06", "Ribbon", LICENSE, 50, "free", _ribbon),
         Decor("D07", "Paper texture", LICENSE, 10, "slot", _texture_draw),
         Decor("D08", "Divider", LICENSE, 35, "free", _divider),
