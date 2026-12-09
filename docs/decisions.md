@@ -1425,6 +1425,14 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
    2 when spending is frozen or the ledger stands at the project cap, so a
    deployment can alert on it; where the alert watches the exit is PR-36's to
    decide.
+   *Amended (PR-07, third round): while a stage file stands
+   (`DEV_STAGE_BUDGETS_PATH`), it blocks every product call that names its
+   operation as its stage (ruling L11) until the file lists that stage -- so
+   PR-35 and PR-36 list the operations of the deployment in the file, or no
+   product call is made. A database whose spend is written into the ledger
+   file as well is counted twice of the one authorization -- the file's
+   charged totals and the database's row -- which can only refuse sooner,
+   never overspend; recorded here, not changed.*
 4. `BudgetGuard.settle` is idempotent per attempt and never raises on what it
    cannot read: an attempt that has not ended, or a figure that is not a
    number, is settled as unknown with one ERROR line, and the reservation
