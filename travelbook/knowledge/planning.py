@@ -137,12 +137,17 @@ def snapshot(
     chosen so far (``selected_heroes``; none at the initial plan), the
     requests the trip holds, the allowed components and the budget -- the
     ``max_system_steps`` of the revision of the trip, less what was spent.
+    What the person excluded (``knowledge.corrections.state``) stands out of
+    it all: the photo out of the topic lists, the claim out of the known
+    claims, the memory out of the memories -- an excluded memory is no scope
+    of a branch, for it stands for a corpus the person barred from the book.
 
     The plan of the whole trip is made under the reserved trip scope; a call
     about a branch names its scope, which must be a topic in force or a
     memory of the trip (``ValueError`` otherwise: that is a mistake of the
     caller, not of a model).
     """
+    barred = corrections.state(trip).excluded
     l1_versions = l1_versions or analysis.versions_in_force()
     held = grouping.barrier(trip, l2_versions, l1_versions=l1_versions)
     kept = analysis.accepted_in_force(trip, l1_versions)
@@ -178,7 +183,7 @@ def snapshot(
                     objects=found.get(member.asset_ref, ()),
                 )
                 for member in topic.members
-                if not member.object_ref
+                if not member.object_ref and member.asset_ref not in barred
             ],
         )
         for topic in grouping.topics_in_force(trip)
@@ -196,6 +201,7 @@ def snapshot(
     memories = frozenset(
         str(refs.memory_ref(memory))
         for memory in Memory.objects.filter(trip_id=trip.id, active=True)
+        if str(refs.memory_ref(memory)) not in barred
     )
     wanted = scope if scope is not None else l3.Scope.trip()
     if wanted.kind == "topic" and wanted.ref not in {topic["id"] for topic in topics}:
@@ -209,7 +215,7 @@ def snapshot(
             scope=wanted,
             topics=topics,
             related_observations=tuple(related),
-            known_claims=tuple(_claims(trip)),
+            known_claims=tuple(_claims(trip, barred)),
             selected_heroes=heroes,
             available_requests=tuple(_requests(trip)),
             budget=l3.Budget(limits.max_system_steps, spent_steps),
@@ -220,12 +226,14 @@ def snapshot(
     )
 
 
-def _claims(trip) -> Iterator[dict]:
+def _claims(trip, barred: frozenset[str]) -> Iterator[dict]:
     for claim in (
         Claim.objects.filter(trip_id=trip.id)
         .exclude(status=Claim.Status.RETRACTED)
         .order_by("created_at", "pk")
     ):
+        if str(refs.claim_ref(claim)) in barred:
+            continue  # the person excluded it: the book may not use it
         yield l3.claim(
             str(refs.claim_ref(claim)),
             subject_ref=claim.subject_ref,

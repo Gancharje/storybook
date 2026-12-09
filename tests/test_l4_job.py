@@ -29,6 +29,7 @@ from tests.test_interview_kit import (
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.core.errors import ApiError
 from travelbook.interview import services
+from travelbook.interview.models import Answer
 from travelbook.jobs import registry, runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, Status
@@ -131,6 +132,48 @@ def test_the_input_is_what_the_stores_hold(book):
     assert found.shown.originals == {entry.ref: entry.text for entry in found.entries if entry.text}
 
 
+def test_what_the_person_excluded_stands_out_of_the_context(book):
+    """A memory, a claim or a photo the person excluded names nothing the
+    extraction is given (W2): the memory stands out of the memories, the claim
+    out of the claims -- the claims a memory holds included --, and the photo
+    out of the photos of every topic, so that no call is paid on an excluded
+    input."""
+    from travelbook.knowledge import corrections
+    from travelbook.knowledge import refs as knowledge_refs
+
+    mine.walked(book)
+    memory = mine.remember(book)
+    memory.claims.add(mine.the_claim(book.trip))
+    excluded = {
+        "memory": str(knowledge_refs.memory_ref(memory)),
+        "claim": str(knowledge_refs.claim_ref(mine.the_claim(book.trip))),
+        "photo": book.uploads[0],
+    }
+    for target in (
+        excluded["memory"],
+        excluded["claim"],
+        excluded["photo"],
+    ):
+        corrections.create(
+            book.trip,
+            action="exclude",
+            target_ref=target,
+            idempotency_key=new_key(),
+            request_hash="a" * 64,
+        )
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    context = found.context()
+    assert [row["id"] for row in context["memories"]] == []  # the excluded memory
+    assert excluded["claim"] not in {claim["id"] for claim in context["known_claims"]}
+    assert all(
+        excluded["photo"] not in [photo["asset_id"] for photo in topic["photos"]]
+        for topic in context["relevant_topics"]
+    )
+    assert excluded["memory"] not in found.shown.memories
+    assert excluded["claim"] not in found.shown.claims
+    assert excluded["photo"] not in found.shown.assets
+
+
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
@@ -159,6 +202,68 @@ def test_the_uncovered_answers_are_exactly_those_no_extraction_lists(book):
     later = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
     assert [entry.kind for entry in later.entries] == ["story"]
     assert len(later.entries) == 1
+
+
+def test_an_answer_corrected_before_its_extraction_is_not_sent(book):
+    """An answer the person corrected before its extraction ran is covered (W2):
+    the next run does not send it -- no paid call on corrected words --, and
+    what the boundary held besides is sent as it was."""
+    from travelbook.knowledge import corrections
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    cue = next(
+        f"answer:{row.id}" for row in Answer.objects.filter(trip=book.trip, text=mine.CUE_TEXT)
+    )
+    corrections.create(
+        book.trip,
+        action="correct",
+        target_ref=cue,
+        text="Свет на воде был другим",
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = l4.pending(book.trip, payload, book.trip.current_revision)
+    assert cue not in found.refs()
+    assert len(found.entries) == 4
+    gateway = Gateway(mine.response())
+    mine.run(book.trip, payload, gateway)
+    assert gateway.calls == 1  # one call for the answers that stand
+    [prompt] = gateway.asked
+    assert cue not in prompt.user  # the corrected answer is not in the request
+    extraction = mine.applied(book.trip)
+    assert cue not in extraction.answer_refs
+    assert len(extraction.answer_refs) == 4
+
+
+def test_no_call_is_made_when_every_answer_the_boundary_names_is_corrected(book):
+    """A boundary whose every answer the person corrected is covered: the run
+    asks nothing -- no paid call on corrected words (W2, the money rule)."""
+    from travelbook.knowledge import corrections
+
+    services.story(book.trip, text=STORY, idempotency_key=new_key())
+    payload = mine.payload_of(book)
+    [answer_ref] = [item["ref"] for item in payload["answers"]]
+    corrections.create(
+        book.trip,
+        action="correct",
+        target_ref=answer_ref,
+        text="Мы уехали только утром",
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = l4.pending(book.trip, payload, book.trip.current_revision)
+    assert found.entries == ()
+    gateway = Gateway(mine.response())
+    result = mine.run(book.trip, payload, gateway)
+    assert gateway.calls == 0
+    assert result == {
+        "operation": "l4",
+        "asked": False,
+        "covered": 0,
+        "claims_duplicate": 0,
+        "extractions": [],
+    }
 
 
 def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book):

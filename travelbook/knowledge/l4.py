@@ -2,17 +2,19 @@
 input it is given, what its answer must satisfy, and what is written from it.
 
 One run of L4 covers every answer of the trip that no applied extraction
-lists (``knowledge.l4_job`` enqueues one job per boundary; the answers of the
-boundary are named in the payload of the job, and the run reads them back
-from the store). ``pending`` reads the uncovered answers and the context the
+lists and that no correction of the person names (``knowledge.l4_job``
+enqueues one job per boundary; the answers of the boundary are named in the
+payload of the job, and the run reads them back from the store).
+``pending`` reads the uncovered answers and the context the
 specification names (spec/03): the language; every uncovered answer with its
 original text exactly as stored -- the words the person typed, or the labels
 of the options the person chose, never a paraphrase --, its kind and the
 funnel and stage it was asked in; the current funnel; the funnels of the plan
 in force (compact); the claims in force of the topics in force; the memories
-in force with their claims; the descriptions of the photos of those topics;
-the remaining budget of the session; the stop state; the allowed component
-types. No photo is sent and nothing is analysed again.
+in force with their claims; the descriptions of the photos of those topics --
+what the person excluded stands out of the claims, the memories and the photo
+lists (W2); the remaining budget of the session; the stop state; the allowed
+component types. No photo is sent and nothing is analysed again.
 
 The whole input is bounded by ``L4_INPUT_TOKENS``. When it does not fit one
 call, the answers are extracted in chunks by the funnel they were asked in --
@@ -89,8 +91,8 @@ from travelbook.contracts.quotes import excerpt_problem
 from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.config import output_bound
 from travelbook.gateway.interface import Prompt
-from travelbook.knowledge import analysis, grouping, l1, l2, planning, refs, services
-from travelbook.knowledge.models import Claim, Extraction, Memory, ObjectCandidate
+from travelbook.knowledge import analysis, corrections, grouping, l1, l2, planning, refs, services
+from travelbook.knowledge.models import Claim, Correction, Extraction, Memory, ObjectCandidate
 from travelbook.trips import services as trips
 
 OPERATION = "l4"
@@ -379,7 +381,9 @@ class Read:
 
 def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
     """What a run covers and is shown, read from the store: the answers of the
-    boundary that no applied extraction lists, and the context around them.
+    boundary that no applied extraction lists and that no correction of the
+    person names (W2: the words the person overruled are not sent again), and
+    the context around them.
 
     The caller holds the trip's lock in a short transaction; the call to the
     model is made outside it. An answer the payload names that no longer
@@ -393,14 +397,27 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
         for row in Extraction.objects.filter(trip_id=trip.id, status=APPLIED)
         for ref in row.answer_refs
     }
-    entries = []
+    named: list[tuple[Ref, Mapping[str, Any]]] = []
     for item in answers:
         if not isinstance(item, Mapping) or not isinstance(item.get("ref"), str):
             raise ValueError("an answer of a boundary is named by {'ref': 'answer:<id>'}")
         ref = Ref.parse(item["ref"])
         if ref.kind != "answer":
             raise ValueError(f"an L4 job covers answers, not {ref}")
-        if str(ref) in covered:
+        named.append((ref, item))
+    # An answer a correction of the person names is covered as it stands (W2):
+    # its words ride on the row of the command, and this run must not pay for
+    # the words the person overruled. One query.
+    corrected = set(
+        Correction.objects.filter(
+            trip_id=trip.id,
+            action=Correction.Action.CORRECT,
+            target_ref__in=[str(ref) for ref, _item in named],
+        ).values_list("target_ref", flat=True)
+    )
+    entries = []
+    for ref, item in named:
+        if str(ref) in covered or str(ref) in corrected:
             continue
         outcome = resolve(trip.id, ref, revision=revision)
         if outcome.ok:
@@ -410,10 +427,13 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
 
 def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any]) -> Read:
     """The context around the entries, read from the store: the topics in
-    force with the descriptions their accepted analyses gave, the claims in
-    force the input carries, the memories in force with their claims, and the
-    funnels of the plan in force. No barrier is raised: a trip whose photos
-    are not grouped as they are now is still extracted from what it holds."""
+    force with the descriptions their accepted analyses gave -- the photo the
+    person excluded stands out of the lists --, the claims in force the input
+    carries (the excluded ones stand out), the memories in force with their
+    claims (the excluded ones stand out), and the funnels of the plan in
+    force. No barrier is raised: a trip whose photos are not grouped as they
+    are now is still extracted from what it holds."""
+    barred = corrections.state(trip).excluded
     kept = analysis.accepted_in_force(trip, analysis.versions_in_force())
     topics: list[dict] = []
     assets: dict[str, dict] = {}
@@ -421,7 +441,7 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     for topic in grouping.topics_in_force(trip):
         photos = []
         for member in topic.members:
-            if member.object_ref:
+            if member.object_ref or member.asset_ref in barred:
                 continue
             photo = _photo(trip, member.asset_ref, kept)
             photos.append(photo)
@@ -446,7 +466,10 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     ):
         # Every claim in force is in the context: one scoped to a memory, a
         # photo or a funnel is as much what the person said as one scoped to
-        # a topic, and the answer may cite it.
+        # a topic, and the answer may cite it. What the person excluded stands
+        # out: the book may not use it, and no call is paid on it.
+        if str(refs.claim_ref(claim)) in barred:
+            continue
         found = _claim_data(claim)
         claims.append(found)
         claim_refs.add(found["id"])
@@ -454,7 +477,13 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     memories = []
     memory_refs: set[str] = set()
     for memory in Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"):
-        linked = [_claim_data(claim) for claim in memory.claims.all()]
+        if str(refs.memory_ref(memory)) in barred:
+            continue
+        linked = [
+            _claim_data(claim)
+            for claim in memory.claims.all()
+            if str(refs.claim_ref(claim)) not in barred
+        ]
         claim_refs.update(found["id"] for found in linked)
         memory_refs.add(str(refs.memory_ref(memory)))
         memories.append(

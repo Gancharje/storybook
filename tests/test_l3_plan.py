@@ -319,6 +319,52 @@ def test_a_topic_taken_out_of_force_by_a_new_grouping_is_no_scope(book, monkeypa
     refused(lambda: applied(book, response), (f"{THE}.scope_ref", "ref"))
 
 
+def test_what_the_person_excluded_stands_out_of_the_input_of_l3(book):
+    """The input of L3 leaves out what the person excluded (W2): a photo
+    excluded stands out of the photos of every topic, a claim excluded stands
+    out of the known claims, and a memory excluded is no memory of the input --
+    and no scope of a branch, for it stands for a corpus the person barred from
+    the book."""
+    from travelbook.knowledge import corrections
+
+    memory = book.remember()
+    memory_ref = str(refs.memory_ref(memory))
+    claim = services.record_claim(
+        book.trip,
+        subject_ref=book.aliases[TOPIC],
+        scope_ref=book.aliases[TOPIC],
+        predicate="taste",
+        value="кислое",
+        certainty="observed",
+        source_refs=[book.aliases[P01]],
+        provenance_value=PROVENANCE,
+    )
+    claim_ref = str(refs.claim_ref(claim))
+    standing = book.snapshot()
+    assert memory_ref in standing.memories
+    assert claim_ref in {row["id"] for row in standing.source.known_claims}
+    assert book.aliases[P01] in {
+        photo["asset_id"] for topic in standing.source.topics for photo in topic["photos"]
+    }
+    assert book.snapshot(scope=l3.Scope("memory", memory_ref)).memories  # in force: a scope
+    for target in (memory_ref, claim_ref, book.aliases[P01]):
+        corrections.create(
+            book.trip,
+            action="exclude",
+            target_ref=target,
+            idempotency_key=uuid.uuid4(),
+            request_hash="a" * 64,
+        )
+    barred = book.snapshot()
+    assert memory_ref not in barred.memories
+    assert claim_ref not in {row["id"] for row in barred.source.known_claims}
+    assert book.aliases[P01] not in {
+        photo["asset_id"] for topic in barred.source.topics for photo in topic["photos"]
+    }
+    with pytest.raises(ValueError):
+        book.snapshot(scope=l3.Scope("memory", memory_ref))
+
+
 def test_a_text_draft_whose_source_does_not_exist_is_refused_and_nothing_is_stored(book):
     response = with_draft(
         book,
