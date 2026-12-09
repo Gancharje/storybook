@@ -57,7 +57,8 @@ from travelbook.knowledge import services as knowledge_services
 from travelbook.trips import services as trips
 
 # The document this builder writes; a change of the shape is another version.
-DOCUMENT_VERSION = 1
+# 2: `text_capacity_bands` moved to the top level, where spec/03 names it.
+DOCUMENT_VERSION = 2
 SCHEMA = "l5_plan"
 
 # The shape of a key of the private storage, anywhere in a text: the grammar
@@ -237,6 +238,7 @@ def build(trip, *, revision: int | None = None) -> Built:
         "memories": memories,
         "available_component_requests": requests,
         "component_capabilities": {name: list(roles) for name, roles in capabilities().items()},
+        "text_capacity_bands": list(capacity_bands()),
         "protected_refs": protected,
         "excluded_refs": excluded,
         "editorial_preferences": {},

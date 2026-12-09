@@ -1668,9 +1668,11 @@ snapshot needs nothing of their code, and every use the card names for them
    its accepted description, observations and objects), `topics`, `claims`,
    `memories` (with `event_asset_refs` and `context_asset_refs`, disjoint as
    L4 kept them), `available_component_requests` (only what can still be
-   chosen), `component_capabilities` (the unit kinds, text types, roles and
-   capacity bands, each read from the contract `l5_plan` -- the contract L5
-   answers to), `protected_refs` and `excluded_refs` (in-force records only;
+   chosen), `component_capabilities` (the unit kinds, text types and roles,
+   each read from the contract `l5_plan` -- the contract L5 answers to),
+   `text_capacity_bands` at the top level, where the contract of the snapshot
+   names it (spec/03:25; the second document version, `DOCUMENT_VERSION = 2`),
+   `protected_refs` and `excluded_refs` (in-force records only;
    a protection of a record no longer in force is named among the
    diagnostics), `editorial_preferences` (empty: no record of a preference
    exists yet) and `coverage` (the counts of every kind, and the

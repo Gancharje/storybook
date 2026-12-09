@@ -644,3 +644,6 @@ def test_the_document_carries_the_capabilities(fresh):
     assert document["component_capabilities"] == {
         name: list(roles) for name, roles in snapshot.capabilities().items()
     }
+    # The bands of capacity at the top level, where the contract of the
+    # snapshot names them (spec/03; SN5).
+    assert document["text_capacity_bands"] == list(snapshot.capacity_bands())
