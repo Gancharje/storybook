@@ -24,6 +24,7 @@ model: the same request and slot give byte-identical SVG.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from math import ceil, sqrt
 
 from travelbook.artwork.graphics import icons, palette, quantity
@@ -431,6 +432,79 @@ def _number(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     return _finish(doc, sources=(claim,))
 
 
+@dataclass(frozen=True, slots=True)
+class CalloutBudget:
+    """What a callout box holds, and the layout it is drawn with.
+
+    ``lines`` and ``chars`` are the budget PR-26's matcher decides with: the
+    lines the box's height holds at the layout's type, and the characters of
+    the style's prose it holds over them. The rest is the drawing the
+    renderer makes from the same numbers, so what the budget promises is
+    what the drawing does -- the two cannot drift.
+    """
+
+    lines: int
+    chars: int
+    box_x: float
+    box_y: float
+    box_w: float
+    box_h: float
+    fit_w: float
+    size: float
+    leading: float
+
+
+def callout_budget(width_mm: float, height_mm: float) -> CalloutBudget:
+    """The text a callout box of this slot size holds: a pure function of the
+    size. ``CalloutBudget.lines`` and ``.chars`` are the numbers the reviews
+    recorded (a 100 x 24 slot holds two lines, 44 characters); the renderer
+    lays the box out with the very same numbers.
+
+    The characters are counted by one unit: the average advance of a
+    character of the style's prose, measured in the pinned Lato regular (the
+    weight the callout's text draws in) over the lowercase letters and the
+    digits, 0.5173 em, carried with the measure's safety margin of 2 % --
+    the margin the drawn width carries too, so a line of the budgeted
+    characters measures within the fit width exactly as the renderer
+    measures it. Without the font files the renderer's own fallback measures
+    every character wider (``LETTER_MAX``); the budget stays the contract of
+    record, and the production image carries the fonts (``artwork.E001``).
+    """
+    # The text box on the card: the left of the slot stays for the anchor's
+    # leader, the box takes its share of the width (minus the margin to the
+    # card's edge) and of the height, raised from the bottom.
+    box_x = width_mm * 0.44
+    box_w = width_mm * 0.54 - 2.0
+    box_y = height_mm * 0.18
+    box_h = height_mm * 0.64
+    # The type is a third of the box's height, never above 4.2 mm; the lines
+    # stand 1.3 em apart.
+    size = min(box_h / 3.5, 4.2)
+    leading = 1.3
+    # The characters: the text measures against the box minus its inset, and
+    # one line holds what the unit measures into that width.
+    fit_w = box_w - 3.0
+    unit = size * 0.5173 * 1.02
+    # Below the smallest type of spec/04 the renderer refuses the drawing:
+    # the box holds nothing, and the budget says so.
+    if size < MIN_TYPE_MM:
+        lines, chars_per_line = 0, 0
+    else:
+        lines = int((box_h + 1e-9) // (size * leading))
+        chars_per_line = int((fit_w + 1e-9) // unit)
+    return CalloutBudget(
+        lines=lines,
+        chars=lines * chars_per_line,
+        box_x=box_x,
+        box_y=box_y,
+        box_w=box_w,
+        box_h=box_h,
+        fit_w=fit_w,
+        size=size,
+        leading=leading,
+    )
+
+
 def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     """I05: a callout anchored to the subject of the slot it belongs to."""
     payload = _payload(request)
@@ -445,26 +519,34 @@ def _callout(request: object, slot: Slot, _sources: Mapping | None) -> Graphic:
     _contract("I05", payload)
     doc = Document(slot.width_mm, slot.height_mm)
     _card(doc)
-    margin = 2.0
-    box_x, box_w = slot.width_mm * 0.44, slot.width_mm * 0.54 - margin
-    box_y, box_h = slot.height_mm * 0.18, slot.height_mm * 0.64
-    size = min(box_h / 3.5, 4.2)
-    lines = _fit_lines(content, box_w - 3.0, box_h, size, leading=1.3)
-    step = size * 1.3
+    # The box, its type and its fit are the budget's own numbers: the layout
+    # here is what ``callout_budget`` answers, never a second copy of it.
+    budget = callout_budget(slot.width_mm, slot.height_mm)
+    lines = _fit_lines(content, budget.fit_w, budget.box_h, budget.size, leading=budget.leading)
+    step = budget.size * budget.leading
     # The safe leader: inside the slot, from a dot at the left edge to the
     # box, with a horizontal elbow.
     anchor_x, anchor_y = slot.width_mm * 0.06, slot.height_mm * 0.5
-    elbow_y = min(max(slot.height_mm * 0.5, box_y), box_y + box_h)
+    elbow_y = min(max(slot.height_mm * 0.5, budget.box_y), budget.box_y + budget.box_h)
     with doc.group(**{"stroke": ACCENT, "stroke-width": "0.45", "fill": "none"}):
         doc.path(
             f"M {coord(anchor_x)} {coord(anchor_y)} "
-            f"L {coord(box_x * 0.55)} {coord(elbow_y)} L {coord(box_x)} {coord(elbow_y)}"
+            f"L {coord(budget.box_x * 0.55)} {coord(elbow_y)} "
+            f"L {coord(budget.box_x)} {coord(elbow_y)}"
         )
     doc.circle(anchor_x, anchor_y, 1.1, fill=ACCENT)
-    doc.rect(box_x, box_y, box_w, box_h, fill=PAPER, stroke=INK, stroke_width="0.4")
-    y0 = box_y + (box_h - step * len(lines)) / 2 + size * 0.85
+    doc.rect(
+        budget.box_x,
+        budget.box_y,
+        budget.box_w,
+        budget.box_h,
+        fill=PAPER,
+        stroke=INK,
+        stroke_width="0.4",
+    )
+    y0 = budget.box_y + (budget.box_h - step * len(lines)) / 2 + budget.size * 0.85
     for index, line in enumerate(lines):
-        doc.text(box_x + 1.6, y0 + step * index, line, size=size, anchor="start")
+        doc.text(budget.box_x + 1.6, y0 + step * index, line, size=budget.size, anchor="start")
     return _finish(doc, sources=(claim,))
 
 
@@ -1213,4 +1295,4 @@ def render_family(
     return renderer(request, slot, sources)
 
 
-__all__ = ["PROCESS_MAX_STEPS", "RENDERERS", "render_family"]
+__all__ = ["PROCESS_MAX_STEPS", "RENDERERS", "CalloutBudget", "callout_budget", "render_family"]

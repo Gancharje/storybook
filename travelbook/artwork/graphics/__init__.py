@@ -12,7 +12,9 @@ not own. The refusals are ``Refusal``: a code that names why.
 
 ``sources`` hands in the bytes of named assets, for the one family that
 measures pixels (I06); every other family is a pure function of the request
-and the slot.
+and the slot. ``callout_budget`` is the package's second answer: the text a
+callout box holds -- the numbers the renderer lays it out with and that the
+page pull requests' matcher decides feasibility with (PR-26).
 """
 
 from __future__ import annotations
@@ -20,7 +22,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
-from travelbook.artwork.graphics.renderers import PROCESS_MAX_STEPS, RENDERERS, render_family
+from travelbook.artwork.graphics.renderers import (
+    PROCESS_MAX_STEPS,
+    RENDERERS,
+    CalloutBudget,
+    callout_budget,
+    render_family,
+)
 from travelbook.contracts.loader import payload_problems
 
 DECOR_TYPES = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
@@ -64,4 +72,14 @@ def render(request: object, slot: Slot, *, sources: Mapping | None = None) -> Gr
     return render_family(kind, request, slot, sources)
 
 
-__all__ = ["DECOR_TYPES", "PROCESS_MAX_STEPS", "RENDERERS", "Graphic", "Refusal", "Slot", "render"]
+__all__ = [
+    "DECOR_TYPES",
+    "PROCESS_MAX_STEPS",
+    "RENDERERS",
+    "CalloutBudget",
+    "Graphic",
+    "Refusal",
+    "Slot",
+    "callout_budget",
+    "render",
+]

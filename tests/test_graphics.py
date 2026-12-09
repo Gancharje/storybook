@@ -28,7 +28,7 @@ from PIL import Image
 
 from tests import svg as strict
 from tests.test_decor import SLOT, assert_safe
-from travelbook.artwork.graphics import Refusal, Slot, render
+from travelbook.artwork.graphics import Refusal, Slot, callout_budget, render
 from travelbook.artwork.graphics.base import (
     ACCENT,
     HAIRLINE,
@@ -1000,6 +1000,51 @@ def test_a_callout_that_cannot_fit_is_refused():
     payload = {"subject_ref": "asset:a1", "claim_ref": "claim:c3", "text": "слово " * 50}
     with pytest.raises(Refusal) as raised:
         render(req("I05", payload, subject="asset:a1"), Slot(50.0, 30.0, "asset:a1"))
+    assert raised.value.code == "does_not_fit"
+
+
+def test_the_callout_budget_pins_the_box_the_reviews_recorded():
+    # The budget is one function of the box's size (ADR-0050): the reviews
+    # recorded that a callout of 100 x 24 holds two lines, 44 characters,
+    # and the function answers exactly that -- the renderer lays the same
+    # box out with the same numbers, so the two cannot drift.
+    budget = callout_budget(100.0, 24.0)
+    assert (budget.lines, budget.chars) == (2, 44)
+    # Below the smallest type of spec/04 nothing is drawn: the box holds
+    # nothing, as the renderer refuses.
+    empty = callout_budget(20.0, 8.0)
+    assert (empty.lines, empty.chars) == (0, 0)
+
+
+def test_the_callout_draws_what_the_budget_holds_at_and_past_the_bound():
+    # At the bound: the budget's characters over the budget's lines render in
+    # exactly that many lines. Past it: a line wider than the budget's unit
+    # holds refuses the drawing -- what the budget says the box cannot hold,
+    # the renderer does not draw.
+    budget = callout_budget(100.0, 24.0)
+    at_bound = "abcdefghijklmnopqrstu" + " " + "efghijklmnopqrstuvwxyz"  # 44 characters
+    assert len(at_bound) == budget.chars
+    made = render(
+        req(
+            "I05",
+            {"subject_ref": "asset:a1", "claim_ref": "claim:c3", "text": at_bound},
+            subject="asset:a1",
+        ),
+        Slot(100.0, 24.0, "asset:a1"),
+    )
+    drawn = [text.content for text in made.texts]
+    assert len(drawn) == budget.lines
+    assert "".join(drawn) == at_bound.replace(" ", "")
+    past = "0123456789abcdefghijklm" + " " + "0123456789abcdefghijklm"  # 46, past the bound
+    with pytest.raises(Refusal) as raised:
+        render(
+            req(
+                "I05",
+                {"subject_ref": "asset:a1", "claim_ref": "claim:c3", "text": past},
+                subject="asset:a1",
+            ),
+            Slot(100.0, 24.0, "asset:a1"),
+        )
     assert raised.value.code == "does_not_fit"
 
 
