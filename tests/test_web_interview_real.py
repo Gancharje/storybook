@@ -1,73 +1,44 @@
-"""The interview pages against the real session (``PR-11``), with no stand-in
-installed.
+"""The interview pages against the real session (``travelbook.interview.services``).
 
 Everything else in this pull request talks to ``tests/interview_standin.py``;
-these tests talk to ``travelbook.interview.services`` as it is on ``main``,
-and they are skipped, with the reason below, for as long as that module is
-the contract whose six functions raise ``NotImplementedError``. Once PR-11 is
-merged they run unskipped, and the walk-through here is the check that the
-page and the session agree.
+these tests talk to the session itself — the module PR-11 wrote, on this
+branch since the integration, with no stand-in installed. A fresh trip gives
+what the contract pins for a trip whose questions are not ready: the barrier
+and its waiting screen, the story, the way back from the commands. The
+stages of a real interview are walked with the kit of PR-11's lane
+(``tests/test_interview_kit.py``): real photos, analysed and grouped, and a
+plan applied from hand-authored fixtures — a question per screen, the photo
+chosen by its reference, skip, stop, resume and the story, the way the
+stand-in tests walk them in ``tests/test_web_interview.py``.
 
-What is walked is what the contract pins for a trip whose questions are not
-ready — the barrier and its waiting screen, the story, the way back from the
-commands. The stages of a real interview need the records of L1–L4; the
-walk-through of the four stages of the page against a real plan is the
-integration pull request, not something a fixture here can make.
+No model is called: the analysis and the grouping run as real jobs against
+stand-ins of the gateway, and the plan is applied from synthetic outputs.
 """
-
-import inspect
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from tests.test_web_interview import WORDS, Screen, csrf, page_client, page_url
-from travelbook.interview import services
+from tests.test_interview_kit import book as book
+from tests.test_interview_kit import current
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_interview_kit import spicy as spicy
+from tests.test_web_interview import (
+    WORDS,
+    Screen,
+    csrf,
+    first_choice,
+    page_client,
+    page_url,
+    screen,
+    send,
+)
 from travelbook.trips import services as trips
 
 PHRASE = "a passphrase chosen for a test account"
 User = get_user_model()
 
-
-def _raises_not_implemented(function) -> bool:
-    """Whether the function of the contract is still the stub's: called, it
-    says so by name. The trip is ``None``, and so is everything the signature
-    demands besides it: the stub raises before it looks at either, and a real
-    implementation raises before it touches anything else."""
-    if function is None:
-        return True
-    required = {}
-    for name, parameter in inspect.signature(function).parameters.items():
-        if (
-            name != "trip"
-            and parameter.kind in (parameter.KEYWORD_ONLY, parameter.POSITIONAL_OR_KEYWORD)
-            and parameter.default is parameter.empty
-        ):
-            required[name] = None
-    try:
-        function(None, **required)
-    except NotImplementedError:
-        return True
-    except Exception:
-        return False
-    return False
-
-
-NOT_WRITTEN = [
-    name for name in services.__all__ if _raises_not_implemented(getattr(services, name, None))
-]
-
-pytestmark = [
-    pytest.mark.django_db,
-    pytest.mark.skipif(
-        bool(NOT_WRITTEN),
-        reason=(
-            "the interview session (PR-11) is not on this branch yet: "
-            + ", ".join(NOT_WRITTEN)
-            + " of its six functions raise NotImplementedError"
-        ),
-    ),
-]
+pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
@@ -159,3 +130,89 @@ def test_a_trip_of_somebody_else_is_the_one_404_page_and_the_session_is_not_aske
     gone = stranger.get("/trips/00000000-0000-4000-8000-0000000000ff/interview/")
     assert theirs.status_code == gone.status_code == 404
     assert theirs.content == gone.content
+
+
+# ---------------------------------------------------- the walk of a real plan --
+
+
+def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
+    """A question per screen, four of them, each answered as its screen
+    offers: the options of the plan as real inputs, the photo chosen by the
+    exact reference the plan gave it, the words kept as typed. The last
+    screen is the complete one, with what was answered counted."""
+    client = page_client(spicy.trip.owner)
+    asked = []
+    while True:
+        page = screen(spicy.trip, client)
+        if not page.asking():
+            break
+        fields = page.fields("answer")
+        assert fields["interaction_id"] not in [step["interaction_id"] for step in asked]
+        photos = page.controls("answer", "input", "asset")
+        if photos:
+            # The references of the photos are the plan's own, in its order.
+            shown = current(spicy)
+            assert [radio["value"] for radio in photos] == [
+                photo["ref"] for photo in shown["photos"]
+            ]
+        asked.append(fields)
+        response = send(client, spicy.trip, "answer", **first_choice(page))
+        assert response.status_code == 302
+        client.get(response.url)
+    assert len(asked) == 4
+    final = screen(spicy.trip, client)
+    # The kit's trip is a Russian one: the screen is written in its language.
+    assert final.said(WORDS["ru"]["complete"], "h1")
+    assert final.said("Отвечено 4 · Осталось 0", "p", **{"class": "iv-progress"})
+    assert not final.has("stop") and not final.has("resume")
+    assert final.story() == "open"
+
+
+def test_the_page_stops_and_resumes_in_the_middle_of_a_real_walk(spicy):
+    """Stop after the first stage: the stopped screen with what was answered
+    counted and the explicit resume; resume brings the current question
+    back, and the walk goes on to the last screen."""
+    client = page_client(spicy.trip.owner)
+    first = screen(spicy.trip, client)
+    assert send(client, spicy.trip, "answer", **first_choice(first)).status_code == 302
+    assert send(client, spicy.trip, "stop").status_code == 302
+    stopped = screen(spicy.trip, client)
+    assert stopped.said(WORDS["ru"]["stopped"], "h1")
+    assert stopped.said("Отвечено 1 · Осталось 3", "p", **{"class": "iv-progress"})
+    assert not stopped.asking() and not stopped.has("stop")
+    assert stopped.has("resume") and stopped.story() == "open"
+
+    assert send(client, spicy.trip, "resume").status_code == 302
+    page = screen(spicy.trip, client)
+    assert page.asking()
+    assert page.fields("answer")["interaction_id"] == current(spicy)["interaction_id"]
+    while page.asking():
+        assert send(client, spicy.trip, "answer", **first_choice(page)).status_code == 302
+        page = screen(spicy.trip, client)
+    assert page.said(WORDS["ru"]["complete"], "h1")
+
+
+def test_the_page_skips_a_question_of_the_real_plan_and_tells_the_story(spicy):
+    """The skip button of the plan is pressed and the question is left
+    unanswered — the screen counts it as answered and goes on; the story is
+    told on the finished screen and said to be saved."""
+    client = page_client(spicy.trip.owner)
+    page = screen(spicy.trip, client)
+    skip = page.controls("answer", "button", "status")
+    assert skip and skip[0]["value"] == "skip"
+    response = send(client, spicy.trip, "answer", status=skip[0]["value"])
+    assert response.status_code == 302
+    followed = client.get(response.url)
+    assert followed.status_code == 200
+    page = Screen(followed.content.decode("utf-8"))
+    assert page.asking()
+    assert page.said("Отвечено 1 · Осталось 3", "p", **{"class": "iv-progress"})
+
+    while page.asking():
+        assert send(client, spicy.trip, "answer", **first_choice(page)).status_code == 302
+        page = screen(spicy.trip, client)
+    response = send(client, spicy.trip, "story", text="A story told at the end of the walk.")
+    assert response.status_code == 302
+    page = Screen(client.get(response.url).content.decode("utf-8"))
+    assert page.said(WORDS["ru"]["saved"])
+    assert page.said(WORDS["ru"]["complete"], "h1")
