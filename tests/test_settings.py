@@ -317,6 +317,9 @@ def test_valid_configuration_has_no_problems():
         # number below one.
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": "many"}),
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": True}),
+        # The context budget of one call of L4: nothing to hold the input
+        # with is a deployment refused before it starts (A11, PR-13).
+        ("L4_INPUT_TOKENS", {"L4_INPUT_TOKENS": 0}),
     ],
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):
