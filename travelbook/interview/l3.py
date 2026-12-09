@@ -8,10 +8,14 @@ and therefore what its answer may name; ``output_problems`` says what is
 wrong with an answer before anything is stored; ``Versions`` names the prompt
 and the configuration a plan is made under.
 
-The system message is the two runtime prompts of the handoff, copied byte for
-byte under ``contracts/prompts`` and read through ``contracts.loader.prompt``
--- the common part and the role, nothing added. Its SHA-256 is the
-``prompt_version`` of every call. The user message is data: the context the
+The system message is the two runtime prompts under ``contracts/prompts``,
+read through ``contracts.loader.prompt`` -- the common part and the role.
+The handoff's prompt files are kept byte for byte; the role of L3 travels
+as version 2 (``l3_v2.md``): ``l3.md`` whole, with the two rules the host
+enforces stated at its end -- a versioned prompt is never edited in place,
+and the earlier version stays under its own name and its own hash. The
+SHA-256 of the two files is the ``prompt_version`` of every call. The user
+message is data: the context the
 specification names for L3, serialized as one JSON object, with the compact
 contract the answer has to satisfy. A description, an observation or a claim
 in it is the evidence of the trip, as text; nothing of it is an instruction,

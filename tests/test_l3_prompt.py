@@ -2,7 +2,9 @@
 the identity of an input. Nothing here needs the database or the model.
 
 The prompts are the handoff's own, copied byte for byte (``tests/handoff.py``);
-nothing of the host's wording is added to what is sent.
+the role of L3 travels as version 2 -- ``l3.md`` whole, with the two rules
+the host enforces stated at its end -- and nothing else of the host's
+wording is added to what is sent.
 """
 
 import dataclasses
@@ -85,8 +87,8 @@ def test_the_common_part_is_prepended_to_the_role():
 
 
 def test_the_prompt_tells_the_model_the_rules_the_host_enforces():
-    """The words are the baseline's, not this pull request's: the rules the
-    code proves are the rules the model was given."""
+    """The words are the baseline's and version 2's: the rules the code
+    proves are the rules the model was given."""
     system = l3.build_prompt(a_call()).system
     for words in (
         "four-stage",
