@@ -570,8 +570,11 @@ def test_the_style_tokens_of_v03_are_the_shared_table():
 
 
 def test_every_style_token_a_slot_names_is_the_pinned_typography():
-    for template in golden_templates():
-        for slot in template.page().slots:
+    """Over the whole library, not the golden ten only (the fourth round's
+    D6): every slot of every document names a token the shared table
+    carries."""
+    for template_id in LIBRARY_IDS:
+        for slot in library.template(template_id).page().slots:
             if slot.style is not None:
                 assert slot.style in library.styles()
 
@@ -613,8 +616,10 @@ def test_the_fits_and_styles_of_v03_are_kept():
 
 
 def test_a_caption_is_bound_to_the_slot_it_captions():
-    for template in golden_templates():
-        for slot in template.page().slots:
+    """Over the whole library, not the golden ten only (the fourth round's
+    D6): every caption slot of every document is bound to its subject."""
+    for template_id in LIBRARY_IDS:
+        for slot in library.template(template_id).page().slots:
             if slot.takes_role("caption"):
                 assert slot.same_subject_as is not None
 
@@ -787,8 +792,10 @@ def test_a03_impression_is_an_actual_t05_and_no_rating_is_added():
 
 
 def test_an_impression_is_never_taken_from_anything_but_t05():
-    for template in golden_templates():
-        for slot in template.page().slots:
+    """Over the whole library, not the golden ten only (the fourth round's
+    D6): no document takes an impression from any type but T05."""
+    for template_id in LIBRARY_IDS:
+        for slot in library.template(template_id).page().slots:
             for component_type, role in slot.pairs:
                 if role == "impression":
                     assert component_type == "T05"
