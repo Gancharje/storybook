@@ -26,7 +26,13 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tests import handoff
-from tests.test_editorial_write_input import brief_of_fixture, fixture, mutated, story_admits
+from tests.test_editorial_write_input import (
+    PROMPTS,
+    brief_of_fixture,
+    fixture,
+    mutated,
+    story_admits,
+)
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest, Origin
 from travelbook.contracts.problems import refusal
@@ -357,11 +363,14 @@ def test_a_write_is_stored_with_its_text_components(sparse_book):
         written.prompt_version,
         written.schema_digest,
     ) == (source.input_hash, prompt_version(), source.schema_digest)
-    # The prompt version recorded is the hash of the two copied prompt files.
+    # The prompt version recorded is the one the writer reads now: the hash
+    # of ``common.md``, and the hash of the writing's role text -- the copied
+    # version of the handoff and its next version hashed together.
     recorded = handoff.baseline()
-    assert written.prompt_version == "+".join(
-        recorded[f"prompts/runtime/{name}.md"] for name in ("common", "l5_write")
-    )
+    role = hashlib.sha256(
+        (PROMPTS / "l5_write.md").read_bytes() + (PROMPTS / "next" / "l5_write.v2.md").read_bytes()
+    ).hexdigest()
+    assert written.prompt_version == f"{recorded['prompts/runtime/common.md']}+{role}"
 
     title, story = list(written.blocks.all())
     assert [
@@ -814,6 +823,53 @@ def test_a_quoted_passage_nobody_said_is_refused_before_anything_is_stored(spars
     assert codes(error.details["problems"]) == [("$.blocks[1].text", "quote")]
     assert "блинчик был самым вкусным" in error.details["problems"][0]["message"]
     assert everything_stored(book.trip) == NOTHING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_title_in_quotes_is_refused_with_the_sentence_of_the_prompt(rich_book):
+    """The writer's road: the model writes the title of the book inside «…».
+    The write is refused with the sentence the prompt carries -- a title, a
+    name or a sign is written without quotation marks -- and the single
+    repair without the marks is stored."""
+    book = rich_book
+    writes = fixture("rich_writes")["writes"]
+    quoted = dict(writes["opening"])
+    quoted["blocks"] = [
+        dict(writes["opening"]["blocks"][0], text="«Кофе, рынок и один неверный поворот»")
+    ]
+    completer = Completer(
+        {
+            book.units_as["opening"]: [
+                book.output(quoted, "opening"),
+                book.output(writes["opening"], "opening"),
+            ]
+        }
+    )
+    result = write_handler(completer, lambda *_: book.snapshot)(
+        stand_in_job(book.trip, {"unit_ref": book.units_as["opening"]})
+    )
+    ((selector, attempt, problems),) = completer.refused
+    assert (selector, attempt) == (book.units_as["opening"], 0)
+    assert [(problem.path, problem.code) for problem in problems] == [("$.blocks[0].text", "quote")]
+    assert "a title, a name or a sign is written without quotation marks" in problems[0].message
+    stored = manuscript.manuscript_of(book.unit("opening"))
+    assert stored.blocks.all()[0].component.text == writes["opening"]["blocks"][0]["text"]
+    assert everything_stored(book.trip) == (1, 1, 1, 1)  # one spec, written once
+    assert [entry["number"] for entry in result["manuscript"]] == [1]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_number_in_quotes_is_not_a_quotation(sparse_book):
+    """One threshold, at the write: a run without a letter is no quotation,
+    and a number the model puts in quotes is kept as it was written."""
+    book = sparse_book
+    numbered = the_second()
+    numbered["blocks"][1]["text"] = "Запомнился «2024» и больше ничего."
+    assert everything_stored(book.trip) == NOTHING
+    book.write(numbered, "u02", call=CALL)
+    stored = manuscript.manuscript_of(book.unit("u02"))
+    assert stored.blocks.all()[1].component.text == "Запомнился «2024» и больше ничего."
+    assert everything_stored(book.trip) == ONE_UNIT
 
 
 def test_an_input_that_was_not_built_from_the_text_specs_of_the_unit_is_refused(sparse_book):

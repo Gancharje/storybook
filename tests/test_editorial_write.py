@@ -627,6 +627,27 @@ def test_quoted_runs():
     # The German closing mark is the English opening one, and what a pair
     # closes is not opened again.
     assert quoted_runs("„первое“, потом “второе”") == ["первое", "второе"]
+    # One threshold: a run of one word that has a letter is a quotation; a
+    # run without a letter (a number, a date) is not.
+    assert quoted_runs("«Да»") == ["Да"]
+    assert quoted_runs("«2024»") == []
+    assert quoted_runs("весна «2024», лето «2025»") == []
+
+
+def test_a_format_character_inside_a_run_does_not_hide_it():
+    """A format character inside a passage neither hides the run nor splits
+    it in two: the run is read whole, the comparison drops the character from
+    both sides -- a true quotation with it still passes, an invented one is
+    still refused."""
+    assert quoted_runs("«блин\u00adчик был самым вкусным»") == ["блин\u00adчик был самым вкусным"]
+    said = the_second()
+    said["blocks"][1]["text"] = "«пред\u00adложил самому приготовить блинчик»"
+    assert problems_of(said, snapshot=story_admits(1))[0] == []
+    output = the_second()
+    output["blocks"][1]["text"] = "Запомнилось: «блин\u00adчик был самым вкусным»."
+    problems, _source = problems_of(output, snapshot=story_admits(1))
+    assert codes(problems) == [("$.blocks[1].text", "quote")]
+    assert "блин" in problems[0].message and "вкусным" in problems[0].message
     assert quoted_runs('Он сказал: «первое», потом „второе“, потом "третье".') == [
         "первое",
         "второе",
@@ -680,13 +701,16 @@ def test_an_invented_passage_in_english_quotes_is_refused_as_well():
 
 
 def test_a_passage_nobody_said_is_refused_and_names_the_passage_and_the_spec():
+    """The refusal says what the prompt says: a title, a name or a sign is
+    written without quotation marks."""
     invented = the_second()
     invented["blocks"][1]["text"] = "Запомнилось предложение продавца: «блинчик был самым вкусным»."
     problems, _source = problems_of(invented, snapshot=story_admits(1))
     assert codes(problems) == [("$.blocks[1].text", "quote")]
     assert problems[0].message == (
         "the text quotes «блинчик был самым вкусным», and the passage is in no original text "
-        "of the answers this block cites (text spec story)"
+        "of the answers this block cites; a title, a name or a sign is written without "
+        "quotation marks (text spec story)"
     )
     # Not one passage, but two: each is named.
     both = the_second()
@@ -1084,7 +1108,8 @@ def test_the_messages_say_what_is_wrong_and_nothing_of_the_inside():
     shown = "словоизобретение " * 3 + "словоизоб"
     assert problems[3].message == (
         f"the text quotes «{shown}…», and the passage is in no original text of the "
-        "answers this block cites (text spec story)"
+        "answers this block cites; a title, a name or a sign is written without "
+        "quotation marks (text spec story)"
     )
     for problem in problems:
         assert len(problem.message) < 240 and "travelbook" not in problem.message
