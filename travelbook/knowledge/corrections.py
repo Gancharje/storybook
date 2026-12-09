@@ -18,8 +18,9 @@ What a command takes out of force is named, not guessed:
 * the plans of the interview that cited it -- a funnel about it, or a member of
   a variant's drafts or photo choices that names it -- are what ``plans_using``
   answers and what the answer of the command lists: they are in force for a
-  corpus that no longer stands, and the next plan is made for the revision the
-  command wrote;
+  corpus that no longer stands (``knowledge.planning`` answers None for them,
+  the barrier of the interview names the cause ``corrected``, and nothing
+  reuses them), and planning the interview again is the interview's (PR-11);
 * a corrected or excluded answer takes the memories it was made from out of
   force (their spoken basis changed, or is barred from the book). Every other
   record keeps its force: a corrected memory is a memory with a correction, an

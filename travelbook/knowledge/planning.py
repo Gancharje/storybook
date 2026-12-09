@@ -24,7 +24,11 @@ and stores nothing, whatever revision it was made in and whatever the
 interview has recorded since. Under other versions, or for another grouping,
 the plan that is applied next takes the place of the one before it
 (``supersedes``), and the earlier one is out of force from then on without a
-row being changed.
+row being changed. A plan that a command of the person named
+(``knowledge.corrections``) is out of force besides: it stands for a corpus
+the person corrected, so ``in_force`` answers None for it, the barrier names
+the cause ``corrected``, and ``apply`` does not reuse it -- the interview is
+planned again (PR-11), nothing replaces the plan here.
 
 Nothing of a plan is evidence. ``apply`` writes no claim, no memory and no
 request: what an option would make stays inside that option until a person
@@ -49,7 +53,7 @@ from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core.errors import CONFLICT, ApiError
 from travelbook.core.refs import KINDS, Ref
-from travelbook.knowledge import analysis, grouping, l1, l2, l3, refs, services
+from travelbook.knowledge import analysis, corrections, grouping, l1, l2, l3, refs, services
 from travelbook.knowledge.models import (
     Claim,
     Funnel,
@@ -389,8 +393,11 @@ def apply(
 
     When the trip already has an accepted plan for its grouping in force and
     these versions, that one is returned and nothing is written -- a job
-    delivered twice stores nothing twice. Otherwise the new plan takes the
-    place of the one that was in force (``supersedes``).
+    delivered twice stores nothing twice. A plan a command of the person named
+    is never reused (SN2): it stands for a corpus the person corrected, and
+    the attempt is refused ``plan_stale`` naming ``corrected`` -- the
+    interview is planned again, nothing replaces the plan here. Otherwise the
+    new plan takes the place of the one that was in force (``supersedes``).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -412,6 +419,7 @@ def apply(
             "prompt_version": prompt_version,
             "config_version": config_version,
         }
+        named = _named_plans(trip)
         try:
             # One lock and one savepoint: the database refuses a second
             # accepted plan for the same input and versions, and everything of
@@ -419,6 +427,8 @@ def apply(
             with _one_writer(trip), transaction.atomic():
                 held = find_accepted(trip, **again)
                 if held is not None:
+                    if held.id in named:
+                        raise PlanningBlocked("corrected")
                     return Applied(held, True)
                 plan = Plan.objects.create(
                     trip=trip,
@@ -437,10 +447,14 @@ def apply(
                 return Applied(plan, False)
         except IntegrityError:
             # A writer that did not take the lock: the database still allows
-            # one accepted plan, and this run keeps what the other wrote.
+            # one accepted plan, and this run keeps what the other wrote --
+            # unless what the other wrote is a plan a command of the person
+            # named; that one is out of force (SN2).
             held = find_accepted(trip, **again)
             if held is None:
                 raise
+            if held.id in named:
+                raise PlanningBlocked("corrected") from None
             return Applied(held, True)
 
 
@@ -541,6 +555,12 @@ def latest(trip) -> Plan | None:
     return Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at").first()
 
 
+def _named_plans(trip) -> frozenset:
+    """The accepted plans that a command of the person named (SN2): each one
+    stands for a corpus the person corrected, and is in force no more."""
+    return frozenset(plan.id for plan in corrections.invalidated_plans(trip))
+
+
 def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | None] | None:
     """The input in force and the accepted plan that was made for it under
     ``versions``; None when the grouping in force cannot be established -- a
@@ -560,11 +580,17 @@ def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | No
 def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
     """The plan in force of the trip -- the accepted plan for the grouping the
     trip holds now, under the versions in force -- or None when there is none:
-    none was made, or the trip is not grouped as it is now. 409 when the trip
+    none was made, the trip is not grouped as it is now, or the plan that
+    would stand was named by a command of the person (SN2). 409 when the trip
     is not at ``expected_revision``. Reads only."""
     trips.revision_in_force(trip, expected_revision=expected_revision)
     held = _matching(trip, versions_in_force())
-    return held[1] if held is not None else None
+    if held is None:
+        return None
+    plan = held[1]
+    if plan is not None and plan.id in _named_plans(trip):
+        return None
+    return plan
 
 
 class PlanningBlocked(ApiError):
@@ -572,14 +598,17 @@ class PlanningBlocked(ApiError):
     under the versions in force, so the interview does not start. Not
     retryable as it is: what is run again is the plan itself."""
 
+    MESSAGES = {
+        "missing": "The interview of the trip is not planned yet.",
+        "stale": "The interview of the trip is not planned for its photos as they are now.",
+        "corrected": "The interview of the trip is not planned for its records as the "
+        "person corrected them.",
+    }
+
     def __init__(self, reason: str):
-        messages = {
-            "missing": "The interview of the trip is not planned yet.",
-            "stale": "The interview of the trip is not planned for its photos as they are now.",
-        }
         super().__init__(
             "not_planned" if reason == "missing" else "plan_stale",
-            messages[reason],
+            self.MESSAGES[reason],
             CONFLICT,
             {"reason": reason},
             retryable=False,
@@ -590,7 +619,9 @@ def barrier(trip, versions: l3.Versions) -> Plan:
     """The plan in force of the trip, or ``PlanningBlocked``. It passes when
     the accepted plan for the grouping the trip holds now, under the versions
     in force, exists (``AnalysisBlocked`` and ``GroupingBlocked`` first, when a
-    photo is not analysed or the photos are not grouped as they are now)."""
+    photo is not analysed or the photos are not grouped as they are now). A
+    plan a command of the person named blocks with the cause ``corrected``
+    (SN2): it stands for a corpus that no longer stands."""
     found = snapshot(trip, grouping.versions_in_force())
     plan = find_accepted(
         trip,
@@ -598,6 +629,8 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
+    if plan is not None and plan.id in _named_plans(trip):
+        raise PlanningBlocked("corrected")
     if plan is None:
         raise PlanningBlocked("missing" if latest(trip) is None else "stale")
     return plan

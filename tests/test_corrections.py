@@ -452,3 +452,64 @@ def test_an_already_excluded_request_is_not_taken_again(book):
     assert receipt["invalidated"]["requests"] == []
     citation.refresh_from_db()
     assert citation.status == "excluded"
+
+
+# --- A plan a command named is out of force (SN2) ---------------------------------
+
+
+def a_memory_plan(book):
+    """The plan with the trip context, the topic funnel of ``f01`` and the
+    memory funnel of ``pe-09``, applied; the memory the funnel is about."""
+    memory = memory_of(book, story_of(book))
+    context = book.fixtured("context.json")
+    book.plan(
+        context["funnels"][0],
+        context["funnels"][1],
+        book.fixtured("pe-09.json")["funnels"][0],
+        active=["f01"],
+        backlog=["m01"],
+    )
+    plan = Plan.objects.get(trip=book.trip, funnels__local_id="m01")
+    return memory, plan
+
+
+def test_a_plan_a_command_named_is_out_of_force(fresh):
+    """The plan stands for the corpus the command changed: it is in force no
+    more, and the barrier names the cause (the acceptance of the card)."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    memory, plan = a_memory_plan(book)
+    assert planning.in_force(book.trip) == plan
+    correct(book, memory_ref(memory))
+    assert planning.in_force(book.trip) is None
+    with pytest.raises(ApiError) as caught:
+        planning.barrier(book.trip, planning.versions_in_force())
+    assert caught.value.code == "plan_stale"
+    assert caught.value.details["reason"] == "corrected"
+
+
+def test_a_plan_a_command_named_is_never_reused(fresh):
+    """A second output of L3 for the same input finds no plan to reuse: the
+    one that stood was named, and the store allows no second accepted plan for
+    the same input until PR-10's replacement arrives."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    memory, plan = a_memory_plan(book)
+    correct(book, memory_ref(memory))
+    assert planning.in_force(book.trip) is None  # the setup: out of force
+    context = book.fixtured("context.json")
+    refused(
+        lambda: book.plan(
+            context["funnels"][0],
+            context["funnels"][1],
+            book.fixtured("pe-09.json")["funnels"][0],
+            active=["f01"],
+            backlog=["m01"],
+        ),
+        "plan_stale",
+        409,
+    )
+
+
