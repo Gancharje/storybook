@@ -152,7 +152,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="interactions",
-                        to="knowledge.funnel",
+                        to="interview.funnel",
                     ),
                 ),
                 (
@@ -166,7 +166,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="interactions",
-                        to="knowledge.stage",
+                        to="interview.stage",
                     ),
                 ),
                 (
@@ -178,7 +178,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="interactions",
-                        to="knowledge.variant",
+                        to="interview.questionvariant",
                     ),
                 ),
             ],
@@ -231,7 +231,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="sessions",
-                        to="knowledge.funnel",
+                        to="interview.funnel",
                     ),
                 ),
                 (
@@ -240,7 +240,7 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="sessions",
-                        to="knowledge.plan",
+                        to="interview.plan",
                     ),
                 ),
                 (
