@@ -42,6 +42,8 @@ from tests.l1 import (
     outside,
     png,
 )
+from tests.test_gateway_completer import L1_TEXT, SNAPSHOT
+from tests.test_gateway_transport import Scripted, answer
 from tests.tools import make_photos
 from travelbook.catalog.models import ComponentRequest, Producer
 from travelbook.contracts.loader import PROMPT_DIR
@@ -50,7 +52,11 @@ from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
 from travelbook.core.storage import InvalidKey, LocalStorage
+from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image
+from travelbook.gateway.models import ModelCall
+from travelbook.gateway.transport import Usage
+from travelbook.jobs.models import Job
 from travelbook.knowledge import analysis, l1, l1_job, overlay
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
@@ -710,6 +716,49 @@ def test_a_job_made_for_a_revision_that_is_not_in_force_makes_no_call(two_photos
         {"revision": 1, "expected_revision": 2},
     )
     assert gateway.calls == 0 and PhotoAnalysis.objects.count() == 0
+
+
+class MovesRevision(Scripted):
+    """A scripted transport that moves the trip on while it serves its
+    answer: the revision the job was made for is no longer in force by the
+    time the call's repair is prepared."""
+
+    def __init__(self, *script, trip):
+        super().__init__(*script)
+        self._trip = trip
+
+    def complete(self, request):
+        move_on(self._trip)
+        return super().complete(request)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
+    two_photos, trip
+):
+    """The ``still_held`` the handler hands the real completer of the gateway
+    is the runner's own read, run before every paid attempt -- the repair
+    included. The first answer is refused (it analyses p01, the job names
+    p02); while the repair is prepared the revision moves on: the repair
+    asks nothing -- one request, one row of the call, 409, and nothing kept
+    for the photo."""
+    transport = MovesRevision(answer(L1_TEXT, usage=Usage(100, 20)), trip=trip)
+    handler = l1_job.make_handler(make_completer(transport=transport))
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P02},
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        handler(job)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.count() == 1
+    assert PhotoAnalysis.objects.count() == 0
 
 
 def test_a_deleted_trip_takes_no_result(world, trip, photos, private_media):
