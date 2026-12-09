@@ -73,6 +73,7 @@ from travelbook.editorial.manuscript import (
 )
 from travelbook.editorial.models import EditorialPlan, Manuscript, NarrativeUnit, Review
 from travelbook.editorial.refs import unit_ref
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.reviewing import (
     CITE_SUGGESTION,
     CODE,
@@ -521,7 +522,17 @@ def plan_flow_handler(
 
     def handle(job: Job) -> Mapping[str, Any]:
         _revision_in_force(job)
-        source = build_input(build_snapshot(job.trip, job.revision), budget=input_budget)
+        # The snapshot is stamped with what it was built for, as the plan
+        # handler of PR-17 stamps its: the store refuses a view built for
+        # another trip or revision, or one that names nothing at all.
+        source = build_input(
+            Snapshot(
+                build_snapshot(job.trip, job.revision),
+                trip_id=job.trip.pk,
+                revision=job.revision,
+            ),
+            budget=input_budget,
+        )
         plan = _plan_already_made(job, source) or make_plan(
             job.trip, source, complete, job=job, expected_revision=job.revision
         )
@@ -585,7 +596,13 @@ def unit_flow_handler(
         in_force = manuscripts_in_force(plan)
         stored = in_force.get(unit.pk)
         if not Manuscript.objects.filter(unit=unit, answers=review).exists():
-            snapshot = build_snapshot(job.trip, job.revision)
+            # Stamped as PR-17 stamps the writes: the store refuses a view
+            # built for another trip or revision.
+            snapshot = Snapshot(
+                build_snapshot(job.trip, job.revision),
+                trip_id=job.trip.pk,
+                revision=job.revision,
+            )
             source = build_write_input(
                 brief_of(
                     plan,
