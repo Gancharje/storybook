@@ -422,7 +422,14 @@ def prices(model_id: str) -> Prices:
     entry = _entry(model_id)
     per_image = _amount(model_id, entry, "output_usd")
     source = entry.get("source")
-    if per_image is None and entry.get("kind") == "image":
+    if (
+        per_image is None
+        and entry.get("kind") == "image"
+        # The ceilings stand for the models the snapshot bills by compute
+        # alone (review L3): one billed by a fixed candidate price never
+        # takes an operator's figure in place of its own.
+        and entry.get("billing") == "compute"
+    ):
         supplied = ceilings().get(model_id)
         if supplied is not None:
             per_image = Decimal(str(supplied["usd_per_image"]))
