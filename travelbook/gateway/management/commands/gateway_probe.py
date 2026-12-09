@@ -59,9 +59,9 @@ SYSTEM = "You are a probe. Return exactly one JSON object and nothing else."
 TEXT = 'Return exactly this JSON object: {"issues": [], "summary": "probe"}.'
 VISION = (
     "The picture is a synthetic test image: a plain square of one colour. "
-    'Return one JSON object for the asset "asset:probe" with exactly these fields: '
-    '"description" is "A plain square of one colour."; "observations" is '
-    '[{"local_id": "ob1", "text": "A plain square of one colour", '
+    "Return one JSON object with exactly these fields: "
+    '"asset_id" is "asset:probe"; "description" is "A plain square of one colour."; '
+    '"observations" is [{"local_id": "ob1", "text": "A plain square of one colour", '
     '"certainty": "visible"}]; "objects" is []; "requests" is [].'
 )
 EXPECTED_TEXT = {"issues": [], "summary": "probe"}

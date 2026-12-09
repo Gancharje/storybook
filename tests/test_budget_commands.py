@@ -1133,6 +1133,16 @@ def test_what_the_gate_asks_for_is_valid_and_the_rehearsal_answers_match():
     assert json.loads(fixtures["probe_vision"].content) == gate.EXPECTED_VISION
 
 
+def test_the_vision_instruction_names_every_field_it_demands():
+    """(ruling of the live run of 2026-12-09, G3) The strictness stays -- the
+    answer is the exact object that was asked for -- so the instruction must
+    name every field of that object, with its value: a model that answers
+    exactly what it was asked for is never marked ``invalid_contract``. The
+    test holds the two together, so they cannot drift apart again."""
+    demanded = re.findall(r'"([a-z_]+)" is ', gate.VISION)
+    assert demanded == list(gate.EXPECTED_VISION)
+
+
 def test_nothing_calls_the_gate_on_its_own():
     gateway = Path(gate.__file__).resolve().parent.parent.parent
     callers = [
