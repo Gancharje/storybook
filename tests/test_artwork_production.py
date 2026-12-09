@@ -1305,6 +1305,54 @@ def test_a_new_place_makes_a_new_job(world, trip, r):
     assert status_of(request) == "ready"
 
 
+def test_the_reduced_place_of_a_header_runs_its_dead_job_again(world, trip, r):
+    """A place above the type's longest side is stored reduced -- ``place_of``
+    brings (1800, 600) for a header down to [1795, 598] -- so the door looks
+    the job up by the place as ``place_of`` gives it: the place the job failed
+    for, asked for as it was given, runs that job again, and the runner makes
+    the request ready. The raw ask would miss the job and answer the dead row
+    as it is, and the next reconciliation would fail the request again."""
+    request = queued(trip, ask(trip, r, "V06"))
+    job, _made = production.enqueue(trip, request, (1800, 600))
+    assert job.payload["target"] == [1795, 598]
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(job.id) == "failed"
+    assert status_of(request) == "failed"
+    (root() / key).write_bytes(r["one"])
+    asked, made_again = production.retry(trip, request, (1800, 600))
+    assert made_again is False and asked.pk == job.pk
+    assert status_of(request) == "queued"
+    assert Job.objects.get(pk=job.pk).status == "queued"
+    assert job_runner.execute(job.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
+def test_of_two_dead_jobs_the_older_place_runs_its_own_job(world, trip, r):
+    """Two jobs of one request, each dead of its own place: the place asked
+    for names its own job -- the older one runs again, the newer one stays as
+    it is. Looking the newest job up first and comparing the raw ask with it
+    would leave the request queued for the dead row it answered."""
+    request = queued(trip, ask(trip, r, "V07"))
+    older, _made = production.enqueue(trip, request, (1600, 400))
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(older.id) == "failed"
+    (root() / key).write_bytes(r["one"])
+    newer, made = production.retry(trip, request, (1600, 500))
+    assert made is True and newer.pk != older.pk
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(newer.id) == "failed"
+    (root() / key).write_bytes(r["one"])
+    asked, made_again = production.retry(trip, request, (1600, 400))
+    assert made_again is False and asked.pk == older.pk
+    assert Job.objects.get(pk=older.pk).status == "queued"
+    assert Job.objects.get(pk=newer.pk).status == "failed"
+    assert status_of(request) == "queued"
+    assert job_runner.execute(older.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
 def test_a_failed_request_without_a_job_gets_one_from_the_door(world, trip, r):
     """A request failed with no job of its own is not forgotten: the door
     makes the job, and the runner makes the request ready."""

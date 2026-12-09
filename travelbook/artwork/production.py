@@ -639,14 +639,17 @@ def retry(
     """The one door back in: a production that failed cannot be made to run
     again by the runner -- a retry of its job would find its request failed
     and refuse it. Here the request moves to queued (``services.retry``,
-    which says again what can be made) and its newest job is looked up first:
-    the one it failed for is re-queued, its attempts kept, when no other
-    place is given -- or when the place it failed for is the one asked for,
-    for the ask would otherwise be answered with that dead row and the next
-    reconciliation would fail the request again. Another place makes a new
-    job. In one transaction that holds the one order of the locks -- the
-    trip's row, then the request's, then the job's -- with the reconciliation
-    leaving this request out: its dead job is why the door exists."""
+    which says again what can be made) and the job of the place asked for is
+    looked up first -- by the place as ``photos.place_of`` gives it, for a
+    place above the type's longest side is stored reduced (a header asked as
+    (1800, 600) is a job of [1795, 598]); with no place given, the newest
+    job of the request. The one it failed for is re-queued, its attempts
+    kept: the ask would otherwise be answered with that dead row and the
+    next reconciliation would fail the request again. Another place makes a
+    new job, and a place the type does not take is 422. In one transaction
+    that holds the one order of the locks -- the trip's row, then the
+    request's, then the job's -- with the reconciliation leaving this
+    request out: its dead job is why the door exists."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip)
         if request.revision_id != revision.pk:
@@ -661,26 +664,32 @@ def retry(
                 {"status": current.status},
             )
         services.retry(trip, current, expected_revision=revision.number)
-        earlier = (
-            jobs.Job.objects.filter(
-                trip_id=trip.pk,
-                operation=OPERATION,
-                revision=revision.number,
-                payload__contains={REQUEST: str(current.pk)},
-            )
-            .order_by("-created_at")
-            .first()
-        )
+        earlier = jobs.Job.objects.filter(
+            trip_id=trip.pk,
+            operation=OPERATION,
+            revision=revision.number,
+            payload__contains={REQUEST: str(current.pk)},
+        ).order_by("-created_at")
+        if target is not None:
+            # The place as ``place_of`` gives it: the stored target is the
+            # reduced one, so a raw ask above the longest side would miss its
+            # job and answer the dead row as it is.
+            try:
+                place = photos.place_of(current.type, target)[1]
+            except Refused as error:
+                raise ApiError(
+                    "invalid_input",
+                    str(error),
+                    UNPROCESSABLE,
+                    {"reason": str(error), "path": "$.target"},
+                    retryable=False,
+                ) from error
+            earlier = earlier.filter(payload__contains={TARGET: [place.width, place.height]})
+        earlier = earlier.first()
         if earlier is not None:
-            asked = None
-            if isinstance(target, images.Size):
-                asked = [target.width, target.height]
-            elif isinstance(target, tuple | list) and len(target) == 2:
-                asked = list(target)
-            if target is None or asked == (earlier.payload or {}).get(TARGET):
-                if earlier.status in (jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED):
-                    return earlier, False  # already on its way: the ask is answered
-                return jobs.retry(trip, earlier.id), False
+            if earlier.status in (jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED):
+                return earlier, False  # already on its way: the ask is answered
+            return jobs.retry(trip, earlier.id), False
         return enqueue(trip, current, target, skip=current.pk)
 
 
