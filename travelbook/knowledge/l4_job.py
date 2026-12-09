@@ -374,8 +374,13 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 if answered is not None:
                     # An earlier attempt paid for this chunk and died before
                     # it was written: its answer is kept with the job, and no
-                    # call is made again.
+                    # call is made again. What was sent then -- the chunk and
+                    # the call that produced it -- is what a failure of this
+                    # attempt names.
                     answered, call_id = answered
+                    sent = hash_
+                    if call_id is not None:
+                        calls.append(call_id)
                 else:
                     if not jobs.lease_is_ours(job):
                         # The lease was lost: nothing more is paid and

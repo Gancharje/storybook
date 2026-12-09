@@ -28,6 +28,7 @@ from tests.test_interview_kit import (
     session_of,
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
+from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import ApiError
 from travelbook.interview import services
 from travelbook.jobs import registry, runner
@@ -557,6 +558,40 @@ def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
     assert failure.input_hash == sent
     assert failure.failure["attempt"] == 1
     assert failure.failure["code"] == "provider_unavailable"
+
+
+def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeypatch):
+    """A failure row is true (N6): when the answer a checkpoint kept is
+    refused at the write, the row names the chunk that was sent -- by the
+    attempt before it -- and the call that produced it, as the row of a run
+    that was sent names its own."""
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+
+    def dying_apply(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(l4, "apply", dying_apply)
+    with pytest.raises(RuntimeError):
+        mine.run(book.trip, payload, gateway)
+    monkeypatch.undo()
+    row = Job.objects.get(trip=book.trip, operation="l4", status=Status.RUNNING)
+    [(hash_, answer_of)] = (row.result or {})["answers"].items()
+
+    def refusing_apply(*args, **kwargs):
+        raise refusal([Problem("$.claims[0]", "ref", "the claim does not hold")])
+
+    monkeypatch.setattr(l4, "apply", refusing_apply)
+    with pytest.raises(ApiError):
+        mine.run(book.trip, payload, Gateway(mine.response()))
+    # The newest failed row is the refusal of the redelivery; the first stands
+    # for the attempt that died.
+    failure = (
+        Extraction.objects.filter(trip=book.trip, status="failed").order_by("-created_at").first()
+    )
+    assert failure.input_hash == hash_
+    assert failure.model_call_ids == [answer_of["call"]]
 
 
 # --- The runner: what a refused call and a second delivery mean ----------------------

@@ -1163,6 +1163,26 @@ def test_every_group_that_fits_no_call_is_recorded_and_nothing_is_called(world, 
     assert l4.extraction_state(world.trip)["pending"] == len(mine.pending_of(world).entries)
 
 
+def test_a_refused_group_carries_no_call_and_its_own_identity(world, settings):
+    """A group refused before anything was sent carries no call and no sent
+    answer (N6): its ``model_call_ids`` stay empty, and its ``input_hash`` is
+    the identity of the group -- what ``find_refused`` reads, so that the
+    group is not asked for again under these versions."""
+    widen(world)
+    settings.L4_INPUT_TOKENS = l4.output_reserve() + 100
+    mine.run(world.trip, mine.payload_of(world), every_chunk(per_chunk))
+    refusals = Extraction.objects.filter(trip=world.trip, status="failed")
+    assert refusals.count() == 2
+    assert all(row.model_call_ids == [] for row in refusals)
+    read = mine.pending_of(world)
+    groups = {entry.funnel for entry in read.entries}
+    expected = {
+        l4.input_hash(tuple(entry for entry in read.entries if entry.funnel == name))
+        for name in groups
+    }
+    assert {row.input_hash for row in refusals} == expected
+
+
 def test_the_setting_must_hold_the_system_message_and_the_output(world, settings):
     """``context_budget`` holds back the system message and the output of one
     call and its repair; a setting that leaves nothing is a mistake of the
