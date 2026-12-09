@@ -111,6 +111,12 @@ class Plan(Stamped):
     config_version = models.CharField(max_length=HEX_LENGTH)
     active_order = models.JSONField(default=list)
     backlog_order = models.JSONField(default=list)
+    # The number of accepted plans of this identity (the input and the
+    # versions) that were written before this one: 0 for the first, and one
+    # more for every replacement that took its place because it went out of
+    # force. The identity itself is never changed, and a replacement is a new
+    # row -- a plan is written once.
+    replacement = models.PositiveSmallIntegerField(default=0)
     # What the input was sent as (spec/07: nothing is silently truncated):
     # how far the rungs of the compaction went -- 0 when the message fitted
     # whole -- and the three sizes in bytes, what the input was whole, what
@@ -131,7 +137,13 @@ class Plan(Stamped):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["trip", "input_hash", "prompt_version", "config_version"],
+                fields=[
+                    "trip",
+                    "input_hash",
+                    "prompt_version",
+                    "config_version",
+                    "replacement",
+                ],
                 # The value, not ``Status``: a nested class is not in scope in ``Meta``.
                 condition=Q(status="accepted"),
                 name="interview_plan_accepted",

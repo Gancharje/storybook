@@ -59,7 +59,7 @@ ACCEPTED, FAILED = "accepted", "failed"
 # trip, its revision, the grouping's snapshot and topics with their
 # memberships, the plan, its funnels with the stages and the variants, the
 # limits and the memories it stands on.
-IN_FORCE_QUERIES = 32
+IN_FORCE_QUERIES = 33
 BARRIER_QUERIES = 40
 THE = "$.funnels[0]"
 TOPIC_FUNNEL = "$.funnels[1]"
@@ -472,6 +472,40 @@ def test_a_standing_plan_moves_the_trip_on_the_reuse_paths_too(book):
     assert result["reused"] is True
     trip.refresh_from_db()
     assert trip.phase == trips_models.Phase.INTERVIEWING
+
+
+def test_a_plan_stale_for_a_memory_gone_is_replaced_not_reused(book):
+    """A plan that went out of force because the memory it stands on was
+    corrected is replaced, never reused: the next delivery of the same
+    input -- standing on the corrected memory -- writes a replacement that
+    names the plan it replaced, and the barrier passes for the
+    replacement."""
+    trip = book.trip
+    memory = book.remember("m01")
+    first = applied(book, planned(book)).plan
+    assert planning.in_force(trip) == first
+    # The memory is corrected: the old one leaves, the corrected one arrives.
+    Memory.objects.filter(pk=memory.pk).update(active=False)
+    corrected = book.remember("m02")
+    corrected_ref = str(refs.memory_ref(corrected))
+    assert planning.in_force(trip) is None
+
+    response = planned(book)
+    funnel = next(item for item in response["funnels"] if item["scope_kind"] == "memory")
+    funnel["scope_ref"] = corrected_ref
+    for step in funnel["steps"]:
+        for variant in step["variants"]:
+            for option in variant["options"]:
+                for draft in [*option["claim_drafts"], *option["request_drafts"]]:
+                    for member in ("subject_ref", "scope_ref"):
+                        if draft.get(member) == book.aliases["memory:m01"]:
+                            draft[member] = corrected_ref
+
+    again = applied(book, response)
+
+    assert again.reused is False
+    assert (again.plan.replacement, again.plan.supersedes_id) == (1, first.pk)
+    assert planning.barrier(trip, book.versions()) == again.plan
 
 
 def test_a_claim_draft_is_refused_when_its_subject_lies_outside_the_funnel(book):

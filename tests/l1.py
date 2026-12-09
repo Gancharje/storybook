@@ -153,6 +153,10 @@ class Photos:
       UUID, so the readable id is let to exist here;
     * ``tests/test_l1_barrier.py`` -- the two scale tests (18 and 200 photos)
       count rows that nobody reads and nobody opens.
+
+    The photos of a trip are held as dicts in memory, so that a test of the
+    planner can run without real ``Asset`` rows. The rows of ``trips.Asset``
+    are what production serves; a test on real rows creates them directly.
     """
 
     def __init__(self):
@@ -192,7 +196,9 @@ class Photos:
         ready one) for the time of the test. The real functions exist on this
         lane (PR-04); the stand-in stays for the readable ids of the fixtures
         and for the scale tests, and the real road is tested where real
-        ``Asset`` rows are made."""
+        ``Asset`` rows are made. A test that stands it in for dicts runs its
+        planner without real ``Asset`` rows; a test on real rows does not
+        install this stand-in at all."""
         monkeypatch.setattr(trips_services, "assets_ready", self.ready)
         monkeypatch.setattr(trips_services, "assets_active", self.ready)
 

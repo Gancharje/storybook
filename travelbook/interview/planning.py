@@ -266,8 +266,9 @@ def _one_writer(trip) -> Iterator[None]:
 def find_accepted(
     trip, *, input_hash: str, prompt_version: str, config_version: str
 ) -> Plan | None:
-    """The accepted plan of the trip for this input and these versions,
-    whichever revision it was made in; None when there is none."""
+    """The accepted plan of the trip for this input and these versions of the
+    highest replacement -- the one in force; None when the identity has no
+    accepted plan."""
     return (
         Plan.objects.filter(
             trip_id=trip.id,
@@ -276,7 +277,7 @@ def find_accepted(
             config_version=config_version,
             status=ACCEPTED,
         )
-        .order_by("created_at")
+        .order_by("-replacement", "created_at")
         .first()
     )
 
@@ -492,11 +493,17 @@ def apply(
             # plan that was accepted first answers for the input.
             with _one_writer(trip), transaction.atomic():
                 held = find_accepted(trip, **again)
-                if held is not None:
-                    # The plan that stands answers for the input: the trip
-                    # leaves planning_interview on the reuse path too.
+                if held is not None and stale_cause(trip, held) is None:
+                    # The plan that stands answers for the input and is in
+                    # force: the trip leaves planning_interview on the reuse
+                    # path too.
                     complete(trip)
                     return Applied(held, True)
+                # A plan of this identity that is out of force is replaced,
+                # never reused: the new plan takes the next replacement
+                # number, under the writer's lock, and names the plan it
+                # replaced.
+                replacement = held.replacement + 1 if held is not None else 0
                 problems = validate(trip, revision.number, response, sent_shown)
                 if problems:
                     raise refusal(problems)
@@ -512,7 +519,8 @@ def apply(
                     active_order=_local(response["active_order"]),
                     backlog_order=_local(response["backlog_order"]),
                     compaction=dict(compaction) if compaction else None,
-                    supersedes=latest(trip),
+                    replacement=replacement,
+                    supersedes=held or latest(trip),
                 )
                 _write(trip, plan, revision, response)
                 # The plan is persisted and validated: the interview may
@@ -521,10 +529,13 @@ def apply(
                 complete(trip)
                 return Applied(plan, False)
         except IntegrityError:
-            # A writer that did not take the lock: the database still allows
-            # one accepted plan, and this run keeps what the other wrote.
+            # A writer that did not take the lock: the database allows one
+            # accepted plan per identity and replacement number, and this run
+            # keeps what the other wrote -- when that one is in force. A
+            # stale one is not reused: the guard stays, the error goes to the
+            # runner, and the next attempt replaces.
             held = find_accepted(trip, **again)
-            if held is None:
+            if held is None or stale_cause(trip, held) is not None:
                 raise
             return Applied(held, True)
 
@@ -651,16 +662,16 @@ def latest(trip) -> Plan | None:
 def _over_the_cap(trip, plan: Plan | None) -> bool:
     """Whether the plan holds more funnels active than the revision in force
     admits -- more funnels than ``max_initial_funnels``, or more steps than
-    ``max_system_steps``: it was made under a richer revision, and the
-    interview starts only from a plan that fits the budget its revision
-    keeps."""
+    ``max_system_steps`` (the trip context of the plan counted as the write
+    counted it): it was made under a richer revision, and the interview
+    starts only from a plan that fits the budget its revision keeps."""
     if plan is None:
         return False
     limits = trips.limits_of(trip)
-    return (
-        len(plan.active_order) > limits.max_initial_funnels
-        or len(plan.active_order) * l3.STEPS_PER_FUNNEL > limits.max_system_steps
-    )
+    steps = len(plan.active_order) * l3.STEPS_PER_FUNNEL
+    if plan.funnels.filter(scope_kind="trip").exists():
+        steps += l3.STEPS_PER_FUNNEL
+    return len(plan.active_order) > limits.max_initial_funnels or steps > limits.max_system_steps
 
 
 def _standing(trip, ref: str, plan: Plan) -> bool:
@@ -693,10 +704,11 @@ def _standing_memories(trip, plan: Plan) -> bool:
     return True
 
 
-def _stale_cause(trip, plan: Plan | None) -> str | None:
+def stale_cause(trip, plan: Plan | None) -> str | None:
     """Why a written plan is out of force, or None when it stands: ``cap``
     when the revision in force keeps a lower budget, ``memory`` when it
-    stands on a memory that is gone or was corrected."""
+    stands on a memory that is gone or was corrected. The gate every reuse
+    site asks: a plan that is out of force is replaced, never reused."""
     if plan is None:
         return None
     if _over_the_cap(trip, plan):
@@ -722,7 +734,7 @@ def _matching(trip, versions: l3.Versions, **given) -> tuple[Snapshot, Plan | No
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    return found, (None if _stale_cause(trip, plan) else plan)
+    return found, (None if stale_cause(trip, plan) else plan)
 
 
 def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
@@ -780,7 +792,7 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         if latest(trip) is None:
             raise PlanningBlocked("missing")
         raise PlanningBlocked("stale", "grouping")
-    cause = _stale_cause(trip, plan)
+    cause = stale_cause(trip, plan)
     if cause is not None:
         raise PlanningBlocked("stale", cause)
     return plan
@@ -991,6 +1003,7 @@ __all__ = [
     "request_input",
     "snapshot",
     "stage_data",
+    "stale_cause",
     "validate",
     "variant_data",
     "variant_for",

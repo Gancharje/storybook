@@ -9,15 +9,28 @@ The photos, their analyses, the groupings and the outputs are synthetic
 ``tests.l1`` and ``tests.l2`` stand in for them. No model is called.
 """
 
+"""The job of L3 for a trip, end to end against the stand-ins: what is stored
+when the model answers, that nothing is asked twice while the plan matches
+the grouping and the versions in force, that a new grouping supersedes, that
+a late answer is refused, and that a failed call keeps its reason and makes no
+plan.
+
+Most tests run against the dict stand-ins of ``tests.l1`` and ``tests.l2``;
+the tests of the payload on real rows create ``trips.Asset`` rows directly
+(no stand-in installed). No model is called.
+"""
+
 import json
 import threading
+import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
+from django.utils import timezone
 
-from tests.l1 import Gateway, Photos, codes, delete_trip
+from tests.l1 import Gateway, Photos, codes, delete_trip, key_of
 from tests.l2 import Job, Model, in_threes
 from tests.l2 import run as run_l2
 from tests.l3 import (
@@ -39,7 +52,9 @@ from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.interview import l3, l3_job, planning
 from travelbook.interview.models import Plan
 from travelbook.knowledge import analysis, grouping
+from travelbook.knowledge.models import Grouping, PhotoAnalysis, Topic, TopicMembership
 from travelbook.trips import services as trips_services
+from travelbook.trips.models import Asset, Trip
 
 pytestmark = pytest.mark.django_db
 
@@ -64,6 +79,105 @@ def book(world, trip, photos) -> Grouped:
 
 def versions(book):
     return book.versions()
+
+
+def a_plan(trip, **change) -> Plan:
+    """A plan row as the service writes one, with ``change`` made to it."""
+    values = {
+        "trip": trip,
+        "revision": trip.revisions.get(number=trip.current_revision),
+        "status": ACCEPTED,
+        "input_hash": "d" * 64,
+        "model_call_ids": [str(uuid.uuid4())],
+        "model_id": MODEL,
+        "prompt_version": "a" * 64,
+        "config_version": "b" * 64,
+        "active_order": ["f01"],
+        "backlog_order": [],
+    }
+    return Plan.objects.create(**(values | change))
+
+
+class Real:
+    """A trip whose photos are real ``trips.Asset`` rows, analysed and
+    grouped by the rows the pipeline writes -- no stand-in installed. What
+    the handler reads when it runs for a trip of the application."""
+
+    def __init__(self, trip, *, total: int = 2):
+        self.trip = trip
+        revision = trip.revisions.get(number=trip.current_revision)
+        l1_versions = analysis.versions_in_force()
+        self.assets = []
+        analyses = []
+        for number in range(total):
+            asset = Asset.objects.create(
+                trip=trip,
+                revision=revision,
+                ordinal=number + 1,
+                name=f"a{number}.jpg",
+                original_key=key_of(trip.id, "original", "jpg"),
+                proxy_key=key_of(trip.id, "proxy", "jpg"),
+                thumbnail_key=key_of(trip.id, "thumbnail", "jpg"),
+                width=10,
+                height=10,
+                byte_size=10,
+                content_hash=f"{number:064x}",
+                format="jpeg",
+            )
+            self.assets.append(asset)
+            analyses.append(
+                PhotoAnalysis(
+                    trip=trip,
+                    revision=revision,
+                    asset_ref=f"asset:{asset.id}",
+                    content_hash=asset.content_hash,
+                    status="accepted",
+                    description=f"Снимок {number}",
+                    model_call_id=uuid.uuid4(),
+                    model_id=l1_versions.model_id,
+                    prompt_version=l1_versions.prompt_version,
+                    config_version=l1_versions.config_version,
+                    input_hash="d" * 64,
+                )
+            )
+        PhotoAnalysis.objects.bulk_create(analyses)
+        l2_versions = grouping.versions_in_force()
+        found = grouping.snapshot(trip, l1_versions)
+        self.grouping = Grouping.objects.create(
+            trip=trip,
+            revision=revision,
+            status="accepted",
+            input_hash=found.input_hash(trip.language),
+            model_call_ids=[str(uuid.uuid4())],
+            model_id="fixture:l2",
+            prompt_version=l2_versions.prompt_version,
+            config_version=l2_versions.config_version,
+            snapshot={"mode": "whole", "chunks": [], "assets": []},
+        )
+        self.topic = Topic.objects.create(
+            trip=trip,
+            revision=revision,
+            grouping=self.grouping,
+            position=0,
+            title="Тема 0",
+            summary="Что объединяет снимки темы 0",
+        )
+        for asset in self.assets:
+            TopicMembership.objects.create(
+                trip=trip,
+                revision=revision,
+                topic=self.topic,
+                asset_ref=f"asset:{asset.id}",
+            )
+
+    @property
+    def hero_ref(self) -> str:
+        """The reference of the first photo: a hero the trip holds."""
+        return f"asset:{self.assets[0].id}"
+
+    def snapshot(self):
+        """The input in force of a call of L3 on this trip."""
+        return planning.snapshot(self.trip, grouping.versions_in_force())
 
 
 def failing(trip) -> Plan:
@@ -188,10 +302,85 @@ def test_the_payload_of_a_replan_reaches_the_input(book):
     assert (result["reused"], counts(trip)[:2]) == (False, (1, 0))
 
 
+def test_a_plan_that_is_out_of_force_is_replaced_never_reused(world, trip, photos):
+    """A plan that is out of force is replaced, never reused (the Lead's
+    ruling): seven active funnels under a revision of forty steps, the trip
+    moved into a revision of twenty-five -- the job calls the model again
+    and stores a replacement, and the replaced plan stands as it was
+    written."""
+    user = get_user_model().objects.create_user("replaced", password="a passphrase for a test")
+    with override_settings(MAX_SYSTEM_STEPS=40, MAX_INITIAL_FUNNELS=10):
+        trip = trips_services.create_trip(user, language="ru", consent=True)
+    wide(world, trip, photos)
+
+    old = run(trip, Model(lambda prompt: about(prompt, active=7)))
+    old_row = Plan.objects.get(pk=old["plan_id"])
+    assert (old_row.replacement, len(old_row.active_order)) == (0, 7)
+    active_before = list(old_row.active_order)
+
+    with override_settings(MAX_SYSTEM_STEPS=25, MAX_INITIAL_FUNNELS=10):
+        assert move_on(trip) == 2
+        gateway = Model(lambda prompt: about(prompt, active=5))
+        result = run(trip, gateway, payload={}, revision=2)
+
+    assert gateway.calls == 1  # the model was asked again
+    assert result["reused"] is False
+    new_row = Plan.objects.get(pk=result["plan_id"])
+    assert new_row is not old_row
+    assert (new_row.replacement, new_row.supersedes_id) == (1, old_row.pk)
+    assert new_row.supersedes == old_row
+    # The replaced plan stands as it was written.
+    old_row.refresh_from_db()
+    assert (old_row.status, old_row.active_order) == (ACCEPTED, active_before)
+    assert new_row.active_order != old_row.active_order
+    # And the barrier passes for the replacement.
+    assert planning.barrier(trip, planning.versions_in_force()) == new_row
+    assert counts(trip)[:2] == (2, 0)
+
+
+def test_two_accepted_plans_of_one_replacement_are_refused(world, trip):
+    """Two first plans of one identity still collide: the database allows
+    one accepted plan per identity and replacement number."""
+    a_plan(trip)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        a_plan(trip)
+    assert a_plan(trip, replacement=1).status == ACCEPTED
+
+
+def test_the_reuse_block_rechecks_the_trip_under_the_row_lock(book, monkeypatch):
+    """A trip that is deleted between the caller's read of the revision and
+    the reuse block is refused with 409 when the block reads the row again
+    under the lock, and no phase moves: no replacement is written, and the
+    trip does not leave planning_interview."""
+    trip = book.trip
+    run(trip, Model(about))  # a standing, in-force plan
+    Trip.objects.filter(pk=trip.pk).update(phase="planning_interview")
+
+    real = analysis.active_assets
+
+    def tombstones_between_reads(t):
+        # The trip is tombstoned after the caller's read of the revision: it
+        # is no longer active, and its rows are gone.
+        Trip.objects.filter(pk=t.pk).update(active=False, deleted_at=timezone.now())
+        return []
+
+    monkeypatch.setattr(analysis, "active_assets", tombstones_between_reads)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, Gateway())
+
+    assert caught.value.status == CONFLICT
+    trip.refresh_from_db()
+    assert trip.phase == "planning_interview"  # no phase moved
+    assert trip.active is False  # the tombstone stands
+    assert Plan.objects.filter(trip=trip).count() == 1  # the standing plan; no replacement
+
+
 def test_a_payload_that_makes_no_valid_request_is_refused_before_the_call(book):
     """A step count that is not a whole number of steps, zero or more, and
     heroes that are not a list of references: refused with 422
-    ``invalid_input``, the model asked for nothing, the reason kept."""
+    ``invalid_input``, the model asked for nothing, and nothing is written --
+    a payload refusal is the caller's, and no failure row stands for it."""
     trip = book.trip
     payloads = (
         {"spent_steps": -1},
@@ -205,7 +394,8 @@ def test_a_payload_that_makes_no_valid_request_is_refused_before_the_call(book):
             run(trip, gateway, payload=payload)
         assert (caught.value.code, caught.value.status) == ("invalid_input", UNPROCESSABLE)
         assert gateway.asked == []
-    assert counts(trip)[:2] == (0, len(payloads))
+    assert counts(trip)[:2] == (0, 0)
+    assert planning.overview(trip, planning.versions_in_force())["failure"] is None
 
 
 def test_a_new_grouping_supersedes_the_plan(book):
@@ -569,7 +759,7 @@ def test_the_payload_is_validated_against_the_trip(book):
     """The payload is validated against the trip, not only against its shape:
     steps over the budget the revision keeps, and a hero the trip does not
     hold, are refused with 422 ``invalid_input`` -- the model asked for
-    nothing."""
+    nothing, and no failure row stands for a caller's mistake."""
     trip = book.trip
     payloads = (
         {"spent_steps": 41},
@@ -581,7 +771,45 @@ def test_the_payload_is_validated_against_the_trip(book):
             run(trip, gateway, payload=payload)
         assert (caught.value.code, caught.value.status) == ("invalid_input", UNPROCESSABLE)
         assert gateway.asked == []
-    assert counts(trip)[:2] == (0, len(payloads))
+    assert counts(trip)[:2] == (0, 0)
+    assert planning.overview(trip, planning.versions_in_force())["failure"] is None
+
+
+# --- The handler on real rows (no stand-in) ------------------------------------
+
+
+def test_on_real_rows_the_handler_accepts_the_payload_members(trip):
+    """On real ``Asset`` rows -- no stand-in installed -- the handler runs:
+    the heroes are read the way ``snapshot`` reads them, the steps spent and
+    the hero chosen reach the input, and the plan is stored."""
+    real = Real(trip)
+    gateway = Model(about)
+
+    result = run(trip, gateway, payload={"spent_steps": 4, "selected_heroes": [real.hero_ref]})
+
+    told = json.loads(gateway.asked[0].user)
+    assert told["selected_heroes"] == [real.hero_ref]
+    assert told["budget"]["remaining_steps"] == 36
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 0))
+    assert planning.overview(trip, planning.versions_in_force())["failure"] is None
+
+
+def test_on_real_rows_an_unknown_hero_is_refused(trip):
+    """On real ``Asset`` rows, a hero the trip does not hold is 422
+    ``invalid_input`` with no call: its name travels in the details, and no
+    failure row stands for the caller's mistake."""
+    Real(trip)
+    gateway = Model(about)
+
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, payload={"selected_heroes": ["asset:nowhere"]})
+
+    assert (caught.value.code, caught.value.status) == ("invalid_input", UNPROCESSABLE)
+    assert caught.value.details["selected_heroes"] == ["asset:nowhere"]
+    assert "asset:nowhere" not in caught.value.message
+    assert gateway.asked == []
+    assert counts(trip)[:2] == (0, 0)
+    assert planning.overview(trip, planning.versions_in_force())["failure"] is None
 
 
 # --- Twice, and under no lock --------------------------------------------------
