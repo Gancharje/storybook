@@ -24,39 +24,6 @@ from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
 
-# The bidirectional controls, written as escapes: they can make text read
-# other than it is, so they are refused where every other format character
-# is kept as typed; as literals they would be what they forbid.
-_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-
-
-def unstorable(text: object) -> str | None:
-    """The first character of ``text`` that the records of a trip and the
-    texts of components cannot keep as it was typed, or None when every
-    character can: a lone surrogate, a control character other than the line
-    breaks a record keeps (newline, tabulator, return), or one of the
-    bidirectional controls, which can make text read other than it is. Every
-    other format character is kept as typed -- the zero-width joiner of a
-    family emoji, the zero-width non-joiner, the zero-width space, the soft
-    hyphen, the marks U+200E and U+200F. The validators of a layer say it of
-    an answer, and the services say it again, with the same words, when they
-    write what the answer asked for."""
-    if not isinstance(text, str):
-        return None
-    for char in text:
-        category = unicodedata.category(char)
-        if category == "Cs" or char in _BIDI_CONTROLS:
-            return char
-        if category == "Cc" and char not in "\n\t\r":
-            return char
-    return None
-
-
-def named(character: str) -> str:
-    """The code point of a refused character, as a refusal of it names it."""
-    return f"U+{ord(character):04X}"
-
-
 # The members of an output that hold a typed reference, or a list of them.
 # Names that end in ``_ref`` or ``_refs`` are references everywhere in the
 # contracts; the others are named one by one. Not every ``id`` is one: the id
