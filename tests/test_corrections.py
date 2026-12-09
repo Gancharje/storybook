@@ -756,6 +756,46 @@ def test_a_command_names_a_job_that_waits_for_its_retry(book):
     assert waiting.status == "stale"
 
 
+def test_a_command_names_the_live_jobs_of_every_layer(book):
+    """The receipt names every live job the command takes stale, of L1 to L4;
+    only the interview's boundary is asked again for them (Q5)."""
+    from travelbook.jobs.models import Job
+
+    mine.walk(book)  # the funnel's end asked for the extraction of the answers
+    extraction = Job.objects.get(trip=book.trip, operation="l4", status="queued")
+    l1 = live_job(book.trip, "l1", "queued")
+    l2 = live_job(book.trip, "l2", "running")
+    l3 = live_job(book.trip, "l3", "retry-waiting")
+    receipt = protect(book, book.uploads[0])
+    assert set(receipt["jobs"]) == {str(extraction.id), str(l1.id), str(l2.id), str(l3.id)}
+    assert len(receipt["jobs"]) == 4
+    # The only thing asked again is the interview's boundary.
+    asked = interview.boundary_again(book.trip, receipt)
+    assert "extraction" in asked
+
+
+def test_the_waiting_jobs_are_read_after_the_revision_is_taken(book, monkeypatch):
+    """The live jobs are named under the lock of the trip: read after the
+    revision in force is taken, so that a job asked for between the two reads
+    is named too (Q5)."""
+    order = []
+    real_revision = corrections.trips.revision_in_force
+    real_waiting = corrections.jobs.waiting_of
+
+    def revision(trip, **given):
+        order.append("revision")
+        return real_revision(trip, **given)
+
+    def waiting(trip, operation=None):
+        order.append("waiting")
+        return real_waiting(trip, operation)
+
+    monkeypatch.setattr(corrections.trips, "revision_in_force", revision)
+    monkeypatch.setattr(corrections.jobs, "waiting_of", waiting)
+    protect(book, book.uploads[0])
+    assert order == ["revision", "waiting"]
+
+
 def test_a_command_without_queued_jobs_names_none(book):
     receipt = corrections.create(
         book.trip,

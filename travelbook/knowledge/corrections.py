@@ -65,7 +65,6 @@ from travelbook.core.errors import conflict, invalid, not_found, unprocessable
 from travelbook.core.refs import Ref, Verdict, resolve
 from travelbook.core.refs import reason as ref_reason
 from travelbook.jobs import services as jobs
-from travelbook.knowledge import l4
 from travelbook.knowledge import services as knowledge_services
 from travelbook.knowledge.models import Correction, Plan
 from travelbook.knowledge.upstream import named, unstorable
@@ -177,17 +176,20 @@ def create(
 ) -> dict[str, Any]:
     """One command of the person, in one transaction of its own: the trip to
     its next revision, the row written once, and what the command took out of
-    force named in the answer. ``jobs`` names the queued extractions the
-    command took stale (the revision moved, so their result would not be
-    kept); the route asks the boundary of the interview again for the answers
-    they covered (SN3, AC23). The receipt is what the endpoint keeps for the
+    force named in the answer. ``jobs`` names every live job the command takes
+    stale -- queued, paused, running, or waiting to be asked again, of every
+    layer (the revision moved, so their result would not be kept); the route
+    asks the boundary of the interview again for the answers the extraction
+    covered (SN3, Q5, AC23). The receipt is what the endpoint keeps for the
     day the command is sent again."""
     with transaction.atomic():
-        # The extractions that wait for a worker are taken stale by the
-        # revision this command is about to make; they are named before, so
-        # that the answer says what the command ended (SN3).
-        waiting = jobs.waiting_of(trip, l4.OPERATION)
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        # The live jobs the revision this command is about to make takes stale
+        # are named under the lock of the trip, after the revision in force is
+        # taken: a job asked for in between is named too, and a command that
+        # is refused names nothing (SN3, Q5). Only the interview's boundary is
+        # asked again for them (the route, through ``boundary_again``).
+        waiting = jobs.waiting_of(trip)
         ref = _ref(target_ref)
         _check_command(trip, action, ref, text)
         _check_target(trip, ref, revision.number)
