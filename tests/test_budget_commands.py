@@ -10,6 +10,7 @@ made. A script here is never live evidence."""
 import json
 import logging
 import re
+from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -17,6 +18,7 @@ from pathlib import Path
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
 from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, review, rows, vision
@@ -296,6 +298,11 @@ def test_resolve_ends_a_reservation_a_worker_abandoned(caps):
     guard = budget.BudgetGuard()
     call = row()
     guard.reserve(call)
+    # Past the timeout of the transport (ruling L5): a young one may still
+    # be answered by its worker, and is refused until it has passed.
+    ModelCall.objects.filter(pk=call.pk).update(
+        created_at=timezone.now() - timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS + 5)
+    )
 
     out = run("budget_resolve", str(call.id), "--actual-usd", "0", "--reason", "Never asked")
 
@@ -304,6 +311,46 @@ def test_resolve_ends_a_reservation_a_worker_abandoned(caps):
     assert (kept.status, kept.error_category, kept.actual_cost_usd) == ("failed", "internal", 0)
     assert money_of(budget.current()) == (0, 0, 0)
     assert budget.unended() == []
+
+
+def test_reconcile_classifies_a_prepared_row_by_the_rule_of_pr06(caps):
+    """(d) A prepared row is classified by PR-06's rule: younger than the
+    timeout of the transport it is still with its worker, and nothing ends
+    it yet; past the timeout, one that was never started is offered as
+    unchanged, and one that was sent, at the figure or as unchanged."""
+    guard = budget.BudgetGuard()
+    young = row(request_fingerprint="1" * 64)
+    guard.reserve(young)
+    never_started = row(request_fingerprint="2" * 64)
+    guard.reserve(never_started)
+    ModelCall.objects.filter(pk=never_started.pk).update(
+        created_at=timezone.now() - timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS + 5)
+    )
+    sent = row(request_fingerprint="3" * 64)
+    guard.reserve(sent)
+    ModelCall.objects.filter(pk=sent.pk).update(
+        created_at=timezone.now() - timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS + 30),
+        started_at=timezone.now() - timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS + 5),
+    )
+
+    text = run("budget_reconcile")
+
+    assert "still with its worker" in text
+    assert "never started" in text and "resolve it as unchanged" in text
+    assert "sent and never answered" in text and "--actual-usd" in text
+    (young_line,) = [line for line in text.splitlines() if str(young.id) in line]
+    assert "prepared" in young_line and "held" in young_line
+
+    # (L5) The young one is refused; the past-timeout ones end by the
+    # settlements the listing offered.
+    with pytest.raises(CommandError, match="still with its worker"):
+        run("budget_resolve", str(young.id), "--actual-usd", "0", "--reason", "Too soon")
+    out = run("budget_resolve", str(never_started.id), "--uncharged", "--reason", "Never sent")
+    assert f"resolved {never_started.id} as unchanged" in out
+    out = run(
+        "budget_resolve", str(sent.id), "--actual-usd", "0.01", "--reason", "The provider lists it"
+    )
+    assert f"resolved {sent.id} at 0.01000000" in out
 
 
 # --- budget_accept -------------------------------------------------------------------------

@@ -55,7 +55,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -81,6 +81,7 @@ from travelbook.gateway.models import (
     ModelCall,
     Status,
 )
+from travelbook.gateway.transport import VISION_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +89,12 @@ logger = logging.getLogger(__name__)
 
 CENTS = Decimal("0.00000001")
 ZERO = Decimal("0.00000000")
+
+# The longest timeout of the transport (the vision one, PR-06): a prepared
+# row younger than it may still be answered by its worker, so neither a
+# person (``budget_resolve``) nor the listing (``budget_reconcile``) treats
+# it as abandoned yet (rulings d and L5).
+TRANSPORT_TIMEOUT_SECONDS = float(VISION_TIMEOUT_SECONDS)
 
 # The estimate of a call is a bound, not the bill (ruling M6): reasoning is
 # counted in the output the bound already caps, and the provider's own
@@ -901,6 +908,16 @@ def resolve(
             ) from None
         if BudgetDecision.objects.filter(model_call_id=call.id).exists():
             raise LookupError("The call was resolved already: its decision stands, nothing moves.")
+        if call.status == Status.PREPARED:
+            # (ruling L5) A prepared row younger than the timeout of the
+            # transport may still be answered by its worker: it is not ours
+            # to end yet.
+            moment = call.started_at or call.created_at
+            if moment + timedelta(seconds=TRANSPORT_TIMEOUT_SECONDS) > timezone.now():
+                raise LookupError(
+                    "The call is still with its worker: nothing is ended before the "
+                    "timeout of the transport has passed."
+                )
         reservation = _reservation(call)
         if reservation is None:
             raise LookupError("The call holds nothing to resolve: nothing was reserved for it.")

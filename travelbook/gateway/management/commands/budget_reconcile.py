@@ -2,17 +2,45 @@
 
 The frozen state, and the calls whose money the ledger still holds: those of
 unknown fate or cost (in ``unknown_usd``) and those reserved and never
-settled (in ``reserved_usd``: in flight, or abandoned by a worker). Each line
-says how to end it. Nothing is ended here: ``budget_resolve`` and
+settled (in ``reserved_usd``: in flight, or abandoned by a worker). A
+prepared row is classified by the rule of PR-06 (ruling d): younger than the
+timeout of the transport it is still with its worker, and nothing ends it
+yet; past the timeout one that was never started can be ended as unchanged
+(nothing was sent, the known cost of 0), and one that was sent ended unknown,
+at the provider's figure or as unchanged. Each line says where it stands and
+how to end it. Nothing is ended here: ``budget_resolve`` and
 ``budget_unfreeze`` are the commands that write, each with who ran them, when
 and why.
 
 Identifiers and numbers only: no prompt, no answer, no image, no key.
 """
 
+from datetime import timedelta
+
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
 from travelbook.gateway import budget
+from travelbook.gateway.models import Status
+
+
+def _classify(call) -> str:
+    """Where a held call stands, in the words of PR-06's own rule (ruling d):
+    what a person may conclude about it, and what ends it."""
+    if call.status == Status.PREPARED:
+        moment = call.started_at or call.created_at
+        if moment + timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS) > timezone.now():
+            return "prepared, still with its worker: nothing ends it before the timeout passes"
+        if call.started_at is None:
+            return (
+                "prepared, never started (past the timeout): nothing was sent -- "
+                "resolve it as unchanged"
+            )
+        return (
+            "prepared, sent and never answered (past the timeout): resolve it at the "
+            "provider's figure, or as unchanged"
+        )
+    return "ended unknown: resolve it at the provider's figure, or as unchanged"
 
 
 def as_text() -> str:
@@ -41,6 +69,7 @@ def as_text() -> str:
             f"{call.status}{category}  held {call.estimated_cost_usd:.8f} in {held_in}  "
             f"started {call.started_at or '-'}  stage {call.stage or '-'}"
         )
+        lines.append(f"    {_classify(call)}")
     lines.append(
         "End one with: python manage.py budget_resolve <model_call_id> "
         '--actual-usd <amount> | --uncharged --reason "<why>"'

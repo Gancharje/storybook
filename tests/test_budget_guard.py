@@ -11,12 +11,14 @@ import secrets
 import threading
 import time
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import CharField, JSONField
+from django.utils import timezone
 
 from tests.test_gateway_transport import Scripted, answer
 from travelbook.core.errors import ApiError
@@ -941,11 +943,22 @@ def test_a_succeeded_call_is_resolved_once_and_a_second_resolve_moves_nothing(ca
 
 def test_an_abandoned_reservation_is_found_and_ended(caps):
     """A worker that died between the reserve and the settlement: the row is
-    still prepared, its estimate still reserved, and a person ends it."""
+    still prepared, its estimate still reserved, and a person ends it -- once
+    the timeout of the transport has passed (ruling L5: a young one may
+    still be answered)."""
     guard = budget.BudgetGuard()
     call = row()
     guard.reserve(call)
     assert budget.unended() == [ModelCall.objects.get(pk=call.pk)]
+    with pytest.raises(LookupError):
+        # Younger than the timeout: the worker may still answer it.
+        budget.resolve(
+            call.id, actual_usd=D("0.03"), reason="Never left the worker", actor="tester"
+        )
+
+    ModelCall.objects.filter(pk=call.pk).update(
+        created_at=timezone.now() - timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS + 5)
+    )
 
     decision, ledger = budget.resolve(
         call.id, actual_usd=D("0.03"), reason="Never left the worker", actor="tester"
