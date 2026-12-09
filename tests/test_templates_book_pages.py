@@ -1910,13 +1910,21 @@ def test_the_ink_reader_inherits_a_group_s_stroke_width():
     (0.4 mm) and the arrow's shaft (0.72 mm) among them -- were judged as
     zero-width centre lines. Read on a literal SVG: a diagonal line whose
     centre line misses a box and whose 0.4 mm stroke reaches it, and a
-    horizontal line whose 0.72 mm stroke reaches a band above it."""
+    horizontal line whose 0.72 mm stroke reaches a band above it. The sixth
+    round's P4 pins both halves of the walk, which the two top-level groups
+    never separated: a NESTED group carries its own width, overriding the
+    inherited one for its children (1.2 inside the 0.4), and a shape's own
+    attribute beats the group's (0.2 inside the 0.4)."""
     from tests.svg import parse as parse_svg
 
     text = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
         '<g stroke-width="0.4" fill="none">'
         '<line x1="2" y1="10" x2="10" y2="2"/>'
+        '<g stroke-width="1.2" fill="none">'
+        '<line x1="14" y1="2" x2="18" y2="6"/>'
+        "</g>"
+        '<line x1="4" y1="14" x2="12" y2="14" stroke-width="0.2"/>'
         "</g>"
         '<g stroke-width="0.72" fill="none">'
         '<line x1="2" y1="18" x2="18" y2="18"/>'
@@ -1925,9 +1933,9 @@ def test_the_ink_reader_inherits_a_group_s_stroke_width():
     )
     edges, regions, points = _document_ink(parse_svg(text), library.Rect(0.0, 0.0, 20.0, 20.0))
     assert regions == [] and points == []
-    assert len(edges) == 2
+    assert len(edges) == 4
     by_width = {width: edge for edge, width in edges}
-    assert set(by_width) == {0.4, 0.72}, sorted(by_width)
+    assert set(by_width) == {0.2, 0.4, 0.72, 1.2}, sorted(by_width)
 
     def judged(rect):
         """The box as ``_edges_cross_slot`` reads it: a slot's rect."""
