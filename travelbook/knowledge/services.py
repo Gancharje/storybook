@@ -32,8 +32,8 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
-    named,
     unstorable,
+    unstorable_message,
 )
 from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
@@ -92,7 +92,7 @@ def _text(value: object, at: str, name: str, maximum: int, problems: Problems) -
     elif len(value) > maximum:
         problems.add(at, "length", f"{name} is longer than {maximum} characters")
     elif (character := unstorable(value)) is not None:
-        problems.add(at, "text", f"{name} holds {named(character)}, which cannot be stored")
+        problems.add(at, "text", unstorable_message(name, character))
 
 
 def _texts(value: object, at: str, name: str, count: int, maximum: int, problems: Problems) -> None:

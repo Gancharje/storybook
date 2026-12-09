@@ -297,6 +297,7 @@ __all__ = [
     "named",
     "reference_problems",
     "unstorable",
+    "unstorable_message",
 ]
 
 
@@ -330,3 +331,12 @@ def unstorable(text: object) -> str | None:
 def named(character: str) -> str:
     """The code point of a refused character, as a refusal of it names it."""
     return f"U+{ord(character):04X}"
+
+
+def unstorable_message(where: str, character: str) -> str:
+    """The whole sentence about a refused character, the same words wherever
+    the rule is said: a validator of a layer says it of an answer, and the
+    services say it again when they store the text the answer asked for.
+    ``where`` is what holds the character -- the text, the label, a field of
+    the output."""
+    return f"{where} holds {named(character)}, which cannot be kept as it was typed"
