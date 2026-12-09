@@ -1816,7 +1816,10 @@ call, and no version of the manuscript as a whole.
 11. The handlers of a paid call refuse to run inside a transaction
     (`RuntimeError` before the first paid call): the runner (PR-05) holds no
     transaction around a handler, and a paid call inside one would hold the
-    row of the trip across the call. The snapshot of a write is stamped with
+    row of the trip across the call. The guard is the writing handler's own;
+    a guard this lane had added to the plan handler went back to the base's
+    bytes in the fix round of 2026-12-10, with the test of it -- it is
+    PR-16's lane to carry. The snapshot of a write is stamped with
     what it was built for, as the plan's is, and a view stamped for another
     trip or revision is refused by the store. The plan in force is read
     before the revision, whose row is locked; whether it is still the plan
@@ -1861,7 +1864,18 @@ call, and no version of the manuscript as a whole.
     plan handler has on the base as well. The
     runner's own semantics serve the writing unchanged: a 422 fails once
     and is not asked again, a 409 ends the job STALE, a refusal of the
-    guard pauses it and is no failure of the unit. The shared rule of what
+    guard pauses it and is no failure of the unit. The fix round of
+    2026-12-10 (the review `pr-17-review-v7.md`) sharpens the fence: the
+    check the gateway runs before every attempt of the call (`still_held`)
+    holds only when the lease is ours AND the revision in force is the one
+    the write was made for -- the read the handler makes before every unit;
+    a repair after a move of the trip is not paid. What the checkpoint
+    keeps names the version of the prompt beside the input: a kept answer
+    under another version, or of an input that has moved, is not kept --
+    the unit is asked again from the input it has now, for a refusal would
+    dead-end every retry of the job the same way. The base's plan handler
+    (`handlers.py`) has the same shape in both places, and the two carry to
+    PR-16's lane, with the plan handler's transaction guard. The shared rule of what
     a text can keep is one copy, the base's (`contracts.checks`), said
     through `unstorable_message`; the tests of the lane take the runner as
     it stands (a claimed row of the jobs app, the broker fixture that keeps

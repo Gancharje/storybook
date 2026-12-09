@@ -503,3 +503,73 @@ fix round (section 12), and `travelbook/editorial/handlers.py` is
 byte-identical to the base again, while `test_editorial_apply.py` stands
 against it by the `transaction=True` marks of section 9 and one test fewer
 (the guard's). full suite: not run locally, for CI.
+
+## 12. The fix round after the integration (review v7: the two CI failures
+of the integration head, two mediums, lows)
+
+CI on the integration head `809f259` (run 48404200543) was red with two
+failures of `tests/test_editorial_jobs.py` — the plan handler's transaction
+guard raising inside the tests' own transaction — and the independent
+review (`pr-17-review-v7.md`) read two mediums (F1, F2) and lows off the
+head. Rulings F1–F8, one commit each, the records last. Only the tests the
+round writes or changes ran here, each red once and green once, through
+`lanes/t2.sh C` (the rule of 2026-12-10 00:40); everything else is CI's.
+
+- F1 (`858f3a5`): `travelbook/editorial/handlers.py` went back to the
+  bytes of `d5e0acb` (verified against lane C16's copy of the base); the
+  plan handler's guard test in `tests/test_editorial_apply.py` is dropped
+  with the guard it tested, and the helper that test alone used with it;
+  the writing handler's guard (`write_handlers.py`) and its test stay. The
+  red was CI's own: the two failures of run 48404200543
+  (`assert Status.FAILED == Status.PAUSED`, `assert 0 == 1`). The
+  "byte-identical / not run here" sentence of section 11 says what is true
+  now.
+- F6 (`677daba`): `still_held` holds only when the lease is ours AND the
+  revision in force is the one the write was made for — the read the
+  handler makes before every unit; the repair after a move of the trip is
+  not paid. Seen red first through the new `Fenced` stand-in, which runs
+  `still_held` before every attempt of the call as the gateway's interface
+  promises (the plain stand-in never ran it): the trip moved between the
+  refused attempt and the repair, and the repair ran —
+  `assert inner.attempted == [ref]` failed with two attempts (exit 1);
+  green after, 1 passed.
+- F4, F5 (`17be516`): the checkpoint keeps the version of the prompt
+  beside the input hash, and a kept answer of another input, or under
+  another version, is not kept — the unit is asked again from the input it
+  has now (the 422 that dead-ended every retry is gone). Seen red first,
+  both in one run (2 failed, exit 1): the retry applied the kept answer of
+  the moved input and ended 422 again
+  (`assert tasks.run(str(job.pk)) == Status.SUCCEEDED`), and the moved
+  version did not ask the unit again. The version test's red was then
+  re-seen clean — its stand-in version was first given a value the store's
+  constraint refuses (a version is two SHA-256 hashes joined by a plus),
+  which failed it under the fix as well; with the value shaped, the fix
+  reverted for one run only, the failing line is the asked list
+  (`assert [prompt.selector for prompt in inner.asked] == [...two asks...]`);
+  the fix restored byte-for-byte, and both passed, 1 passed each.
+- F3 (`125c999`): the three lease tests — a cancel between units leaves
+  the second unit unasked; a cancel before the repair, through
+  `still_held`, leaves the repair unpaid; a lease lost between the
+  checkpoint and the write stores nothing. Seen red under the mutation the
+  ruling names (the three `lease_is_ours` calls of `write_unit` and the
+  `still_held` argument deleted: 3 failed, exit 1 — the second unit asked,
+  the repair paid, one unit stored over the cancel), then
+  `travelbook/editorial/manuscript.py` restored byte-for-byte from HEAD
+  (`git checkout HEAD --`, git's own command), and 3 passed.
+- F7, F8 (`1528794`): the store's unre-checked lease said in ADR-0046 item
+  13; the stale records trued — the hashes of sections 1–10 named as the
+  dropped history's (section 1), the base named (`d5e0acb`, standing on
+  `main` at `df872d1`: the jobs app and the gateway are real on it),
+  `8996d49`'s changes under their new hashes (`a62ca7f`, `0d4d22f`,
+  `ed4ee31`), the conflict table's `handlers.py` row, the runner-real
+  docstrings of `test_editorial_written.py` and `write_handlers.py`
+  (nothing registers `l5_write`: PR-18's item), the counts of the lanes
+  line and ADR-0046 named in `PROGRESS.md`.
+
+The records commit of the round amends ADR-0046 (items 11
+and 13), adds this section, and amends the PR-17 row of `PROGRESS.md`.
+Commands: the red/green runs named above (exit 1 red, exit 0 green); the
+round's checks ran once at the end — `ruff check .`, `ruff format --check
+.`, `makemigrations --check --dry-run` and the two engineering-kit
+commands, exit 0 (the counts in `PROGRESS.md`). `tests/test_editorial_jobs.py`
+is untouched here — CI is its proof. full suite: not run locally, for CI.
