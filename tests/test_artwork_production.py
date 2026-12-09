@@ -28,6 +28,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import OperationalError
 from django.utils import timezone
 from PIL import Image
@@ -1113,6 +1114,57 @@ def test_a_type_this_build_does_not_make_is_refused_at_the_first_attempt(world, 
     assert error.message == "V03 is not made by this module"
     assert error.details == {"reason": error.message, "path": "$.type"}
     assert status_of(request) == "failed" and Component.objects.count() == 0
+
+
+def test_the_reconciliation_reads_the_trip_once_what_ever_the_queue(world, trip):
+    """One read of the jobs, one read of the queue, one update: the query
+    count of the reconciliation is constant in how many requests wait."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    counts = []
+    for number in (1, 5):
+        for user_number in range(number):
+            user = get_user_model().objects.create_user(
+                f"probe-{number}-{user_number}", password="a passphrase chosen for a probe"
+            )
+            user_trip = trip_services.create_trip(user, language="ru", consent=True)
+            world.add("topic", "food", user_trip)
+            one = P.photo(size=(640, 427), seed=user_number + 41)
+            (ref,) = add_photos(user_trip, one)
+            request = queued(
+                user_trip,
+                knowledge.create_request(
+                    user_trip,
+                    item(
+                        "V01",
+                        "hero",
+                        {"asset_id": ref},
+                        subject_ref=ref,
+                        scope_ref=ref,
+                        source_refs=[ref],
+                    ),
+                    producer="host",
+                ),
+            )
+            production.enqueue(user_trip, request, (900, 600))
+            next_revision(user_trip)
+        with CaptureQueriesContext(connection) as captured:
+            production.reconcile(user_trip)
+        counts.append(len(captured))
+    assert counts[0] == counts[1] and counts[0] == 3
+
+
+def test_a_stale_expected_revision_changes_nothing(world, trip, r):
+    """A read that names a revision the trip has left is refused before it
+    settles anything: the reconciliation does not run for it."""
+    staled = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, staled, (900, 600))
+    next_revision(trip)
+    with pytest.raises(ApiError) as caught:
+        artwork.availability(trip, staled, expected_revision=job.revision)
+    assert caught.value.status == 409
+    assert status_of(staled) == "queued"
 
 
 def test_the_reconciliation_fails_what_a_cancel_left_behind(world, trip, r):

@@ -192,17 +192,20 @@ def availability(
     """Whether a request can be made here and now, or its component used.
 
     ``profile`` is the ways of making a component that have a producer; the
-    one of this build is used when none is given. The trip's requests are
-    reconciled first: a request whose production job ended outside the
-    handler does not wait for it (ADR-0049, item 4).
+    one of this build is used when none is given. After the revision check
+    the trip's requests are reconciled: a request whose production job ended
+    outside the handler does not wait for it (ADR-0049, item 4). A read that
+    names a revision the trip has left is refused before it settles
+    anything.
     """
     # At call time: production reads this module, so a module-level import
     # would be circular.
     from travelbook.artwork import production
 
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
     production.reconcile(trip)
     found = profile if profile is not None else capabilities.current()
-    made = materialize(trip, request, expected_revision=expected_revision)
+    made = materialize(trip, request, expected_revision=revision.number)
     rule = rules.rule(request.type)
     if rule is None:
         raise ValueError(f"{request.type!r} is not a type of the registry")
