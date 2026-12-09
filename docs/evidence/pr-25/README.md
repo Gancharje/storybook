@@ -21,9 +21,8 @@ PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
     no text), `process` (I08 at the contract's 1:2 shape);
   - M01: `with_notes`, `map_only`, `places_only` — the map prints
     without notes, and the page without a map carries the textual place
-    names (the contract's fallback for an unknown geography; `places`
-    takes T09, the contract's type for a confirmed place, with T02
-    recorded as the fallback);
+    names; `places` takes T09, the contract's type for a confirmed place,
+    with T02 recorded as the fallback for an unknown geography;
   - D01P: `with_artifact`, `artifact_meta`, `photos_only`, `photos_meta`
     — the artifact prints without notes;
   - P01 opening (`full`/`simple`), P02 closing
@@ -34,8 +33,8 @@ PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
     authored windows (`windows`), and a second choice showing the whole
     source with the centre in the fold (`whole`), for assets with no
     protected subject near the centre — the matcher of PR-26 chooses
-    (integration), originals of at least 3590×1276 px at 300 ppi are
-    PR-28's.
+    (integration); originals of at least 3921×1276 px for `windows` and
+    3590×1276 px for `whole`, both at 300 ppi, are PR-28's.
 - Schema v2 gains, for a slot, `source_window` (fractions 0..1) and
   `same_asset_as`, and for a decoration `decor_type` (D01..D08). The
   loader refuses a window outside the source, overlapping windows of one
