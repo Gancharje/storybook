@@ -665,9 +665,11 @@ def _post(
 def _document(status: int, payload: bytes) -> dict[str, Any]:
     """The provider's answer as an object, when it is one. Anything else --
     a status that is not 2xx, bytes that are not JSON, a list, a number --
-    is a form the API does not document."""
+    is a form the API does not document. A status the provider answered with
+    keeps the wait its body names (its ``retryAfter``), so that the runner
+    may honour it."""
     if not 200 <= status < 300:
-        raise TransportError(_category(status))
+        raise TransportError(_category(status), retry_after=_body_retry_after(payload))
     if len(payload) > IMAGE_RESPONSE_MAX_BYTES:
         raise TransportError(PROTOCOL)
     try:
@@ -677,6 +679,25 @@ def _document(status: int, payload: bytes) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise TransportError(PROTOCOL)
     return document
+
+
+def _body_retry_after(payload: bytes) -> float | None:
+    """The seconds the body of a status answer names: the ``retryAfter`` of
+    the first error of the body, when it is a plain number. A body that is
+    not read as the API's names no wait."""
+    try:
+        document = json.loads(payload)
+    except ValueError:
+        return None
+    errors = document.get("errors") if isinstance(document, dict) else None
+    if not isinstance(errors, list):
+        return None
+    for entry in errors:
+        if isinstance(entry, Mapping):
+            named = _retry_after_of(entry)
+            if named is not None:
+                return named
+    return None
 
 
 def _retry_after_of(entry: Mapping[str, Any]) -> float | None:
@@ -729,16 +750,27 @@ def _entry_of(document: Mapping[str, Any], task_uuid: str) -> tuple[Mapping[str,
         for entry in errors:
             if not isinstance(entry, Mapping):
                 raise TransportError(PROTOCOL)
-            if entry.get("conflictTaskUUID") == task_uuid:
-                # The task exists already: poll the original, never submit again.
+            if entry.get("conflictTaskUUID") == task_uuid or (
+                entry.get("code") == "conflictTaskUUID" and entry.get("taskUUID") == task_uuid
+            ):
+                # The task exists already, named by its field or by the code:
+                # poll the original, never submit again.
                 return None, CONFLICT_ALREADY
             named = entry.get("taskUUID")
-            if named == task_uuid:
+            if named is not None and named != task_uuid:
+                continue  # an error about another task is not this task's
+            code = entry.get("code")
+            if (
+                named == task_uuid
+                and code not in _AUTH_CODES
+                and code not in _OVERLOAD_CODES
+                and code not in _BAD_REQUEST_CODES
+            ):
                 # The task was accepted and then failed on the provider's side:
-                # whether that work was billed is not known.
+                # whether that work was billed is not known. A code the catalog
+                # names is read as what that code says -- an overload with its
+                # wait, a refusal, a refused request (M1) -- not as this.
                 raise TransportError(SERVER_ERROR)
-            if named is not None:
-                continue  # an error about another task
             category, retry_after = _error_of(entry)
             raise TransportError(category, retry_after=retry_after)
     if isinstance(data, list):
