@@ -1014,7 +1014,9 @@ fixed in the same pull request, each with a regression test
 never run outside CI yet)*
 
 **Context.** The independent review of PR-35 (BLOCK: 7 high, 12 medium,
-5 low) and the rulings of the Lead on it (K1–K10). This branch carries the
+5 low) and the rulings of the Lead on it (K1–K10); then the second review of
+the branch (BLOCK: 8 high, 7 medium, 3 low) and its rulings S1–S16. This
+branch carries the
 independent part on the base of PR-03; the wiring to what PR-04 and PR-05
 later add (their ten variables, the reconciler's smoke delivery, the
 multi-file upload assertion, the deployment-wide spend cap) is deferred to the
@@ -1034,7 +1036,12 @@ numbers, so that the rebase does not reopen it.
    watchdog only tries and stays out of the way, saying so, when a run holds
    it. The watchdog starts only `web` or `worker`, with `--no-deps`, never a
    data service. `flock` is refused where it is missing: a run that cannot be
-   ordered is not started.
+   ordered is not started. The holder writes its pid into the lock file, and
+   a second run refuses at once naming it instead of waiting with no word of
+   why (S1). The safety capture and its seal of deploy.sh and restore.sh run
+   IN the calling process, under the lock it already holds: a child that
+   opened the lock file again waited for ever on it (S1); backup.sh keeps its
+   own `acquire_lock` for its standalone runs.
 3. *The backup (K5).* Encrypt-then-MAC, streamed: the tar of the set goes
    through `openssl enc -aes-256-ctr` into `travelbook-<time>.tar.enc.tmp`,
    and the plaintext of the set is never a file next to the archive. The
@@ -1059,14 +1066,40 @@ numbers, so that the rebase does not reopen it.
    fails instead of hanging for the unit's three hours; the operator pins the
    host key (docs/runbook.md, step 8). The trap removes a `*.tmp` the run
    could not finish, and the watchdog reports one and any backup that is
-   smaller than its header and MAC.
+   smaller than its header and MAC — and an unset `TRAVELBOOK_BACKUP_TARGET`
+   and a digest file or a pipe a kill -9 left behind (S11). The settings of
+   the operator (operator.env) are read only under the deployment's name
+   shape `TRAVELBOOK_[A-Z0-9_]*`, a value that a shell would later evaluate
+   or split (a backquote, a dollar) is refused, and a file writable by more
+   than its owner is refused too (S10). Three mechanics of the same format come
+   from the second review: the decrypting slice of an archive is one
+   byte-exact `dd` of the file (`iflag=skip_bytes,count_bytes,fullblock`), for
+   the pipeline of tail, head and openssl died with SIGPIPE under pipefail
+   once an archive grew past the pipe buffer (S2); the stored MAC is read by
+   a seek to the last 32 bytes, and an archive shorter than its MAC is a
+   clean refusal before any comparison (S7); the plaintext digest is
+   computed through a named pipe outside the set, the hasher is waited for,
+   and a digest that is not 64 hex characters refuses the pack and keeps the
+   set (S8). Every caller of the seal holds it in an `if`, where `set -e`
+   and the ERR trap are switched off: backup_finalize therefore asks each of
+   its steps itself — a failed seal would otherwise have come back as an
+   empty archive and a restore that said it was done (the hole the test of
+   the first review's H7 caught).
 4. *Two database roles (K6).* The owner `travelbook` keeps the schema and is
    who migrate, the backups and the restores connect as. web and worker
    connect as `travelbook_app`, made on the first start of an empty data
    directory by `deploy/postgres/init/01-app-role.sh` from the environment
    variable `POSTGRES_APP_PASSWORD` (a required, blank value in the template;
    the password reaches PostgreSQL through the standard input of psql, never
-   a command line). The role has SELECT, INSERT, UPDATE, DELETE on the tables
+   a command line). The heredoc of the init script is QUOTED and psql reads
+   the value out of its own environment (`\getenv`, psql 17) into a variable
+   pasted with `quote_literal` — the expansion of the shell broke on a
+   password with a quote or a dollar (S14) — and the CREATE is emitted only
+   when the role is not there yet (`\gexec` over a `pg_roles` guard), so the
+   script can be run again on a data directory that an older deployment made.
+   A restore hands the role its grants again after `pg_restore` (S14): they
+   ride in the dump only when the backup was made after the role existed,
+   and the application must be able to read whatever comes back. The role has SELECT, INSERT, UPDATE, DELETE on the tables
    and USAGE, SELECT on the sequences of the public schema and nothing else;
    `ALTER DEFAULT PRIVILEGES` of the owner hands the same grants to every
    table and sequence a later migration adds. It cannot disable the
@@ -1097,7 +1130,10 @@ numbers, so that the rebase does not reopen it.
    request longer. `--graceful-timeout 30`. `--forwarded-allow-ips="*"`
    trusts the forwarded headers on every address of the Compose network,
    which holds our containers only: web publishes no port, Caddy overwrites
-   the headers a visitor sent.
+   the headers a visitor sent. The answers of the proxy itself (a 502, a
+   504) carry a `?Referrer-Policy` fallback with Django's default
+   (same-origin): all four security headers stand on the proxy as well, each
+   set only when the application did not set it (S16).
 6. *Hardening (K8).* web, worker, migrate and caddy run with a read-only
    root; scratch space is tmpfs (/tmp everywhere, /app/staticfiles for web,
    where the entrypoint rewrites the manifest of the static files at every
@@ -1108,9 +1144,12 @@ numbers, so that the rebase does not reopen it.
    service runs with `no-new-privileges`; every one drops all capabilities
    and adds back only what it needs: caddy NET_BIND_SERVICE, redis
    CHOWN, SETGID, SETUID, postgres CHOWN, DAC_OVERRIDE, FOWNER, SETGID,
-   SETUID. The image carries `deploy/entrypoint.sh` and nothing else of
-   `deploy/` (.dockerignore; the CI jobs that build or run the image assert
-   the content).
+   SETUID. The throwaway container of the private files runs with a
+   read-only root and `/tmp` on a tmpfs in BOTH of its modes — the mode
+   names what the VOLUME may do, and the only writable places are the
+   volume and that scratch (S16). The image carries `deploy/entrypoint.sh`
+   and nothing else of `deploy/` (.dockerignore; the CI jobs that build or
+   run the image assert the content).
 7. *The release records.* `previous` changes only when the image changed:
    deploying the current digest again is how the environment file is
    reloaded, and that must not erase the way back. The guard of rollback.sh
@@ -1124,14 +1163,39 @@ numbers, so that the rebase does not reopen it.
    (auth_permission, django_content_type, django_migrations) may grow. A
    failed swap leaves nothing running: the displaced database keeps its name
    and is printed, and the broker is emptied only after the swap succeeded.
+   The restore names its states apart (S15): it marks the directory of the
+   incoming files as brought in BEFORE the extract, so the trap removes even
+   a half-finished one, and it tracks `media_swapped` apart from the phase —
+   the message of a failure names exactly what stands (the displaced
+   database, the displaced files, the files still in their incoming
+   directory, or the files already live at the root) and what to do next;
+   when the whole restore serves and only the seal of the safety backup
+   failed, nothing is called unfinished and nothing is asked to be removed.
+   The runbook's recovery commands name the image through the record of the
+   release (`TRAVELBOOK_IMAGE` read from `/var/lib/travelbook/current`),
+   never a placeholder, and the host key of an SSH backup target is pinned
+   into ROOT's known_hosts, for the copy runs as root (S15).
+8. *The proof of CI (S12, S13, S16).* Both jobs that build or run the image
+   assert that `/app/deploy` holds the entry point alone. The strict
+   deployment checklist runs `check --deploy` at the default level first —
+   it must exit 0 — and then demands that the set of the reported ids over
+   ALL namespaces is exactly `security.W021`; the grep of the first version
+   saw the security namespace only, and a warning of any other namespace
+   would have slipped through. The smoke job's watchdog step takes the lock
+   of the deploy scripts itself — the same file, the same `flock` — instead
+   of polling for a stop that a capture may already have ended: no timing
+   race. The upload of the smoke job carries a body over the 1 MiB cap of
+   the other routes on BOTH upload routes (a smaller one would have passed a
+   form the `@upload` matcher missed as well).
 
 **Consequences.** The restore of an older backup onto a newer release works,
 and the smoke job rehearses it on CI with a synthetic state, together with a
 release that fails half-way, a re-deploy of one digest, the watchdog during a
 backup, the 413 of both kinds of route and an upload under the cap, and the
-strict `check --deploy --fail-level WARNING` in the running container — where
-the one warning that stays, security.W021 (the HSTS preload list), is the
-owner's step and is justified by name here. The wall-clock numbers are
+strict `check --deploy` in the running container — at the default level it
+must exit 0, and the set of the reported ids over every namespace must be
+exactly security.W021 (the HSTS preload list), which is the owner's step and
+is justified by name here. The wall-clock numbers are
 initial values for the host of spec/08 (4 vCPU, 8 GB): they bound, they do
 not measure. Everything the docker daemon would have to answer for — the
 read-only roots, the capability sets of the official images, the Caddy
