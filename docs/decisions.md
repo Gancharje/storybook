@@ -1965,15 +1965,24 @@ that the trip context cost no steps, and that an empty plan was accepted.
    when the answer does not fit. The backlog is not capped.
 5. The input manifest that identifies a plan is the grouping in force —
    each topic with its photos and objects —, the language and the scope,
-   sorted, identifiers only. The memories are not identity: the interview
-   records them at its own boundaries while the plan stands (by design,
-   spec/01), and what takes a plan out of force is a memory the plan itself
-   stands on — a funnel scoped to one, or a reference inside one of its
-   drafts — going or being corrected, checked against the rows. Claims,
-   heroes, requests and the budget are context. The steps spent and the
-   heroes chosen so far are read from the job's payload when a replan names
-   them (PR-11, an integration item), validated before anything is sent,
-   default zero and none.
+   sorted, identifiers only. The identity stays as it is through a
+   replacement: the memories are not identity — the interview records them
+   at its own boundaries while the plan stands (by design, spec/01), and
+   what takes a plan out of force is a memory the plan itself stands on — a
+   funnel scoped to one, or a reference inside one of its drafts — going or
+   being corrected, checked against the rows. Claims, heroes, requests and
+   the budget are context. The steps spent and the heroes chosen so far are
+   read from the job's payload when a replan names them (PR-11, an
+   integration item), validated before anything is sent, default zero and
+   none. Why a column, and not a status: the rows of a plan are written
+   once (item 8) and a status is never changed, so "out of force" cannot be
+   written on the row that stands — it is read (`stale_cause`: the cap of
+   the revision in force, the memories it stands on) — and the plan that
+   takes its place is a new row with the next replacement number. What "in
+   force" means now: the accepted plan of the trip's identity — the
+   grouping, the scope and the language, under the versions in force — with
+   the highest replacement number, whose staleness causes are all clear
+   (`find_accepted` orders by it; every reader asks `stale_cause`).
 6. Writing a plan takes the row of the trip
    (`trips.services.revision_in_force`) and then one advisory lock
    (`travelbook:l3-plan:<trip>`); the paid call is made outside both. Under
@@ -1981,7 +1990,12 @@ that the trip context cost no steps, and that an empty plan was accepted.
    accepted plan for the input and versions in force is looked for before
    the answer is read: a job delivered twice finds the plan and stores
    nothing — a refused late answer raises nothing and leaves no failure
-   over a plan that stands. The barriers of L1 and L2 pass first, or 409.
+   over a plan that stands. A plan that is found is kept only when it is in
+   force: one that is out of force is REPLACED, never reused — the run goes
+   on to the call and writes the next replacement of the identity under the
+   writer's lock, naming the plan it took the place of (`supersedes`), and
+   the old row stays as it was written. The barriers of L1 and L2 pass
+   first, or 409.
 7. A plan is versioned by the SHA-256 of the system prompt and a config
    version that hashes the contract, the catalog, the offered types, the
    model, the rules version (a constant, `RULES_VERSION`, bumped with every
@@ -2096,7 +2110,9 @@ that the trip context cost no steps, and that an empty plan was accepted.
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the
 grouping, of the memories it stands on or of the versions takes it out of
-force without a row being changed (item 5). A refusal of the model names its path and code and is
+force without a row being changed (item 5); the next delivery of the same
+identity REPLACES it (item 6) — a new row, the next replacement number,
+naming the plan it took the place of, never a reuse. A refusal of the model names its path and code and is
 kept for the trip; the empty answer is refused twice (the one repair) and
 nothing is stored. `variant_for` cannot be sent to a stage that does not
 exist, and the orders of a plan are read as rows by one helper. The size
