@@ -1219,6 +1219,26 @@ def test_a_failed_production_is_asked_again_through_the_one_door(world, trip, r)
     assert status_of(request) == "ready"
 
 
+def test_the_same_place_through_the_door_runs_the_dead_job_again(world, trip, r):
+    """The place the job failed for, passed again: the door re-queues that
+    job, its attempts kept. Answering the failed row as it is would queue the
+    request for a job that stays dead, and the reconciliation would fail the
+    request again. The runner then makes the request ready."""
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(job.id) == "failed"
+    assert status_of(request) == "failed"
+    (root() / key).write_bytes(r["one"])
+    asked, made_again = production.retry(trip, request, (900, 600))
+    assert made_again is False and asked.pk == job.pk
+    assert status_of(request) == "queued"
+    assert Job.objects.get(pk=job.pk).status == "queued"
+    assert job_runner.execute(job.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
 def test_a_new_place_makes_a_new_job(world, trip, r):
     """A place that is not the one the production failed for is a new job;
     the failed one stays as it is."""

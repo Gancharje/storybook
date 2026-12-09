@@ -623,12 +623,14 @@ def retry(
     """The one door back in: a production that failed cannot be made to run
     again by the runner -- a retry of its job would find its request failed
     and refuse it. Here the request moves to queued (``services.retry``,
-    which says again what can be made) and its job is asked for again: the
-    one it failed for is re-queued, its attempts kept, when no other place is
-    given; another place makes a new job. In one transaction that holds the
-    one order of the locks -- the trip's row, then the request's, then the
-    job's -- with the reconciliation leaving this request out: its dead job
-    is why the door exists."""
+    which says again what can be made) and its newest job is looked up first:
+    the one it failed for is re-queued, its attempts kept, when no other
+    place is given -- or when the place it failed for is the one asked for,
+    for the ask would otherwise be answered with that dead row and the next
+    reconciliation would fail the request again. Another place makes a new
+    job. In one transaction that holds the one order of the locks -- the
+    trip's row, then the request's, then the job's -- with the reconciliation
+    leaving this request out: its dead job is why the door exists."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip)
         if request.revision_id != revision.pk:
@@ -643,18 +645,23 @@ def retry(
                 {"status": current.status},
             )
         services.retry(trip, current, expected_revision=revision.number)
-        if target is None:
-            earlier = (
-                jobs.Job.objects.filter(
-                    trip_id=trip.pk,
-                    operation=OPERATION,
-                    revision=revision.number,
-                    payload__contains={REQUEST: str(current.pk)},
-                )
-                .order_by("-created_at")
-                .first()
+        earlier = (
+            jobs.Job.objects.filter(
+                trip_id=trip.pk,
+                operation=OPERATION,
+                revision=revision.number,
+                payload__contains={REQUEST: str(current.pk)},
             )
-            if earlier is not None:
+            .order_by("-created_at")
+            .first()
+        )
+        if earlier is not None:
+            asked = None
+            if isinstance(target, images.Size):
+                asked = [target.width, target.height]
+            elif isinstance(target, tuple | list) and len(target) == 2:
+                asked = list(target)
+            if target is None or asked == (earlier.payload or {}).get(TARGET):
                 if earlier.status in (jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED):
                     return earlier, False  # already on its way: the ask is answered
                 return jobs.retry(trip, earlier.id), False
