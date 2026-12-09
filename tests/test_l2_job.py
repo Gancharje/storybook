@@ -33,7 +33,7 @@ from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from tests.test_l2_grouping import Corpus as Corpus
 from travelbook.core.errors import ApiError
 from travelbook.jobs import registry as job_registry
-from travelbook.jobs import runner, services, tasks
+from travelbook.jobs import services, tasks
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import l2_job
 
@@ -409,19 +409,25 @@ def test_a_chunk_asked_again_is_answered_from_the_checkpoint(
         assert {entry["model_call_id"] for entry in kept.values()} <= set(grouping.model_call_ids)
 
 
-def test_an_answer_that_cannot_be_read_again_pauses_the_job_instead_of_paying_twice(
+def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
     world, trip, photos, broker, frozen, handlers
 ):
-    """Where the code would ask a prompt this job already paid for and the
-    stored answer cannot be read, the job pauses with the reason named -- a
-    person decides -- and the prompt is not asked a second time (PR-07's note
-    (c))."""
+    """(W4 of the integration review) An entry of the job's checkpoints that
+    cannot be read again is treated as not kept: the call is asked again --
+    the damaged entry never blocked the job -- and the answer then written
+    takes its place on the checkpoint. What a committed answer that could not
+    be written is, that is the gateway's own ``result_accepted`` pause; no
+    pause of this layer's own remains for an unreadable entry. (This test
+    replaced one that enshrined the old dead-end pause.)"""
     from tests.l2 import in_threes
     from travelbook.knowledge.models import Grouping
 
     Corpus(world, trip, photos, 6)
     boom = RuntimeError("the worker died after the second chunk")
-    gateway = Gateway(in_threes, boom)
+    # Attempt 1 pays for the first chunk and dies on the second; attempt 2
+    # asks again -- the damaged entry is not kept -- and answers every call
+    # it is given, whatever the selector.
+    gateway = Gateway(in_threes, boom, answering(), answering(), answering())
     # The start registered l2; this test runs its own handler under the name.
     job_registry._handlers.pop("l2", None)
     handlers(checkpointed_handler(gateway), "l2")
@@ -432,19 +438,31 @@ def test_an_answer_that_cannot_be_read_again_pauses_the_job_instead_of_paying_tw
         row = support.fresh(job)
         kept = row.result.get(l2_job.ANSWERS_KEY) or {}
         [first_key] = kept
-        asked_after_the_first_attempt = len(gateway.asked)
 
         # The stored answer of the first chunk is damaged on the row.
         Job.objects.filter(pk=job.pk).update(
             result={"l2_answers": {first_key: {"data": "not one object", "model_call_id": "x"}}}
         )
         services.retry(trip, job.pk)
-        assert tasks.run(str(job.pk)) == runner.FENCED
+        assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+        # The damaged entry was not kept: the chunk was asked again (once),
+        # the second chunk and the reconciliation answered as they are -- and
+        # the fresh answer replaced the damaged one on the checkpoint.
+        asked_selectors = [prompt.selector for prompt in gateway.asked]
+        assert asked_selectors == [
+            "chunk:1/2",
+            "chunk:2/2",
+            "chunk:1/2",
+            "chunk:2/2",
+            "reconciliation",
+        ]
         row = support.fresh(job)
-        assert row.status == Status.PAUSED
-        assert "not asked twice in one job" in row.reason
-        assert len(gateway.asked) == asked_after_the_first_attempt
-        assert Grouping.objects.filter(trip=trip, status="accepted").count() == 0
+        # The accepted grouping names only the calls of the second attempt:
+        # the damaged entry's answer is nowhere in it, the fresh answers are.
+        grouping = Grouping.objects.get(trip=trip, status="accepted")
+        assert grouping.model_call_ids == [
+            str(answer.model_call_id) for answer in gateway.answers[1:]
+        ]
 
 
 def test_the_runner_enters_the_handler_outside_any_transaction(trip, broker, frozen, handlers):

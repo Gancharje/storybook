@@ -326,9 +326,11 @@ def make_handler(
     an answer this job paid for on an earlier attempt is read from
     ``job.result`` and reused -- a prompt of one job is paid for once, and a
     chunk asked again is answered from what is stored, never a second paid
-    call (PR-07's note (c)). Where the code would ask a prompt the job
-    already asked and the stored answer cannot be read again, the job is
-    paused with the reason named instead of paying twice. A test that runs
+    call (PR-07's note (c)). A stored entry that cannot be read again is not
+    kept: the call is asked again, and the answer then written takes its
+    place (W4) -- what a committed answer that could not be written is, the
+    gateway's own ``result_accepted`` pause says, and no pause of this
+    layer's own remains for it. A test that runs
     the handler against a stand-in job gives neither.
     """
     if model_id is not None and not str(model_id).strip():
@@ -354,10 +356,10 @@ def make_handler(
             return _result(again, True) | {"local_ids": {}}
         # What this job paid for on an earlier attempt: the answer of each
         # call is kept under the key of its exact prompt. An entry that cannot
-        # be read again is remembered as asked, so the loop below never pays
-        # for it a second time.
+        # be read again is not kept: the call is asked again (W4), and the
+        # answer then written takes its place on the checkpoint -- a prompt
+        # the job paid for is never lost to a damaged entry.
         asked: dict[str, Answer] = {}
-        unreadable: set[str] = set()
         for key, kept in ((job.result or {}).get(ANSWERS_KEY) or {}).items():
             try:
                 if not isinstance(kept, Mapping) or not isinstance(kept.get("data"), Mapping):
@@ -369,7 +371,7 @@ def make_handler(
                     cost_usd=None,
                 )
             except (KeyError, TypeError, ValueError):
-                unreadable.add(key)
+                pass
         sent, calls = None, []
 
         def paid(answer: Answer, key: str) -> Answer:
@@ -391,13 +393,6 @@ def make_handler(
                 call = l2.call_of(trip.language, chunk, selector=selector)
                 key = _prompt_key(l2.build_prompt(call), versions)
                 answer = asked.get(key)
-                if answer is None and key in unreadable:
-                    # The job paid for this prompt already, and the answer it
-                    # kept cannot be read again: asking again would pay a
-                    # second time for one prompt of one job (PR-07's note
-                    # (c)). The job pauses with the reason named, for a
-                    # person to decide.
-                    raise StoredAnswerUnreadable(key)
                 if answer is not None:
                     # Reused: this job asked this prompt already, and its
                     # answer is what was stored -- never a second paid call.
@@ -426,8 +421,6 @@ def make_handler(
                 reconciliation = l2.reconciliation_of(trip.language, found.photos, index)
                 key = _prompt_key(l2.build_prompt(reconciliation), versions)
                 answer = asked.get(key)
-                if answer is None and key in unreadable:
-                    raise StoredAnswerUnreadable(key)
                 if answer is not None:
                     calls.append(answer.model_call_id)
                     answers.append(answer)
@@ -458,26 +451,6 @@ def make_handler(
             return _result(applied.grouping, applied.reused) | {
                 "local_ids": applied.local.mapping()
             }
-        except StoredAnswerUnreadable as error:
-            # Paused by the runner's own service, with the reason a person
-            # reads: resuming starts the attempt over, and the damaged entry
-            # is then refused again until a person clears the job's result.
-            if pause is not None:
-                pause(
-                    trip,
-                    job.pk,
-                    f"The answer this job paid for under {error.key[:12]}… cannot be read "
-                    "again, and the prompt is not asked twice in one job: clear the "
-                    "job's checkpoints and retry.",
-                )
-            raise ApiError(
-                "stored_answer_unreadable",
-                "An answer this job paid for cannot be read again; the prompt is not "
-                "asked twice in one job.",
-                errors.UNPROCESSABLE,
-                {"key": error.key},
-                retryable=False,
-            ) from None
         except Exception as error:
             # Kept for the trip, then handed on: what it means for the job --
             # paused, failed, terminal -- is the runner's decision. An output
@@ -510,15 +483,6 @@ def make_handler(
 
 # What the job's result names the kept answers of its paid calls by.
 ANSWERS_KEY = "l2_answers"
-
-
-class StoredAnswerUnreadable(Exception):
-    """An entry of the job's checkpoints names a prompt this job paid for,
-    and its answer cannot be read again."""
-
-    def __init__(self, key: str):
-        super().__init__(key)
-        self.key = key
 
 
 def _prompt_key(prompt: Prompt, versions: l2.Versions) -> str:
@@ -591,7 +555,6 @@ __all__ = [
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
     "AttemptOverCap",
-    "StoredAnswerUnreadable",
     "TooManyChunks",
     "failure_of",
     "make_handler",
