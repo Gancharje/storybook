@@ -365,13 +365,21 @@ def _rows(panels, scale: int) -> list[list]:
     return rows
 
 
-def draw_sheets(out_dir: Path, script: str = "cyrillic", scale: int = 2) -> dict[str, Path]:
-    """One preview sheet per family into ``out_dir``, every usable choice of
-    the family on it; returns ``family -> path``."""
+def family_panels() -> dict[str, list]:
+    """The panels the sheets draw, by family: every declared choice of
+    every template (J8 10 -- the count of the drawn panels is asked of the
+    tool's own enumeration, never recomputed beside it)."""
     families: dict[str, list] = {}
     for template in library.templates().values():
         for variant_id in template.variant_ids():
             families.setdefault(template.family, []).append((template, variant_id))
+    return families
+
+
+def draw_sheets(out_dir: Path, script: str = "cyrillic", scale: int = 2) -> dict[str, Path]:
+    """One preview sheet per family into ``out_dir``, every usable choice of
+    the family on it; returns ``family -> path``."""
+    families = family_panels()
     made = {}
     for family, panels in sorted(families.items()):
         rows = _rows(panels, scale)

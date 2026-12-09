@@ -99,6 +99,29 @@ def _gates(component_type: str) -> list[str]:
     return gates
 
 
+def _unconditional_holders(component_type: str) -> list[str]:
+    """The templates that ask for the type in EVERY choice of theirs: no
+    variant gate of theirs omits it (a template without declared variants
+    holds every slot of its pages), so the type prints wherever that
+    template prints (J8 6)."""
+    found = []
+    for template in library.templates().values():
+        if not any(
+            slot.takes_type(component_type) for page in template.pages for slot in page.slots
+        ):
+            continue
+        if not template.variants or all(
+            any(
+                slot.takes_type(component_type)
+                for page in template.pages
+                for slot in template.variant_slots(variant.id, page=page.index)
+            )
+            for variant in template.variants
+        ):
+            found.append(template.id)
+    return found
+
+
 def _labelled_note(component_type: str, slots: list[str]) -> str:
     """What is true of the slots that carry the template's own words: the
     renderer of PR-28 draws them, and no component is asked."""
@@ -120,8 +143,14 @@ def _fallback_note(component_type: str, slots: list[str], gates: list[str]) -> s
     """What is true of a conditional type whose gate does not exist: for the
     art-gated productions, the cells it would fill also take the types the
     contract names as its fallbacks; for the others, every choice that asks
-    for the type asks for it in all of its variants."""
+    for the type asks for it in all of its variants. A gate somewhere is
+    not the whole truth (J8 6): a template that asks for the type in every
+    choice of theirs has no gate, and the type prints wherever that
+    template prints -- said here, one shape everywhere."""
     if gates:
+        ungated = sorted(_unconditional_holders(component_type))
+        if ungated:
+            return f"no gate on {', '.join(ungated)}: they take the type in every choice"
         return ""
     rule = catalog_rules.rules()[component_type]
     if rule.production not in _ART_GATED:

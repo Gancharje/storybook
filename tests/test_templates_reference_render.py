@@ -67,11 +67,13 @@ def test_a_preview_panel_draws_every_page_of_the_new_spreads(tmp_path):
             assert image.size[0] >= width, template_id
     # every choice of every new page is on the enumeration the sheets draw:
     # the usable layouts plus the padding choice of P04, which the preview
-    # draws as the empty page it is
+    # draws as the empty page it is. The count is asked of the TOOL'S own
+    # enumeration of the drawn panels (J8 10), never recomputed from the
+    # library beside the drawing.
     drawn = [
         (template.id, variant_id)
-        for template in library.templates().values()
-        for variant_id in template.variant_ids()
+        for panels in reference_render.family_panels().values()
+        for template, variant_id in panels
         if template.id in BOOK_IDS
     ]
     assert len(drawn) == 28

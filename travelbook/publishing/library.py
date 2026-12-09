@@ -41,7 +41,7 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_cycle``, ``memory_subject_conflict``,
 ``bad_source_window``, ``same_asset_target_missing``, ``same_asset_needs_window``,
 ``overlapping_source_windows``, ``source_window_aspect``,
-``bad_decor_type``, ``decor_z_authored``, ``decor_z_missing``,
+``bad_decor_type``, ``bad_decor_kind``, ``decor_z_authored``, ``decor_z_missing``,
 ``decor_needs_box``, ``frame_too_tight``,
 ``service_kind_refused``, ``kinds_missing``,
 ``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
@@ -127,6 +127,21 @@ _WINDOW_RANGE = re.compile(r"(\d+)\s*:\s*(\d+)\s*[–-]\s*(\d+)\s*:\s*(\d+)")
 # artwork; the import itself stands with the others above). A typed decor
 # slot carries the catalogue's z, never an authored one (review v2, J2).
 DECOR_TYPES = tuple(sorted(DECORS))
+# The drawing family a decor slot's kind names, and the catalogue's
+# decoration type it stands for: one pairing, owned here (K7 5) so a kind
+# that disagrees with its decor_type is refused at load -- it was pinned by
+# the tests alone. The golden rules carry no decor_type and are checked
+# against none.
+KIND_DECOR_TYPES = {
+    "rule": "D08",
+    "arrow": "D01",
+    "dots": "D02",
+    "frame": "D03",
+    "medallion": "D04",
+    "stamp": "D05",
+    "ribbon": "D06",
+    "texture": "D07",
+}
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
@@ -1307,6 +1322,19 @@ def _template_problems(
                     f"{at}.decor_type",
                     f"{decoration.decor_type!r} is no decoration type of the catalogue",
                 )
+            # the kind and the type name one drawing together (K7 5): a kind
+            # that disagrees with the type is a lie the matcher would draw
+            if (
+                decoration.decor_type in DECOR_TYPES
+                and KIND_DECOR_TYPES.get(decoration.kind) != decoration.decor_type
+            ):
+                refuse(
+                    "bad_decor_kind",
+                    f"{at}.kind",
+                    f"the decor slot {decoration.id!r} names the kind {decoration.kind!r} "
+                    f"beside {decoration.decor_type!r}, which draws as "
+                    f"{KIND_DECOR_TYPES.get(decoration.kind, 'no family of the catalogue')!r}",
+                )
             if rect.w < -EPS or rect.h < -EPS or (rect.w <= EPS and rect.h <= EPS):
                 refuse("bad_decor_rect", f"{at}.rect_mm", "the decoration has no extent")
                 continue
@@ -1672,6 +1700,7 @@ def text_spec(slot: Slot, token: str, *, alignment: str = "left") -> capacity.Te
 __all__ = [
     "CONTENT_BOX_MM",
     "DECOR_TYPES",
+    "KIND_DECOR_TYPES",
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",

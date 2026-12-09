@@ -181,11 +181,13 @@ a time:
 
 ## Dependencies
 
-`docs/dependencies.md` row 25 names 23 as a write dependency, 20, 21 and
-24 as integrate dependencies (the photo and graphics producers the
-fillability tables wait on, and PR-24's pages), 24 as merge order. No
-new runtime or dev dependency: the harness uses Pillow and the settings
-the application already pins.
+`docs/dependencies.md` row 25 names 23 and — since the fourth round
+(K7 7: the loader imports `artwork.decor` at start-up,
+`publishing/apps.py`) — 21 as write dependencies, 20 and 24 as integrate
+dependencies (the photo producers the fillability tables wait on, and
+PR-24's pages), 24 as merge order; the write kind waits for 21, so the
+merge order is 21 before 25. No new runtime or dev dependency: the
+harness uses Pillow and the settings the application already pins.
 
 ## Left open (recorded in ADR-0056 and its amendment)
 

@@ -966,6 +966,28 @@ def test_the_reachability_report_evaluates_the_rows_it_is_handed():
     assert artwork.reachability_report(rows) == report
 
 
+def test_an_unevaluated_combination_answers_not_evaluated():
+    """K7 (4): the flag is derived from the rows -- a report of no rows at
+    all, or of a row whose status the coverage definitions do not name, is
+    no evaluation and says so, with the rows still published unchanged."""
+    empty = reachability.report(())
+    assert (empty["evaluated"], empty["status"]) == (False, "not_evaluated")
+    assert empty["types"] == []
+    bad = [
+        {
+            "type": "T01",
+            "production": "text",
+            "status": "maybe",
+            "slots": "-",
+            "gates": "-",
+            "note": "",
+        }
+    ]
+    report = reachability.report(bad)
+    assert (report["evaluated"], report["status"]) == (False, "not_evaluated")
+    assert report["types"] == bad  # published unchanged even when not evaluated
+
+
 def test_the_reachability_report_agrees_with_the_committed_coverage_report():
     """Line by line: the report the production code serves and the committed
     evidence file say the same thing, so neither can drift."""

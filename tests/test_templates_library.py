@@ -542,18 +542,10 @@ def test_the_library_rectangles_are_the_pinned_millimetres():
     assert found == GOLDEN_RECTS
 
 
-# The drawing family a decor slot's kind names, and the catalogue's
-# decoration type it stands for; the golden rules carry no decor_type.
-KIND_DECOR_TYPES = {
-    "rule": "D08",
-    "arrow": "D01",
-    "dots": "D02",
-    "frame": "D03",
-    "medallion": "D04",
-    "stamp": "D05",
-    "ribbon": "D06",
-    "texture": "D07",
-}
+# The pairing of a decor slot's kind and its catalogue type is the LOADER's
+# (K7 5): a kind that disagrees with its decor_type is refused at load, and
+# the tests read the pairing from there instead of pinning their own copy.
+KIND_DECOR_TYPES = library.KIND_DECOR_TYPES
 
 
 def test_the_golden_rules_are_the_v03_lines_of_the_template():
@@ -1062,6 +1054,7 @@ REFUSED_CASES = (
     ("service_kind", "service_kind_refused"),
     ("kinds_missing", "kinds_missing"),
     ("bad_decor_type", "bad_decor_type"),
+    ("bad_decor_kind", "bad_decor_kind"),
     ("decor_z_authored", "decor_z_authored"),
     ("decor_z_missing", "decor_z_missing"),
     ("decor_needs_box", "decor_needs_box"),

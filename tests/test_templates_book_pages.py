@@ -225,7 +225,7 @@ CYRILLIC_SAMPLES = (
         "словам владельца альбома и сверён с ними дословно там, где приведены цитаты. Сцены, "
         "восстановленные как иллюстрация, помечены на своих страницах.",
     ),
-    ("P03", "edition", "small", "Первое издание: осень 2024"),
+    ("P03", "edition", "small", "Для семьи и друзей"),
     ("P04", "note", "small", "Между главами"),
     (
         "P05",
@@ -291,7 +291,7 @@ LATIN_SAMPLES = (
         "This book is assembled from the answers, stories and photographs of one journey. "
         "The text is written from the owner's own words and checked against them verbatim "
         "wherever a quotation appears. Scenes recreated as illustrations are marked on their "
-        "pages. Edition of one copy, for family and friends.",
+        "pages. Made for family and friends.",
     ),
     (
         "P05",
@@ -480,8 +480,10 @@ def slots_taking(component_type):
 
 def test_every_content_type_reaches_a_slot_of_some_page():
     """39 types minus the eight template-owned decorations: each of the 31
-    content types is accepted by some slot, so it is reachable whenever its
-    provider can make it."""
+    content types is accepted by some slot, and the coverage report the
+    library derives names the variants that may go without it -- a type
+    reaches the book through a slot and a choice, never by the provider
+    alone."""
     missing = sorted(
         component_type
         for component_type in CONTENT_TYPES
@@ -512,8 +514,11 @@ def test_an_optional_type_has_a_gate_and_a_slot(component_type):
     variant omits that slot: the book may go without the type, visibly and
     without a blank region. (V05, V06, V11, V12 and I06 carry their own
     named gates in the tests below; A01/A02 keep the golden header they
-    were authored with, and A08 carries the header-free choice; the
-    decorations D01-D08 are template-owned and gated by their placement.)"""
+    were authored with, and A08 carries the header-free choice. The
+    decorations D01-D08 are template-owned, and their activation is the
+    template's own (K5): the stamp, the texture and the rules of the
+    closing and service pages print in every book -- only the ribbon and
+    the panorama's dotted line live on pages a book may skip.)"""
     taken = slots_taking(component_type)
     assert taken, component_type
     for slot in taken:
