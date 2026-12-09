@@ -31,7 +31,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
@@ -389,15 +389,21 @@ def latest_of(trip, operation: str) -> dict | None:
     return _summary(row) if row is not None else None
 
 
-def waiting_of(trip, operation: str) -> list[Job]:
-    """The jobs of ``operation`` on the trip that have not run and wait for a
-    worker -- a queued one, or a paused one --, oldest first. The rows, so
+def waiting_of(trip, operation: str | None = None) -> list[Job]:
+    """The live jobs of the trip, oldest first: a queued one, a paused one, a
+    running one, or a failed one that waits to be asked again (``retryable``,
+    the reconciler queues it when its moment has passed) -- of ``operation``
+    when it is named, of every operation when it is not (Q3, Q5). The rows, so
     that the service that advances the revision can name what it is about to
     take stale (``revision_advanced``)."""
+    rows = Job.objects.filter(trip_id=trip.pk)
+    if operation is not None:
+        rows = rows.filter(operation=operation)
     return list(
-        Job.objects.filter(trip_id=trip.pk, operation=operation)
-        .filter(status__in=(Status.QUEUED, Status.PAUSED))
-        .order_by("created_at", "pk")
+        rows.filter(
+            Q(status__in=(Status.QUEUED, Status.RUNNING, Status.PAUSED))
+            | Q(status=Status.FAILED, retryable=True)
+        ).order_by("created_at", "pk")
     )
 
 

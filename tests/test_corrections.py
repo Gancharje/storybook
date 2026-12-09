@@ -112,6 +112,18 @@ def exclude(book_or_trip, target_ref: str) -> dict:
     )
 
 
+def protect(book_or_trip, target_ref: str) -> dict:
+    """A protection, which takes nothing out of force and names the jobs it
+    takes stale."""
+    return corrections.create(
+        held(book_or_trip),
+        action="protect",
+        target_ref=target_ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+
+
 # --- What a command stores -------------------------------------------------------
 
 
@@ -619,6 +631,43 @@ def test_a_plan_a_command_named_is_never_reused(fresh):
 # --- A command names the jobs it took stale (SN3) ----------------------------------
 
 
+def live_job(trip, operation: str, status: str):
+    """A job of one layer, as the runner holds it in that state: the rows are
+    the runner's, written by hand for the test (the runner does not exist on
+    this lane)."""
+    from django.utils import timezone as django_timezone
+
+    from travelbook.jobs.models import Job
+
+    fields = {
+        "trip": trip,
+        "revision": trip.current_revision,
+        "operation": operation,
+        "input_hash": "a" * 64,
+        "max_attempts": 3,
+    }
+    if status == "running":
+        fields.update(
+            status="running",
+            attempts=1,
+            lease_owner="worker-1",
+            lease_expires_at=django_timezone.now() + timedelta(minutes=10),
+        )
+    elif status == "retry-waiting":
+        fields.update(
+            status="failed",
+            attempts=1,
+            error="the model refused the answer",
+            error_code="invalid_output",
+            retryable=True,
+            retry_after=django_timezone.now() + timedelta(minutes=1),
+            finished_at=django_timezone.now(),
+        )
+    else:
+        fields.update(status=status)
+    return Job.objects.create(**fields)
+
+
 def test_a_command_names_the_jobs_it_took_stale(book):
     """The command that ends the pending extraction names it, and the job is
     stale from the command's revision on (AC23)."""
@@ -636,6 +685,55 @@ def test_a_command_names_the_jobs_it_took_stale(book):
     assert receipt["jobs"] == [str(job.id)]
     job.refresh_from_db()
     assert job.status == "stale"
+
+
+def test_a_command_names_a_running_job_and_asks_the_boundary_again(book):
+    """A job that the command did not queue but that runs is live: the command
+    names it, and the interview asks its boundary again (Q3)."""
+    from django.utils import timezone as django_timezone
+
+    from travelbook.jobs.models import Job
+
+    mine.walk(book)  # the funnel's end asked for the extraction of the answers
+    row = Job.objects.get(trip=book.trip, operation="l4", status="queued")
+    Job.objects.filter(pk=row.pk).update(
+        status="running",
+        attempts=1,
+        lease_owner="worker-1",
+        lease_expires_at=django_timezone.now() + timedelta(minutes=10),
+    )
+    running = Job.objects.get(pk=row.pk)
+    receipt = protect(book, book.uploads[0])
+    assert receipt["jobs"] == [str(running.id)]
+    # What the route does with the receipt: the boundary of the interview is
+    # asked again for the answers the job covered (SN3, AC23).
+    asked = interview.boundary_again(book.trip, receipt)
+    assert "extraction" in asked
+
+
+def test_a_command_names_a_job_that_waits_for_its_retry(book):
+    """A job that failed and waits to be asked again is live: the command
+    names it, and the job is stale from the command's revision on (Q3)."""
+    from django.utils import timezone as django_timezone
+
+    from travelbook.jobs.models import Job
+
+    mine.walk(book)
+    row = Job.objects.get(trip=book.trip, operation="l4", status="queued")
+    Job.objects.filter(pk=row.pk).update(
+        status="failed",
+        attempts=1,
+        error="the model refused the answer",
+        error_code="invalid_output",
+        retryable=True,
+        retry_after=django_timezone.now() + timedelta(minutes=1),
+        finished_at=django_timezone.now(),
+    )
+    waiting = Job.objects.get(pk=row.pk)
+    receipt = protect(book, book.uploads[0])
+    assert receipt["jobs"] == [str(waiting.id)]
+    waiting.refresh_from_db()
+    assert waiting.status == "stale"
 
 
 def test_a_command_without_queued_jobs_names_none(book):
