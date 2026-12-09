@@ -806,6 +806,55 @@ def test_a_failed_attempt_keeps_its_number(analysed, trip):
 
 
 @runs_the_handler
+def test_an_attempt_number_the_column_cannot_hold_is_not_kept(analysed, trip):
+    """A number past what the ``attempt`` column holds is not kept, on an
+    accepted grouping as on a failed one, and not in the provenance either
+    (review v4, Q2); the last number the column holds is kept."""
+    assert grouping.attempt_kept(2) == 2
+    assert grouping.attempt_kept(grouping.MAX_KEPT_ATTEMPT) == grouping.MAX_KEPT_ATTEMPT
+    assert grouping.attempt_kept(1) is None
+    assert grouping.attempt_kept(0) is None
+    assert grouping.attempt_kept(grouping.MAX_KEPT_ATTEMPT + 1) is None
+    assert grouping.attempt_kept(True) is None
+    assert grouping.attempt_kept(None) is None
+    versions = {
+        "model_id": MODEL,
+        "prompt_version": "a" * 64,
+        "config_version": "c" * 64,
+    }
+    kept = grouping.record_failure(
+        trip,
+        failure={"code": "invalid_output", "message": "Refused.", "problems": []},
+        attempt=grouping.MAX_KEPT_ATTEMPT + 1,
+        **versions,
+    )
+    assert kept.attempt is None
+    over = grouping.MAX_KEPT_ATTEMPT + 1
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))), attempts=over, max_attempts=over + 1)
+    [failed] = Grouping.objects.filter(trip=trip, status=FAILED, failure__code="invalid_contract")
+    assert (failed.attempt, failed.failure["code"]) == (None, "invalid_contract")
+    second = run(trip, Gateway(grouped(analysed)), attempts=over, max_attempts=over + 1)
+    accepted = Grouping.objects.get(pk=second["grouping_id"])
+    assert accepted.attempt is None
+
+
+@runs_the_handler
+def test_a_job_past_the_cap_of_attempts_pays_for_no_new_call(analysed, trip):
+    """The runner caps the delivered attempts of a job (``max_attempts``): a
+    delivery past it is not the runner's own, and the handler pays for no new
+    call there (review v4, Q2). Nothing is kept for it: it is not a failure of
+    the grouping."""
+    gateway = Gateway(omitted(grouped(analysed)))
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, attempts=5, max_attempts=4)
+    assert (caught.value.code, caught.value.status) == ("attempt_over_cap", 422)
+    assert caught.value.details == {"attempts": 5, "max_attempts": 4}
+    assert gateway.calls == 0
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+@runs_the_handler
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     """An artifact asked from a photo for an object that lies in another: the
     validators say so on the answer, and the failure kept names the same

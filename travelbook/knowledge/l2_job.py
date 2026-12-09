@@ -65,6 +65,24 @@ class TooManyChunks(ApiError):
         )
 
 
+class AttemptOverCap(ApiError):
+    """The job's delivered attempts are past the cap the runner enforces
+    (``max_attempts``, the setting ``JOBS_MAX_ATTEMPTS``): a delivery the
+    runner itself would not have made. No new call is paid for it -- what
+    earlier attempts of this job already paid for is still used -- and it is
+    not a failure of the grouping, so nothing is kept for it."""
+
+    def __init__(self, attempts: int, cap: int):
+        super().__init__(
+            "attempt_over_cap",
+            f"The job was delivered for its {attempts}. attempt, past the {cap} the "
+            "runner schedules; no new call is paid for it.",
+            errors.UNPROCESSABLE,
+            {"attempts": attempts, "max_attempts": cap},
+            retryable=False,
+        )
+
+
 # --- What the gateway is given ----------------------------------------------
 
 
@@ -108,11 +126,16 @@ def _ask(completer: Completer, call: l2.Call, *, trip, job: Job, calls: list) ->
     The revision is read again under the lock of the trip row before the
     money is spent: an edit of the trip while an earlier chunk was on its way
     stops the job here, before the next call. The call itself is made outside
-    any transaction, as the gateway requires of a paid call."""
+    any transaction, as the gateway requires of a paid call. A job whose
+    delivered attempts are already past the cap the runner enforces
+    (``max_attempts``) pays for no new call here: the answer of a call this
+    job paid for is still used, what is missing is refused (review v4, Q2)."""
     if connection.in_atomic_block:
         raise RuntimeError(
             "a call of L2 is paid for outside any transaction; the handler was entered inside one"
         )
+    if job.attempts > job.max_attempts:
+        raise AttemptOverCap(job.attempts, job.max_attempts)
     revision = trips.revision_in_force(trip, expected_revision=job.revision)
     answer = completer(
         l2.build_prompt(call),
@@ -178,11 +201,14 @@ def _keep_failure(
 
     A conflict is not a failure of the grouping: the photos are not all
     analysed yet, the revision moved on or the trip went, and nothing is kept
-    for it. When the reason itself cannot be kept -- the database is gone, the
-    revision moved on during the call -- the error still goes to the runner,
-    which keeps its own.
+    for it. Nor is a refusal of the runner's own bookkeeping
+    (``AttemptOverCap``): no call was paid for it. When the reason itself
+    cannot be kept -- the database is gone, the revision moved on during the
+    call -- the error still goes to the runner, which keeps its own.
     """
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    if isinstance(error, AttemptOverCap):
         return
     with contextlib.suppress(Exception):
         grouping.record_failure(
@@ -329,6 +355,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
 __all__ = [
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
+    "AttemptOverCap",
     "TooManyChunks",
     "failure_of",
     "make_handler",

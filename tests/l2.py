@@ -277,11 +277,14 @@ def cover(assets: Sequence[str], groups: Sequence[Sequence[str]] | None = None, 
 @dataclass
 class Job:
     """A job as its handler sees it (``jobs.interface.Job``): its trip, the
-    revision it was made for, and the attempt. The job of L2 reads no payload."""
+    revision it was made for, the attempt, and the cap of attempts the runner
+    enforces. The job of L2 reads no payload."""
 
     trip: object
     revision: int = 1
     attempts: int = 1
+    max_attempts: int = 4
+    result: Mapping = field(default_factory=dict)
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     payload: Mapping = field(default_factory=dict)
 

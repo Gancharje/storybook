@@ -67,6 +67,19 @@ FAILED = Grouping.Status.FAILED
 WHOLE = "whole"
 CHUNKED = "chunked"
 
+# What the ``attempt`` column of a grouping holds at most
+# (``PositiveSmallIntegerField``).
+MAX_KEPT_ATTEMPT = 32767
+
+
+def attempt_kept(attempt: int | None) -> int | None:
+    """The attempt number the records keep: an attempt after the first, and
+    no more than the column holds -- anything else is not kept (review v4,
+    Q2). The attempt is not part of what identifies a grouping."""
+    if isinstance(attempt, int) and not isinstance(attempt, bool) and 1 < attempt <= MAX_KEPT_ATTEMPT:
+        return attempt
+    return None
+
 
 def versions_in_force(model_id: str | None = None) -> l2.Versions:
     """The versions a grouping counts under: the prompt as deployed, the
@@ -421,7 +434,7 @@ def apply(
             model_id=model_id,
             prompt_version=prompt_version,
             input_hash=input_hash,
-            attempt=attempt,
+            attempt=attempt_kept(attempt),
         )
         try:
             # One lock and one savepoint: the database refuses a second
@@ -448,7 +461,7 @@ def apply(
                     config_version=config_version,
                     # The attempt of the job, kept when there was more than
                     # one; it is not part of what identifies a grouping.
-                    attempt=attempt if isinstance(attempt, int) and attempt > 1 else None,
+                    attempt=attempt_kept(attempt),
                     snapshot=found.manifest(plan.chunks),
                 )
                 local = _write(trip, grouping, response, provenance_value)
@@ -557,7 +570,7 @@ def record_failure(
             model_id=model_id,
             prompt_version=prompt_version,
             config_version=config_version,
-            attempt=attempt if isinstance(attempt, int) and attempt > 1 else None,
+            attempt=attempt_kept(attempt),
             failure=dict(failure),
         )
 
@@ -831,9 +844,11 @@ __all__ = [
     "ACCEPTED",
     "CHUNKED",
     "FAILED",
+    "MAX_KEPT_ATTEMPT",
     "PRODUCER",
     "WHOLE",
     "Applied",
+    "attempt_kept",
     "GroupingBlocked",
     "Snapshot",
     "add_member",
