@@ -270,10 +270,12 @@ def retry(
     )
 
 
-def reachability_report() -> dict:
-    """The reachability report of the catalog: a stub that says it is not
-    evaluated, for every type (``artwork.reachability``)."""
-    return reachability.report()
+def reachability_report(evaluations) -> dict:
+    """The reachability report of the catalog, from the slot-coverage rows
+    the caller hands in (``travelbook.publishing.slot_coverage`` evaluates
+    them; ``artwork`` imports no publishing module) -- wrapped by
+    ``artwork.reachability``."""
+    return reachability.report(evaluations)
 
 
 __all__ = [

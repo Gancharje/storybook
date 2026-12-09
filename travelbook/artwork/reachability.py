@@ -1,36 +1,31 @@
-"""The reachability report of the catalog: a stub that says so.
+"""The reachability report of the catalog: the slot coverage the fixed
+template library reaches, evaluated by ``travelbook.publishing.slot_coverage``
+and handed in.
 
-"Registry-to-template reachability report must list exact supported/conditional
-types" (spec/04). Whether a type can reach a page depends on the fixed
-template library and on the profile of the provider, and the library does not
-exist before PR-23. So nothing is evaluated here, and this report says so for
-every one of the 39 types.
-
-There is no argument and no branch by which it says that a type is
-supported, reachable or ready. PR-25 gives the report the library and the
-profile and writes the evaluation; until then a reader of this report knows
-exactly one thing -- that it does not know.
+The architecture rules let ``artwork`` import no ``publishing`` module, so
+the evaluation cannot fetch the library itself: the caller hands the rows
+over, and this module reads nothing and decides nothing -- it wraps the
+rows into the report's shape and says plainly that they were evaluated.
+The statuses travel inside the rows; they are the coverage module's own
+definitions (``supported``: the provider this build has reaches the slot;
+``conditional``: a slot exists, its provider waits; ``unsupported``: no
+slot takes the type), and the test compares the report with the coverage
+report line by line, so the two cannot drift.
 """
 
 from __future__ import annotations
 
-from travelbook.catalog import registry
-
-NOT_EVALUATED = "not_evaluated"
-REASON = "Reachability is not evaluated: there is no fixed template library yet."
-
-
-def report() -> dict:
-    """The reachability of every type of the registry: not evaluated."""
-    return {
-        "evaluated": False,
-        "status": NOT_EVALUATED,
-        "reason": REASON,
-        "types": [
-            {"type": component_type, "status": NOT_EVALUATED}
-            for component_type in registry.entries()
-        ],
-    }
+SUPPORTED = "supported"
+CONDITIONAL = "conditional"
+UNSUPPORTED = "unsupported"
+STATUSES = (SUPPORTED, CONDITIONAL, UNSUPPORTED)
 
 
-__all__ = ["NOT_EVALUATED", "REASON", "report"]
+def report(evaluations) -> dict:
+    """The reachability of every type of the registry, from the coverage
+    rows the caller hands in; the rows are published unchanged, so the
+    report and the coverage report can be compared line by line."""
+    return {"evaluated": True, "status": "evaluated", "types": list(evaluations)}
+
+
+__all__ = ["CONDITIONAL", "STATUSES", "SUPPORTED", "UNSUPPORTED", "report"]

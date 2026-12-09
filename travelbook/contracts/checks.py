@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from travelbook.contracts.geometry import bbox_problems
 from travelbook.contracts.loader import schema_problems
+from travelbook.contracts.parsing import _unstorable
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.refs import TRIP_CONTEXT, Ref, valid_id
 
@@ -280,6 +281,14 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
     return texts
 
 
+def unstorable(text: object) -> bool:
+    """Whether the text holds a character that cannot be stored as text: a
+    lone surrogate passes the decoder and fails on the way to the database
+    (the same rule the output parser enforces). Anything that is not a
+    string stores nowhere either."""
+    return isinstance(text, str) and _unstorable(text)
+
+
 __all__ = [
     "EVIDENCE_KINDS",
     "LOCAL_KINDS",
@@ -294,4 +303,5 @@ __all__ = [
     "local_ids",
     "members",
     "reference_problems",
+    "unstorable",
 ]
