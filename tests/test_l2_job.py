@@ -271,6 +271,48 @@ def test_a_refusal_the_gateway_pauses_on_is_no_failure_of_the_grouping(
     assert Grouping.objects.filter(trip=trip).count() == 0
 
 
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="google:gemma@4-31b")
+def test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attempt(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(W1 of the integration review) The gateway had no place for the call
+    (``busy``): nothing was asked, nothing was written. The runner counts a
+    wait, not an attempt, and asks the job again at the wait it names -- so
+    the grouping keeps no failed row for it, and the page and the API may not
+    say the grouping failed."""
+    from travelbook.gateway import limiter
+    from travelbook.gateway.completer import make_completer
+    from tests.test_gateway_transport import Scripted
+    from travelbook.knowledge.models import Grouping
+
+    never_asked = Scripted()  # asked, it would fail loudly: no place, no call
+    gate = limiter.Limiter(vision=1, text=1, art=1)
+    with gate.place("text", seconds=30):  # the one place of the kind is taken
+        # The start registered l2; this test runs its own handler under the name.
+        job_registry._handlers.pop("l2", None)
+        handlers(
+            l2_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l2"
+        )
+        Corpus(world, trip, photos, 2)
+        job, made = services.enqueue(trip, operation="l2")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+
+        row = support.fresh(job)
+        # The wait costs no attempt: the count stands, and the wait is counted
+        # on the job; the job is asked again at the wait it was named.
+        assert (row.status, row.attempts, row.waits, row.retryable) == (
+            Status.FAILED,
+            1,
+            1,
+            True,
+        )
+        assert row.error_code == "busy"
+        assert row.retry_after is not None
+        assert Grouping.objects.filter(trip=trip).count() == 0
+        assert never_asked.requests == []
+
+
 def checkpointed_handler(gateway):
     """The handler as ``register`` wires it: the runner's own checkpoint and
     pause."""

@@ -1892,9 +1892,11 @@ who moves the trip on to grouping; a layer changes no phase. The component
 requests of a superseded grouping stay `candidate` and point at topics that
 are retracted now: naming them is PR-19's integration, none is invented
 here. A refusal the gateway counts as a wait (`busy`, `attempt_underway`)
-is not an attempt of the job; whether a failed grouping should be kept for
-it is PR-07's to decide — the runner re-queues with a wait, and the layer
-keeps no failure for a pause. The measured tokens and the reserve against a
+is not an attempt of the job, and the layer keeps no failure of the grouping
+for it either: the call was never made, the runner counts the wait, gives the
+attempt count back and asks the job again at the wait it names — a page may
+not say the grouping failed while nothing was asked (W1 of the integration
+round, as PR-08 keeps its own). The measured tokens and the reserve against a
 verified context are PR-32's live gate.
 
 **Consequences.** A corpus that fits no chunk and an index that fits no

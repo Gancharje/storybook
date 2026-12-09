@@ -48,7 +48,7 @@ from travelbook.core.refs import LocalIds, Ref
 from travelbook.gateway.interface import Answer, Completer, Prompt, Validator, response_format
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
-from travelbook.jobs.runner import PAUSE_CODES
+from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.knowledge import analysis, grouping, l2, services
 from travelbook.knowledge.models import Grouping
 from travelbook.trips import services as trips
@@ -237,7 +237,11 @@ def _keep_failure(
     (``AttemptOverCap``): no call was paid for it. Nor is a refusal the
     gateway pauses the job on (``PAUSE_CODES``): nothing was paid that the
     job could use, the runner pauses it with the reason, and no grouping
-    failed for it (the integration of PR-09 onto PR-07). When the reason
+    failed for it (the integration of PR-09 onto PR-07). Nor is a wait of the
+    gateway (``WAIT_CODES`` -- no place among the calls in flight, another
+    attempt of the same call still out): the call was never made, the runner
+    counts a wait and asks the job again at the wait it names, so no grouping
+    failed for it either (as the base's L1 keeps its own). When the reason
     itself cannot be kept -- the database is gone, the revision moved on
     during the call -- the error still goes to the runner, which keeps its
     own.
@@ -247,6 +251,8 @@ def _keep_failure(
     if isinstance(error, AttemptOverCap):
         return
     if isinstance(error, ApiError) and error.code in PAUSE_CODES:
+        return
+    if isinstance(error, ApiError) and error.code in WAIT_CODES:
         return
     with contextlib.suppress(Exception):
         grouping.record_failure(
