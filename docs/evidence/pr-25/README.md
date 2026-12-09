@@ -4,7 +4,8 @@ Branch `tb/pr-25-template-coverage` (lane W25), on top of the fixed
 PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
 `docs/decisions.md`, amended after each independent review: rulings
 G1–G9 (the first), J1–J8 (the second), K1–K7 and MG1–MG3 (the third,
-with the merge of PR-24) and N1–N10 (the fourth).
+with the merge of PR-24) and N1–N10 (the fourth); P1–P8 of the sixth
+round close the fifth review (records and tests only).
 
 ## What is here
 
@@ -225,6 +226,54 @@ copy, one pytest process at a time:
   tests); `python -I tools/check_engineering_kit.py .` — PASS.
 - `python -m tests.tools.slot_coverage | diff -
   docs/evidence/pr-25/coverage-report.txt` — no difference.
+- Full suite: not run locally, for CI (the rule change of 2026-12-08
+  22:10).
+
+## Commands and results (the sixth round, rulings P1–P8)
+
+One commit per ruling, on the fifth-round records `2acc8f2`, records
+last: P4 `65580f2` (the ink reader test pins a nested group's width,
+1.2 inside the 0.4, and a line with its own width, 0.2 — expected
+{0.2, 0.4, 0.72, 1.2}), P5 `ac8e034` (the palette test pins
+`MUST_CARRY_IDS` to the whole palette), P6 `13941cf` (the dedicated
+refusal-case map is true and resolved — every value is looked up, so a
+renamed test fails it; its `missing_template_file` row had named a
+golden-only test that existed nowhere), P7 `ebd81f5` (the
+duplicate-of-empty fixture carries no orphan slot; the orphan rule is
+open for PR-28, one line in "Left open" above and in ADR-0056), P8
+`0914d4d` (the pixel minima of the panorama section above stand exact —
+3921.26 and 3590.55 px wide at 300 ppi, the integers named as rounded;
+the must-carry comment names PR-25's reviews; the placed-decor z of P8
+was found already the passed-in one since N9 — no change), and the
+records P1–P3 last (this README, PROGRESS and ADR-0056 true for the
+final head: the `no_map` passage marked superseded by amendment 2 item
+4, amendment 5 item 1 naming ADR-0052 §9 as superseded). Red first for
+P4: the new literal SVG failed under each temporary mutation of the
+reader — the group's own-name lookup dropped, then the pass-down
+dropped ({0.0, 0.2} against {0.2, 0.4, 0.72, 1.2} both times) — both
+reverted before the commit. P6 was seen red with its resolution alone
+(`KeyError` on the dangling name) before the name was corrected. From
+the working copy, one pytest process at a time:
+
+- `bash lanes/t.sh W25 tests/test_templates_library.py
+  tests/test_templates_capacity.py tests/test_templates_topics.py
+  tests/test_templates_book_pages.py
+  tests/test_templates_contact_sheet.py
+  tests/test_templates_reference_render.py tests/test_artwork.py
+  tests/test_architecture.py tests/test_contracts.py
+  tests/test_core_refs.py tests/test_migrations.py
+  tests/test_editorial_apply.py -q` — 817 passed, exit 0 (817 before
+  the round; P4–P6 extended existing tests, added none).
+- `python -m ruff check .` — exit 0; `python -m ruff format --check .`
+  — exit 0 (251 files).
+- `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
+  --dry-run` — "No changes detected", exit 0.
+- `python -I tools/test_check_engineering_kit.py` — OK, exit 0;
+  `python -I tools/check_engineering_kit.py .` — PASS.
+- `python -m tests.tools.slot_coverage | diff -
+  docs/evidence/pr-25/coverage-report.txt` — no difference.
+- `docs/dependencies.md`: nothing added (the merge order 21, 24 of N7
+  stands).
 - Full suite: not run locally, for CI (the rule change of 2026-12-08
   22:10).
 

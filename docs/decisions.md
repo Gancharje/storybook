@@ -1670,7 +1670,13 @@ where it disagrees with the card.
    to the same subject) and `process` (a 1:2 process column, the shape the
    I08 contract names, beside a note column). M01 carries the V11 map and
    its caption; the `no_map` choice carries the textual place names, which
-   is the contract's own fallback for an unknown geography. D01P pairs the
+   is the contract's own fallback for an unknown geography. (Superseded by
+   amendment 2 item 4, in the evidence README's words -- the sixth round's
+   P2: M01 declares `with_notes`, `map_only` and `places_only`; the map
+   prints without notes and the page without a map carries the textual
+   place names, `places` taking T09, the contract's type for a confirmed
+   place, with T02 recorded as the fallback for an unknown geography.)
+   D01P pairs the
    V12 artifact with a photo; `photos_only` is the choice without the
    artifact. P01 opening (title, optional subtitle, optional meta line;
    the `simple` choice is a centered title alone), P02 closing (a T10
@@ -1952,7 +1958,10 @@ Rulings N1-N10 of `zcode-env/reviews/pr-25-review-v4.md` bind this record.
    twenty of the golden and PR-24's pages, so a package without S08.json
    started and ``template("S08")`` was None -- the defect PR-24's D1
    closed for its own pages, reopened by the eleven documents this
-   record's decision 1 added. A file missing from the list stops the
+   record's decision 1 added. The golden-only must-carry this supersedes
+   is ADR-0052 section 9's, not ADR-0053's (the sixth round's P3): a
+   later ADR amends an earlier one, and ADR-0052's own text stays as
+   PR-23's lane wrote it. A file missing from the list stops the
    start with `missing_template_file`.
 2. The tool-name correction (N5, the reviewer's answer): the production
    module `travelbook/publishing/slot_coverage` and the tool's name
@@ -1992,6 +2001,20 @@ and tests only.
    holds its `note` slot as an orphan (the schema gives a page no empty
    slot list, so the first variant carries it now), and the rule itself
    is PR-28's to add.
+2. The lows, one line each (P4, P5, P6, P8): the ink reader test gains a
+   nested group (1.2 inside the 0.4) and a line with its own width (0.2)
+   and expects {0.2, 0.4, 0.72, 1.2}, red first under the two temporary
+   mutations of the reader; the palette test pins `MUST_CARRY_IDS` to the
+   whole palette; the dedicated refusal-case map is true and resolved --
+   every value is looked up, so a renamed test fails it; the panorama's
+   pixel minima stand exact (3921.26 and 3590.55 px wide at 300 ppi,
+   item 2 of amendment 2 above) with the integers named as rounded, the
+   must-carry comment names PR-25's reviews, and the placed-decor z of
+   P8 was found already the passed-in one -- true since the fifth round's
+   N9, no change made. The `no_map` passage of decision 1 is superseded
+   by amendment 2 item 4 (P2, the README's words), and amendment 5
+   item 1 names ADR-0052 section 9 as superseded (P3; ADR-0052's own
+   text is not rewritten).
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
