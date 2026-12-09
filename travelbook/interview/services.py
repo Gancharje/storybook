@@ -1078,8 +1078,15 @@ def boundary_again(trip, receipt: dict[str, Any]) -> dict[str, Any]:
     """The command of the person that took pending extractions stale asks the
     boundary of the interview again (SN3, AC23): the answers the staled jobs
     covered wait for the extraction they were promised, now at the revision
-    the command made. The receipt of the command gains the state of the
-    extractions under ``extraction`` when the boundary was asked.
+    the command made. The session is the interview of the trip the command
+    named (L6) -- one interview stands for a trip, and its answers are the
+    ones the staled extraction covered. The receipt of the command gains the
+    state of the extractions under ``extraction`` when the boundary was asked.
+
+    The re-ask also fires when the command named only a job of another layer:
+    the boundary names the answers, and the run of the extraction finds
+    nothing uncovered and asks no call -- one row and one worker run, no paid
+    call (the third review's answer, recorded in ADR-0044).
 
     Nothing is asked when the command took no job stale, and nothing for a
     trip without an interview. Called by the route of the commands, inside its
@@ -1089,7 +1096,7 @@ def boundary_again(trip, receipt: dict[str, Any]) -> dict[str, Any]:
     """
     if not receipt.get("jobs"):
         return receipt
-    session = Session.objects.filter(trip_id=trip.pk).first()
+    session = getattr(trip, "interview", None)
     if session is None:
         return receipt
     receipt["extraction"] = l4_job.boundary(trip, session)

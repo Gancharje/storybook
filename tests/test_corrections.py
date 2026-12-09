@@ -991,6 +991,27 @@ def test_a_command_names_the_live_jobs_of_every_layer(book):
     assert "extraction" in asked
 
 
+def test_the_re_ask_takes_the_interview_of_the_trip_and_fires_for_any_layer(book):
+    """The boundary is asked again through the interview of the trip the
+    command named, whatever layer the named job runs (SN3, Q5, L6): the state
+    of the extractions answers for the trip's own answers. A job of another
+    layer alone is named all the same -- it costs one row and one worker run,
+    and no call, for nothing of the boundary is left uncovered when nothing
+    was given."""
+    from travelbook.interview.models import Session
+    from travelbook.jobs.models import Job
+
+    Session.objects.create(trip=book.trip)  # the interview the trip stands in
+    l1 = live_job(book.trip, "l1", "queued")
+    receipt = protect(book, book.uploads[0])
+    assert receipt["jobs"] == [str(l1.id)]
+    asked = interview.boundary_again(book.trip, receipt)
+    assert "extraction" in asked
+    assert asked["extraction"]["pending"] == 0  # nothing uncovered: no call
+    [made] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert made.payload["answers"] == []  # the boundary of the trip's interview
+
+
 def test_the_waiting_jobs_are_read_after_the_revision_is_taken(book, monkeypatch):
     """The live jobs are named under the lock of the trip: read after the
     revision in force is taken, so that a job asked for between the two reads
