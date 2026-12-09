@@ -598,11 +598,18 @@ class BudgetGuard:
                 if raw is None:
                     pass  # nothing was reported: the fate of the cost is unknown
                 else:
+                    # (ruling V6 of the second review) A cost is a finite
+                    # non-negative amount: a figure that parses but is not
+                    # one is unreadable, and the settlement stays unknown.
                     try:
-                        actual = Decimal(str(raw)).quantize(CENTS)
-                        unknown = False
+                        parsed = Decimal(str(raw))
                     except (InvalidOperation, TypeError, ValueError):
-                        self._unreadable(call, "the cost it reported is not a figure")
+                        parsed = None
+                    if parsed is not None and parsed.is_finite() and parsed >= 0:
+                        actual = parsed.quantize(CENTS)
+                        unknown = False
+                    else:
+                        self._unreadable(call, "the cost it reported is not a figure of money")
             else:
                 self._unreadable(call, "the attempt has not ended")
                 status = Status.UNKNOWN

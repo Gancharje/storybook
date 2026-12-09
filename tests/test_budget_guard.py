@@ -425,6 +425,27 @@ def test_a_settle_never_raises_and_leaves_no_hold(caps):
     assert budget.unended() == [ModelCall.objects.get(pk=unended_call.pk)]
 
 
+def test_a_figure_that_is_not_finite_or_is_negative_is_unreadable(caps):
+    """(ruling of the second review, V6) A figure that parses but is not a
+    finite non-negative amount is not a cost: the settlement is unknown, the
+    reservation stays charged, and nothing is spent, freed or frozen."""
+    guard = budget.BudgetGuard()
+    for figure in (D("NaN"), D("-0.01"), D("Infinity")):
+        call = row()
+        guard.reserve(call)
+        ModelCall.objects.filter(pk=call.pk).delete()  # the mapping is all the guard reads
+
+        guard.settle(call, {"status": "succeeded", "cost_known": True, "actual_cost_usd": figure})
+
+        ledger = budget.current()
+        assert (ledger.reserved_usd, ledger.unknown_usd, ledger.spent_usd) == (
+            0,
+            D("0.125"),
+            0,
+        )
+        assert ledger.frozen is False
+
+
 def test_an_attempt_that_cost_more_than_its_reservation_freezes_spending(caps):
     guard = budget.BudgetGuard()
     call = row(estimate="0.00040000")
