@@ -89,6 +89,7 @@ def test_without_the_fonts_the_bound_is_the_fallback(tmp_path):
         assert measure.text_width("Шли лесом", 10.0) == 9 * LETTER_MAX * 10.0
 
 
+@pytest.mark.skipif(not _FONTS_FETCHED, reason="the pinned fonts are not fetched on this machine")
 def test_the_root_is_read_through_the_settings():
     # The fonts of the default root measure; an empty root named in the
     # settings does not -- the setting is what drives the measure. The
@@ -142,6 +143,7 @@ def test_the_check_is_silent_outside_the_production_profile():
     assert font_measure(None) == []
 
 
+@pytest.mark.skipif(not _FONTS_FETCHED, reason="the pinned fonts are not fetched on this machine")
 def test_the_check_yields_e001_when_only_the_bold_face_is_missing(tmp_path):
     import shutil
 
