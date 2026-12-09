@@ -387,10 +387,13 @@ class Requests:
 
 class Scripted:
     """The ``complete`` of the gateway, for a flow. Answers are fed per
-    ``(operation, selector)`` and are used one per call, in order. A job that
-    asks for the same selector again gets the answer it already had; a call
-    that was refused or failed left nothing stored, so a retried job is
-    answered anew, as PR-06 numbers the attempts of a logical call per run."""
+    ``(operation, selector)`` and are used one per call, in order. Within one
+    run of a job, a call that asks for the same selector again gets the
+    answer that run already had; every other run of the same job -- a retry
+    as much as a redelivery -- is asked and answered anew, for PR-06 numbers
+    the attempts of a logical call per run and a run stores its answer for
+    itself alone. What was refused or failed left nothing stored in any
+    case."""
 
     REFUSAL = "The output does not satisfy the contract."
 
@@ -409,7 +412,14 @@ class Scripted:
         self.answers.setdefault((operation, selector), []).extend(outputs)
 
     def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
-        key = (job.id if job is not None else None, prompt.operation, prompt.selector)
+        # The replay is per run: the attempts of a logical call are numbered
+        # per run (PR-06), so a second run of the same job is a second call.
+        key = (
+            job.id if job is not None else None,
+            job.attempts if job is not None else None,
+            prompt.operation,
+            prompt.selector,
+        )
         if key in self.calls:
             return self.calls[key]
         outputs = self.answers.get((prompt.operation, prompt.selector))

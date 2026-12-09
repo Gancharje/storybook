@@ -959,6 +959,25 @@ def test_a_repair_that_only_adds_its_citation_gets_its_own_review(world, trip, s
     assert approval.input_hash != found.manuscript_hash
 
 
+def test_a_retry_of_a_job_is_answered_anew_even_when_a_run_stored_an_answer():
+    """The stand-in replays per run, not per job: within one run of a job the
+    answer that run already had comes back, and every other run -- a retry as
+    much as a redelivery -- is asked and answered anew, for PR-06 numbers the
+    attempts of a logical call per run. What one run paid is stored nowhere
+    for the next; the handlers find their step's effect in the rows."""
+    model = jobs_standin.Scripted({("l5_write", "global"): [written.the_first(), another_title()]})
+    prompt = SimpleNamespace(operation="l5_write", selector="global")
+    job = SimpleNamespace(id="job-1", attempts=1)
+    call = lambda: model(prompt, trip=None, job=job, validate=lambda _output: [])
+    first = call()
+    assert call() is first  # re-entry inside one run: the run's own answer
+    assert model.asked == [("l5_write", "global")]
+    job.attempts = 2  # the runner numbers every run: the retry asks again
+    second = call()
+    assert second.data is not first.data
+    assert model.asked == [("l5_write", "global"), ("l5_write", "global")]
+
+
 def test_two_overlapping_first_writes_still_ask_for_the_review(runner):
     """Two workers, the first writes: the worker of the second unit decides
     the round's end on the rows as they stand after its own write -- the
