@@ -327,12 +327,18 @@ def test_a_method_the_route_does_not_have_is_405_and_names_the_allowed_ones(peop
     maria, _peter = people
     trip = services.create_trip(maria, language="en", consent=True)
     client = api(maria)
-    response = client.delete(f"/api/v1/trips/{trip.id}", **{"HTTP_X_CSRFTOKEN": token(client)})
-    assert response.status_code == 405
-    # ``HEAD`` and ``OPTIONS`` are answered by the base class of every view.
-    assert response["Allow"] == "GET, HEAD, OPTIONS"
-    assert response.json()["code"] == "method_not_allowed"
+    csrf = {"HTTP_X_CSRFTOKEN": token(client), "HTTP_IDEMPOTENCY_KEY": "any-change"}
+    # The route of one trip reads it and deletes it (PR-30); the rest is 405.
+    for method in ("put", "patch", "post"):
+        response = getattr(client, method)(
+            f"/api/v1/trips/{trip.id}", data="", content_type="application/json", **csrf
+        )
+        assert response.status_code == 405
+        # ``HEAD`` and ``OPTIONS`` are answered by the base class of every view.
+        assert response["Allow"] == "DELETE, GET, HEAD, OPTIONS"
+        assert response.json()["code"] == "method_not_allowed"
     assert Trip.objects.count() == 1
+    assert Trip.objects.get(pk=trip.id).active is True
 
 
 def test_an_unknown_page_is_404_in_html():

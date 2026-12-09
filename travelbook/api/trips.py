@@ -39,10 +39,20 @@ class TripsView(ApiView):
 
 
 class TripView(ApiView):
-    """``GET``: one trip of the caller."""
+    """``GET``: one trip of the caller. ``DELETE``: delete it — tombstone,
+    cancel of its jobs, cleanup of its files (PR-30, spec/02). The key of the
+    request is the ``Idempotency-Key`` header, as for every change of a trip."""
 
     def get(self, request, trip_id, *args, **kwargs):
         return JsonResponse(services.trip_detail(services.get_trip(request.user, trip_id)))
+
+    def delete(self, request, trip_id, *args, **kwargs):
+        answer = services.delete_trip(
+            request.user,
+            trip_id,
+            idempotency_key=request.headers.get("Idempotency-Key"),
+        )
+        return answered(answer)
 
 
 # --- Photos (PR-04) ---

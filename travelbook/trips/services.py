@@ -58,7 +58,7 @@ from travelbook.core.storage import (
     parse_key,
 )
 from travelbook.jobs import services as jobs
-from travelbook.trips import images
+from travelbook.trips import cleanup, images
 from travelbook.trips.limits import Limits, as_json, current, load
 from travelbook.trips.models import (
     PHASE_MOVES,
@@ -865,6 +865,55 @@ def assets_page(user, trip_id, *, limit=None, cursor=None) -> dict:
     }
 
 
+# --- The end of a trip (PR-30) -------------------------------------------------------
+
+DELETION_MESSAGE = "The trip was deleted and is gone for everybody, including you."
+
+
+def _deleted(trip: Trip) -> Answer:
+    """The change of a deletion: the jobs of the trip are stopped first, then
+    the trip is tombstoned, and the keys of its private files are collected
+    while its row is still locked. Runs inside the transaction of
+    ``answer_request``, under the lock of the trip: an upload or another
+    change either came before it and is swept with the rest, or waits and
+    then finds the trip gone."""
+    stopped = jobs.cancel_all(trip)
+    keys = cleanup.files_of(trip.pk)
+    now = timezone.now()
+    trip.active = False
+    trip.deleted_at = now
+    trip.save(update_fields=["active", "deleted_at", "updated_at"])
+    transaction.on_commit(
+        lambda: cleanup.purge(LocalStorage(settings.MEDIA_ROOT_PRIVATE), keys)
+    )
+    return Answer(200, {"trip_id": str(trip.id), "deleted": True, "jobs_canceled": stopped})
+
+
+def delete_trip(user, trip_id, *, idempotency_key) -> Answer:
+    """Delete the caller's trip (spec/02: ``DELETE /trips/{id}`` — tombstone,
+    cancel, cleanup).
+
+    Its jobs that have not ended are stopped first: a queued one never runs,
+    a paused one stays stopped, a running one is fenced — its worker's
+    checkpoints and its finish are refused from the moment of the deletion,
+    and its result, if any comes, is not kept. Then the trip is tombstoned:
+    out of every answer from that moment, for its owner as well. The photos
+    stay as rows beside it — the database refuses to take an asset but with
+    its trip — and their files, with everything a registered collector of
+    another module lists, are taken out of the private storage once the
+    deletion is committed. The money the ledger recorded stays: the totals of
+    the ledger are never recomputed, and what a call's row holds leaves only
+    with the trip it was made for.
+
+    The request names the ``Idempotency-Key`` header, as every change of a
+    trip does. Its answer is kept like any other, and can never be replayed:
+    a second request, under the same key or another, finds no trip to answer
+    for and gets the one 404 that says nothing — the trip of nobody.
+    """
+    return answer_request(user, trip_id, _idempotency_key(idempotency_key),
+                          _fingerprint("delete_trip"), _deleted)
+
+
 __all__ = [
     "CONSENT_MESSAGE",
     "LANGUAGE_CODES",
@@ -879,6 +928,7 @@ __all__ = [
     "assets_page",
     "assets_ready",
     "create_trip",
+    "delete_trip",
     "file_url",
     "get_trip",
     "idempotency_key",

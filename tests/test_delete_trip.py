@@ -1,0 +1,426 @@
+"""The end of a trip (PR-30): ``DELETE /api/v1/trips/{id}`` — the tombstone,
+the cancellation of its jobs, and the cleanup of its private files — and the
+races of a deletion with what is still running.
+
+The order is the contract's: the jobs of the trip that have not ended are
+stopped first (a queued one never runs, a running one is fenced, its worker
+keeps nothing), then the trip is tombstoned and is out of every answer — for
+its owner as well — and once the deletion is committed, its files go, the
+photos' and whatever a collector of a later pull request lists. What the
+ledger recorded stays. The trips of the same person and of everybody else are
+untouched, and a second owner can delete and stop nothing of the first.
+"""
+
+import threading
+import uuid
+from decimal import Decimal
+
+import pytest
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import Client
+
+from tests import test_jobs_support as support
+from tests.tools import make_photos as m
+from travelbook.core.storage import InvalidKey, LocalStorage, new_key
+from travelbook.gateway.models import BudgetLedger, ModelCall, Status
+from travelbook.jobs import reconcile, runner, tasks
+from travelbook.jobs import services as jobs
+from travelbook.jobs.models import Job
+from travelbook.trips import cleanup, services
+from travelbook.trips.models import Asset, Trip
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+PHRASE = "a passphrase chosen for a test account"
+User = get_user_model()
+JSON = "application/json"
+
+# The fixtures of the jobs tests, found in this module's namespace.
+broker, frozen, handlers = support.broker, support.frozen, support.handlers
+
+NOTHING = {"requeued": 0, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
+
+
+@pytest.fixture
+def cleanup_registry(monkeypatch):
+    """The collectors a test registers are gone when the test ends."""
+    before = dict(cleanup._collectors)
+    yield cleanup
+    cleanup._collectors.clear()
+    cleanup._collectors.update(before)
+
+
+def api(user=None) -> Client:
+    client = Client(enforce_csrf_checks=True)
+    if user is not None:
+        client.force_login(user)
+    return client
+
+
+def token(client) -> str:
+    assert client.get("/api/v1/trips").status_code in (200, 401)
+    return client.cookies[settings.CSRF_COOKIE_NAME].value
+
+
+def photo(user, trip, name="landscape.jpg") -> dict:
+    answer = services.add_assets(
+        user, trip.id, [_File(name, m.fixture(name))], idempotency_key=str(uuid.uuid4())
+    )
+    assert answer.status == 201
+    return answer.body["accepted"][0]
+
+
+class _File:
+    def __init__(self, name, data):
+        self.name, self.size, self._data = name, len(data), data
+
+    def read(self, count=-1):
+        return self._data if count < 0 else self._data[:count]
+
+
+def stored(root):
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
+
+
+def rules_limit():
+    from travelbook.trips import rules
+
+    return rules.TRIPS_PER_OWNER
+
+
+# --- The deletion of one's own trip ---------------------------------------------------
+
+
+def test_the_owner_deletes_the_trip_and_nothing_of_it_answers_anymore(
+    trip, private_media
+):
+    owner = trip.owner
+    photo(owner, trip, "landscape.jpg")
+    photo(owner, trip, "portrait.png")
+    assert len(stored(private_media)) == 6  # two photos, three files each
+    client = api(owner)
+    csrf = token(client)
+    response = client.delete(
+        f"/api/v1/trips/{trip.id}",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body == {"trip_id": str(trip.id), "deleted": True, "jobs_canceled": 0}
+
+    # The tombstone: out of every answer, for the owner as well.
+    row = Trip.objects.get(pk=trip.id)
+    assert (row.active, row.deleted_at is not None) == (False, True)
+    assert client.get(f"/api/v1/trips/{trip.id}").status_code == 404
+    assert client.get(f"/api/v1/trips/{trip.id}/assets").status_code == 404
+    assert client.get(f"/api/v1/trips/{trip.id}/jobs").status_code == 404
+    assert client.get(f"/trips/{trip.id}/").status_code == 404
+    key_of = Asset.objects.filter(trip=trip).first().thumbnail_key
+    assert client.get(f"/trips/{trip.id}/files/{key_of}").status_code == 404
+
+    # The photos are rows beside the tombstone; their files are gone.
+    assert Asset.objects.filter(trip=trip).count() == 2
+    assert stored(private_media) == []
+
+
+def test_a_deleted_trip_does_not_count_at_the_quota_of_its_owner(trip):
+    owner = trip.owner
+    for _ in range(rules_limit() - 1):
+        services.create_trip(owner, language="en", consent=True)
+    assert Trip.objects.filter(owner=owner, active=True).count() == rules_limit()
+    services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    # The tombstone does not count: the place it held is free at once.
+    fresh = services.create_trip(owner, language="en", consent=True)
+    assert Trip.objects.filter(owner=owner, active=True).count() == rules_limit()
+    assert fresh.active is True
+
+
+def test_the_deletion_needs_the_token_and_the_key_of_a_change(trip):
+    owner = trip.owner
+    client = api(owner)
+    assert (
+        client.delete(
+            f"/api/v1/trips/{trip.id}", HTTP_X_CSRFTOKEN=token(client)
+        ).status_code
+        == 400
+    )
+    without_token = Client(enforce_csrf_checks=True)
+    without_token.force_login(owner)
+    assert (
+        without_token.delete(
+            f"/api/v1/trips/{trip.id}", HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4())
+        ).status_code
+        == 403
+    )
+    assert Trip.objects.get(pk=trip.id).active is True
+
+
+def test_the_deletion_is_answered_once_and_a_second_ask_is_404(trip):
+    owner = trip.owner
+    client = api(owner)
+    csrf = token(client)
+    first = client.delete(
+        f"/api/v1/trips/{trip.id}",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="the-only-deletion",
+    )
+    assert first.status_code == 200
+    again = client.delete(
+        f"/api/v1/trips/{trip.id}",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY="the-only-deletion",
+    )
+    other_key = client.delete(
+        f"/api/v1/trips/{trip.id}",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert again.status_code == other_key.status_code == 404
+    assert again.json() == other_key.json()
+
+
+# --- The jobs of the trip are stopped first ---------------------------------------------
+
+
+def test_the_deletion_stops_the_jobs_of_the_trip_whatever_their_state(
+    trip, broker, frozen, handlers
+):
+    owner = trip.owner
+    queued_job = support.queued(trip, handlers(support.ok))
+    paused_job = support.queued(trip, handlers(support.ok))
+    jobs.pause(trip, paused_job.pk, "The budget has no room for this call.")
+    waiting = support.queued(trip, handlers(support.boom))
+    tasks.run(str(waiting.pk))  # fails once, waits for another attempt
+    assert support.fresh(waiting).status == "failed"
+
+    answer = services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.body["jobs_canceled"] == 3
+    for job in (queued_job, paused_job, waiting):
+        assert support.fresh(job).status == "canceled"
+    # A message that was already on its way delivers nothing: the worker
+    # claims nothing of a deleted trip.
+    assert broker
+    for job_id in broker:
+        assert tasks.run(job_id) is None
+    assert reconcile.reconcile(now=frozen.at) == NOTHING
+
+
+def test_a_running_job_is_fenced_by_the_deletion_and_keeps_nothing(
+    trip, private_media, broker, handlers
+):
+    """The stop/deletion race: the worker is in the middle of its handler
+    when the owner deletes the trip. The deletion does not wait for it — the
+    worker is fenced: it can keep nothing, finish nothing, and the trip stays
+    deleted whatever the handler does afterwards."""
+    started = threading.Event()
+    release = threading.Event()
+
+    def mid_run(job):
+        started.set()
+        release.wait(timeout=30)
+        # What the fence says to a worker that lost its job: the checkpoint
+        # is refused, and the conflict stops the handler.
+        jobs.checkpoint(job, {"partial": "what the paid call gave"})
+
+    operation = handlers(mid_run)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    assert started.wait(timeout=30)
+    assert support.fresh(job).status == "running"
+
+    answer = services.delete_trip(trip.owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.body["jobs_canceled"] == 1
+    canceled = support.fresh(job)
+    assert canceled.status == "canceled" and canceled.result == {}
+
+    release.set()
+    worker.join(60)
+    assert not worker.is_alive()
+    assert worker.outcome == runner.FENCED
+    # Nothing was kept, nothing was retried, and the trip stays deleted.
+    assert support.fresh(job).status == "canceled"
+    assert support.fresh(job).result == {}
+    assert Trip.objects.get(pk=trip.pk).active is False
+    assert stored(private_media) == []
+
+
+# --- The deletion and an upload race ------------------------------------------------------
+
+
+def test_an_upload_that_runs_after_the_deletion_stores_nothing_and_leaves_no_file(
+    trip, private_media
+):
+    """An upload that reaches the trip after the deletion finds it gone: 404,
+    no row, no file — the request leaves nothing behind to clean up. (The
+    other order — the upload commits, then the deletion takes its files — is
+    the first test of this module.)"""
+    arrived = threading.Event()
+    proceed = threading.Event()
+
+    def late_upload():
+        arrived.set()
+        proceed.wait(timeout=30)
+        try:
+            return services.add_assets(
+                trip.owner,
+                trip.id,
+                [_File("late.jpg", m.fixture("landscape.jpg"))],
+                idempotency_key=str(uuid.uuid4()),
+            )
+        except Exception as error:
+            return error
+
+    worker = support.in_background(late_upload)
+    assert arrived.wait(timeout=30)
+    services.delete_trip(trip.owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    proceed.set()
+    worker.join(60)
+    assert not worker.is_alive()
+    outcome = worker.outcome
+    assert isinstance(outcome, services.ApiError) and outcome.status == 404
+    assert Trip.objects.get(pk=trip.pk).active is False
+    assert Asset.objects.count() == 0
+    assert stored(private_media) == []
+
+
+# --- What the ledger recorded stays -------------------------------------------------------
+
+
+def test_the_ledger_keeps_what_the_trip_spent(trip, frozen):
+    moment = frozen.at
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l5_review",
+        input_hash="a" * 64,
+        max_attempts=3,
+        status="succeeded",
+        attempts=1,
+        started_at=moment,
+        finished_at=moment,
+    )
+    call = ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model="deepseek:v4@flash",
+        request_fingerprint="b" * 64,
+        prompt_version="c" * 64,
+        config_version="synthetic-test-snapshot-1",
+        estimated_cost_usd=Decimal("0.01000000"),
+        actual_cost_usd=Decimal("0.00800000"),
+        status=Status.SUCCEEDED,
+        reserved_at=moment,
+        settled_at=moment,
+    )
+    ledger = BudgetLedger.objects.create(
+        pk=1, singleton=1, spent_usd=Decimal("0.00800000"), paid_attempts=1, logical_calls=1
+    )
+
+    services.delete_trip(trip.owner, trip.id, idempotency_key=str(uuid.uuid4()))
+
+    kept = BudgetLedger.objects.get(pk=1)
+    assert kept.spent_usd == ledger.spent_usd
+    assert kept.paid_attempts == ledger.paid_attempts
+    assert kept.logical_calls == ledger.logical_calls
+    # The rows of the trip's calls leave only with the trip they were made
+    # for, and the tombstone is not that: they stay, with the money they
+    # settled at.
+    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == Decimal("0.00800000")
+    assert Job.objects.filter(pk=job.pk).exists()
+
+
+# --- The others are untouched --------------------------------------------------------------
+
+
+def test_the_trips_of_the_person_and_of_everybody_else_are_untouched(
+    trip, private_media
+):
+    owner = trip.owner
+    photo(owner, trip)
+    other_trip = services.create_trip(owner, language="en", consent=True)
+    kept_photo = photo(owner, other_trip, "portrait.png")
+    stranger = User.objects.create_user("stranger", password=PHRASE)
+    strangers_trip = services.create_trip(stranger, language="en", consent=True)
+    strangers_photo = photo(stranger, strangers_trip)
+
+    services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+
+    assert [str(item.id) for item in services.trips_of(owner)] == [str(other_trip.id)]
+    assert services.assets_page(owner, other_trip.id)["assets"][0]["asset_id"] == kept_photo[
+        "asset_id"
+    ]
+    assert Trip.objects.get(pk=strangers_trip.pk).active is True
+    assert services.assets_page(stranger, strangers_trip.id)["assets"][0]["asset_id"] == (
+        strangers_photo["asset_id"]
+    )
+    assert len(stored(private_media)) == 6  # the two surviving trips' photos
+
+
+def test_a_second_owner_cannot_delete_or_stop_anything_of_the_first(
+    trip, broker, handlers
+):
+    peter = User.objects.create_user("peter", password=PHRASE)
+    job = support.queued(trip, handlers(support.ok))
+    client = api(peter)
+    csrf = token(client)
+    response = client.delete(
+        f"/api/v1/trips/{trip.id}",
+        HTTP_X_CSRFTOKEN=csrf,
+        HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+    )
+    assert response.status_code == 404
+    assert Trip.objects.get(pk=trip.pk).active is True
+    assert support.fresh(job).status == "queued"
+
+
+# --- The one extension point of the cleanup ------------------------------------------------
+
+
+def test_a_collector_of_a_later_pull_request_lists_its_files_too(
+    trip, private_media, cleanup_registry
+):
+    """PR-20's art and PR-29's proof PDF do not exist yet. The one extension
+    point they will fill is a collector: registered under a name, it lists
+    the keys of the trip it owns, and the purge takes them with the photos."""
+    owner = trip.owner
+    photo(owner, trip)
+    storage = LocalStorage(private_media)
+    proof = storage.save(trip.id, "pdf", b"%PDF-1.7 proof", "pdf")
+    cleanup_registry.register_files_of("publication", lambda trip_id: [proof])
+
+    answer = services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.status == 200
+    assert stored(private_media) == []  # the photos' three files and the proof
+
+
+def test_a_collector_that_answers_badly_stops_the_deletion(
+    trip, private_media, cleanup_registry
+):
+    owner = trip.owner
+    photo(owner, trip)
+    stranger_trip = services.create_trip(
+        User.objects.create_user("stranger", password=PHRASE), language="en", consent=True
+    )
+    # A key of another trip: of the grammar, and not the collector's to name.
+    foreign = new_key(stranger_trip.id, "pdf", "pdf")
+    cleanup_registry.register_files_of("publication", lambda trip_id: [foreign])
+    with pytest.raises(InvalidKey):
+        services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    # The deletion that was refused took nothing away: the trip stands, its
+    # jobs are as they were, its files are all there.
+    assert Trip.objects.get(pk=trip.pk).active is True
+    assert len(stored(private_media)) == 3
+
+
+def test_one_name_has_one_collector(cleanup_registry):
+    def collector(trip_id):
+        return []
+
+    cleanup_registry.register_files_of("publication", collector)
+    with pytest.raises(ValueError):
+        cleanup_registry.register_files_of("publication", lambda trip_id: [])
+    cleanup_registry.register_files_of("publication", collector)  # the same again: fine
+    assert cleanup.collectors() == ("publication",)
