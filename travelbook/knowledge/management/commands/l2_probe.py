@@ -90,8 +90,7 @@ def _stage_is_known(stage: str) -> None:
         known = sorted(document.get("stage_caps_usd", {}))
     except (OSError, ValueError):
         raise CommandError(
-            "DEV_STAGE_BUDGETS_PATH cannot be read, so no stage is known: the gate "
-            "does not start."
+            "DEV_STAGE_BUDGETS_PATH cannot be read, so no stage is known: the gate does not start."
         ) from None
     if stage not in known:
         raise CommandError(f"--stage {stage} is none of the stages the process knows: {known}.")
@@ -198,9 +197,7 @@ def run(
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     calls = runtime.call_rows_of(job.pk)
     asked = len(calls["calls"]) if made else 0
-    kept = (
-        Grouping.objects.filter(trip_id=anchor).order_by("created_at", "id").last()
-    )
+    kept = Grouping.objects.filter(trip_id=anchor).order_by("created_at", "id").last()
     themes: list[dict[str, Any]] = []
     outside: list[str] = []
     chunks: list[dict[str, Any]] = []
@@ -224,8 +221,9 @@ def run(
                 for topic in kept.topics.order_by("position")
             ]
             members = set(
-                TopicMembership.objects.filter(topic__grouping_id=kept.id, object_ref="")
-                .values_list("asset_ref", flat=True)
+                TopicMembership.objects.filter(
+                    topic__grouping_id=kept.id, object_ref=""
+                ).values_list("asset_ref", flat=True)
             )
             scope = [entry["asset_id"] for entry in snapshot.get("assets", [])]
             outside = [ref for ref in scope if ref not in members]

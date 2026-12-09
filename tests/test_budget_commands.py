@@ -1670,15 +1670,16 @@ def test_the_l2_probe_splits_a_small_budget_into_chunks_and_reconciles(
     from tests.l2 import budget_of, cover, split_of
 
     a_l2_rehearsal_corpus(world, trip, monkeypatch, 6)
-    settings_overrides = dict(
-        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
-    )
+    settings_overrides = {
+        "MODEL_CONFIG_PATH": SNAPSHOT,
+        "RUNWARE_MODEL_L1": GEMMA,
+        "RUNWARE_MODEL_L2": GEMMA,
+    }
     with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=2), **settings_overrides):
         split = split_of(trip)
     assert len(split) > 1
     by_selector = {
-        f"chunk:{number}/{len(split)}": cover(chunk)
-        for number, chunk in enumerate(split, start=1)
+        f"chunk:{number}/{len(split)}": cover(chunk) for number, chunk in enumerate(split, 1)
     }
     by_selector["reconciliation"] = cover([f"asset:a{number:03d}" for number in range(6)])
     directory = l2_probe_fixtures(tmp_path / "chunked", by_selector)
@@ -1762,10 +1763,12 @@ def test_the_l2_probe_offline_does_not_run_in_a_live_process(
     caps.DEV_STAGE_BUDGETS_PATH = None
     a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
 
-    with override_settings(
-        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    with (
+        override_settings(
+            MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+        ),
+        pytest.raises(CommandError, match="does not run in a live-mode process"),
     ):
-        with pytest.raises(CommandError, match="does not run in a live-mode process"):
-            the_l2_probe_printed("--offline", "--trip", str(trip.id))
+        the_l2_probe_printed("--offline", "--trip", str(trip.id))
 
     assert ModelCall.objects.count() == 0
