@@ -48,6 +48,7 @@ from typing import Any, ClassVar
 
 from django.db import IntegrityError, connection, transaction
 
+from travelbook.catalog import services as catalog
 from travelbook.contracts.checks import SCOPE_KINDS
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
@@ -135,7 +136,8 @@ def snapshot(
     description and the objects of its accepted analysis --, the observations
     of those photos, the claims of the trip that still stand, the heroes
     chosen so far (``selected_heroes``; none at the initial plan), the
-    requests the trip holds, the allowed components and the budget -- the
+    requests of the trip that can still be chosen (the catalog's own, F1), the
+    allowed components and the budget -- the
     ``max_system_steps`` of the revision of the trip, less what was spent.
     What the person excluded (``knowledge.corrections.state``) stands out of
     it all: the photo out of the topic lists, out of the assets the call may
@@ -269,7 +271,10 @@ def _claims(trip, barred: frozenset[str]) -> Iterator[dict]:
 
 
 def _requests(trip, barred: frozenset[str]) -> Iterator[dict]:
-    for asked in trip.component_requests.order_by("created_at", "pk"):
+    # One definition, the catalog's own (F1): only a request that can still be
+    # chosen -- the status a snapshot of L5 carries -- is available, so a
+    # request the closure of a command took out of the book rides no more.
+    for asked in catalog.selectable(trip):
         # What the exclusion bars stands out of the input (L2): a request that
         # names an excluded record -- as its subject, its scope or among its
         # sources, the reach a command reads -- is no available one.

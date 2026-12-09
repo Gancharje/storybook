@@ -459,6 +459,34 @@ def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
     }
 
 
+def test_a_request_the_closure_took_out_of_the_book_is_no_available_one(book):
+    """A request the closure of a command stood ``excluded`` rides to the model
+    no more (F1): the catalog's own definition of what can still be chosen is
+    the one the input reads, and the receipt of the command names what it took
+    (the plans that cite the request are F2's)."""
+    from travelbook.knowledge import corrections
+
+    memory = book.remember()
+    memory_ref = str(refs.memory_ref(memory))
+    asked = a_request_of(book.trip, subject_ref=memory_ref, scope_ref=book.aliases[TOPIC])
+    standing = book.snapshot()
+    assert str(services.ref_of(asked)) in {
+        row["id"] for row in standing.source.available_requests
+    }
+    receipt = corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=memory.original_answer_refs[0],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    barred = book.snapshot()
+    assert str(services.ref_of(asked)) not in {
+        row["id"] for row in barred.source.available_requests
+    }
+    assert str(services.ref_of(asked)) in receipt["invalidated"]["requests"]
+
+
 def test_a_draft_about_a_record_the_person_excluded_is_refused(book):
     """A draft of an option names records the book may still use (L2): the
     claim draft about the excluded photo is refused, and so is the request
