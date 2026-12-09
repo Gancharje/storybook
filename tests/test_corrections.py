@@ -368,6 +368,32 @@ def test_an_excluded_answer_takes_its_memories_out_of_force(book):
     assert memory.active is False
 
 
+def test_a_merge_does_not_extend_a_memory_the_person_excluded(book):
+    """A story the person gives about an excluded memory is kept -- the words
+    of the person stand --, but the store does not extend the memory the
+    exclusion bars (L1): the extraction of that story is refused when it
+    reaches for the memory as its ``existing_ref``. The row keeps its state;
+    the exclusion is the set the readers honour."""
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    exclude(book, memory_ref(memory))
+    story_ref = story_of(book, "Это было у той же реки, где мы ждали поезд.")
+    refused(
+        lambda: knowledge.merge_memory(
+            book.trip,
+            memory,
+            answer_refs=[story_ref],
+            claims=[],
+            topic_refs=[book.aliases["topic:food"]],
+            event_asset_ids=[],
+            context_asset_ids=[],
+            provenance_value=PROVENANCE,
+        ),
+        "invalid_contract",
+        422,
+    )
+
+
 def request_of(trip, *, subject_ref, scope_ref, source_refs, status="candidate"):
     """A request as a producer stands it (PR-19 owns the lifecycle; here the
     test writes the rows a correction must find)."""

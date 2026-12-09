@@ -654,8 +654,10 @@ def merge_memory(
     -- an answer the memory was made from already has its evidence row, and
     no second one is written for it. Event photos and context photos do not
     overlap -- over what the memory holds now and what is added to it
-    together. 422 ``invalid_contract`` names every problem; 409 when the trip
-    is not at ``expected_revision``.
+    together. A memory the person excluded is not extended: the exclusion's
+    set is what the readers honour, and the row keeps its state (L1). 422
+    ``invalid_contract`` names every problem; 409 when the trip is not at
+    ``expected_revision``.
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -666,6 +668,8 @@ def merge_memory(
             problems.add("$.memory", "ref", "is not a memory of this trip")
         elif not kept.filter(active=True).exists():
             problems.add("$.memory", "ref", "is a memory that was excluded")
+        elif str(refs.memory_ref(memory)) in _excluded_refs(trip):
+            problems.add("$.memory", "ref", "is a memory the person excluded")
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         topics = reader.listed(topic_refs, ("topic",), "$.topic_refs")
         events = reader.listed(event_asset_ids, ("asset",), "$.event_asset_ids")
@@ -880,6 +884,20 @@ def memories_out_of_force(trip) -> list[Memory]:
     whatever its row says -- a memory the closure of an earlier command took
     out of force through the demotion chain stands in no corpus either."""
     return list(Memory.objects.filter(trip_id=trip.id, active=False).order_by("created_at", "pk"))
+
+
+def _excluded_refs(trip) -> frozenset[str]:
+    """What the person's ``exclude`` commands name in the trip (L1): the set
+    ``knowledge.corrections.state`` carries under ``excluded`` -- an exclusion
+    has no way back and nothing of the fold removes one, so the rows are the
+    fold. One query. Read here, where the import of ``corrections`` would run
+    the wrong way round: the store honours the exclusion's set as its readers
+    do (``merge_memory`` does not extend a barred memory)."""
+    return frozenset(
+        Correction.objects.filter(trip_id=trip.id, action=Correction.Action.EXCLUDE).values_list(
+            "target_ref", flat=True
+        )
+    )
 
 
 def _out_of_force_refs(trip) -> set[str]:

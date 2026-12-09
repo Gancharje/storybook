@@ -877,9 +877,10 @@ def _memory_problems(
     barred: frozenset[str],
 ) -> None:
     """What a memory of the answer names that only the trip can answer: that
-    ``existing_ref`` is a memory of this trip that is in force, and that every
-    event photo and context photo is a real, active photo of the trip that the
-    person has not excluded (F2)."""
+    ``existing_ref`` is a memory of this trip that is in force -- one the
+    person excluded by name included, the refusal her exclusion gives (L1) --,
+    and that every event photo and context photo is a real, active photo of the
+    trip that the person has not excluded (F2)."""
     if not isinstance(memory, dict):
         return
     existing = memory.get("existing_ref")
@@ -894,6 +895,8 @@ def _memory_problems(
                 problems.add(
                     at, "ref", f"{ref} is declared by this response, not a memory that exists"
                 )
+            elif str(ref) in barred:
+                problems.add(at, "ref", f"{ref} is a memory the person excluded")
             else:
                 outcome = resolve(trip.id, ref, revision=revision)
                 if outcome.verdict.name == "DANGLING":

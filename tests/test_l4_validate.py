@@ -255,6 +255,27 @@ def test_an_excluded_memory_is_refused(world):
     assert "excluded" in found[0].message
 
 
+def test_a_memory_the_person_excluded_is_refused(world):
+    """``existing_ref`` names a memory of this trip in force: one the person
+    excluded by name is refused too (L1), whatever its row stands at -- the
+    refusal is the one the photos of a memory get (F2)."""
+    from travelbook.knowledge import corrections
+
+    kept = mine.remember(world)
+    corrections.create(
+        world.trip,
+        action="exclude",
+        target_ref=memory_ref_of(kept),
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = problems_of(
+        world, mine.response(memories=[memory_updating(world, memory_ref_of(kept))])
+    )
+    assert codes(found) == ["ref"]
+    assert "excluded" in found[0].message
+
+
 def test_a_memory_of_this_trip_in_force_is_accepted(world):
     kept = mine.remember(world)
     found = problems_of(
