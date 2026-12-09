@@ -459,7 +459,10 @@ def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world
     """One threshold, the writer's and the review's: a text whose quoted runs
     are the traveller's own words -- a one-word name among them -- passes the
     writer and is quoted by no issue of the code; the H1 test holds the other
-    end, a run that is in no answer."""
+    end, a run that is in no answer. And a title set in quotation marks,
+    written by the writer's road, is refused at the write or named by the
+    review: were the writer to store it and the code to say nothing, the
+    construction this test stands on would be gone."""
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
     story = written.the_second()
     story["blocks"][1]["text"] = (
@@ -474,6 +477,23 @@ def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world
     )
     assert [row for row in found.issues if row["code"] == "invented_quote"] == []
     assert found.issues == []
+    # T6: the construction can fail. A title whose words are in no answer,
+    # sent through the writer's road: refused there, or named by the review.
+    titled = written.the_second()
+    titled["blocks"][0]["text"] = "Не только еда: «Совсем другие слова»"
+    try:
+        stored = book.write(titled, "u02")
+    except ApiError as refused:
+        assert (refused.code, refused.status) == ("invalid_contract", 422)
+        return  # the writer's road refused it at the write
+    assert stored is not None  # the writer stored it: the review names it
+    named = reviewing.review_manuscript(
+        book.trip,
+        reviewing.build_review_input(book.plan, book.snapshot),
+        a_review(for_the(book, CLEAN)),
+    )
+    quoted = [row for row in named.issues if row["code"] == "invented_quote"]
+    assert quoted, "the writer stored a title in quotation marks and no issue names it"
 
 
 def test_a_quotation_compared_with_the_answers_of_its_unit(world, trip):
