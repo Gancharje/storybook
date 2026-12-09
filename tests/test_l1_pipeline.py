@@ -937,8 +937,7 @@ def test_a_call_the_budget_refuses_pauses_the_job_and_is_no_failure_of_the_photo
     assert (row.status, row.retryable, row.attempts) == (Status.PAUSED, False, 1)
     assert (row.error, row.error_code, row.finished_at) == ("", "", None)
     assert row.reason == (
-        "Live model calls are blocked: no project budget is configured, so the call "
-        "was not made."
+        "Live model calls are blocked: no project budget is configured, so the call was not made."
     )
     # No failed analysis row: the refusal is not a failure of the photo.
     assert PhotoAnalysis.objects.filter(trip=trip).count() == 0
@@ -1045,30 +1044,31 @@ def test_in_live_mode_a_blank_setting_ends_the_start_with_nothing_registered(
     assert job_registry.registered() == ()
 
 
+# A stand-in for the provider credential in tests: constant, uniform, not a key.
+STAND_IN_CREDENTIAL = "stand-in-" + "x" * 24
+
 # A live configuration a start accepts: the synthetic snapshot, a model for
 # every role, the credential and the caps of a paid mode outside production.
 # ``tests.test_gateway_config`` proves the same values pass ``problems``.
-LIVE_START = dict(
-    LLM_MODE="live",
-    RUNWARE_API_KEY="stand-in-" + "x" * 24,
-    MODEL_CONFIG_PATH=SNAPSHOT,
-    RUNWARE_BASE_URL="https://api.runware.ai/v1",
-    RUNWARE_MODEL_L1="google:gemma@4-31b",
-    RUNWARE_MODEL_L2="deepseek:v4@flash",
-    RUNWARE_MODEL_L3="deepseek:v4@flash",
-    RUNWARE_MODEL_L4="deepseek:v4@flash",
-    RUNWARE_MODEL_L5="deepseek:v4@flash",
-    RUNWARE_ART_SIMPLE_MODEL="runware:400@4",
-    RUNWARE_ART_COMPLEX_MODEL="alibaba:qwen-image@2.1-turbo",
-    PROJECT_BUDGET_USD=Decimal("1.00"),
-    DEV_TOTAL_BUDGET_USD=Decimal("5.00"),
-    DEV_STAGE_BUDGETS_PATH=None,
-)
+LIVE_START = {
+    "LLM_MODE": "live",
+    "RUNWARE_API_KEY": STAND_IN_CREDENTIAL,
+    "MODEL_CONFIG_PATH": SNAPSHOT,
+    "RUNWARE_BASE_URL": "https://api.runware.ai/v1",
+    "RUNWARE_MODEL_L1": "google:gemma@4-31b",
+    "RUNWARE_MODEL_L2": "deepseek:v4@flash",
+    "RUNWARE_MODEL_L3": "deepseek:v4@flash",
+    "RUNWARE_MODEL_L4": "deepseek:v4@flash",
+    "RUNWARE_MODEL_L5": "deepseek:v4@flash",
+    "RUNWARE_ART_SIMPLE_MODEL": "runware:400@4",
+    "RUNWARE_ART_COMPLEX_MODEL": "alibaba:qwen-image@2.1-turbo",
+    "PROJECT_BUDGET_USD": Decimal("1.00"),
+    "DEV_TOTAL_BUDGET_USD": Decimal("5.00"),
+    "DEV_STAGE_BUDGETS_PATH": None,
+}
 
 
-def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(
-    monkeypatch, tmp_path
-):
+def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(monkeypatch, tmp_path):
     """(K6) Everything the first resolution of a live completer reads -- the
     mode, the credential, the snapshot and its models, the caps the budget
     guard is made with -- the start validates first, at its own gates and in
@@ -1109,9 +1109,7 @@ def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(
 
     # The snapshot gone: again the second gate, before any handler exists.
     monkeypatch.setattr(django_settings, "DEV_STAGE_BUDGETS_PATH", None)
-    monkeypatch.setattr(
-        django_settings, "MODEL_CONFIG_PATH", tmp_path / "missing" / "models.json"
-    )
+    monkeypatch.setattr(django_settings, "MODEL_CONFIG_PATH", tmp_path / "missing" / "models.json")
     with pytest.raises(ImproperlyConfigured, match="MODEL_CONFIG_PATH"):
         gateway_apps.ready()
 

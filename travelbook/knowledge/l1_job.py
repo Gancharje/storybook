@@ -202,9 +202,7 @@ def _keep_failure(
     runner, which keeps its own.
     """
     if isinstance(error, ApiError) and (
-        error.status == errors.CONFLICT
-        or error.code in PAUSE_CODES
-        or error.code in WAIT_CODES
+        error.status == errors.CONFLICT or error.code in PAUSE_CODES or error.code in WAIT_CODES
     ):
         return
     with contextlib.suppress(Exception):
