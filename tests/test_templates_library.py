@@ -1124,7 +1124,7 @@ DEDICATED_CASES = {
     "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
     "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
     "unreadable_json": "test_an_unreadable_file_is_refused",
-    "missing_template_file": "test_a_library_that_lacks_a_golden_file_stops_the_start",
+    "missing_template_file": "test_a_library_that_lacks_any_must_carry_file_stops_the_start",
 }
 
 
@@ -1142,13 +1142,22 @@ def test_every_code_the_module_docstring_names_has_its_own_test():
     test. Found by the second independent review (M2): the claim named
     ``fit_missing`` and ``dpi_missing`` while no test covered them. The
     claim checks itself here: the codes the docstring names must be exactly
-    the codes these tests cover, so a new code without a test fails."""
+    the codes these tests cover, so a new code without a test fails. The
+    sixth round's P6: the dedicated map is true AND resolved -- its values
+    are looked up below, and a renamed test fails this one (the map's
+    ``missing_template_file`` row named a golden-only test that existed
+    nowhere)."""
     doc = library.__doc__ or ""
     claimed = doc.partition("The codes, each with its own test:")[2]
     claimed = claimed.partition("An id no variant declares")[0]
     found = set(re.findall(r"``([a-z0-9_]+)``", claimed))
     covered = {code for _case, code in REFUSED_CASES} | set(DEDICATED_CASES)
     assert found == covered
+    # the sixth round's P6: the dedicated map is RESOLVED -- every value is
+    # looked up by name, so a test renamed or deleted away fails here
+    # instead of leaving the map pointing into the void.
+    for name in DEDICATED_CASES.values():
+        assert callable(globals()[name]), name
 
 
 def test_a_decoration_pair_is_refused_and_alone():
