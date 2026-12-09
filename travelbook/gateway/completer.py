@@ -24,10 +24,19 @@ all three -- or an ``ApiError``. In order:
    inside the timeout of the transport the refusal is retryable and names
    what is left of it (``attempt_underway``); past it, the row was sent and
    never answered -- it is settled ``unknown`` and the new call is refused
-   (``outcome_unknown``), not retryable.
+   (``outcome_unknown``), not retryable. A row that was never started is not
+   of unknown fate: nothing left, nothing can be billed -- past the timeout
+   it is settled ``failed`` at the known cost of 0, the guard told as for any
+   end, and the call goes on; the listing (``budget_reconcile``) offers it as
+   unchanged.
 3. The guard reserves the budget (``guard.reserve``, PR-07): the one place
    that can refuse before anything is asked.
-4. One attempt of the transport, with no database lock held. The answer is
+4. One attempt of the transport, with no database lock held, inside a place
+   of the limiter (PR-07): how many paid calls of a kind may be in flight at
+   once, across processes. A call that cannot get a place at once is refused
+   ``busy`` -- a retryable 429 with a wait -- and has written and reserved
+   nothing. The place is held until the attempt is settled, and released
+   when it ends, a failure included. The answer is
    checked: a complete finish, one JSON object, the contract, the layer's
    validator. When it is refused and an attempt is left, ONE repair is made:
    the same request with the problems added. No third call, and no repair
@@ -78,12 +87,15 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.utils import timezone
 
 from travelbook.contracts import loader
@@ -91,7 +103,7 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
-from travelbook.gateway import config
+from travelbook.gateway import budget, config
 from travelbook.gateway.interface import Answer, Completer, Guard, Prompt, Validator
 from travelbook.gateway.models import (
     UNKNOWN_FATE,
@@ -257,6 +269,17 @@ ATTEMPT_UNDERWAY_MESSAGE = (
     "the call is asked again after the wait it names."
 )
 
+# What the caller sees when the logical call was made and accepted already
+# (ruling c): the standing answer is what the job keeps, and paying again
+# would buy it twice. A person decides -- ``budget_accept`` sets the key
+# free -- so the refusal is not retryable, and its code is one the job
+# runner pauses on.
+RESULT_ACCEPTED = "result_accepted"
+RESULT_ACCEPTED_MESSAGE = (
+    "This call was made and its answer was accepted already: nothing is paid again. "
+    "To ask it once more, a person frees the key with budget_accept."
+)
+
 
 def text_tokens(text: str) -> int:
     """An upper bound of the tokens of a text (ruling G): one per UTF-8 byte
@@ -324,6 +347,28 @@ def attempts_allowed() -> int:
     except (TypeError, ValueError):
         wanted = 2
     return max(1, min(2, wanted))
+
+
+# --- The parameter of the probe (PR-07) ----------------------------------------------------
+
+# The response format one logical call is asked with, for the block: the
+# probe of PR-07 uses it to find out whether a model honours JSON mode. No
+# layer names a format -- the snapshot documents none for a model -- and the
+# answer of such a call is judged by the same local validation as any other.
+# The format is part of what the logical call is: it feeds the fingerprint.
+_RESPONSE_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "travelbook_gateway_response_format", default=None
+)
+
+
+@contextmanager
+def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
+    """Ask the logical calls of the block with this ``response_format``."""
+    token = _RESPONSE_FORMAT.set(value)
+    try:
+        yield
+    finally:
+        _RESPONSE_FORMAT.reset(token)
 
 
 def ended(category: str) -> tuple[str, Decimal | None]:
@@ -515,12 +560,28 @@ def judge(response: Response, schema: str) -> tuple[dict[str, Any] | None, list[
 
 
 class _Completer:
-    """``make_completer`` makes one. It holds the transport and the guard and
-    nothing else: no state between calls."""
+    """``make_completer`` makes one. It holds the transport, the guard and the
+    limiter and nothing else: no state between calls."""
 
-    def __init__(self, *, transport: Transport, guard: Guard | None):
+    def __init__(self, *, transport: Transport, guard: Guard | None, limiter: Any = None):
         self.transport = transport
         self.guard = guard
+        self.limiter = limiter
+
+    def _held(self, prompt: Prompt, job_id: str | None):
+        """A place among the calls in flight for this attempt (PR-07): of the
+        vision kind when the prompt carries a picture, else of the text kind,
+        held until the timeout of the transport -- a worker that died gives
+        its place back at it. Without a limiter -- a scripted test, the
+        offline adapter -- nothing is held."""
+        if self.limiter is None:
+            return nullcontext()
+        images = bool(prompt.images)
+        return self.limiter.place(
+            "vision" if images else "text",
+            seconds=self._attempt_timeout(images),
+            job_id=job_id,
+        )
 
     def __call__(
         self,
@@ -568,7 +629,13 @@ class _Completer:
         # refused now, and nothing was reserved or asked.
         built = messages(prompt.system, prompt.user, prompt.images)
         bound = config.output_bound(operation)
-        digest = logical_key(prompt, schema=schema, model=model, bound=bound, response_format=None)
+        # The format the calls of this block are asked with, read once: it is
+        # part of what the logical call is, so it feeds both the fingerprint
+        # and the request (PR-07).
+        asked_format = _RESPONSE_FORMAT.get()
+        digest = logical_key(
+            prompt, schema=schema, model=model, bound=bound, response_format=asked_format
+        )
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
         if job is not None and trip is not None and job.trip_id != trip.pk:
@@ -593,6 +660,22 @@ class _Completer:
         # configuration, even on the same date (ruling H). The date itself
         # stays in ``price_snapshot``.
         config_version = config.version()
+        # (c) A key whose earlier call of the same job was accepted already is
+        # not paid twice: the second payment is refused before anything is
+        # written, with a typed non-retryable refusal the job runner pauses
+        # on -- a person decides, and the accept (``budget_accept``) sets the
+        # key free.
+        if job is not None:
+            accepted_call = budget.accepted(operation, digest, job_id=str(job_pk))
+            if accepted_call is not None:
+                raise ApiError(
+                    RESULT_ACCEPTED,
+                    RESULT_ACCEPTED_MESSAGE,
+                    THROTTLED,
+                    {"model_call_id": str(accepted_call.id)},
+                    retryable=False,
+                    job_id=job_id,
+                )
         # The attempts this call may still be paid, counted across the
         # re-runs of the job (rulings B and C of ADR-0035).
         first, room = self._counted(operation, digest, job, job_id, bool(prompt.images))
@@ -608,78 +691,108 @@ class _Completer:
                 # caller's own (the runner's conflict), and it propagates:
                 # nothing was written for this attempt yet.
                 still_held(job)
-            if offset > 0:
-                # 4. The one repair: the same request with the problems added.
-                note = repair_note(problems)
-                built = messages(prompt.system, prompt.user, prompt.images, repair=note)
-            input_tokens, output_tokens = estimate(prompt, repair=note)
-            # 2. The row, prepared, with the estimate -- bounded like every
-            # figure of the gateway. The bounds themselves are on the row:
-            # PR-07's cap on tokens counts them (ruling G).
-            call = ModelCall.objects.create(
-                job_id=job_pk,
-                operation=operation,
-                attempt=attempt,
-                model=model,
-                request_fingerprint=digest,
-                prompt_version=version,
-                config_version=config_version,
-                input_bound=input_tokens,
-                output_bound=output_tokens,
-                price_snapshot=snapshots,
-                estimated_cost_usd=_figure(
-                    price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
-                    "estimated cost",
-                ),
-            )
-            # 3. The guard reserves, in its own transaction.
-            if self.guard is not None:
+            # A place among the calls in flight, before anything is written or
+            # reserved (PR-07): a refusal here leaves no row and holds no
+            # money. The place is held until the attempt is settled.
+            with self._held(prompt, job_id):
+                if offset > 0:
+                    # 4. The one repair: the same request with the problems added.
+                    note = repair_note(problems)
+                    built = messages(prompt.system, prompt.user, prompt.images, repair=note)
+                input_tokens, output_tokens = estimate(prompt, repair=note)
+                # 2. The row, prepared, with the estimate -- bounded like every
+                # figure of the gateway. The bounds themselves are on the row:
+                # PR-07's cap on tokens counts them (ruling G). The partial
+                # unique index of the prepared rows holds here: a prepared row
+                # of the key that appeared since the count is another worker's
+                # attempt -- the write is refused, and what the caller sees is
+                # the retryable ``attempt_underway`` (PR-06).
                 try:
-                    self.guard.reserve(call)
-                except ApiError:
-                    # Over before anything was asked: the record says so. The
-                    # guard refused it and needs no settlement.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.BUDGET,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                        source="",
+                    call = ModelCall.objects.create(
+                        job_id=job_pk,
+                        operation=operation,
+                        attempt=attempt,
+                        model=model,
+                        request_fingerprint=digest,
+                        prompt_version=version,
+                        config_version=config_version,
+                        input_bound=input_tokens,
+                        output_bound=output_tokens,
+                        price_snapshot=snapshots,
+                        estimated_cost_usd=_figure(
+                            price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
+                            "estimated cost",
+                        ),
                     )
-                    raise
-                except Exception as error:
-                    # A fault of the guard: nothing was asked. The record says
-                    # so, and the fault is not hidden.
-                    self._end(
-                        call,
-                        None,
-                        Status.FAILED,
-                        ErrorCategory.INTERNAL,
-                        Usage(),
-                        Decimal(0),
-                        "",
-                        tell=False,
-                        source="",
-                    )
-                    self._fault(call, error)
-                    raise
-            request = Request(
-                model=model,
-                messages=tuple(built),
-                max_output_tokens=bound,
-                response_format=None,  # nothing the snapshot documents for the model
-                operation=operation,
-                fingerprint=digest,
-                selector=prompt.selector,
-            )
-            answer, problems = self._attempt(request, call, price, schema, validate, job_id)
-            # 6. The answer of the accepted attempt.
-            if answer is not None:
-                return answer
+                except IntegrityError:
+                    raise ApiError(
+                        ATTEMPT_UNDERWAY,
+                        ATTEMPT_UNDERWAY_MESSAGE,
+                        THROTTLED,
+                        {
+                            "attempt": attempt,
+                            "retry_after_seconds": self._attempt_timeout(bool(prompt.images)),
+                        },
+                        retryable=True,
+                        job_id=job_id,
+                    ) from None
+                # 3. The guard reserves, in its own transaction.
+                if self.guard is not None:
+                    try:
+                        self.guard.reserve(call)
+                    except ApiError as error:
+                        if error.code in (budget.EXHAUSTED, budget.FROZEN):
+                            # Over before anything was asked: the record says so. The
+                            # guard refused it and needs no settlement.
+                            self._end(
+                                call,
+                                None,
+                                Status.FAILED,
+                                ErrorCategory.BUDGET,
+                                Usage(),
+                                Decimal(0),
+                                "",
+                                tell=False,
+                                source="",
+                            )
+                            raise
+                        # (b) Any other refusal of the guard -- the row was
+                        # reserved already, or is no longer prepared: a person
+                        # or another worker has it. The row is not ours to
+                        # end; the refusal is retryable and the job runner
+                        # asks again after the wait it names.
+                        raise
+                    except Exception as error:
+                        # A fault of the guard: nothing was asked. The record says
+                        # so, and the fault is not hidden.
+                        self._end(
+                            call,
+                            None,
+                            Status.FAILED,
+                            ErrorCategory.INTERNAL,
+                            Usage(),
+                            Decimal(0),
+                            "",
+                            tell=False,
+                            source="",
+                        )
+                        self._fault(call, error)
+                        raise
+                request = Request(
+                    model=model,
+                    messages=tuple(built),
+                    max_output_tokens=bound,
+                    # Nothing the snapshot documents for the model; only the
+                    # probe of PR-07 names a format, to find out about it.
+                    response_format=asked_format,
+                    operation=operation,
+                    fingerprint=digest,
+                    selector=prompt.selector,
+                )
+                answer, problems = self._attempt(request, call, price, schema, validate, job_id)
+                # 6. The answer of the accepted attempt.
+                if answer is not None:
+                    return answer
         # The output stayed invalid: what the caller sees is the contract.
         assert call is not None  # the loop ran at least once
         error = refusal(problems)
@@ -737,12 +850,17 @@ class _Completer:
             expired = [
                 row for row in blocking if (row.started_at or row.created_at) + timeout < now
             ]
+            underway: ModelCall | None = None
             for row in expired:
                 if row.started_at is None:
                     # Never started: nothing was sent, nothing can come back.
                     # Settled failed at the known cost of 0, the guard told
-                    # as for any end -- and not an attempt.
-                    self._end(
+                    # as for any end -- and not an attempt. The settlement
+                    # holds to ``started_at IS NULL`` (PR-06): a row that
+                    # started between this read and the statement is not ours
+                    # to end -- it was sent, its fate is unknown, and the new
+                    # call is refused underway.
+                    if not self._end(
                         row,
                         None,
                         Status.FAILED,
@@ -751,7 +869,9 @@ class _Completer:
                         Decimal(0),
                         "",
                         source="",
-                    )
+                        never_started=True,
+                    ):
+                        underway = row
                 else:
                     # Sent and never answered: the fate of the call is not
                     # known. Settled unknown, its estimate stays charged.
@@ -764,8 +884,31 @@ class _Completer:
                         None,
                         "",
                     )
-            if any(row.started_at is not None for row in expired):
-                raise api_error(TIMEOUT, expired[0], job_id=job_id)
+            if underway is not None:
+                # The wait is counted from the row's own moment, read fresh:
+                # the instance in hand predates the start write that won the
+                # race, and that start is what the wait counts from.
+                fresh = ModelCall.objects.filter(pk=underway.pk).first()
+                moment = (fresh.started_at or fresh.created_at) if fresh else now
+                remaining = (moment + timeout - now).total_seconds()
+                raise ApiError(
+                    ATTEMPT_UNDERWAY,
+                    ATTEMPT_UNDERWAY_MESSAGE,
+                    THROTTLED,
+                    {
+                        "attempt": underway.attempt,
+                        "model_call_id": str(underway.id),
+                        "retry_after_seconds": max(remaining, 0.0),
+                    },
+                    retryable=True,
+                    job_id=job_id,
+                )
+            started_expired = [row for row in expired if row.started_at is not None]
+            if started_expired:
+                # The row the caller reads of is the first one that was SENT
+                # and never answered (PR-06): a never-started row was settled
+                # above and is not the fate the caller asks about.
+                raise api_error(TIMEOUT, started_expired[0], job_id=job_id)
             standing = [row for row in blocking if row not in expired]
             if standing:
                 # Inside the timeout: the worker may still answer the row.
@@ -1019,11 +1162,14 @@ class _Completer:
         tell: bool = True,
         provider: Decimal | None = None,
         source: str = "unknown",
-    ) -> None:
+        never_started: bool = False,
+    ) -> bool:
         """5. The settlement: one statement, then the guard -- written once.
-        The statement holds to the row it saw (``status=prepared``), so of
-        two ends of one row only the first writes anything and only it tells
-        the guard: money moves once per attempt. ``duration`` is how long
+        The statement holds to the row it saw (``status=prepared``, and with
+        ``never_started`` also ``started_at IS NULL``), so of two ends of one
+        row only the first writes anything and only it tells the guard: money
+        moves once per attempt. It answers whether this end was the one that
+        wrote. ``duration`` is how long
         the transport measured the attempt; without one it is what the
         gateway clocked. A succeeded attempt has no category; one that gave
         no answer has its status -- ``unknown`` for a call whose fate is
@@ -1049,8 +1195,37 @@ class _Completer:
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
         }
-        settled = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(**fields)
-        if not settled:
+        holds = {"status": Status.PREPARED}
+        if never_started:
+            # (PR-06) A row that was never started is settled only while it
+            # never was: the start write of another worker between the read
+            # and this statement is not ours to overwrite.
+            holds["started_at__isnull"] = True
+        settled = ModelCall.objects.filter(pk=call.pk, **holds).update(**fields)
+        if not settled and not ModelCall.objects.filter(pk=call.pk).exists():
+            if getattr(call, "reserved_at", None) is None:
+                # Nothing was ever reserved for it: nothing is held, and no
+                # guard is told what it does not hold.
+                logger.warning(
+                    "gateway: %s attempt %d has no row and held nothing; the second end "
+                    "wrote nothing",
+                    call.operation,
+                    call.attempt,
+                )
+                return False
+            # (ruling of the second review, V1) The row is gone -- its trip
+            # was deleted while the attempt ran, and the cascade took it.
+            # Nothing can be written; the fields stand on the instance, where
+            # the guard reads its fallback (``budget._reservation``, the
+            # mapping when the row left), and the guard is told: the
+            # reservation is settled at the real outcome, never kept.
+            logger.warning(
+                "gateway: %s attempt %d has no row any more (its trip was deleted); "
+                "the guard settles what it held",
+                call.operation,
+                call.attempt,
+            )
+        elif not settled:
             # Settled already, by a race that lost: nothing is written twice
             # and the guard is told nothing the second time.
             logger.warning(
@@ -1058,7 +1233,7 @@ class _Completer:
                 call.operation,
                 call.attempt,
             )
-            return
+            return False
         for name, value in fields.items():
             setattr(call, name, value)
         if status == Status.SUCCEEDED:
@@ -1087,6 +1262,7 @@ class _Completer:
                 # above stands, and what the caller sees is the settlement's
                 # own verdict (the answer, or the refusal), never the fault.
                 self._fault(call, error)
+        return True
 
     def _fault(self, call: ModelCall, error: BaseException) -> None:
         """A fault of the gateway, for the log: the type and the frames of the
@@ -1111,12 +1287,19 @@ def request_images(request: Request) -> int:
     )
 
 
-def make_completer(*, transport: Transport | None = None, guard: Guard | None = None) -> Completer:
+def make_completer(
+    *,
+    transport: Transport | None = None,
+    guard: Guard | None = None,
+    limiter: Any = None,
+) -> Completer:
     """The completer over ``transport``, with ``guard`` standing in front of
-    every paid attempt (PR-07). Without a transport it is the offline adapter
-    with no fixtures: every call ends ``no_fixture``. The live transport is
-    never taken by default -- ``gateway.runtime.default_completer`` is where a
-    mode chooses it.
+    every paid attempt (PR-07) and ``limiter`` (``gateway.limiter``) holding a
+    place around each attempt while it is written, reserved, made and
+    settled. Without a transport it is the offline adapter with no fixtures:
+    every call ends ``no_fixture``. The live transport is never taken by
+    default -- ``gateway.runtime.default_completer`` is where a mode chooses
+    it.
 
     A transport that can pay is never wrapped without a guard (ruling D):
     the guard is the one place that can refuse before anything is asked, so
@@ -1130,7 +1313,7 @@ def make_completer(*, transport: Transport | None = None, guard: Guard | None = 
             "a transport that can pay is not wrapped without a budget guard "
             "(gateway.interface.Guard): no call can be made"
         )
-    return _Completer(transport=transport, guard=guard)
+    return _Completer(transport=transport, guard=guard, limiter=limiter)
 
 
 __all__ = [
@@ -1151,6 +1334,8 @@ __all__ = [
     "RATE_LIMITED_MESSAGE",
     "REFUSED_MESSAGE",
     "REPAIR_HEAD",
+    "RESULT_ACCEPTED",
+    "RESULT_ACCEPTED_MESSAGE",
     "SERVICE_UNAVAILABLE",
     "TRUNCATED_MESSAGE",
     "UNAVAILABLE_MESSAGE",
@@ -1166,5 +1351,6 @@ __all__ = [
     "make_completer",
     "outcome_of",
     "repair_note",
+    "response_format",
     "text_tokens",
 ]

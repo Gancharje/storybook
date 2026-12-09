@@ -236,6 +236,9 @@ def test_valid_configuration_has_no_problems():
             "PROJECT_BUDGET_USD",
             {"PROJECT_BUDGET_USD": Decimal("6"), "DEV_TOTAL_BUDGET_USD": Decimal("5")},
         ),
+        # The development authorization of record is 5 USD (ADR-0008): a larger
+        # figure is refused at start-up.
+        ("DEV_TOTAL_BUDGET_USD", {"DEV_TOTAL_BUDGET_USD": Decimal("5.01")}),
         # Not a number: the value would defeat every cap.
         ("PROJECT_BUDGET_USD", {"PROJECT_BUDGET_USD": Decimal("NaN")}),
         ("PROJECT_BUDGET_USD", {"PROJECT_BUDGET_USD": Decimal("sNaN")}),
@@ -358,6 +361,18 @@ def test_debug_mode_allows_localhosts_and_a_shorter_key():
 
 def test_caps_may_go_down_but_never_above_the_owner_approved_values():
     assert config.validate_settings(valid(MAX_PHOTOS=1, MAX_BOOK_PAGES=2)) == []
+
+
+def test_the_development_authorization_is_the_record_and_never_above_it():
+    """(the spend cap of the spec, 06:22 and 08:17) The development
+    authorization of record is 5 USD (ADR-0008): the boundary itself stands,
+    a larger figure is refused at start-up and names the record."""
+    assert config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("5.00"))) == []
+    assert config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("4.99"))) == []
+    problems = config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("5.01")))
+    assert len(problems) == 1
+    assert problems[0].startswith("DEV_TOTAL_BUDGET_USD:")
+    assert "authorization of record" in problems[0] and "5.00 USD" in problems[0]
 
 
 def test_live_mode_with_everything_present_is_accepted(tmp_path):

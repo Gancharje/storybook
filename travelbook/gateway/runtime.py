@@ -2,11 +2,10 @@
 
 Offline (the default) a completer answers from recorded fixtures and nothing
 of the live transport is made: no client, no socket, no key. Live, a
-completer needs the key and a budget guard: without a guard there is no live
-completer -- asking for one raises an ``ApiError`` that says so, and that
-happens before any transport exists, so that no paid call can be made before
-the budget stands in front of it (ruling D: every path to a paid transport
-passes the guard, structurally).
+completer needs the key and stands behind the budget guard of PR-07
+(``gateway.budget.BudgetGuard`` -- the one given, or the guard of the
+settings, made here) and the limiter: no paid call is made unguarded, and a
+cap that cannot be read stops the completer before a transport exists.
 
 There is no third mode and no way from one to the other at run time: a mode
 is a setting, read when a completer is asked for.
@@ -25,18 +24,13 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 
-from travelbook.core.errors import ApiError
-from travelbook.gateway import config
+from travelbook.gateway import budget, config, limiter
 from travelbook.gateway.interface import Completer, Guard
 
 if TYPE_CHECKING:
     from travelbook.gateway.transport import Fixture
 
 MODES = ("offline", "live")
-
-# The status of a service that is not there yet (``core.errors`` names no
-# constant for it).
-SERVICE_UNAVAILABLE = 503
 
 
 def mode() -> str:
@@ -57,9 +51,9 @@ def default_completer(
 
     Offline: over the fixture transport -- ``fixtures`` is an iterable of
     fixtures or a directory of fixture files; without it every call ends
-    ``no_fixture``. Live: over the live transport, behind ``guard``. Without
-    a guard there is no live completer (PR-07), and that is an ``ApiError``
-    raised before a transport is made."""
+    ``no_fixture``. Live: over the live transport, behind ``guard`` -- the
+    one given, or the budget guard of PR-07 made from the settings -- and
+    with a place of the limiter taken around every attempt."""
     from travelbook.gateway.completer import make_completer
     from travelbook.gateway.transport import FixtureTransport
 
@@ -73,19 +67,13 @@ def default_completer(
     if not getattr(settings, "RUNWARE_API_KEY", ""):
         raise config.ConfigError("RUNWARE_API_KEY is not set: LLM_MODE is live")
     if guard is None:
-        # Before any transport exists, so that no client is made and no call
-        # can be asked (ruling D).
-        raise ApiError(
-            "budget_guard_missing",
-            "Live model calls wait for the budget guard (PR-07). None was given, "
-            "so no call was made.",
-            SERVICE_UNAVAILABLE,
-            {"mode": "live"},
-            retryable=False,
-        )
+        # (PR-07) Before a transport exists: a cap that cannot be read stops
+        # the completer here, with nothing made that could ask the provider.
+        guard = budget.BudgetGuard()
+
     from travelbook.gateway.transport import RunwareTransport
 
-    return make_completer(transport=RunwareTransport(), guard=guard)
+    return make_completer(transport=RunwareTransport(), guard=guard, limiter=limiter.default())
 
 
 __all__ = ["MODES", "default_completer", "mode"]

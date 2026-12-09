@@ -1292,7 +1292,11 @@ in place of a table built into the code.
    `unknown`, its estimate stays charged, the guard is told, and the new
    call is refused (`outcome_unknown`), not retryable. A row that was
    never started is settled `failed` at the known cost of 0, the guard
-   told as for any end, and the call goes on. The number of a row is the
+   told as for any end, and the call goes on. *Amended (PR-07, third
+   round): an `attempt_underway` wait costs the job no attempt — the count
+   the claim made is given back, the wait is counted on the job as a wait,
+   bounded (`MAX_WAITS`), and the runner asks again after the wait the
+   refusal names.* The number of a row is the
    number of its run: rows of different runs may carry the same number,
    and the identity of a row is its `id`.
 7. The sequence of a logical call. Nothing is written or asked while the
@@ -1369,3 +1373,168 @@ right after the call. PR-07 makes `BudgetGuard.settle` idempotent per
 consults its accepted-result cache before paying when a `succeeded` row
 exists for the key. PR-32 verifies the role pins, the byte-identical
 snapshot and the one file of `config/` at the release gate.
+
+## ADR-0036 — The budget ledger: what is counted, who decides, what pauses a job
+
+*Status: accepted (PR-07). The live gate was run once, by the Lead, on the
+round's head of 2026-12-09 (point 12); the run on the final head and the
+entry in the ledger file are the Lead's.*
+
+**Context.** Live calls cost money the owner authorized once: 5 USD for all of
+development (ADR-0008), shared by every PR, session and environment, with
+stage caps kept in the ledger file. The gateway's calls are reserved before
+they are made and settled after (ADR-0035), and a settlement can end in
+exactly the states a person must decide about: a call whose fate is unknown, a
+cost above what was reserved, a reservation a worker abandoned. The
+specification asks for an atomic reservation against caps, a settlement that
+never reads an unknown outcome as zero, and telemetry a deployment can act on.
+
+**Decision.**
+
+1. The ledger is one row of the database (`gateway.BudgetLedger`), one per
+   deployment. It counts what was spent at a known cost, what is reserved for
+   calls in flight -- the estimate of the call with its margin
+   (`ESTIMATE_MARGIN`, a quarter, never rounded down; ruling M6) -- and what
+   is held unknown: a request whose fate is unknown stays charged, never
+   settled to zero. It counts logical calls -- one key of job, operation and
+   request fingerprint, counted once whatever re-runs made rows of it -- paid
+   attempts, accepted outputs, and the tokens the provider reported. The
+   totals are never recomputed from `ModelCall` rows: a deleted trip takes its
+   rows with it, and that frees nothing. Money is `Decimal` of eight places
+   everywhere, and the rounding of what is written and read is stated:
+   quantized to eight places, ties half up (ruling L9).
+2. The caps, in the order they are checked: frozen spending;
+   `PROJECT_BUDGET_USD` (unset: live calls are blocked); the stage of the call
+   when stage caps are configured; the price of the dated snapshot the row
+   carries; then the room, each against what counts for it plus the
+   reservation: the project cap, the stage's cap, the development cap,
+   `MAX_LLM_CALLS` and `MAX_PROJECT_TOKENS` -- the token cap counting the
+   bounds of the calls still in flight (ruling M2). A refusal is a typed 429
+   that is not retryable (`budget_exhausted`, `budget_frozen`) with the
+   numbers of the cap that refused; the reservation is checked and written in
+   ONE transaction that locks the row, and no provider is asked under a lock.
+3. The development authorization of record is 5 USD
+   (`AUTHORIZED_DEV_TOTAL_USD`, ADR-0008): `DEV_TOTAL_BUDGET_USD` may name it
+   or less, never more -- a larger figure is refused when the process starts
+   and again when the guard reads the caps. The development cap counts what
+   the ledger file (`DEV_STAGE_BUDGETS_PATH`; `docs/budget-ledger.json` of the
+   repository, or the deployment's own) has charged already -- the live runs
+   it records, local and deployed -- on top of this database's row, so the one
+   authorization is shared. The cap of a deployment (`PROJECT_BUDGET_USD`) is
+   the quota of that deployment alone; a figure for it is the owner's, set by
+   PR-35. There is no per-user budget in the MVP: hosted paid execution is
+   invite-only (spec/06:22). `budget_report` prints everything and exits with
+   2 when spending is frozen or the ledger stands at the project cap, so a
+   deployment can alert on it; where the alert watches the exit is PR-36's to
+   decide.
+   *Amended (PR-07, third round): while a stage file stands
+   (`DEV_STAGE_BUDGETS_PATH`), it blocks every product call that names its
+   operation as its stage (ruling L11) until the file lists that stage -- so
+   PR-35 and PR-36 list the operations of the deployment in the file, or no
+   product call is made. A database whose spend is written into the ledger
+   file as well is counted twice of the one authorization -- the file's
+   charged totals and the database's row -- which can only refuse sooner,
+   never overspend; recorded here, not changed.*
+4. `BudgetGuard.settle` is idempotent per attempt and never raises on what it
+   cannot read: an attempt that has not ended, or a figure that is not a
+   number, is settled as unknown with one ERROR line, and the reservation
+   stays charged until a person ends the call. The figures a settlement moves
+   come from the row of the call, never from the caller's mapping (ruling a,
+   L1). The raises stay for the operator commands.
+5. An attempt that cost more than was reserved for it charges the difference
+   and freezes spending: no new paid attempt is made until a person lifts it.
+   What a person decided is kept in `gateway.BudgetDecision` -- append-only in
+   the database, a trigger refusing UPDATE and DELETE (ruling M7) -- with who
+   ran the command, when, and why. The reason is required for every manual
+   move (`budget_resolve` at a figure or as unchanged, `budget_unfreeze`,
+   `budget_accept`; ruling L7), and `budget_report` lists the decisions.
+6. A person ends a call whose fate or cost the ledger still holds
+   (`budget_resolve`), by its id: at the provider's figure, or as unchanged.
+   It is decided once (ruling M1): a second resolve of the same call is
+   refused and moves nothing, and a call that succeeded and settled at a
+   known cost is refused as well -- the money stands as it settled (ruling
+   V2 of the second review); one that succeeded without a cost the ledger
+   ever learned is ended at the person's figure (V2), and a person's accept
+   of a call is no resolve, and does not stand in the way of one (V3). It
+   refuses a prepared row younger than the timeout of the transport (ruling
+   L5) and a row that holds nothing. The listing (`budget_reconcile`)
+   classifies a prepared row by the rule of PR-06's own fourth review
+   (ruling d) and says what the LEDGER holds, the reservation with its
+   margin (V4). The hold of a call that belongs to no job is listed by
+   `unended()` and ended as any other. The hold of a row whose trip is gone
+   is not endable by id: the row leaves with its trip (the cascade of the
+   job), and the guard settles such a call from what it kept -- a row
+   deleted mid-call is settled at the real outcome, the hold never kept
+   (V1). What the ledger still holds for no row -- the difference between
+   the ledger and the calls the listing can name -- `budget_reconcile`
+   prints as held for no row, and a person releases it with
+   `budget_resolve --uncharged --reason`: the decision names no call, its
+   `model_call_id` is NULL (V1; where L13 left the hold charged, a person
+   ends it now).
+7. Which codes pause a job: `budget_exhausted` and `budget_frozen`, the
+   gateway's own refusals, and `result_accepted` -- a call that was made and
+   accepted already, whose second payment the gateway refuses (ruling c) until
+   a person frees the key with `budget_accept`. The guard's `details` reach
+   the operator's report and the log only: the row of a paused job carries the
+   sentence, never the figures (ruling L8). A call names its stage: the job's
+   operation when the caller set none (ruling L11).
+8. A wait of the gateway is not one of the job's attempts: `busy` -- no place
+   among the calls in flight -- and `attempt_underway` -- another worker's
+   attempt of the same call still out -- cost nothing and are bounded by
+   `MAX_WAITS`; past the bound the job pauses with the reason a person can act
+   on (ruling M3, L14). `PAUSE_CODES` is defined once, in the job runner
+   (ruling L10), and one test holds it, and the waits, to the codes the
+   gateway refuses with (V8). The wait the limiter invents (`busy`) is drawn
+   with the jitter of the runner, a third up or down; a wait the provider
+   named, and one that names what is left of a timeout, are kept as they
+   stand (V7).
+9. The limiter's store is PostgreSQL (`gateway.CallPlace`, in PR-07's own
+   migration): one row per kind of paid call, the place taken by ONE
+   conditional UPDATE under the lock of the row, the hold given the transport
+   timeout as its expiry and given back in `finally` -- a worker that died
+   gives its place back with time. The row keeps the greater expiry of the
+   holds it carries, and a give-back for a hold past its own expiry reclaims
+   nothing: the place was freed with the row's expiry (V7). The bound holds
+   across processes, with no new dependency (ruling M3); the limiter of a
+   process is made once, under a lock, when its completer is made (ruling
+   L12).
+10. The accepted result of a logical call is kept by the key of the logical
+    call -- the job, the operation and the request fingerprint, the response
+    format included in the fingerprint -- and is consulted before anything is
+    written or paid; a person's accept sets the key free, and asking the call
+    again pays for it (ruling c).
+11. In a paid mode the caps are read when Django starts
+    (`GatewayConfig.ready`, ruling L4): what cannot be read stops the process
+    before a transport exists. Offline nothing can be spent, and unreadable
+    caps are left to the completer, which refuses when it is asked.
+12. The live gate (`gateway_probe --live --stage PR-07 --trip <id> --model
+    google:gemma@4-31b --model deepseek:v4@flash`) was NOT run: the provider
+    key does not exist on this machine, and no live call was made for this
+    pull request. Its result, the entry in `docs/budget-ledger.json`, and the
+    report and reconciliation after it remain for the Lead's authorized
+    session, with room in the stage's cap. The anchor trip the calls leave
+    with is named by its id (`--trip <id>`), made ONCE by the operator
+    through `trips.services.create_trip(user, *, language, consent=True)` --
+    a user of their own and a trip in its first revision; the command writes
+    no user and no trip of its own, and the records of its calls read the
+    revision through the anchor trip's own row (`jobs.services.trip_state`),
+    never by a label lookup (ruling V11 of the second review; the
+    architecture test refuses `get_model(` in domain code). The rehearsal
+    names an anchor too; its rows are rolled back.
+    *Amended (PR-07, fourth round, the Lead's live run of 2026-12-09 on
+    `09a557b`): the anchor is made once by the operator and serves many runs
+    -- a run draws its own id, printed as `"run"` in the document, and the
+    hash of every call's input names it -- so each run's records are its own
+    logical calls: a re-run pays again and counts again under the calls cap.
+    A record that cannot be made is a clean refusal, never a traceback:
+    `record` raises `LookupError` naming the key a record already holds (one
+    key, one record), and the gate answers a refused record with a document
+    that says `record_refused` and the exit 1, before the next paid call of
+    that run.*
+
+**Consequences.** A deployment alerts by the exit of `budget_report`; a person
+sees what to act on from `budget_reconcile` and from the decisions of the
+report. The bounds of an estimate stay ADR-0035's; the margin of the
+reservation is what the caps count and what the freeze compares against. The
+`import random` the first review named for PR-22's lane (its L15) stays that
+lane's item: recorded here, not changed here.
