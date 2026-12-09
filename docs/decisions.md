@@ -1588,16 +1588,15 @@ boundary happens.
    that asserted the story answered `{"answer_id"}` alone are corrected to
    the two members.
 9. Spending. One logical call per chunk, through the completer the handler
-   was given; nothing here builds a transport or holds a key. The jobs of
-   the operation defer to one another by the order in which they were made:
-   the younger of two `l4` jobs says "not now" while an older live one runs
-   -- the handler asks before anything is paid, the runner queues the job
-   again and the attempt is not consumed (`job_deferred`, the named outcome
-   of `jobs.interface`); when the deferred job runs, its pending set is read
-   again, so the answers both boundaries named are paid for once. The
-   deferral is a reading, not a lock: a job that was made first and is
-   delivered again while a younger one is mid-call does not defer, and the
-   windows below are what is still paid for twice, told plainly. The answer of
+   was given; nothing here builds a transport or holds a key. The road of a
+   trip's extraction is held by the attempt that runs, whichever job was
+   made first: a job delivered while another of the same trip and operation
+   is running under an unexpired lease says "not now" -- the attempt that
+   started running first holds the road, the handler asks before anything is
+   paid, the runner queues the job again and the attempt is not consumed
+   (`job_deferred`, the named outcome of `jobs.interface`); when the
+   deferred job runs, its pending set is read again, so the answers both
+   boundaries named are paid for once. The answer of
    a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
    applied: a worker that dies between the call and the write is followed by a
    redelivery that reads the checkpoint and pays nothing again. The lease

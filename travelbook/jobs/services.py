@@ -419,20 +419,30 @@ def lease_is_ours(job: Job) -> bool:
 
 
 def older_running(job: Job, *, operation: str) -> bool:
-    """Whether an older live job of ``operation`` is running for the same trip.
-    Older is the smaller (``created_at``, ``pk``) of the rows -- the order of
-    the boundaries that made them; live is a lease that has not run out. The
-    younger of two jobs of the same work defers behind the older one, so that
-    answers both name are extracted once, and what the older applied the
-    younger reads again when it comes back."""
-    row = Job.objects.filter(pk=job.pk).values("created_at", "pk").first()
+    """Whether another attempt of ``operation`` holds the road for the same
+    trip: a job that is running under a lease that has not run out and started
+    before this one. The road is the RUNNING attempt's, whichever of the rows
+    was made first -- the order is the attempts' own, the smaller (``started_at``,
+    ``pk``), with a start nobody wrote standing for the earliest. A job delivered
+    while another of the same trip and operation is running defers to it, so
+    that answers both name are extracted once, and what one applied the next
+    reads again when it comes back."""
+    row = Job.objects.filter(pk=job.pk).values("started_at", "pk").first()
     if row is None:
         return False
-    older = Q(created_at__lt=row["created_at"]) | Q(created_at=row["created_at"], pk__lt=row["pk"])
+    started, own = row["started_at"], row["pk"]
+    if started is None:
+        ahead = Q(started_at__isnull=True, pk__lt=own)
+    else:
+        ahead = (
+            Q(started_at__isnull=True)
+            | Q(started_at__lt=started)
+            | Q(started_at=started, pk__lt=own)
+        )
     return (
         Job.objects.filter(trip_id=job.trip.pk, operation=operation, status=Status.RUNNING)
-        .filter(older, lease_expires_at__gt=clock.now())
-        .exclude(pk=row["pk"])
+        .filter(ahead, lease_expires_at__gt=clock.now())
+        .exclude(pk=own)
         .exists()
     )
 

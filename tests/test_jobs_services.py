@@ -638,6 +638,65 @@ def test_a_worker_that_does_not_hold_the_job_keeps_nothing(trip, broker, handler
     assert fresh(job).result == {}
 
 
+# --- The road of one operation (X4) -------------------------------------------------
+
+
+def test_a_job_delivered_while_a_younger_attempt_of_the_same_work_runs_defers(
+    trip, broker, frozen, handlers
+):
+    """The road is held by the attempt that runs, whichever job was made
+    first: the older job of a boundary, re-delivered while the younger one is
+    mid-call, defers to it -- two attempts of the same work do not run
+    together, so nothing is paid for twice by two workers. The one that
+    started running first holds the road; the order the rows were made in
+    decides nothing."""
+    operation = handlers(support.ok)
+    older = queued(trip, operation, {"a": 1})
+    younger = queued(trip, operation, {"a": 2})
+    holds = runner.claim(younger.pk, "younger")  # the younger attempt started first
+    frozen.advance(5)
+    again = runner.claim(older.pk, "older")  # the older job, delivered again
+    assert services.older_running(again, operation=operation) is True
+    assert services.older_running(holds, operation=operation) is False
+
+
+def test_the_road_is_free_when_the_running_lease_has_expired(
+    trip, broker, frozen, handlers, settings
+):
+    """A RUNNING row holds the road only while its lease is unexpired: the
+    worker fell silent, the lease ran out, and a delivered job runs -- the
+    reconciler will give the silent one its turn when the row says so."""
+    operation = handlers(support.ok)
+    first = queued(trip, operation, {"a": 1})
+    second = queued(trip, operation, {"a": 2})
+    runner.claim(first.pk, "first")
+    frozen.advance(5)
+    again = runner.claim(second.pk, "second")
+    assert services.older_running(again, operation=operation) is True
+    frozen.advance(settings.JOBS_LEASE_SECONDS)
+    assert services.older_running(again, operation=operation) is False
+
+
+def test_another_operation_or_another_trip_never_holds_the_road(
+    trip, broker, frozen, handlers
+):
+    """The road is one trip and one operation's alone: another operation of
+    the same trip, and the same operation on another trip, never make a job
+    defer."""
+    operation = handlers(support.ok)
+    mine = queued(trip, operation, {"a": 1})
+    beside = queued(trip, handlers(support.ok), {"b": 1})
+    runner.claim(beside.pk, "other-operation")
+    frozen.advance(5)
+    job = runner.claim(mine.pk, "mine")
+    assert services.older_running(job, operation=operation) is False
+    stranger = get_user_model().objects.create_user("stranger", password=PHRASE)
+    elsewhere = trips.create_trip(stranger, language="en", consent=True)
+    abroad = queued(elsewhere, operation, {"c": 1})
+    runner.claim(abroad.pk, "another-trip")
+    assert services.older_running(job, operation=operation) is False
+
+
 # --- Stopping and starting again ---------------------------------------------------
 
 

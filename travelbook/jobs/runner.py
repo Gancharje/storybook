@@ -268,7 +268,7 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     if not isinstance(outcome, BaseException):
         return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
     if isinstance(outcome, ApiError) and outcome.code == DEFERRED_CODE:
-        # "Not now": an older job of the same work is ahead of this one. The
+        # "Not now": another attempt of the same work holds the road. The
         # attempt is given back and the job is queued again for one base wait
         # -- a deferral costs nothing, and its message is handed over by the
         # reconciler when the wait has passed (``reconcile``, the third list).
@@ -384,7 +384,7 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
         Job.objects.filter(pk=job.pk).update(**fields)
         if fields["status"] == Status.QUEUED:
             logger.info(
-                "Job %s (%s) defers for now: an older job of the same work runs.",
+                "Job %s (%s) defers for now: another attempt of the same work runs.",
                 job.pk,
                 job.operation,
             )
