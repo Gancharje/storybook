@@ -1582,8 +1582,10 @@ parallel; L4 and the adaptive branches come later.
     next funnel no room refuses it before a button promises it.
     -- A funnel beside the active order -- the way a branch of PR-14 starts
     one -- is 409 `funnel_not_active`, naming the funnel, where a bare
-    `ValueError` was raised; the start is one transaction, and what it
-    reserved before the refusal goes with it. The key one past the cap is
+    `ValueError` was raised; the place of the funnel is asked before the
+    session changes at all, and the session row is saved only with the
+    display -- a refused start reserves nothing in the database. The key one
+    past the cap is
     129 characters (the cap of the project is 128; the test carried a key
     of 201 from the longer cap before the integration). Both photos in one
     answer are refused by the `interview_answer_one_photo` constraint

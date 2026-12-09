@@ -569,7 +569,12 @@ def start_funnel(
     what it has. 409 ``stopped`` for a session that is stopped, and 422
     ``invalid_contract`` when the cap of initial funnels of the revision is
     reached -- the plan of the trip holds more funnels than the budget
-    admits --, so that no caller is left guessing why nothing starts.
+    admits --, so that no caller is left guessing why nothing starts. A
+    funnel the active order of the plan does not hold is 409
+    ``funnel_not_active``, asked before the session changes at all: a refused
+    start leaves the row exactly as it was -- the session is saved only with
+    the display, so a caller that catches the refusal and saves the session
+    reserves nothing in the database.
 
     The caller holds the locks of the trip and of the session, and has brought
     the session to ``plan`` (``_follow``). A funnel of the active order moves
@@ -586,8 +591,10 @@ def start_funnel(
         )
     if not admits(limits, session, steps=STEPS, funnels=1):
         return None
-    if funnel.local_id in plan.active_order:
-        session.position = max(session.position, plan.active_order.index(funnel.local_id) + 1)
+    # The place is named before the session changes at all: a start beside the
+    # order is refused with nothing reserved -- in memory or in the database.
+    place = _place(plan, funnel)
+    session.position = max(session.position, place)
     session.funnel = funnel
     session.steps_reserved += STEPS
     session.funnels_started += 1

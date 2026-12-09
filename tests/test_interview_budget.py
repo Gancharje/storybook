@@ -431,8 +431,9 @@ def test_a_funnel_outside_the_active_order_is_refused_named_and_nothing_is_displ
     start stands beside the active order -- the walk itself only ever starts
     funnels of the order. The document of a prompt names the funnel's place in
     the order; a funnel the order does not hold is 409 ``funnel_not_active``,
-    named, and nothing of it is displayed or kept: the start is one
-    transaction, and what it reserved before the refusal goes with it."""
+    named, and nothing of it is displayed or kept: the refusal is raised
+    before the session changes at all, and the session row is written only
+    when a prompt is displayed -- nothing was reserved in the database."""
     funnels = book.funnels("transitions.json")
     book.plan(first_funnel(book), funnels["street"], active=["f01"], backlog=["street"])
     current(book)  # the session exists; the first funnel is in progress
@@ -462,6 +463,46 @@ def test_a_funnel_outside_the_active_order_is_refused_named_and_nothing_is_displ
     # The funnel in progress is the one the walk started, nothing reserved on
     # top, and the funnel beside the order counts as started by nobody.
     assert (held.funnel.local_id, held.funnels_started, held.steps_reserved) == ("f01", 1, 3)
+
+
+def test_a_refused_start_leaves_the_session_row_exactly_as_it_was(book):
+    """A caller that catches the named 409 and saves the session it holds in
+    the same transaction -- the way a caller of PR-14 might -- writes nothing:
+    the start asks for the funnel's place before it changes the session, so
+    the save carries the row exactly as it was."""
+    funnels = book.funnels("transitions.json")
+    book.plan(first_funnel(book), funnels["street"], active=["f01"], backlog=["street"])
+    current(book)  # the session exists; the first funnel is in progress
+    was = session_of(book)
+    before = counts(book.trip)
+
+    with transaction.atomic():
+        revision, session = services._locked(book.trip, None)
+        plan = planning.in_force(book.trip)
+        funnel = plan.funnels.get(local_id="street")
+        first = services._prompt_from(funnel, 1, ())
+        refused(
+            services.start_funnel,
+            "funnel_not_active",
+            409,
+            book.trip,
+            revision,
+            trips.limits_of(book.trip),
+            session,
+            plan,
+            funnel,
+            first,
+        )
+        session.save()  # the caller saves the session it holds
+
+    held = session_of(book)
+    assert (held.funnel.local_id, held.funnels_started, held.steps_reserved) == ("f01", 1, 3)
+    assert (held.steps_displayed, held.position, held.stage) == (
+        was.steps_displayed,
+        was.position,
+        was.stage,
+    )
+    assert counts(book.trip) == before
 
 
 def test_funnels_started_counts_the_funnels_of_the_plan_in_force(book):
