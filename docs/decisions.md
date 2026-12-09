@@ -1623,6 +1623,13 @@ code holds; each names the pull request that revisits it.
     contract's own limits and is recorded here until a bulk read exists.
     `in_force_problems` re-runs the contract as it is now: `spec_version` is
     not compared, for contract versioning is not in this pull request.
+12. The doors of this lane stay public. `catalog.lifecycle.schedule` and
+    `.retry` stay in `__all__`, and so does `artwork.services.schedule`:
+    PR-20 names its helper private (`_schedule`) when it closes the one door
+    to a production (item 9), and this lane keeps its public names — the
+    only makers of a jobless queued request remain the lifecycle's own
+    services, which is the promise item 9 states, held by
+    `test_a_request_scheduled_and_left_there_is_not_stranded`.
 
 **Consequences.** A component whose content would have to change is not
 changed: the database holds one component per request, so the record is left
@@ -1636,6 +1643,14 @@ file, an absent file is the producer's defect and is refused with its
 reason; a storage that fails to read a file that is there -- permissions,
 an I/O error -- raises as it is and the attempt is asked again; the file a
 failed attempt leaves behind is an orphan, and PR-30 collects the orphans.
+The two commits PR-20's fifth review ruled for this file (DD7, E4) are
+carried onto this branch: `measure` opens the picture once, outside the
+decoder's refusals, and a read error of the decode -- an `OSError` with the
+system's own error number, at the read of the header or in the middle of
+the pixels, and at the digest's open -- raises as it is and the attempt is
+asked again; what remains of an `OSError` there, the decoder's own word, is
+a refusal of the content, like an absent file and a picture that does not
+decode.
 
 Integration items, each to the pull request that owns it: the claims and the
 requests carry no field for a unit, a period or a scale — PR-13 and PR-23
