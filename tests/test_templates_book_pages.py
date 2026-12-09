@@ -1147,7 +1147,11 @@ def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
     caption: flattened over the spread it is a proper subset of NEITHER
     choice, so a rule that flattens the spread lets it pass -- while on the
     recto alone it is a strict subset of `windows` whose omitted band
-    nothing covers."""
+    nothing covers. The embedded flattened rule is PR-24's WHOLE one, the
+    identical-geometry clause included (review v3, M1), and `bare_cap` is
+    20 mm high -- `pan_cap` is 22 -- so the mutation differs in geometry
+    and not only in presence: at 22 mm it duplicated `pan_cap`'s geometry
+    and the flattened rule refused it as a duplicate, not as a hole."""
     import json
 
     document = json.loads((library.TEMPLATES / "P05.json").read_bytes())
@@ -1156,7 +1160,7 @@ def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
     document["pages"][0]["slots"].append(
         {
             "id": "bare_cap",
-            "rect_mm": [14, 192, 152, 22],
+            "rect_mm": [14, 192, 152, 20],
             "accepted_pairs": [["T03", "caption"], ["T04", "caption"], ["T05", "caption"]],
             "required": False,
             "z_index": 10,
@@ -1196,6 +1200,12 @@ def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
                 for position, first in enumerate(names):
                     for second in names[position + 1 :]:
                         first_set, second_set = set(flat[first]), set(flat[second])
+                        # PR-24's identical-geometry clause, which the first
+                        # embedding of this rule truncated (review v3, M1):
+                        # two choices of one geometry are no two layouts
+                        if first_set == second_set:
+                            found.append((template.id, first, second))
+                            continue
                         smaller, larger = (
                             (first, second)
                             if first_set < second_set
