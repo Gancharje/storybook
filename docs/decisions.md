@@ -1621,35 +1621,49 @@ boundary happens.
    what the call was shown -- the answers of the chunk, the photos and
    objects of the topics, the topics, the claims the input carries, the
    memories in force, the funnels of the plan -- or a local ID the same
-   response declares, which becomes canonical in the same transaction; so a
-   memory of another trip, or one that is not in force, is refused before
-   the call. `exact_excerpt` is word for word in one of the answers the
-   claim cites, compared after NFC normalisation with every run of
-   whitespace collapsed to one space (`contracts.quotes`); the originals are
-   the covered answers -- what the person chose or said -- so an excerpt of
-   what the person was offered and did not choose cannot pass. Event and
-   context photos are real, active photos of the trip, and `existing_ref` a
-   memory of this trip in force. A request is checked as PR-11 checks a
-   draft (`knowledge.services.request_problems`, producer `L4`), its text a
-   quote of a cited answer or the value of a cited claim (ADR-0015). All of
-   it is checked again in `apply`, against a fresh read, before the commit.
-6. How records are written. Claims first, through `knowledge.services`:
-   a claim that repeats a stored selection -- the same subject, scope,
-   predicate, value and source -- is not stored again; its local ID names
-   the claim that is there, and the run counts a duplicate. A claim that
-   contradicts a claim in force (the same subject, scope and predicate, a
-   different value) does not erase it: `record_claim` links it with
-   `supersedes`, and the run invents no second road. Memories next: created
-   through `record_memory`, or extended through the new `merge_memory` --
-   the answers, claims, topics and photos it held stay and what the answer
-   added is joined to them; the summary, the priority and the visual
-   constraints are the newest word and are replaced when given. Requests
-   last, candidates of producer `L4`. A memory without a photo is a memory
-   like any other; nothing of a later run touches it.
+   response declares, which becomes canonical in the same transaction. The
+   schema and the universe pre-checks stand before the repair; the full
+   validator -- the store's own checks read-only: an answer without words
+   among a memory's originals or a claim's sources, a merge that turns a
+   held context photo into an event photo, a retracted claim under
+   `memories[].claims`, the component type within what the call may ask for,
+   the texts of an action storable -- runs on the answer, inside the
+   completer, where a repair can still fix it, and again in `apply` against
+   a fresh read, before the commit; a refusal there is 422
+   `invalid_contract`, never asked again. `exact_excerpt` is word for word
+   in one of the answers the claim cites, compared after NFC normalisation
+   with every run of whitespace collapsed to one space (`contracts.quotes`);
+   the originals are the covered answers -- what the person chose or said --
+   so an excerpt of what the person was offered and did not choose cannot
+   pass. Event and context photos are real, active photos of the trip, and
+   `existing_ref` a memory of this trip in force. A request is checked as
+   PR-11 checks a draft (`knowledge.services.request_problems`, producer
+   `L4`), its text a quote of a cited answer or the value of a cited claim
+   (ADR-0015).
+6. How records are written. The memories stand first, without their claims
+   -- a claim of the same response may be scoped to one of them
+   (`memory:<local_id>`); the claims stand next, through
+   `knowledge.services`; the links between them (`add_claims`) after that,
+   and the requests last, candidates of producer `L4`. A claim that repeats
+   a stored selection -- the same subject, scope, predicate and value -- is
+   not stored again: its local ID names the claim that is there, and the
+   run counts a duplicate; with another source behind it, the stored claim
+   is enriched with the evidence of the answers it did not cite yet -- one
+   fact, one claim, more evidence. A claim that contradicts a claim in
+   force (the same subject, scope and predicate, a different value) does
+   not erase it: `record_claim` links it with `supersedes`, and the run
+   invents no second road. A memory is created through `record_memory`, or
+   extended through the new `merge_memory` -- the answers, claims, topics
+   and photos it held stay and what the answer added is joined to them; the
+   summary, the priority and the visual constraints are the newest word: a
+   non-empty one replaces what stood, an empty one -- or a field left out --
+   keeps it. A memory without a photo is a memory like any other; nothing
+   of a later run touches it.
 7. The action is stored, not executed. `action` and `fallback_actions` are
-   kept on the row exactly as the validated response gave them; PR-14
-   validates and dispatches them. No funnel is created, no prompt is shown,
-   the session is not moved.
+   kept on the row with their references to memories of the same response
+   made canonical, and their texts held to the same storable rule as every
+   text; PR-14 validates and dispatches them. No funnel is created, no
+   prompt is shown, the session is not moved.
 8. The state a page shows. `knowledge.l4.extraction_state(trip)` answers
    `{pending, failed, last}`: how many answers of the newest boundary wait
    for an extraction (what the newest `l4` job named and no applied
@@ -1662,13 +1676,21 @@ boundary happens.
    that asserted the story answered `{"answer_id"}` alone are corrected to
    the two members.
 9. Spending. One logical call per chunk, through the completer the handler
-   was given; nothing here builds a transport or holds a key. A redelivered
-   job reuses the applied extraction and asks nothing; a refused call --
-   the budget, the attempts -- leaves the answers uncovered and the reason
-   on the row, and the next boundary covers them. `knowledge/apps.py`
-   registers the handler under `l4` with `gateway.runtime.default_completer()`;
-   offline it answers from fixtures. The handlers of L1, L2 and L3 are not
-   registered on this lane.
+   was given; nothing here builds a transport or holds a key. The answer of
+   a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
+   applied: a worker that dies between the call and the write is followed by
+   a redelivery that reads the checkpoint and pays nothing again. The lease
+   is honoured before every call and before every write -- lost, the run
+   stops, nothing more is paid, nothing is written by the worker that lost
+   it. A refused call -- the budget, the attempts -- leaves the answers
+   uncovered and the reason on the row, and the next boundary covers them.
+   A group of answers that fits no call is refused `context_exceeded`
+   before any call and recorded once, so that it is not asked for again
+   under the same versions; the other groups proceed. `knowledge/apps.py`
+   gives the registry a maker: the completer of the gateway is built once,
+   lazily, at the first job -- never in a web process. Offline it answers
+   from fixtures. The handlers of L1, L2 and L3 are not registered on this
+   lane.
 
 **Consequences.** The answers of a stage are extracted once, whatever asked
 for them; nothing said is lost to a failed call or a stopped interview, and
