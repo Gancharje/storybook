@@ -15,6 +15,14 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from uuid import UUID
 
+# The named outcome a handler raises to say "not now": the runner queues the
+# job again and the attempt is not consumed. PR-13: the younger of two jobs of
+# the same work defers while an older one runs, so that answers both name are
+# extracted once. The runner reads this code -- a handler and the runner that
+# runs it ship together (the jobs sync).
+DEFERRED_CODE = "job_deferred"
+DEFERRED_MESSAGE = "An older job of the same work is running; this one waits for it."
+
 
 class Job(Protocol):
     """The job as its handler sees it."""

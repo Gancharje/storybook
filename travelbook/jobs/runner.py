@@ -43,6 +43,7 @@ from django.db.models import F, Q
 
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
 from travelbook.jobs import clock, locks, registry
+from travelbook.jobs.interface import DEFERRED_CODE
 from travelbook.jobs.models import REASON_MAX_LENGTH, Job, Status
 
 logger = logging.getLogger(__name__)
@@ -266,6 +267,23 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     }
     if not isinstance(outcome, BaseException):
         return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
+    if isinstance(outcome, ApiError) and outcome.code == DEFERRED_CODE:
+        # "Not now": an older job of the same work is ahead of this one. The
+        # attempt is given back and the job is queued again for one base wait
+        # -- a deferral costs nothing, and its message is handed over by the
+        # reconciler when the wait has passed (``reconcile``, the third list).
+        return {
+            **end,
+            "status": Status.QUEUED,
+            "attempts": job.attempts - 1,
+            "error": "",
+            "error_code": "",
+            "retryable": False,
+            "retry_after": None,
+            "finished_at": None,
+            "run_after": now + backoff(1),
+            "sent_at": None,
+        }
     if isinstance(outcome, ApiError) and outcome.status == CONFLICT:
         # A stale writer, a deleted trip: the handler found that what it made
         # cannot be written. Nothing is kept, and nothing is retried.
@@ -364,6 +382,12 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
         else:
             fields = _verdict(job, outcome, now)
         Job.objects.filter(pk=job.pk).update(**fields)
+        if fields["status"] == Status.QUEUED:
+            logger.info(
+                "Job %s (%s) defers for now: an older job of the same work runs.",
+                job.pk,
+                job.operation,
+            )
         if fields["status"] == Status.PAUSED:
             # A person is needed: the job does not move until one resumes it.
             logger.warning(

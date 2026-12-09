@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from tests import l4 as mine
 from tests.l1 import Gateway
+from tests.l2 import Model
 from tests.l3 import move_on
 from tests.test_interview_kit import (
     Book,
@@ -33,7 +34,7 @@ from travelbook.jobs import registry, runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import l4, l4_job
-from travelbook.knowledge.models import Extraction
+from travelbook.knowledge.models import Claim, Extraction
 
 pytestmark = pytest.mark.django_db
 
@@ -231,6 +232,63 @@ def test_the_same_input_asked_twice_makes_one_call(book):
     assert Extraction.objects.filter(trip=book.trip).count() == 1
 
 
+def test_an_answer_the_twin_covered_is_skipped_never_refused(book):
+    """Two overlapping jobs, one at the model while the other applies (N1):
+    the younger's answer is validated against the chunk AS SHOWN -- the
+    answers the payload names, the ones the twin covered included -- and what
+    is applied is what is new alone. The answer the twin stored is skipped,
+    never refused."""
+    mine.walked(book)
+    read = mine.pending_of(book)
+    twin_payload = {
+        "answers": [
+            {"ref": entry.ref, "funnel": entry.funnel, "stage": entry.stage}
+            for entry in read.entries
+            if entry.funnel
+        ],
+        "spent_steps": 0,
+        "stopped": False,
+        "finished": True,
+    }
+    payload = mine.payload_of(book)
+    cue = next(entry for entry in read.entries if entry.text == CUE)
+    story = next(entry for entry in read.entries if entry.kind == "story")
+    shared = mine.claim_entry(
+        "k01",
+        book.aliases["topic:food"],
+        book.aliases["topic:food"],
+        "led_to_quiet",
+        "yes",
+        sources=[story.ref, cue.ref],
+    )
+    fired: list = []
+
+    def at_the_model(prompt):
+        if fired:
+            return mine.response()
+        fired.append(prompt)
+        # While the younger job waits for its answer, the twin -- the older
+        # job, of the boundary that ended the funnel first -- runs and
+        # applies the answers of the funnel.
+        mine.run(
+            book.trip,
+            twin_payload,
+            Gateway(mine.response()),
+            created_at=timezone.now() - timedelta(seconds=30),
+        )
+        return mine.response(claims=[shared])
+
+    result = mine.run(book.trip, payload, Model(at_the_model))
+    assert result["covered"] == 1, "only what is new is applied"
+    rows = list(Extraction.objects.filter(trip=book.trip, status="applied").order_by("created_at"))
+    assert [row.answer_refs for row in rows] == [
+        [entry.ref for entry in read.entries if entry.funnel],
+        [story.ref],
+    ]
+    claim = Claim.objects.get(trip=book.trip, predicate="led_to_quiet")
+    assert claim.source_refs == [story.ref, cue.ref]
+
+
 def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
     """The answer of the chunk is kept with the job before it is written: a
     worker that dies there is followed by a redelivery that reads the
@@ -324,7 +382,8 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (state["pending"], state["failed"]) == (0, 0)
     assert (state["last"]["status"], state["last"]["covered"]) == ("applied", 5)
     assert state["last"]["failure"] is None
-    assert state["job"]["status"] == "running"
+    # The runner wrote the end of the attempt that came back.
+    assert state["job"]["status"] == "succeeded"
     # A story after the run waits; a failed run after it leaves it waiting
     # behind a failure -- and an attempt on the clock keeps it merely
     # waiting (A13 of the review).
@@ -479,6 +538,53 @@ def test_the_attempts_ending_fails_the_job_and_the_answers_stay_pending(book, re
     assert (job.status, job.retryable, job.retry_after) == (Status.FAILED, True, None)
     assert job.error_code == "provider_unavailable"
     assert l4.extraction_state(book.trip)["pending"] == 4
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_younger_job_defers_while_an_older_one_runs_and_keeps_its_attempts(book, registered):
+    """The younger of two overlapping jobs says "not now" while the older one
+    runs (N1): the runner queues it again and the attempt is not consumed.
+    When it runs after the twin, its pending set is recomputed -- the shared
+    answers were paid for once, and the story answer applies after the twin."""
+    fired: list = []
+
+    def at_the_model(prompt):
+        if fired:
+            return mine.response()
+        fired.append(prompt)
+        # While the older job -- the boundary that ended the funnel -- waits
+        # for its answer, the person tells the story: the younger job is made
+        # and delivered, and defers behind the older one.
+        services.story(book.trip, text=STORY, idempotency_key=new_key())
+        younger = Job.objects.get(trip=book.trip, operation="l4", status=Status.QUEUED)
+        assert gateway.calls == 1, "the younger paid nothing behind the older one"
+        assert (younger.status, younger.attempts) == (Status.QUEUED, 0), (
+            "a deferral keeps the attempts the job had"
+        )
+        return mine.response()
+
+    gateway = Model(at_the_model)
+    registered(gateway)
+    mine.walk(book)
+    twin, younger = Job.objects.filter(trip=book.trip, operation="l4").order_by("created_at")
+    assert twin.status == Status.SUCCEEDED
+    assert (younger.status, younger.attempts) == (Status.QUEUED, 0)
+    assert gateway.calls == 1, "the shared answers were asked for once"
+    assert Extraction.objects.get(trip=book.trip, status="applied").answer_refs == [
+        entry["ref"] for entry in twin.payload["answers"]
+    ]
+    # The wait of the deferral has passed: the younger runs after the twin.
+    Job.objects.filter(pk=younger.pk).update(run_after=None)
+    assert runner.execute(younger.pk) == Status.SUCCEEDED
+    younger = Job.objects.get(pk=younger.pk)
+    assert (younger.status, younger.attempts) == (Status.SUCCEEDED, 1)
+    assert gateway.calls == 2
+    rows = list(Extraction.objects.filter(trip=book.trip, status="applied").order_by("created_at"))
+    assert rows[-1].answer_refs == [
+        entry["ref"]
+        for entry in younger.payload["answers"]
+        if entry["ref"] not in rows[0].answer_refs
+    ]
 
 
 @pytest.mark.django_db(transaction=True)

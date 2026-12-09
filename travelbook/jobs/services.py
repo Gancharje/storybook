@@ -31,7 +31,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
@@ -401,6 +401,25 @@ def lease_is_ours(job: Job) -> bool:
     return row
 
 
+def older_running(job: Job, *, operation: str) -> bool:
+    """Whether an older live job of ``operation`` is running for the same trip.
+    Older is the smaller (``created_at``, ``pk``) of the rows -- the order of
+    the boundaries that made them; live is a lease that has not run out. The
+    younger of two jobs of the same work defers behind the older one, so that
+    answers both name are extracted once, and what the older applied the
+    younger reads again when it comes back."""
+    row = Job.objects.filter(pk=job.pk).values("created_at", "pk").first()
+    if row is None:
+        return False
+    older = Q(created_at__lt=row["created_at"]) | Q(created_at=row["created_at"], pk__lt=row["pk"])
+    return (
+        Job.objects.filter(trip_id=job.trip.pk, operation=operation, status=Status.RUNNING)
+        .filter(older, lease_expires_at__gt=clock.now())
+        .exclude(pk=row["pk"])
+        .exists()
+    )
+
+
 def progress(trip) -> dict:
     """Where the jobs of the trip are, read from the database alone: how many
     are in each status, the ones running, the ones failed with what the person
@@ -621,6 +640,7 @@ __all__ = [
     "jobs_of",
     "latest_of",
     "lease_is_ours",
+    "older_running",
     "pause",
     "payload_of_latest",
     "progress",
