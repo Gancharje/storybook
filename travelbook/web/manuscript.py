@@ -58,6 +58,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "partial": "not complete",
         "motif": "Motif: {motif}",
         "parts_written": "{written} of {total} parts written",
+        "text_version": "text version {number}",
         "kinds": {
             "opening": "Opening",
             "topic": "Theme",
@@ -188,6 +189,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "partial": "не полностью",
         "motif": "Сквозной мотив: {motif}",
         "parts_written": "Написано частей: {written} из {total}",
+        "text_version": "версия текста {number}",
         "kinds": {
             "opening": "Вступление",
             "topic": "Тема",
@@ -458,11 +460,18 @@ def narrate(state: dict, text: dict) -> dict:
         }",
         "motif": text["motif"].format(motif=plan["motif"]) if plan.get("motif") else "",
         "written": text["parts_written"].format(written=written, total=expected),
-        # The parts of the book as a person names them: a number and a word for the kind.
+        # The parts of the book as a person names them: a number and a word for
+        # the kind, and the version of the text in force (PR-17's), shown with
+        # the part when the unit was written.
         "parts": [
             {
                 "number": unit["order"] + 1,
                 "label": text["kinds"].get(unit["kind"], unit["kind"]),
+                "version": (
+                    text["text_version"].format(number=unit["number"])
+                    if unit["number"]
+                    else ""
+                ),
                 "written": unit["written"],
                 "blocks": unit["blocks"],
             }
