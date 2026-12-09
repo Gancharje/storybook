@@ -352,7 +352,10 @@ def read_plan(
         ``Reader``. Anything else is new and refused here: the plan may name
         only what it was given. A reference the user excluded is refused
         wherever the plan uses it; where the plan only says it left the
-        candidate out (``left_out``), it is given back as it is."""
+        candidate out (``left_out``), it is given back as it is. A record
+        whose owner refused it is named in the manifest the model was given
+        (``omitted``), and so may be named where the plan says it left the
+        candidate out -- and nowhere else."""
         try:
             ref = Ref.parse(value)
         except ValueError:
@@ -362,6 +365,8 @@ def read_plan(
                 if left_out:
                     return ref
                 problems.add(at, "excluded", f"{ref} was excluded by the user and is not used")
+            elif left_out and ref in view.omitted:
+                return ref
             else:
                 problems.add(
                     at,

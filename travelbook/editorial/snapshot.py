@@ -316,17 +316,44 @@ def _refused(problems: Problems):
 # A string that is a location: a path of a file system, a drive letter, a
 # URL with a scheme, or a network path. The free text of the person is never
 # refused for its shape; an address is refused where the builder names
-# something -- a reference, a key, a path, an address -- and a value that has
-# the form of a key of the private store is refused wherever it stands.
+# something -- a reference, a key, a path, an address, and the lists of them
+# -- and a value that has the form of a key of the private store is refused
+# wherever it stands, under whatever key, alone or in a list.
 _ADDRESS_LIKE = re.compile(
     r"^/"
     r"|^[A-Za-z]:[\\\\/]"
     r"|^[A-Za-z][A-Za-z0-9_+.-]*://"
     r"|\\\\"
 )
-# The keys of the builder whose values name something and are never prose.
-STRUCTURAL_KEYS = frozenset({"key", "path", "url", "address"})
-STRUCTURAL_SUFFIXES = ("_key", "_path", "_url", "_address")
+# The keys of the builder whose values name something and are never prose:
+# the names, and the suffixes they are built from, in the singular and in
+# the plural. This lane's guess, until PR-15 names its own.
+STRUCTURAL_KEYS = frozenset(
+    {
+        "key",
+        "path",
+        "url",
+        "address",
+        "keys",
+        "paths",
+        "urls",
+        "addresses",
+        "thumbnails",
+        "refs",
+    }
+)
+STRUCTURAL_SUFFIXES = (
+    "_key",
+    "_path",
+    "_url",
+    "_address",
+    "_keys",
+    "_paths",
+    "_urls",
+    "_addresses",
+    "_thumbnails",
+    "_refs",
+)
 
 
 def structural_key(key: object) -> bool:
@@ -375,21 +402,32 @@ class Snapshot:
             if self.data.get(key) is not None and not isinstance(self.data[key], list):
                 problems.add(f"$.{key}", "type", "must be a list")
         for key, value, where, _container, _draft in members(self.data):
-            if not isinstance(value, str):
+            # A string member, and every string item of a list member: an
+            # address is refused at the place it stands, index named.
+            if isinstance(value, str):
+                places = ((where, value),)
+            elif isinstance(value, list):
+                places = (
+                    (f"{where}[{index}]", item)
+                    for index, item in enumerate(value)
+                    if isinstance(item, str)
+                )
+            else:
                 continue
-            if shaped_like_key(value):
-                problems.add(
-                    where,
-                    "value",
-                    f"{key} is shaped like a key of the private storage: the snapshot "
-                    "carries data, not addresses of files",
-                )
-            elif structural_key(key) and _ADDRESS_LIKE.search(value):
-                problems.add(
-                    where,
-                    "value",
-                    f"{key} carries an address: the snapshot carries data, not addresses",
-                )
+            for place, text in places:
+                if shaped_like_key(text):
+                    problems.add(
+                        place,
+                        "value",
+                        f"{key} is shaped like a key of the private storage: the snapshot "
+                        "carries data, not addresses of files",
+                    )
+                elif structural_key(key) and _ADDRESS_LIKE.search(text):
+                    problems.add(
+                        place,
+                        "value",
+                        f"{key} carries an address: the snapshot carries data, not addresses",
+                    )
         self.language: str = language if isinstance(language, str) else ""
         self.collections = {key: self.data.get(key) or [] for key in COLLECTIONS}
         # Both lists are read as they stand and supply nothing by themselves:
@@ -425,6 +463,22 @@ class Snapshot:
             )
         gone = inactive
         if gone:
+            # The trip context is a list of answer rows, and a refused row is
+            # taken out of it. A shape the purge cannot read -- anything but
+            # the list -- would keep the refused record standing in it, or
+            # lose it in silence: refused here, for the builder to fix,
+            # rather than sent.
+            frame = self.data.get("trip_context") or []
+            frame_refs = supplied_in(frame) & gone
+            if frame_refs and not isinstance(frame, list):
+                problems.add(
+                    "$.trip_context",
+                    "ref",
+                    f"{sorted(frame_refs, key=str)[0]} is refused by its owner, and the "
+                    "trip context cannot be read around it: it is a list of answer "
+                    "rows, or it is refused",
+                )
+                raise _refused(problems)
             self.data = _without(self.data, gone)
             self.collections = {key: self.data.get(key) or [] for key in COLLECTIONS}
             supplied = supplied_in(self.data, skip=(PROTECTED, EXCLUDED))

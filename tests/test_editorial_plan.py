@@ -301,6 +301,30 @@ def test_a_value_shaped_like_a_key_of_the_private_storage_is_refused():
     ]
 
 
+def test_a_list_of_key_shaped_strings_is_refused_at_the_item():
+    """The direct items of a list are checked where they stand: keys of the
+    private storage are refused under any key, and addresses under the keys
+    that name something, each with its index in the path."""
+    shaped = f"{uuid.uuid4()}/proxy/{uuid.uuid4()}.jpg"
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(notes=[shaped]))
+    )
+    assert [(problem["path"], problem["code"]) for problem in problems] == [
+        ("$.photo_descriptions[0].notes[0]", "value")
+    ]
+    assert "is shaped like a key of the private storage" in problems[0]["message"]
+
+    paths = mutated(
+        sparse(),
+        lambda s: s["photo_descriptions"][0].update(paths=["/x.jpg", "улица вечером"]),
+    )
+    problems = refused_snapshot(paths)
+    assert [(problem["path"], problem["code"]) for problem in problems] == [
+        ("$.photo_descriptions[0].paths[0]", "value")
+    ]
+    assert "carries an address" in problems[0]["message"]
+
+
 def test_the_text_of_an_answer_holding_an_address_is_left_alone():
     """The free text of the person is not refused for its shape: an answer
     that mentions a page is read as it was written."""
