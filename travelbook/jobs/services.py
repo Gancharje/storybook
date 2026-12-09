@@ -266,20 +266,28 @@ def trip_state(trip_id) -> tuple[int, bool] | None:
     return (row[0], row[1]) if row is not None else None
 
 
-def record(trip_id, *, operation: str, input_hash: str) -> Job:
+# The operation of a record -- the row a call made in this very process
+# leaves with (``record``), never work for a worker to claim. It is the
+# record's own (ruling V12 of the second review): no product's job, and no
+# handler of one is registered under it.
+RECORD_OPERATION = "probe"
+
+
+def record(trip_id, *, input_hash: str) -> Job:
     """A job that is a record, not work: the row a call that is made in this
     very process -- the paid gate of PR-07 -- leaves with, ended at once, so
     that no worker claims it and nothing is delivered to the broker.
 
-    One row per call: the caller names what makes one, the operation and the
-    hash of its input (the same words ``enqueue`` keys a job by). The trip is
-    named by its id, and the revision is the one its own row carries, read
-    without a lock (``trip_state``); the row is its own end -- succeeded,
-    started and finished now, one attempt and none left. The caller that
-    makes a record answers for the work itself. ``LookupError`` for a trip
-    that does not exist, or is not active: a record leaves with its trip.
+    One row per call: the caller names what makes one -- the hash of its
+    input (the same words ``enqueue`` keys a job by). The operation is the
+    record's own (``RECORD_OPERATION``): a record is never one of a
+    product's jobs. The trip is named by its id, and the revision is the one
+    its own row carries, read without a lock (``trip_state``); the row is
+    its own end -- succeeded, started and finished now, one attempt and none
+    left. The caller that makes a record answers for the work itself.
+    ``LookupError`` for a trip that does not exist, or is not active: a
+    record leaves with its trip.
     """
-    registry.check_operation(operation)
     if not isinstance(input_hash, str) or len(input_hash) != 64:
         raise ValueError("the hash of the input is a text of 64 characters")
     state = trip_state(trip_id)
@@ -289,7 +297,7 @@ def record(trip_id, *, operation: str, input_hash: str) -> Job:
     return Job.objects.create(
         trip_id=trip_id,
         revision=state[0],
-        operation=operation,
+        operation=RECORD_OPERATION,
         input_hash=input_hash,
         max_attempts=1,
         attempts=1,

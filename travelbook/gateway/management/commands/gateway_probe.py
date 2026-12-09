@@ -259,17 +259,18 @@ def _anchor(trip_id: str) -> Any:
     return anchor
 
 
-def _probe_job(trip_id: Any, operation: str, selector: str, model: str) -> Any:
+def _probe_job(trip_id: Any, selector: str, model: str) -> Any:
     """The job one probe call belongs to: one row per call, ended at once --
     the call is made here, in this process, and the job is its record, not
     work for a worker to claim. The hash of its input names the call: the
     model and the selector -- two candidates make two jobs. The record reads
-    the revision it was made for through the anchor trip's own row."""
+    the revision it was made for through the anchor trip's own row, and is
+    of the record's own operation (ruling V12 of the second review): no
+    product's job stands in its place."""
     from travelbook.jobs import services as jobs_services
 
     return jobs_services.record(
         trip_id,
-        operation=operation,
         input_hash=hashlib.sha256(f"{model}/{selector}".encode()).hexdigest(),
     )
 
@@ -351,7 +352,7 @@ def run(
                         continue
                     observed, row, stops = _one(
                         done,
-                        _probe_job(anchor, operation, selector, model),
+                        _probe_job(anchor, selector, model),
                         model,
                         call,
                         operation,
