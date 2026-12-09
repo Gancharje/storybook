@@ -159,7 +159,7 @@ def totals(ledger) -> tuple:
 
 @pytest.mark.django_db(transaction=True)
 def test_concurrent_reserves_cannot_overspend(caps):
-    caps.PROJECT_BUDGET_USD = D("0.30")  # room for three calls of 0.10
+    caps.PROJECT_BUDGET_USD = D("0.375")  # three reservations of 0.125 (0.10 with the margin)
     guard = budget.BudgetGuard()
     calls = [row() for _ in range(10)]
     start = threading.Barrier(11, timeout=120)
@@ -187,7 +187,7 @@ def test_concurrent_reserves_cannot_overspend(caps):
     start.wait(120)
 
     # While the ten run: at no point does what counts against the cap pass it.
-    limit = D("0.30")
+    limit = D("0.375")
     deadline = time.monotonic() + 120
     done = 0
     while done < 10:
@@ -199,7 +199,7 @@ def test_concurrent_reserves_cannot_overspend(caps):
 
     # Read once while the three hold their reservations, before anything settles.
     held = budget.current()
-    assert (held.spent_usd, held.reserved_usd, held.unknown_usd) == (0, D("0.30"), 0)
+    assert (held.spent_usd, held.reserved_usd, held.unknown_usd) == (0, D("0.375"), 0)
     assert (held.logical_calls, held.paid_attempts) == (3, 3)
     release.set()
     for thread in threads:
@@ -213,10 +213,10 @@ def test_concurrent_reserves_cannot_overspend(caps):
     assert all(error.details["cause"] == "no_room" for error in failures)
     assert all(error.details["cap"] == "PROJECT_BUDGET_USD" for error in failures)
     (first,) = failures[:1]
-    assert first.details["limit"] == "0.30000000"
+    assert first.details["limit"] == "0.37500000"
     assert first.details["spent"] == "0.00000000"
-    assert first.details["reserved"] == "0.30000000" and first.details["remaining"] == "0.00000000"
-    assert first.details["ledger"]["reserved"] == "0.30000000"
+    assert first.details["reserved"] == "0.37500000" and first.details["remaining"] == "0.00000000"
+    assert first.details["ledger"]["reserved"] == "0.37500000"
     assert ModelCall.objects.filter(reserved_at__isnull=False).count() == 3
 
     # Settled, the money is still inside the cap: no more was ever promised.
@@ -339,7 +339,8 @@ def test_a_reported_usage_settles_the_reservation_at_the_actual_cost(caps):
     guard.reserve(call)
 
     ledger = budget.current()
-    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (0, D("0.10"), 0)
+    # The reservation is the estimate with its margin (ruling M6): 0.125.
+    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (0, D("0.125"), 0)
     assert (ledger.logical_calls, ledger.paid_attempts, ledger.accepted_outputs) == (1, 1, 0)
     kept = ModelCall.objects.get(pk=call.pk)
     assert kept.reserved_at == call.reserved_at and kept.status == "prepared"
@@ -377,12 +378,12 @@ def test_an_unknown_outcome_stays_charged_and_is_never_settled_to_zero(caps):
     end(guard, call, status="unknown", actual=None)  # a timeout: it may have been billed
 
     ledger = budget.current()
-    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (0, 0, D("0.10"))
+    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (0, 0, D("0.125"))
     assert ledger.accepted_outputs == 0 and ledger.paid_attempts == 1
     assert budget.unended() == [ModelCall.objects.get(pk=call.pk)]
     # Told again -- a redelivery, a second settlement -- the estimate stays where it is.
     guard.settle(call, outcome_of(call))
-    assert budget.current().unknown_usd == D("0.10")
+    assert budget.current().unknown_usd == D("0.125")
     assert budget.current().reserved_usd == 0
 
 
@@ -391,10 +392,10 @@ def test_an_attempt_that_cost_more_than_its_reservation_freezes_spending(caps):
     call = row(estimate="0.00040000")
     guard.reserve(call)
 
-    end(guard, call, actual="0.00050000")  # a quarter more than reserved
+    end(guard, call, actual="0.00050001")  # above the reservation of 0.0005
 
     ledger = budget.current()
-    assert ledger.spent_usd == D("0.0005") and ledger.reserved_usd == 0
+    assert ledger.spent_usd == D("0.00050001") and ledger.reserved_usd == 0
     assert ledger.frozen is True and ledger.frozen_reason == "actual_above_reservation"
     assert ledger.frozen_model_call_id == call.id and ledger.frozen_at is not None
 
@@ -418,11 +419,34 @@ def test_an_attempt_that_cost_more_than_its_reservation_freezes_spending(caps):
     ledger = budget.current()
     assert ledger.frozen is False and ledger.frozen_reason == "" and ledger.frozen_at is None
     guard.reserve(row())
-    assert budget.current().reserved_usd == D("0.10")
+    assert budget.current().reserved_usd == D("0.125")
 
     with pytest.raises(LookupError):
         budget.unfreeze(reason="again", actor="tester")
     assert BudgetDecision.objects.count() == 1
+
+
+def test_an_overshoot_inside_the_margin_does_not_freeze_and_one_past_it_does(caps):
+    """(M6) The reservation is the estimate with its margin: a cost above the
+    estimate but inside the reservation is not a defect, and one past the
+    reservation freezes spending."""
+    guard = budget.BudgetGuard()
+    inside = row(estimate="0.00040000")
+    guard.reserve(inside)
+
+    end(guard, inside, actual="0.00048000")  # a fifth above the estimate: inside the margin
+
+    ledger = budget.current()
+    assert ledger.frozen is False
+    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (D("0.00048"), 0, 0)
+
+    past = row(estimate="0.00040000")
+    guard.reserve(past)
+    end(guard, past, actual="0.00052000")  # above the reservation of 0.0005
+
+    ledger = budget.current()
+    assert ledger.frozen is True and ledger.frozen_model_call_id == past.id
+    assert ledger.spent_usd == D("0.001")
 
 
 def test_a_reservation_is_made_once_and_money_moves_once(caps):
@@ -431,7 +455,7 @@ def test_a_reservation_is_made_once_and_money_moves_once(caps):
     guard.reserve(call)
     with pytest.raises(RuntimeError):
         guard.reserve(call)  # the same row again: a fault, and nothing moves
-    assert budget.current().reserved_usd == D("0.10")
+    assert budget.current().reserved_usd == D("0.125")
     assert budget.current().paid_attempts == 1
 
     # A row the guard never reserved has nothing to settle.
@@ -479,7 +503,7 @@ def test_deleting_a_trip_leaves_every_total_of_the_ledger_unchanged(caps, trip):
 
     assert Job.objects.count() == 0 and ModelCall.objects.count() == 0  # the cascade
     assert totals(budget.current()) == before
-    assert budget.report()["ledger"]["unknown_usd"] == "0.10000000"
+    assert budget.report()["ledger"]["unknown_usd"] == "0.12500000"
     assert budget.report()["by_operation_and_model"] == []  # the rows are gone, the money is not
 
 
@@ -554,14 +578,16 @@ def test_a_stage_is_never_reset_and_the_development_cap_is_across_stages(caps, t
     with budget.stage("PR-07"):
         call = row()
         guard.reserve(call)
-        end(guard, call, actual="0.10000000")
+        end(guard, call, actual="0.08000000")
     with budget.stage("PR-22"):
         lost = row()
         guard.reserve(lost)
         end(guard, lost, status="unknown", actual=None)
-        call = row()
+        # A reservation of 0.075 (an estimate of 0.06 with its margin): the
+        # development cap holds 0.08 spent, 0.125 held and 0.075 reserved.
+        call = row(estimate="0.06")
         guard.reserve(call)
-        end(guard, call, actual="0.10000000")
+        end(guard, call, actual="0.07000000")
     # Each stage has room of its own; together they are at the development cap.
     for label in ("PR-07", "PR-22"):
         with budget.stage(label), pytest.raises(ApiError) as caught:
@@ -569,7 +595,7 @@ def test_a_stage_is_never_reset_and_the_development_cap_is_across_stages(caps, t
         assert caught.value.details["cap"] == "DEV_TOTAL_BUDGET_USD"
         assert caught.value.details["limit"] == "0.30000000"
         assert caught.value.details["cause"] == "no_room"
-        assert caught.value.details["unknown"] == "0.10000000"
+        assert caught.value.details["unknown"] == "0.12500000"
     assert budget.current().paid_attempts == 3  # the refusals reserved nothing
 
     # What a person does ends one call of one stage; it resets no stage.
@@ -578,11 +604,14 @@ def test_a_stage_is_never_reset_and_the_development_cap_is_across_stages(caps, t
     )
     zero = "0.00000000"
     assert ledger.stages == {
-        "PR-07": {"spent_usd": "0.10000000", "reserved_usd": zero, "unknown_usd": zero},
-        "PR-22": {"spent_usd": "0.10000000", "reserved_usd": zero, "unknown_usd": zero},
+        "PR-07": {"spent_usd": "0.08000000", "reserved_usd": zero, "unknown_usd": zero},
+        "PR-22": {"spent_usd": "0.07000000", "reserved_usd": zero, "unknown_usd": zero},
     }
     with budget.stage("PR-22"):
-        guard.reserve(row())  # room again, by the person's decision and nothing else
+        # Room again, by the person's decision and nothing else: 0.15 spent
+        # and a reservation of 0.10 -- an estimate of 0.08 with its margin --
+        # fits the cap of 0.30.
+        guard.reserve(row(estimate="0.08"))
     assert budget.current().paid_attempts == 4
 
 
@@ -930,13 +959,14 @@ def test_the_numbers_a_caller_reads_are_plain_text_of_eight_places(caps):
 
     assert error.details["limit"] == "0.15000000"
     assert error.details["spent"] == "0.00000000"
-    assert error.details["reserved"] == "0.10000000"
+    # What is held is the reservation: 0.10 with its margin, 0.125 (M6).
+    assert error.details["reserved"] == "0.12500000"
     assert error.details["unknown"] == "0.00000000"
-    assert error.details["remaining"] == "0.05000000"
+    assert error.details["remaining"] == "0.02500000"
     assert error.details["estimated_cost_usd"] == "0.10000000"
     json.dumps(error.payload())  # the shape of spec/02, as JSON
     # The caps can be given outright, as a caller of the guard alone would:
-    # here nothing more fits, because the 0.10 held is already all of it.
+    # here nothing more fits, because the 0.125 held is already over it.
     given = budget.BudgetGuard(
         caps=budget.Caps(
             project_usd=D("0.10"),
@@ -948,5 +978,7 @@ def test_the_numbers_a_caller_reads_are_plain_text_of_eight_places(caps):
     )
     assert refused(given, row()).details["cap"] == "PROJECT_BUDGET_USD"
     end(guard, call, actual="0.04000000")
-    given.reserve(row(estimate="0.06000000"))  # 0.04 spent and 0.06 held: exactly the cap
+    # 0.04 spent and a reservation of 0.06 -- an estimate of 0.048 with its
+    # margin -- exactly the cap.
+    given.reserve(row(estimate="0.048"))
     assert refused(given, row(estimate="0.00000001")).details["remaining"] == "0.00000000"

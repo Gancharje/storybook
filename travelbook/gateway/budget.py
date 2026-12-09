@@ -4,8 +4,9 @@ settle after it, and what the ledger reports.
 ``BudgetGuard`` is the ``Guard`` the gateway calls (``gateway.interface``).
 Before the provider is asked, ``reserve`` checks every cap in ONE transaction
 that locks the one row of the ledger (``models.BudgetLedger``) and adds the
-estimate of the call to ``reserved_usd``. After the attempt, ``settle`` moves
-that reservation, in one locked transaction: at a known cost it becomes
+reservation of the call -- the estimate of the call with its margin (ruling
+M6) -- to ``reserved_usd``. After the attempt, ``settle`` moves that
+reservation, in one locked transaction: at a known cost it becomes
 ``spent_usd``; at an unknown one it becomes ``unknown_usd`` and STAYS
 CHARGED -- a request that timed out is never settled to zero.
 
@@ -55,7 +56,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -87,6 +88,23 @@ logger = logging.getLogger(__name__)
 
 CENTS = Decimal("0.00000001")
 ZERO = Decimal("0.00000000")
+
+# The estimate of a call is a bound, not the bill (ruling M6): reasoning is
+# counted in the output the bound already caps, and the provider's own
+# accounting may differ from the snapshot's arithmetic by a little. What is
+# RESERVED -- what counts against the caps, what the ledger holds, and what
+# the freeze compares against -- is the estimate raised by this margin
+# (rounded up to eight places, never down). A small overshoot inside the
+# margin is not a defect: the ledger is frozen only when a call costs more
+# than was reserved for it, or ends unknown.
+ESTIMATE_MARGIN = Decimal("0.25")
+
+
+def reserved_amount(estimate: Decimal) -> Decimal:
+    """The reservation of a call estimated at ``estimate``: the estimate with
+    its margin, never rounded down."""
+    return (estimate * (Decimal(1) + ESTIMATE_MARGIN)).quantize(CENTS, rounding=ROUND_CEILING)
+
 
 # The three amounts of the ledger, and of every stage.
 AMOUNTS = ("spent_usd", "reserved_usd", "unknown_usd")
@@ -421,9 +439,12 @@ class BudgetGuard:
             kept = ModelCall.objects.select_for_update().filter(pk=call.pk).first()
             if kept is None or kept.reserved_at is not None or kept.status != Status.PREPARED:
                 raise RuntimeError("A model call is reserved once, while it is prepared.")
-            estimate = self._admit(call, row, stage)
+            # What is held is the reservation (ruling M6): the estimate with
+            # its margin, which is also what counted against the caps and
+            # what the freeze compares against.
+            reservation = reserved_amount(self._admit(call, row, stage))
             now = timezone.now()
-            row.reserved_usd += estimate
+            row.reserved_usd += reservation
             row.paid_attempts += 1
             if self._counts_as_logical_call(call):
                 # One logical call of one key (the job, the operation and the
@@ -432,7 +453,7 @@ class BudgetGuard:
                 # (PR-06), and a repair is another attempt of the same call.
                 row.logical_calls += 1
             if stage:
-                _move(row, stage, "reserved_usd", estimate)
+                _move(row, stage, "reserved_usd", reservation)
             row.save(
                 update_fields=[
                     "reserved_usd",
@@ -549,7 +570,7 @@ class BudgetGuard:
             # call more (a repair is not); the call's own estimate in tokens
             # (M2) -- the bounds on its row, never a flat one.
             if stand.unit == "usd":
-                share: Decimal | int = estimate
+                share: Decimal | int = reserved_amount(estimate)
             elif stand.unit == "calls":
                 share = 1 if call.attempt == 1 else 0
             else:
@@ -662,7 +683,9 @@ def _reservation(call: ModelCall) -> _Reservation | None:
         return None
     return _Reservation(
         stage=row["stage"],
-        estimate=Decimal(row["estimated_cost_usd"]),
+        # What the ledger holds for the call is the reservation (ruling M6):
+        # the estimate with its margin, as reserve held it.
+        estimate=reserved_amount(Decimal(row["estimated_cost_usd"])),
         settled=row["settled_at"] is not None,
         status=row["status"],
         actual=row["actual_cost_usd"],
@@ -680,13 +703,14 @@ def _settle(
     call_id: UUID,
     write: Mapping[str, Any] | None = None,
 ) -> datetime:
-    """The one place money moves after a reserve: the estimate leaves where it
-    was held and -- at a known cost -- the actual becomes spent (None, for a
-    call a person ended as unchanged, is nothing); while the cost is unknown
-    (``unknown``) it becomes ``unknown_usd`` and stays charged. An actual
-    above the estimate charges the difference and freezes spending. The
-    caller holds the lock of the row. Returns the moment, which is written to
-    the call as ``settled_at`` (with ``write``: what a resolution changes)."""
+    """The one place money moves after a reserve: the reservation (ruling M6:
+    the estimate with its margin) leaves where it was held and -- at a known
+    cost -- the actual becomes spent (None, for a call a person ended as
+    unchanged, is nothing); while the cost is unknown (``unknown``) the
+    reservation becomes ``unknown_usd`` and stays charged. An actual above
+    the reservation charges the difference and freezes spending. The caller
+    holds the lock of the row. Returns the moment, which is written to the
+    call as ``settled_at`` (with ``write``: what a resolution changes)."""
     now = timezone.now()
     estimate = reservation.estimate
     held_in = "unknown_usd" if reservation.settled else "reserved_usd"
@@ -822,9 +846,7 @@ def resolve(
                 "What it holds stays charged."
             ) from None
         if BudgetDecision.objects.filter(model_call_id=call.id).exists():
-            raise LookupError(
-                "The call was resolved already: its decision stands, nothing moves."
-            )
+            raise LookupError("The call was resolved already: its decision stands, nothing moves.")
         reservation = _reservation(call)
         if reservation is None:
             raise LookupError("The call holds nothing to resolve: nothing was reserved for it.")
@@ -834,7 +856,8 @@ def resolve(
             # row (of the provider, beside what the usage priced out at),
             # and the money stands as it settled.
             decision = BudgetDecision.objects.create(
-                command=Decision.RESOLVED_AT_FIGURE if actual is not None
+                command=Decision.RESOLVED_AT_FIGURE
+                if actual is not None
                 else Decision.RESOLVED_UNCHARGED,
                 model_call_id=call.id,
                 amount_usd=actual,
@@ -977,7 +1000,9 @@ class _Tally:
         if call["provider_cost_usd"] is not None:
             self.provider += call["provider_cost_usd"]
         if call["actual_cost_usd"] is None:
-            self.held += call["estimated_cost_usd"]
+            # What the ledger holds for it is the reservation (ruling M6):
+            # the estimate with its margin.
+            self.held += reserved_amount(call["estimated_cost_usd"])
         else:
             self.actual += call["actual_cost_usd"]
 
@@ -1099,6 +1124,7 @@ __all__ = [
     "CALLS",
     "CENTS",
     "DEVELOPMENT",
+    "ESTIMATE_MARGIN",
     "EXHAUSTED",
     "FROZEN",
     "PROJECT",
@@ -1116,6 +1142,7 @@ __all__ = [
     "read_caps",
     "reason_text",
     "report",
+    "reserved_amount",
     "resolve",
     "stage",
     "text",

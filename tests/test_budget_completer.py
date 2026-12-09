@@ -59,10 +59,11 @@ def test_an_invalid_output_is_repaired_once_and_the_ledger_sees_both_attempts(ca
     assert ledger.reserved_usd == 0
     assert ledger.spent_usd == D("0.00080000")  # the repair: 1000 x 0.5 + 200 x 1.5, per million
     # The first attempt reported no usage: its cost is unknown, and its
-    # estimate stays charged -- a repair is not free.
-    assert ledger.unknown_usd == first.estimated_cost_usd
+    # reservation -- the estimate with its margin (M6) -- stays charged: a
+    # repair is not free.
+    assert ledger.unknown_usd == budget.reserved_amount(first.estimated_cost_usd)
     stage = ledger.stages["PR-07"]
-    assert stage["unknown_usd"] == budget.text(first.estimated_cost_usd)
+    assert stage["unknown_usd"] == budget.text(budget.reserved_amount(first.estimated_cost_usd))
     assert stage["spent_usd"] == "0.00080000" and stage["reserved_usd"] == "0.00000000"
 
     # The next call of another prompt is a second logical call.
@@ -71,7 +72,9 @@ def test_an_invalid_output_is_repaired_once_and_the_ledger_sees_both_attempts(ca
 
 
 def test_the_second_attempt_that_is_refused_by_the_budget_ends_the_call(caps):
-    caps.PROJECT_BUDGET_USD = D("0.00610000")  # room for the first attempt alone
+    # Room for the first attempt alone: one reservation of 0.007555 (the
+    # estimate of 0.006044 with its margin), not two.
+    caps.PROJECT_BUDGET_USD = D("0.00760000")
     script = Scripted(answer(NOT_JSON), answer(GOOD, usage=Usage(1000, 200)))
     done = make_completer(transport=script, guard=budget.BudgetGuard())
 
@@ -87,7 +90,8 @@ def test_the_second_attempt_that_is_refused_by_the_budget_ends_the_call(caps):
     assert second.reserved_at is None and second.settled_at is None
     ledger = budget.current()
     assert (ledger.logical_calls, ledger.paid_attempts) == (1, 1)
-    assert ledger.unknown_usd == first.estimated_cost_usd and ledger.reserved_usd == 0
+    assert ledger.unknown_usd == budget.reserved_amount(first.estimated_cost_usd)
+    assert ledger.reserved_usd == 0
 
 
 def test_a_third_attempt_is_never_made(caps):
@@ -101,7 +105,9 @@ def test_a_third_attempt_is_never_made(caps):
     assert len(script.requests) == 2
     ledger = budget.current()
     assert (ledger.logical_calls, ledger.paid_attempts, ledger.accepted_outputs) == (1, 2, 0)
-    assert ledger.unknown_usd == sum(row.estimated_cost_usd for row in rows())
+    assert ledger.unknown_usd == sum(
+        budget.reserved_amount(row.estimated_cost_usd) for row in rows()
+    )
 
 
 # --- 10. The report says what the calls did ------------------------------------------------
@@ -126,7 +132,9 @@ def test_the_report_says_what_the_calls_did(caps):
     assert len(by_id) == 4
     accepted = by_id["req_a"].actual_cost_usd + by_id["req_b2"].actual_cost_usd
     assert accepted == D("0.00147500")  # (1000 x 0.5 + 200 x 1.5 + 900 x 0.5 + 150 x 1.5) / 1e6
-    unknown = by_id["req_b1"].estimated_cost_usd + by_id["req_c1"].estimated_cost_usd
+    unknown = budget.reserved_amount(by_id["req_b1"].estimated_cost_usd) + budget.reserved_amount(
+        by_id["req_c1"].estimated_cost_usd
+    )
 
     ledger = budget.current()
     assert (ledger.logical_calls, ledger.paid_attempts, ledger.accepted_outputs) == (3, 4, 2)

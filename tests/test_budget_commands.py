@@ -123,7 +123,7 @@ def test_the_report_command_prints_the_report_as_json_and_as_text(caps):
     assert group["failures"] == {"invalid_output": 1, "timeout": 1}
     held = ModelCall.objects.filter(actual_cost_usd__isnull=True, reserved_at__isnull=False)
     assert report["ledger"]["unknown_usd"] == budget.text(
-        sum(call.estimated_cost_usd for call in held)
+        sum(budget.reserved_amount(call.estimated_cost_usd) for call in held)
     )
 
     text = run("budget_report")
@@ -194,7 +194,8 @@ def test_resolve_ends_an_unknown_call_at_the_figure_and_writes_who_and_why(caps)
     kept = ModelCall.objects.get(pk=lost.pk)
     assert (kept.status, kept.actual_cost_usd) == ("failed", D("0.002"))
     ledger = budget.current()
-    assert ledger.unknown_usd == other.estimated_cost_usd  # the other call is untouched
+    # The other call is untouched, its reservation still held (M6).
+    assert ledger.unknown_usd == budget.reserved_amount(other.estimated_cost_usd)
     assert ledger.spent_usd == D("0.00147500") + D("0.002")
     assert "frozen" not in out  # the figure is below what was reserved
 
@@ -217,7 +218,7 @@ def test_resolve_as_uncharged_needs_the_reason(caps):
     kept = ModelCall.objects.get(pk=lost.pk)
     assert (kept.status, kept.actual_cost_usd) == ("failed", 0)
     ledger = budget.current()
-    assert ledger.unknown_usd == other.estimated_cost_usd
+    assert ledger.unknown_usd == budget.reserved_amount(other.estimated_cost_usd)
     assert ledger.spent_usd == D("0.00147500")  # nothing was charged
 
 
@@ -303,7 +304,7 @@ def test_unfreeze_lifts_a_freeze_with_a_reason_and_moves_no_money(caps):
     guard = budget.BudgetGuard()
     call = row(estimate="0.00040000")
     guard.reserve(call)
-    end(guard, call, actual="0.00050000")
+    end(guard, call, actual="0.00050001")  # above the reservation of 0.0005
     before = money_of(budget.current())
 
     with pytest.raises(CommandError):  # --reason is required
@@ -324,9 +325,10 @@ def test_unfreeze_lifts_a_freeze_with_a_reason_and_moves_no_money(caps):
     ledger = budget.current()
     assert ledger.frozen is False and ledger.frozen_reason == ""
     assert money_of(ledger) == before
-    # Lifted, the budget admits a call again.
+    # Lifted, the budget admits a call again: the reservation of 0.125 (the
+    # estimate of 0.10 with its margin, M6).
     guard.reserve(row(estimate="0.10000000"))
-    assert budget.current().reserved_usd == D("0.10")
+    assert budget.current().reserved_usd == D("0.125")
     with pytest.raises(CommandError, match="not frozen"):
         run("budget_unfreeze", "--reason", "again")
 
