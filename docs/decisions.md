@@ -1841,18 +1841,22 @@ architecture table forbids is the other way.
    functions, is proved outside every slot of every variant -- the
    texture excepted, named: it is the one decoration the catalogue puts
    beneath the slots it backs.
-2. The panorama's crop record (J4). `windows` shows the source 332x108 mm
-   (implied aspect 3.07:1) and needs originals of at least 3921x1276 px
-   at 300 ppi; `whole` shows 304x108 mm (implied aspect 2.81:1) and needs
-   at least 3590x1276 px. At the ends of V07's contract range `cover`
-   keeps 70.4% of each window's width at a 2:1 source and 35.2% at 4:1 --
-   for `windows` that is 32.2% and 16.1% of the whole source; at the
-   implied aspect there is no crop. By authoring, only the 28 mm fold
-   strip (8.4% of the `windows` source) is shown on no page; `whole`
-   shows the complete source with the centre line in the fold. The loader
-   keeps checking the implied aspect against the type's range and never
-   the asset; the real crop and each protected subject inside its window
-   (spec/04 line 38) is the matcher's of PR-26, with a 2:1 test.
+2. The panorama's crop record (J4, the shares computed by
+   `library.cover_shares` since K3 of the fourth round). `windows` shows
+   the source 332x108 mm (implied aspect 3.07:1) and needs originals of
+   at least 3921x1276 px at 300 ppi; `whole` shows 304x108 mm (implied
+   aspect 2.81:1) and needs at least 3590x1276 px. At the ends of V07's
+   contract range `cover` keeps, of each page's window, the full width
+   and 65.1% of its height at a 2:1 source (29.8% of the whole source
+   per page) and 76.9% of its width at 4:1 (35.2%); for `whole` the
+   height share is 71.1% at 2:1 (35.5% of the source per page) and the
+   width share 70.4% at 4:1 (35.2%); at the implied aspect there is no
+   crop. By authoring, only the 28 mm fold strip (8.4% of the `windows`
+   source) is shown on no page; `whole` shows the complete source with
+   the centre line in the fold. The loader keeps checking the implied
+   aspect against the type's range and never the asset; the real crop
+   and each protected subject inside its window (spec/04 line 38) is the
+   matcher's of PR-26, with a 2:1 test.
 3. The truth about the decoration gates (J8 2): D05 on the service page
    and D07 on the opening page print in EVERY book (spec/04 line 39:
    opening, closing and service appear exactly once) -- the catalogue's

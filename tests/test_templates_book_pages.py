@@ -955,6 +955,37 @@ def test_the_frame_is_judged_by_its_box(tmp_path):
             assert codes_of(path) == [expected], (template_id, codes_of(path))
 
 
+def test_the_panorama_crop_shares_are_computed_and_pinned():
+    """K3 (M2): the shares a `cover` window keeps of its source are
+    COMPUTED by one pure function, not typed in a table -- the numbers the
+    evidence README and ADR-0056 carry are its answers. Pinned here for
+    both choices of P05 at the ends of V07's contract range and at their
+    implied aspects: at a 2:1 source `cover` keeps 65.1 % of the window's
+    height for `windows` and 71.1 % for `whole`; at 4:1 it keeps 76.9 %
+    of the window's width for `windows` and 70.4 % for `whole`; at the
+    implied aspect there is no crop."""
+    slot_w, slot_h = 152.0, 108.0  # each page's panorama slot
+    windows_w = 152.0 / 332.0  # the window is 152/332 of the 332 mm source
+    whole_w = 152.0 / 304.0  # half of the 304 mm source
+
+    def percents(width_share, height_share, source_share):
+        return (round(width_share * 100, 1), round(height_share * 100, 1), round(source_share * 100, 1))
+
+    # `windows`: implied whole-source aspect 332/108; the fold strip is
+    # shown nowhere, so each page keeps 152/332 of the source uncropped
+    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 2.0)) == (100.0, 65.1, 29.8)
+    assert percents(
+        *library.cover_shares(windows_w, 1.0, slot_w, slot_h, 332.0 / 108.0)
+    ) == (100.0, 100.0, 45.8)
+    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 4.0)) == (76.9, 100.0, 35.2)
+    # `whole`: each page shows half the source, the centre in the fold
+    assert percents(*library.cover_shares(whole_w, 1.0, slot_w, slot_h, 2.0)) == (100.0, 71.1, 35.5)
+    assert percents(
+        *library.cover_shares(whole_w, 1.0, slot_w, slot_h, 304.0 / 108.0)
+    ) == (100.0, 100.0, 50.0)
+    assert percents(*library.cover_shares(whole_w, 1.0, slot_w, slot_h, 4.0)) == (70.4, 100.0, 35.2)
+
+
 def test_the_cover_slots_of_the_book_pages_accept_only_honest_crops():
     """The rule PR-24 pins for its pages holds here, with NO exemption by
     id (review G1): a plain cover slot crops what it is given, so it

@@ -597,6 +597,27 @@ def aspect_ranges() -> dict[str, tuple[float, float]]:
     return found
 
 
+def cover_shares(
+    window_w: float, window_h: float, slot_w: float, slot_h: float, source_aspect: float
+) -> tuple[float, float, float]:
+    """What a ``cover`` window keeps of its source when the WHOLE source has
+    the given aspect (K3, review v3 M2): the share of the window's width,
+    of the window's height, and -- the window being a fraction of the
+    source -- the share of the source one page keeps. Computed, never
+    typed: the window's region of the source has the aspect
+    (window_w/window_h) * source_aspect, and cover fills it into the slot's
+    aspect by cropping the shorter relative side. At the window's implied
+    aspect there is no crop and the shares answer what the evidence README
+    records for the panorama."""
+    slot_aspect = slot_w / slot_h
+    region_aspect = (window_w / window_h) * source_aspect
+    if region_aspect >= slot_aspect:
+        width_share, height_share = slot_aspect / region_aspect, 1.0
+    else:
+        width_share, height_share = 1.0, region_aspect / slot_aspect
+    return width_share, height_share, window_w * width_share * window_h * height_share
+
+
 def _slot(slot: dict) -> Slot:
     rect = Rect(*(float(value) for value in slot["rect_mm"]))
     window = slot.get("source_window")
@@ -1681,6 +1702,7 @@ __all__ = [
     "UnknownVariant",
     "Variant",
     "aspect_ranges",
+    "cover_shares",
     "free_area",
     "load",
     "problems",

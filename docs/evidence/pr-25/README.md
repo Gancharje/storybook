@@ -138,12 +138,17 @@ Both P05 choices are `cover` inside an authored window of one source:
   centre.
 
 At the ends of V07's contract range (`travelbook/catalog`, read by the
-loader) `cover` keeps, of each window's width, 70.4 % at a 2:1 source and
-35.2 % at 4:1 — for `windows` that is 32.2 % and 16.1 % of the whole
-source, for `whole` 70.4 % and 35.2 % of it. At the implied aspects there
-is no crop. The loader checks the implied aspect against the type's range
-and never the asset (it knows none); the real crop and each protected
-subject inside its window (spec/04 line 38) is the matcher's of PR-26.
+loader) `cover` keeps, of each page's window, the full width and 65.1 %
+of its height at a 2:1 source — 29.8 % of the whole source per page —
+and 76.9 % of its width at 4:1 — 35.2 % of the source per page. For
+`whole` the height share is 71.1 % at 2:1 (35.5 % of the source per
+page) and the width share 70.4 % at 4:1 (35.2 %). The shares are
+computed by `library.cover_shares` and pinned by test
+(`test_the_panorama_crop_shares_are_computed_and_pinned`); at the
+implied aspects there is no crop. The loader checks the implied aspect
+against the type's range and never the asset (it knows none); the real
+crop and each protected subject inside its window (spec/04 line 38) is
+the matcher's of PR-26.
 
 ## Commands and results (the third round)
 
