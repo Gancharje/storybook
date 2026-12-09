@@ -18,6 +18,7 @@ through resolvers a test registers; a record with a model is made for real.
 """
 
 import dataclasses
+import errno
 import hashlib
 import io
 import re
@@ -31,7 +32,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFile
 
 from tests import handoff
 from tests.test_surface import THE_TABLE
@@ -1007,6 +1008,104 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
             profile=PHOTOS,
         )
     assert seen["opens"] == 2  # the size read passed; the picture's open failed
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(LocalStorage, "open", real_open)
+    made = lifecycle.register_file(
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )
+    assert hero.status == "ready" and made.file_key == key
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
+
+
+def test_a_read_error_in_the_middle_of_the_decode_is_asked_again_not_refused(
+    world, trip, monkeypatch
+):
+    """An OSError with the system's own error number, raised by the decode of
+    the pixels -- after the file was opened and its header read -- is the
+    storage's trouble and not the content's (E4): it raises as it is, and the
+    attempt is asked again -- never the 422 that says the file does not
+    decode. The same attempt, asked again, makes the component."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    artwork._schedule(trip, hero, profile=PHOTOS)
+    key = stored_file(trip, png(), "png")
+
+    def torn(self):
+        raise OSError(errno.EIO, "the disk said no in the middle of the pixels")
+
+    real_load = ImageFile.ImageFile.load
+    monkeypatch.setattr(ImageFile.ImageFile, "load", torn)
+    with pytest.raises(OSError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", real_load)
+    made = lifecycle.register_file(
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )
+    assert hero.status == "ready" and made.file_key == key
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
+
+
+def test_a_transient_storage_error_at_the_hashing_open_is_asked_again_not_refused(
+    world, trip, monkeypatch
+):
+    """The hashing opens the file once more after the picture was read
+    (``files._digest``): a transient trouble of the storage there is the
+    storage's as well (E4) -- it raises as it is, never a 422 for what the
+    content is not at fault for. The same attempt, asked again, makes the
+    component."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    artwork._schedule(trip, hero, profile=PHOTOS)
+    key = stored_file(trip, png(), "png")
+
+    real_open = LocalStorage.open
+    seen = {"opens": 0}
+
+    def third(self, opened):
+        seen["opens"] += 1
+        if seen["opens"] == 3:
+            raise PermissionError(13, "the disk said no at the hashing")
+        return real_open(self, opened)
+
+    monkeypatch.setattr(LocalStorage, "open", third)
+    with pytest.raises(PermissionError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert seen["opens"] == 3  # the size read and the picture passed; the hashing's open failed
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
 
