@@ -418,7 +418,10 @@ def test_both_stacks_agree_on_where_gunicorn_writes(production):
     same ``XDG_RUNTIME_DIR`` and the same ``/run/gunicorn`` tmpfs with the
     same options: a later divergence of either file fails this test."""
     root = yaml.load(text_of("compose.yaml"), Loader=UniqueBaseLoader)
-    for name, web in (("compose.yaml", root["services"]["web"]), (PRODUCTION, production["services"]["web"])):
+    for name, web in (
+        ("compose.yaml", root["services"]["web"]),
+        (PRODUCTION, production["services"]["web"]),
+    ):
         assert web["environment"]["XDG_RUNTIME_DIR"] == RUNTIME_TMPFS, name
     entry = tmpfs_mounts(root["services"]["web"])[RUNTIME_TMPFS]
     assert entry == tmpfs_mounts(production["services"]["web"])[RUNTIME_TMPFS]
@@ -3655,8 +3658,8 @@ def test_every_smoke_step_defines_the_image_before_its_compose_calls():
                 defined = True
             if invocation.search(line) and not defined:
                 pytest.fail(
-                    "the step '%s' calls compose without TRAVELBOOK_IMAGE"
-                    " in its own shell: %s" % (step.get("name", "?"), line)
+                    f"the step '{step.get('name', '?')}' calls compose without"
+                    f" TRAVELBOOK_IMAGE in its own shell: {line}"
                 )
 
 
