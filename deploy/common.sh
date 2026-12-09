@@ -727,21 +727,35 @@ backup_pack() {
     # by the review: on a full disk it stayed there). The digest of the
     # plaintext goes into the header afterwards, at its fixed place; the
     # header is written first with that place kept empty. The digest is
-    # written OUTSIDE the set: tar reads the set while it runs, and a file
-    # appearing under its feet makes it fail (found by the second review's
-    # test of an archive above the pipe buffer).
+    # computed through a named pipe OUTSIDE the set (tar reads the set while
+    # it runs, and a file appearing under its feet makes it fail), and the
+    # hasher is WAITED FOR: through a process substitution it ran beside the
+    # stream, and the digest was read before it was written (found by the
+    # second review).
     digest_file="$(mktemp "$TRAVELBOOK_BACKUP_DIR/.plain-XXXXXXXX")"
     iv="$(openssl rand -hex 16)"
     write_archive_header "$partial_archive" "$iv" "$(printf '0%.0s' {1..64})"
+    fifo="$(mktemp "$TRAVELBOOK_BACKUP_DIR/.fifo-XXXXXXXX")"
+    rm -f -- "$fifo"
+    mkfifo -- "$fifo"
+    sha256sum <"$fifo" >"$digest_file" &
+    hasher=$!
     # The cipher is appended: ``openssl -out`` would cut the header off again.
     if ! tar -C "$work" -cf - . |
-        tee >(sha256sum >"$digest_file") |
+        tee -- "$fifo" |
         openssl enc "${ENCRYPTION[@]}" -iv "$iv" >>"$partial_archive"; then
-        rm -f -- "$digest_file" "$partial_archive"
+        wait "$hasher" 2>/dev/null || true
+        rm -f -- "$fifo" "$digest_file" "$partial_archive"
         die "the set could not be encrypted"
     fi
+    wait "$hasher"
+    rm -f -- "$fifo"
     digest="$(awk '{ print $1 }' "$digest_file")"
     rm -f -- "$digest_file"
+    if ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+        rm -f -- "$partial_archive"
+        die "the digest of the plaintext is not a SHA-256: the archive is not trusted, and the set stays in $work"
+    fi
     printf '%s' "$digest" |
         dd of="$partial_archive" bs=1 seek=$ARCHIVE_PLAIN_DIGEST_OFFSET conv=notrunc status=none
     backup_crypto append-mac "$partial_archive" \

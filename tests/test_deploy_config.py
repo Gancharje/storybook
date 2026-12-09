@@ -766,6 +766,73 @@ def test_the_helper_of_the_smoke_job_runs_against_the_application(db, capsys, mo
     assert digest() == changed
 
 
+def test_a_pack_with_a_broken_digest_refuses_and_keeps_the_set(tmp_path):
+    """Found by the second review: the digest of the plaintext was read from
+    a hasher that nobody had waited for, and a wrong or empty digest went
+    into the header. The hasher is waited for and its answer must be a
+    SHA-256, or the pack refuses and keeps the set (S8). The several-MiB
+    round trip through the same pipeline is
+    ``test_an_archive_well_above_the_pipe_buffer_round_trips``."""
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    phrase = tmp_path / "phrase"
+    phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
+    os.chmod(phrase, 0o600)
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
+    environment = stand_in_path(
+        tmp_path,
+        {
+            "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+            "stat": STAT_OF_POSIX_HOST,
+            # The first call is the hasher of the pipeline: its answer is what
+            # the guard must refuse.
+            "sha256sum": """
+if [ -e "$SHAMARKER" ]; then exec /usr/bin/sha256sum "$@"; fi
+: > "$SHAMARKER"
+printf 'zzz  -\\n'
+""",
+        },
+        {
+            **os.environ,
+            "LC_ALL": "C",
+            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+            "SHAMARKER": (tmp_path / "sha-marker").as_posix(),
+        },
+    )
+    set_directory = backups / ".set-broken"
+    set_directory.mkdir()
+    (set_directory / "database.dump").write_bytes(os.urandom(1024))
+    (set_directory / "media.tar").write_bytes(os.urandom(1024))
+    (set_directory / "migrations.txt").write_bytes(b"accounts.0001_initial\n")
+    (set_directory / "tables.txt").write_bytes(b"accounts_user 3\n")
+    (set_directory / "media.sha256").write_bytes(b"0" * 64 + b"  ./a/b.png\n")
+    (set_directory / "SHA256SUMS").write_bytes(
+        "".join(
+            f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+            for name, data in (
+                (path.name, path.read_bytes()) for path in sorted(set_directory.iterdir())
+            )
+        ).encode()
+    )
+    (set_directory / "manifest.txt").write_bytes(b"created=20261208T130000Z\nimage=none\n")
+    program = (
+        POSIX_PATHS
+        + PHRASE_600
+        + """
+source deploy/common.sh
+encryption_options
+set_directory="$(cd "$1" && pwd)"
+backup_pack "$set_directory"
+"""
+    )
+    result = run_bash("-c", program, "x", set_directory.as_posix(), environment=environment)
+    assert result.returncode == 1, result.stderr
+    assert "is not a SHA-256" in result.stderr
+    assert set_directory.is_dir()
+    assert not (backups / "travelbook-20261208T130000Z.tar.enc").exists()
+
+
 # ---- A backup goes round, without Docker --------------------------------------
 
 
