@@ -670,7 +670,10 @@ def test_the_modules_of_knowledge_import_each_other_one_way_only():
     reads the commands, the commands read the store, and no module reads back
     what reads it. The imports are parsed from the files, not executed: what a
     function imports when it runs, and what stands under ``if TYPE_CHECKING:``,
-    loads nothing while the package is imported."""
+    loads nothing while the package is imported. The parse sees the top-level
+    statements alone (L8): an import written inside a function is not
+    module-level, loads nothing when the package is imported, and is not
+    walked here."""
     package = PACKAGE_ROOT / "knowledge"
     modules = {path.stem for path in package.glob("*.py") if path.stem != "__init__"}
 

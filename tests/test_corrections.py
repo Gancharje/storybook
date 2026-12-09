@@ -899,8 +899,9 @@ def test_the_named_plans_cost_the_same_whatever_the_plans(fresh):
 
 def live_job(trip, operation: str, status: str):
     """A job of one layer, as the runner holds it in that state: the rows are
-    the runner's, written by hand for the test (the runner does not exist on
-    this lane)."""
+    the runner's, written by hand here because the test writes them directly
+    and does not exercise the runner (the runner exists on this lane; its own
+    tests run it)."""
     from django.utils import timezone as django_timezone
 
     from travelbook.jobs.models import Job
