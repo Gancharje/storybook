@@ -801,11 +801,12 @@ def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
 
 def _kept(job: Job, request: ComponentRequest) -> dict | None:
     """What an earlier attempt of this job kept (``jobs.services.checkpoint``):
-    the component it made. A job delivered twice answers what it kept and
-    makes nothing twice. What it kept counts only while it is still the
-    component of this request, and the request is ready: anything else is a
-    checkpoint of an attempt whose end did not stand, and the job makes its
-    request again (``produce`` decides what that comes to)."""
+    the component it made -- what a redelivery must not pay for twice. A job
+    delivered twice answers what it kept and makes nothing twice. What it
+    kept counts only while it is still the component of this request, and
+    the request is ready: anything else is a checkpoint of an attempt whose
+    end did not stand, and the job makes its request again (``produce``
+    decides what that comes to)."""
     kept = job.result if isinstance(job.result, Mapping) else {}
     named = kept.get("component")
     if not isinstance(named, str) or request.status != lifecycle.READY:

@@ -1429,7 +1429,8 @@ library and the profile.
 
 ## ADR-0049 — The production of a photo component: what ends it, what bounds it, what it may rest on
 
-*Status: accepted (PR-20, the fix round after its first review)*
+*Status: accepted (PR-20; amended in its fix rounds, the last after its
+fourth review)*
 
 **Context.** PR-20 makes V01, V06, V07, V10 and V12 with Pillow and V02
 through a local segmenter, on the host, from the original a request names.
@@ -1466,13 +1467,23 @@ record is where they are decided.
    staled by an advance of the revision, cancelled, ended by the reconciler,
    its attempts used up -- are settled by the owner's reconciliation:
    `production.reconcile(trip)` fails every queued request whose
-   `produce_component` job is no longer live, and it runs at the top of
-   `artwork.services.availability` and inside `production.enqueue` before a
-   job is made. The settle is one statement and takes no lock: the one
-   order of the project is the trip's row, then the job's, then the
-   request's (ADR-0048, item 10), and an update of one row closes no cycle.
-   The order is held against a person's exclusion and a job's registration
-   racing on two connections: no deadlock is detected, repeated.
+   `produce_component` job is no longer live. It runs inside
+   `artwork.services.availability` after the revision check (not at the
+   top: a read that names a revision the trip has left is refused before it
+   settles anything), and inside `production.enqueue` before a job is made.
+   The settle is one statement and takes no lock: an update of one row
+   closes no cycle. The order of the locks is the one the code holds: the
+   trip's row, then the request's, then the job's (ADR-0048, item 10, names
+   the first two; the job's row is taken last, by the door that re-queues a
+   dead job, and in the ask the job is made before the request's row is
+   locked -- a made row is written, not locked). The order is held against
+   a person's exclusion and a job's registration racing on two connections:
+   the race tests hold the maker before the trip's row is taken, assert
+   that the exclusion ends, and no deadlock is detected, repeated. The
+   fence's one unfenced branch -- the disjunction that also settles when
+   the job's row is gone -- never runs in production: the runner hands a
+   claimed row, and the row that is missing would be the job's own. It
+   answers only a stand-in built by hand, as a test's is.
 5. A file whose registration ends in a database error
    (`OperationalError`, `InterfaceError`) is not deleted: the outcome of
    that commit is unknown and a component may name the file. What no
@@ -1506,32 +1517,44 @@ record is where they are decided.
    pull request adds the per-asset one (the contract names it, spec
    `02_data_api.md:9`; no lane has), V12's `rights` stay `not_recorded` and
    the gap is carried as OPEN with the owner -- never as closed.
-10. The production of a request is asked for as one job:
+10. The production of a request is asked for as one job, through one door:
     `production.enqueue(trip, request, target)` through
     `jobs.services.enqueue`, with the trip, the operation, the request and
-    the place as the logical key. It takes a request of the revision in
-    force, schedules it first and asks for the job in the same transaction,
-    and passes that revision to the job. The place comes from the layout of
-    a book, which no lane computes yet: the first caller is the layout --
-    schedule first, then enqueue, in one transaction -- an integration item
-    of the layout PRs (PR-23 onward).
+    the place as the logical key. The caller's contract: the door takes a
+    request of the revision in force that is approved -- and schedules it
+    itself, by the private move (`artwork.services._schedule`; no public
+    door leaves a request queued without a job) -- or one that is queued
+    already; anything else is 409, and a place the type does not take is
+    422 before any row is locked. In its one transaction it reconciles,
+    makes the job before the request's row is locked (a refusal under the
+    lock rolls the job back with the transaction), and passes the revision
+    in force to the job. The way back in is its own door:
+    `production.retry(trip, request, target)` takes a failed request,
+    moves it to queued (`services.retry`, which says again what can be
+    made) and re-queues its newest job -- the one it failed for, its
+    attempts kept -- when no other place is given or the place it failed
+    for is asked for again; another place makes a new job, and a live job
+    is answered as it is. The place comes from the layout of a book, which
+    no lane computes yet: the first caller is the layout, which calls the
+    door alone -- an integration item of the layout PRs (PR-23 onward).
 11. The tests of this module make the photos the way the product makes
     them: `trips.Asset` rows through the upload service of PR-04, never
     records of an agreed shape. What a photo is named by is the reference
     the upload answer declares.
 
 **Consequences.** The lock order is one everywhere -- the trip's row, then
-the job's, then the request's (ADR-0048, item 10, in the code since
-PR-19's fix round) -- and artwork's settle locks nothing: a person's
-exclusion and a job's registration take turns on the same two rows without
-the database ending either, repeated on two connections. No `byte_size`
-column exists in PR-20: the quota counts the originals of a trip and the
-cleanup of PR-30 sweeps the produced files by their keys; a column is
-catalog's to add when a total of produced bytes must be aggregated or
-enforced (PR-30, PR-35) -- the geometry carries the size meanwhile, as the
-catalog itself measured it. A produced file of an unknown-outcome commit
-may stay unreferenced until PR-30. The consent check can never fail today
-(the column is not nullable); it bites when the field of an asset, or a
+the request's, then the job's, as the doors hold it (ADR-0048, item 10,
+names the first two; in the ask the job is made before the request's row
+is locked) -- and artwork's settle locks nothing: a person's exclusion and
+a job's registration take turns on the same two rows without the database
+ending either, repeated on two connections. No `byte_size` column exists
+in PR-20: the quota counts the originals of a trip and the cleanup of
+PR-30 sweeps the produced files by their keys; a column is catalog's to
+add when a total of produced bytes must be aggregated or enforced (PR-30,
+PR-35) -- the geometry carries the size meanwhile, as the catalog itself
+measured it. A produced file of an unknown-outcome commit may stay
+unreferenced until PR-30. The consent check can never fail today (the
+column is not nullable); it bites when the field of an asset, or a
 nullable consent, exists. The layout owes `production.enqueue` its caller,
 and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
 the slot's own fit.

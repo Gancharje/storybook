@@ -3,8 +3,11 @@
 Commands run on the development machine (Windows x64), one pytest process at
 a time under the load rules of 2026-12-08/09, against the lane's own
 database. Nothing here contains secrets, server addresses or personal
-paths. The branch head of this round is `5881bdc`; the full suite is not
-run locally — it runs in CI, on the head the Lead pushes.
+paths. The head of the fifth fix round's code is `f31c430` (the records
+commit follows it); the full suite is not run locally — it runs in CI, on
+the head the Lead pushes. Sections 1–4 record the third round's evidence
+(counts kept current by the rounds after it); section 5 is the fifth
+round's, after the fourth fix round.
 
 ## 1. Environment
 
@@ -88,3 +91,84 @@ the consent of the record and the OPEN per-asset flag (9), and the ask for
 production — its caller and its order (10). Reported upward during the
 second round and settled by the merge: the catalog's lock order is
 PR-19's, trip first.
+
+## 5. The fifth fix round (after the fourth fix round)
+
+The fourth independent review read head `b3cb234`: FIX FIRST — 0 high,
+1 medium, 7 low (DD1–DD8). The rulings, each by its letter, and what
+answers it:
+
+- **DD1** (medium): `production.retry` answers a dead job when the same
+  place is passed. The door looks the newest job up first and re-queues it
+  when no place is given or the place asked for is the job's own; another
+  place makes a new job. Test `test_the_same_place_through_the_door_runs_the_dead_job_again`
+  ran RED first (the door answered the still-failed row), then green
+  through the runner.
+- **DD2**: the four-clause licence is named by its advertising clause —
+  `all advertising materials mentioning`, the phrase that ends the
+  three-clause licence's third clause no longer decides. The fixtures
+  carry the SPDX texts of both licences (`BSD_3`, `BSD_4` in
+  `tests/tools/photos.py`); a real BSD-3 text read BSD-4 before the fix
+  (shown against the old logic) and reads BSD-3 now; BSD-4 stays refused
+  (fail-closed unchanged). Tests: `test_the_spdx_texts_of_the_two_licences_are_named_right`,
+  `test_a_four_clause_license_is_read_as_what_it_is_and_refused`.
+- **DD3**: the two race tests hold the maker BEFORE the trip's row is
+  taken and assert that the exclusion ends. On the old request-first
+  order, made temporarily in `lifecycle.text_target` and
+  `lifecycle.register_file`, both tests failed with a real PostgreSQL
+  deadlock ("OperationalError: deadlock detected" on
+  `catalog_componentrequest`, both tests, 21 s) within their timeouts;
+  restored, both pass (2 passed, 43 s).
+- **DD4**: the constancy test reconciles one trip that holds one and then
+  five waiting requests — the query count stays 3
+  (`test_the_reconciliation_reads_the_trip_once_what_ever_the_queue`).
+- **DD5**: the ask makes the job before the request's row is locked (a
+  refusal under the lock rolls the job back with the transaction);
+  `artwork.services.schedule` is private (`_schedule`, out of `__all__`),
+  so no public door leaves a request queued without a job. Test
+  `test_no_public_function_leaves_a_request_queued_without_a_job`: the
+  state only the lifecycle's own move makes is produced by no public
+  function as it stands; the ask gives it the job and the runner makes it
+  ready.
+- **DD6**: a bad montage tile is refused about `$.payload.asset_ids`
+  through the per-tile helper (`yield from`), and the helper is let go
+  with its source: a stand-in `read` proves the previous source is
+  collected before the next photo decodes, and fails on the old single
+  generator. Tests: `test_a_bad_tile_is_refused_about_the_photo_the_payload_names` (red first),
+  `test_a_montage_holds_one_photo_while_the_next_decodes`.
+- **DD7** (for PR-19's lane to cherry-pick; the commit touches only
+  `travelbook/catalog/files.py` and `tests/test_catalog.py`): `files.measure`
+  opens the picture once, outside the decoder's refusals — an `OSError` of
+  the storage is never "does not decode". The transient test also fails
+  the second open (the one that carries the header and the pixels), red on
+  the old two-open form, green restored
+  (`test_a_transient_storage_error_is_asked_again_not_refused`).
+- **DD8** (records): this section; ADR-0049 item 4 (the lock order as the
+  code holds it — the trip's row, then the request's, then the job's; the
+  reconciliation after the revision check, not "at the top"; the fence's
+  unfenced branch recorded as the stand-ins' only); item 10 (the doors'
+  caller contract, `production.retry` recorded); the checkpoint docstring
+  completed in `production._kept` ("what a redelivery must not pay for
+  twice"); `PROGRESS.md` — the lane rows, the fifth-round bullet, the
+  layout caller note.
+
+Counts, one pytest process at a time, exactly the commands printed:
+
+```
+bash lanes/t.sh D tests/test_catalog.py tests/test_knowledge.py
+     tests/test_artwork.py tests/test_artwork_cutout.py
+     tests/test_artwork_photos.py tests/test_artwork_production.py
+     tests/test_architecture.py tests/test_migrations.py
+     -q -p no:cacheprovider
+→ 439 passed            exit 0        (434 at `b3cb234`, before the round)
+
+python -m ruff check .            → All checks passed!            exit 0
+python -m ruff format --check .   → 215 files already formatted   exit 0
+python manage.py makemigrations --check --dry-run
+                                  → No changes detected           exit 0
+```
+
+The seven commits of the round, in order: `7e1a1af` (DD1), `7549199`
+(DD2), `f5c2731` (DD3), `9ffac34` (DD4), `f02663d` (DD5), `5c9d7da`
+(DD6), `f31c430` (DD7); the records commit follows. Full suite: not run
+locally, for CI.
