@@ -330,7 +330,6 @@ MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
 # The units of a book one job of the L5 writing may write. A plan with more
 # is written one unit, or one range of units, per job.
 WRITE_UNITS_PER_JOB = env.int("WRITE_UNITS_PER_JOB", default=40)
-MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
 MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)
 # The bounds of the literary flow (spec/01): how often a unit may be written
 # again after a review, and how often a revision may get a new plan. These

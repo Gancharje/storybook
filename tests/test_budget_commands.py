@@ -8,9 +8,11 @@ live transport is replaced by a scripted one and no client or socket can be
 made. A script here is never live evidence."""
 
 import contextlib
+import hashlib
 import json
 import logging
 import re
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
@@ -33,6 +35,7 @@ from travelbook.gateway.completer import make_completer
 from travelbook.gateway.management.commands import gateway_probe as gate
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
 from travelbook.gateway.transport import TransportError, Usage, load_fixtures
+from travelbook.jobs import services as jobs_services
 from travelbook.jobs.models import Job
 from travelbook.trips.models import Trip
 
@@ -752,8 +755,17 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
         FLASH_ONLY,
     )
 
-    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped", "ledger"}
+    assert set(result) == {
+        "live",
+        "run",
+        "stage",
+        "snapshot_version",
+        "models",
+        "stopped",
+        "ledger",
+    }
     assert result["live"] is True and result["stage"] == "PR-07"
+    assert uuid.UUID(result["run"])  # one run id per run, a UUID
     assert result["stopped"] is None and result["snapshot_version"] == "synthetic-test-snapshot-1"
     gemma, flash = result["models"]
     assert gemma["model"] == GEMMA and gemma["skipped"] is None
@@ -852,6 +864,53 @@ def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeyp
     jobs = {row.job for row in kept}
     assert len(jobs) == 3  # one job per call
     assert all(job.status == "succeeded" for job in jobs)  # ended here; no worker claims one
+    # (ruling of the live run of 2026-12-09) The hash of a call's input names
+    # its run -- the model, the selector and the run id: two runs of one
+    # anchor make two jobs of two keys.
+    assert sorted(job.input_hash for job in jobs) == sorted(
+        hashlib.sha256(f"{GEMMA}/{selector}/{result['run']}".encode()).hexdigest()
+        for selector in ("probe_text", "probe_vision", "probe_json_mode")
+    )
+
+
+def test_the_gate_runs_twice_against_one_anchor_and_the_run_ids_differ(
+    caps, tmp_path, monkeypatch, trip
+):
+    """(ruling of the live run of 2026-12-09, G1) The anchor is made once by
+    the operator and serves every run: each run draws its own id, and its
+    calls are their own logical calls -- a re-run pays again and counts again
+    under the calls cap. Two runs, two documents, two run ids, six records,
+    no key shared."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    gate_over(
+        monkeypatch,
+        answer(ANSWERED, provider_request_id="run1_1"),
+        answer(VISION_ANSWERED, provider_request_id="run1_2"),
+        answer(ANSWERED, provider_request_id="run1_3"),
+        answer(ANSWERED, provider_request_id="run2_1"),
+        answer(VISION_ANSWERED, provider_request_id="run2_2"),
+        answer(ANSWERED, provider_request_id="run2_3"),
+        paid=True,
+    )
+
+    first = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
+    second = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
+
+    assert first["stopped"] is None and second["stopped"] is None
+    assert first["run"] != second["run"]
+    records = Job.objects.filter(operation=jobs_services.RECORD_OPERATION).order_by("id")
+    assert records.count() == 6  # three calls a run; the second run's are their own
+    assert len(set(records.values_list("input_hash", flat=True))) == 6
+    assert {record.trip_id for record in records} == {trip.id}
+    assert len(rows()) == 6  # six paid attempts, three a run
+    # The hash of a call's input names its run: the model, the selector and
+    # the run id -- each run's six keys are its own.
+    assert sorted(records.values_list("input_hash", flat=True)) == sorted(
+        hashlib.sha256(f"{GEMMA}/{selector}/{run}".encode()).hexdigest()
+        for run in (first["run"], second["run"])
+        for selector in ("probe_text", "probe_vision", "probe_json_mode")
+    )
 
 
 def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch, trip):
@@ -965,6 +1024,37 @@ def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch, trip):
     assert budget.current().unknown_usd > 0  # held until a person ends it
 
 
+def test_the_gate_stops_cleanly_when_a_record_is_refused(caps, tmp_path, monkeypatch, trip):
+    """(ruling of the live run of 2026-12-09, G2) A record that cannot be
+    made is a clean refusal, never a traceback: the document says
+    ``record_refused`` and names the reason, the exit is 1, and the transport
+    is asked nothing for the rest of the run. The duplicate is forced: a
+    record made by hand of the key the run's first call will use (the run id
+    is held still, so the key is known)."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    fixed = uuid.UUID(int=0)
+    monkeypatch.setattr(gate.uuid_module, "uuid4", lambda: fixed)
+    jobs_services.record(
+        trip.id,
+        input_hash=hashlib.sha256(f"{GEMMA}/probe_text/{fixed}".encode()).hexdigest(),
+    )
+    script = gate_over(monkeypatch, paid=True)  # nothing scripted: nothing may be asked
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"].startswith("record_refused (")
+    assert "already exists" in document["stopped"]
+    (entry,) = document["models"]
+    assert entry["calls"] == []  # the refusal came before the call: no line of it
+    assert script.requests == []  # the transport was asked nothing, all run long
+    assert Job.objects.count() == 1  # the record made by hand alone stands
+
+
 def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch, trip):
     """A parameter the provider refuses is a finding, not an end."""
     no_network(monkeypatch)
@@ -996,8 +1086,9 @@ def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps, tri
 
     result = the_gate("--offline", "--trip", str(trip.id), "--model", GEMMA)
 
-    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped"}
+    assert set(result) == {"live", "run", "stage", "snapshot_version", "models", "stopped"}
     assert result["live"] is False and result["stage"] is None
+    assert uuid.UUID(result["run"])  # a rehearsal draws its own run id too
     assert result["stopped"] is None
     (model,) = result["models"]
     assert model["model"] == GEMMA and model["skipped"] is None
@@ -1040,6 +1131,16 @@ def test_what_the_gate_asks_for_is_valid_and_the_rehearsal_answers_match():
     assert json.loads(fixtures["probe_text"].content) == gate.EXPECTED_TEXT
     assert json.loads(fixtures["probe_json_mode"].content) == gate.EXPECTED_TEXT
     assert json.loads(fixtures["probe_vision"].content) == gate.EXPECTED_VISION
+
+
+def test_the_vision_instruction_names_every_field_it_demands():
+    """(ruling of the live run of 2026-12-09, G3) The strictness stays -- the
+    answer is the exact object that was asked for -- so the instruction must
+    name every field of that object, with its value: a model that answers
+    exactly what it was asked for is never marked ``invalid_contract``. The
+    test holds the two together, so they cannot drift apart again."""
+    demanded = re.findall(r'"([a-z_]+)" is ', gate.VISION)
+    assert demanded == list(gate.EXPECTED_VISION)
 
 
 def test_nothing_calls_the_gate_on_its_own():

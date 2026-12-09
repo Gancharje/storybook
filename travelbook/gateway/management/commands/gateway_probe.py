@@ -17,7 +17,8 @@ lists without token prices is named and not called.
 It prints, per call, the model, the provider's request id, the usage, the
 estimated and the actual cost and what was observed -- and nothing else: no
 key, no prompt text, no answer, no image. One call that ends in a refusal, an
-unknown fate or a refusal of the budget stops the gate.
+unknown fate, a refusal of the budget or a record that cannot be made stops
+the gate.
 
 ``--offline`` runs the same three calls over the fixture transport and prints
 the same shape with ``"live": false``: a rehearsal that keeps nothing -- no
@@ -58,9 +59,9 @@ SYSTEM = "You are a probe. Return exactly one JSON object and nothing else."
 TEXT = 'Return exactly this JSON object: {"issues": [], "summary": "probe"}.'
 VISION = (
     "The picture is a synthetic test image: a plain square of one colour. "
-    'Return one JSON object for the asset "asset:probe" with exactly these fields: '
-    '"description" is "A plain square of one colour."; "observations" is '
-    '[{"local_id": "ob1", "text": "A plain square of one colour", '
+    "Return one JSON object with exactly these fields: "
+    '"asset_id" is "asset:probe"; "description" is "A plain square of one colour."; '
+    '"observations" is [{"local_id": "ob1", "text": "A plain square of one colour", '
     '"certainty": "visible"}]; "objects" is []; "requests" is [].'
 )
 EXPECTED_TEXT = {"issues": [], "summary": "probe"}
@@ -259,19 +260,22 @@ def _anchor(trip_id: str) -> Any:
     return anchor
 
 
-def _probe_job(trip_id: Any, selector: str, model: str) -> Any:
+def _probe_job(trip_id: Any, selector: str, model: str, run_id: str) -> Any:
     """The job one probe call belongs to: one row per call, ended at once --
     the call is made here, in this process, and the job is its record, not
     work for a worker to claim. The hash of its input names the call: the
-    model and the selector -- two candidates make two jobs. The record reads
-    the revision it was made for through the anchor trip's own row, and is
-    of the record's own operation (ruling V12 of the second review): no
-    product's job stands in its place."""
+    model, the selector and the run id -- two candidates make two jobs, and
+    two runs against one anchor make two of each (the anchor is made once by
+    the operator and serves every run; a re-run pays again and counts again
+    under the calls cap, ruling of the live run of 2026-12-09). The record
+    reads the revision it was made for through the anchor trip's own row,
+    and is of the record's own operation (ruling V12 of the second review):
+    no product's job stands in its place."""
     from travelbook.jobs import services as jobs_services
 
     return jobs_services.record(
         trip_id,
-        input_hash=hashlib.sha256(f"{model}/{selector}".encode()).hexdigest(),
+        input_hash=hashlib.sha256(f"{model}/{selector}/{run_id}".encode()).hexdigest(),
     )
 
 
@@ -305,8 +309,13 @@ def run(
     candidates = models or [
         model for model, entry in sorted(config.models().items()) if entry.get("kind") == "chat"
     ]
+    # One id per run (ruling of the live run of 2026-12-09): the document
+    # names it, and every record of the run's calls keys on it -- the anchor
+    # serves every run, and a re-run is a run of its own.
+    run_id = str(uuid_module.uuid4())
     result: dict[str, Any] = {
         "live": live,
+        "run": run_id,
         "stage": stage,
         # The date the snapshot gives itself -- what a finding is written
         # into; the digest of the file is the rows' ``config_version``.
@@ -350,9 +359,19 @@ def run(
                             _saying(None, call, model, "no image input in the snapshot")
                         )
                         continue
+                    try:
+                        job = _probe_job(anchor, selector, model, run_id)
+                    except LookupError as error:
+                        # (ruling of the live run of 2026-12-09) A record that
+                        # cannot be made is a clean refusal, never a traceback:
+                        # the gate stops here, before the paid call of this
+                        # entry and every one after it, and the calls already
+                        # made keep their lines.
+                        result["stopped"] = f"record_refused ({error})"
+                        return result
                     observed, row, stops = _one(
                         done,
-                        _probe_job(anchor, selector, model),
+                        job,
                         model,
                         call,
                         operation,

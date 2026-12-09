@@ -49,10 +49,11 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from email.message import Message
 from email.utils import parsedate_to_datetime
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 from uuid import UUID
 
 from openai import APIConnectionError as SdkConnectionError
@@ -723,6 +724,33 @@ def check_image_endpoint(url: str) -> str:
     return url
 
 
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """The redirects of the road, asked the question the first request is.
+    ``urlopen`` follows a 30x on its own, with no look at the target it was
+    handed -- so the road's handler refuses in ``redirect_request`` any hop
+    the address rule refuses (only https, no local, loop-back, private,
+    shared or reserved host), and lets the parent build the hop otherwise."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes] | None,
+        code: int,
+        msg: str,
+        headers: Message,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        fault = _endpoint_fault(newurl)
+        if fault is not None:
+            raise urllib.error.URLError(fault)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# One opener for the road: every hop of it goes through the checked
+# redirect handler, not through the global ``urlopen``.
+_opener = urllib.request.build_opener(_CheckedRedirect)
+
+
 def _urllib_post(
     url: str, headers: Mapping[str, str], body: bytes, timeout: float
 ) -> tuple[int, bytes]:
@@ -730,13 +758,14 @@ def _urllib_post(
     ``urllib.request``, the status and the body of the answer. A status the
     provider answered with -- any status -- is returned, not raised. The
     step itself refuses an address the process may not post to, before any
-    request is built."""
+    request is built, and it follows a redirect only to an address it may
+    post to as well: every hop opens through the checked opener."""
     fault = _endpoint_fault(url)
     if fault is not None:
         raise ValueError(fault)
     request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _opener.open(request, timeout=timeout) as response:
             return int(response.status), response.read(IMAGE_RESPONSE_MAX_BYTES + 1)
     except urllib.error.HTTPError as error:
         return int(error.code), error.read(IMAGE_RESPONSE_MAX_BYTES + 1)

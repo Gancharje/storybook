@@ -286,7 +286,11 @@ def record(trip_id, *, input_hash: str) -> Job:
     its own end -- succeeded, started and finished now, one attempt and none
     left. The caller that makes a record answers for the work itself.
     ``LookupError`` for a trip that does not exist, or is not active: a
-    record leaves with its trip.
+    record leaves with its trip. And ``LookupError`` for a key a record
+    already holds -- one key, one record (ruling of the live run of
+    2026-12-09): the call it stands for was recorded once, and is not
+    recorded again; the refusal names it, and is never the database's
+    traceback.
     """
     if not isinstance(input_hash, str) or len(input_hash) != 64:
         raise ValueError("the hash of the input is a text of 64 characters")
@@ -294,17 +298,28 @@ def record(trip_id, *, input_hash: str) -> Job:
     if state is None or not state[1]:
         raise LookupError("The trip the record belongs to does not exist, or is not active.")
     now = clock.now()
-    return Job.objects.create(
-        trip_id=trip_id,
-        revision=state[0],
-        operation=RECORD_OPERATION,
-        input_hash=input_hash,
-        max_attempts=1,
-        attempts=1,
-        status=Status.SUCCEEDED,
-        started_at=now,
-        finished_at=now,
-    )
+    try:
+        with transaction.atomic():
+            return Job.objects.create(
+                trip_id=trip_id,
+                revision=state[0],
+                operation=RECORD_OPERATION,
+                input_hash=input_hash,
+                max_attempts=1,
+                attempts=1,
+                status=Status.SUCCEEDED,
+                started_at=now,
+                finished_at=now,
+            )
+    except IntegrityError:
+        # The key is taken: a record of this logical call stands for the trip
+        # and its revision already. A record is one call's own row -- the
+        # caller is refused by name (ruling of the live run of 2026-12-09),
+        # never left with the database's traceback to catch.
+        raise LookupError(
+            "A record of this key already exists for the trip and its revision: "
+            "the call was recorded once, and is not recorded again."
+        ) from None
 
 
 def revision_advanced(trip, revision: int) -> int:
@@ -350,9 +365,8 @@ def revision_advanced(trip, revision: int) -> int:
 
 
 def checkpoint(job, data) -> None:
-    """Keep ``data`` with the job before the handler commits its records --
-    what a paid call gave it, or any earlier step's result a redelivery must
-    not pay for again. A later attempt reads it as ``job.result``.
+    """Keep ``data`` with the job before the handler commits its records: what
+    a paid call gave it. A later attempt reads it as ``job.result``.
 
     Fenced by the lease: only the worker that holds the job writes it. A
     worker that lost the job — its lease ran out and another worker took it,
