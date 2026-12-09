@@ -6,7 +6,10 @@ needs it: the readable photo ids of the handoff fixtures (``asset:p01``), and
 trips of many photos that are not worth a row and a file each (the 18- and
 200-photo counts of the barrier). The real road of PR-04 exists on this lane
 and is exercised, with real ``Asset`` rows and real bytes, by the tests of the
-real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``):
+real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``);
+``Photos`` stands in for the one function of it a test of another lane's
+planner reads (``trips.services.assets_ready``) when it runs without real
+``Asset`` rows:
 
 * ``Photos`` -- the active photos of the trips of a test, as
   ``trips.services.assets_ready`` hands them over (oldest first), installed

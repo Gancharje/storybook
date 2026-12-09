@@ -776,7 +776,8 @@ def within_budget(context: Mapping[str, Any], *, budget: int | None = None) -> S
     when even the last rung leaves it over: nothing is sent and nothing is
     paid for an input no plan can be asked for, and the reason is kept for
     the trip -- for the person it means the trip holds more than one call of
-    L3 can plan, and the operator lowers what is sent or raises the budget."""
+    L3 can plan, and the trip waits in ``planning_interview`` until the
+    operator raises ``L3_INPUT_BYTES`` or lowers what a plan is asked for."""
     budget = input_budget() if budget is None else budget
     whole = input_bytes(context)
     rung, sent = 0, context
