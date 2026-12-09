@@ -175,7 +175,7 @@ class Fresh:
         self.answer = answer  # (prompt) -> the output dict of the call
         self.asked: list[tuple[str, str]] = []
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
         self.asked.append((prompt.operation, prompt.selector))
         output = self.answer(prompt)
         problems = list(validate(output))
@@ -1141,9 +1141,12 @@ def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
 
 
 def test_the_ask_of_the_jobs_is_narrowed_to_this_layer_s_steps(runner, monkeypatch):
-    """The runner holds every job of the trip; the manuscript's question asks
-    only for this flow's operations, so that a page view does not read the
-    rest. PR-05's ``jobs_of`` is asked for the same filter at the rebase."""
+    """The runner holds every job of the trip; the manuscript's question
+    keeps only this flow's operations of them. The ``jobs_of`` of PR-05
+    takes no filter by operation -- the ask for one in the query stands
+    recorded for the sync of PR-05 -- so the rows are narrowed where they
+    are read: one reading of the jobs, and no operation outside the flow in
+    what the state says."""
     run = runner
     seen = []
     real = run.stands.jobs.jobs_of
@@ -1153,8 +1156,19 @@ def test_the_ask_of_the_jobs_is_narrowed_to_this_layer_s_steps(runner, monkeypat
         return real(trip, operation)
 
     monkeypatch.setattr(run.stands.jobs, "jobs_of", narrowed)
-    run.state()
-    assert seen and all(one == flow.OPERATIONS for one in seen)
+    run.plan(run.material.plan)
+    run.run(run.start())
+    run.write("u01", written.the_first())
+    run.write("u02", written.the_second())
+    run.review(CLEAN)
+    run.drain()
+    foreign = run.stands.queue.enqueue(run.trip, operation="analyze", revision=1)[0]
+    foreign.status = FAILED
+    foreign.error_code = "throttled"
+    foreign.finished_at = foreign.created_at
+    state = run.state()
+    assert len(seen) == 1 and seen[0] is None  # one ask, without an operation argument
+    assert state["flow"]["failed"] is None  # the foreign failure is not the manuscript's
 
 
 def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):

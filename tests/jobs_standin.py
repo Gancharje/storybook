@@ -454,7 +454,7 @@ class Scripted:
         """Stand in the next answers of one kind of call."""
         self.answers.setdefault((operation, selector), []).extend(outputs)
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
         # The replay is per run: the attempts of a logical call are numbered
         # per run (PR-06), so a second run of the same job is a second call.
         key = (

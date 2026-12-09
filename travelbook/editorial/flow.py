@@ -874,13 +874,13 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     said, for the one action that helps: trying that step again -- and
     ``retryable`` says whether trying it again can change something."""
     reported = jobs().progress(trip)
-    # The ask is narrowed to this layer's steps in the question itself, where
-    # the runner allows it: a page view does not read every job of the trip.
-    # The filter by operation is asked for of PR-05's ``jobs_of`` at the
-    # rebase; until it takes one, the rows are narrowed here.
+    # The ask is narrowed to this layer's steps here, in the reading of the
+    # rows: the runner's ``jobs_of`` takes no filter by operation -- the ask
+    # for one stands recorded for the sync of PR-05 (U7) -- so a page view
+    # reads the jobs of the trip and keeps this layer's.
     rows = [
         row
-        for row in jobs().jobs_of(trip, operation=OPERATIONS)
+        for row in jobs().jobs_of(trip)
         if row.get("operation") in OPERATIONS
         and (revision is None or row.get("revision") == revision)
     ]
