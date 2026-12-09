@@ -45,9 +45,39 @@ clean refusal (`record` raises `LookupError` naming the key a record already
 holds; the gate answers with a document that says `record_refused`, exits 1,
 and asks the transport nothing for the rest of the run); G3 — the vision
 instruction names every field of the expected object, `asset_id` included,
-and one test holds the two together. The gate is run again on the final head
-of the branch, and the entry in `docs/budget-ledger.json` is written then:
-both are the Lead's. The ledger file stands at $0.00 charged.
+and one test holds the two together.
+
+The Lead ran the gate again on the FINAL head of the fourth round
+(`3c72ce6`), on 2026-12-09, against the same anchor trip — the second run
+against one anchor, which is what G1 and G2 are for:
+
+- Run 3, 16:35:51–16:36:14, exit 0, the document printed in full
+  (`live-gate.json` beside this file): `"run"` is named, `"stopped": null`;
+  five paid calls; text and json_mode accepted for both models; the vision
+  call of `google:gemma@4-31b` answered `invalid_contract` AGAIN, now under
+  the complete instruction of G3 (378 input, 94 output tokens, actual
+  0.00006648 USD, settled). The gate's vision test demands one exact object;
+  the model did not return it in either run. It is a finding about the model
+  on this test, not about the guard — the call was reserved, made, settled at
+  its actual cost and recorded like every other; it is carried to PR-08 (L1
+  uses this model) and to PR-32 (the calibration).
+- After it, `budget_report`: ledger spent 0.00023176 USD, reserved 0,
+  unknown 0, frozen no; ten logical calls, ten paid attempts, eight accepted;
+  stage PR-07 spent 0.00023176 of its cap 0.25; the project budget 5.00 with
+  4.99976824 remaining. `budget_reconcile`: no call whose money is held.
+- The key appears in no output: every document and every log line of the
+  three runs was scanned for it before it was read (zero occurrences).
+- The entry in `docs/budget-ledger.json` is written: stage PR-07
+  `settled_actual_usd` 0.00023176, the totals and `remaining_usd`
+  4.99976824, four entries (one per run and model, L-0001 … L-0004) whose
+  sums are the stage's counters — what `tools/check_engineering_kit.py`
+  requires in both directions.
+- One line of the kit's own self-test changed with it
+  (`tools/test_check_engineering_kit.py`, `test_counter_without_entry_fails`):
+  it read the repository's ledger and assumed no entry for PR-07 would ever
+  exist; with the first real one the checker names the entries' sum instead
+  of a missing entry. The test is built from an empty ledger now
+  (`ledger_with([])`), so it holds whatever the real ledger carries.
 
 ## 2. Step A, verified before the round (the Lead's rebase, checks of the lane)
 
