@@ -559,6 +559,22 @@ class Approval(_PlanRecord):
                 name="editorial_approval_input_hash",
             ),
             models.UniqueConstraint(fields=["trip", "revision"], name="editorial_approval_once"),
+            models.CheckConstraint(
+                condition=(
+                    db.json_is("acknowledged_issues", "array")
+                    & (
+                        (
+                            models.Q(acknowledged_review__isnull=True)
+                            & models.Q(acknowledged_issues=[])
+                        )
+                        | (
+                            models.Q(acknowledged_review__isnull=False)
+                            & ~models.Q(acknowledged_issues=[])
+                        )
+                    )
+                ),
+                name="editorial_approval_acknowledgement",
+            ),
         ]
 
     def __str__(self) -> str:

@@ -238,6 +238,19 @@ def test_a_stopped_flow_offers_no_action_at_all(run):
         assert f'value="{action}"' not in content
 
 
+def test_a_retry_when_nothing_failed_is_refused_with_its_reason(run):
+    """A 409 that means "nothing to retry" says so, and is not read as the
+    trip having changed."""
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    assert run.state()["flow"]["failed"] is None
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("retry"))
+    assert response.status_code == 409
+    assert "Неудавшегося шага нет" in text_of(response)
+
+
 # --- The issues, the failed step, and the one action ------------------------------------------
 
 
@@ -361,7 +374,7 @@ def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_on_one_confirmat
     )
     assert (approved.status_code, approved.url) == (303, path_of(run.trip))
     approval = Approval.objects.get()
-    assert approval.acknowledged_issues == [0]
+    assert approval.acknowledged_issues == ["0"]
     assert str(approval.acknowledged_review_id) == named_review
     after = text_of(client.get(path_of(run.trip)))
     assert "Вы утвердили этот текст: " in after

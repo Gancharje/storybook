@@ -363,6 +363,20 @@ def test_approve_is_refused_with_409_not_ready_until_the_text_is_ready_and_is_ne
     assert body["details"]["acknowledge_issues"] == [0]
     assert body["details"]["acknowledge_review"] == manuscript_of(client, run.trip)["review"]["id"]
     assert manuscript_of(client, run.trip)["approval"] is None and Approval.objects.count() == 0
+    # A place that is not a whole number is refused for what it is: no
+    # decimal, no other shape a number might wear, no boolean dressed as one.
+    for bad_issues in ([1.5], [True], ["²"]):
+        wrong = post(
+            client,
+            path,
+            {
+                "acknowledge_review": body["details"]["acknowledge_review"],
+                "acknowledge_issues": bad_issues,
+            },
+            headers={"Idempotency-Key": f"the-key-of-{bad_issues[0]}"},
+        )
+        assert (wrong.status_code, wrong.json()["code"]) == (400, "invalid"), bad_issues
+    assert Approval.objects.count() == 0
     # With the review in force and its open remarks named, the approval is
     # recorded with exactly what was named.
     confirmed = post(
@@ -376,7 +390,7 @@ def test_approve_is_refused_with_409_not_ready_until_the_text_is_ready_and_is_ne
     )
     assert (confirmed.status_code, confirmed.json()["revision"]) == (200, 1)
     approval = Approval.objects.get()
-    assert approval.acknowledged_issues == [0]
+    assert approval.acknowledged_issues == ["0"]
     assert approval.acknowledged_review_id is not None
 
 
