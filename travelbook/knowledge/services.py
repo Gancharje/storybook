@@ -1021,29 +1021,41 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     # its commands named, and the memories their closures deactivated -- this
     # command's reach alone does not decide it, for a claim confirmed on two
     # answers stands when one of them is corrected and loses the confirmation
-    # when the other follows.
+    # when the other follows. The demotion repeats until nothing flips (L4):
+    # a memory this chain takes out of force stands behind a claim of its own,
+    # and that claim's turn comes only after the memory's -- each pass reads
+    # what the last pass wrote, and the chain stops when a pass demotes
+    # nothing.
     demoted: dict[int, Claim] = {}
     if changed:
-        for claim in Claim.objects.filter(
-            trip_id=trip.id,
-            status=Claim.Status.USER_CONFIRMED,
-            source_refs__contained_by=sorted(_out_of_force_refs(trip)),
-        ).order_by("created_at", "pk"):
-            claim.status = Claim.Status.UNCERTAIN
-            claim.save(update_fields=["status", "updated_at"])
-            demoted[claim.pk] = claim
+        while True:
+            fresh = list(
+                Claim.objects.filter(
+                    trip_id=trip.id,
+                    status=Claim.Status.USER_CONFIRMED,
+                    source_refs__contained_by=sorted(_out_of_force_refs(trip)),
+                ).order_by("created_at", "pk")
+            )
+            if not fresh:
+                break
+            for claim in fresh:
+                claim.status = Claim.Status.UNCERTAIN
+                claim.save(update_fields=["status", "updated_at"])
+                demoted[claim.pk] = claim
+            # The memories holding a claim that lost its confirmation stand for
+            # what the person said no more: they leave force with their reason
+            # -- the command, and the claim that no longer stands confirmed
+            # (Q2). The next pass reads them as out of force.
+            for claim in fresh:
+                for memory in _memories_holding(trip, refs.claim_ref(claim).id, in_force=True):
+                    if memory.pk not in flipped:
+                        flipped[memory.pk] = memory
+                        memory.active = False
+                        memory.inactive_reason = (
+                            f"{command}; {refs.claim_ref(claim)} no longer confirmed"
+                        )
+                        memory.save(update_fields=["active", "inactive_reason", "updated_at"])
     taken["claims"] = [str(refs.claim_ref(claim)) for claim in demoted.values()]
-
-    # The memories holding a claim that lost its confirmation stand for what
-    # the person said no more: they leave force with their reason -- the
-    # command, and the claim that no longer stands confirmed (Q2).
-    for claim in demoted.values():
-        for memory in _memories_holding(trip, refs.claim_ref(claim).id, in_force=True):
-            if memory.pk not in flipped:
-                flipped[memory.pk] = memory
-                memory.active = False
-                memory.inactive_reason = f"{command}; {refs.claim_ref(claim)} no longer confirmed"
-                memory.save(update_fields=["active", "inactive_reason", "updated_at"])
 
     ordered = sorted(flipped.values(), key=lambda memory: (memory.created_at, memory.pk))
     taken["memories"] = [str(refs.memory_ref(memory)) for memory in ordered]

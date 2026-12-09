@@ -1340,3 +1340,54 @@ def test_the_closure_runs_down_the_whole_chain(fresh):
     )
     assert receipt["invalidated"]["claims"] == [str(knowledge_refs.claim_ref(claim))]
     assert receipt["invalidated"]["requests"] == [str(knowledge.ref_of(citation))]
+
+
+def test_a_claim_confirmed_on_a_corrected_answer_and_on_a_memory_the_chain_takes_later(
+    fresh,
+):
+    """The demotion repeats until nothing flips (L4): a claim confirmed on a
+    corrected answer and on a memory that still stands when the demotion first
+    runs is demoted when the chain takes that memory later -- a claim stays
+    ``user_confirmed`` with no source out of force no more."""
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    memory_first = memory_of(book, answer_ref)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    memory_second = memory_of(
+        book, other_ref, claims=[claim], summary="Уличные обеды", answer_refs=[other_ref]
+    )
+    later = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="schedule",
+        value="morning",
+        certainty="stated",
+        source_refs=[answer_ref, memory_ref(memory_second)],
+        provenance_value=PROVENANCE,
+    )
+    receipt = correct(book, answer_ref)
+    memory_second.refresh_from_db()
+    claim.refresh_from_db()
+    later.refresh_from_db()
+    assert memory_second.active is False  # the chain took it: it holds the demoted claim
+    assert claim.status == "uncertain"
+    assert later.status == "uncertain"  # its memory source left force after the first pass
+    assert receipt["invalidated"]["claims"] == [
+        str(knowledge_refs.claim_ref(claim)),
+        str(knowledge_refs.claim_ref(later)),
+    ]
+    assert receipt["invalidated"]["memories"] == [
+        memory_ref(memory_first),
+        memory_ref(memory_second),
+    ]
