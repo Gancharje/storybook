@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+import sys
 import zlib
 from contextlib import nullcontext
 from pathlib import Path
@@ -413,3 +414,9 @@ class Command(BaseCommand):
             except ValueError as error:
                 raise CommandError(str(error)) from None
         self.stdout.write(json.dumps(result, indent=2))
+        # (ruling of the second review, V10, finding 14) A gate that stopped
+        # says so twice: in the document, and in its exit -- 1, where a
+        # script can alert on it. The document is printed all the same: read
+        # ``stopped``, never the exit alone.
+        if result["stopped"]:
+            sys.exit(1)

@@ -117,8 +117,21 @@ ANSWERED = json.dumps(PROBE_ANSWER)
 VISION_ANSWERED = json.dumps(gate.EXPECTED_VISION)
 
 
+def the_gate_printed(*args) -> tuple[str, int | None]:
+    """The gate as it prints, with its exit: a gate that stopped exits with 1
+    (ruling of the second review, V10), and the document is read all the
+    same -- ``stopped``, never the exit alone."""
+    out, err = StringIO(), StringIO()
+    code = None
+    try:
+        call_command("gateway_probe", *args, stdout=out, stderr=err)
+    except SystemExit as caught:
+        code = caught.code
+    return out.getvalue() + err.getvalue(), code
+
+
 def the_gate(*args) -> dict:
-    return json.loads(run("gateway_probe", *args))
+    return json.loads(the_gate_printed(*args)[0])
 
 
 # --- budget_report -------------------------------------------------------------------------
@@ -216,10 +229,25 @@ def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened
     assert "Checked against the provider's usage report" in decision_lines[2]
 
 
+def the_report(*args) -> tuple[str, int | None]:
+    """The report as it prints, with the exit a deployment alerts on: the
+    stream is captured even where the command exits (ruling of the second
+    review, V10)."""
+    out, err = StringIO(), StringIO()
+    code = None
+    try:
+        call_command("budget_report", *args, stdout=out, stderr=err)
+    except SystemExit as caught:
+        code = caught.code
+    return out.getvalue() + err.getvalue(), code
+
+
 def test_the_report_exits_at_two_when_spending_is_frozen_or_the_ledger_is_at_its_cap(caps):
-    """(the spend cap of the spec, 06:22 and 08:17) Everything prints, and the
-    exit is what a deployment alerts on: 2 when spending is frozen or the
-    ledger stands at its cap, 0 while neither holds."""
+    """(the spend cap of the spec, 06:22 and 08:17; ruling of the second
+    review, V10) Everything prints -- the stream is read even where the
+    command exits -- and the exit is what a deployment alerts on: 2 when
+    spending is frozen or the ledger stands at its cap, 0 while neither
+    holds. Every reason of the exit names itself in what was printed."""
     scenario()
     refused = ModelCall.objects.get(provider_request_id="req_b1")
     run(
@@ -231,20 +259,24 @@ def test_the_report_exits_at_two_when_spending_is_frozen_or_the_ledger_is_at_its
         "The provider's own figure",
     )
 
-    with pytest.raises(SystemExit) as caught:
-        run("budget_report")
-    assert caught.value.code == 2
+    out, code = the_report()
+
+    assert code == 2
+    assert "frozen yes" in out and "actual_above_reservation" in out
 
     # Only a person lifts it, with a reason: then the exit is 0 again.
     run("budget_unfreeze", "--reason", "Checked against the provider's usage report")
-    run("budget_report")  # exit 0: nothing raised
+    out, code = the_report()
+    assert code is None and "frozen no" in out
 
     # At the cap: what the ledger holds is what the quota allows, no room left.
     ledger = budget.current()
     caps.PROJECT_BUDGET_USD = ledger.spent_usd + ledger.reserved_usd + ledger.unknown_usd
-    with pytest.raises(SystemExit) as caught:
-        run("budget_report", "--json")
-    assert caught.value.code == 2
+    out, code = the_report()
+
+    assert code == 2
+    assert "frozen no" in out  # the reason of this exit is the cap, and it prints
+    assert "cap PROJECT_BUDGET_USD: limit" in out and "remaining 0.00000000" in out
     assert budget.report()["ledger"]["frozen"] is False
 
 
@@ -827,6 +859,28 @@ def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch):
     assert result["stopped"] == "validator_fault"
     (call,) = result["models"][0]["calls"]
     assert call["observed"] == "validator_fault"
+
+
+def test_the_gate_exits_at_one_when_it_stopped_and_prints_the_document(caps, tmp_path, monkeypatch):
+    """(ruling of the second review, V10, finding 14) A gate that stopped
+    says so twice: in the document, and in its exit -- 1, where a script can
+    alert on it. The document is printed all the same: read ``stopped``,
+    never the exit alone."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    gate_over(monkeypatch, answer(ANSWERED), paid=True)
+
+    def raising(data):
+        raise RuntimeError("the validator of the probe blew up")
+
+    monkeypatch.setattr(gate, "_asking_for", lambda expected: raising)
+
+    out, code = the_gate_printed("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"] == "validator_fault"
+    assert document["models"][0]["calls"][0]["observed"] == "validator_fault"
 
 
 def test_the_gate_stops_when_the_provider_says_it_is_overloaded(caps, tmp_path, monkeypatch):
