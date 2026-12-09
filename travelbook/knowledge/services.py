@@ -845,6 +845,32 @@ def _json_path_of(wanted: set[str]) -> str:
     return f"$.** ? ({alternatives})"
 
 
+def _memories_made_from_any(trip, refs: Iterable[str]) -> list[Memory]:
+    """The memories of the trip that were made from any of the answers
+    ``refs`` -- every row, whatever their ``active`` stands at."""
+    return list(
+        Memory.objects.filter(trip_id=trip.id, original_answer_refs__overlap=list(refs)).order_by(
+            "created_at", "pk"
+        )
+    )
+
+
+def _memories_holding_any(trip, claim_ids: Iterable[str]) -> list[Memory]:
+    """The memories of the trip that hold any of the claims ``claim_ids``
+    names by its id -- every row, whatever their ``active`` stands at."""
+    ids = []
+    for claim_id in claim_ids:
+        try:
+            ids.append(uuid.UUID(claim_id))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    if not ids:
+        return []
+    return list(
+        Memory.objects.filter(trip_id=trip.id, claims__in=ids).distinct().order_by("created_at", "pk")
+    )
+
+
 def memories_out_of_force(trip) -> list[Memory]:
     """Every memory of the trip that is in force no more (``Memory.active``
     false), in the order they were made. ``invalidate`` is the only writer of
@@ -854,31 +880,40 @@ def memories_out_of_force(trip) -> list[Memory]:
     return list(Memory.objects.filter(trip_id=trip.id, active=False).order_by("created_at", "pk"))
 
 
-def named_refs_of(trip, record: Correction) -> set[str]:
-    """What one command of the person names out of force besides the record it
-    names (Q1): the memories made from a corrected or excluded answer, the
-    memories holding a corrected claim -- and every memory of the trip that is
-    in force no more (W1), read in one query, for ``invalidate`` is their only
-    writer: a memory deactivated through the demotion chain names the plans
-    that cite it all the same. The one function that decides the set: the
-    receipt of the command (``invalidate``) and the plans
+def named_refs_of_trip(trip) -> set[str]:
+    """What the commands of the person name out of force in the trip, read
+    once for the trip (Q1, W3): the references its correct and exclude
+    commands name, the memories made from the answers they named, the memories
+    holding the claims they corrected, and every memory of the trip that is in
+    force no more (W1) -- the set ``named_refs_of`` folded over the rows, in
+    four queries whatever the commands number. The one function that decides
+    the set: the receipt of a command (``invalidate``) and the plans
     ``knowledge.planning`` reads (``corrections.invalidated_plans``) name the
     plans that cite it."""
-    ref = Ref.parse(record.target_ref)
-    named = {str(ref)}
-    if record.action == Correction.Action.CORRECT and ref.kind == "claim":
+    named: set[str] = set()
+    rows = list(
+        Correction.objects.filter(trip_id=trip.id)
+        .exclude(action__in=(Correction.Action.PROTECT, Correction.Action.UNPROTECT))
+        .only("id", "action", "target_ref")
+    )
+    named.update(row.target_ref for row in rows)
+    answers = [
+        row.target_ref
+        for row in rows
+        if row.action in (Correction.Action.CORRECT, Correction.Action.EXCLUDE)
+        and row.target_ref.startswith("answer:")
+    ]
+    claims = [
+        row.target_ref.removeprefix("claim:")
+        for row in rows
+        if row.action == Correction.Action.CORRECT and row.target_ref.startswith("claim:")
+    ]
+    if answers:
         named.update(
-            str(refs.memory_ref(memory))
-            for memory in _memories_holding(trip, ref.id, in_force=None)
+            str(refs.memory_ref(memory)) for memory in _memories_made_from_any(trip, answers)
         )
-    elif ref.kind == "answer" and record.action in (
-        Correction.Action.CORRECT,
-        Correction.Action.EXCLUDE,
-    ):
-        named.update(
-            str(refs.memory_ref(memory))
-            for memory in _memories_made_from(trip, str(ref), in_force=None)
-        )
+    if claims:
+        named.update(str(refs.memory_ref(memory)) for memory in _memories_holding_any(trip, claims))
     named.update(str(refs.memory_ref(memory)) for memory in memories_out_of_force(trip))
     return named
 
@@ -896,10 +931,12 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     requests that named the record the command names, or that have a memory
     taken out of force as their subject or among their sources, stand
     ``excluded`` from then on, as far as they could still be chosen; the plans
-    of the interview that cite any of it are named (the barrier of the
-    interview answers for the cause, ``knowledge.planning``). Nothing of what
-    the command cites is erased: a request keeps its row, a plan keeps its
-    rows, a memory keeps its row and its evidence.
+    of the interview that cite anything the commands of the trip have taken
+    out of force are named by the one read the planning makes
+    (``named_refs_of_trip``, W3; the barrier of the interview answers for the
+    cause, ``knowledge.planning``). Nothing of what the command cites is
+    erased: a request keeps its row, a plan keeps its rows, a memory keeps its
+    row and its evidence.
 
     ``record`` is the row of the command (``knowledge.models.Correction``):
     its target and its action are what the closure reads. Every memory it
@@ -975,7 +1012,9 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
     if changed:
-        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, named_refs_of(trip, record))]
+        taken["plans"] = [
+            str(plan.id) for plan in plans_citing(trip, named_refs_of_trip(trip))
+        ]
     return taken
 
 
@@ -1184,7 +1223,7 @@ __all__ = [
     "invalidate",
     "merge_memory",
     "memories_out_of_force",
-    "named_refs_of",
+    "named_refs_of_trip",
     "plans_citing",
     "record_claim",
     "record_memory",

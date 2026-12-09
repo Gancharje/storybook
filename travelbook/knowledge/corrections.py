@@ -259,20 +259,14 @@ def state(trip) -> State:
 def invalidated_plans(trip) -> list[Plan]:
     """The accepted plans of the trip that a command of the person named (Q1):
     a plan is named when it cites the record a command named, or a memory made
-    from a corrected or excluded answer, or a memory holding a corrected claim.
-    What a command names is the store's one function
-    (``knowledge.services.named_refs_of``): the receipt of the command and
-    ``knowledge.planning`` read the same set. A protection and its withdrawal
-    name nothing out of force."""
-    named: set[str] = set()
-    rows = (
-        Correction.objects.filter(trip_id=trip.id)
-        .exclude(action__in=(PROTECT, UNPROTECT))
-        .only("id", "action", "target_ref")
-    )
-    for row in rows:
-        named |= knowledge_services.named_refs_of(trip, row)
-    return plans_using(trip, named)
+    from a corrected or excluded answer, or a memory holding a corrected claim,
+    or a memory the closure of a command took out of force (W1). What the
+    commands name is the store's one read for the trip
+    (``knowledge.services.named_refs_of_trip``, W3): the receipt of a command
+    and ``knowledge.planning`` read the same set, once per trip, whatever the
+    command rows number. A protection and its withdrawal name nothing out of
+    force."""
+    return plans_using(trip, knowledge_services.named_refs_of_trip(trip))
 
 
 __all__ = [

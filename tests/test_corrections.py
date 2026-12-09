@@ -763,15 +763,32 @@ def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
 
 def test_the_named_plans_cost_the_same_whatever_the_plans(fresh):
     """The plans a command named are read without loading every plan's
-    variants (Q14): the count of queries does not grow with the plans."""
+    variants (Q14), and the command rows are read once for the trip (W3): the
+    count of queries does not grow with the plans, and not with the commands --
+    one command row and fifty, the same number of queries."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
     from travelbook.knowledge import planning
 
     book = fresh
-    _memory, plan = a_memory_plan(book)
+    memory, plan = a_memory_plan(book)
     assert planning.in_force(book.trip) == plan  # one accepted plan in force
+    answer_ref = memory.original_answer_refs[0]
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    # One command row of each kind the read folds: the answer, whose memories
+    # it made are named, and the claim, whose memories it holds are named.
+    correct(book, answer_ref)
+    correct(book, str(knowledge_refs.claim_ref(claim)))
     with CaptureQueriesContext(connection) as first:
         corrections.invalidated_plans(book.trip)
 
@@ -788,6 +805,21 @@ def test_the_named_plans_cost_the_same_whatever_the_plans(fresh):
             config_version="b" * 64,
         )
         for index in range(50)
+    )
+    # Fifty command rows besides, as the rows stand in the store: written by
+    # hand here (the rows are what the read folds; PR-19 owns the producers'
+    # rows the same way). Their targets are the tests' own stand-ins.
+    Correction.objects.bulk_create(
+        Correction(
+            trip=book.trip,
+            revision=revision,
+            action="exclude",
+            target_ref=f"answer:{uuid.uuid4()}",
+            text="",
+            idempotency_key=str(uuid.uuid4()),
+            request_hash="a" * 64,
+        )
+        for _index in range(50)
     )
     with CaptureQueriesContext(connection) as second:
         corrections.invalidated_plans(book.trip)
