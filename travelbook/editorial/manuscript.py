@@ -56,6 +56,7 @@ from travelbook.editorial.writing import (
     prompt_version,
 )
 from travelbook.gateway.interface import Completer
+from travelbook.jobs import services as jobs
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -68,6 +69,10 @@ STAMPED_MESSAGE = (
     "The snapshot this writing was made for is not stamped for this trip and the revision in force."
 )
 UNSTAMPED_MESSAGE = STAMPED_MESSAGE + " This one names no trip or no revision."
+# What a kept paid call is stored under in ``job.result`` (the checkpoint of
+# the writing), with the ref of the unit it writes: the answer as the
+# gateway accepted it, the id of the call, and the input it was made for.
+KEPT = "unit_answer"
 SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
 DRIFTED_CALL = (
     "This model call was made for another input of the trip: what the model"
@@ -520,19 +525,80 @@ def apply_write(
         return _again(earlier, trip, source)
 
 
+def _kept_answer(job, source: WriteInput) -> Mapping[str, Any] | None:
+    """What an earlier attempt of this job kept of the paid call for this
+    unit, when it was made for this input. A kept answer of another input is
+    not applied: the job is refused, for a checkpoint that cannot be trusted
+    is a bug."""
+    kept = (job.result or {}).get(f"{KEPT}:{source.ref}")
+    if kept is None:
+        return None
+    if not isinstance(kept, Mapping) or kept.get("input_hash") != source.input_hash:
+        raise unprocessable(
+            "invalid_input",
+            "The call this job kept was made for another input; nothing is applied.",
+            {"unit": str(source.ref)},
+        )
+    return kept
+
+
 def write_unit(
     trip,
     source: WriteInput,
     complete: Completer,
     *,
-    job=None,
+    job,
     expected_revision: int | None = None,
 ) -> Manuscript:
     """Ask the model for the writing of one unit and store it. The completer
     is the gateway's: it returns only an answer that satisfied the schema and
     the validator of the writing, after at most one repair, and raises
-    otherwise."""
-    answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
+    otherwise.
+
+    The job is the runner's (PR-05), and the fence of a paid call holds here
+    as it holds in the plan handler (PR-16): the lease is ours before the
+    call and before the write, and the gateway runs it again before every
+    attempt of the call, the repair included (``still_held``). What the call
+    gave is kept with the job before anything is written: a worker that dies
+    between the call and the write never pays twice -- a redelivery reads
+    the checkpoint and asks once."""
+    kept = _kept_answer(job, source)
+    if kept is not None:
+        # A call this job already paid for: applied, never asked again.
+        jobs.lease_is_ours(job)
+        return apply_write(
+            trip,
+            kept["data"],
+            source=source,
+            model_call_id=uuid.UUID(kept["model_call_id"]),
+            expected_revision=expected_revision,
+        )
+    jobs.lease_is_ours(job)
+    answer = complete(
+        source.prompt(),
+        trip=trip,
+        job=job,
+        schema=SCHEMA,
+        validate=source.problems,
+        still_held=jobs.lease_is_ours,
+    )
+    # What the call gave is kept with the job before it is written: a worker
+    # that stops here is answered from the checkpoint, and a redelivery asks
+    # once.
+    jobs.checkpoint(
+        job,
+        {
+            f"{KEPT}:{source.ref}": {
+                "data": answer.data,
+                "model_call_id": str(answer.model_call_id),
+                "input_hash": source.input_hash,
+            }
+        },
+    )
+    # The lease once more before the write: the checkpoint would already
+    # have refused a lost one, and a worker that loses the job between the
+    # two stops here instead of writing over the next worker.
+    jobs.lease_is_ours(job)
     return apply_write(
         trip,
         answer.data,

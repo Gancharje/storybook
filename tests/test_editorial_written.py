@@ -16,9 +16,11 @@ import json
 import threading
 import uuid
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
 from django.db.models import RestrictedError
@@ -26,6 +28,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tests import handoff
+from tests import test_jobs_support as support
 from tests.test_editorial_write_input import (
     PROMPTS,
     brief_of_fixture,
@@ -55,6 +58,9 @@ from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.writing import _NEXT_SEPARATOR as SEPARATOR
 from travelbook.editorial.writing import build_write_input, prompt_version
 from travelbook.gateway.interface import Answer
+from travelbook.jobs import services as jobs_services
+from travelbook.jobs import tasks
+from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Revision, Trip
@@ -139,16 +145,13 @@ def let_exist(world, trip, snapshot: dict) -> dict:
     for topic in snapshot["topics"]:
         world.add("topic", topic["topic_ref"].partition(":")[2], trip)
     # The visual requests are the catalog's in production; here the resolver
-    # of the test answers for them (the ``registry`` fixture puts the owner
-    # back when the test ends).
+    # the world installed answers for them, from the targets this loop fills
+    # (the ``registry`` fixture puts the owner back when the test ends).
     for request in snapshot["available_component_requests"]:
         ident = request["request_ref"].partition(":")[2]
         world.targets[("request", trip.id, ident)] = Target(
             SimpleNamespace(ref=request["request_ref"], trip=trip), 1, True
         )
-    core_refs._resolvers["request"] = lambda trip_id, ref_id: world._answer(
-        "request", trip_id, ref_id
-    )
     for memory in snapshot["memories"]:
         made = knowledge.record_memory(
             trip,
@@ -315,14 +318,27 @@ def rows_of(written: Manuscript) -> tuple:
     )
 
 
-def stand_in_job(trip, payload=None) -> SimpleNamespace:
-    """A job as its handler sees it (``jobs.interface.Job``)."""
-    return SimpleNamespace(
-        id=uuid.uuid4(),
+def stand_in_job(trip, payload=None) -> Job:
+    """The job as the runner's ``claim`` hands it to its handler: a row of
+    the jobs app, running, leased by the worker of this test. The fence of a
+    paid job -- the lease before the call and before the write, the
+    checkpoint between them -- holds against this row, as it holds in the
+    runner. The row is claimed by hand: no operation of the registry stands
+    behind it, and nothing runs it. The name is one of a kind, for a test
+    that stands more than one job of a trip up: the logical key of a row
+    holds the operation, and one trip takes each key once."""
+    return Job.objects.create(
         trip=trip,
         revision=trip.current_revision,
-        payload=payload or {},
+        operation=f"test_write.{uuid.uuid4().hex[:12]}",
+        payload={} if payload is None else dict(payload),
+        input_hash=jobs_services.input_hash({} if payload is None else payload),
+        max_attempts=settings.JOBS_MAX_ATTEMPTS,
+        status=Status.RUNNING,
         attempts=1,
+        lease_owner="test-worker",
+        lease_expires_at=timezone.now() + timedelta(seconds=300),
+        started_at=timezone.now(),
     )
 
 
@@ -340,7 +356,7 @@ class Completer:
         self.given = []  # (trip, job, schema, validate) of each call
         self.refused = []  # (unit, attempt, problems) of each attempt that was wrong
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None):
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
         self.asked.append(prompt)
         self.given.append((trip, job, schema, validate))
         outputs = self.writings.get(prompt.selector)
@@ -1903,3 +1919,154 @@ def test_the_unit_of_a_write_is_answered_for_by_its_resolver(sparse_book):
     assert asked.verdict is Verdict.RESOLVED and asked.record == written.unit
     stranger = Ref("unit", str(uuid.uuid4()))
     assert core_refs.resolve(book.trip.id, stranger, revision=1).verdict is Verdict.DANGLING
+
+
+# --- The fence of a paid job, as the runner (PR-05) runs it -------------------------
+
+# The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
+# in the namespace of this module.
+broker, handlers = support.broker, support.handlers
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_call_of_a_unit_is_kept_with_the_job_before_anything_is_written(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """The answer a paid call gave is kept with the job (the checkpoint)
+    before the write: a worker that dies between a call and its write leaves
+    the row of the job carrying what each call gave, so the redelivery is
+    answered from the checkpoint, not from the model."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_apply_write = manuscript.apply_write
+    written = []
+
+    def dies_before_the_write_of_the_second_unit(trip, response, **kwargs):
+        if len(written) == 1:
+            # The first unit is stored; the second call was paid: here the
+            # worker dies, before its write commits.
+            raise RuntimeError("the worker died between the call and the write")
+        out = real_apply_write(trip, response, **kwargs)
+        written.append(1)
+        return out
+
+    monkeypatch.setattr(manuscript, "apply_write", dies_before_the_write_of_the_second_unit)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    # What each paid call gave stayed with the job, under the ref of its unit.
+    for unit in book.units_as.values():
+        assert f"unit_answer:{unit}" in row.result, (unit, row.result.keys())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_crash_between_the_call_and_the_write_asks_once(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """A worker that dies between the call and the write is asked again; the
+    redelivery reads what the checkpoint kept and stores it, and the model is
+    asked for each unit once across both attempts -- one paid call for one
+    stored effect."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_apply_write = manuscript.apply_write
+    crashed = []
+
+    def crashes_once(trip, response, **kwargs):
+        if not crashed:
+            crashed.append(1)
+            raise RuntimeError("the worker died between the call and the write")
+        return real_apply_write(trip, response, **kwargs)
+
+    monkeypatch.setattr(manuscript, "apply_write", crashes_once)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    asked_after_the_first_attempt = [prompt.selector for prompt in inner.asked]
+    assert asked_after_the_first_attempt == [book.units_as["u01"]]
+    # The retry, as a person asks a failed job to run again: the service
+    # queues the row, the fields of the failed attempt cleared, the
+    # checkpoint of the first attempt kept.
+    jobs_services.retry(book.trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    # One call per unit across both attempts: the redelivery paid for nothing
+    # a second time -- the first unit is answered from the checkpoint.
+    assert [prompt.selector for prompt in inner.asked] == [
+        book.units_as["u01"],
+        book.units_as["u02"],
+    ]
+    assert everything_stored(book.trip) == BOTH_UNITS
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_invalid_writing_fails_once_and_is_not_asked_again(sparse_book, broker, handlers):
+    """An output the validators refuse even after the one repair ends the job
+    as a plain failure that is not asked again: asking would give the same
+    answer (422 is final for the runner)."""
+    book = sparse_book
+    wrong = mutated(the_first(), lambda s: s["blocks"][0].update({"text": "     "}))
+    inner = Completer({ref: [wrong] for ref in book.units_as.values()})
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.FAILED, False)
+    assert row.error_code == "invalid_contract"
+    assert everything_stored(book.trip) == NOTHING
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_conflict_between_two_units_ends_the_job_stale(
+    sparse_book, broker, handlers, monkeypatch
+):
+    """The trip moves once the first unit of a delivery is stored: the check
+    at the loop refuses the next unit with 409, and the runner ends the job
+    STALE -- what was stored stays, nothing more is paid, and the job is not
+    asked again on its own."""
+    book = sparse_book
+    inner = Completer(sparse_writings(book))
+    real_write_unit = write_handlers.write_unit
+    stored = []
+
+    def moves_once_the_first_unit_is_stored(trip, source, complete, **kwargs):
+        written = real_write_unit(trip, source, complete, **kwargs)
+        stored.append(str(source.ref))
+        if len(stored) == 1:
+            next_revision(trip)
+        return written
+
+    monkeypatch.setattr(write_handlers, "write_unit", moves_once_the_first_unit_is_stored)
+    operation = handlers(write_handler(inner, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.STALE
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.STALE, False)
+    assert [prompt.selector for prompt in inner.asked] == [book.units_as["u01"]]
+    assert everything_stored(book.trip) == ONE_UNIT
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_budget_refusal_pauses_the_writing_job(sparse_book, broker, handlers):
+    """The guard of PR-07 refuses the call before it is made: the runner
+    pauses the job -- no attempt was paid, so nothing is a failure of the
+    writing -- and keeps the reason for the person."""
+    book = sparse_book
+
+    def out_of_budget(prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
+        raise ApiError(
+            "budget_exhausted",
+            "The budget has no room for this model call, so it was not made.",
+            429,
+            {"pause": True, "cap": "PROJECT_BUDGET_USD", "cause": "no_room"},
+            retryable=False,
+        )
+
+    operation = handlers(write_handler(out_of_budget, lambda *_: book.snapshot))
+    job = support.queued(book.trip, operation)
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = support.fresh(job)
+    assert (row.status, row.retryable) == (Status.PAUSED, False)
+    assert (row.error, row.error_code) == ("", "")
+    assert "budget" in row.reason
+    assert everything_stored(book.trip) == NOTHING
