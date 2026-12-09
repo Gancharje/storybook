@@ -145,9 +145,7 @@ def test_live_takes_the_budget_guard_of_the_settings_and_an_unset_budget_asks_no
     assert (row.status, row.error_category, row.reserved_at) == ("failed", "budget", None)
 
 
-def test_live_stops_before_any_transport_exists_when_the_caps_cannot_be_read(
-    settings, monkeypatch
-):
+def test_live_stops_before_any_transport_exists_when_the_caps_cannot_be_read(settings, monkeypatch):
     no_network(monkeypatch)  # a transport made here fails the test
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.LLM_MODE = "live"

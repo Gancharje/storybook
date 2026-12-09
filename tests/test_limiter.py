@@ -178,8 +178,9 @@ def test_a_place_is_released_after_a_failure_too():
 def test_two_limiters_over_one_store_never_exceed_the_places():
     """(M3) The places live in PostgreSQL: two limiters -- two processes --
     over the one store never hold more places than the bound names."""
-    first, second = limiter.Limiter(vision=2, text=2, art=2), limiter.Limiter(
-        vision=2, text=2, art=2
+    first, second = (
+        limiter.Limiter(vision=2, text=2, art=2),
+        limiter.Limiter(vision=2, text=2, art=2),
     )
     hold = 600  # minutes: the takes of ten threads over a busy machine are slow
     start = threading.Barrier(11, timeout=120)

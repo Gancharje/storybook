@@ -323,9 +323,9 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
                     "retryable": False,
                     "error": "",
                     "error_code": "",
-                    "reason": WAITS_PAUSE_REASON.format(
-                        code=outcome.code, waits=job.waits
-                    )[:REASON_MAX_LENGTH],
+                    "reason": WAITS_PAUSE_REASON.format(code=outcome.code, waits=job.waits)[
+                        :REASON_MAX_LENGTH
+                    ],
                     "finished_at": None,
                     # The count stands, for the person who reads the row: the
                     # sentence names it, and the next series counts anew.

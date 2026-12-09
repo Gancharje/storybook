@@ -7,6 +7,7 @@ Nothing here reaches a network: where the paid path runs, the class of the
 live transport is replaced by a scripted one and no client or socket can be
 made. A script here is never live evidence."""
 
+import contextlib
 import json
 import logging
 import re
@@ -167,12 +168,19 @@ def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened
     timed_out = ModelCall.objects.get(provider_request_id="req_c1")
     refused = ModelCall.objects.get(provider_request_id="req_b1")
     run(
-        "budget_resolve", str(timed_out.id), "--uncharged",
-        "--reason", "Provider lists no such request",
+        "budget_resolve",
+        str(timed_out.id),
+        "--uncharged",
+        "--reason",
+        "Provider lists no such request",
     )
     run(
-        "budget_resolve", str(refused.id), "--actual-usd", "0.50",
-        "--reason", "The figure of the provider's own account",
+        "budget_resolve",
+        str(refused.id),
+        "--actual-usd",
+        "0.50",
+        "--reason",
+        "The figure of the provider's own account",
     )
     run("budget_unfreeze", "--reason", "Checked against the provider's usage report")
 
@@ -215,8 +223,12 @@ def test_the_report_exits_at_two_when_spending_is_frozen_or_the_ledger_is_at_its
     scenario()
     refused = ModelCall.objects.get(provider_request_id="req_b1")
     run(
-        "budget_resolve", str(refused.id), "--actual-usd", "0.50",
-        "--reason", "The provider's own figure",
+        "budget_resolve",
+        str(refused.id),
+        "--actual-usd",
+        "0.50",
+        "--reason",
+        "The provider's own figure",
     )
 
     with pytest.raises(SystemExit) as caught:
@@ -275,7 +287,12 @@ def test_resolve_ends_an_unknown_call_at_the_figure_and_writes_who_and_why(caps)
     with pytest.raises(CommandError, match="--reason"):
         run("budget_resolve", str(lost.id), "--actual-usd", "0.002")
     out = run(
-        "budget_resolve", str(lost.id), "--actual-usd", "0.002", "--reason", "Figure of the provider"
+        "budget_resolve",
+        str(lost.id),
+        "--actual-usd",
+        "0.002",
+        "--reason",
+        "Figure of the provider",
     )
 
     assert f"resolved {lost.id} at 0.00200000" in out
@@ -368,7 +385,12 @@ def test_resolve_above_the_estimate_freezes_and_says_so(caps):
     lost = ModelCall.objects.get(provider_request_id="req_c1")
 
     out = run(
-        "budget_resolve", str(lost.id), "--actual-usd", "0.5", "--reason", "The provider's own figure"
+        "budget_resolve",
+        str(lost.id),
+        "--actual-usd",
+        "0.5",
+        "--reason",
+        "The provider's own figure",
     )
     listed = run("budget_reconcile")
 
@@ -913,10 +935,8 @@ def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_
         """What a command printed, even when it exits 2 -- the spend cap makes
         a frozen or spent-out ledger exit after it has printed everything."""
         out, err = StringIO(), StringIO()
-        try:
+        with contextlib.suppress(SystemExit):
             call_command(*args, stdout=out, stderr=err)
-        except SystemExit:
-            pass
         return out.getvalue() + err.getvalue()
 
     out = [
