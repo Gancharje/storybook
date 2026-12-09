@@ -427,12 +427,13 @@ def test_a_plan_replaced_under_the_same_identity_takes_the_session_over(book):
 
     # The revision moves and keeps eleven steps: the plan that stood does not
     # fit any more, and nothing is answered or shown until a plan stands.
+    before = counts(trip)
     was = trip.current_revision
     with override_settings(MAX_SYSTEM_STEPS=11):
         assert move_on(trip) == was + 1
     error = refused(lambda: current(book), "plan_stale")
     assert error.details == {"reason": "stale", "cause": "cap"}
-    assert counts(trip) == counts(trip)
+    assert counts(trip) == before
 
     # The replacement: one funnel and the context, eight steps, of the same
     # identity -- the topics, the scope and the language of the call did not
