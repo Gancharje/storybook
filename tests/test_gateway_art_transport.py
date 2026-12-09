@@ -10,6 +10,7 @@ second submit, and every failure in one of the transport's fixed categories.
 A mock here is never live evidence."""
 
 import base64
+import io
 import json
 import struct
 import urllib.error
@@ -17,6 +18,8 @@ import zlib
 from decimal import Decimal
 
 import pytest
+from PIL import Image as PillowImage
+from PIL import PngImagePlugin
 
 from travelbook.gateway import transport
 from travelbook.gateway.interface import Image
@@ -557,6 +560,63 @@ def test_an_empty_prompt_and_more_than_one_result_are_refused():
         "one result" in problem
         for problem in image_request_problems(flux_request(number_results=2))
     )
+
+
+def test_a_qwen_side_that_is_not_a_whole_number_in_its_bounds_is_refused():
+    """M5: the sides are read as whole numbers within the bounds of the
+    profile before any arithmetic -- a zero height names a problem, never an
+    error of the reading."""
+    problems = image_request_problems(qwen_request(height=0))
+    assert problems  # refused, and by words about the request
+    assert image_request_problems(qwen_request(height=10000)) != []
+
+
+def test_a_seed_is_a_whole_number_from_zero_to_the_provider_s_bound():
+    assert any("seed" in problem for problem in image_request_problems(flux_request(seed=-1)))
+    assert any("seed" in problem for problem in image_request_problems(flux_request(seed=True)))
+    assert any("seed" in problem for problem in image_request_problems(flux_request(seed="42")))
+    assert any("seed" in problem for problem in image_request_problems(flux_request(seed=2**32)))
+    assert image_request_problems(flux_request(seed=0)) == []
+    assert image_request_problems(flux_request(seed=2**32 - 1)) == []
+
+
+def test_a_prompt_beyond_its_byte_bound_is_refused():
+    """M5, ruling 8: the prompt has a byte bound."""
+    assert any(
+        "prompt" in problem
+        for problem in image_request_problems(flux_request(positive_prompt="ink " * 3000))
+    )
+    assert image_request_problems(flux_request(positive_prompt="ink " * 100)) == []
+
+
+def test_a_reference_that_still_carries_exif_is_refused():
+    """M5, ruling 8: a reference is a stripped proxy -- a picture with no
+    EXIF and no XMP. One that still carries either is refused here, so no
+    metadata of a user's photo travels to the provider."""
+    marked = PillowImage.new("RGB", (8, 8))
+    exif = PillowImage.Exif()
+    exif[0x0112] = 1  # the orientation a camera writes
+    buffer = io.BytesIO()
+    marked.save(buffer, "PNG", exif=exif)
+    reference = Image(data=buffer.getvalue(), media_type="image/png")
+    problems = image_request_problems(flux_request(reference_images=(reference,)))
+    assert any("EXIF" in problem for problem in problems)
+
+
+def test_a_reference_that_still_carries_xmp_is_refused():
+    marked = PillowImage.new("RGB", (8, 8))
+    info = PngImagePlugin.PngInfo()
+    info.add_itxt("XML:com.adobe.xmp", '<x:xmpmeta xmlns:x="adobe:ns:meta/"></x:xmpmeta>')
+    buffer = io.BytesIO()
+    marked.save(buffer, "PNG", pnginfo=info)
+    reference = Image(data=buffer.getvalue(), media_type="image/png")
+    problems = image_request_problems(flux_request(reference_images=(reference,)))
+    assert any("XMP" in problem for problem in problems)
+
+
+def test_a_clean_reference_still_passes():
+    reference = Image(data=png_bytes(), media_type="image/png")
+    assert image_request_problems(flux_request(reference_images=(reference,))) == []
 
 
 def test_a_reference_that_is_not_a_picture_of_an_allowed_type_is_refused():

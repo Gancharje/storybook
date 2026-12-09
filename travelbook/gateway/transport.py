@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.client
+import io
 import json
 import logging
 import math
@@ -58,6 +59,7 @@ from openai import APIResponseValidationError as SdkResponseError
 from openai import APIStatusError as SdkStatusError
 from openai import APITimeoutError as SdkTimeoutError
 from openai import DefaultHttpxClient, OpenAI
+from PIL import Image as PillowImage
 
 from travelbook.gateway.config import ConfigError
 from travelbook.gateway.interface import Image
@@ -555,25 +557,53 @@ _BASE64_DATA = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-
 HttpCall = Callable[[str, Mapping[str, str], bytes, float], tuple[int, bytes]]
 
 
+# The most text a prompt may carry (PR-22, review M5, ruling 8): a bound on
+# the bytes, so that no request grows past what one image call asks for.
+IMAGE_PROMPT_MAX_BYTES = 8192
+# The seed the provider takes: a whole number of a 32-bit field.
+IMAGE_SEED_MAX = 2**32 - 1
+
+
 def image_request_problems(request: ImageRequest) -> list[str]:
     """What is wrong with an image request against the rules of its model
     profile -- or an empty list when nothing is. Pure words about the
-    request; nothing is sent and nothing is read while a problem stands."""
+    request; nothing is sent and nothing is read while a problem stands. The
+    sides, the seed and the prompt are what they must be before any
+    arithmetic is done on them (review M5, ruling 8), and a reference is a
+    stripped proxy: a picture with no EXIF and no XMP -- nothing of a
+    user's photo travels."""
     problems: list[str] = []
     if request.model not in IMAGE_AIRS:
         problems.append("the model is not one of the two art profiles of this build")
         return problems
     if not isinstance(request.positive_prompt, str) or not request.positive_prompt.strip():
         problems.append("the prompt is empty")
+    elif len(request.positive_prompt.encode("utf-8")) > IMAGE_PROMPT_MAX_BYTES:
+        problems.append(f"the prompt is within {IMAGE_PROMPT_MAX_BYTES} bytes")
     if request.number_results != 1:
         problems.append("exactly one result is asked for")
+    seed = request.seed
+    if seed is not None and (
+        isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= IMAGE_SEED_MAX
+    ):
+        problems.append("the seed is a whole number from 0 to 4294967295")
     for image in request.reference_images:
-        try:
-            data_uri(image)
-        except ValueError:
-            problems.append("a reference is a JPEG, a PNG or a WebP picture with bytes")
+        problem = _reference_problem(image)
+        if problem is not None:
+            problems.append(problem)
             break
     width, height = request.width, request.height
+    sides = (
+        not isinstance(width, bool)
+        and isinstance(width, int)
+        and width > 0
+        and not isinstance(height, bool)
+        and isinstance(height, int)
+        and height > 0
+    )
+    if not sides:
+        problems.append("the sides are whole numbers of pixels within the bounds of the profile")
+        return problems
     if request.model == FLUX_AIR:
         if not FLUX_SIDE_MIN <= width <= FLUX_SIDE_MAX or width % FLUX_SIDE_MULTIPLE:
             problems.append("the width is a multiple of 16 within 128-2048")
@@ -595,6 +625,26 @@ def image_request_problems(request: ImageRequest) -> list[str]:
         if len(request.reference_images) > QWEN_MAX_REFERENCES:
             problems.append("at most 10 references are sent to this model")
     return problems
+
+
+def _reference_problem(image: Image) -> str | None:
+    """What is wrong with one reference, or None: it is a JPEG, a PNG or a
+    WebP of the bytes its type claims, and a stripped proxy -- decoded as a
+    picture, with no EXIF and no XMP in it."""
+    try:
+        data_uri(image)
+    except ValueError:
+        return "a reference is a JPEG, a PNG or a WebP picture with bytes"
+    try:
+        with PillowImage.open(io.BytesIO(image.data)) as opened:
+            opened.load()
+            if opened.getexif():
+                return "a reference is a stripped proxy: it carries EXIF"
+    except (OSError, ValueError):
+        return "a reference is a JPEG, a PNG or a WebP picture with bytes"
+    if b"<x:xmpmeta" in image.data or b"http://ns.adobe.com/xap/1.0/" in image.data:
+        return "a reference is a stripped proxy: it carries XMP"
+    return None
 
 
 def image_task(request: ImageRequest) -> dict[str, Any]:
