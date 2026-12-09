@@ -211,6 +211,11 @@ jobs:
           printf 'image /app:\n%s\n' "$ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
           test "$(docker run --rm travelbook:ci ls -A /app/tools)" = "fetch_fonts.py"
+          # The container of the application carries its entry point and
+          # nothing else of deploy/ (ADR-0054): the scripts of the host stay
+          # out of the image (.dockerignore). The smoke job asserts the same
+          # on the image it built.
+          test "$(docker run --rm travelbook:ci ls -A /app/deploy)" = "entrypoint.sh"
           # Nothing of the development tree, no configuration with values.
           docker run --rm travelbook:ci sh -ec 'test ! -e /app/tests && test ! -e /app/docs && test ! -e /app/.env && test ! -e /app/.git'
           # A page needs more than Python: the allowlist takes that in as well.
@@ -335,6 +340,7 @@ jobs:
         run: |
           docker run --rm --entrypoint sh travelbook:smoke -ec '
             test "$(id -u)" = 10001
+            test "$(ls -A /app/deploy)" = "entrypoint.sh"
             ! find /app /opt/travelbook -name ".env*" | grep -q .
           '
       - name: Secrets of the stack (random, for this job only; nothing is committed)

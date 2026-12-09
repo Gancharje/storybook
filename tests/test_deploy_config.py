@@ -2816,6 +2816,32 @@ def test_the_smoke_job_is_part_of_ci():
     assert "DISABLE TRIGGER ALL" in raw
 
 
+def test_both_ci_jobs_assert_the_entry_point_is_alone_in_the_image():
+    """Found by the second review: only the .dockerignore kept the scripts of
+    the host out of the image, and no job of CI asserted the result (S12).
+    Both jobs that build or run the image assert that /app/deploy holds the
+    entry point alone, where Docker is real. The scripts of the steps are
+    read as they are written: the YAML dump would escape the quotes."""
+    document = read_yaml(CI)
+    docker_step = next(
+        step
+        for step in document["jobs"]["docker"]["steps"]
+        if step.get("name") == "The image holds only what the allowlist names (.dockerignore)"
+    )
+    smoke_step = next(
+        step
+        for step in document["jobs"]["production-smoke"]["steps"]
+        if step.get("name") == "The image took no environment file in"
+    )
+    for name, run in (("docker", docker_step["run"]), ("production-smoke", smoke_step["run"])):
+        assert 'ls -A /app/deploy)" = "entrypoint.sh"' in run, name
+    # The mechanism behind the assertion: everything directly under deploy/
+    # is excluded again, and the entry point alone is taken back.
+    dockerignore = text_of(".dockerignore")
+    assert "deploy/*" in dockerignore
+    assert "!deploy/entrypoint.sh" in dockerignore
+
+
 def test_the_smoke_job_checks_the_deployment_strictly():
     """Found by the review: the ``docker`` job ran the deployment checklist
     with ``|| true`` and the smoke job never ran it at all. The checklist runs

@@ -1109,7 +1109,8 @@ numbers, so that the rebase does not reopen it.
    and adds back only what it needs: caddy NET_BIND_SERVICE, redis
    CHOWN, SETGID, SETUID, postgres CHOWN, DAC_OVERRIDE, FOWNER, SETGID,
    SETUID. The image carries `deploy/entrypoint.sh` and nothing else of
-   `deploy/` (.dockerignore; the CI docker job asserts the content).
+   `deploy/` (.dockerignore; the CI jobs that build or run the image assert
+   the content).
 7. *The release records.* `previous` changes only when the image changed:
    deploying the current digest again is how the environment file is
    reloaded, and that must not erase the way back. The guard of rollback.sh
