@@ -180,7 +180,9 @@ class Heartbeat:
     extended the job is lost to this worker (``lost``) — its finish and its
     checkpoints are fenced all the same. When the database does not answer,
     the lease may run out; the reconciler then gives the job to another
-    worker, and this one is fenced.
+    worker, and this one is fenced. A pause that raises ends the heart the
+    same way — logged by the kind of the failure, the job lost, the thread
+    over: a heart that cannot wait cannot keep the lease either.
 
     The wait between two beats is the heart's own: the default pause is
     exactly ``stop.wait(interval)`` — a stop that arrives mid-wait wakes the
@@ -229,7 +231,21 @@ class Heartbeat:
     def _loop(self) -> None:
         try:
             while not self._stop.is_set():
-                self._pause(self._stop, self.interval)
+                try:
+                    self._pause(self._stop, self.interval)
+                except Exception as error:
+                    # The kind of the failure alone: a message of the pause
+                    # may hold an address. A heart that cannot wait cannot
+                    # keep the lease either; ending as lost fences the
+                    # handler's finish, where a silent death would leave it
+                    # running on a lease nobody keeps.
+                    logger.warning(
+                        "The pause of job %s raised (%s); the lease is lost.",
+                        self.job_id,
+                        type(error).__name__,
+                    )
+                    self.lost.set()
+                    return
                 if self._stop.is_set():
                     break
                 try:

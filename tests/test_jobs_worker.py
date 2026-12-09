@@ -1252,6 +1252,62 @@ def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
     assert runner.extend(job.pk, "nobody-holds-this") is False
 
 
+def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
+    trip, broker, handlers, frozen, monkeypatch
+):
+    """(fix round) A pause that raises must not kill the heart silently: a
+    heart that cannot wait cannot keep the lease either. It ends as lost --
+    the kind of the failure alone in the log -- and a handler that goes on
+    is fenced: the reconciler gives the job back a tenth past the expiry the
+    claim wrote, and the worker's finish changes nothing."""
+    monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
+
+    def broken(stop: threading.Event, seconds: float) -> None:
+        raise RuntimeError("the pause of the heart is broken")
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", broken)
+    job = support.queued(trip, handlers(support.ok))
+    # The heart alone, and no read of the row at all -- ``extend`` is held
+    # still, so the only thing that can say the job is lost is the pause
+    # that raises, not an extension that came back false.
+    real_extend = runner.extend
+    monkeypatch.setattr(runner, "extend", lambda *args, **kwargs: True)
+    with runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat:
+        assert beat.lost.wait(5) is True
+
+    # The sequence: the heart died at its first beat, the lease was never
+    # extended past the claim, and the handler runs on. The reconciler takes
+    # the job back; the finish meets a job this worker no longer holds.
+    seen = {}
+    inside = threading.Event()  # the handler is in, under the dead heart
+    passed = threading.Event()  # the reconciler has run; the handler may end
+
+    def handler(running):
+        seen["expiry"] = Job.objects.get(pk=running.pk).lease_expires_at
+        inside.set()
+        passed.wait(10)
+        return {"ok": True}
+
+    # The stub of ``extend`` goes, and the real read of the row comes back;
+    # everything else the test patched stands -- the clock and the broker of
+    # the test among it. The pause stays broken: this is the same heart's
+    # death, followed through the whole sequence.
+    monkeypatch.setattr(runner, "extend", real_extend)
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    try:
+        assert inside.wait(10), "the handler never came in under the lease"
+        seen["reconciled"] = reconcile.reconcile(now=seen["expiry"] + timedelta(seconds=0.1))
+    finally:
+        passed.set()
+        worker.join(10)
+    assert worker.outcome == runner.FENCED, worker.outcome
+    assert seen["reconciled"] == {"requeued": 1, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
+    row = support.fresh(job)
+    assert row.status == QUEUED and row.lease_owner == "" and row.lease_expires_at is None
+
+
 # --- The test adapter --------------------------------------------------------------
 
 
