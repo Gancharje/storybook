@@ -666,6 +666,51 @@ def test_the_job_of_l3_does_not_return_a_named_plan_as_reused(fresh):
     assert gateway.calls == 0  # the gate stands in front of the paid call
 
 
+def test_a_plan_about_a_memory_the_chain_took_out_of_force_is_named(fresh):
+    """A memory deactivated through the demotion chain -- holding a claim whose
+    every source left force with the command -- names the plans that cite it
+    all the same (W1): the funnel about it stands for a corpus that no longer
+    stands, the receipt names it, and ``planning`` takes it out of force."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    memory_of(book, answer_ref)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    memory_second = memory_of(
+        book, other_ref, claims=[claim], summary="Уличные обеды", answer_refs=[other_ref]
+    )
+    # The funnel of ``pe-09`` is about the second memory: the alias of the
+    # fixtures names it, and the plan is applied for the corpus as it stands.
+    book.aliases["memory:m01"] = memory_ref(memory_second)
+    context = book.fixtured("context.json")
+    book.plan(
+        context["funnels"][0],
+        context["funnels"][1],
+        book.fixtured("pe-09.json")["funnels"][0],
+        active=["f01"],
+        backlog=["m01"],
+    )
+    plan = Plan.objects.get(trip=book.trip, funnels__local_id="m01")
+    assert planning.in_force(book.trip) == plan
+    receipt = correct(book, answer_ref)
+    memory_second.refresh_from_db()
+    assert memory_second.active is False  # the demotion chain reached it
+    assert receipt["invalidated"]["plans"] == [str(plan.id)]
+    assert corrections.invalidated_plans(book.trip) == [plan]
+    assert planning.in_force(book.trip) is None
+
+
 def test_the_overview_of_a_named_plan_names_the_cause(fresh):
     """A plan the command named is out of force with the cause ``corrected``
     (Q9): the overview of the trip does not report it as current."""

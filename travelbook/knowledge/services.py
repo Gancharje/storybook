@@ -845,11 +845,23 @@ def _json_path_of(wanted: set[str]) -> str:
     return f"$.** ? ({alternatives})"
 
 
+def memories_out_of_force(trip) -> list[Memory]:
+    """Every memory of the trip that is in force no more (``Memory.active``
+    false), in the order they were made. ``invalidate`` is the only writer of
+    the flip (W1): every memory here was named by a command of the person,
+    whatever its row says -- a memory the closure of an earlier command took
+    out of force through the demotion chain stands in no corpus either."""
+    return list(Memory.objects.filter(trip_id=trip.id, active=False).order_by("created_at", "pk"))
+
+
 def named_refs_of(trip, record: Correction) -> set[str]:
     """What one command of the person names out of force besides the record it
-    names (Q1): the memories made from a corrected or excluded answer, and the
-    memories holding a corrected claim. The one function that decides the set:
-    the receipt of the command (``invalidate``) and the plans
+    names (Q1): the memories made from a corrected or excluded answer, the
+    memories holding a corrected claim -- and every memory of the trip that is
+    in force no more (W1), read in one query, for ``invalidate`` is their only
+    writer: a memory deactivated through the demotion chain names the plans
+    that cite it all the same. The one function that decides the set: the
+    receipt of the command (``invalidate``) and the plans
     ``knowledge.planning`` reads (``corrections.invalidated_plans``) name the
     plans that cite it."""
     ref = Ref.parse(record.target_ref)
@@ -867,6 +879,7 @@ def named_refs_of(trip, record: Correction) -> set[str]:
             str(refs.memory_ref(memory))
             for memory in _memories_made_from(trip, str(ref), in_force=None)
         )
+    named.update(str(refs.memory_ref(memory)) for memory in memories_out_of_force(trip))
     return named
 
 
@@ -1170,6 +1183,7 @@ __all__ = [
     "create_request",
     "invalidate",
     "merge_memory",
+    "memories_out_of_force",
     "named_refs_of",
     "plans_citing",
     "record_claim",
