@@ -985,6 +985,48 @@ def test_a_refusal_that_is_not_a_budget_refusal_still_fails_the_photo(
     assert runner.execute(str(job.pk)) is None  # failed once; nothing asks it again
 
 
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
+def test_a_wait_of_the_gateway_is_no_failure_of_the_photo_and_costs_no_attempt(
+    two_photos, trip, monkeypatch
+):
+    """(V7, checked against the handler) The gateway had no place for the
+    call: nothing was written, nothing was asked, nothing was reserved. The
+    runner counts a wait, not an attempt, and asks the job again at the wait
+    it names -- so the photo keeps no failed analysis row for it, and no row
+    of a call exists."""
+    from travelbook.gateway import limiter
+    from travelbook.jobs import registry as job_registry
+
+    never_asked = Scripted()  # asked, it would fail loudly: no place, no call
+    gate = limiter.Limiter(vision=1, text=1, art=1)
+    with gate.place("vision", seconds=30):  # the one place of the kind is taken
+        handler = l1_job.make_handler(make_completer(transport=never_asked, limiter=gate))
+        monkeypatch.setattr(job_registry, "_handlers", {"l1": handler})
+        job = Job.objects.create(
+            trip=trip,
+            revision=1,
+            operation="l1",
+            input_hash="0" * 64,
+            payload={"asset_ref": P01},
+            max_attempts=3,
+        )
+        assert runner.execute(str(job.pk)) == Status.FAILED
+
+        row = Job.objects.get(pk=job.pk)
+        # The wait costs no attempt: the count the claim made stands, and the
+        # wait is counted on the job.
+        assert (row.status, row.attempts, row.waits, row.retryable) == (
+            Status.FAILED,
+            1,
+            1,
+            True,
+        )
+        assert row.error_code == "busy"
+        assert PhotoAnalysis.objects.filter(trip=trip).count() == 0
+        assert ModelCall.objects.count() == 0
+        assert never_asked.requests == []
+
+
 @override_settings(LLM_MODE="live")
 def test_in_live_mode_a_blank_setting_ends_the_start_with_nothing_registered(
     monkeypatch,

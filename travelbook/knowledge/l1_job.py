@@ -42,7 +42,7 @@ from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, pa
 from travelbook.gateway.interface import Answer, Completer, Image, Prompt, Validator
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
-from travelbook.jobs.runner import PAUSE_CODES
+from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.knowledge import analysis, l1, services
 from travelbook.trips import services as trips
 
@@ -189,16 +189,22 @@ def _keep_failure(
     A conflict is not a failure of the analysis: the revision moved on or the
     trip went, and nothing is kept for it. Neither is a refusal the runner
     pauses on (``PAUSE_CODES`` -- the budget has no room, spending is frozen,
-    or the call was accepted already; the one definition is the runner's, and
-    one test holds the sets together): the call was refused before it ran and
+    or the call was accepted already): the call was refused before it ran and
     nothing was paid, the job carries the gateway's sentence for the person,
     and a failed row here would name a failure of the photo that never
-    happened. When the reason itself cannot be kept -- the database is gone,
+    happened. Nor is a wait of the gateway (``WAIT_CODES`` -- no place among
+    the calls in flight, or another worker's attempt of the call still out):
+    nothing was written and nothing was asked, the wait costs the job no
+    attempt, and a row here would pile one failure on the photo for every
+    wait. The one definitions are the runner's, and one test holds the sets
+    together. When the reason itself cannot be kept -- the database is gone,
     the revision moved on during the call -- the error still goes to the
     runner, which keeps its own.
     """
     if isinstance(error, ApiError) and (
-        error.status == errors.CONFLICT or error.code in PAUSE_CODES
+        error.status == errors.CONFLICT
+        or error.code in PAUSE_CODES
+        or error.code in WAIT_CODES
     ):
         return
     with contextlib.suppress(Exception):
