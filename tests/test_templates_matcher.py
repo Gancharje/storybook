@@ -319,6 +319,53 @@ def test_a01_fills_every_slot_with_the_exact_hero_protected():
     assert all(must in placed.values() for must in unit.must_use)
 
 
+def test_the_protected_hero_beats_an_earlier_stable_id():
+    """Two hero candidates: the protected one is tried first even though the
+    unprotected id sorts before it -- the order key's protected term, and
+    not the accident of the id, places the hero."""
+    template = library.template("A01")
+    candidates = (
+        a_candidate("title", "T01", "title"),
+        a_candidate("head", "V06", "header_art"),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("a-hero", "V01", "hero"),
+        a_candidate("z-hero", "V01", "hero", protected=True),
+        a_candidate("d1", "V01", "detail"),
+        a_candidate("d2", "V10", "detail"),
+        a_candidate("c1", "T03", "caption"),
+        a_candidate("c2", "T04", "caption"),
+    )
+    result = matcher.match_unit(the_unit(template), template, candidates)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["hero"] == "z-hero"
+    assert result.unused == ("a-hero",)
+
+
+def test_a_must_use_that_sorts_last_is_still_placed():
+    """zz is a must-use and sorts last of the details, so the first descent
+    finishes without it: the leaf check sends the search back and zz is
+    placed -- p2 rests unused, never zz."""
+    template = library.template("A01")
+    candidates = (
+        a_candidate("title", "T01", "title"),
+        a_candidate("head", "V06", "header_art"),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("hero", "V01", "hero"),
+        a_candidate("p1", "V01", "detail"),
+        a_candidate("p2", "V10", "detail"),
+        a_candidate("zz", "V01", "detail"),
+        a_candidate("c1", "T03", "caption"),
+        a_candidate("c2", "T04", "caption"),
+    )
+    unit = the_unit(template, must_use=("zz",))
+    result = matcher.match_unit(unit, template, candidates)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["d2"] == "zz"
+    assert result.unused == ("p2",)
+
+
 def test_a01_and_a02_are_alternatives_for_one_unit():
     """The hero-based family keeps two genuinely different layouts; the same
     unit matches both choices (AC18's compatible variation)."""
