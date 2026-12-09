@@ -431,6 +431,11 @@ class Memory(Stamped):
     visual_constraints = models.JSONField()
     priority = models.CharField(max_length=6, choices=Priority.choices)
     active = models.BooleanField(default=True)
+    # Why ``active`` stands false, when it does: what the command of the person
+    # was that took the memory out of force -- its action and its target, and,
+    # when a claim that lost its confirmation took it, that claim. Written by
+    # ``knowledge.services.invalidate`` alone, beside the flip it explains.
+    inactive_reason = models.CharField(max_length=255, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

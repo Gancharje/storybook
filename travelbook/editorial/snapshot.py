@@ -453,7 +453,7 @@ def _diagnostics(placed: _Placed, memory_rows) -> list[dict[str, Any]]:
         {
             "code": "out_of_force",
             "ref": str(knowledge_refs.memory_ref(memory)),
-            "detail": None,
+            "detail": memory.inactive_reason or None,
         }
         for memory in memory_rows
         if not memory.active

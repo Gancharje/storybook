@@ -325,6 +325,8 @@ def test_a_hero_chosen_after_the_withdrawal_of_it_stands_protected(book):
 
 
 def test_what_a_command_took_out_of_force_is_named(walked):
+    """A memory the command took out of force is named with its reason (Q2):
+    what the command was -- its action and its target."""
     book = walked
     memory = Memory.objects.get(trip=book.trip)
     ref = str(knowledge_refs.memory_ref(memory))
@@ -332,7 +334,7 @@ def test_what_a_command_took_out_of_force_is_named(walked):
     correct(book, answer_ref)
     document = snapshot.build(book.trip).document
     assert ref not in {row["id"] for row in document["memories"]}
-    named = {"code": "out_of_force", "ref": ref, "detail": None}
+    named = {"code": "out_of_force", "ref": ref, "detail": f"correct {answer_ref}"}
     assert named in document["coverage"]["diagnostics"]
 
 

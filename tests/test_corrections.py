@@ -764,5 +764,12 @@ def test_the_closure_runs_down_the_whole_chain(fresh):
         memory_ref(memory_first),
         memory_ref(memory_second),
     ]
+    # The deactivation keeps its reason (Q2): the first names the command; the
+    # second -- made from the untouched answer -- names the corrected claim and
+    # the command.
+    assert memory_first.inactive_reason == f"correct {answer_ref}"
+    assert memory_second.inactive_reason == (
+        f"correct {answer_ref}; {knowledge_refs.claim_ref(claim)} no longer confirmed"
+    )
     assert receipt["invalidated"]["claims"] == [str(knowledge_refs.claim_ref(claim))]
     assert receipt["invalidated"]["requests"] == [str(knowledge.ref_of(citation))]

@@ -877,14 +877,22 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     rows, a memory keeps its row and its evidence.
 
     ``record`` is the row of the command (``knowledge.models.Correction``):
-    its target and its action are what the closure reads. The caller holds the
-    transaction and the lock of the trip (``knowledge.corrections.create``).
+    its target and its action are what the closure reads. Every memory it
+    deactivates keeps the reason beside the flip -- what the command was, and,
+    when a claim that lost its confirmation took the memory, that claim
+    (``Memory.inactive_reason``, Q2): this function is the only writer of
+    either. The caller holds the transaction and the lock of the trip
+    (``knowledge.corrections.create``).
     """
     ref = Ref.parse(record.target_ref)
     action = record.action
     named_ref = str(ref)
     changed = action in (Correction.Action.CORRECT, Correction.Action.EXCLUDE)
     taken: dict[str, list[str]] = {"requests": [], "memories": [], "plans": [], "claims": []}
+    # What a deactivation keeps as its reason (Q2): what the command was -- its
+    # action and its target. Written here alone, beside the flip it explains;
+    # the memory that a demoted claim takes keeps the claim in its reason too.
+    command = f"{action} {named_ref}"
 
     # The memories first: whose spoken basis the command changed or barred
     # from the book, and whose claim the command corrected.
@@ -897,7 +905,8 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
             flipped[memory.pk] = memory
     for memory in flipped.values():
         memory.active = False
-        memory.save(update_fields=["active", "updated_at"])
+        memory.inactive_reason = command
+        memory.save(update_fields=["active", "inactive_reason", "updated_at"])
 
     # A claim the person confirmed can claim that confirmation no more when
     # everything it was confirmed on left force with this command.
@@ -915,13 +924,15 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["claims"] = [str(refs.claim_ref(claim)) for claim in demoted.values()]
 
     # The memories holding a claim that lost its confirmation stand for what
-    # the person said no more: they leave force with their reason.
+    # the person said no more: they leave force with their reason -- the
+    # command, and the claim that no longer stands confirmed (Q2).
     for claim in demoted.values():
         for memory in _memories_holding(trip, refs.claim_ref(claim).id, in_force=True):
             if memory.pk not in flipped:
                 flipped[memory.pk] = memory
                 memory.active = False
-                memory.save(update_fields=["active", "updated_at"])
+                memory.inactive_reason = f"{command}; {refs.claim_ref(claim)} no longer confirmed"
+                memory.save(update_fields=["active", "inactive_reason", "updated_at"])
 
     ordered = sorted(flipped.values(), key=lambda memory: (memory.created_at, memory.pk))
     taken["memories"] = [str(refs.memory_ref(memory)) for memory in ordered]
