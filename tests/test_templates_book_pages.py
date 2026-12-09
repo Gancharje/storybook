@@ -22,6 +22,7 @@ PR-28 repeats every proof through the production renderer.
 """
 
 from itertools import pairwise
+from types import SimpleNamespace
 
 import pytest
 
@@ -1798,6 +1799,47 @@ def _region_enters_slot(region, slot):
     )
 
 
+def _document_ink(root, zone):
+    """The ink of one parsed drawing, in the page's millimetres: the edges
+    (each carried with the stroke width it is judged by), the filled
+    regions and the path points, all offset into the decoration's zone. A
+    stroke width that lives on a group is carried down to the shapes the
+    group draws, and is read under the attribute's LOCAL name -- the
+    strict parser keeps every attribute name in the SVG namespace, so the
+    fifth round's N2: a bare ``stroke-width`` lookup found nothing and the
+    divider's lines (0.4 mm) and the arrow's shaft (0.72 mm) were judged
+    as zero-width centre lines."""
+    edges: list[tuple[tuple[float, float, float, float], float]] = []
+    regions: list[tuple[float, float, float, float]] = []
+    points: list[tuple[float, float]] = []
+
+    def walk(element, stroke):
+        tag = element.tag.split("}", 1)[-1]
+        if tag in ("svg", "g"):
+            own = next(
+                (
+                    value
+                    for name, value in element.attrib.items()
+                    if name.rsplit("}", 1)[-1] == "stroke-width"
+                ),
+                None,
+            )
+            here = float(own) if own is not None else stroke
+            for child in element:
+                walk(child, here)
+            return
+        found_edges, found_regions, found_points, resolved = _ink_of(element, stroke)
+        edges.extend(
+            ((zone.x + x1, zone.y + y1, zone.x + x2, zone.y + y2), resolved)
+            for x1, y1, x2, y2 in found_edges
+        )
+        regions.extend((zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in found_regions)
+        points.extend((zone.x + px, zone.y + py) for px, py in found_points)
+
+    walk(root, None)
+    return edges, regions, points
+
+
 def test_the_typed_decor_ink_lies_outside_every_slot():
     """J3: the drawn INK of each typed decor slot, at its authored size and
     through PR-21's drawing functions, lies outside every slot of every
@@ -1821,45 +1863,7 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                 document = Document(w, h)
                 found.draw(document, w, h)
                 root = parse_svg(document.finish(decor=found.id, z=decoration.z_index).svg)
-                ink_edges: list[tuple[tuple[float, float, float, float], float]] = []
-                ink_regions: list[tuple[float, float, float, float]] = []
-                ink_points: list[tuple[float, float]] = []
-
-                def walk(
-                    element,
-                    stroke,
-                    _zone=zone,
-                    _edges=ink_edges,
-                    _regions=ink_regions,
-                    _points=ink_points,
-                ):
-                    """Collect the ink of the drawn tree, carrying a group's
-                    stroke width down to the shapes it draws. The
-                    accumulators are bound here, per decoration."""
-                    tag = element.tag.split("}", 1)[-1]
-                    if tag in ("svg", "g"):
-                        own = element.attrib.get("stroke-width")
-                        here = float(own) if own is not None else stroke
-                        for child in element:
-                            walk(child, here)
-                        return
-                    edges, regions, points, resolved = _ink_of(element, stroke)
-                    _edges.extend(
-                        (
-                            (
-                                _zone.x + x1,
-                                _zone.y + y1,
-                                _zone.x + x2,
-                                _zone.y + y2,
-                            ),
-                            resolved,
-                        )
-                        for x1, y1, x2, y2 in edges
-                    )
-                    _regions.extend((_zone.x + x, _zone.y + y, rw, rh) for x, y, rw, rh in regions)
-                    _points.extend((_zone.x + px, _zone.y + py) for px, py in points)
-
-                walk(root, None)
+                ink_edges, ink_regions, ink_points = _document_ink(root, zone)
                 for variant_id in choice_ids(template):
                     for slot in template.variant_slots(variant_id, page=page.index):
                         if decoration.decor_type == "D07":
@@ -1885,3 +1889,46 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                                 slot.rect.x < point[0] < slot.rect.right
                                 and slot.rect.y < point[1] < slot.rect.bottom
                             ), (template_id, page.index, decoration.id, slot.id, point)
+
+
+def test_the_ink_reader_inherits_a_group_s_stroke_width():
+    """N2 of the fifth round: the reader reads ``stroke-width`` under the
+    attribute's LOCAL name. The strict parser keeps every attribute name in
+    the SVG namespace, so a bare lookup found nothing on a group that
+    carries the width, and the shapes it draws -- the divider's lines
+    (0.4 mm) and the arrow's shaft (0.72 mm) among them -- were judged as
+    zero-width centre lines. Read on a literal SVG: a diagonal line whose
+    centre line misses a box and whose 0.4 mm stroke reaches it, and a
+    horizontal line whose 0.72 mm stroke reaches a band above it."""
+    from tests.svg import parse as parse_svg
+
+    text = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+        '<g stroke-width="0.4" fill="none">'
+        '<line x1="2" y1="10" x2="10" y2="2"/>'
+        "</g>"
+        '<g stroke-width="0.72" fill="none">'
+        '<line x1="2" y1="18" x2="18" y2="18"/>'
+        "</g>"
+        "</svg>"
+    )
+    edges, regions, points = _document_ink(parse_svg(text), library.Rect(0.0, 0.0, 20.0, 20.0))
+    assert regions == [] and points == []
+    assert len(edges) == 2
+    by_width = {width: edge for edge, width in edges}
+    assert set(by_width) == {0.4, 0.72}, sorted(by_width)
+
+    def judged(rect):
+        """The box as ``_edges_cross_slot`` reads it: a slot's rect."""
+        return SimpleNamespace(rect=rect)
+
+    # the diagonal line: its centre line misses the box, its stroke does not
+    diagonal = by_width[0.4]
+    box = judged(library.Rect(6.0, 6.15, 1.0, 1.0))
+    assert _edges_cross_slot(diagonal, box, 0.4)
+    assert not _edges_cross_slot(diagonal, box, 0.0)
+    # the horizontal line: only its stroke reaches the band above it
+    shaft = by_width[0.72]
+    band = judged(library.Rect(6.0, 18.05, 2.0, 0.3))
+    assert _edges_cross_slot(shaft, band, 0.72)
+    assert not _edges_cross_slot(shaft, band, 0.0)
