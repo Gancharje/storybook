@@ -1,0 +1,51 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "case": "pe-11",
+  "l4": {
+    "claims": [
+      {
+        "local_id": "k01",
+        "subject_ref": "memory:m01",
+        "scope_ref": "memory:m01",
+        "predicate": "cooked",
+        "value": true,
+        "certainty": "stated",
+        "source_refs": [
+          "answer:a05"
+        ],
+        "exact_excerpt": "Я сам приготовил блинчик."
+      }
+    ],
+    "memories": [
+      {
+        "local_id": "m01",
+        "existing_ref": null,
+        "original_answer_refs": [
+          "answer:a05"
+        ],
+        "summary": "Путешественник сам приготовил блинчик.",
+        "claim_refs": [
+          "claim:k01"
+        ],
+        "topic_refs": [
+          "topic:food"
+        ],
+        "event_asset_ids": [],
+        "context_asset_ids": [],
+        "visual_constraints": [],
+        "priority": "normal"
+      }
+    ],
+    "requests": [],
+    "action": {
+      "type": "finish_interview",
+      "target_ref": null,
+      "parent_memory_ref": null,
+      "new_goal": null,
+      "question": null,
+      "reason": "Рассказ сохранён.",
+      "replace_unstarted_funnel_ref": null
+    },
+    "fallback_actions": []
+  }
+}
