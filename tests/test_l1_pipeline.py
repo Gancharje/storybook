@@ -1066,7 +1066,6 @@ LIVE_START = dict(
 )
 
 
-@override_settings(**LIVE_START)
 def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(
     monkeypatch, tmp_path
 ):
@@ -1077,13 +1076,19 @@ def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(
     any app's ``ready``), ``config.verify`` and ``budget.read_caps`` (raised
     by the gateway's ``ready``). A configuration broken at any of them ends
     the process here, before the knowledge app's ``ready`` ever registers a
-    handler: no job of a started process can meet the refusal."""
+    handler: no job of a started process can meet the refusal. The live
+    configuration is set with ``monkeypatch`` alone: a setting a test breaks
+    with one hand is undone by the same hand, and nothing of it outlives the
+    test."""
     from django.apps import apps
     from django.conf import settings as django_settings
     from django.core.exceptions import ImproperlyConfigured
 
     from travelbook.core.config import validate_settings
     from travelbook.gateway import config as gateway_config
+
+    for name, value in LIVE_START.items():
+        monkeypatch.setattr(django_settings, name, value, raising=False)
 
     travelbook_apps = apps.get_app_config("travelbook")
     gateway_apps = apps.get_app_config("gateway")
