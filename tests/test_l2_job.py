@@ -6,8 +6,13 @@ the mode is built there; live the start asks nothing of the gateway. What a
 refusal of the layer means for the job: a blocked barrier (a photo that is
 not analysed yet) is PAUSED and not stale -- the trip is where the job left
 it, and what the job waits for is another layer's work -- while a real
-``conflict`` stays stale. The runner enters the handler outside any
-transaction, where the handler pays.
+``conflict`` stays stale. A refusal the gateway pauses on -- the budget has
+no room -- is no failure of the grouping. The checkpoints of a paid call:
+the answer of a chunk is kept with the job, and an attempt that runs again
+answers the chunks it paid for from what is stored, never a second paid
+call; a prompt the job paid for whose stored answer cannot be read pauses
+the job. The runner enters the handler outside any transaction, where the
+handler pays.
 
 The handler itself, against the stand-ins, is tested in
 ``tests/test_l2_grouping.py``; what is proved here is the seam with the
@@ -21,10 +26,13 @@ from django.db import connection
 from django.test import override_settings
 
 from tests import test_jobs_support as support
-from tests.l1 import Photos
+from tests.l1 import MODEL as L1_MODEL
+from tests.l1 import Gateway, Photos
+from tests.l2 import MODEL, answering, budget_of
 from tests.test_l2_grouping import Corpus as Corpus
 from travelbook.core.errors import ApiError
-from travelbook.jobs import services, tasks
+from travelbook.jobs import registry as job_registry
+from travelbook.jobs import runner, services, tasks
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import l2_job
 
@@ -33,6 +41,14 @@ pytestmark = support.TRANSACTIONAL
 broker, frozen, handlers = support.broker, support.frozen, support.handlers
 
 BLOCKED = "Not every photo has an accepted analysis yet."
+
+
+@pytest.fixture(autouse=True)
+def model_settings():
+    """The settings name the models the stand-ins run under, as they name
+    real ones."""
+    with override_settings(RUNWARE_MODEL_L1=L1_MODEL, RUNWARE_MODEL_L2=MODEL):
+        yield
 
 
 @pytest.fixture
@@ -75,9 +91,11 @@ def test_the_grouping_is_registered_at_the_worker_start(monkeypatch):
     assert job_registry.handler_for("l2") is not None
 
     monkeypatch.setattr(job_registry, "_handlers", {})
-    with override_settings(RUNWARE_MODEL_L2=""):
-        with pytest.raises(ValueError, match="RUNWARE_MODEL_L2"):
-            l2_job.register()
+    with (
+        override_settings(RUNWARE_MODEL_L2=""),
+        pytest.raises(ValueError, match="RUNWARE_MODEL_L2"),
+    ):
+        l2_job.register()
     assert job_registry.registered() == ()
 
 
@@ -178,6 +196,131 @@ def test_a_photo_that_is_not_ready_yet_is_not_the_corpus(
     assert Grouping.objects.count() == 0
 
 
+# --- What the gateway's pause means, and what a job pays for twice ----------------
+
+
+def test_a_refusal_the_gateway_pauses_on_is_no_failure_of_the_grouping(
+    world, trip, photos, broker, frozen, handlers
+):
+    """A budget refusal (``PAUSE_CODES``) ends the attempt paused and buys no
+    grouping failure: nothing was paid that the job could use, and the reason
+    is the runner's to keep (the integration of PR-09 onto PR-07)."""
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 2)
+    refusal = ApiError(
+        "budget_exhausted",
+        "The project budget has no room for this call.",
+        429,
+        {"pause": True},
+        retryable=False,
+    )
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(l2_job.make_handler(Gateway(refusal), model_id=MODEL), "l2")
+    job, made = services.enqueue(trip, operation="l2")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.reason, row.error_code) == (
+        Status.PAUSED,
+        "The project budget has no room for this call.",
+        "",
+    )
+    assert Grouping.objects.filter(trip=trip).count() == 0
+
+
+def checkpointed_handler(gateway):
+    """The handler as ``register`` wires it: the runner's own checkpoint and
+    pause."""
+    from travelbook.jobs import services as job_services
+
+    return l2_job.make_handler(
+        gateway, model_id=MODEL, checkpoint=job_services.checkpoint, pause=job_services.pause
+    )
+
+
+def test_a_chunk_asked_again_is_answered_from_the_checkpoint(
+    world, trip, photos, broker, frozen, handlers
+):
+    """The answer of a paid call is kept with the job (``services.checkpoint``):
+    an attempt that runs again answers the chunks this job paid for from what
+    is stored -- the completer is asked for the missing calls only, and no
+    prompt of one job is paid for twice (PR-07's note (c))."""
+    from tests.l2 import in_threes
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 6)
+    boom = RuntimeError("the worker died after the second chunk")
+    # Attempt 1 pays for the first chunk and dies on the second; attempt 2
+    # answers the second chunk and the reconciliation.
+    gateway = Gateway(in_threes, boom, in_threes, answering())
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(checkpointed_handler(gateway), "l2")
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        job, made = services.enqueue(trip, operation="l2")
+        assert made
+        # The first attempt pays for the first chunk and dies on the second.
+        assert tasks.run(str(job.pk)) == Status.FAILED
+        row = support.fresh(job)
+        assert (row.attempts, row.retryable) == (1, True)
+        kept = row.result.get(l2_job.ANSWERS_KEY) or {}
+        assert len(kept) == 1
+
+        # The second attempt reuses what the first paid for, and completes.
+        services.retry(trip, job.pk)
+        ended = tasks.run(str(job.pk))
+        row_now = support.fresh(job)
+        assert ended == Status.SUCCEEDED, (row_now.error, row_now.error_code, row_now.reason)
+        asked_selectors = [prompt.selector for prompt in gateway.asked]
+        assert asked_selectors == ["chunk:1/2", "chunk:2/2", "chunk:2/2", "reconciliation"]
+        row = support.fresh(job)
+        grouping = Grouping.objects.get(trip=trip, status="accepted")
+        assert len(grouping.model_call_ids) == 3
+        # The answer the first attempt paid for is among the calls the
+        # grouping names.
+        assert {entry["model_call_id"] for entry in kept.values()} <= set(grouping.model_call_ids)
+
+
+def test_an_answer_that_cannot_be_read_again_pauses_the_job_instead_of_paying_twice(
+    world, trip, photos, broker, frozen, handlers
+):
+    """Where the code would ask a prompt this job already paid for and the
+    stored answer cannot be read, the job pauses with the reason named -- a
+    person decides -- and the prompt is not asked a second time (PR-07's note
+    (c))."""
+    from tests.l2 import in_threes
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 6)
+    boom = RuntimeError("the worker died after the second chunk")
+    gateway = Gateway(in_threes, boom)
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(checkpointed_handler(gateway), "l2")
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        job, made = services.enqueue(trip, operation="l2")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+        row = support.fresh(job)
+        kept = row.result.get(l2_job.ANSWERS_KEY) or {}
+        [first_key] = kept
+        asked_after_the_first_attempt = len(gateway.asked)
+
+        # The stored answer of the first chunk is damaged on the row.
+        Job.objects.filter(pk=job.pk).update(
+            result={"l2_answers": {first_key: {"data": "not one object", "model_call_id": "x"}}}
+        )
+        services.retry(trip, job.pk)
+        assert tasks.run(str(job.pk)) == runner.FENCED
+        row = support.fresh(job)
+        assert row.status == Status.PAUSED
+        assert "not asked twice in one job" in row.reason
+        assert len(gateway.asked) == asked_after_the_first_attempt
+        assert Grouping.objects.filter(trip=trip, status="accepted").count() == 0
+
+
 def test_the_runner_enters_the_handler_outside_any_transaction(trip, broker, frozen, handlers):
     """The handler of a job pays, so the runner enters it outside any
     transaction (PR-05): the handler of this test says where it ran."""
@@ -231,11 +374,12 @@ def test_the_budget_of_a_call_holds_to_what_the_snapshot_documents(trip):
         # A setting under the documented context is the operator's to lower.
         with override_settings(L2_INPUT_TOKENS=9_000):
             assert l2.context_budget() == 9_000
-    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="deepseek:v4@flash"):
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="deepseek:v4@flash", L2_INPUT_TOKENS=300_000
+    ):
         # A documented context bigger than the setting changes nothing.
-        with override_settings(L2_INPUT_TOKENS=300_000):
-            assert runtime.documented_context("l2") == 1_000_000
-            assert l2.context_budget() == 300_000
+        assert runtime.documented_context("l2") == 1_000_000
+        assert l2.context_budget() == 300_000
 
 
 def test_the_validators_problem_list_is_capped():

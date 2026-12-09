@@ -717,7 +717,9 @@ def request_problems(
                 if character := unstorable(text):
                     place = f"{where}[{number}]" if isinstance(value, list) else where
                     problems.add(
-                        place, "text", f"{key} holds {named(character)}, a character that cannot be stored"
+                        place,
+                        "text",
+                        f"{key} holds {named(character)}, a character that cannot be stored",
                     )
     if not isinstance(payload, dict):
         return problems.items

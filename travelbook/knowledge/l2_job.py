@@ -31,7 +31,10 @@ two apart.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
+import hashlib
+import json
+import uuid
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from django.db import connection
@@ -42,9 +45,10 @@ from travelbook.contracts.problems import MAX_REPORTED, Problems
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref
-from travelbook.gateway.interface import Answer, Completer, Validator
+from travelbook.gateway.interface import Answer, Completer, Prompt, Validator
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
+from travelbook.jobs.runner import PAUSE_CODES
 from travelbook.knowledge import analysis, grouping, l2, services
 from travelbook.knowledge.models import Grouping
 from travelbook.trips import services as trips
@@ -53,6 +57,13 @@ from travelbook.trips import services as trips
 OPERATION = "l2"
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
+
+# What the runner hands the handler for the checkpoints of a paid call, and
+# for the pause of a person (``jobs.services``): given to ``make_handler`` by
+# ``register``, left out by a test that runs the handler against a stand-in
+# job that is no row of the database.
+Checkpoint = Callable[[Job, Mapping[str, Any]], None]
+Pause = Callable[[Any, Job, str], None]
 
 
 class TooManyChunks(ApiError):
@@ -215,13 +226,19 @@ def _keep_failure(
     A conflict is not a failure of the grouping: the photos are not all
     analysed yet, the revision moved on or the trip went, and nothing is kept
     for it. Nor is a refusal of the runner's own bookkeeping
-    (``AttemptOverCap``): no call was paid for it. When the reason itself
-    cannot be kept -- the database is gone, the revision moved on during the
-    call -- the error still goes to the runner, which keeps its own.
+    (``AttemptOverCap``): no call was paid for it. Nor is a refusal the
+    gateway pauses the job on (``PAUSE_CODES``): nothing was paid that the
+    job could use, the runner pauses it with the reason, and no grouping
+    failed for it (the integration of PR-09 onto PR-07). When the reason
+    itself cannot be kept -- the database is gone, the revision moved on
+    during the call -- the error still goes to the runner, which keeps its
+    own.
     """
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
         return
     if isinstance(error, AttemptOverCap):
+        return
+    if isinstance(error, ApiError) and error.code in PAUSE_CODES:
         return
     with contextlib.suppress(Exception):
         grouping.record_failure(
@@ -251,7 +268,13 @@ def _result(found: Grouping, reused: bool) -> dict[str, Any]:
     }
 
 
-def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
+def make_handler(
+    completer: Completer,
+    *,
+    model_id: str | None = None,
+    checkpoint: Checkpoint | None = None,
+    pause: Pause | None = None,
+) -> Handler:
     """The handler of the job that groups the photos of a trip.
 
     The job names the revision it was made for in ``job.revision``; its
@@ -273,6 +296,17 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     of the worker, before any job, since a failed attempt could not honestly
     name a model that was never configured. An explicitly blank id given here
     is refused too, whatever the setting says: a blank is no model.
+
+    ``checkpoint`` (``jobs.services.checkpoint``) is what keeps the answer of
+    a call with the job as soon as it is paid for; ``pause``
+    (``jobs.services.pause``) is what holds the job for a person. With them,
+    an answer this job paid for on an earlier attempt is read from
+    ``job.result`` and reused -- a prompt of one job is paid for once, and a
+    chunk asked again is answered from what is stored, never a second paid
+    call (PR-07's note (c)). Where the code would ask a prompt the job
+    already asked and the stored answer cannot be read again, the job is
+    paused with the reason named instead of paying twice. A test that runs
+    the handler against a stand-in job gives neither.
     """
     if model_id is not None and not str(model_id).strip():
         raise ValueError("the model id of the grouping is blank")
@@ -295,7 +329,34 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         if again is not None:
             grouping.in_force(trip, again, expected_revision=job.revision)
             return _result(again, True) | {"local_ids": {}}
+        # What this job paid for on an earlier attempt: the answer of each
+        # call is kept under the key of its exact prompt. An entry that cannot
+        # be read again is remembered as asked, so the loop below never pays
+        # for it a second time.
+        asked: dict[str, Answer] = {}
+        unreadable: set[str] = set()
+        for key, kept in ((job.result or {}).get(ANSWERS_KEY) or {}).items():
+            try:
+                if not isinstance(kept, Mapping) or not isinstance(kept.get("data"), Mapping):
+                    raise ValueError("the answer kept is not one object")
+                asked[key] = Answer(
+                    data=kept["data"],
+                    model_call_id=uuid.UUID(kept["model_call_id"]),
+                    usage=kept.get("usage") or {},
+                    cost_usd=None,
+                )
+            except (KeyError, TypeError, ValueError):
+                unreadable.add(key)
         sent, calls = None, []
+
+        def paid(answer: Answer, key: str) -> Answer:
+            # One prompt of one job is paid for once: asked here, kept with
+            # the job before the next call.
+            asked[key] = answer
+            if checkpoint is not None:
+                checkpoint(job, {ANSWERS_KEY: _kept_answers(asked)})
+            return answer
+
         try:
             plan = l2.plan(found.photos, language=trip.language)
             if len(plan.chunks) > (allowed := l2.max_chunks()):
@@ -305,7 +366,24 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             for number, chunk in enumerate(plan.chunks, start=1):
                 selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
                 call = l2.call_of(trip.language, chunk, selector=selector)
-                answers.append(_ask(completer, call, trip=trip, job=job, calls=calls))
+                key = _prompt_key(l2.build_prompt(call))
+                answer = asked.get(key)
+                if answer is None and key in unreadable:
+                    # The job paid for this prompt already, and the answer it
+                    # kept cannot be read again: asking again would pay a
+                    # second time for one prompt of one job (PR-07's note
+                    # (c)). The job pauses with the reason named, for a
+                    # person to decide.
+                    raise StoredAnswerUnreadable(key)
+                if answer is not None:
+                    # Reused: this job asked this prompt already, and its
+                    # answer is what was stored -- never a second paid call.
+                    calls.append(answer.model_call_id)
+                    answers.append(answer)
+                else:
+                    answers.append(
+                        paid(_ask(completer, call, trip=trip, job=job, calls=calls), key)
+                    )
                 if (
                     plan.chunked
                     and l2.index_room(
@@ -322,15 +400,27 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     raise l2.DoesNotFit(l2.INDEX_TOO_LARGE)
             if plan.chunked:
                 index = l2.index_of(plan.chunks, [answer.data for answer in answers])
-                answers.append(
-                    _ask(
-                        completer,
-                        l2.reconciliation_of(trip.language, found.photos, index),
-                        trip=trip,
-                        job=job,
-                        calls=calls,
+                reconciliation = l2.reconciliation_of(trip.language, found.photos, index)
+                key = _prompt_key(l2.build_prompt(reconciliation))
+                answer = asked.get(key)
+                if answer is None and key in unreadable:
+                    raise StoredAnswerUnreadable(key)
+                if answer is not None:
+                    calls.append(answer.model_call_id)
+                    answers.append(answer)
+                else:
+                    answers.append(
+                        paid(
+                            _ask(
+                                completer,
+                                reconciliation,
+                                trip=trip,
+                                job=job,
+                                calls=calls,
+                            ),
+                            key,
+                        )
                     )
-                )
             applied = grouping.apply(
                 trip,
                 answers[-1].data,
@@ -345,6 +435,26 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             return _result(applied.grouping, applied.reused) | {
                 "local_ids": applied.local.mapping()
             }
+        except StoredAnswerUnreadable as error:
+            # Paused by the runner's own service, with the reason a person
+            # reads: resuming starts the attempt over, and the damaged entry
+            # is then refused again until a person clears the job's result.
+            if pause is not None:
+                pause(
+                    trip,
+                    job.pk,
+                    f"The answer this job paid for under {error.key[:12]}… cannot be read "
+                    "again, and the prompt is not asked twice in one job: clear the "
+                    "job's checkpoints and retry.",
+                )
+            raise ApiError(
+                "stored_answer_unreadable",
+                "An answer this job paid for cannot be read again; the prompt is not "
+                "asked twice in one job.",
+                errors.UNPROCESSABLE,
+                {"key": error.key},
+                retryable=False,
+            ) from None
         except Exception as error:
             # Kept for the trip, then handed on: what it means for the job --
             # paused, failed, terminal -- is the runner's decision. An output
@@ -375,6 +485,42 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     return group
 
 
+# What the job's result names the kept answers of its paid calls by.
+ANSWERS_KEY = "l2_answers"
+
+
+class StoredAnswerUnreadable(Exception):
+    """An entry of the job's checkpoints names a prompt this job paid for,
+    and its answer cannot be read again."""
+
+    def __init__(self, key: str):
+        super().__init__(key)
+        self.key = key
+
+
+def _prompt_key(prompt: Prompt) -> str:
+    """What names one exact prompt of one job: the hash of the whole prompt --
+    system, selector and data message. The same bytes are the same question,
+    whatever attempt of the job asks them."""
+    return hashlib.sha256(
+        json.dumps([prompt.system, prompt.selector, prompt.user]).encode("utf-8")
+    ).hexdigest()
+
+
+def _kept_answers(asked: Mapping[str, Answer]) -> dict[str, dict[str, Any]]:
+    """The answers of the job's paid calls, as the checkpoint keeps them:
+    the answer as it was accepted, the call that gave it, and what the
+    provider counted for it."""
+    return {
+        key: {
+            "data": answer.data,
+            "model_call_id": str(answer.model_call_id),
+            "usage": dict(answer.usage or {}),
+        }
+        for key, answer in asked.items()
+    }
+
+
 def register() -> None:
     """Make the handler the one that runs ``l2``, as ``l1_job.register`` does
     for L1.
@@ -384,23 +530,31 @@ def register() -> None:
     start ends with the error -- never a per-job retry of a start-up mistake.
     Offline, the completer is built here. Live, the handler gets the
     ``LazyCompleter`` of ``l1_job``: the completer of the mode is resolved
-    when the first job asks for it.
+    when the first job asks for it. The checkpoints of a paid call and the
+    pause of a person are the runner's own services.
     """
     from travelbook.gateway import runtime
+    from travelbook.jobs import services as job_services
     from travelbook.knowledge.l1_job import LazyCompleter
 
     if runtime.mode() == "offline":
         completer: Completer = runtime.default_completer()
-        handler = make_handler(completer)
+        handler = make_handler(
+            completer, checkpoint=job_services.checkpoint, pause=job_services.pause
+        )
     else:
-        handler = make_handler(LazyCompleter())
+        handler = make_handler(
+            LazyCompleter(), checkpoint=job_services.checkpoint, pause=job_services.pause
+        )
     registry.register(OPERATION, handler)
 
 
 __all__ = [
+    "ANSWERS_KEY",
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
     "AttemptOverCap",
+    "StoredAnswerUnreadable",
     "TooManyChunks",
     "failure_of",
     "make_handler",

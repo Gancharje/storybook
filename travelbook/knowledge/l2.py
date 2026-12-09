@@ -864,7 +864,9 @@ def _request_problems(
                 if character := unstorable(text):
                     place = f"{at}[{number}]" if isinstance(value, list) else at
                     problems.add(
-                        place, "text", f"{key} holds {named(character)}, a character that cannot be stored"
+                        place,
+                        "text",
+                        f"{key} holds {named(character)}, a character that cannot be stored",
                     )
             if key not in PAYLOAD_REFS or value is None:
                 continue

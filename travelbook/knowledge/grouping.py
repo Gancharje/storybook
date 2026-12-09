@@ -76,7 +76,11 @@ def attempt_kept(attempt: int | None) -> int | None:
     """The attempt number the records keep: an attempt after the first, and
     no more than the column holds -- anything else is not kept (review v4,
     Q2). The attempt is not part of what identifies a grouping."""
-    if isinstance(attempt, int) and not isinstance(attempt, bool) and 1 < attempt <= MAX_KEPT_ATTEMPT:
+    if (
+        isinstance(attempt, int)
+        and not isinstance(attempt, bool)
+        and 1 < attempt <= MAX_KEPT_ATTEMPT
+    ):
         return attempt
     return None
 
@@ -848,11 +852,11 @@ __all__ = [
     "PRODUCER",
     "WHOLE",
     "Applied",
-    "attempt_kept",
     "GroupingBlocked",
     "Snapshot",
     "add_member",
     "apply",
+    "attempt_kept",
     "barrier",
     "find_accepted",
     "grouping_in_force",
