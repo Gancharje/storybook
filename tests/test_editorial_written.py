@@ -52,6 +52,7 @@ from travelbook.editorial.models import (
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.write_handlers import write_handler
+from travelbook.editorial.writing import _NEXT_SEPARATOR as SEPARATOR
 from travelbook.editorial.writing import build_write_input, prompt_version
 from travelbook.gateway.interface import Answer
 from travelbook.knowledge import services as knowledge
@@ -387,10 +388,13 @@ def test_a_write_is_stored_with_its_text_components(sparse_book):
     ) == (source.input_hash, prompt_version(), source.schema_digest)
     # The prompt version recorded is the one the writer reads now: the hash
     # of ``common.md``, and the hash of the writing's role text -- the copied
-    # version of the handoff and its next version hashed together.
+    # version of the handoff, the neutral separator and its next version
+    # hashed together.
     recorded = handoff.baseline()
     role = hashlib.sha256(
-        (PROMPTS / "l5_write.md").read_bytes() + (PROMPTS / "next" / "l5_write.v2.md").read_bytes()
+        (PROMPTS / "l5_write.md").read_bytes()
+        + SEPARATOR.encode("utf-8")
+        + (PROMPTS / "next" / "l5_write.v2.md").read_bytes()
     ).hexdigest()
     assert written.prompt_version == f"{recorded['prompts/runtime/common.md']}+{role}"
 

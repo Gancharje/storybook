@@ -1148,6 +1148,27 @@ call, and no version of the manuscript as a whole.
     in force is one predicate of the services
     (`services.plan_in_force`), at the loop of the writing and at the store
     of a write alike.
+12. The words of the writer are versioned files, and the versions are
+    pinned. The copied prompts of the handoff never change, and the
+    handoff's baseline holds their hashes. A change of the rules is a new
+    file under `prompts/next/` (`l5_write.v2.md`), and the versions baseline
+    of this project (`prompts/next/baseline.sha256`, read by
+    `loader.next_versions`) holds one SHA-256 line for it: a version is a
+    new file and one baseline line, never an edit of a file in place, and
+    never an instruction written in code. A test refuses a file under
+    `prompts/next/` that no line lists, a hash that does not match, and a
+    listed file that is missing; an empty next version is refused at
+    start-up (`loader.load`), since it would change the version a write
+    records while the message carries no rule. The next version enters the
+    message behind a neutral separator (`writing._NEXT_SEPARATOR`) — no
+    wording of the host inside the prompt — and the separator is part of the
+    hashed text: the version a write records (`prompt_version`) hashes the
+    copied text, the separator and the next version together, so the
+    identity of a version covers every character of the message that depends
+    on it. The consequence for the rule that a unit written from the very
+    same input is not asked again: a unit written under another version
+    counts as another prompt, and a redelivered job pays again; no such
+    redelivery exists before release.
 
 **Consequences.** A unit is never paid for and then refused for a reason the
 job could have known: the refusals of the input, of the cap, of the stale
