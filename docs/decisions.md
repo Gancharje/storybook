@@ -1772,3 +1772,38 @@ knowledge app now reads -- `older_running` and `latest_with_payload`, beside
 the trip left is not queued again and not ended failed -- nobody ran it --
 and the few words of the comment there are all that says why; more words are
 the jobs sync's to give.
+
+**The integration onto PR-11's head (the round of 2026-12-09).** The lane's
+39 own commits were cherry-picked onto `40b84a9`, the final head of PR-11
+(one own commit was already the base's, and one lint commit applied to a file
+of the jobs the base does not carry, so it holds nothing here); the records
+were re-told after each pick where the two histories met. On this base the
+planner of the interview lives in `travelbook.interview`, and the map of
+`tests/test_architecture.py` lets `interview` read `knowledge` but never the
+reverse -- so L4 moved with it: `interview/l4.py` and `interview/l4_job.py`
+are the modules, `interview.Extraction` the row, its migration
+`interview/0012_extraction` after the session's `0011` (the table
+`interview_extraction`, its constraints and index `interview_extraction_*`,
+the written-once trigger this app's own function of `0002`). What the trip
+knows is read through `knowledge.services` (`claims_standing`,
+`claims_of_subject`, `memories_standing`, `photo_objects` are the reads it
+gained): the records of another app are reached through its services, and
+what a resolved reference names is told by the reference's own kind. The
+bound of the output of one call and its repair is a constant of the module
+(`OUTPUT_RESERVE`, 8000, the bound PR-06 configures) until the gateway is in
+this base; the setting is re-tuned at its integration. The runner of PR-05
+and the gateway of PR-06 are not in this base -- PR-10 and PR-11 stood the
+same way -- so the job asking of a boundary, the checkpoint of a paid call,
+the lease before every call and write, the deferral behind an older live one
+and the `job_deferred` outcome are the jobs sync's, with the runner: the
+boundary answers the state alone, the handler stands without them, and the
+tests that pinned them run there (the seam of `interview.apps` names both
+registrations, deferred like `l3`'s). What the state counts, told for this
+base: the answers of the trip no applied extraction lists, read from the
+store; there the newest job's payload narrows it to what the last boundary
+named, and the job's own state is answered with it. What held the move
+unchanged: the validator equals the store, the chunks and their budget, the
+write-once of the row and the twin's catch, the reads of the memories in
+force in one query, the correction that follows `supersedes`, and the
+one-text rule that names the character it refuses (A20), now shared by the
+cue and the story.

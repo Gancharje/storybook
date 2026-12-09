@@ -173,3 +173,71 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
   kept with the job, so a chunk a cancelled or terminal job paid for is
   paid again by the next boundary. Only a provider-side key for the same
   answers closes this.
+
+## 7. The integration onto PR-11's head (2026-12-09)
+
+The lane's 40 own commits after the last foreign commit `8c58134` were moved
+onto `40b84a9`, the final head of PR-11, by cherry-pick (the lane's history
+after `8c58134` holds two merge commits of other lanes' heads, which a
+rebase would replay as its own): 39 applied, one -- `d4a1cd95` (the lint of
+the fourth round) -- became empty, its only file being
+`tests/test_jobs_services.py`, which the base does not carry. The
+dropped-before-the-move commits: two merges (the heads of PR-07 and of the
+early PR-11), one PR-05, two PR-06, six PR-07, two PROGRESS records commits
+and one CI commit of other lanes. Records were re-told after each pick where
+the two histories met, the base's records standing for its sections.
+
+The base carries PR-05, PR-06 and PR-07 only as far as their contracts
+(`jobs/interface.py`, `gateway/interface.py`): the runner, the gateway and
+the budget are not in it, as PR-10's and PR-11's records say of their own
+heads. On it the planner lives in `travelbook.interview`, and the module map
+lets `interview` read `knowledge`, never the reverse -- so L4 moved with the
+planner: `interview/l4.py`, `interview/l4_job.py`, the row
+`interview.Extraction`, the migration `interview/0012_extraction` after the
+session's `0011` (the table `interview_extraction`, its constraints and
+index `interview_extraction_*`, the written-once trigger this app's own
+function of `0002`). The trip's records are read through `knowledge.services`
+(`claims_standing`, `claims_of_subject`, `memories_standing`,
+`photo_objects`); what a resolved reference names is told by the reference's
+kind; the output bound of one call and its repair is `OUTPUT_RESERVE`
+(8000, PR-06's bound) until the gateway is integrated. The job asking of a
+boundary, the checkpoint, the lease, the deferral and `job_deferred` are the
+jobs sync's, with the runner; their tests run there. The X-rulings that are
+this branch's own hold: X1 (the refused call's id) and X2 (the T10 test)
+pass on the moved modules; X3 is this section; X4, X5, X6 and X7 belong to
+the jobs sync, as ADR-0042's integration passage says; X9 answered: the
+`F("memories")` of the one-query read resolves to the `memories` column of
+the through table of `Claim` (the link of the claim to its memory), and the
+grouping by it is what the one-query test reads.
+
+The round's runs, one pytest process at a time, from the working copy:
+
+```
+bash lanes/t.sh B13 tests/test_l4_job.py tests/test_l4_records.py
+     tests/test_l4_validate.py -q -p no:cacheprovider
+     -> 71 passed in 136.71s                              exit 0
+bash lanes/t.sh B13 tests/test_interview_contract.py
+     tests/test_interview_stop.py tests/test_interview_session.py
+     tests/test_settings.py tests/test_contracts.py
+     tests/test_core_refs.py tests/test_knowledge.py -q -p no:cacheprovider
+     -> 476 passed, 1 skipped in 201.74s                  exit 0
+bash lanes/t.sh B13 tests/test_l3_architecture.py
+     tests/test_architecture.py tests/test_migrations.py -q -p no:cacheprovider
+     -> 64 passed in 46.17s                               exit 0
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 254 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py     -> 35 passed, OK      exit 0
+python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 0
+```
+
+The seven files of PR-10 (`tests/test_l3_*.py`) and PR-11's own test files
+(`test_interview_kit`, `test_interview_records`, `test_interview_transitions`,
+`test_interview_effects`, `test_interview_budget`, `test_migrations`) are
+byte-identical to the base on this head (compared against `40b84a9`); the
+one test file of PR-11 that changed, `tests/test_interview_session.py`, was
+changed by PR-13's own commit `ddbd0847` (the boundary's state in the answer
+of the last question) and passes here. The files PR-13's rounds shared with
+the base (`test_interview_contract`, `test_interview_stop`, `test_settings`,
+`test_contracts`, `test_core_refs`, `test_knowledge`) carry PR-13's own
+additions and pass green. Full suite: not run locally, for CI.
