@@ -1828,6 +1828,15 @@ photo and its analysis (the run-by-run table and the evidence:
     `-asset_id` and as `)asset_id`; calibration on real photographs
     (G2) waits for the owner's set.
 
+*Amended in the tenth round.* The stage `PR-08` (cap 0.10) was created by
+the Lead on 2026-12-09 inside the owner-authorized total of 5.00 USD — the
+handoff's own caps name PR-07, PR-22, PR-32 and PR-33 — for the live gate
+this pull request needed, and the owner confirmed it on 2026-12-10:
+«Подтверждаю лимит, используй столько сколько тебе потребуется на любом
+шаге» — "I confirm the limit; use as much as you need at any step" — so
+live calls may be made at any step as the work needs, within the authorized
+total of 5.00 USD.
+
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the
 earlier generation out of force without rewriting a row. Everything the
