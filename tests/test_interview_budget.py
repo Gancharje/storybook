@@ -29,11 +29,10 @@ from django.test import override_settings
 
 from tests.l3 import MODEL as L3_MODEL
 from tests.l3 import answer as l3_answer
-from tests.l3 import move_on
-from tests.l3 import visual
+from tests.l3 import move_on, visual
 from tests.test_interview_kit import (
-    PHOTOS,
     P02,
+    PHOTOS,
     STREET,
     counts,
     current,

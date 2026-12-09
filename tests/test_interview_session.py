@@ -18,8 +18,8 @@ from tests.l3 import answer as l3_answer
 from tests.l3 import move_on
 from tests.l3 import visual as l3_visual
 from tests.test_interview_kit import (
-    PHOTOS,
     P02,
+    PHOTOS,
     STREET,
     counts,
     current,
