@@ -396,6 +396,35 @@ def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_on_one_confirmat
 # --- The Approve form -------------------------------------------------------------------------
 
 
+def test_a_text_ready_while_the_review_remarked_a_source_the_book_cites_is_approved(
+    world, trip, stands
+):
+    """The reviewer's remark that a protected source is missing stands only
+    for what no text cites: the book cites what was named, so the decision
+    keeps no block and the remark is cured -- not a place to acknowledge.
+    The page says the text is ready and its plain approval is recorded."""
+    run = flow_tests.protected_by_both(world, trip, stands)
+    Trip.objects.filter(pk=run.trip.pk).update(phase="interview_closed")
+    run.to_the_review(second=flow_tests.citing_the_protected())
+    run.review(review(issue("missing_protected", sources=["answer:a04"])))
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    # The remark of the model that the words of the text answer is cured.
+    assert state["review"]["remarks"] == []
+    assert [row["cured"] for row in state["review"]["issues"]] == [True]
+
+    client = page(owner_of(run.trip))
+    content = text_of(client.get(path_of(run.trip)))
+    assert 'value="approve"' in content
+    assert 'name="confirm"' not in content  # there is nothing open to acknowledge
+    approved = client.post(path_of(run.trip), form("approve"))
+    assert (approved.status_code, approved.url) == (303, path_of(run.trip))
+    approval = Approval.objects.get()
+    assert approval.acknowledged_issues == []
+    assert approval.acknowledged_review_id is None
+
+
 def test_approve_is_not_offered_while_the_text_is_unwritten_or_failed(run):
     client = page(owner_of(run.trip))
     before = text_of(client.get(path_of(run.trip)))
