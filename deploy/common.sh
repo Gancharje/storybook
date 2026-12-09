@@ -542,8 +542,15 @@ media_container() {
 # "<sha256>  <path>" of every regular file below a directory, sorted by path.
 LIST_FILES='set -eu; cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum'
 
-# The listing of the files inside an archive read from the standard input.
-LIST_ARCHIVE='set -eu; scratch="$(mktemp -d)" && tar -C "$scratch" -xf - && cd "$scratch" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum'
+# The listing of the files inside an archive read from the standard input:
+# the archive is STREAMED member by member and never extracted (ruling Y8 --
+# the only scratch of the helper is a tmpfs, and an archive of private files
+# has no upper bound), in the order of the paths, like the listing of the
+# live files. The code travels on the command line, as
+# deploy/known_migrations.py does; the image needs nothing but the application.
+list_archive() { # $1 = an application image ID; the archive on standard input
+    media_container "$1" rw python3 -c "$(cat "$REPO_ROOT/deploy/media_listing.py")"
+}
 
 # The listing of the private files as they are now. The two directories a
 # restore works in are left out: they hold a set being brought in or one being
@@ -713,7 +720,7 @@ backup_capture() {
 seal_backup() {
     local work="$1"
     check_set_records "$work"
-    media_container "$2" rw sh -c "$LIST_ARCHIVE" <"$work/media.tar" >"$work/media.sha256" ||
+    list_archive "$2" <"$work/media.tar" >"$work/media.sha256" ||
         die "media.tar cannot be read back"
     (cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256 >SHA256SUMS)
 }
@@ -754,7 +761,7 @@ backup_verify() {
         die "the restored tables differ from the recorded row counts"
     fi
     drop_scratch_database
-    media_container "$2" rw sh -c "$LIST_ARCHIVE" <"$work/media.tar" >"$work/readback.sha256" ||
+    list_archive "$2" <"$work/media.tar" >"$work/readback.sha256" ||
         die "media.tar cannot be read back"
     if ! diff "$work/readback.sha256" "$work/media.sha256" >/dev/null; then
         rm -f -- "$work/readback.sha256"

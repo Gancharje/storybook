@@ -1152,6 +1152,43 @@ test ! -d "$work" || exit 5
     assert "does not match its authentication code" in wrong.stderr
 
 
+def test_the_archive_is_listed_by_streaming_and_never_extracted(tmp_path):
+    """Ruling Y8 (M4): the read-back of the media ran ``tar -xf`` of the
+    whole archive into the scratch of the helper -- a tmpfs, RAM with no
+    ceiling -- and grew with the largest set anybody ever packs. The listing
+    is streamed now, member by member: the helper extracts nothing, holds one
+    member in memory at a time, and answers the same lines as the listing of
+    the live files."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    media = tmp_path / "media"
+    (media / "trips" / "b").mkdir(parents=True)
+    (media / "trips" / "a.png").write_bytes(os.urandom(4096))
+    (media / "trips" / "b" / "c.png").write_bytes(os.urandom(8192))
+    live = (tmp_path / "live.sha256").as_posix()
+    from_archive = (tmp_path / "from-archive.sha256").as_posix()
+    program = f"""
+source deploy/common.sh
+media="$(cd "$1" && pwd)"
+(cd "$media" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > "{live}"
+tar -C "$media" -cf - . | list_archive sha256:abc > "{from_archive}"
+"""
+    result = run_bash("-c", program, "x", media.as_posix(), environment=environment)
+    assert result.returncode == 0, result.stderr
+    # The same lines as the listing of the live files, in the same order.
+    # sha256sum marks a binary read with a star before the name on some
+    # platforms; the listing of the archive carries none.
+    live_lines = Path(live).read_text(encoding="utf-8").splitlines()
+    assert [line.replace(" *./", "  ./") for line in live_lines] == Path(from_archive).read_text(
+        encoding="utf-8"
+    ).splitlines()
+    # The listing in the helper reads the archive as a stream: no member is
+    # extracted, whatever the size of the set.
+    assert "LIST_ARCHIVE" not in text_of("deploy/common.sh")
+    streaming = text_of("deploy/media_listing.py")
+    assert 'mode="r|"' in streaming
+    assert "extractall" not in streaming and "mktemp" not in streaming
+
+
 def test_a_directory_outside_the_backup_directory_is_never_removed(tmp_path):
     outside = tmp_path / "elsewhere"
     outside.mkdir()
