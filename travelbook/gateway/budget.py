@@ -56,7 +56,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -129,8 +129,15 @@ _LABEL = re.compile(STAGE_PATTERN)
 
 
 def text(value: Decimal | int | None) -> str | None:
-    """An amount as plain text of eight places: what a caller and a row read."""
-    return None if value is None else format(Decimal(value).quantize(CENTS), "f")
+    """An amount as plain text of eight places: what a caller and a row
+    read. The rounding is stated (ruling L9): quantized to eight places,
+    ties to up -- half up -- so that a figure a person reads back is the
+    figure that was written, and a sum is never shortened by the read."""
+    return (
+        None
+        if value is None
+        else format(Decimal(value).quantize(CENTS, rounding=ROUND_HALF_UP), "f")
+    )
 
 
 @contextmanager
@@ -444,6 +451,11 @@ class BudgetGuard:
         nor one that pauses a job), naming the wait; the job runner asks
         again and the attempt it made is its own."""
         stage = STAGE.get()
+        if not stage and call.job_id is not None:
+            # (ruling L11) A call names its stage: the job's operation when
+            # the caller set none, so that the stage accounting of the ledger
+            # groups what no development stage named.
+            stage = call.operation[:STAGE_MAX_LENGTH]
         with transaction.atomic():
             row = _locked()
             kept = ModelCall.objects.select_for_update().filter(pk=call.pk).first()
@@ -1147,9 +1159,14 @@ _FIELDS = (
 def report() -> dict[str, Any]:
     """The telemetry: the ledger's totals (the authority), what each cap still
     allows, and per operation and model what the calls did. Aggregates and
-    identifiers only. The numbers of a group come from ``ModelCall`` rows, so
-    they are lower than the ledger's once a deleted trip took its rows: the
-    ledger is what was paid."""
+    identifiers only. One definition per figure (ruling L9): a group counts
+    the rows that were RESERVED -- a call refused by the budget cost nothing
+    and counts nowhere; a logical call is one key (the job, the operation and
+    the fingerprint), whatever re-runs made rows of it; the tokens of a group
+    are what the provider reported, and its bounds what the calls were
+    estimated with. The ledger's totals are the authority; the numbers of a
+    group come from ``ModelCall`` rows, so they are lower than the ledger's
+    once a deleted trip took its rows: the ledger is what was paid."""
     row = current()
     try:
         caps = read_caps()
@@ -1191,6 +1208,22 @@ def report() -> dict[str, Any]:
         ],
         "by_operation_and_model": [
             tally.as_json(operation, model) for (operation, model), tally in sorted(groups.items())
+        ],
+        # (ruling L7) What a person decided, in the order it happened: the
+        # words of the decision are the person's own.
+        "decisions": [
+            {
+                "id": str(decision.id),
+                "command": decision.command,
+                "model_call_id": (
+                    None if decision.model_call_id is None else str(decision.model_call_id)
+                ),
+                "amount_usd": text(decision.amount_usd),
+                "reason": decision.reason,
+                "actor": decision.actor,
+                "created_at": decision.created_at.isoformat(),
+            }
+            for decision in BudgetDecision.objects.order_by("created_at")
         ],
     }
 

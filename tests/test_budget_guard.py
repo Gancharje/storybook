@@ -691,6 +691,32 @@ def test_the_stage_of_a_call_is_kept_even_where_no_stage_cap_is_configured(caps)
     assert budget.current().stages["documented_fix_reserve"]["spent_usd"] == "0.01000000"
 
 
+def test_a_call_of_a_job_names_the_operation_for_its_stage_when_no_one_set_one(caps, trip):
+    """(ruling L11) A call names its stage: the job's operation when the
+    caller set none, so that the stage accounting of the ledger groups what
+    no development stage named. A call of no job keeps no stage."""
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="b" * 64,
+        max_attempts=3,
+    )
+    guard = budget.BudgetGuard()
+    call = row(job=job)
+    guard.reserve(call)
+
+    kept = ModelCall.objects.get(pk=call.pk)
+    assert kept.stage == "l5_review"
+    assert budget.current().stages["l5_review"]["reserved_usd"] == budget.text(
+        budget.reserved_amount(call.estimated_cost_usd)
+    )
+
+    plain = row()
+    guard.reserve(plain)
+    assert ModelCall.objects.get(pk=plain.pk).stage == ""
+
+
 def test_a_stage_is_a_label(caps):
     with pytest.raises(ValueError), budget.stage("a trip to the sea"):
         pass

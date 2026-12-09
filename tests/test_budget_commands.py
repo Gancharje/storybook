@@ -159,6 +159,55 @@ def test_the_report_of_an_untouched_ledger_prints_zeros(caps):
     assert "calls:  logical 0  paid attempts 0  accepted 0" in text
 
 
+def test_the_report_lists_the_decisions_a_person_made_in_the_order_they_happened(caps):
+    """(ruling L7) What a person decided stands in the report: the command,
+    the call it named, the figure, who and why -- in the JSON and in the text
+    a terminal shows, in the order it happened."""
+    scenario()
+    timed_out = ModelCall.objects.get(provider_request_id="req_c1")
+    refused = ModelCall.objects.get(provider_request_id="req_b1")
+    run(
+        "budget_resolve", str(timed_out.id), "--uncharged",
+        "--reason", "Provider lists no such request",
+    )
+    run(
+        "budget_resolve", str(refused.id), "--actual-usd", "1.00",
+        "--reason", "The figure of the provider's own account",
+    )
+    run("budget_unfreeze", "--reason", "Checked against the provider's usage report")
+
+    report = json.loads(run("budget_report", "--json"))
+
+    assert [decision["command"] for decision in report["decisions"]] == [
+        "resolved_uncharged",
+        "resolved_at_figure",
+        "unfrozen",
+    ]
+    assert [decision["reason"] for decision in report["decisions"]] == [
+        "Provider lists no such request",
+        "The figure of the provider's own account",
+        "Checked against the provider's usage report",
+    ]
+    assert report["decisions"][0]["model_call_id"] == str(timed_out.id)
+    assert report["decisions"][0]["amount_usd"] is None
+    assert report["decisions"][1]["amount_usd"] == "1.00000000"
+    assert report["decisions"][1]["model_call_id"] == str(refused.id)
+    assert report["decisions"][2]["model_call_id"] == str(refused.id)
+    assert all(decision["actor"] == budget.who() for decision in report["decisions"])
+    assert all(decision["id"] and decision["created_at"] for decision in report["decisions"])
+
+    text = run("budget_report")
+
+    lines = text.splitlines()
+    start = lines.index("decisions:")
+    decision_lines = lines[start + 1 : start + 4]
+    assert "Provider lists no such request" in decision_lines[0]
+    assert str(timed_out.id) in decision_lines[0] and budget.who() in decision_lines[0]
+    assert "The figure of the provider's own account" in decision_lines[1]
+    assert "1.00000000" in decision_lines[1]
+    assert "Checked against the provider's usage report" in decision_lines[2]
+
+
 # --- budget_reconcile ----------------------------------------------------------------------
 
 
@@ -194,13 +243,18 @@ def test_resolve_ends_an_unknown_call_at_the_figure_and_writes_who_and_why(caps)
     lost = ModelCall.objects.get(provider_request_id="req_c1")
     other = ModelCall.objects.get(provider_request_id="req_b1")
 
-    out = run("budget_resolve", str(lost.id), "--actual-usd", "0.002")
+    # (ruling L7) The reason is required for every manual move.
+    with pytest.raises(CommandError, match="--reason"):
+        run("budget_resolve", str(lost.id), "--actual-usd", "0.002")
+    out = run(
+        "budget_resolve", str(lost.id), "--actual-usd", "0.002", "--reason", "Figure of the provider"
+    )
 
     assert f"resolved {lost.id} at 0.00200000" in out
     (decision,) = BudgetDecision.objects.all()
     assert decision.command == Decision.RESOLVED_AT_FIGURE
     assert decision.model_call_id == lost.id and decision.amount_usd == D("0.002")
-    assert decision.actor == budget.who() and decision.reason == ""
+    assert decision.actor == budget.who() and decision.reason == "Figure of the provider"
     assert str(decision.id) in out and decision.actor in out
     kept = ModelCall.objects.get(pk=lost.pk)
     assert (kept.status, kept.actual_cost_usd) == ("failed", D("0.002"))
@@ -238,12 +292,12 @@ def test_resolve_refuses_what_is_not_a_decision_and_changes_nothing(caps):
     lost = ModelCall.objects.get(provider_request_id="req_c1")
     before = money_of(budget.current())
     cases = [
-        ([str(lost.id)], "exactly one"),
-        ([str(lost.id), "--uncharged", "--actual-usd", "0.02"], "exactly one"),
-        (["not-an-id", "--uncharged"], "not the id"),
-        ([str(lost.id), "--actual-usd", "much"], "decimal number"),
-        ([str(lost.id), "--actual-usd", "-1"], "non-negative"),
-        ([str(lost.id), "--actual-usd", "0.123456789"], "eight places"),
+        ([str(lost.id), "--reason", "why"], "exactly one"),
+        ([str(lost.id), "--uncharged", "--actual-usd", "0.02", "--reason", "why"], "exactly one"),
+        (["not-an-id", "--uncharged", "--reason", "why"], "not the id"),
+        ([str(lost.id), "--actual-usd", "much", "--reason", "why"], "decimal number"),
+        ([str(lost.id), "--actual-usd", "-1", "--reason", "why"], "non-negative"),
+        ([str(lost.id), "--actual-usd", "0.123456789", "--reason", "why"], "eight places"),
         ([str(lost.id), "--uncharged", "--reason", "found: " + "q" * 24], "credential"),
         ([str(lost.id), "--uncharged", "--reason", "x" * 201], "200 characters"),
     ]
@@ -285,7 +339,9 @@ def test_resolve_above_the_estimate_freezes_and_says_so(caps):
     scenario()
     lost = ModelCall.objects.get(provider_request_id="req_c1")
 
-    out = run("budget_resolve", str(lost.id), "--actual-usd", "0.5")
+    out = run(
+        "budget_resolve", str(lost.id), "--actual-usd", "0.5", "--reason", "The provider's own figure"
+    )
     listed = run("budget_reconcile")
 
     assert "spending is frozen" in out and "budget_unfreeze" in out

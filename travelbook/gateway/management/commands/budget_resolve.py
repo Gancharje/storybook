@@ -3,11 +3,12 @@
 ``python manage.py budget_resolve <model_call_id> --uncharged --reason "<why>"``.
 
 ``--actual-usd`` is the figure of the provider for that request. ``--uncharged``
-is the documented decision that nothing was charged: it needs the reason. The
+is the documented decision that nothing was charged. Either way the reason is
+required (ruling L7): what a person did stands with why it was done. The
 estimate the ledger held stops being held and the figure becomes spent; an
-actual above the estimate freezes spending, as after any call. The call's row
-is written with the figure, and a decision keeps who ran the command, when and
-why. Nothing is released without this command.
+actual above the reservation freezes spending, as after any call. The call's
+row is written with the figure, and a decision keeps who ran the command, when
+and why. Nothing is released without this command.
 """
 
 import uuid
@@ -30,9 +31,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--uncharged",
             action="store_true",
-            help="the decision that nothing was charged; needs --reason",
+            help="the decision that nothing was charged",
         )
-        parser.add_argument("--reason", default="", help="why, in a few words")
+        parser.add_argument("--reason", required=True, help="why, in a few words")
 
     def handle(self, *args, **options):
         given = (options["actual_usd"] is not None) + bool(options["uncharged"])
@@ -44,7 +45,9 @@ class Command(BaseCommand):
             raise CommandError("model_call_id is not the id of a model call.") from None
         try:
             actual = None if options["uncharged"] else budget.money(options["actual_usd"])
-            reason = budget.reason_text(options["reason"], required=bool(options["uncharged"]))
+            # (ruling L7) The reason is required for every manual move: what
+            # a person did stands with why it was done.
+            reason = budget.reason_text(options["reason"], required=True)
         except ApiError as error:
             raise CommandError(error.message) from None
         try:

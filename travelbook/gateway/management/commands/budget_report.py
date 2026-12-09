@@ -55,6 +55,15 @@ def as_text(report: dict[str, Any]) -> str:
         f"{'unknown':>7} {'median ms':>9} {'slow':>7} {'in/out/reason':>16} "
         f"{'estimated':>12} {'computed':>12} {'provider':>12} {'held':>12}  failures"
     )
+    if report["decisions"]:
+        lines.append("decisions:")
+        for decision in report["decisions"]:
+            amount = "-" if decision["amount_usd"] is None else decision["amount_usd"]
+            lines.append(
+                f"  {decision['created_at'][:19]}  {decision['command']}  {amount}  "
+                f"model call {decision['model_call_id'] or '-'}  by {decision['actor']}: "
+                f"{decision['reason']}"
+            )
     for group in report["by_operation_and_model"]:
         tokens = group["tokens"]
         counted = f"{tokens['input']}/{tokens['output']}/{tokens['reasoning']}"
