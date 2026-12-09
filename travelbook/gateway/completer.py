@@ -831,7 +831,14 @@ class _Completer:
         guard is told) and the new call is refused ``outcome_unknown``, not
         retryable; a row that was never started is settled ``failed`` at
         the known cost of 0, the guard told as for any end, and the call
-        goes on -- it is not an attempt."""
+        goes on -- it is not an attempt.
+
+        A sent row that already stands of unknown fate -- the answer was
+        lost, and no person has ended the hold -- blocks the next paid
+        attempt the same way (PR-30): no second paid call of the logical
+        call is made without the ledger's verdict. The person ends the hold
+        (``budget_resolve``); the row then stands at a known cost, and the
+        next attempt of the call -- within its two -- may be paid."""
         if job is None:
             return 1, PAID_ATTEMPTS
         previous = list(
@@ -933,6 +940,16 @@ class _Completer:
             if row.started_at is not None
             and not (row.status == Status.FAILED and row.error_category in NOT_RUN)
         ]
+        unknown = [row for row in sent if row.status == Status.UNKNOWN]
+        if unknown:
+            # (PR-30) A sent attempt of this call stands of unknown fate: the
+            # provider was asked and the answer never came, and no person has
+            # ended the hold yet. No second paid call is made until the
+            # ledger's verdict -- the person ends the call (budget_resolve)
+            # and then asks the job again. The refusal is the one a sent row
+            # that was never answered reads as: outcome_unknown, the row
+            # named, nothing written and nothing asked.
+            raise api_error(TIMEOUT, unknown[-1], job_id=job_id)
         if len(sent) >= PAID_ATTEMPTS:
             # 422: the service refuses the call itself, so the runner ends the
             # job failed once and never asks it again on its own. (Not a 409:
