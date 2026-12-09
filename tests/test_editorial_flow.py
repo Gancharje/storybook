@@ -31,7 +31,7 @@ from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db
 
-DONE, FAILED, QUEUED, STALE = "succeeded", "failed", "queued", "stale"
+DONE, FAILED, QUEUED, STALE, RUNNING = "succeeded", "failed", "queued", "stale", "running"
 
 
 @pytest.fixture(autouse=True)
@@ -890,6 +890,35 @@ def test_the_state_reads_a_block_from_the_rows_when_the_runner_reports_as_main_d
     state = services.manuscript_state(theirs)
     assert (state["status"], state["blocked"]["proven"]) == ("blocked", False)
     assert [row["code"] for row in state["blocked"]["issues"]] == ["contradiction"]
+
+
+def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
+    """The runner answers for every operation of the trip; the manuscript's
+    state is this flow's alone: a foreign job that failed is no failed step,
+    is not retried by the trip's retry, and a foreign job running beside the
+    plan changes nothing of what the page says."""
+    foreign = stands.queue.enqueue(trip, operation="analyze", revision=1)[0]
+    foreign.status = FAILED
+    foreign.error = {"code": "throttled", "message": "The model is busy."}
+    foreign.error_code = "throttled"
+    foreign.retryable = True
+    foreign.finished_at = foreign.created_at
+    state = flow.flow_status(trip)
+    assert state == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    with pytest.raises(ApiError) as caught:
+        services.retry_failed(trip)
+    assert (caught.value.status, caught.value.details.get("reason")) == (
+        409,
+        "nothing_to_retry",
+    )
+    assert stands.queue.retried == []
+    # A foreign job running beside the plan: the plan is what the page names.
+    run = Run(stands, Material(world, trip))
+    run.plan(run.material.plan)
+    job = run.start()
+    job.status = RUNNING
+    state = flow.flow_status(run.trip)
+    assert (state["status"], state["step"], state["failed"]) == ("running", "l5_plan", None)
 
 
 def test_two_overlapping_first_writes_still_ask_for_the_review(runner):
