@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-06 is merged (`98e22a0`, https://github.com/Gancharje/storybook/pull/31). PR-07 — the budget guard and the limiter — on `tb/pr-07-budget-telemetry`: the lane is rebased onto `main` (`4cd4636`), its third round — the fifteen lows of the second review (MERGE, `zcode-env/reviews/pr-07-lows-v1.md`, rulings V1–V14) — is committed on the lane, one commit per ruling, each with its tests, and its fourth round — the two defects the Lead's live run of 2026-12-09 found on that round's head `09a557b` (a re-run against one anchor crashed on a duplicate record key before any paid call; the vision instruction named four of the five fields it demanded) — is closed as rulings G1–G3, one commit each (`c33a798`, `59bd778`, `3724a22`), tests red first (see `docs/evidence/pr-07/README.md`, section 1). What remains before the squash: the Lead pushes and reads CI, runs the live gate again on the final head (`gateway_probe --live --stage PR-07 --trip <anchor> --model google:gemma@4-31b --model deepseek:v4@flash`), writes the ledger entry, and merges PR #45. Next in the order of the index: PR-07, PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
+PR-07 — the budget ledger and guard, the limiter, the live gate — is merged (its squash is `df872d1` on `main`, https://github.com/Gancharje/storybook/pull/45), and the pull request of the hour is its small follow-up fix, #47 on `fix/jobs-heartbeat-clock` (lane `lanes/F1`), whose second round — the rulings S1, S2 and S5 of its review, one commit each, red first — is committed at `45a8507`. Next in the order of the index: PR-08, PR-09, PR-10, PR-11, PR-12. The modules below are written ahead of their turn and are merged only in that order.
 
 ## Completed PRs with evidence
 
@@ -29,6 +29,7 @@ PR-06 is merged (`98e22a0`, https://github.com/Gancharje/storybook/pull/31). PR-
 | PR-05 Durable jobs, revision and retry primitives | `3a474a8` | https://github.com/Gancharje/storybook/pull/29 | run 47709656802 green on the final head `89654d4` (six checks); the first run, 47694227984, green before the review |
 | CI: the test job fetches the pinned fonts | `bc1b624` | https://github.com/Gancharje/storybook/pull/30 | run on `main` green |
 | PR-06 Runware gateway and offline adapter | `98e22a0` | https://github.com/Gancharje/storybook/pull/31 | run 48161166650 green on the final head `aca0769` (six checks); `main` run 48166452100 green (1610 passed, 3 skipped; coverage 96 %) |
+| PR-07 Budget ledger and guard, the limiter, the live gate | `df872d1` | https://github.com/Gancharje/storybook/pull/45 | green (six checks) at the squash, 2026-12-09, the Lead's merge; the live gate ran twice on the branch (runs 1 and 3 in `docs/evidence/pr-07/README.md`, section 1, 0.00023176 USD of the stage in `docs/budget-ledger.json`) |
 
 PR-06 in full, on its final state: four independent reviews on the stronger model; the last verdict is merge (no high, no medium, seven low). What it makes true: one paid call is one recorded attempt — a prepared row is held before any request, started or not, inside the timeout; the attempts of one logical call are counted per run; the row is settled once (failed, unknown, or at its known cost) and never by a raising settle; a worker that lost its lease is fenced before its next attempt; a validator fault is a code of its own; a PAID transport needs a guard structurally; nothing of a trip or a person is in a row or a log line. The offline adapter and the snapshot of models, prices and pins are unchanged. The seven lows are recorded and taken in PR-07, the next pull request on that file, before the gateway is used in production: two race windows of milliseconds around a never-started prepared row (a partial unique index on the live prepared rows; the settlement holds to `started_at IS NULL`), the naming of an expired started row, a log level, three tests, and PR-06's records completed. The live gate was not run for PR-06 alone: it runs once with PR-07's round, on the lane of PR-07. ADR-0035.
 
@@ -42,11 +43,11 @@ PR-03 in full, on its final state: one independent review (4 medium and 7 low fi
 
 Each module is written against the agreed contracts and committed on its branch. None of them is integrated: what each one waits for is named. A module moves to "Completed PRs with evidence" only when its pull request is merged.
 
-Heads and states as they stood on 2026-12-09 at about 01:00, while the fix rounds were running; every lane moves again before its merge.
+Heads and states as they stood when each row was last written — the lanes of the modules on 2026-12-09 at about 01:00, while the fix rounds were running, the fix of PR-07 later the same day; every lane moves again before its merge.
 
 | Module | Branch, pull request | State | Waits for |
 |---|---|---|---|
-| PR-07 Budget guard and limiter | `tb/pr-07-budget-telemetry`, https://github.com/Gancharje/storybook/pull/45 | the fourth round is committed on the lane at `3724a22` — the Lead's live run of 2026-12-09 on `09a557b` found two defects (run 2 against the same anchor crashed on the duplicate record key before any paid call; the vision instruction named four of the five fields it demanded) and they are closed as rulings G1–G3, one commit each, tests red first; the third round (V1–V14) and the first round stand before it; the live gate ran again on the final head `3c72ce6` (16:35, five paid calls, `"stopped": null`, the vision call `invalid_contract` under the complete instruction — carried to PR-08 and PR-32) and `docs/budget-ledger.json` carries 0.00023176 USD of stage PR-07 (`docs/evidence/pr-07/README.md`, section 1, and `live-gate.json`) | the Lead: CI on the final head, then the squash of PR #45 |
+| The follow-up fix of PR-07 (the heartbeat of the jobs proved on the clock of the jobs; a record names only the taken key) | `fix/jobs-heartbeat-clock`, https://github.com/Gancharje/storybook/pull/47 | the first round closed the two lows (`c4e9983`, `f954166`, `177af57`, `1ca34cd`); the second round — the review's rulings S1, S2 and S5, one commit each, red first — is committed at `45a8507`, and its records stand on top of it | the Lead: reads the diff, pushes, CI, merges PR #47 |
 | PR-08 L1 real visual analysis pipeline | `tb/pr-08-l1-analysis` at `eb793c5` before its fifth round, https://github.com/Gancharje/storybook/pull/7 | implemented; four reviews (the fourth: no high, one medium, seven low); the fifth round runs on the fast model with a defect CI found: Pillow searches the system's fonts by file name when a pinned font is missing, so one loader that never answers a system font is added | PR-07; then a rebase onto `main` |
 | PR-09 L2 thematic grouping | `tb/pr-09-l2-grouping` at `24045ff` (stacked on PR-08), https://github.com/Gancharje/storybook/pull/22 | implemented; four reviews, the last a merge verdict (no high, no medium, five low) | PR-08; a rebase round onto the final PR-08 takes the five lows |
 | PR-10 L3 funnel contracts and planner | `tb/pr-10-l3-planner` at `5d8fa89` before its fourth round, https://github.com/Gancharje/storybook/pull/27 | implemented; the plan's modules live in `interview`, where the architecture review puts L3 and L4; three reviews (the third: no high, two medium, fourteen low); the fourth round runs on the fast model and fixes the one subject rule of the plan and the session | PR-09 |
@@ -75,7 +76,7 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 
 | Working copy | Branch | Assignment now |
 |---|---|---|
-| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07: the fourth round (the Lead's live run of 2026-12-09, G1–G3) and the live gate on its final head are in, the ledger entry is written; CI on the final head and the squash of PR #45 are the Lead's |
+| `lanes/E3` | `tb/pr-07-budget-telemetry` | PR-07 is merged (`df872d1`); the working copy keeps the evidence of its rounds until it is no longer needed |
 | `lanes/B8` | `tb/pr-08-l1-analysis` | PR-08: the fifth fix round |
 | `lanes/B` | `tb/pr-09-l2-grouping` | PR-09: waits for PR-08 |
 | `lanes/B2` | `tb/pr-10-l3-planner` | PR-10: the fourth fix round |
@@ -101,7 +102,7 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 
 ## API models verified, limits, spend (no secrets)
 
-None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `deepseek:v4@flash`, `runware:400@4`, `alibaba:qwen-image@2.1-turbo` match the handoff snapshot (`docs/inventory.md`, section 5). Spend $0.00.
+None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `deepseek:v4@flash`, `runware:400@4`, `alibaba:qwen-image@2.1-turbo` match the handoff snapshot (`docs/inventory.md`, section 5). Spend $0.00023176, settled actual (`docs/budget-ledger.json`, four entries of the PR-07 live gate).
 
 ## Test results
 
@@ -171,13 +172,13 @@ python -I tools/check_engineering_kit.py .     engineering kit: PASS            
 
 ## Next precise action
 
-1. PR-07: the end of its fix round; CI on the pushed head; its pull request onto `main`; the live gate with the key outside the repository; the second review; merge.
+1. PR #47, the follow-up fix of PR-07: its records are in; the Lead reads the diff of `fix/jobs-heartbeat-clock`, pushes, reads CI, merges. Then the branch and its lane end.
 2. PR-08: the end of its fifth round, CI, the fifth review, a rebase onto `main`, merge. Then, in the order of the index: PR-09 → PR-10 → PR-11 → PR-12 → PR-13 → PR-14 → PR-15 → PR-16 …
 3. The fix rounds of the other lanes end; each gets its next review. PR-24 gets its integration round; PR-23 reads its CI. The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
 
 ## Runware budget ledger
 
-Authorized total $5.00 / settled actual $0.00 / estimated $0.00 / unknown $0.00 / reserved $0.00 / remaining $5.00. Per stage remaining: PR-07 $0.25, PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75. Reference: `docs/budget-ledger.json` (no raw prompts, photos or keys). The ledger is never reset between PRs or sessions.
+Authorized total $5.00 / settled actual $0.00023176 / estimated $0.00 / unknown $0.00 / reserved $0.00 / remaining $4.99976824. Per stage remaining: PR-07 $0.24976824, PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75. Reference: `docs/budget-ledger.json` (no raw prompts, photos or keys). The ledger is never reset between PRs or sessions.
 
 ## Model capability proof
 
