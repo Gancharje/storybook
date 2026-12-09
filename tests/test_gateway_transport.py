@@ -11,8 +11,11 @@ how what comes back is classified.
 import base64
 import json
 import logging
+import urllib.error
+import urllib.request
 import uuid
 from decimal import Decimal
+from email.message import Message
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -394,6 +397,136 @@ def test_a_redirect_is_an_answer_not_a_second_request(monkeypatch):
         made.complete(TEXT)
     assert caught.value.category == "protocol"  # an answer the API does not document
     assert len(provider.asked) == 1  # nothing was followed
+
+
+# --- The HTTP step of the image road: every hop asked the address rule ----------------------
+
+
+class _RedirectAnswer:
+    """The provider's first answer as a 302 to ``location``: the shapes the
+    redirect machinery of ``urllib`` reads from a response, nothing more."""
+
+    def __init__(self, url: str, location: str):
+        headers = Message()
+        headers["Location"] = location
+        self.url = url
+        self.code = 302
+        self.msg = "Found"
+        self._headers = headers
+
+    def info(self) -> Message:
+        return self._headers
+
+    def read(self, amount: int = -1) -> bytes:
+        return b""
+
+    def close(self) -> None:
+        pass
+
+
+class _RoadThatRedirects(urllib.request.BaseHandler):
+    """A stand-in for the road itself: it records every request it is asked
+    and answers each with the same 302 to ``location``."""
+
+    def __init__(self, location: str):
+        self.location = location
+        self.asked: list[str] = []
+
+    def default_open(self, req: urllib.request.Request) -> _RedirectAnswer:
+        self.asked.append(req.full_url)
+        return _RedirectAnswer(req.full_url, self.location)
+
+
+def _redirect_opener(location: str) -> tuple[urllib.request.OpenerDirector, _RoadThatRedirects]:
+    """One opener of the test: the scripted road, the processor that hands a
+    non-2xx answer to the error handlers, and the transport's redirect
+    handler -- the chain a redirect runs through, with no socket in it."""
+    road = _RoadThatRedirects(location)
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+    opener.add_handler(road)
+    opener.add_handler(transport._CheckedRedirect())
+    return opener, road
+
+
+def test_a_redirect_off_https_is_refused_and_no_second_request_is_made():
+    """``urllib`` follows a 30x on its own, with no look at the target. The
+    transport's redirect handler asks of every hop what the first request
+    was asked: a hop that is not https is refused before it is built."""
+    opener, road = _redirect_opener("http://provider.invalid/v1")
+    with pytest.raises(urllib.error.URLError, match="only over https"):
+        opener.open(urllib.request.Request(BASE, data=b"{}", method="POST"))
+    assert road.asked == [BASE]  # the provider's answer was read; nothing followed it
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://127.0.0.1/v1",
+        "https://10.0.0.1/v1",
+        "https://192.168.1.1/v1",
+    ],
+)
+def test_a_redirect_to_a_local_or_private_address_is_refused_the_same_way(location):
+    """The check of the first request is the check of every hop: a redirect
+    to a loop-back or private address is refused, not followed."""
+    opener, road = _redirect_opener(location)
+    with pytest.raises(urllib.error.URLError, match="local, private or reserved"):
+        opener.open(urllib.request.Request(BASE, data=b"{}", method="POST"))
+    assert road.asked == [BASE]
+
+
+def test_a_redirect_to_an_address_the_road_may_post_to_is_the_parents_request():
+    """A hop the address rule allows is the parent's to build: the handler
+    returns what ``urllib``'s own redirect handler returns for the same
+    hop -- the target, the method and the unverifiable mark it gives."""
+    first = urllib.request.Request(BASE, data=b"{}", method="POST")
+    newurl = "https://mirror.provider.invalid/v1"
+    headers = Message()
+    made = transport._CheckedRedirect().redirect_request(first, None, 302, "Found", headers, newurl)
+    parent = urllib.request.HTTPRedirectHandler().redirect_request(
+        first, None, 302, "Found", headers, newurl
+    )
+    assert made is not None
+    assert (made.full_url, made.get_method(), made.unverifiable) == (
+        parent.full_url,
+        parent.get_method(),
+        parent.unverifiable,
+    )
+
+
+def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monkeypatch):
+    """The step that posts opens with the module's own opener -- the one
+    whose redirect handler checks every hop -- and never with the global
+    ``urllib.request.urlopen``, which would follow a redirect unchecked."""
+
+    class Answer:
+        status = 200
+
+        def read(self, amount: int) -> bytes:
+            return b"{}"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    asked: list[tuple[str, float]] = []
+
+    class Opener:
+        def open(self, request, timeout=None):
+            asked.append((request.full_url, timeout))
+            return Answer()
+
+    def no_global_urlopen(*args, **kwargs):
+        raise AssertionError("the transport must open with its own opener, not the global urlopen")
+
+    monkeypatch.setattr(transport, "_opener", Opener())
+    monkeypatch.setattr(urllib.request, "urlopen", no_global_urlopen)
+    status, body = transport._urllib_post(BASE, {}, b"{}", 7.0)
+    assert (status, body) == (200, b"{}")
+    assert asked == [(BASE, 7.0)]  # the opener was the one asked, with the timeout
 
 
 # --- How what comes back is classified -----------------------------------------------------
