@@ -258,15 +258,20 @@ class ReviewInput:
 
 
 def text_hash(plan: EditorialPlan, in_force: Mapping) -> str:
-    """The hash of the text in force of a plan: which unit, which text spec
-    and the content hash of each component, in the order of the plan. It
-    changes when a text changes, and not when the same words are written
-    again: identical text is not reviewed again."""
+    """The hash of the text in force of a plan: which unit, which text spec,
+    the content hash of each component and what each block cites, in the
+    order of the plan. It changes when the words or the citations change:
+    a repair that only adds what it had to cite is reviewed on its own, for
+    the approval binds this hash to the text it names."""
     rows = [
         [
             str(unit_ref(unit)),
             [
-                [block.spec.local_id, block.component.content_hash]
+                [
+                    block.spec.local_id,
+                    block.component.content_hash,
+                    list(block.component.request.source_refs),
+                ]
                 for block in in_force[unit.pk].blocks.all()
             ],
         ]
