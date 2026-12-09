@@ -1,0 +1,521 @@
+"""The renderer of PR-28: the plan becomes the book's PDF, twice the same
+bytes, and what the card demands of the bytes holds.
+
+What is pinned here, one test each:
+
+* the determinism the card asks for (``the same plan renders
+  byte-for-byte the same twice``): two renders of one plan and its fills
+  are equal, byte for byte -- and a changed text changes the bytes;
+* the PDF is a real one: the page count and the page size of the proof
+  page (180 x 240 mm) are read back from the bytes with pypdf, the RU text
+  and the EN text are extracted from them, and every font the content
+  streams set text with is an embedded TrueType subset (``FontFile2``);
+* the glyph rule: a character the pinned face carries no glyph for is a
+  ``missing_glyph`` refusal, never a blank box;
+* the long words: a word wider than its slot is ``word_too_wide``, a text
+  needing more lines than the slot holds is ``too_many_lines`` -- refused,
+  never shrunk, never clipped;
+* the rasters: a ``cover`` crop of the placement's own shares draws the
+  cropped region (read back from the PDF's image objects), a ``contain``
+  draw keeps the whole source, a ``source_window`` shows the window's
+  region;
+* the vectors: a project SVG draws (its text is extracted from the page),
+  and a document that is not the writer's own subset is refused by name;
+* the ACTUAL pages: the colophon and the padding page draw (the stamp's
+  word in the book's language among the extracted text), the template's
+  label speaks the book's language, and no source id is printed on the
+  page.
+"""
+
+import io
+import re
+
+import pytest
+from PIL import Image
+from pypdf import PdfReader
+
+from tests.test_templates_matcher import a_candidate, pool_for
+from travelbook.artwork.capabilities import Profile
+from travelbook.publishing import library, matcher, planner, render, svgdraw
+
+PROFILE = Profile(("text", "photo", "montage", "cutout", "generated", "vector"))
+
+MM_PT = 72.0 / 25.4
+PAGE_W_PT = 180.0 * MM_PT
+PAGE_H_PT = 240.0 * MM_PT
+
+SVG_DOC = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+    '<rect x="1" y="1" width="58" height="28" fill="#f7f4ee" stroke="#32302c" stroke-width="0.4"/>'
+    '<path d="M5 15 H20 a3 3 0 1 0 -3 -5" fill="none" stroke="#a4553c" stroke-width="0.6"/>'
+    '<text x="30" y="18" font-family="Lato, Noto Serif, sans-serif" font-size="6" '
+    'text-anchor="middle" fill="#32302c">proben</text></svg>'
+)
+
+
+def whole_book(*units: planner.PlannedUnit) -> tuple[planner.BookPlan, dict[str, tuple]]:
+    """The units asked, wrapped into a whole book -- the plan needs exactly
+    one opening and one closing (AC20), and the pages they order are part
+    of what any render must draw. Returns the plan and the pools of every
+    unit, so fills can read the candidates' texts."""
+    pools: dict[str, tuple] = {}
+    opening = pool_for(library.template("P01"))
+    closing = pool_for(library.template("P02"))
+    pools["unit:opening"] = opening
+    for unit in units:
+        pools[unit.unit.id] = unit.candidates
+    pools["unit:closing"] = closing
+    book = planner.plan_book(
+        [
+            planner.PlannedUnit(
+                unit=matcher.Unit(id="unit:opening", kind="opening"), candidates=opening
+            ),
+            *units,
+            planner.PlannedUnit(
+                unit=matcher.Unit(id="unit:closing", kind="closing"), candidates=closing
+            ),
+        ],
+        cap=80,
+        profile=PROFILE,
+    )
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    return book, pools
+
+
+def svg_of(slot: library.Slot) -> str:
+    """A project drawing of the slot's own geometry, one labelled card."""
+    w, h = slot.rect.w, slot.rect.h
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:g}mm" height="{h:g}mm" '
+        f'viewBox="0 0 {w:g} {h:g}">'
+        '<rect x="1" y="1" width="'
+        f"{max(w - 2, 1):g}"
+        '" height="'
+        f"{max(h - 2, 1):g}"
+        '" fill="#f7f4ee" stroke="#32302c" stroke-width="0.4"/>'
+        f'<text x="{w / 2:g}" y="{h / 2:g}" font-family="Lato, Noto Serif, sans-serif" '
+        'font-size="6" text-anchor="middle" fill="#32302c">proben</text></svg>'
+    )
+
+
+def fills_for(book: planner.BookPlan, pools: dict, *, image_px=(3000, 2000)) -> dict:
+    """Every placed candidate's content: the sample text for a text type,
+    a plain picture for a raster, a drawing of the slot's own geometry for
+    a vector."""
+    candidates = {candidate.id: candidate for pool in pools.values() for candidate in pool}
+    fills = {}
+    for layout in book.layouts:
+        template = library.template(layout.template_id)
+        for placement in layout.placements:
+            if placement.candidate_id in fills:
+                continue
+            slot = template.find_slot(placement.slot_id)
+            assert slot is not None
+            if slot.is_raster:
+                fills[placement.candidate_id] = render.Fill(
+                    kind="raster", image=Image.new("RGB", image_px, (120, 140, 160))
+                )
+            elif slot.is_vector:
+                fills[placement.candidate_id] = render.Fill(kind="vector", svg=svg_of(slot))
+            else:
+                fills[placement.candidate_id] = render.Fill(
+                    kind="text", text=candidates[placement.candidate_id].text
+                )
+    return fills
+
+
+def invoked_fonts(pdf: bytes) -> dict:
+    """The fonts the content streams SET TEXT with: name -> whether the
+    resource is an embedded TrueType subset. ReportLab lists the default
+    Helvetica in the page resources and opens each page with its ``Tf``,
+    whether it draws with it or not; what counts is a text-showing operator
+    under the font."""
+    reader = PdfReader(io.BytesIO(pdf))
+    found = {}
+    for page in reader.pages:
+        data = page.get_contents().get_data().decode("latin-1")
+        resources = page["/Resources"]["/Font"]
+        current = None
+        used: set[str] = set()
+        pattern = r"/(F\d+(?:\+\d+)?)\s+[\d.]+\s+Tf|(\((?:[^()\\]|\\.)*\)\s*Tj|TJ)"
+        for match in re.finditer(pattern, data):
+            if match.group(1):
+                current = match.group(1)
+            elif current:
+                used.add(current)
+        for name in used:
+            font = resources[f"/{name}"].get_object()
+            descriptor = font.get("/FontDescriptor")
+            found[name] = (
+                str(font.get("/Subtype")) == "/TrueType"
+                and descriptor is not None
+                and "/FontFile2" in descriptor
+            )
+    return found
+
+
+def drawn_images(pdf: bytes) -> list[dict]:
+    """The image objects of the pages, with their pixel sizes."""
+    reader = PdfReader(io.BytesIO(pdf))
+    found = []
+    for page in reader.pages:
+        resources = page.get("/Resources", {})
+        for _name, ref in (resources.get("/XObject") or {}).items():
+            image = ref.get_object()
+            if image.get("/Subtype") == "/Image":
+                found.append({key: int(image[key]) for key in ("/Width", "/Height")})
+    return found
+
+
+# -- determinism -------------------------------------------------------------
+
+
+def test_two_renders_of_one_plan_are_the_same_bytes():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    fills = fills_for(book, pools)
+    first = render.render_book(book, fills=fills, language="ru")
+    second = render.render_book(book, fills=fills, language="ru")
+    assert first.pdf == second.pdf
+    assert len(first.pdf) > 1000
+
+
+def test_a_changed_text_changes_the_bytes():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    fills = fills_for(book, pools)
+    plain = render.render_book(book, fills=fills, language="ru")
+    changed = dict(fills)
+    for key, one in fills.items():
+        if one.text is not None:
+            changed[key] = render.Fill(kind="text", text=f"{one.text} ещё")
+            break
+    other = render.render_book(book, fills=changed, language="ru")
+    assert other.pdf != plain.pdf
+
+
+# -- the real PDF ------------------------------------------------------------
+
+
+def test_the_pdf_holds_the_plan_s_pages_at_the_proof_size():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    result = render.render_book(book, fills=fills_for(book, pools), language="ru")
+    reader = PdfReader(io.BytesIO(result.pdf))
+    assert len(reader.pages) == book.page_count
+    for page in reader.pages:
+        assert float(page.mediabox.width) == pytest.approx(PAGE_W_PT, abs=0.01)
+        assert float(page.mediabox.height) == pytest.approx(PAGE_H_PT, abs=0.01)
+
+
+def test_ru_and_en_text_are_extracted_from_the_bytes():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    fills = fills_for(book, pools)
+    russian = render.render_book(book, fills=fills, language="ru")
+    reader = PdfReader(io.BytesIO(russian.pdf))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Заголовок" in text
+    assert "История этой дороги" in text
+    english = render.render_book(book, fills=fills, language="en")
+    reader = PdfReader(io.BytesIO(english.pdf))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Journey" in text  # the stamp's EN word, a decoration of P03
+
+
+def test_every_font_the_pages_set_text_with_is_an_embedded_subset():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    result = render.render_book(book, fills=fills_for(book, pools), language="ru")
+    fonts = invoked_fonts(result.pdf)
+    assert fonts, "the pages set text"
+    assert all(fonts.values()), fonts
+    pinned = {
+        "lato/Lato-Regular.ttf",
+        "lato/Lato-Bold.ttf",
+        "lato/Lato-Italic.ttf",
+        "lato/Lato-BoldItalic.ttf",
+        "noto/NotoSerif-Regular.ttf",
+        "noto/NotoSerif-Bold.ttf",
+        "noto/NotoSerif-Italic.ttf",
+        "noto/NotoSerif-BoldItalic.ttf",
+    }
+    assert set(result.fonts) <= pinned
+
+
+# -- the glyph rule and the long words ---------------------------------------
+
+
+def a_story_book(doctor) -> tuple[planner.BookPlan, dict]:
+    """The whole book of one story unit pinned to S04, with the story's own
+    fill replaced by what ``doctor`` builds from the sample text."""
+    unit = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:story", kind="episode", preference=("S04",)),
+        candidates=pool_for(library.template("S04")),
+    )
+    book, pools = whole_book(unit)
+    fills = fills_for(book, pools)
+    story = next(
+        placement.candidate_id
+        for layout in book.layouts
+        if layout.unit_id == "unit:story"
+        for placement in layout.placements
+        if library.template(layout.template_id).find_slot(placement.slot_id).id == "story"
+    )
+    fills[story] = doctor(fills[story].text)
+    return book, fills
+
+
+def test_a_missing_glyph_is_a_refusal_never_a_blank_box():
+    book, fills = a_story_book(lambda text: render.Fill(kind="text", text=f"{text} 中"))
+    with pytest.raises(render.RenderRefusal) as caught:
+        render.render_book(book, fills=fills, language="ru")
+    assert caught.value.code == "missing_glyph"
+
+
+def test_a_word_wider_than_its_box_is_refused_not_shrunk():
+    book, fills = a_story_book(lambda _text: render.Fill(kind="text", text="Д" * 90))
+    with pytest.raises(render.RenderRefusal) as caught:
+        render.render_book(book, fills=fills, language="ru")
+    assert caught.value.code == "word_too_wide"
+
+
+def test_a_text_needing_more_lines_than_the_slot_holds_is_refused():
+    book, fills = a_story_book(
+        lambda _text: render.Fill(kind="text", text=" ".join(["слово слово слово"] * 120))
+    )
+    with pytest.raises(render.RenderRefusal) as caught:
+        render.render_book(book, fills=fills, language="ru")
+    assert caught.value.code == "too_many_lines"
+
+
+# -- the rasters -------------------------------------------------------------
+
+
+def a_hero_book() -> tuple[planner.BookPlan, dict[str, tuple]]:
+    """A book whose topic unit carries the A-family pool: the hero's cover
+    crop is a placement with its own cut."""
+    return whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:topic", kind="topic"),
+            candidates=pool_for(library.template("A01")),
+        )
+    )
+
+
+def test_cover_draws_the_placement_s_cut_region():
+    book, pools = a_hero_book()
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:topic")
+    hero_placement = next(
+        p
+        for p in layout.placements
+        if library.template(layout.template_id).find_slot(p.slot_id).is_raster
+        and p.slot_id == "hero"
+    )
+    assert hero_placement.cut is not None  # the matcher proved the crop
+    fills = fills_for(book, pools)
+    fills[hero_placement.candidate_id] = render.Fill(
+        kind="raster", image=Image.new("RGB", (3000, 2000))
+    )
+    result = render.render_book(book, fills=fills, language="ru")
+    drawn = drawn_images(result.pdf)
+    # ``cut`` is what the crop takes away; the drawn region is the rest.
+    expected_w = round(3000 * (1.0 - hero_placement.cut[0]))
+    expected_h = round(2000 * (1.0 - hero_placement.cut[1]))
+    assert any(
+        image["/Width"] == pytest.approx(expected_w, abs=2)
+        and image["/Height"] == pytest.approx(expected_h, abs=2)
+        for image in drawn
+    ), (drawn, hero_placement.cut)
+
+
+def test_contain_keeps_the_whole_source():
+    book, pools = a_hero_book()
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:topic")
+    hero_placement = next(p for p in layout.placements if p.slot_id == "hero")
+    fills = fills_for(book, pools)
+    fills[hero_placement.candidate_id] = render.Fill(
+        kind="raster", image=Image.new("RGB", (1200, 900)), fit="contain"
+    )
+    result = render.render_book(book, fills=fills, language="ru")
+    drawn = drawn_images(result.pdf)
+    assert any(image["/Width"] == 1200 and image["/Height"] == 900 for image in drawn)
+
+
+def test_a_window_shows_the_window_s_region():
+    panorama = a_candidate("pan-1", "V07", "scene")
+    title = a_candidate("title-1", "T01", "title")
+    caption = a_candidate("cap-1", "T03", "caption")
+    story = a_candidate("story-1", "T07", "story")
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:spread", kind="episode", preference=("P05",)),
+            candidates=(panorama, title, caption, story),
+        )
+    )
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:spread")
+    windowed = [p for p in layout.placements if p.window is not None]
+    assert windowed, "the spread's windows are placements of their own"
+    fills = fills_for(book, pools)
+    fills[panorama.id] = render.Fill(kind="raster", image=Image.new("RGB", (4000, 2000)))
+    result = render.render_book(book, fills=fills, language="ru")
+    drawn = drawn_images(result.pdf)
+    expected_w = round(4000 * windowed[0].window[2] * (1.0 - windowed[0].cut[0]))
+    assert any(image["/Width"] == pytest.approx(expected_w, abs=2) for image in drawn), drawn
+
+
+# -- the vectors -------------------------------------------------------------
+
+
+def a_map_book() -> tuple[planner.BookPlan, dict[str, tuple]]:
+    return whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:map", kind="topic", preference=("M01",)),
+            candidates=pool_for(library.template("M01")),
+        )
+    )
+
+
+def test_a_project_svg_draws_and_its_text_is_extracted():
+    book, pools = a_map_book()
+    fills = fills_for(book, pools)
+    result = render.render_book(book, fills=fills, language="ru")
+    reader = PdfReader(io.BytesIO(result.pdf))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "proben" in text
+
+
+def test_a_vector_of_another_geometry_than_the_slot_is_refused():
+    book, pools = a_map_book()
+    fills = fills_for(book, pools)
+    # the wrong drawing: the fixed 60 x 30 card, the map slot is 120 x 92
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:map")
+    wrong = next(
+        placement.candidate_id
+        for placement in layout.placements
+        if library.template(layout.template_id).find_slot(placement.slot_id).is_vector
+    )
+    fills[wrong] = render.Fill(kind="vector", svg=SVG_DOC)
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        render.render_book(book, fills=fills, language="ru")
+    assert caught.value.code == "svg_size"
+
+
+def _draw(canvas_box=(60.0, 30.0), document: str = SVG_DOC):
+    from reportlab.pdfgen.canvas import Canvas
+
+    buffer = io.BytesIO()
+    canvas = Canvas(buffer, pagesize=(canvas_box[0] * MM_PT, canvas_box[1] * MM_PT))
+    svgdraw.draw(canvas, document, 0.0, 0.0, canvas_box[0], canvas_box[1], _fonts(), prefix="probe")
+    canvas.save()
+
+
+_FONTS = None
+
+
+def _fonts():
+    global _FONTS
+    if _FONTS is None:
+        _FONTS = svgdraw.Fonts(render._resolve_family)
+    return _FONTS
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "x">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<script/><rect x="1" y="1" width="58" height="28"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<image x="1" y="1" width="10" height="10" xlink:href="https://example.com/x.png" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="30mm" viewBox="0 0 90 30">'
+        '<rect x="1" y="1" width="88" height="28"/></svg>',
+    ],
+    ids=["doctype", "script_element", "remote_image", "wrong_size"],
+)
+def test_a_document_that_is_not_the_writer_s_subset_is_refused_by_name(document):
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code
+
+
+# -- the ACTUAL pages --------------------------------------------------------
+
+
+def test_the_colophon_and_the_padding_pages_draw_their_own_hand():
+    # two middle units make the units' pages even; the colophon makes the
+    # count odd, and the padding page closes it (AC20)
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        ),
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:topic", kind="topic"),
+            candidates=pool_for(library.template("A01")),
+        ),
+    )
+    result = render.render_book(book, fills=fills_for(book, pools), language="ru")
+    by_index = {page.index: page for page in result.pages}
+    service_pages = [
+        by_index[page.index] for page in book.pages if page.role in ("service", "padding")
+    ]
+    assert len(service_pages) == 2
+    # the stamp's RU word is set on the colophon, in vector text
+    assert any("Путешествие" in page.texts for page in service_pages)
+    assert [page.template_id for page in service_pages] == ["P03", "P04"]
+
+
+def test_a_label_speaks_the_book_s_language():
+    title = a_candidate("title-1", "T01", "title")
+    scene = a_candidate("scene-1", "V08", "scene")
+    story = a_candidate("story-1", "T07", "story")
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:scene", kind="episode"),
+            candidates=(title, scene, story),
+        )
+    )
+    fills = fills_for(book, pools, image_px=(1200, 900))
+    russian = render.render_book(book, fills=fills, language="ru")
+    assert any("Сцена восстановлена как иллюстрация" in page.texts for page in russian.pages)
+    english = render.render_book(book, fills=fills, language="en")
+    assert any("Scene recreated as an illustration" in page.texts for page in english.pages)
+
+
+def test_no_source_id_is_printed_on_the_page():
+    book, pools = whole_book(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:story", kind="episode"),
+            candidates=pool_for(library.template("S04")),
+        )
+    )
+    result = render.render_book(book, fills=fills_for(book, pools), language="ru")
+    reader = PdfReader(io.BytesIO(result.pdf))
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    for candidate_id in (
+        placement.candidate_id for layout in book.layouts for placement in layout.placements
+    ):
+        assert candidate_id not in text
