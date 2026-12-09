@@ -1097,14 +1097,19 @@ runtime coordinate search.
    such.
 7. Distinctness is geometry: a layout's signature is its rectangles and
    roles, slot ids left out, and no two choices of one template share one.
-   A variant that is a pure removal of another must fill the vertical area
-   of what it omits (A07/`no_meta` passes -- the hero still spans the band
-   the meta slot omits; a padding variant on A05 is refused by the rule's
-   mutation test). The library counts 25 distinct usable layouts -- the ten
-   golden pages plus fifteen choices of PR-24 (V01 2, V02 3, A07 2, A08 2,
-   six single-variant pages) -- pinned once, here and in the count test;
-   the specification's target of 24 is for PR-23, PR-24 and PR-25 together,
-   and PR-25 raises the number.
+   A pure-subset choice is a distinct usable layout only while the area it
+   leaves uncovered is at most 1,200 mm2 -- measured in 2D, the union of
+   the other choice's slots minus this choice's (the amended D2 of the
+   fourth round). The bound's origin: the largest block a template of this
+   library omits by design is A07's meta block in `no_meta`, 52 x 20 mm =
+   1,040 mm2, and the bound is that block rounded up to a 60 x 20 one, so
+   `no_meta` stays; a padding variant on A05 and a blank-column variant on
+   A04 (the d1 column beside the hero left uncovered) are refused by the
+   rule's mutation tests. The library counts 25 distinct usable layouts --
+   the ten golden pages plus fifteen choices of PR-24 (V01 2, V02 3, A07 2,
+   A08 2, six single-variant pages) -- pinned once, here and in the count
+   test; the specification's target of 24 is for PR-23, PR-24 and PR-25
+   together, and PR-25 raises the number.
 8. The reference harness `tests/tools/contact_sheet.py` draws one
    low-resolution PNG per family into the directory the caller names (the
    documented command `python -m tests.tools.make_contact_sheets <dir>
@@ -1141,10 +1146,21 @@ of spec/04 (PR-25); the matcher that chooses among the declared variants
 and the reachability report (PR-25); V11, V12 and I04-I09 reach no slot of
 this library after this PR -- their pages are PR-25's; the decorations
 D01-D08 on these pages stay plain rules until the decor pass (PR-26); the
-contract line ranges leave titles at 4 lines (T10) while every title slot
-of the library, golden ones included, holds two -- a design deficit to
-record, not to paper over; every visual proof through the production
-renderer (PR-28).
+contract line ranges leave titles at 4 lines (T10) while the title slots
+hold two lines for the most part, three (S04.title, 38 mm) or four
+(A08.title_high, 56 mm), and the two episode titles of S06 one (20 mm
+each) -- a design deficit to record, not to paper over; every visual proof
+through the production renderer (PR-28).
+
+**Recorded for PR-28** (the fourth round's D5, measured on this library):
+
+- the other side of `contain`: on the contain slots a 3:2 photo fills 69 %
+  of V02.p1w, 53 % of V02.p2w, 57 % of V02.p3_wide and 54 % of a C02 row;
+  the rest of the band stays page background unless the matcher scales
+  (PR-25) or the renderer letterboxes;
+- a short title in A08's `title_high` (one or two lines at the pinned
+  title size) leaves 44 mm or 32 mm of the slot unused, above the rule at
+  y 86.
 
 ## ADR-0052 — The fixed template library: one record per template, its variants, and what it refuses
 
