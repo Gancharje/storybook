@@ -10,10 +10,14 @@ it; these take the real runner, so that the drift the stand-in cannot show
 shows here.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests import test_jobs_support as support
+from travelbook.core.errors import ApiError
 from travelbook.editorial import flow
+from travelbook.jobs import registry
 
 # The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
 # in the namespace of this module.
@@ -29,3 +33,17 @@ def test_flow_status_reads_the_runner_without_an_operation_argument(trip, broker
     support.queued(trip, flow.WRITE, revision=trip.current_revision)
     state = flow.flow_status(trip)
     assert (state["status"], state["step"], state["pending"]) == (flow.RUNNING, flow.WRITE, 1)
+
+
+def test_the_flow_handlers_are_registered_at_start_up(trip):
+    """The three handlers of the flow are registered with the registry of the
+    jobs from the ``ready`` of the app, in every process -- ``l5_write``
+    among them, which nobody registered before the flow came -- and the one
+    for ``l5_write`` is the flow's own unit handler, not the plan-only
+    writing handler of PR-17 (its refusal names the revision of the job)."""
+    for operation in flow.OPERATIONS:
+        assert operation in registry.registered(), operation
+    job = SimpleNamespace(trip=trip, payload={}, revision=trip.current_revision)
+    with pytest.raises(ApiError) as caught:
+        registry.handler_for(flow.WRITE)(job)
+    assert caught.value.message == flow.NO_PLAN
