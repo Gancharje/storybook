@@ -33,8 +33,9 @@ import math
 import os
 import socket
 import threading
+import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -175,9 +176,23 @@ class Heartbeat:
     checkpoints are fenced all the same. When the database does not answer,
     the lease may run out; the reconciler then gives the job to another
     worker, and this one is fenced.
+
+    The wait between two beats is the real ``time.sleep`` — unless another is
+    given, to the construction (``pause=...``) or to the class, where a test
+    gives one that moves the clock of the jobs instead of waiting on the wall
+    (``clock.py``): no beat of a test races a wall.
     """
 
-    def __init__(self, job_id, token: str, *, lease: timedelta | None = None):
+    pause = staticmethod(time.sleep)
+
+    def __init__(
+        self,
+        job_id,
+        token: str,
+        *,
+        lease: timedelta | None = None,
+        pause: Callable[[float], None] | None = None,
+    ):
         self.job_id = job_id
         self.token = token
         self.lease = lease_length() if lease is None else lease
@@ -186,6 +201,9 @@ class Heartbeat:
         self.interval = max(0.02, self.lease.total_seconds() / 3)
         self.lost = threading.Event()
         self._stop = threading.Event()
+        # Through the class, never the instance: a function there stays the
+        # plain callable it is, and none of the two is read as a method.
+        self._pause = type(self).pause if pause is None else pause
         self._thread = threading.Thread(
             target=self._loop, name=f"jobs-lease-{str(job_id)[:8]}", daemon=True
         )
@@ -203,7 +221,10 @@ class Heartbeat:
 
     def _loop(self) -> None:
         try:
-            while not self._stop.wait(self.interval):
+            while not self._stop.is_set():
+                self._pause(self.interval)
+                if self._stop.is_set():
+                    break
                 try:
                     kept = extend(self.job_id, self.token, lease=self.lease)
                 except Exception as error:

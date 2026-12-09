@@ -1166,26 +1166,57 @@ def test_the_backoff_uses_the_settings(monkeypatch, settings):
 # --- The heartbeat -----------------------------------------------------------------
 
 
-def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(trip, broker, handlers, monkeypatch):
-    """With the real clock, for less than a second: the lease lasts 0.3 s and
-    the handler runs for 0.6 s. Without a heartbeat the reconciler would take
-    the job back at 0.4 s; with it there is nothing to take."""
+def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
+    trip, broker, handlers, frozen, monkeypatch
+):
+    """On the clock of the jobs: the lease lasts 0.3 s and the handler runs
+    on over 0.6 s of it. Without a heartbeat the reconciler would take the
+    job back past 0.4 s; with it there is nothing to take. The beats move the
+    clock themselves -- the pause of the heart is the step of the clock -- so
+    the heart, the handler and the reconciler keep one clock, and no wall is
+    raced."""
     monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
+
+    def beat(seconds: float) -> None:
+        """One wait of the heart: the clock moves by it, and the machine
+        yields once, so the handler's thread and the test have their turn."""
+        frozen.advance(seconds)
+        time.sleep(0.001)
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", beat)
     seen = {}
+    inside = threading.Event()  # the handler is in, under the lease
+    passed = threading.Event()  # the reconciler has run; the handler may end
 
     def handler(job):
         seen["first"] = Job.objects.get(pk=job.pk).lease_expires_at
-        time.sleep(0.6)
-        seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+        # A beat writes the expiry of its own moment on the job: this goes on
+        # only until one has moved the lease past 0.55 s -- the heart is
+        # keeping it, read from the database and not waited out on the wall.
+        # Bounded, so that a broken heart ends the test instead of hanging it.
+        limit = time.monotonic() + 10
+        while time.monotonic() < limit:
+            seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+            if seen["last"] > seen["first"] + timedelta(seconds=0.25):
+                break
+            time.sleep(0.001)
+        inside.set()
+        passed.wait(10)
         return {"ok": True}
 
     operation = handlers(handler)
     job = support.queued(trip, operation)
     worker = support.in_background(lambda: tasks.run(str(job.pk)))
     try:
-        time.sleep(0.4)
-        seen["reconciled"] = reconcile.reconcile()
+        # Longer than the bound of the handler's wait, so that a heart that
+        # never moves the lease is reported by the handler's read and the
+        # assertions of the guarantee, not by this wait.
+        assert inside.wait(30), "the handler never came in under the lease"
+        # The moment the reconciler would have taken the job back: a tenth
+        # past the expiry the claim wrote (0.3 s), while the handler runs.
+        seen["reconciled"] = reconcile.reconcile(now=seen["first"] + timedelta(seconds=0.1))
     finally:
+        passed.set()
         worker.join(10)
     assert worker.outcome == SUCCEEDED, worker.outcome
     assert seen["reconciled"] == NOTHING
