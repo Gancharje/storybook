@@ -278,28 +278,26 @@ GOLDEN_DECOR = {
     ("C02", "rule_1"): (14, 52, 166, 52),
     ("I01P", "rule_1"): (14, 52, 166, 52),
     # The authored rules and decor slots of PR-25's pages (G5): a decor slot
-    # names the catalogue's decoration type it stands for; the frame of S08
-    # is its ruled rectangle [18.8, 62.8, 161.2, 217.2], authored as the four
-    # border lines, 3.2 mm clear of the story they surround (review v2, J3).
-    ("S07", "rule_1"): (14, 52, 166, 52),
+    # names the catalogue's decoration type it stands for and authors a BOX
+    # (K1) -- the rules keep their centre line and are 4 mm high; the frame
+    # of S08 is ONE slot with the box [18.8, 62.8, 161.2, 217.2], 3.2 mm
+    # clear of the story it surrounds (review v2, J3).
+    ("S07", "rule_1"): (14, 50, 166, 54),
     ("S07", "arrow"): (128, 28, 160, 44),
-    ("S08", "rule_1"): (14, 61, 166, 61),
-    ("S08", "frame_left"): (18.8, 62.8, 18.8, 217.2),
-    ("S08", "frame_top"): (18.8, 62.8, 161.2, 62.8),
-    ("S08", "frame_right"): (161.2, 62.8, 161.2, 217.2),
-    ("S08", "frame_bottom"): (18.8, 217.2, 161.2, 217.2),
-    ("I02P", "rule_1"): (14, 52, 166, 52),
-    ("I03P", "rule_1"): (14, 52, 166, 52),
-    ("M01", "rule_1"): (14, 61, 166, 61),
-    ("D01P", "rule_1"): (14, 61, 166, 61),
-    ("P02", "rule_1"): (22, 78, 94, 78),
+    ("S08", "rule_1"): (14, 59, 166, 63),
+    ("S08", "frame"): (18.8, 62.8, 161.2, 217.2),
+    ("I02P", "rule_1"): (14, 50, 166, 54),
+    ("I03P", "rule_1"): (14, 50, 166, 54),
+    ("M01", "rule_1"): (14, 59, 166, 63),
+    ("D01P", "rule_1"): (14, 59, 166, 63),
+    ("P02", "rule_1"): (22, 76, 94, 80),
     ("P02", "medallion"): (80, 40, 100, 60),
-    ("P03", "rule_1"): (22, 120, 158, 120),
+    ("P03", "rule_1"): (22, 118, 158, 122),
     ("P03", "stamp"): (130, 60, 158, 88),
-    ("P04", "rule_1"): (67, 108, 113, 108),
+    ("P04", "rule_1"): (67, 106, 113, 110),
     ("P04", "ribbon"): (40, 60, 140, 76),
     ("P01", "texture"): (14, 14, 166, 58),
-    ("P05", "dots"): (30, 188, 150, 188),
+    ("P05", "dots"): (30, 186, 150, 190),
 }
 
 # Family and density as the v0.3 reference carries them.
@@ -1066,6 +1064,8 @@ REFUSED_CASES = (
     ("bad_decor_type", "bad_decor_type"),
     ("decor_z_authored", "decor_z_authored"),
     ("decor_z_missing", "decor_z_missing"),
+    ("decor_needs_box", "decor_needs_box"),
+    ("frame_too_tight", "frame_too_tight"),
     ("memory_swapped", "memory_subject_conflict"),
     ("label_on_raster", "label_not_text"),
     ("label_over_photo", "label_not_over_generated"),

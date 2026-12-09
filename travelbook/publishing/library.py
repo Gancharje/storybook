@@ -42,6 +42,7 @@ file and the JSON path. The codes, each with its own test:
 ``bad_source_window``, ``same_asset_target_missing``, ``same_asset_needs_window``,
 ``overlapping_source_windows``, ``source_window_aspect``,
 ``bad_decor_type``, ``decor_z_authored``, ``decor_z_missing``,
+``decor_needs_box``, ``frame_too_tight``,
 ``service_kind_refused``, ``kinds_missing``,
 ``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
 ``empty_variant``, ``wrong_kind_member``, ``missing_template_file``,
@@ -694,6 +695,23 @@ def _crosses(decor: Rect, slot: Rect) -> bool:
     return x > EPS and y > EPS
 
 
+def _inside(rect: Rect, box: Rect) -> bool:
+    """Whether the rectangle lies wholly inside the box, its edges allowed
+    to touch the box's."""
+    return (
+        rect.x >= box.x - EPS
+        and rect.y >= box.y - EPS
+        and rect.right <= box.right + EPS
+        and rect.bottom <= box.bottom + EPS
+    )
+
+
+# The clearance a slot wholly inside a frame's box keeps from every edge of
+# the box (K1, J3's clearance): the frame is the one decoration drawn AROUND
+# content, and its ink leaves 0.45 mm to the inner line by this measure.
+FRAME_CLEARANCE_MM = 3.2
+
+
 def _layout_problems(slots, decorations, where: str, refuse) -> None:
     """The layout of one choice of slots on one page: what may overlap what,
     and what may be drawn over what. Text is never hidden and never covered
@@ -748,6 +766,27 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
                 )
     for decoration in decorations:
         for slot in slots:
+            # the frame is the one decoration drawn AROUND content (K1): a
+            # slot wholly inside its box keeps at least the clearance from
+            # every edge -- less is refused; a slot that crosses the box's
+            # edge is refused as any decoration is below; a slot wholly
+            # outside it is free. No other type gets the exception.
+            if decoration.decor_type == "D03" and _inside(slot.rect, decoration.rect):
+                box = decoration.rect
+                clearance = min(
+                    slot.rect.x - box.x,
+                    box.right - slot.rect.right,
+                    slot.rect.y - box.y,
+                    box.bottom - slot.rect.bottom,
+                )
+                if clearance < FRAME_CLEARANCE_MM - EPS:
+                    refuse(
+                        "frame_too_tight",
+                        where,
+                        f"the slot {slot.id!r} keeps {clearance:.1f} mm of the frame "
+                        f"{decoration.id!r}, less than {FRAME_CLEARANCE_MM:g}",
+                    )
+                continue
             if not _crosses(decoration.rect, slot.rect):
                 continue
             if slot.is_text:
@@ -1249,6 +1288,18 @@ def _template_problems(
                 )
             if rect.w < -EPS or rect.h < -EPS or (rect.w <= EPS and rect.h <= EPS):
                 refuse("bad_decor_rect", f"{at}.rect_mm", "the decoration has no extent")
+                continue
+            # a decoration is an authored BOX (K1): a typed decor slot needs
+            # both extents above zero -- the drawing feeds on the box's size
+            # and the placement refuses a zero extent. An UNTYPED rule, the
+            # furniture of a page at its authored z, may still be a line.
+            if decoration.decor_type is not None and (rect.w <= EPS or rect.h <= EPS):
+                refuse(
+                    "decor_needs_box",
+                    at,
+                    f"the decor slot {decoration.id!r} of {decoration.decor_type} is a line: "
+                    "a typed decoration is drawn in a box and authors one",
+                )
                 continue
             if not rect.inside((0.0, 0.0, PAGE_MM[0], PAGE_MM[1])):
                 refuse("decor_outside_page", at, "the decoration lies outside the page")

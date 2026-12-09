@@ -23,7 +23,7 @@ PR-28 repeats every proof through the production renderer.
 
 import pytest
 
-from tests.test_templates_library import BOOK_IDS
+from tests.test_templates_library import BOOK_IDS, codes_of
 from tests.test_templates_topics import choice_ids, choices, contract_range
 from travelbook.artwork.graphics import RENDERERS
 from travelbook.catalog import registry
@@ -856,24 +856,103 @@ def test_every_choice_of_the_tiled_pages_spans_its_page_without_a_blank_band():
 
 def test_no_decoration_of_the_book_pages_runs_over_a_slot():
     """The rules of the authored pages sit between slots, never across one:
-    a line through set text would print through it. Under the catalogue's
-    layers (review v2, J2) no typed decor slot may hide beneath its z any
-    more, and the pages are authored so that nothing crosses: the frame of
-    S08 is its ruled rectangle's four border lines, 3.2 mm clear of the
-    story, the texture of P01 ends 6 mm above its title."""
-    from travelbook.publishing.library import _crosses
+    a line through set text would print through it. Every typed decor slot
+    is an authored BOX (K1); the frame of S08 is the one decoration drawn
+    AROUND content, so it is judged by the loader's clearance rule -- the
+    story keeps 3.2 mm from every edge of its box -- and every other
+    decoration keeps out of every slot's area; the texture of P01 ends
+    6 mm above its title."""
+    from travelbook.publishing.library import EPS, _crosses, _inside
 
     for template_id in BOOK_IDS:
         template = library.template(template_id)
         for page in template.pages:
             for decoration in page.decorations:
                 for slot in page.slots:
+                    if decoration.decor_type == "D03" and _inside(slot.rect, decoration.rect):
+                        box = decoration.rect
+                        clearance = min(
+                            slot.rect.x - box.x,
+                            box.right - slot.rect.right,
+                            slot.rect.y - box.y,
+                            box.bottom - slot.rect.bottom,
+                        )
+                        assert clearance >= 3.2 - EPS, (
+                            template_id,
+                            page.index,
+                            decoration.id,
+                            slot.id,
+                            clearance,
+                        )
+                        continue
                     assert not _crosses(decoration.rect, slot.rect), (
                         template_id,
                         page.index,
                         decoration.id,
                         slot.id,
                     )
+
+
+def _frame_document(template_id, slot_rect):
+    """One D03 frame box and one text slot at the given rect: the four
+    shapes the frame rule tells apart."""
+    return {
+        "version": "2",
+        "id": template_id,
+        "family": "test_case",
+        "description": "SYNTHETIC TEST ONLY: one D03 frame box and one text slot.",
+        "kinds": ["topic"],
+        "page_side": "either",
+        "page_count": 1,
+        "density": "low",
+        "style_version": "1",
+        "pages": [
+            {
+                "slots": [
+                    {
+                        "id": "story",
+                        "rect_mm": list(slot_rect),
+                        "accepted_pairs": [["T07", "story"]],
+                        "required": True,
+                        "z_index": 10,
+                        "style": "literary",
+                    }
+                ],
+                "decorations": [
+                    {
+                        "id": "frame",
+                        "kind": "frame",
+                        "rect_mm": [20, 60, 160, 216],
+                        "decor_type": "D03",
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def test_the_frame_is_judged_by_its_box(tmp_path):
+    """K1 (3): the frame is the one decoration drawn AROUND content, and no
+    other type gets the exception. A slot wholly inside its box keeps at
+    least 3.2 mm from every edge -- less is refused `frame_too_tight`; a
+    slot that crosses the box's edge is refused as any decoration is; a
+    slot wholly outside it is free."""
+    import json
+
+    cases = [
+        # (template id, the slot's rect, expected: None when it passes)
+        ("F98", (23.2, 63.2, 133.6, 149.6), None),  # 3.2 mm from every edge
+        ("F99", (22.0, 62.0, 136.0, 152.0), "frame_too_tight"),  # 2 mm
+        ("F93", (40.0, 50.0, 80.0, 50.0), "decor_over_text"),  # straddles the top edge
+        ("F94", (30.0, 20.0, 60.0, 20.0), None),  # wholly outside
+    ]
+    for template_id, slot_rect, expected in cases:
+        path = tmp_path / f"{template_id.lower()}_frame.json"
+        path.write_bytes(json.dumps(_frame_document(template_id, slot_rect)).encode("utf-8"))
+        if expected is None:
+            assert library.problems([path]) == (), (template_id, library.problems([path]))
+        else:
+            assert codes_of(path) == [expected], (template_id, codes_of(path))
 
 
 def test_the_cover_slots_of_the_book_pages_accept_only_honest_crops():
@@ -1476,43 +1555,12 @@ def test_the_book_fillability_tables_name_the_producers_of_every_slot():
 # -- the third review's rulings ----------------------------------------------
 
 
-def _typed_decor_groups(template, page):
-    """The typed decorations of one page, grouped for drawing: the border
-    lines of one ruled rectangle (the S08 frame) share the rectangle's
-    zone, everything else draws in its own rect."""
-    from travelbook.publishing.library import Rect
-
-    groups = []
-    lines: dict[tuple[str, str], list] = {}
-    for decoration in page.decorations:
-        if decoration.decor_type is None:
-            continue
-        zero = decoration.rect.w <= 1e-9 or decoration.rect.h <= 1e-9
-        if zero:
-            lines.setdefault((decoration.decor_type, decoration.kind), []).append(decoration)
-            continue
-        groups.append((decoration, decoration.rect))
-    for (_decor_type, _kind), members in lines.items():
-        xs = [v for d in members for v in (d.rect.x, d.rect.right)]
-        ys = [v for d in members for v in (d.rect.y, d.rect.bottom)]
-        zone = Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-        # a rule is a line: the drawing wants a canvas of some height, so a
-        # zero extent grows by 2 mm to each side and the ink is checked
-        # against the slots around it as it would print
-        if zone.w <= 1e-9:
-            zone = Rect(zone.x - 2.0, zone.y, zone.w + 4.0, zone.h)
-        if zone.h <= 1e-9:
-            zone = Rect(zone.x, zone.y - 2.0, zone.w, zone.h + 4.0)
-        groups.append((members[0], zone))
-    return groups
-
-
 def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
     """J2: the catalogue owns the layer. PR-21's own ``placement`` takes
-    every typed decor zone of the library at the catalogue's fixed z for
-    its type -- and refuses any other layer, so no template can raise a
-    frame over a photo by authoring a number. The border lines of the S08
-    frame place on their ruled rectangle's zone together."""
+    every AUTHORED typed decor slot of the library, ungrouped -- a
+    decoration is an authored box (K1), nothing derives one -- at the
+    catalogue's fixed z for its type, and refuses any other layer, so no
+    template can raise a frame over a photo by authoring a number."""
     from travelbook.artwork.decor.library import DECORS
     from travelbook.artwork.decor.placement import placement
     from travelbook.artwork.graphics.base import Refusal, Slot
@@ -1521,15 +1569,21 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
     for template_id in BOOK_IDS:
         template = library.template(template_id)
         for page in template.pages:
-            for decoration, zone in _typed_decor_groups(template, page):
-                slot = Slot(zone.w, zone.h, f"decor:{template_id}.{decoration.id}")
+            for decoration in page.decorations:
+                if decoration.decor_type is None:
+                    continue
+                slot = Slot(
+                    decoration.rect.w,
+                    decoration.rect.h,
+                    f"decor:{template_id}.{decoration.id}",
+                )
                 z = DECORS[decoration.decor_type].z_order
                 graphic = placement(decoration.decor_type, slot, z, None)
                 assert graphic.svg, (template_id, decoration.id)
                 with pytest.raises(Refusal):
                     placement(decoration.decor_type, slot, z + 1, None)
                 placed += 1
-    assert placed >= 12  # every typed decor zone of the pages PR-25 authors
+    assert placed >= 12  # every typed decor slot of the pages PR-25 authors
 
 
 def _ink_of(element):
@@ -1613,8 +1667,10 @@ def _region_enters_slot(region, slot):
 def test_the_typed_decor_ink_lies_outside_every_slot():
     """J3: the drawn INK of each typed decor slot, at its authored size and
     through PR-21's drawing functions, lies outside every slot of every
-    variant of its page. The one exception is the texture of P01 (D07),
-    which the catalogue puts beneath the slots it backs -- named here."""
+    variant of its page. A decoration is an authored box (K1): the ink is
+    drawn in the box the template authors, no grouping and no derived
+    zone. The one exception is the texture of P01 (D07), which the
+    catalogue puts beneath the slots it backs -- named here."""
     from tests.svg import parse as parse_svg
     from travelbook.artwork.decor.library import DECORS
     from travelbook.artwork.graphics.svg import Document
@@ -1622,7 +1678,10 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
     for template_id in BOOK_IDS:
         template = library.template(template_id)
         for page in template.pages:
-            for decoration, zone in _typed_decor_groups(template, page):
+            for decoration in page.decorations:
+                if decoration.decor_type is None:
+                    continue
+                zone = decoration.rect
                 found = DECORS[decoration.decor_type]
                 w, h = zone.w, zone.h
                 document = Document(w, h)

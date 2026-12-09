@@ -1,6 +1,6 @@
 D01 | template | supported | S07.arrow | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
 D02 | template | supported | P05.dots | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
-D03 | template | supported | S08.frame_left S08.frame_top S08.frame_right S08.frame_bottom | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
+D03 | template | supported | S08.frame | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
 D04 | template | supported | P02.medallion | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
 D05 | template | supported | P03.stamp | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
 D06 | template | supported | P04.ribbon | none by nature | template-owned: the matcher of PR-26 fills it, never the person's content
