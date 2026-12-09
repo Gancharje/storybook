@@ -1280,7 +1280,12 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
     evidence of the answers it did not cite yet -- one fact, one claim, more
     evidence. A claim that contradicts a claim in force does not erase it: it
     is written as its correcting claim (``knowledge.services.record_claim``
-    with ``supersedes``)."""
+    with ``supersedes``). What is in force decides which claim that is: a
+    claim another corrects is neither the one a repeat is counted against nor
+    the one a correction replaces -- the repeat and the supersedes follow the
+    link to the claim that stands, so a correction back to an earlier value
+    corrects the claim in force, and never enriches the one it stands
+    behind."""
     subject = writer.canonical(item["subject_ref"])
     scope = writer.canonical(item["scope_ref"])
     sources = [writer.canonical(ref) for ref in item["source_refs"]]
@@ -1290,12 +1295,10 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
         scope_ref=scope,
         predicate=item["predicate"],
     ).exclude(status=Claim.Status.RETRACTED)
+    superseded = set(held.exclude(supersedes=None).values_list("supersedes_id", flat=True))
+    in_force = [claim for claim in held.order_by("created_at", "id") if claim.pk not in superseded]
     same = next(
-        (
-            claim
-            for claim in held.order_by("created_at", "id")
-            if services._same_value(item["value"], claim.value)
-        ),
+        (claim for claim in in_force if services._same_value(item["value"], claim.value)),
         None,
     )
     if same is not None:
@@ -1306,7 +1309,7 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
     contradicted = next(
         (
             claim
-            for claim in held.order_by("-created_at")
+            for claim in reversed(in_force)
             if not services._same_value(item["value"], claim.value)
         ),
         None,
