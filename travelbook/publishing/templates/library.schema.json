@@ -121,7 +121,7 @@
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "rect_mm": {
-          "description": "The slot box [x, y, width, height] in millimetres, top-left origin -- not the two corners a decoration names.",
+          "description": "The slot box [x, y, width, height] in millimetres, top-left origin -- not the two corners a decoration names. A slot wholly inside the box of the frame decoration (D03), the one decoration drawn around content, keeps at least 3.2 mm from every edge of it (frame_too_tight).",
           "type": "array",
           "items": {"type": "number"},
           "minItems": 4,
@@ -162,7 +162,7 @@
         },
         "same_subject_as": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "same_asset_as": {
-          "description": "The id of the slot whose component this slot shows: two slots of one asset are two windows on it, not two components (the facing-page panorama). The loader refuses a name that is no slot of the template, and refuses overlapping windows in one asset group.",
+          "description": "The id of the slot whose component this slot shows: two slots of one asset are two windows on it, not two components (the facing-page panorama). The loader refuses a name that is no slot of the template, and refuses overlapping windows in one asset group. Both the bound slot and its target carry a source_window (same_asset_needs_window).",
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,39}$"
         },
@@ -197,9 +197,13 @@
       "required": ["id", "kind", "rect_mm"],
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
-        "kind": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
+        "kind": {
+          "description": "The drawing family the decoration names. With a decor_type the two name one drawing of the catalogue together; a kind that disagrees with its type is refused (bad_decor_kind).",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,29}$"
+        },
         "z_index": {
-          "description": "The authored layer of an UNTYPED rule. A typed decor slot (decor_type present) authors no z: its layer is the catalogue's fixed z-order, and an authored z is refused (decor_z_authored).",
+          "description": "The authored layer of an UNTYPED rule. A typed decor slot (decor_type present) authors no z: its layer is the catalogue's fixed z-order, and an authored z is refused (decor_z_authored). An untyped rule authors one -- a rule that names no decoration type and no z_index is refused (decor_z_missing).",
           "type": "integer",
           "minimum": 0,
           "maximum": 100
