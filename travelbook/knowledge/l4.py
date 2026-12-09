@@ -1511,7 +1511,10 @@ def extraction_state(trip) -> dict[str, Any]:
         for item in (named if isinstance(named, list) else [])
         if isinstance(item, dict) and isinstance(item.get("ref"), str)
     ]
-    waiting = [ref for ref in named_refs if ref not in covered_refs(trip, named_refs)]
+    # One read of each table, whatever the boundary named (M1): the covered set
+    # is hoisted, and the comprehension reads it -- not asked once per answer.
+    covered = covered_refs(trip, named_refs)
+    waiting = [ref for ref in named_refs if ref not in covered]
     last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at", "-pk").first()
     newest_applied = (
         Extraction.objects.filter(trip_id=trip.id, status=APPLIED)
