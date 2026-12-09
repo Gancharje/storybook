@@ -1528,6 +1528,35 @@ def test_no_public_function_leaves_a_request_queued_without_a_job(world, trip, r
     assert status_of(request) == "ready"
 
 
+def test_schedule_and_retry_are_not_public_on_the_services():
+    """The services' own moves are named by the doors that use them (E2):
+    ``schedule`` is the ask's move, ``retry`` the door back in's -- no public
+    name of either is left on the module, so no caller outside the doors can
+    move a request to queued without the job that makes it."""
+    assert "schedule" not in artwork.__all__ and "retry" not in artwork.__all__
+    assert getattr(artwork, "schedule", None) is None
+    assert getattr(artwork, "retry", None) is None
+    assert artwork._schedule.__name__ == "_schedule"
+    assert artwork._retry.__name__ == "_retry"
+
+
+def test_an_approved_request_that_cannot_be_made_leaves_no_job_row(world, trip, r):
+    """The ask makes the job before it locks the request: an approved request
+    that cannot be made gets the 409 under the lock, and the job it already
+    made is rolled back with the transaction -- no row is left for a worker
+    to pick up, and the request stays approved."""
+    approved = lifecycle.approve(trip, ask(trip, r, "V10", role="detail"))
+    ObjectCandidate.objects.filter(pk=Ref.parse(r["cup"]).id).update(active=False)
+    before = stored()
+    error = conflict(production.enqueue, trip, approved, (900, 600))
+    assert (error.status, error.retryable) == (409, False)
+    assert error.details["status"] == "approved"
+    assert ("$.payload.object_ref", "ref") in codes(error.details["problems"])
+    assert status_of(approved) == "approved"
+    assert Job.objects.filter(operation=production.OPERATION).count() == 0
+    assert Component.objects.count() == 0 and stored() == before
+
+
 def test_the_runner_makes_the_component_of_a_real_job(world, trip, r):
     """The whole road: the request scheduled, the job asked for, the runner
     claims it, the handler makes the file and fails the request's waiting,

@@ -1775,7 +1775,7 @@ def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
 
     # The production's own report ends it, and asks it again.
     assert artwork.fail(trip, spec).status == "failed"
-    assert artwork.retry(trip, spec).status == "queued"
+    assert artwork._retry(trip, spec).status == "queued"
     # The host hiding it ends it too, and an excluded request is final.
     assert lifecycle.exclude(trip, spec).status == "excluded"
     conflict(lifecycle.schedule, trip, spec)

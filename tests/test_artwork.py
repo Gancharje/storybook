@@ -1067,7 +1067,7 @@ def test_a_request_of_another_trip_is_a_mistake_of_the_caller(world, trip, r):
         artwork.availability,
         artwork._schedule,
         artwork.fail,
-        artwork.retry,
+        artwork._retry,
     ):
         with pytest.raises(ValueError, match="not a request of this trip"):
             function(other, story)
@@ -1104,9 +1104,9 @@ def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     assert artwork.availability(trip, photo, profile=photos).producible is False
     assert artwork.fail(trip, photo).status == "failed"
     assert artwork.fail(trip, photo).status == "failed"  # again: nothing
-    conflict(artwork.retry, trip, photo, profile=NO_FILES)  # not where none is made
+    conflict(artwork._retry, trip, photo, profile=NO_FILES)  # not where none is made
     assert ComponentRequest.objects.get(pk=photo.pk).status == "failed"
-    assert artwork.retry(trip, photo, profile=photos).status == "queued"
+    assert artwork._retry(trip, photo, profile=photos).status == "queued"
     with pytest.raises(ValueError, match="not a request of this trip"):
         artwork.fail(another_trip(), photo)
     assert ComponentRequest.objects.count() == 1
@@ -1115,7 +1115,7 @@ def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     own = lifecycle.approve(trip, ask(trip, r, "V01", description="One more photo."))
     assert artwork._schedule(trip, own).status == "queued"
     assert artwork.fail(trip, own).status == "failed"
-    assert artwork.retry(trip, own).status == "queued"
+    assert artwork._retry(trip, own).status == "queued"
     assert ComponentRequest.objects.count() == 2
 
 
@@ -1140,7 +1140,7 @@ def test_a_status_is_never_an_argument_of_the_lifecycle_in_artwork():
         artwork.materialize,
         artwork._schedule,
         artwork.fail,
-        artwork.retry,
+        artwork._retry,
     ):
         assert "status" not in inspect.signature(function).parameters, function.__name__
 

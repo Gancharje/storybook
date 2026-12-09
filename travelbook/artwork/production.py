@@ -638,7 +638,7 @@ def retry(
 ) -> tuple[jobs.Job, bool]:
     """The one door back in: a production that failed cannot be made to run
     again by the runner -- a retry of its job would find its request failed
-    and refuse it. Here the request moves to queued (``services.retry``,
+    and refuse it. Here the request moves to queued (``services._retry``,
     which says again what can be made) and the job of the place asked for is
     looked up first -- by the place as ``photos.place_of`` gives it, for a
     place above the type's longest side is stored reduced (a header asked as
@@ -663,7 +663,7 @@ def retry(
                 "A production is asked again when its request is failed.",
                 {"status": current.status},
             )
-        services.retry(trip, current, expected_revision=revision.number)
+        services._retry(trip, current, expected_revision=revision.number)
         earlier = jobs.Job.objects.filter(
             trip_id=trip.pk,
             operation=OPERATION,

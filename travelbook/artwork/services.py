@@ -289,7 +289,7 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     return lifecycle.fail(trip, request)
 
 
-def retry(
+def _retry(
     trip: Trip,
     request: ComponentRequest,
     *,
@@ -297,7 +297,9 @@ def retry(
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """failed → queued, for what can be made here and now, said again under
-    the lock as ``schedule`` says it."""
+    the lock as ``_schedule`` says it. The move is the door back in's own
+    (``production.retry``): no public door of this module moves a request to
+    queued without the job that makes it."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -325,5 +327,4 @@ __all__ = [
     "fail",
     "materialize",
     "reachability_report",
-    "retry",
 ]
