@@ -23,7 +23,6 @@ DROP_TRIGGER = "DROP TRIGGER IF EXISTS extraction_written_once ON knowledge_extr
 class Migration(migrations.Migration):
     dependencies = [
         ("knowledge", "0005_plan_funnels"),
-        ("trips", "0002_asset"),
     ]
 
     operations = [

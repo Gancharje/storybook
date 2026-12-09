@@ -11,7 +11,10 @@ in for by ``tests.l1.Gateway``, which runs the validators the layer gave it.
 No model is called.
 """
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from tests import l4 as mine
 from tests.l1 import Gateway
@@ -49,17 +52,22 @@ def book(trip):
 
 @pytest.fixture
 def registered(monkeypatch):
-    """The handler the runner runs for ``l4``, replaced by one the test
-    completes; what was registered is back when the test ends."""
-    before = dict(registry._handlers)
+    """The handler the runner runs for ``l4``, answered by the registry's own
+    lookup -- the public way in; the app's registration stands untouched, and
+    the test's handler is what ``handler_for("l4")`` says for as long as the
+    test runs."""
+    real = registry.handler_for
 
     def with_gateway(gateway):
-        registry._handlers["l4"] = l4_job.make_handler(gateway, model_id=mine.MODEL)
-        return registry._handlers["l4"]
+        handler = l4_job.make_handler(gateway, model_id=mine.MODEL)
+        monkeypatch.setattr(
+            registry,
+            "handler_for",
+            lambda operation: handler if operation == "l4" else real(operation),
+        )
+        return handler
 
     yield with_gateway
-    registry._handlers.clear()
-    registry._handlers.update(before)
 
 
 # --- What a call is given ------------------------------------------------------
@@ -126,7 +134,9 @@ def test_the_input_is_what_the_stores_hold(book):
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
-    [chunk] = l4.chunks(found)
+    split = l4.chunks(found)
+    assert split.refused == ()
+    [chunk] = split.chunks
     # One call for everything: the answers of the funnel and the story
     # together, which name no single funnel as the current one.
     assert len(chunk.entries) == 5
@@ -221,6 +231,50 @@ def test_the_same_input_asked_twice_makes_one_call(book):
     assert Extraction.objects.filter(trip=book.trip).count() == 1
 
 
+def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
+    """The answer of the chunk is kept with the job before it is written: a
+    worker that dies there is followed by a redelivery that reads the
+    checkpoint and applies it -- one paid call, one stored chunk."""
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+
+    def dying_apply(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(l4, "apply", dying_apply)
+    with pytest.raises(RuntimeError):
+        mine.run(book.trip, payload, gateway)
+    monkeypatch.undo()
+    row = Job.objects.get(trip=book.trip, operation="l4", status=Status.RUNNING)
+    kept = (row.result or {}).get("answers", {})
+    assert kept, "the answer of the chunk stands with the job"
+    assert gateway.calls == 1
+    # The redelivery reads the checkpoint and writes what was paid for.
+    again = Gateway(mine.response())
+    handler = l4_job.make_handler(again, model_id=mine.MODEL)
+    row = Job.objects.get(pk=row.pk)
+    result = handler(
+        mine.Job(trip=book.trip, payload=payload, revision=book.trip.current_revision).backed(row)
+    )
+    assert again.calls == 0
+    assert result["covered"] == 5
+    extraction = mine.applied(book.trip)
+    assert len(extraction.answer_refs) == 5
+
+
+def test_a_lost_lease_stops_the_run(monkeypatch, book):
+    """The lease is checked before every call: lost, the run stops -- nothing
+    more is paid, nothing is written by the worker that lost it."""
+    mine.walked(book)
+    gateway = Gateway(mine.response())
+    monkeypatch.setattr(jobs, "lease_is_ours", lambda job: False)
+    result = mine.run(book.trip, mine.payload_of(book), gateway)
+    assert result.get("stopped") == "lease_lost"
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).exists() is False
+
+
 def test_a_moved_revision_is_409_and_keeps_nothing(book):
     mine.walked(book)
     payload = mine.payload_of(book)
@@ -256,11 +310,8 @@ def test_the_handler_uses_the_completer_it_was_given_and_keeps_the_call(book):
 
 
 def test_the_state_of_the_extractions_as_it_moves(book):
-    assert l4.extraction_state(book.trip) == {
-        "pending": 0,
-        "failed": 0,
-        "last": None,
-    }
+    first = l4.extraction_state(book.trip)
+    assert (first["pending"], first["failed"], first["last"], first["job"]) == (0, 0, None, None)
     mine.walked(book)
     state = l4.extraction_state(book.trip)
     # The four answers of the funnel and the story of the example.
@@ -273,8 +324,10 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (state["pending"], state["failed"]) == (0, 0)
     assert (state["last"]["status"], state["last"]["covered"]) == ("applied", 5)
     assert state["last"]["failure"] is None
+    assert state["job"]["status"] == "running"
     # A story after the run waits; a failed run after it leaves it waiting
-    # behind a failure.
+    # behind a failure -- and an attempt on the clock keeps it merely
+    # waiting (A13 of the review).
     services.story(book.trip, text="Ещё.", idempotency_key=new_key())
     gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
     with pytest.raises(ApiError):
@@ -283,6 +336,25 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (state["pending"], state["failed"]) == (1, 1)
     assert state["last"]["status"] == "failed"
     assert state["last"]["failure"]["code"] == "provider_unavailable"
+    # The runner has put the retry on the clock: the job row of the attempt
+    # stands failed with a retry_after, as it does when the attempts are not
+    # used up.
+    Job.objects.filter(trip=book.trip, operation="l4", status=Status.RUNNING).update(
+        status=Status.FAILED,
+        retryable=True,
+        retry_after=timezone.now() + timedelta(minutes=5),
+        error="The provider did not answer.",
+        error_code="provider_unavailable",
+        lease_owner="",
+        lease_expires_at=None,
+        finished_at=timezone.now(),
+    )
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (1, 0)
+    assert state["job"]["status"] == "failed" and state["job"]["retry_after"] is not None
+    Job.objects.filter(trip=book.trip, operation="l4", status=Status.FAILED).update(
+        retry_after=None
+    )
     # The run that applies after the failure leaves nothing behind it.
     gateway = Gateway(mine.response())
     mine.run(book.trip, mine.payload_of(book), gateway)
@@ -295,6 +367,75 @@ def test_the_state_of_a_stopped_interview_names_the_waiting_story(book):
     services.stop(book.trip)
     services.story(book.trip, text=STORY, idempotency_key=new_key())
     assert l4.extraction_state(book.trip)["pending"] == 1
+
+
+# --- The boundary holds whatever the configuration says (A12 of the review) ----------
+
+
+def test_a_boundary_without_a_model_stores_the_answers_and_says_why(book, settings):
+    settings.RUNWARE_MODEL_L4 = ""
+    mine.walked(book)
+    before = mine.counts(book.trip)
+    state = mine.boundary(book)
+    # The raw answers stand, and no job was made: the state says why.
+    assert "RUNWARE_MODEL_L4" in state["reason"]
+    assert state["pending"] == 0
+    assert not Job.objects.filter(trip=book.trip, operation="l4").exists()
+    assert mine.counts(book.trip) == before
+    # With the model configured, the next boundary asks normally.
+    settings.RUNWARE_MODEL_L4 = "deepseek:v4@flash"
+    state = mine.boundary(book)
+    assert "reason" not in state
+    assert state["pending"] == 5
+
+
+def test_the_maker_builds_the_completer_once_lazily(book):
+    """The registry is given a maker: the completer is built at the first job
+    and once -- nothing of the gateway exists before a job asks for it."""
+
+    class Registry:
+        """The registry of the runner, as its docstring has it."""
+
+        def __init__(self):
+            self.handlers = {}
+
+        def register(self, operation, handler):
+            self.handlers[operation] = handler
+
+        def handler_for(self, operation):
+            return self.handlers[operation]
+
+    registry = Registry()
+    made = []
+
+    def make():
+        made.append(1)
+        return Gateway(mine.response())
+
+    l4_job.register_maker(registry, make, model_id=mine.MODEL)
+    assert made == [], "nothing is built at the registration"
+    handler = registry.handler_for("l4")
+    empty = {"answers": [], "spent_steps": 0, "stopped": False, "finished": True}
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+
+
+def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    read = mine.pending_of(book)
+    sent = l4.input_hash(read.entries)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, payload, gateway)
+    failure = mine.failed(book.trip)
+    # The hash names the chunk that was sent; the attempt names which call of
+    # the gateway's ledger was the refused one.
+    assert failure.input_hash == sent
+    assert failure.failure["attempt"] == 1
+    assert failure.failure["code"] == "provider_unavailable"
 
 
 # --- The runner: what a refused call and a second delivery mean ----------------------

@@ -632,15 +632,17 @@ def merge_memory(
     away: the original answer refs keep their place and order, the claims it
     linked stay linked, and a photo that was an event photo stays one. The
     summary, the priority and the visual constraints are the newest word of
-    the person about the episode: they are replaced when given, and stand as
-    they were when not.
+    the person about the episode: a non-empty one replaces what stood, and an
+    empty one -- or a field left out -- keeps what the memory holds.
 
     Every reference given must exist, be in force and belong to the trip, as
     ``record_memory`` reads them; the original of every answer given must be
-    readable, and its text is kept as evidence with the memory as its target.
-    Event photos and context photos do not overlap -- over what the memory
-    holds now and what is added to it together. 422 ``invalid_contract``
-    names every problem; 409 when the trip is not at ``expected_revision``.
+    readable, and its text is kept as evidence with the memory as its target
+    -- an answer the memory was made from already has its evidence row, and
+    no second one is written for it. Event photos and context photos do not
+    overlap -- over what the memory holds now and what is added to it
+    together. 422 ``invalid_contract`` names every problem; 409 when the trip
+    is not at ``expected_revision``.
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -668,11 +670,14 @@ def merge_memory(
                 "a photo is not both an event photo and a context photo",
             )
         _check_claims(trip, claims, problems, "$.claims")
-        if summary is not None:
+        # The newest word replaces what stood -- and only when there is a
+        # word: an empty one, or a field left out, keeps what the memory
+        # holds.
+        if summary:
             _text(summary, "$.summary", "summary", MEMORY_SUMMARY_MAX_LENGTH, problems)
-        if priority is not None and priority not in Priority.values:
+        if priority and priority not in Priority.values:
             problems.add("$.priority", "value", "priority is one of: " + ", ".join(Priority.values))
-        if visual_constraints is not None:
+        if visual_constraints:
             _texts(
                 visual_constraints,
                 "$.visual_constraints",
@@ -693,21 +698,29 @@ def merge_memory(
         if problems:
             raise refusal(problems)
 
+        # What the memory was made from already stands in its answers; their
+        # evidence rows stand too, and a second one is written only for what
+        # is new to the memory.
+        held = set(memory.original_answer_refs)
         memory.original_answer_refs = list(
             dict.fromkeys([*memory.original_answer_refs, *(str(ref) for ref in answers)])
         )
         memory.topic_refs = list(dict.fromkeys([*memory.topic_refs, *(str(ref) for ref in topics)]))
         memory.event_asset_ids = [*memory.event_asset_ids, *added_events]
         memory.context_asset_ids = [*memory.context_asset_ids, *added_contexts]
-        if visual_constraints is not None:
+        # The newest word of the person replaces what stood -- and only when
+        # there is a word: an empty one keeps what the memory holds.
+        if visual_constraints:
             memory.visual_constraints = list(visual_constraints)
-        if summary is not None:
+        if summary:
             memory.summary = summary
-        if priority is not None:
+        if priority:
             memory.priority = priority
         memory.save()
         memory.claims.add(*claims)
         for answer, text in originals.items():
+            if str(answer) in held:
+                continue
             _evidence(
                 trip,
                 revision,
