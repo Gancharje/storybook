@@ -1125,6 +1125,23 @@ def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
     assert (state["status"], state["step"], state["failed"]) == ("running", "l5_plan", None)
 
 
+def test_the_ask_of_the_jobs_is_narrowed_to_this_layer_s_steps(runner, monkeypatch):
+    """The runner holds every job of the trip; the manuscript's question asks
+    only for this flow's operations, so that a page view does not read the
+    rest. PR-05's ``jobs_of`` is asked for the same filter at the rebase."""
+    run = runner
+    seen = []
+    real = run.stands.jobs.jobs_of
+
+    def narrowed(trip, operation=None):
+        seen.append(operation)
+        return real(trip, operation)
+
+    monkeypatch.setattr(run.stands.jobs, "jobs_of", narrowed)
+    run.state()
+    assert seen and all(one == flow.OPERATIONS for one in seen)
+
+
 def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):
     """``flow_status`` honours the revision it is asked of: the jobs of the
     revision in force are nothing to a question about an earlier one, and

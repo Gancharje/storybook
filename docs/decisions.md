@@ -1386,7 +1386,10 @@ the report of the runner in the shape main gives -- `flow_status` reads the
 queue through the runner's `jobs_of(trip)`, filters `running`, `failed`,
 `latest` and every count by this layer's `OPERATIONS` (another operation's
 job is not the manuscript's state), and the counts of the state come from
-those rows, not from a `counts` of a payload. Main's jobs services replace
+those rows, not from a `counts` of a payload. The ask itself is narrowed in
+the question: `jobs_of` is called with this layer's operations, so that a
+page view does not read every job of the trip -- a filter by operation is
+asked for of PR-05's `jobs_of` at the rebase. Main's jobs services replace
 the hooks that are left; the review's integration list is the Lead's work
 at the rebase, item by item (here, as the review numbers them): 1. delete
 `editorial/idempotency.py` for `trips.idempotency_key`,
