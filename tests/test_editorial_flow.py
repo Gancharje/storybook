@@ -523,7 +523,7 @@ def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_
     (repair,) = run.repairs()
     assert (repair.payload["unit_ref"], repair.payload["must_cite"]) == (first, ["answer:a04"])
     assert [row["code"] for row in repair.payload["issues"]] == ["missing_protected"]
-    told = json.loads(run.model.prompts[-1].user)
+    told = json.loads([row for row in run.model.prompts if row.operation == "l5_write"][-1].user)
     assert told["must_cite"] == ["answer:a04"]
     found = Review.objects.order_by("number").first()
     [issue_found] = found.issues
@@ -533,9 +533,10 @@ def test_a_protected_source_no_text_cites_is_cited_by_the_repair_that_must_cite_
         ["answer:a04"],
     )
     # The repair cites the answer without changing the words of the text: the
-    # same text is not reviewed again, and the state says what still stands --
-    # nothing -- while the row keeps what the review said when it ran.
-    assert state["review"]["missing_protected"] == [] and state["review"]["number"] == 1
+    # citations are part of what a review reads (PR-18, fourth round), so the
+    # round asked its own review and the state reads that one -- nothing still
+    # missing -- while the first row keeps what it said when it ran.
+    assert state["review"]["missing_protected"] == [] and state["review"]["number"] == 2
     assert found.missing == ["answer:a04"] and before["ready"] is False
 
 
@@ -556,13 +557,17 @@ def test_a_repair_that_does_not_cite_what_it_must_fails_and_is_not_stored(world,
 
 def to_the_replan(run: Run) -> None:
     """Both units are repaired once for an issue of their own, and the repair
-    of the second unit leaves the protected answer out. The repairs write the
-    very words their review had read, so the same text is not asked again:
-    the review's own decision, read with its repairs made, sends the protected
-    answer to a new plan, which no unit may repair for."""
+    of the second unit leaves the protected answer out. That repair drops the
+    citation its review had read, so the text in force is another one and the
+    round asks its own review (PR-18, fourth round); that review's decision,
+    read with the repairs made, sends the protected answer to a new plan,
+    which no unit may repair for."""
     run.plan(run.material.plan, run.material.plan)
     to_a_written_book(run, second=citing_the_protected())
-    run.review(review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")))
+    run.review(
+        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
+        CLEAN,  # the round's own review, after the citation changed
+    )
     run.run(run.reviews()[0])
     both_repaired(run)
     for job in run.repairs():
@@ -587,18 +592,18 @@ def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_te
     run.drain()
     first_plan, second_plan = EditorialPlan.objects.order_by("number")
     (replan,) = [job for job in run.jobs("l5_plan") if "replan_of" in job.payload]
-    # The repairs wrote the very words their review had read: the same text is
-    # not reviewed again, so the review that asked for the new plan is the one
-    # review the first plan had.
-    (first_review,) = Review.objects.filter(plan=first_plan).order_by("number")
-    assert replan.payload == {"replan_of": str(first_review.id)}
+    # The repair of the second unit dropped the citation its review had read:
+    # that is another text, so the first plan's round asked its own review,
+    # and the review that asked for the new plan is that round's.
+    first_review, replans_round = Review.objects.filter(plan=first_plan).order_by("number")
+    assert replan.payload == {"replan_of": str(replans_round.id)}
     assert (second_plan.number, second_plan.supersedes_id) == (2, first_plan.id)
     assert replan.result["replan_of"] == replan.payload["replan_of"]
     state = run.state()
     assert (state["status"], state["ready"], state["plan"]["number"]) == ("ready", True, 2)
     assert state["rounds"]["replans"] == {"used": 1, "limit": 1}
     assert set(state["rounds"]["repairs"]["units"].values()) == {0}  # new units, none repaired
-    assert Review.objects.count() == 2 and EditorialPlan.objects.count() == 2
+    assert Review.objects.count() == 3 and EditorialPlan.objects.count() == 2
 
 
 def test_the_protection_removed_the_block_does_not_follow_to_the_next_revision(world, trip, stands):
@@ -919,6 +924,39 @@ def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
     job.status = RUNNING
     state = flow.flow_status(run.trip)
     assert (state["status"], state["step"], state["failed"]) == ("running", "l5_plan", None)
+
+
+def test_a_repair_that_only_adds_its_citation_gets_its_own_review(world, trip, stands):
+    """A repair whose words are the words its review read but which now cites
+    what it had to: the words are no new text, and the citations are -- the
+    review of the round is the review of words AND citations, and the
+    approval binds that hash."""
+    run = protected_by_both(world, trip, stands)
+    to_a_written_book(run)
+    run.review(CLEAN, CLEAN)  # the round asks its own review again after the repair
+    first = run.ref("u01")
+    run.write("u01", citing_the_protected(written.the_first()))
+    run.drain()
+    (repair,) = run.repairs()
+    assert repair.status == DONE
+    assert (repair.payload["unit_ref"], repair.payload["must_cite"]) == (first, ["answer:a04"])
+    # The citations changed with no word moved: the review of the round is
+    # its own, and the state reads it.
+    found, again = Review.objects.order_by("number")
+    assert again.manuscript_hash != found.manuscript_hash
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert state["review"]["number"] == 2
+    assert state["review"]["missing_protected"] == []
+    # The approval binds the hash of words and citations together: it names
+    # the round's own review's hash, not the first review's. The request sent
+    # again under its key is answered from the record, and nothing is
+    # approved twice (another key would be 409 already_approved).
+    answer = services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-cite")
+    assert services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-cite") == answer
+    approval = Approval.objects.get()
+    assert (approval.review_id, approval.input_hash) == (again.id, again.manuscript_hash)
+    assert approval.input_hash != found.manuscript_hash
 
 
 def test_two_overlapping_first_writes_still_ask_for_the_review(runner):

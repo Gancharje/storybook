@@ -2052,7 +2052,13 @@ stand-ins of `tests/`.
    review delivered before its round is over ends stale and asks nothing,
    and the step that ends the waiting asks again under the same key.
    `text_hash` names the words of the text, not the write that holds them:
-   identical words are not reviewed again, whatever wrote them.
+   identical words are not reviewed again, whatever wrote them. Amended in
+   the fourth round of PR-18, and this reverses the second review's note
+   above: each block's `source_refs` enter `text_hash` too, for what a text
+   cites is part of what its review read -- identical words with other
+   citations are another text, get their own review, and the approval binds
+   that hash of words and citations. No migration: the column stays, and no
+   row exists in production.
 5. A plan job that runs again finds its plan by its input before the
    completer is asked: a first plan is the plan of this revision with the
    same `input_hash` and no predecessor; a replan is the plan that

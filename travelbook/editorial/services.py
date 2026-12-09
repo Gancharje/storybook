@@ -735,7 +735,10 @@ def approve(
                         "issues": blocked["issues"],
                     },
                 )
-            if blocked is None and not state["ready"]:
+            # The gate of the human decision: the text stands ready, or it
+            # stands blocked on the word of the model alone (an acknowledged
+            # block). Nothing else of the flow is approved.
+            if state["status"] not in ("ready", "blocked"):
                 raise ApiError(
                     "not_ready",
                     NOT_READY_MESSAGE,
