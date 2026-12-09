@@ -27,6 +27,7 @@ from travelbook.editorial import manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, Manuscript, Review
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.write_validation import write_problems
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -641,6 +642,41 @@ def test_a_review_is_written_once(world, trip):
         Review.objects.create(
             **{**fields, "manuscript_hash": "0" * 64, "model_call_id": uuid.uuid4(), "summary": ""}
         )
+
+
+def test_a_review_is_keyed_on_the_words_and_the_citations_never_on_the_rows(world, trip):
+    """R2: the same words and citations are one text, whatever row keeps them.
+    The story is written again as a repair -- new rows, from another input,
+    with the very same words and citations -- and the review asked of the text
+    as it was built first is answered by the kept review: no 409 for rows that
+    moved, and no second call of the model."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    found = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    # The same words, written again from another input (a repair's): new rows.
+    said = issue("repetition", severity="minor", suggestion="Ещё раз то же самое другими словами")
+    brief = manuscript.brief_of(book.plan, book.unit("u02"), units=book.units)
+    repair = writing.build_write_input(
+        brief,
+        Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.trip.current_revision),
+        issues=[said],
+    )
+    completer = written.Completer(
+        {book.units_as["u02"]: [book.output(written.the_second(), "u02")]}
+    )
+    manuscript.write_unit(
+        book.trip,
+        repair,
+        completer,
+        job=written.stand_in_job(book.trip),
+        expected_revision=book.trip.current_revision,
+    )
+    now = reviewing.manuscripts_in_force(book.plan)
+    assert {row.pk for row in now.values()} != {row.pk for row in source.manuscripts}
+    again = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    assert again.pk == found.pk  # the kept review, asked for nothing a second time
+    assert Review.objects.count() == 1
 
 
 def test_the_rows_of_a_review_and_an_approval_leave_with_a_deleted_trip(world, trip):

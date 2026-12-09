@@ -688,9 +688,11 @@ def apply_review(
             in_force = current_plan(trip, revision=revision.number)
             if in_force is None or in_force.pk != plan.pk:
                 raise conflict(PLANNED, {"plan_id": str(plan.id)})
-            # The text reviewed is still the text in force.
+            # The text reviewed is still the text in force: keyed on the words
+            # and the citations (R2), never on the rows that hold them -- the
+            # same words written again are one text, whatever row keeps them.
             now = manuscripts_in_force(plan)
-            if {row.pk for row in now.values()} != {row.pk for row in source.manuscripts}:
+            if text_hash(plan, now) != source.manuscript_hash:
                 raise conflict(CHANGED, {"plan_id": str(plan.id)})
             problems, read = read_review(response, source)
             if problems:
