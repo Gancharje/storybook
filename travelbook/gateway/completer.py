@@ -337,12 +337,17 @@ def logical_key(
 
 def repair_note(problems: Sequence[Problem]) -> str:
     """The note of the repair: the problems, concisely, as the validators
-    wrote them for the model that has to repair its output."""
+    wrote them for the model that has to repair its output. Each DISTINCT
+    problem is written once, in the order the validators found them: the
+    same refusal reported once per place it holds -- five identical
+    ``missing_field`` lines went to the repair of the live gate of
+    2026-12-10 -- reads as five problems, and is one."""
+    distinct = list(dict.fromkeys(problems))
     lines = [REPAIR_HEAD]
-    lines.extend(f"- {problem.path}: {problem.code}: {problem.message}" for problem in problems)
-    if len(problems) > MAX_REPAIR_PROBLEMS:
+    lines.extend(f"- {problem.path}: {problem.code}: {problem.message}" for problem in distinct)
+    if len(distinct) > MAX_REPAIR_PROBLEMS:
         lines = lines[: MAX_REPAIR_PROBLEMS + 1]
-        lines.append(f"- ... and {len(problems) - MAX_REPAIR_PROBLEMS} more problems")
+        lines.append(f"- ... and {len(distinct) - MAX_REPAIR_PROBLEMS} more problems")
     return "\n".join(lines)
 
 
@@ -506,7 +511,8 @@ TOOL_CALL_MESSAGE = (
     "The answer asked for a tool; no tool exists. Reply with the JSON object as text."
 )
 TRUNCATED_MESSAGE = (
-    "The output was cut off before it ended. Return the complete object, and nothing else."
+    "The output was cut off before it ended. Return the complete object, and make it "
+    "shorter -- fewer objects and observations -- if it must be, to fit."
 )
 EMPTY_MESSAGE = "The output is empty. Return the JSON object."
 _A_WORD = re.compile(r"[a-z_]{1,32}")
