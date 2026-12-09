@@ -389,7 +389,7 @@ def make_handler(
             for number, chunk in enumerate(plan.chunks, start=1):
                 selector = f"chunk:{number}/{len(plan.chunks)}" if plan.chunked else l2.CORPUS
                 call = l2.call_of(trip.language, chunk, selector=selector)
-                key = _prompt_key(l2.build_prompt(call))
+                key = _prompt_key(l2.build_prompt(call), versions)
                 answer = asked.get(key)
                 if answer is None and key in unreadable:
                     # The job paid for this prompt already, and the answer it
@@ -424,7 +424,7 @@ def make_handler(
             if plan.chunked:
                 index = l2.index_of(plan.chunks, [answer.data for answer in answers])
                 reconciliation = l2.reconciliation_of(trip.language, found.photos, index)
-                key = _prompt_key(l2.build_prompt(reconciliation))
+                key = _prompt_key(l2.build_prompt(reconciliation), versions)
                 answer = asked.get(key)
                 if answer is None and key in unreadable:
                     raise StoredAnswerUnreadable(key)
@@ -521,12 +521,25 @@ class StoredAnswerUnreadable(Exception):
         self.key = key
 
 
-def _prompt_key(prompt: Prompt) -> str:
-    """What names one exact prompt of one job: the hash of the whole prompt --
-    system, selector and data message. The same bytes are the same question,
-    whatever attempt of the job asks them."""
+def _prompt_key(prompt: Prompt, versions: l2.Versions) -> str:
+    """What names one exact prompt of one job under one set of versions: the
+    hash of the whole prompt -- system, selector and data message -- bound to
+    the model, the prompt version and the configuration the call is made
+    under. The same bytes under other versions are another question: what
+    another attempt kept for them is not kept here, and the grouping is never
+    stamped with one model over an answer another gave (W3, as the base's L1
+    binds its own checkpoint)."""
     return hashlib.sha256(
-        json.dumps([prompt.system, prompt.selector, prompt.user]).encode("utf-8")
+        json.dumps(
+            [
+                versions.model_id,
+                versions.prompt_version,
+                versions.config_version,
+                prompt.system,
+                prompt.selector,
+                prompt.user,
+            ]
+        ).encode("utf-8")
     ).hexdigest()
 
 

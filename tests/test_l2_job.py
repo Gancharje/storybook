@@ -313,13 +313,56 @@ def test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attemp
         assert never_asked.requests == []
 
 
-def checkpointed_handler(gateway):
+def test_an_answer_kept_under_another_model_is_not_kept(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(W3 of the integration review) The checkpoint of a paid call is bound
+    to the model, the prompt version and the configuration, as the base's L1
+    binds its own: the model changed between two attempts, so what the first
+    attempt paid for under model A is not kept for the second, which asks
+    again under model B -- the grouping is never stamped with model B over an
+    answer model A gave."""
+    from tests.l2 import in_threes
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 6)
+    boom = RuntimeError("the worker died after the second chunk")
+    first = Gateway(in_threes, boom)  # attempt 1: pays chunk 1, dies on chunk 2
+    # The start registered l2; this test runs its own handlers under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(checkpointed_handler(first, "model-a"), "l2")
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        job, made = services.enqueue(trip, operation="l2")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+        row = support.fresh(job)
+        kept = row.result.get(l2_job.ANSWERS_KEY) or {}
+        assert len(kept) == 1
+
+        # The model changed under the same job: nothing of model A is kept.
+        # Each output answers as the call it is given, whatever order the
+        # attempts ask the calls in.
+        second = Gateway(answering(), answering(), answering())
+        job_registry._handlers.pop("l2", None)
+        handlers(checkpointed_handler(second, "model-b"), "l2")
+        services.retry(trip, job.pk)
+        assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+        asked_selectors = [prompt.selector for prompt in second.asked]
+        assert asked_selectors == ["chunk:1/2", "chunk:2/2", "reconciliation"]
+        grouping = Grouping.objects.get(trip=trip, status="accepted")
+        assert grouping.model_id == "model-b"
+        assert set(grouping.model_call_ids) <= {
+            str(answer.model_call_id) for answer in second.answers
+        }
+
+
+def checkpointed_handler(gateway, model_id: str = MODEL):
     """The handler as ``register`` wires it: the runner's own checkpoint and
-    pause."""
+    pause, under the model named."""
     from travelbook.jobs import services as job_services
 
     return l2_job.make_handler(
-        gateway, model_id=MODEL, checkpoint=job_services.checkpoint, pause=job_services.pause
+        gateway, model_id=model_id, checkpoint=job_services.checkpoint, pause=job_services.pause
     )
 
 
