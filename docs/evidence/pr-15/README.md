@@ -13,18 +13,21 @@ CI** (the rule of 2026-12-08 22:10).
 
 ## 1. Environment
 
-No dependency changed. Three migrations were added:
+No dependency changed. Four migrations were added:
 `travelbook/trips/migrations/0003_alter_revision_reason.py` (the new revision
 reason `corrected`), `travelbook/knowledge/migrations/0007_correction.py`
-(the `Correction` row of a command of the person) and
+(the `Correction` row of a command of the person),
 `travelbook/knowledge/migrations/0008_correction_written_once.py` (the
 written-once trigger of the second review, SN9: an `UPDATE` is always
 refused, a `DELETE` unless the trip of the row is gone; its own reverse drops
 only the trigger, and the reverse of `0007` drops the table with every
-command on it). The numbers are this lane's on PR-13's base alone (L9 of the
-fourth round): PR-14 merges first and holds a `0007` of its own in
-`knowledge`, so at the integration this lane's `0007`-`0009` are renumbered
-`0008`-`0010` -- no rule of the rows changes with the number.
+command on it) and `travelbook/knowledge/migrations/0009_memory_inactive_
+reason.py` (the reason a memory the closure deactivated keeps beside the
+flip, Q2 -- what the command was, and the claim that no longer stands
+confirmed, when one took it). The numbers are this lane's on PR-13's base
+alone (L9 of the fourth round): PR-14 merges first and holds a `0007` of its
+own in `knowledge`, so at the integration this lane's `0007`-`0009` are
+renumbered `0008`-`0010` -- no rule of the rows changes with the number.
 `manage.py makemigrations --check --dry-run`: no changes detected (exit 0).
 
 ## 2. The tests of this pull request
@@ -446,10 +449,13 @@ full suite is not run locally, for CI.
   input of L3 leave out what `corrections.state(trip).excluded` names -- the
   memory out of the memories, the claim out of the claims (a memory's own
   claims included), the photo out of every topic list -- and an excluded
-  memory is no scope of a branch. Done as ruled; no open item left here.
+  memory is no scope of a branch. Done as ruled at that head; the fifth round
+  closed what the head left: (a) the excluded answer (F1) and (b) the assets
+  and observations of the input of L3, the photos a memory of L4 may keep and
+  the claims that name an excluded record (F2, F4) -- section 12 below.
 - W3 — `test_the_named_plans_cost_the_same_whatever_the_plans` rewritten: the
   cost test gains command rows (it lacked one), one command row of each kind
-  in the first read and fifty-one in the second; seen red first on the
+  in the first read and fifty-two in the second; seen red first on the
   pre-W3 code (108 queries against 8, run once with the source stashed back).
   `invalidated_plans` folds `named_refs_of_trip` -- one query for the command
   rows, one each for the two memory sets and the inactive ones -- and
@@ -531,3 +537,99 @@ ordering flake under the machine's load (two rows sharing `created_at`, the
 later run of the file. The test was not changed. No database
 `connection timeout expired` was met. The full suite is not run on this
 computer; the Lead pushes the head and reads CI.
+
+## 12. The fifth review round (2026-12-09, rulings F1-F9 of
+`zcode-env/reviews/pr-15-review-v4.md`)
+
+The lane took the fourth review's findings (1 medium to fix at once, 1 latent
+medium, 7 low) over fresh at `f3ab249`; the Lead's rulings F1-F9 bind. One
+commit per ruling, records last. The full suite is not run locally, for CI.
+
+- F1 — `test_an_answer_excluded_before_its_extraction_is_not_sent`
+  (`tests/test_l4_job.py`), the `exclude` twin of the W2 (a) test: seen red
+  first (1 failed: the excluded answer still covered). `l4.pending` reads the
+  corrections of both actions in the one query (`action__in`); the module
+  docstring of `corrections` says so, and names the one exception the memory
+  rows keep.
+- F2 — two parts, one commit. `test_an_excluded_photo_is_no_asset_of_the_
+  input_and_no_hero_of_a_variant` (`tests/test_l3_plan.py`) and
+  `test_a_photo_the_person_excluded_is_refused` (`tests/test_l4_validate.py`):
+  seen red first (2 failed). `planning.snapshot` skips a barred asset where
+  `assets` is built (one `continue`, its observations dropped with it), and
+  `l4.validate` reads the excluded references once and `_memory_problems`
+  refuses the photo among event and context photos alike.
+- F3 — `test_an_answer_a_correction_covers_is_not_counted_as_waiting`
+  (`tests/test_l4_job.py`): seen red first (1 failed: `pending` stayed 1).
+  `l4.covered_refs` is the one helper `pending` and `extraction_state` cover
+  by: the run and the page say the same.
+- F4 — `test_a_claim_naming_an_excluded_record_stands_out_of_the_context`
+  (`tests/test_l4_job.py`): seen red first (1 failed: the claim still shown).
+  `_usable` in `l4._read` leaves out a claim that names an excluded record as
+  its subject or its scope, on its own and among a standing memory's claims.
+- F5 — `test_what_the_person_excluded_stands_out_of_the_context` extended
+  (`tests/test_l4_job.py`): the excluded claim rides in a second, standing
+  memory, and its `claims` carry it no more. Red demonstrated against a
+  temporary removal of the linked-claims filter in `_read` (1 failed), then
+  restored (the tree holds the filter; the commit carries the test only).
+- F6 — `test_a_second_command_names_only_its_own_plans`
+  (`tests/test_corrections.py`): red on the pre-F6 code (the second command's
+  receipt named the first command's plan too). `invalidate` reads
+  `plans_citing(trip, {named_ref, *gone})`, per command, the same three
+  queries; `invalidated_plans` still reads once per trip (W3). The reach cost
+  test gains a second command row: its setup first sat inside the capture
+  (a test bug, fixed), then the counts differed by the one request write the
+  first command made and the second had not -- the second memory carries its
+  own citation now, and the two commands cost the same.
+- F7 — `test_a_claim_confirmed_on_a_corrected_answer_and_a_corrected_memory_
+  stands` (`tests/test_corrections.py`): seen red first (1 failed: the claim
+  flipped to `uncertain`). `_out_of_force_refs` compares with the `exclude`
+  targets of every kind and the `correct` targets of an answer or a claim;
+  a corrected memory keeps its force.
+- F8 — records: the fourth round's commit count corrected (eleven ruling
+  commits `8d6e673`..`8b0c38a`, not nine), section 1 above names `0009`
+  (four migrations), the W3 bullet counts fifty-two command rows, the W2
+  bullet names what the fifth round closed of (a) and (b); the ADR no
+  present tense for the removed `named_refs_of`, and the promises "in no
+  context" made true for the claims and the input of L3 with the one
+  exception named (a standing memory's own event and context photos) --
+  `docs/decisions.md`, the fifth-round amendment.
+- F9 — `test_two_rows_of_one_moment_are_read_in_the_same_order_twice`
+  (`tests/test_l3_plan.py`): two plans, two failures and two extractions of
+  one frozen moment are read as the newest by `created_at`, then `pk`, twice
+  the same. `planning.latest`, `planning._why` and the last extraction of
+  `extraction_state` order with the `-pk` tiebreak. The catalog test reads
+  the selectable requests as a set (F9; the flake section 11 ends with was
+  this test, saying an insertion order the id decides). No red: the order
+  before was arbitrary, not wrong by construction, so the test pins the
+  ruled order.
+
+Commands of the round (through the lane wrapper, against `lane_b15`):
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py tests/test_catalog.py -q -p no:cacheprovider
+90 passed  (88 before the round)                     exit 0
+bash lanes/t.sh B15 tests/test_l4_job.py tests/test_l3_plan.py tests/test_l4_validate.py \
+     -q -p no:cacheprovider
+82 passed  (76 before the round)                     exit 0
+bash lanes/t.sh B15 tests/test_architecture.py tests/test_migrations.py \
+     tests/test_knowledge.py tests/test_l3_job.py -q -p no:cacheprovider
+154 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_catalog.py -q -p no:cacheprovider
+  three times in a row, one process each: 4 passed, 4 passed, 4 passed
+                                                     exit 0 each
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py     -> OK (35 tests)      exit 0
+python -I tools/check_engineering_kit.py .        -> engineering kit: PASS  exit 0
+```
+
+No database `connection timeout expired` was met, and the ordering flake of
+section 11 did not return (the file passed every run of the round). The full
+suite is not run on this computer; the Lead pushes the head and reads CI.

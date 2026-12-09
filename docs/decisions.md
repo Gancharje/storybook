@@ -1821,8 +1821,9 @@ snapshot needs nothing of their code, and every use the card names for them
 `zcode-env/reviews/pr-15-review-v3.md`).**
 
 1. A memory the closure took out of force names the plans that cite it (W1):
-   `named_refs_of` -- and, since the fourth round, its per-trip read
-   `knowledge.services.named_refs_of_trip` -- returns every memory of the
+   the per-trip read `knowledge.services.named_refs_of_trip` -- written in
+   the fourth round, where the third round had read the rows command by
+   command (`named_refs_of`, removed since) -- returns every memory of the
    trip that is inactive (`Memory.active` false), read in one query;
    `invalidate` is their only writer, so every such memory was named by a
    command. A plan about a memory deactivated through the demotion chain --
@@ -1879,8 +1880,12 @@ answer, memory and request a command touched stays exactly as it was, with the
 command beside it. The snapshot costs a bounded number of queries and no paid
 call; the person's own words reach the model untouched and nothing else
 carries a key or an address -- in the document, and not through the
-diagnostics either. An answer the person corrected is never paid for again,
-and what the person excluded reaches no context of L4 and no input of L3.
+diagnostics either. An answer the person corrected, or excluded, is never
+paid for again (the fifth round's item 1), and what the person excluded
+reaches no context of L4 and no input of L3 -- the one exception, named with
+the fifth round's item 3: a photo a standing memory keeps among its own event
+and context photos is named in the context of L4 still, for the memory keeps
+its row whole.
 What is not here: the interview's pages do not
 show the trip context yet (the snapshot splits its answers for the display
 that will); a command does not replace the plan -- the plan a command
@@ -1896,4 +1901,49 @@ command, and nothing builds from them yet).
 What is PR-14's (the dispatch of the actions a boundary stored) does not
 block the snapshot; at the rebase its records join the corpus it will
 describe.
+
+**Amended (the fifth review round of PR-15, 2026-12-09; rulings F1-F9 of
+`zcode-env/reviews/pr-15-review-v4.md`).**
+
+1. An answer an `exclude` names is covered before its extraction is applied,
+   as an answer a `correct` names is (F1; the fourth round's item 2 held for
+   a `correct` alone): `knowledge.l4.pending` reads the corrections of both
+   actions in the one query and leaves the answer out of the run -- no paid
+   call on what the person barred from the book, and no memories made from it
+   stand after the run.
+2. A photo the person excluded is no asset of the input of L3 (F2):
+   `planning.snapshot` skips it where the assets are built, and its
+   observations are no related ones; a variant that offers the photo is
+   refused before anything is stored, and the trip can be planned under the
+   grouping again.
+3. In the context of L4 a claim that names an excluded record as its subject
+   or its scope stands out, as an excluded claim does (F4): an answer that
+   echoed it would be refused after the paid call. The validator refuses a
+   photo the person excluded among the event or context photos of a memory
+   (F2: `validate` reads the excluded references once, `_memory_problems`
+   refuses). The one exception, named with the consequences above: a photo a
+   standing memory keeps among its own event and context photos is named in
+   the context still, for the memory keeps its row whole.
+4. The run and the page cover by the one read (F3): `l4.covered_refs` is the
+   one helper of `pending` and `extraction_state`, and an answer a correction
+   covers waits no more -- the page says `pending 0`.
+5. The receipt of a command names the plans that cite what THAT command took
+   out of force, per command (F6): `invalidate` reads
+   `plans_citing(trip, {named_ref, *gone})` -- the target of the command and
+   the memories it deactivated, the demotion chain included (W1) -- in the
+   same three queries. It supersedes the fourth round's item 4, which named
+   the receipt by the trip-wide function; `invalidated_plans` still reads
+   once per trip (W3) and names the plans of every command, and the receipt
+   keeps saying what the command took out of force.
+6. The demotion of the closure compares with what the `exclude` commands
+   name, of every kind, and with the `correct` commands of an answer or a
+   claim (F7): a corrected memory keeps its force -- it is a memory with a
+   correction --, and the memory a `correct` names is no part of what a claim
+   may lose its confirmation to. It supersedes the sentence of the fourth
+   round's item 4 that compared with the command rows' targets.
+7. Where a read takes the newest row, the id breaks the tie of one moment
+   (F9): `planning.latest`, `planning._why` and the last extraction of
+   `extraction_state` order by `created_at`, then `pk`; the test of the
+   catalog reads the selectable requests as a set, as the store's total order
+   (`created_at, pk`) intends.
 
