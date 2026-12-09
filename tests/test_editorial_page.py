@@ -24,8 +24,8 @@ from travelbook.core import errors
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input
-from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.models import Approval
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
 

@@ -73,7 +73,6 @@ from travelbook.editorial.manuscript import (
 )
 from travelbook.editorial.models import EditorialPlan, Manuscript, NarrativeUnit, Review
 from travelbook.editorial.refs import unit_ref
-from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.reviewing import (
     CITE_SUGGESTION,
     CODE,
@@ -89,6 +88,7 @@ from travelbook.editorial.reviewing import (
     text_hash,
 )
 from travelbook.editorial.services import current_plan, make_plan, ordered_units, plan_result
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.writing import (
     INPUT_CHAR_BUDGET,
     SCHEMA,

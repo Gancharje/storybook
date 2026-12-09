@@ -18,10 +18,9 @@ import uuid
 import pytest
 from django.contrib.auth import get_user_model
 
+from tests import jobs_standin as stands
 from travelbook.core import errors
 from travelbook.trips.models import Revision, Trip
-
-from tests import jobs_standin as stands
 
 FAILED_CODE = "provider_error"
 

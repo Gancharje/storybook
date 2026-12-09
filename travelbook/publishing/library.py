@@ -692,9 +692,7 @@ def _document(document: dict, path: Path) -> TemplateRecord:
                     decor_type=decor.get("decor_type"),
                     z_authored="z_index" in decor and decor.get("decor_type") is not None,
                     z_missing=decor.get("decor_type") is None and "z_index" not in decor,
-                    word=(
-                        MappingProxyType(dict(decor["word"])) if "word" in decor else None
-                    ),
+                    word=(MappingProxyType(dict(decor["word"])) if "word" in decor else None),
                 )
                 for decor in page.get("decorations", ())
             ),

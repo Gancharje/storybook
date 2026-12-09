@@ -25,9 +25,9 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref
 from travelbook.editorial import manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, Manuscript, Review
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.write_validation import write_problems
-from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db(transaction=True)
