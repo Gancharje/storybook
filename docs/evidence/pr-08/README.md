@@ -2,8 +2,11 @@
 
 **SYNTHETIC TEST ONLY.** Nothing here is a photograph or anybody's data: the
 photos of the tests are drawn by `tests/tools/make_photos.py`, the outputs of
-L1 are hand-authored fixtures (`tests/fixtures/handoff/l1/`), and no model was
-ever called on this branch. `overlay-example.png` is drawn from those fixtures.
+L1 are hand-authored fixtures (`tests/fixtures/handoff/l1/`), and the only
+live calls ever made on this branch's code are the Lead's probe runs of
+2026-12-09 on drawn photos — nothing of a person was sent, and every call is
+recorded in `docs/budget-ledger.json`, stage `PR-08`. `overlay-example.png`
+is drawn from those fixtures.
 
 ## What was built
 
@@ -55,10 +58,10 @@ before the rebase) and the sixth (FIX FIRST — one medium, the CI failure: no
 process could start in `LLM_MODE=live`; the rest low, of the rebased lane
 `045fda2`), fixed by the round on `045fda2`. Each finding has its regression
 test or the change it names. After the sixth round the lane was synced onto
-PR-07's final head `09a557b` — the 35 own commits rebased over the last
-foreign commit `4cd4636` (five conflicts, all in the records; no code
-conflict) — and the integration items were committed one per item: a
-refusal the runner pauses on (`budget_exhausted`, `budget_frozen`,
+PR-07's merged base — `main` at `df872d1` — and the integration items were
+committed one per item (on this head: `009def6`, `b80d0d4`, `7cbcb6f`,
+`c7b7dbf`), with the round's linting (`a9c43e2`) and the records (`a74d7ef`):
+a refusal the runner pauses on (`budget_exhausted`, `budget_frozen`,
 `result_accepted`) is no failure of the photo — the job ends PAUSED with
 the gateway's sentence, nothing paid, no failed row, no second call (item
 (e), closed); K6 closed by the start's own refusals (a started process
@@ -77,7 +80,8 @@ The sync round, at its final head — PR-08's thirteen test files:
       tests/test_settings.py tests/test_architecture.py -q -p no:cacheprovider
     → 715 passed, 5 skipped, exit 0
 
-PR-07's named files, byte-identical to the base, green:
+PR-07's named files, byte-identical to the base — one wall-clock failure,
+the machine's, not a red code:
 
     bash ../../lanes/t.sh B8 tests/test_budget_guard.py tests/test_budget_commands.py \
       tests/test_limiter.py tests/test_gateway_completer.py tests/test_gateway_config.py \
@@ -87,7 +91,8 @@ PR-07's named files, byte-identical to the base, green:
     `test_the_heartbeat_keeps_the_lease_while_the_handler_runs`, real threads
     and real clock: it passed alone once, failed alone on the next run with
     the code identical (the file is byte-identical to the base; the same
-    false failure PR-07's third round recorded). Environmental, not changed.
+    false failure PR-07's third round recorded). Environmental, not changed,
+    and never counted as green here: CI is the authority on this file.
 
     ruff check . → "All checks passed!"
     ruff format --check . → "243 files already formatted"
@@ -101,7 +106,7 @@ The first version of the sync's start test mixed `override_settings` with
 `monkeypatch` on the same settings keys and leaked `MODEL_CONFIG_PATH` into
 the process — seen as the failure of `test_a_relative_path_is_taken_from_the_project_root`
 in the first batch run; the live configuration is set with `monkeypatch`
-alone since (`bbebcb0`), and the batch is green at the final head. The
+alone since (`c7b7dbf`), and the batch is green at the final head. The
 sixth round's batch (nine files → 424 passed, 1 skipped, exit 0) and its
 lint are on the earlier records. CI decides the batch and the full suite,
 on the head the Lead pushes.
@@ -136,7 +141,68 @@ The command prints, per photo, the key of its overlay in the private
 storage; the artifact is one of those files, copied here. The full suite:
 in CI on the head the Lead pushes.
 
+## The live probe
+
+The Lead ran the first real paid L1 calls on 2026-12-09 (17:57–18:06), on
+this round's starting head `a74d7ef`, through the wrapper, the real gateway,
+guard and runner, on the first drawn photo of the example (`asset:p01`,
+640x480, one flat colour). Every output was scanned for the key before it
+was read; nothing of a person was sent. The findings, and what this round
+changed because of them:
+
+1. **Without a JSON output format the first live call cannot pass** (HIGH).
+   `google:gemma@4-31b` answered a correct object inside a Markdown fence;
+   the parser refused it `not_json`; the repair was fenced too. Four runs,
+   eight paid calls, eight `invalid_output`, no accepted analysis. Changed
+   (ruling L1): the L1 handler asks its logical call inside the gateway's own
+   `response_format({"type": "json_object"})` frame — every attempt and the
+   repair carry the format, which is part of what the logical call is (the
+   fingerprint moves with it). The frame moved to `gateway.interface`
+   (re-exported by `gateway.completer`), the one gateway module a layer may
+   import under ruling D; the parser stays strict — the format only makes
+   the model answer bare JSON. Seen red first on the scripted transport
+   (`response_format` was `None` on both attempts), green after.
+2. **A local id written as `obs:1`** (HIGH). With the format asked, the
+   answer came back bare JSON and the validator refused one thing:
+   `$.observations[0].local_id` — a colon marks a typed id that already
+   exists (`asset:p01`), not a new local id. Changed (ruling L2): the prompt
+   states the form of a NEW local id in one explicit sentence with examples
+   (`obs_1`, `obj_1`, `req_1`) — letters, digits, `_` or `-` only, and that a
+   colon is the mark of a typed id that already exists, never of a new local
+   id. The schema and the validator are unchanged. This is a new prompt
+   version: the revision is recorded in `tests/handoff.PROMPT_REVISIONS`, the
+   v1.3 baseline stays the immutable A/B baseline
+   (`docs/handoff-baseline.sha256`), and the version that runs moved from
+   `10ae7b9a…` to `e3873986…`.
+3. **The repair answered `{}`** (MEDIUM, open). With one thing refused, the
+   repair answered an empty object (3 output tokens) and was refused
+   `missing_field`. Nothing changed in the gateway's repair this round:
+   recorded as an open item for PR-32's calibration (one observation).
+
+The money of the probe: six settled calls 0.00145507 USD and two whose
+amounts the scratch probe's writer lost, recorded as estimated 0.00050 USD —
+stage `PR-08`, cap 0.10, in `docs/budget-ledger.json` (entries `L-0005` …
+`L-0012`).
+
+The gate of the round is `manage.py l1_probe --live --trip <anchor trip id>
+--asset <asset ref> [--stage <label>]` (and `--offline` over the fixture
+answers): one analysis of one photo through the real handler and the real
+runner, a document of the job, the analysis row and the call rows, exit 0
+only when the analysis is ACCEPTED. The Lead re-runs it on this round's head;
+an accepted analysis is the proof of findings 1 and 2 — nothing less is
+recorded as proven. The finding PR-07 carried (gemma's vision
+`invalid_contract` on the live gate) has the cause of finding 1 — the gate's
+vision call asked no JSON output format; the gate asks it since this round
+(L5) — to be confirmed by the Lead's re-run of that gate.
+
+Open items recorded in ADR-0037: finding 3 above (L3, for PR-32); the budget
+refusal of a retryable failure costs the job one attempt — the pause branch
+keeps the attempt where the wait branch gives it back (M5) — carried to the
+jobs follow-up PR from `main`, no code change in this round.
+
 ## Not run
 
-Offline done; gate G1 (live model) not run — no live call was made, and none
-is authorised for this branch.
+The live gate of this round (`l1_probe --live`) is the Lead's re-run after
+the round — the probe runs of 2026-12-09 above were the Lead's, through the
+wrapper; nothing in the repository calls a provider on its own. G1's proof
+for findings 1 and 2 is the Lead's accepted analysis.

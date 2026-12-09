@@ -1636,22 +1636,28 @@ the integration has a contract to be checked against.
    original, never an address.
 
 **Waiting for integration.** The registration of the `l1` and `l1_barrier`
-handlers with the runner of PR-05, which calls them after its commit. The
-two meanings of a 409 from this module: `conflict` — the revision moved on
+handlers is done — `travelbook.knowledge.apps` makes and registers both at
+the worker's start (`apps.py`), where the runner of PR-05 finds them; what
+waits is only the merge order of the pull requests. The two meanings of a
+409 from this module: `conflict` — the revision moved on
 (a stale result, thrown away), the photo was removed, or the photo is not
 ready yet — the details say which (`reason: removed` / `reason: not_ready`,
 or the revision that is in force), and the runner can tell the three apart;
 `analysis_incomplete` — the barrier blocks, and what is run again is the
 photos that are not accepted, never one that is. A second worker for the
-same photo while the first is in flight is not yet reserved by a runner:
-the writer's lock makes the second store nothing, but it still pays for its
-call. `trips.services.assets_active` counts every photo that is not
+same photo while the first is in flight is refused by the gateway before a
+row is written or a request is sent: a second worker of the same logical
+call meets the first's prepared row (`attempt_underway`, retryable) or its
+accepted result (`result_accepted`, which pauses the job for a person), and
+the attempts of one logical call are counted across the re-runs of the job —
+no second payment. `trips.services.assets_active` counts every photo that is not
 removed, whatever its readiness, so the barrier refuses while a photo of
 the trip is not ready yet; what the analysis may open stays
 `trips.services.assets_ready`, and PR-05 brings the statuses between.
 
-*Amended in the sync onto PR-07's final head (`09a557b`), one commit per
-item.* Item (e) of the sixth round is closed as the base made it: a refusal
+*Amended in the sync onto PR-07's merged base (`main` at `df872d1`), one
+commit per item (`009def6`, `b80d0d4`, `7cbcb6f`, `c7b7dbf`).* Item (e) of
+the sixth round is closed as the base made it: a refusal
 the runner pauses on — `budget_exhausted`, `budget_frozen`,
 `result_accepted` — is no longer kept as a failure of the photo. The guard
 refuses the reservation before the transport is asked, at the known cost of
@@ -1682,6 +1688,64 @@ the limiter. And in an offline deployment the registration still builds the
 completer of the mode at the start, so an `l1` job runs and ends FAILED
 `no_fixture` — one `ModelCall` row and one failed analysis per run; what
 the rebase onto main brought stands as it was.
+
+*Amended in the eighth round, after the Lead's live probe of 2026-12-09
+(17:57–18:06, the first real paid L1 calls, on head `a74d7ef`, stage `PR-08`
+of the ledger; every output scanned for the key before it was read, nothing
+of a person sent).* The probe made the pipeline's first live proof, and it
+found that the pipeline could not pass live:
+
+1. **The JSON output format is part of what an L1 call is.** Without
+   `response_format {"type": "json_object"}` the provider answers a correct
+   object inside a Markdown fence; the parser — which reads one bare JSON
+   object and stays strict — refuses it `not_json`, and the one repair is
+   fenced too: four runs, eight paid calls, no accepted analysis. Ruled: the
+   handler asks its logical call inside the gateway's own frame
+   (`gateway.interface.response_format`, re-exported by `gateway.completer`;
+   a layer imports only `interface` and `runtime` of the gateway, so the
+   frame lives on the public face). Every attempt and the repair carry the
+   format, which feeds the fingerprint, and the offline fixture road is
+   unchanged.
+2. **The prompt states the form of a new local id.** With the format asked,
+   the answer came back bare JSON and the validator refused one thing: the
+   model wrote `obs:1` — a colon is the mark of a typed id that already
+   exists (`asset:p01`). Ruled: the prompt (a new version, `e3873986…` after
+   `10ae7b9a…`; the v1.3 baseline stays the immutable A/B baseline of
+   `docs/handoff-baseline.sha256`, the revision is recorded in
+   `tests/handoff.PROMPT_REVISIONS`) states the form in one sentence with
+   examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
+   The schema and the validator are unchanged.
+3. **The accepted answer is checkpointed before it is committed** (M6). A
+   paid answer whose `accept` did not commit used to leave the job paused on
+   `result_accepted`, and the road on was `budget_accept` and a second
+   payment. The handler now writes the completer's accepted answer to the
+   job's checkpoint (`jobs.services.checkpoint`, fenced by the lease) before
+   it calls `accept`; a redelivery finds the checkpoint, validates the kept
+   answer read-only, and commits it — the transport's request count stays at
+   one. The jobs interface names the lease token (`lease_owner`) the fence
+   holds to.
+4. **The start reads what the completer reads** (M4). `config.problems`
+   calls `capability()` and `prices()` for every configured model: a price
+   that is not a figure, a `verified_live` that is not true or false, a
+   context size or a modality list that is not one — these broke the first
+   job as an internal error with its retries; the start refuses them now.
+   PR-07's residual on this ground is closed by PR-08.
+5. **Open items.** The repair answered `{}` after one refused field (3
+   output tokens, refused `missing_field`) — one observation, for PR-32's
+   calibration to weigh; nothing changed in the gateway's repair. A budget
+   refusal of a retryable failure costs the job one attempt — the pause
+   branch keeps the attempt where the wait branch gives it back (M5) —
+   carried to the jobs follow-up PR from `main`; a person can still retry.
+6. **The gate.** `manage.py l1_probe --live --trip <anchor trip id> --asset
+   <asset ref> [--stage <label>]` (and `--offline` over the fixture answers)
+   runs ONE analysis of one photo through the real handler and the real
+   runner, prints the job, the analysis row and the call rows with their
+   costs, and exits 0 only when the analysis is ACCEPTED. The records it
+   reads pass the gateway's public face (`gateway.runtime.call_rows_of`);
+   the jobs registry lends a one-shot process its handler for one run
+   (`jobs.registry.handed`) and puts the start's registration back. The Lead
+   re-runs the probe on the round's head: an accepted analysis is the proof
+   of items 1 and 2 — nothing less is recorded as proven.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the

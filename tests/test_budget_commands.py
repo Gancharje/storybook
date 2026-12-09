@@ -1379,9 +1379,7 @@ def test_the_l1_probe_offline_walks_the_real_road(trip, private_media, tmp_path)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_l1_probe_prints_what_refused_and_exits_at_one(
-    trip, world, private_media, monkeypatch
-):
+def test_the_l1_probe_prints_what_refused_and_exits_at_one(trip, world, private_media, monkeypatch):
     """The fixture transport has no answer for the second photo: the call ends
     ``no_fixture``, the analysis keeps why, and the gate exits at 1 -- with
     the document printed all the same, and nothing of an answer in it."""

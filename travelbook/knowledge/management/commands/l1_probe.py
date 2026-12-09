@@ -44,7 +44,8 @@ from django.core.management.base import BaseCommand, CommandError
 from travelbook.core.refs import Ref
 from travelbook.gateway import runtime
 from travelbook.jobs import registry as job_registry
-from travelbook.jobs import runner, services as jobs_services
+from travelbook.jobs import runner
+from travelbook.jobs import services as jobs_services
 from travelbook.knowledge import l1_job
 from travelbook.knowledge.models import PhotoAnalysis
 
