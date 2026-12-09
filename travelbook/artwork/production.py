@@ -728,9 +728,7 @@ def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
     door that re-queues its dead job (``retry``) answers to it. Answers how
     many requests were failed."""
     settled = 0
-    waiting = lifecycle.ComponentRequest.objects.filter(
-        trip_id=trip.pk, status=lifecycle.QUEUED
-    )
+    waiting = lifecycle.ComponentRequest.objects.filter(trip_id=trip.pk, status=lifecycle.QUEUED)
     if skip is not None:
         waiting = waiting.exclude(pk=getattr(skip, "pk", skip))
     waiting = waiting.only("pk", "revision_id")
