@@ -116,6 +116,46 @@ def test_in_live_mode_the_start_registers_l2_without_asking_for_the_completer(mo
     assert sorted(job_registry.registered()) == ["l2"]
 
 
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_one_job_runs_through_register_and_the_runner(
+    world, trip, photos, broker, frozen, monkeypatch
+):
+    """(the L2 twin of PR-08's M1) The paid path of live mode, end to end:
+    the start registers the handler with the lazy completer of ``l1_job`` --
+    the name the base spells ``_LazyCompleter`` -- the first job resolves
+    ``runtime.default_completer()`` (stood in for here), and the grouping is
+    written from what it answered. The start itself asked nothing: the
+    resolution is the first job's, once."""
+    from travelbook.gateway import runtime
+    from travelbook.knowledge.models import Grouping
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("default_completer was called while registering")
+
+    monkeypatch.setattr(runtime, "default_completer", refuse)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l2_job.register()
+    assert sorted(job_registry.registered()) == ["l2"]
+
+    Corpus(world, trip, photos, 2)
+    gateway = Gateway(answering())
+    resolutions: list[int] = []
+
+    def completer_of_mode():
+        resolutions.append(1)
+        return gateway
+
+    monkeypatch.setattr(runtime, "default_completer", completer_of_mode)
+    job, made = services.enqueue(trip, operation="l2")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # The lazy completer resolved here, at the first job -- and once.
+    assert resolutions == [1]
+    grouping = Grouping.objects.get(trip=trip, status="accepted")
+    assert grouping.model_call_ids == [str(gateway.answers[0].model_call_id)]
+    assert len(gateway.asked) == 1
+
+
 # --- What a refusal means for the job ---------------------------------------------
 
 

@@ -529,13 +529,13 @@ def register() -> None:
     ``RUNWARE_MODEL_L2`` or a blank model id is refused now, and the worker's
     start ends with the error -- never a per-job retry of a start-up mistake.
     Offline, the completer is built here. Live, the handler gets the
-    ``LazyCompleter`` of ``l1_job``: the completer of the mode is resolved
+    ``_LazyCompleter`` of ``l1_job``: the completer of the mode is resolved
     when the first job asks for it. The checkpoints of a paid call and the
     pause of a person are the runner's own services.
     """
     from travelbook.gateway import runtime
     from travelbook.jobs import services as job_services
-    from travelbook.knowledge.l1_job import LazyCompleter
+    from travelbook.knowledge.l1_job import _LazyCompleter
 
     if runtime.mode() == "offline":
         completer: Completer = runtime.default_completer()
@@ -544,7 +544,7 @@ def register() -> None:
         )
     else:
         handler = make_handler(
-            LazyCompleter(), checkpoint=job_services.checkpoint, pause=job_services.pause
+            _LazyCompleter(), checkpoint=job_services.checkpoint, pause=job_services.pause
         )
     registry.register(OPERATION, handler)
 
