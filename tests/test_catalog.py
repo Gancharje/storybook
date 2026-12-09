@@ -971,7 +971,12 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     monkeypatch.setattr(LocalStorage, "open", broken)
     with pytest.raises(OSError):
         lifecycle.register_file(
-            trip, hero, key, origin="document", made_by="photo@1", provenance_value=HOST,
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
             profile=PHOTOS,
         )
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
@@ -979,7 +984,12 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
 
     monkeypatch.setattr(LocalStorage, "open", real_open)
     made = lifecycle.register_file(
-        trip, hero, key, origin="document", made_by="photo@1", provenance_value=HOST,
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
         profile=PHOTOS,
     )
     assert hero.status == "ready" and made.file_key == key
@@ -994,8 +1004,13 @@ def test_a_file_that_is_not_there_is_asked_again(world, trip):
     lifecycle.approve(trip, hero)
     with pytest.raises(OSError):
         lifecycle.register_file(
-            trip, hero, new_key(trip.id, "art", "png"),
-            origin="document", made_by="photo@1", provenance_value=HOST, profile=PHOTOS,
+            trip,
+            hero,
+            new_key(trip.id, "art", "png"),
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
         )
     assert Component.objects.count() == 0
     assert ComponentRequest.objects.get(pk=hero.pk).status == "approved"
