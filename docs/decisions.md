@@ -1987,6 +1987,13 @@ may have queued a task, so a retry is never safe on its own.
    (`provider_refused`), of the budget, or of a disabled road; an overload
    or a rate limit ran nothing, and its smoke is recorded while the gate
    goes on.
+10. **A redirect is followed only where the road may post.** The HTTP step
+   opens with one opener of the module, built with a redirect handler that
+   asks of every hop the question the first request was asked: `urllib`
+   follows a 30x on its own, with no look at the target it was handed, so
+   the handler refuses any hop the address rule refuses (only https, no
+   local, loop-back, private, shared or reserved host) before the parent
+   builds it, and the step never opens through the global `urlopen`.
 
 **Consequences.** A task the provider accepted is never settled at zero:
 whatever its polls answer with, its fate is unknown and its estimate stays

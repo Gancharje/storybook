@@ -194,3 +194,71 @@ the address rule, the guard rule, the gate's stops). `docs/dependencies.md`
 already carries the PR-22 row (`Write: 06, 20; Integrate: 07; Merge after:
 20; External: live art gate ≤ $0.50`) — nothing was added. `PROGRESS.md`
 carries the PR-22 entry of this round.
+
+## 7. The security round (S1, S2)
+
+The security job of CI (run 48344760365 on `e7c4e68`, job `security`, the
+other five jobs green) named one finding: bandit B310 at
+`travelbook/gateway/transport.py:739` — the `urlopen` of `_urllib_post`.
+The first request was checked against the address rule, but `urllib` follows
+a 30x on its own, with no look at the target a redirect names. The round
+adopted the repository's own idiom (`tools/fetch_fonts.py`,
+`tools/check_pins.py`, `tools/check_licenses.py`): one opener of the module,
+built with a `_CheckedRedirect` handler whose `redirect_request` refuses any
+hop `_endpoint_fault` refuses (raising `URLError` with the fault) and
+otherwise delegates to the parent; `_urllib_post` opens through that opener
+(`_opener.open`), never through the global `urlopen`. Commit `d660f77`.
+
+The ruling names `tests/test_gateway_transport.py` for the new tests; the
+tests of `check_image_endpoint` themselves live in
+`tests/test_gateway_art_transport.py`, which was run as well (it pins
+`_urllib_post` directly). The four new tests stand in
+`test_gateway_transport.py`, after the SDK road's own redirect test.
+
+Red first (`bash lanes/t.sh V tests/test_gateway_transport.py -q
+-p no:cacheprovider -k "redirect_off_https or local_or_private or
+parents_request or checked_opener"`): **6 failed, 48 deselected** on the
+code before the change — the tests name `transport._CheckedRedirect` and
+`transport._opener`, which did not exist. For the three handler tests (a)–(c)
+a red by refusal was not possible without the handler — the old code had no
+hook in the redirect path at all; a direct call of the parent's
+`urllib.request.HTTPRedirectHandler().redirect_request` for the same hops
+returned the follow-on `Request` (a plain-http target and loop-back and
+private targets alike), which is the old behaviour the handler now refuses.
+Test (d) failed on the old code at the monkeypatch (`_opener` missing); with
+the opener in place it pins that the step asked the opener — with the
+timeout — and that the global `urlopen`, replaced by an alarm, is never
+asked.
+
+Counts and commands at this head, one pytest process at a time:
+
+```
+bash lanes/t.sh V tests/test_gateway_transport.py tests/test_gateway_art.py
+     tests/test_gateway_completer.py tests/test_gateway_art_transport.py
+     tests/test_architecture.py -q -p no:cacheprovider
+                                          → 336 passed            exit 0
+python -m ruff check .                    → All checks passed!    exit 0
+python -m ruff format --check .           → 250 files already formatted, exit 0
+python manage.py makemigrations --check --dry-run
+                                          → No changes detected   exit 0
+python -I tools/test_check_engineering_kit.py
+                                          → OK (35 tests)         exit 0
+python -I tools/check_engineering_kit.py .
+                                          → PASS (285 files hygiene-scanned,
+                                            budget ledger within 5.00 USD) exit 0
+python -m bandit --quiet --severity-level medium --recursive travelbook
+     tools --config pyproject.toml        → no findings           exit 0
+```
+
+Bandit's own metrics at this head: medium 0, high 0 — the finding is
+closed, not silenced. Six low findings remain, below the gate the job runs
+and all pre-existing (five in `tools/pg_cluster.py`, one
+`assert_used` in `travelbook/gateway/completer.py`; no file of this round
+holds one). Proof the scan still sees the shape: the pre-change file read
+from git and fed to the same bandit flags the same B310 (`<stdin>:739`).
+
+Records (S2): ADR-0051 gained item 10 — a redirect is followed only to an
+address the road may post to, the check of the first request for every hop;
+`PROGRESS.md` carries the round. `docs/dependencies.md`: nothing was added
+(no new dependency; the opener is the standard library's). Nothing was
+spent and no live call was made; section 1 above still holds for this head.
