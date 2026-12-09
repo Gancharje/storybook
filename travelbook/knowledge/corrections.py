@@ -10,23 +10,32 @@ what was queued for the one that was can no longer publish. The words of a
 correction are kept on their own row; what the person said before is never
 rewritten, and the original stays exactly as it was stored.
 
-What a command takes out of force is named, not guessed:
+What a command takes out of force is named, not guessed: the set is closed
+once, in the store (``knowledge.services.invalidate``, SN6) -- the memories
+first, then what cites them:
 
-* the component requests that cited the record -- in ``source_refs``, or as the
-  subject or the scope -- stand ``excluded`` from then on, as far as they could
-  still be chosen (a candidate or an approved one);
-* the plans of the interview that cited it -- a funnel about it, or a member of
-  a variant's drafts or photo choices that names it -- are what ``plans_using``
-  answers and what the answer of the command lists: they are in force for a
-  corpus that no longer stands (``knowledge.planning`` answers None for them,
-  the barrier of the interview names the cause ``corrected``, and nothing
-  reuses them), and planning the interview again is the interview's (PR-11);
 * a corrected or excluded answer takes the memories it was made from out of
-  force (their spoken basis changed, or is barred from the book). Every other
-  record keeps its force: a corrected memory is a memory with a correction, an
-  excluded memory is a memory the book may not use -- both stay in the corpus
-  of the snapshot, the one with its correction carried alongside, the other
-  named among the excluded references.
+  force (their spoken basis changed, or is barred from the book), and a
+  corrected claim takes the memories holding it; a claim the person had
+  stated loses that confirmation when everything it was confirmed on left
+  force with the command, and the memories holding it follow;
+* the component requests that cited the record -- in ``source_refs``, or as
+  the subject or the scope --, and the requests that hold a memory taken out
+  of force as their subject or among their sources, stand ``excluded`` from
+  then on, as far as they could still be chosen (a candidate or an approved
+  one);
+* the plans of the interview that cited any of it -- a funnel about it, or a
+  member of a variant's drafts or photo choices that names it -- are what
+  ``plans_using`` answers and what the answer of the command lists: they are
+  in force for a corpus that no longer stands (``knowledge.planning`` answers
+  None for them, the barrier of the interview names the cause ``corrected``,
+  and nothing reuses them), and planning the interview again is the
+  interview's (PR-11).
+
+Every other record keeps its force: a corrected memory is a memory with a
+correction, an excluded memory is a memory the book may not use -- both stay
+in the corpus of the snapshot, the one with its correction carried alongside,
+the other named among the excluded references.
 
 The state a record stands in is read by folding the rows of its reference in
 the order they were written (``state``): the last protection or withdrawal
@@ -48,20 +57,15 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from django.db.models import Q
-
 from django.db import transaction
 
-from travelbook.catalog import services as catalog
-from travelbook.contracts.checks import members
 from travelbook.core.errors import conflict, invalid, not_found, unprocessable
 from travelbook.core.refs import Ref, Verdict, resolve
 from travelbook.core.refs import reason as ref_reason
 from travelbook.jobs import services as jobs
 from travelbook.knowledge import l4
-from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services as knowledge_services
-from travelbook.knowledge.models import Correction, Funnel, Memory, Plan, Variant
+from travelbook.knowledge.models import Correction, Plan
 from travelbook.knowledge.upstream import named, unstorable
 from travelbook.trips import services as trips
 
@@ -194,90 +198,17 @@ def create(
             "action": action,
             "target_ref": str(ref),
             "revision": made.number,
-            "invalidated": _invalidate(trip, action, ref),
+            "invalidated": knowledge_services.invalidate(trip, row),
             "jobs": [str(job.id) for job in waiting],
         }
-
-
-def _invalidate(trip, action: str, ref: Ref) -> dict[str, list[str]]:
-    """What the command took out of force, named: the requests that cited its
-    record stand excluded from then on; the plans that cited it are listed; a
-    corrected or excluded answer takes the memories made from it out of force.
-    Nothing of what the command cites is erased: a request keeps its row, a
-    plan keeps its rows, a memory keeps its row and its evidence."""
-    taken: dict[str, list[str]] = {"requests": [], "memories": [], "plans": []}
-    named_ref = str(ref)
-    for asked in _requests_using(trip, named_ref):
-        asked.status = catalog.EXCLUDED
-        asked.save(update_fields=["status", "updated_at"])
-        taken["requests"].append(str(knowledge_services.ref_of(asked)))
-    if action in (CORRECT, EXCLUDE) and ref.kind == "answer":
-        for memory in _memories_citing(trip, named_ref):
-            memory.active = False
-            memory.save(update_fields=["active", "updated_at"])
-            taken["memories"].append(str(knowledge_refs.memory_ref(memory)))
-    taken["plans"] = [str(plan.id) for plan in plans_using(trip, [named_ref])]
-    return taken
-
-
-def _requests_using(trip, ref: str) -> list:
-    """The requests of the trip that cite ``ref`` -- in ``source_refs``, or as
-    the subject or the scope -- and may still be chosen: a candidate or an
-    approved one. One queued, ready, failed or excluded already is not taken
-    again. PostgreSQL holds the citation in the JSON array (``@>``). Reached
-    through the trip, as the plan reads them (``knowledge.planning``)."""
-    return list(
-        trip.component_requests.filter(trip_id=trip.id)
-        .filter(Q(source_refs__contains=[ref]) | Q(subject_ref=ref) | Q(scope_ref=ref))
-        .filter(status__in=catalog.SELECTABLE)
-        .order_by("created_at", "pk")
-    )
-
-
-def _memories_citing(trip, ref: str) -> list[Memory]:
-    """The memories of the trip in force that were made from the answer
-    ``ref``."""
-    return list(
-        Memory.objects.filter(
-            trip_id=trip.id, active=True, original_answer_refs__contains=[ref]
-        ).order_by("created_at", "pk")
-    )
 
 
 def plans_using(trip, cited: Iterable[str]) -> list[Plan]:
     """The accepted plans of the interview that cite any of ``cited``: a funnel
     about one of them, or a member of a variant's drafts or photo choices that
-    names one. Deterministic: the order the plans were made in."""
-    wanted = {item for item in cited if isinstance(item, str)}
-    if not wanted:
-        return []
-    plans = list(
-        Plan.objects.filter(trip_id=trip.id, status=Plan.Status.ACCEPTED).order_by(
-            "created_at", "pk"
-        )
-    )
-    if not plans:
-        return []
-    hits: set[int] = set()
-    funnels = list(Funnel.objects.filter(plan__in=plans).only("id", "plan_id", "scope_ref"))
-    plan_of_funnel = {funnel.id: funnel.plan_id for funnel in funnels}
-    for funnel in funnels:
-        if funnel.scope_ref in wanted:
-            hits.add(funnel.plan_id)
-    for variant in Variant.objects.filter(funnel__plan__in=plans):
-        document = {
-            "options": variant.options,
-            "guard_option_ids": variant.guard_option_ids,
-            "photo_ids": variant.photo_ids,
-        }
-        if any(
-            isinstance(value, str) and value in wanted
-            for _key, value, _where, _container, _draft in members(document)
-        ):
-            plan_id = plan_of_funnel.get(variant.funnel_id)
-            if plan_id is not None:
-                hits.add(plan_id)
-    return [plan for plan in plans if plan.id in hits]
+    names one. Deterministic: the order the plans were made in. The read is
+    the store's (``knowledge.services.plans_citing``)."""
+    return knowledge_services.plans_citing(trip, cited)
 
 
 def state(trip) -> State:

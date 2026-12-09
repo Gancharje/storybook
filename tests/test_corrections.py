@@ -46,20 +46,20 @@ def fresh(trip):
     return Book(trip).begin()
 
 
-def story_of(book) -> str:
+def story_of(book, text: str = STORY) -> str:
     """A story the person gave through the interview itself; its reference."""
-    kept = interview.story(book.trip, text=STORY, idempotency_key=new_key())
+    kept = interview.story(book.trip, text=text, idempotency_key=new_key())
     return f"answer:{kept['answer_id']}"
 
 
-def memory_of(book, answer_ref: str) -> Memory:
+def memory_of(book, answer_ref: str, claims=(), **given) -> Memory:
     """A memory in force made from that story, the way L4 records one. It is
     the memory the fixtures name ``memory:m01``: the first of the trip."""
     memory = knowledge.record_memory(
         book.trip,
-        summary="Дорога домой",
-        answer_refs=[answer_ref],
-        claims=[],
+        summary=given.pop("summary", "Дорога домой"),
+        answer_refs=given.pop("answer_refs", [answer_ref]),
+        claims=list(claims),
         topic_refs=[book.aliases["topic:food"]],
         event_asset_ids=[],
         context_asset_ids=[],
@@ -544,3 +544,122 @@ def test_a_command_without_queued_jobs_names_none(book):
         request_hash="a" * 64,
     )
     assert receipt["jobs"] == []
+
+
+# --- The closure of one command (SN6) -----------------------------------------------
+
+
+def test_a_memory_holding_a_corrected_claim_is_taken_out_of_force(fresh):
+    """A memory citing a corrected claim is deactivated with its reason, and
+    what cites the memory is named after it (SN6, item four and item one)."""
+    book = fresh
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    memory = memory_of(book, answer_ref, claims=[claim])
+    citation = request_of(
+        book.trip,
+        subject_ref=memory_ref(memory),
+        scope_ref=memory_ref(memory),
+        source_refs=[answer_ref],
+    )
+    receipt = correct(book, str(knowledge_refs.claim_ref(claim)), text="Не кислое, а горькое")
+    memory.refresh_from_db()
+    citation.refresh_from_db()
+    assert memory.active is False
+    assert citation.status == "excluded"
+    assert receipt["invalidated"]["memories"] == [memory_ref(memory)]
+    assert receipt["invalidated"]["requests"] == [str(knowledge.ref_of(citation))]
+
+
+def test_a_claim_whose_only_source_left_force_is_uncertain(fresh):
+    """A claim confirmed by the person through a corrected answer alone can
+    claim that confirmation no more (SN6, item three)."""
+    book = fresh
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    receipt = correct(book, answer_ref)
+    claim.refresh_from_db()
+    assert claim.status == "uncertain"
+    assert receipt["invalidated"]["claims"] == [str(knowledge_refs.claim_ref(claim))]
+
+
+def test_a_claim_whose_other_source_stands_keeps_its_confirmation(fresh):
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref, other_ref],
+        provenance_value=PROVENANCE,
+    )
+    correct(book, answer_ref)
+    claim.refresh_from_db()
+    assert claim.status == "user_confirmed"
+
+
+def test_the_closure_runs_down_the_whole_chain(fresh):
+    """A corrected answer deactivates the memory made from it; the claim that
+    quoted the answer alone loses its confirmation; the memory holding that
+    claim is deactivated with its reason; and the request that cited it is
+    excluded -- the set closed once, memories first (SN6)."""
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    memory_first = memory_of(book, answer_ref)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    memory_second = memory_of(
+        book, other_ref, claims=[claim], summary="Уличные обеды", answer_refs=[other_ref]
+    )
+    citation = request_of(
+        book.trip,
+        subject_ref=memory_ref(memory_second),
+        scope_ref=memory_ref(memory_second),
+        source_refs=[other_ref],
+    )
+    receipt = correct(book, answer_ref)
+    memory_first.refresh_from_db()
+    memory_second.refresh_from_db()
+    claim.refresh_from_db()
+    citation.refresh_from_db()
+    assert memory_first.active is False  # the memory of the corrected answer
+    assert claim.status == "uncertain"  # its only source left force
+    assert memory_second.active is False  # the memory holding the claim
+    assert citation.status == "excluded"  # the request that cited it
+    assert receipt["invalidated"]["memories"] == [
+        memory_ref(memory_first),
+        memory_ref(memory_second),
+    ]
+    assert receipt["invalidated"]["claims"] == [str(knowledge_refs.claim_ref(claim))]
+    assert receipt["invalidated"]["requests"] == [str(knowledge.ref_of(citation))]

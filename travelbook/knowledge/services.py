@@ -15,15 +15,24 @@ stated that cites no answer. They never decide what a text means.
 
 A component request is written through ``catalog.services`` after this module
 checked what its payload says about the evidence it cites.
+
+What a command of the person takes out of force is closed here too
+(``invalidate``, SN6): the only code that flips ``Memory.active``, it takes
+the memories whose basis the command changed out of force first, then
+demotes the claims that lost the person's confirmation, then the memories
+holding those, and names what cites them.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import uuid
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import Q
 
 from travelbook.catalog import services as catalog
 from travelbook.catalog.refs import request_ref
@@ -31,6 +40,7 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
+    members,
     named,
     unstorable,
 )
@@ -59,12 +69,16 @@ from travelbook.knowledge.models import (
     RELATION_DESCRIPTION_MAX_LENGTH,
     Certainty,
     Claim,
+    Correction,
     Evidence,
+    Funnel,
     Memory,
     ObjectCandidate,
     Observation,
+    Plan,
     Priority,
     Relation,
+    Variant,
 )
 from travelbook.trips import services as trips
 
@@ -758,6 +772,157 @@ def add_claims(
     return memory
 
 
+# --- What a command of the person closes (SN6) -------------------------------------
+
+
+def _memories_holding(trip, claim_id: str) -> list[Memory]:
+    """The memories of the trip in force that hold the claim ``claim_id``."""
+    try:
+        key = uuid.UUID(claim_id)
+    except (ValueError, AttributeError, TypeError):
+        return []
+    return list(
+        Memory.objects.filter(trip_id=trip.id, active=True, claims=key).order_by(
+            "created_at", "pk"
+        )
+    )
+
+
+def _memories_made_from(trip, ref: str) -> list[Memory]:
+    """The memories of the trip in force that were made from the answer
+    ``ref``."""
+    return list(
+        Memory.objects.filter(
+            trip_id=trip.id, active=True, original_answer_refs__contains=[ref]
+        ).order_by("created_at", "pk")
+    )
+
+
+def plans_citing(trip, cited: Iterable[str]) -> list[Plan]:
+    """The accepted plans of the interview that cite any of ``cited``: a funnel
+    about one of them, or a member of a variant's drafts or photo choices that
+    names one. Deterministic: the order the plans were made in."""
+    wanted = {item for item in cited if isinstance(item, str)}
+    if not wanted:
+        return []
+    plans = list(
+        Plan.objects.filter(trip_id=trip.id, status=Plan.Status.ACCEPTED).order_by(
+            "created_at", "pk"
+        )
+    )
+    if not plans:
+        return []
+    hits: set[int] = set()
+    funnels = list(Funnel.objects.filter(plan__in=plans).only("id", "plan_id", "scope_ref"))
+    plan_of_funnel = {funnel.id: funnel.plan_id for funnel in funnels}
+    for funnel in funnels:
+        if funnel.scope_ref in wanted:
+            hits.add(funnel.plan_id)
+    for variant in Variant.objects.filter(funnel__plan__in=plans):
+        document = {
+            "options": variant.options,
+            "guard_option_ids": variant.guard_option_ids,
+            "photo_ids": variant.photo_ids,
+        }
+        if any(
+            isinstance(value, str) and value in wanted
+            for _key, value, _where, _container, _draft in members(document)
+        ):
+            plan_id = plan_of_funnel.get(variant.funnel_id)
+            if plan_id is not None:
+                hits.add(plan_id)
+    return [plan for plan in plans if plan.id in hits]
+
+
+def invalidate(trip, record: Correction) -> dict[str, list[str]]:
+    """What one command of the person took out of force: the set closed once,
+    in the order memories first, then what cites them, and named (SN6).
+
+    The memories go first: those made from the answer the command corrected or
+    barred from the book -- their spoken basis changed, or is out of the book
+    --, and those holding the claim the command corrected. Then a claim the
+    person stated loses that confirmation when everything it was confirmed on
+    left force with this command, and the memories holding a claim so demoted
+    go out of force with their reason. What cites what left: the component
+    requests that named the record the command names, or that have a memory
+    taken out of force as their subject or among their sources, stand
+    ``excluded`` from then on, as far as they could still be chosen; the plans
+    of the interview that cite any of it are named (the barrier of the
+    interview answers for the cause, ``knowledge.planning``). Nothing of what
+    the command cites is erased: a request keeps its row, a plan keeps its
+    rows, a memory keeps its row and its evidence.
+
+    ``record`` is the row of the command (``knowledge.models.Correction``):
+    its target and its action are what the closure reads. The caller holds the
+    transaction and the lock of the trip (``knowledge.corrections.create``).
+    """
+    ref = Ref.parse(record.target_ref)
+    action = record.action
+    named_ref = str(ref)
+    changed = action in (Correction.Action.CORRECT, Correction.Action.EXCLUDE)
+    taken: dict[str, list[str]] = {"requests": [], "memories": [], "plans": [], "claims": []}
+
+    # The memories first: whose spoken basis the command changed or barred
+    # from the book, and whose claim the command corrected.
+    flipped: dict[int, Memory] = {}
+    if changed and ref.kind == "answer":
+        for memory in _memories_made_from(trip, named_ref):
+            flipped[memory.pk] = memory
+    if action == Correction.Action.CORRECT and ref.kind == "claim":
+        for memory in _memories_holding(trip, ref.id):
+            flipped[memory.pk] = memory
+    for memory in flipped.values():
+        memory.active = False
+        memory.save(update_fields=["active", "updated_at"])
+
+    # A claim the person confirmed can claim that confirmation no more when
+    # everything it was confirmed on left force with this command.
+    left = {named_ref, *(str(refs.memory_ref(memory)) for memory in flipped.values())}
+    demoted: dict[int, Claim] = {}
+    if changed:
+        for claim in Claim.objects.filter(
+            trip_id=trip.id,
+            status=Claim.Status.USER_CONFIRMED,
+            source_refs__contained_by=sorted(left),
+        ).order_by("created_at", "pk"):
+            claim.status = Claim.Status.UNCERTAIN
+            claim.save(update_fields=["status", "updated_at"])
+            demoted[claim.pk] = claim
+    taken["claims"] = [str(refs.claim_ref(claim)) for claim in demoted.values()]
+
+    # The memories holding a claim that lost its confirmation stand for what
+    # the person said no more: they leave force with their reason.
+    for claim in demoted.values():
+        for memory in _memories_holding(trip, refs.claim_ref(claim).id):
+            if memory.pk not in flipped:
+                flipped[memory.pk] = memory
+                memory.active = False
+                memory.save(update_fields=["active", "updated_at"])
+
+    ordered = sorted(flipped.values(), key=lambda memory: (memory.created_at, memory.pk))
+    taken["memories"] = [str(refs.memory_ref(memory)) for memory in ordered]
+
+    # What cites what left force: the requests that named the record, or that
+    # hold a memory taken out of force as their subject or among their
+    # sources, can no longer be chosen.
+    wanted = Q(source_refs__contains=[named_ref]) | Q(subject_ref=named_ref) | Q(scope_ref=named_ref)
+    for memory in ordered:
+        memory_named = str(refs.memory_ref(memory))
+        wanted |= Q(source_refs__contains=[memory_named]) | Q(subject_ref=memory_named)
+    for asked in (
+        trip.component_requests.filter(trip_id=trip.id)
+        .filter(wanted)
+        .filter(status__in=catalog.SELECTABLE)
+        .order_by("created_at", "pk")
+    ):
+        asked.status = catalog.EXCLUDED
+        asked.save(update_fields=["status", "updated_at"])
+        taken["requests"].append(str(ref_of(asked)))
+
+    taken["plans"] = [str(plan.id) for plan in plans_citing(trip, {named_ref, *taken["memories"]})]
+    return taken
+
+
 def _same_value(given: object, stored: object) -> bool:
     """Whether a payload repeats the value of a claim. ``true`` is not ``1``."""
     if isinstance(given, bool) or isinstance(stored, bool):
@@ -960,7 +1125,9 @@ __all__ = [
     "add_claims",
     "append_evidence",
     "create_request",
+    "invalidate",
     "merge_memory",
+    "plans_citing",
     "record_claim",
     "record_memory",
     "record_object",

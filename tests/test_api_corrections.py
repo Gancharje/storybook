@@ -157,7 +157,7 @@ def test_a_command_is_answered_with_what_it_took_out_of_force(owner, trip):
     assert body["action"] == "exclude"
     assert body["target_ref"] == ref
     assert body["revision"] == at + 1
-    assert body["invalidated"] == {"requests": [], "memories": [], "plans": []}
+    assert body["invalidated"] == {"requests": [], "memories": [], "plans": [], "claims": []}
     trip.refresh_from_db()
     assert trip.current_revision == at + 1
     assert Correction.objects.filter(trip=trip).count() == 1
@@ -211,7 +211,7 @@ def test_a_correction_of_ones_own_words_goes_through_the_api(owner, trip):
     body = answer.json()
     row = Correction.objects.get(trip=trip)
     assert (row.action, row.target_ref, row.text) == ("correct", ref, "Пришёл только утром")
-    assert body["invalidated"] == {"requests": [], "memories": [], "plans": []}
+    assert body["invalidated"] == {"requests": [], "memories": [], "plans": [], "claims": []}
 
 
 def test_the_trip_of_another_is_not_found(owner, stranger, db):
