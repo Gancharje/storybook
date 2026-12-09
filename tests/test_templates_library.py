@@ -20,6 +20,7 @@ code is isolated.
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,14 @@ ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
 # The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
 NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
 LIBRARY_IDS = ALL_IDS + NEW_IDS
+GOLDEN_IDS = library.GOLDEN_IDS
+
+
+def golden_templates():
+    """The ten golden records, in the order of `GOLDEN_IDS`: the golden
+    tests speak of these alone, so a lane that carries more documents than
+    the ten breaks none of them (L-c, Z1)."""
+    return [library.template(template_id) for template_id in GOLDEN_IDS]
 
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
@@ -205,6 +214,35 @@ GOLDEN_META = {
 
 DETAIL_TYPES = ("V01", "V02", "V03", "V04", "V10")
 
+# The narrative unit kinds of the ten templates, pinned per template (L-d).
+GOLDEN_KINDS = {
+    "V00": ("topic", "episode"),
+    "A01": ("topic",),
+    "A02": ("topic",),
+    "A03": ("topic",),
+    "S01": ("topic", "episode"),
+    "S02": ("episode",),
+    "S03": ("episode",),
+    "S04": ("episode",),
+    "S05": ("episode",),
+    "S06": ("episode_group",),
+}
+
+# The section of each template: the token the plan fills and the style it
+# is set in (L-d).
+GOLDEN_SECTIONS = {
+    "V00": ("topic", "small"),
+    "A01": ("topic", "small"),
+    "A02": ("topic", "small"),
+    "A03": ("topic", "small"),
+    "S01": ("topic", "small"),
+    "S02": ("episode", "small"),
+    "S03": ("episode", "small"),
+    "S04": ("episode", "small"),
+    "S05": ("episode", "small"),
+    "S06": ("episode", "small"),
+}
+
 
 def slots_of(template_id):
     return library.template(template_id).page().slots
@@ -229,7 +267,10 @@ def test_the_packaged_library_loads_with_no_problems():
 
 def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     """Start-up reads the library through the cached packaged loader: it is
-    validated once and the validated copy is the one every reader gets."""
+    validated once and the validated copy is the one every reader gets. The
+    count is asserted after the first read through it (L-a of the third
+    review), so the test fails against a ``ready`` that merely validated
+    and threw the library away."""
     from django.apps import apps
 
     real_load = library.load
@@ -238,8 +279,8 @@ def test_the_library_is_validated_when_the_application_starts(monkeypatch):
     library._packaged.cache_clear()
     try:
         apps.get_app_config("publishing").ready()
-        assert calls == [1]
         assert library.template("V00") is not None
+        assert calls == [1]
     finally:
         library._packaged.cache_clear()
 
@@ -251,7 +292,9 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
     broken library raises there and then."""
     from django.apps import apps
 
-    (tmp_path / "broken.json").write_bytes(b"{ not json")
+    for template_id in library.GOLDEN_IDS:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    (tmp_path / "V00.json").write_bytes(b"{ not json")
     monkeypatch.setattr(library, "TEMPLATES", tmp_path)
     library._packaged.cache_clear()
     try:
@@ -271,6 +314,66 @@ def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
     assert library.template(3) is None
 
 
+def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatch):
+    """L-k: the packaged library is the whole palette. A file that fell away
+    is a refusal at load with its own code, so the start stops."""
+    for template_id in library.GOLDEN_IDS[:-1]:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert found[-1].message.endswith(repr(library.GOLDEN_IDS[-1]))
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError):
+            library.load()
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_a_file_that_holds_another_id_than_its_name_is_refused(tmp_path, monkeypatch):
+    """Z3: the file of a golden id holds that id. A document renamed inside
+    its file leaves the golden id without a file under a false name, and
+    the packaged library is refused for it."""
+    for template_id in library.GOLDEN_IDS:
+        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+    renamed = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    renamed["id"] = "V99"
+    (tmp_path / "V00.json").write_bytes(json.dumps(renamed, ensure_ascii=False).encode("utf-8"))
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert "V99" in found[-1].message and "'V00'" in found[-1].message
+
+
+def test_a_start_without_the_fonts_is_refused(tmp_path, monkeypatch):
+    """Z5: the owned labels are measured at load, so the start needs the
+    pinned fonts: without them ``ready`` raises ``FontMissing`` there and
+    then, it does not start to substitute later."""
+    from django.apps import apps
+    from django.conf import settings
+
+    from travelbook.publishing import capacity
+
+    monkeypatch.setattr(settings, "TRAVELBOOK_FONT_ROOT", str(tmp_path), raising=False)
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(capacity.FontMissing):
+            apps.get_app_config("publishing").ready()
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_the_golden_set_holds_exactly_the_ten_templates():
+    """The golden set, not the whole library: a lane that carries more
+    documents than the ten breaks none of these tests (L-c, Z1)."""
+    assert set(GOLDEN_IDS) <= set(library.templates())
+    assert len(GOLDEN_IDS) == 10
+    assert library.template("A01") is not None
+    assert library.template("A99") is None
+    assert library.template(3) is None
+
+
 def test_the_package_directory_holds_one_file_per_template():
     expected = {f"{tid}.json" for tid in LIBRARY_IDS} | {
         "styles.json",
@@ -280,7 +383,13 @@ def test_the_package_directory_holds_one_file_per_template():
     assert {path.name for path in TEMPLATES_DIR.glob("*.json")} == expected
 
 
-@pytest.mark.parametrize("template_id", ALL_IDS)
+def test_the_package_directory_holds_one_file_per_golden_template():
+    found = {path.name for path in TEMPLATES_DIR.glob("*.json")}
+    assert {f"{tid}.json" for tid in GOLDEN_IDS} <= found
+    assert {"styles.json", "styles.schema.json", "library.schema.json"} <= found
+
+
+@pytest.mark.parametrize("template_id", GOLDEN_IDS)
 def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     template = library.template(template_id)
     assert (template.family, template.density) == GOLDEN_META[template_id]
@@ -290,7 +399,23 @@ def test_each_template_says_its_v03_family_density_and_one_page(template_id):
     assert template.style_version == "1"
     assert template.owner == f"{template_id}@1"
     assert template.content_box == (14.0, 14.0, 166.0, 222.0)
-    assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
+    # kinds and sections are pinned per template (L-d): the v0.3 reference
+    # carries neither
+    assert template.kinds == GOLDEN_KINDS[template_id]
+    assert (template.section.token, template.section.style) == GOLDEN_SECTIONS[template_id]
+
+
+def test_the_golden_rectangles_are_the_v03_millimetres():
+    # The golden scoping of PR-23 (L-c, Z1) on the merged tree: the pinned
+    # table also names the authored pages of PR-24, so the golden view of it
+    # is what the ten golden geometries are compared against.
+    golden_rects = {key: rect for key, rect in GOLDEN_RECTS.items() if key[0] in GOLDEN_IDS}
+    found = {
+        (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
+        for template in golden_templates()
+        for slot in template.page().slots
+    }
+    assert found == golden_rects
 
 
 def test_the_library_rectangles_are_the_pinned_millimetres():
@@ -302,6 +427,29 @@ def test_the_library_rectangles_are_the_pinned_millimetres():
         for slot in template.page().slots
     }
     assert found == GOLDEN_RECTS
+
+
+def test_the_golden_rules_are_the_v03_lines_of_the_template():
+    # The golden scoping of PR-23 (L-c, Z1) on the merged tree: the pinned
+    # table also names the authored pages of PR-24, so the golden view of it
+    # is what the ten golden rules are compared against.
+    golden_decor = {key: line for key, line in GOLDEN_DECOR.items() if key[0] in GOLDEN_IDS}
+    found = {
+        (template.id, decoration.id): (
+            decoration.rect.x,
+            decoration.rect.y,
+            decoration.rect.right,
+            decoration.rect.bottom,
+        )
+        for template in golden_templates()
+        for decoration in template.page().decorations
+    }
+    assert found == golden_decor
+    for template in golden_templates():
+        for decoration in template.page().decorations:
+            assert decoration.kind == "rule"
+            assert decoration.z_index == 5
+            assert decoration.owner == template.owner
 
 
 def test_the_rules_are_the_pinned_lines_of_their_templates():
@@ -326,6 +474,28 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
 def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
     for template_id in ALL_IDS:
         for slot in library.template(template_id).page().slots:
+            assert slot.required is True
+            if slot.label is not None:
+                # the one authored exception: the label of the generated
+                # scene rides above the scene it labels (ruling C)
+                assert slot.z_index == 11
+            else:
+                assert slot.z_index == 10
+            if slot.is_text:
+                assert slot.min_dpi is None
+            elif slot.is_raster:
+                assert slot.min_dpi == 300
+                assert slot.fit in library.FITS
+            else:
+                assert slot.is_vector
+                assert slot.min_dpi is None  # a warning target, not demanded of vectors
+                if slot.fit is not None:
+                    assert slot.fit in library.FITS
+
+
+def test_every_content_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
+    for template in golden_templates():
+        for slot in template.page().slots:
             assert slot.required is True
             if slot.label is not None:
                 # the one authored exception: the label of the generated
@@ -391,7 +561,7 @@ def test_the_style_tokens_of_v03_are_the_shared_table():
 
 
 def test_every_style_token_a_slot_names_is_the_pinned_typography():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             if slot.style is not None:
                 assert slot.style in library.styles()
@@ -434,20 +604,23 @@ def test_the_fits_and_styles_of_v03_are_kept():
 
 
 def test_a_caption_is_bound_to_the_slot_it_captions():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             if slot.takes_role("caption"):
                 assert slot.same_subject_as is not None
 
 
-def test_the_label_of_the_generated_scene_is_a_slot_of_the_page():
-    """Ruling C: the specification says "S03 scene labeled", and the label is
-    a slot of the page that carries the words the template owns -- both
-    languages of them, read into ``Slot.label`` and returned by
-    ``variant_slots`` like any other slot. The renderer of PR-28 draws it."""
+def test_the_label_of_the_generated_scene_is_a_slot_the_template_owns():
+    """Ruling C and N2: the specification says "S03 scene labeled", and the
+    label is a slot of the page that the template itself fills -- both
+    languages of its words, no accepted pairs, no binding, nothing a
+    component must fill. The renderer of PR-28 draws it."""
     template = library.template("S03")
     slot = template.slot("scene_label")
     assert slot is not None
+    assert slot.owned is True
+    assert slot.pairs == ()
+    assert slot.same_subject_as is None
     assert slot.label == {
         "ru": "Сцена восстановлена как иллюстрация",
         "en": "Scene recreated as an illustration",
@@ -469,6 +642,108 @@ def test_a_label_without_one_language_is_a_schema_violation(tmp_path):
     path = tmp_path / "label.json"
     path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
     assert codes_of(path) == ["schema_violation"]
+
+
+@pytest.mark.parametrize("value", [None, "words", 3])
+def test_a_label_that_is_not_an_object_is_a_schema_violation(tmp_path, value):
+    """Found by the third review (N1): without a type, the schema ignored a
+    label that is not an object and the loader crashed on it instead of
+    reporting. The null, the string and the number are named at the member,
+    and nothing raises."""
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F76"
+    document["pages"][0]["slots"][2]["label"] = value
+    path = tmp_path / "label.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    (problem,) = library.problems([path])
+    assert problem.code == "schema_violation"
+    assert problem.path == "$.pages[0].slots[2].label"
+
+
+def test_an_owned_slot_declares_no_pairs_and_no_binding(tmp_path):
+    """N2: ownership is exclusive. A labelled slot that also asks for a
+    component, binds itself by subject, scope or memory, scopes its roles,
+    or would be droppable is a schema violation (Z2 adds the three binding
+    members of the third round's ruling)."""
+    base = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    broken = {
+        "with_pairs": lambda slot: slot.__setitem__("accepted_pairs", [["T04", "caption"]]),
+        "with_binding": lambda slot: slot.__setitem__("same_subject_as", "scene"),
+        "with_scope": lambda slot: slot.__setitem__("same_scope_as", "scene"),
+        "with_memory": lambda slot: slot.__setitem__("same_memory_as", "scene"),
+        "with_roles": lambda slot: slot.__setitem__("same_subject_roles", ["caption"]),
+        "droppable": lambda slot: slot.__setitem__("required", False),
+    }
+    for name, change in broken.items():
+        document = json.loads(json.dumps(base))
+        document["id"] = f"F8{len(name)}"
+        change(document["pages"][0]["slots"][2])
+        path = tmp_path / f"{name}.json"
+        path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+        assert codes_of(path) == ["schema_violation"], name
+
+
+def test_an_owned_slot_carrying_a_fit_without_a_dpi_is_refused(tmp_path):
+    """Z2: a fit names a raster or a vector slot, with or without a dpi
+    beside it -- the label slot of S03 carries neither. F78 carries both;
+    this is the fit-alone shape."""
+    document = json.loads((TEMPLATES_DIR / "S03.json").read_bytes())
+    document["id"] = "F86"
+    document["pages"][0]["slots"][2]["fit"] = "contain"
+    path = tmp_path / "fit_alone.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["label_not_text"]
+
+
+def test_the_label_closure_runs_both_ways():
+    """L-j: a variant that carries the generated slot a label sits over
+    carries the label, and a label is never carried without its slot."""
+    codes = codes_of(FIXTURES / "case_label_variants.json")
+    assert codes == ["missing_required_slot", "variant_dangling_target"]
+
+
+def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
+    path = FIXTURES / "case_label_closure_positive.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F82")
+    assert [slot.id for slot in template.variant_slots("with_scene")] == [
+        "title",
+        "scene",
+        "scene_label",
+    ]
+    assert [slot.id for slot in template.variant_slots("text_only")] == ["title"]
+
+
+def test_the_free_area_of_a_slot_excludes_the_band_of_the_text_over_it():
+    """N5: a text a raster slot permits reserves its rectangle. On S03 the
+    label band is at the bottom, so the scene keeps its upper part; where a
+    band crosses the middle, what is left is above and below it."""
+    template = library.template("S03")
+    upper, sliver = library.free_area(template, "scene")
+    # the label band stops 2 mm short of the scene's lower edge: what is
+    # left is the upper part and that sliver
+    assert (upper.x, upper.y, upper.w, upper.h) == (14.0, 61.0, 152.0, 72.0)
+    assert (sliver.x, sliver.y, sliver.w, sliver.h) == (14.0, 147.0, 152.0, 2.0)
+    (whole,) = library.free_area(template, "story")
+    assert (whole.x, whole.y, whole.w, whole.h) == (14.0, 158.0, 152.0, 64.0)
+    loaded = library.load([FIXTURES / "case_text_over_image.json"])
+    above, below = library.free_area(loaded.get("F74"), "hero")
+    assert (above.x, above.y, above.w, above.h) == (14.0, 50.0, 100.0, 60.0)
+    assert (below.x, below.y, below.w, below.h) == (14.0, 140.0, 100.0, 10.0)
+
+
+def test_the_free_area_answers_for_the_variant_asked():
+    """Z4: the bands are the text slots the variant chooses. In the variant
+    that carries no label, the scene of the F82-like template keeps its
+    whole rect; where the label is chosen, the band is reserved."""
+    loaded = library.load([FIXTURES / "case_label_closure_positive.json"])
+    template = loaded.get("F82")
+    (whole,) = library.free_area(template, "scene", variant_id="text_only")
+    assert (whole.x, whole.y, whole.w, whole.h) == (14.0, 61.0, 152.0, 88.0)
+    banded = library.free_area(template, "scene", variant_id="with_scene")
+    assert [(piece.y, piece.h) for piece in banded] == [(61.0, 72.0), (147.0, 2.0)]
+    with pytest.raises(library.UnknownVariant):
+        library.free_area(template, "scene", variant_id="nowhere")
 
 
 # -- the migrations of contracts/MIGRATION_NOTES.md ------------------------
@@ -503,7 +778,7 @@ def test_a03_impression_is_an_actual_t05_and_no_rating_is_added():
 
 
 def test_an_impression_is_never_taken_from_anything_but_t05():
-    for template in library.templates().values():
+    for template in golden_templates():
         for slot in template.page().slots:
             for component_type, role in slot.pairs:
                 if role == "impression":
@@ -538,7 +813,7 @@ def test_no_gastronomy_label_is_left_anywhere_in_the_package():
 
 
 def test_a_section_is_a_token_for_the_plan_not_a_label():
-    for template_id in ALL_IDS:
+    for template_id in GOLDEN_IDS:
         section = library.template(template_id).section
         assert section is not None
         assert section.token in library.SECTION_TOKENS
@@ -607,6 +882,13 @@ REFUSED_CASES = (
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
     ("memory_subject_conflict", "memory_subject_conflict"),
+    ("memory_swapped", "memory_subject_conflict"),
+    ("label_on_raster", "label_not_text"),
+    ("label_over_photo", "label_not_over_generated"),
+    ("label_too_long", "label_does_not_fit"),
+    ("empty_variant", "empty_variant"),
+    ("style_on_raster", "wrong_kind_member"),
+    ("dpi_on_text", "wrong_kind_member"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -617,6 +899,7 @@ DEDICATED_CASES = {
     "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
     "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
     "unreadable_json": "test_an_unreadable_file_is_refused",
+    "missing_template_file": "test_a_library_that_lacks_a_golden_file_stops_the_start",
 }
 
 
@@ -688,6 +971,36 @@ def test_a_broken_style_entry_is_refused_with_its_own_code():
     assert codes == ["bad_style_entry"]
 
 
+def test_a_style_table_of_another_generation_is_refused(tmp_path):
+    """L-k: the version of styles.json was read by nothing. The table the
+    documents are set against is of the pinned generation or of none."""
+    table = json.loads(library.STYLES.read_bytes())
+    table["version"] = "2"
+    path = tmp_path / "styles.json"
+    path.write_bytes(json.dumps(table, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_table"]
+
+
+def test_a_boolean_is_no_size_and_an_unknown_member_is_named_where_it_is(tmp_path):
+    """L-g: ``pt: true`` passed as a number (a boolean is an int), and the
+    schema paths of the style table lacked their ``.styles``."""
+    table = json.loads(library.STYLES.read_bytes())
+    body = table["styles"]["body"] | {"pt": True}
+    document = {"version": "1", "styles": table["styles"] | {"body": body}}
+    path = tmp_path / "styles.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(FIXTURES / "case_image_only.json", styles=path) == ["bad_style_entry"]
+    unknown = {
+        "version": "1",
+        "styles": table["styles"] | {"body": table["styles"]["body"] | {"colour": "#111111"}},
+    }
+    path.write_bytes(json.dumps(unknown, ensure_ascii=False).encode("utf-8"))
+    (problem,) = library.problems([FIXTURES / "case_image_only.json"], styles_path=path)
+    assert problem.code == "schema_violation"
+    assert problem.path == "$.styles.body"
+    assert "'colour'" in problem.message
+
+
 def test_a_style_entry_of_a_wrong_shape_is_named_and_never_raised(tmp_path):
     """Found by the second independent review (M3): a string entry, an entry
     without a file and a non-numeric size crashed the validator instead of
@@ -753,17 +1066,12 @@ def test_text_above_a_permitted_image_loads():
     assert text.z_index > image.z_index
 
 
-def test_an_empty_variant_is_a_choice_that_selects_nothing():
-    """Found by the second independent review (L9): the schema names
-    ``slots: []`` a padding page, and the loader accepts it while the other
-    variants cover every slot; a required slot is in every variant, so an
-    empty variant alongside required slots is refused."""
-    path = FIXTURES / "case_empty_variant.json"
-    assert library.problems([path]) == ()
-    template = library.load([path]).get("F75")
-    assert template.variant_ids() == ("a_only", "b_only", "padding")
-    assert template.variant_slots("padding") == ()
-    assert [slot.id for slot in template.variant_slots("a_only")] == ["a"]
+def test_an_empty_variant_is_refused_at_load():
+    """Found by the second independent review (L9) and ruled by the third
+    (L-i): an empty variant was accepted as a choice that selects nothing.
+    It is refused with its own code -- a padding page is PR-25's own
+    template kind, not a variant."""
+    assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
 
 
 def test_a_template_without_variants_keeps_the_one_implicit_default():
@@ -893,6 +1201,17 @@ def test_a_refusal_names_no_absolute_path(tmp_path):
     assert problem.file == "outside.json"
 
 
+def test_a_document_of_another_version_is_refused(tmp_path):
+    """L-e: the schema pins the version as a constant; a v1 document is a
+    schema violation, never read as current."""
+    document = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
+    document["id"] = "F86"
+    document["version"] = "1"
+    path = tmp_path / "v1.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert codes_of(path) == ["schema_violation"]
+
+
 def test_a_document_that_names_a_member_twice_is_refused(tmp_path):
     """Found by the second independent review (L11): a duplicate key was
     read silently as its last value."""
@@ -916,6 +1235,9 @@ def test_a_library_error_carries_its_problems():
         library.load(paths)
     assert len(raised.value.problems) == 2
     assert "2 problems" in str(raised.value)
+    # the string carries the sentences, so a broken start-up says why (L-f)
+    assert "is not a component type" in str(raised.value)
+    assert "no positive width and height" in str(raised.value)
 
 
 def test_a_duplicate_template_id_is_refused(tmp_path):
@@ -932,6 +1254,16 @@ def test_an_unreadable_file_is_refused(tmp_path):
     bad.write_bytes(b"{ not json")
     codes = {problem.code for problem in library.problems([bad])}
     assert codes == {"unreadable_json"}
+
+
+def test_an_unreadable_path_names_nothing_of_the_machine(tmp_path):
+    """L-f: the sentence of a refusal carries no OS error and no path of the
+    machine it ran on."""
+    (problem,) = library.problems([tmp_path])
+    assert problem.code == "unreadable_json"
+    assert problem.file == tmp_path.name
+    assert str(tmp_path) not in problem.message
+    assert "\\" not in problem.message and ":\\" not in problem.message
 
 
 def test_a_nonfinite_number_is_refused(tmp_path):
@@ -994,7 +1326,8 @@ GOLDEN_PAIRS = {
     ("S02", "story"): (("T07", "story"),),
     ("S03", "title"): TITLE_PAIRS,
     ("S03", "scene"): (("V08", "scene"),),
-    ("S03", "scene_label"): (("T04", "caption"),),
+    # the template's own label slot: it declares no pairs and no binding
+    ("S03", "scene_label"): (),
     ("S03", "story"): (("T07", "story"),),
     ("S04", "title"): TITLE_PAIRS,
     ("S04", "story"): (("T07", "story"),),
@@ -1090,7 +1423,6 @@ GOLDEN_BINDINGS = {
     ("A03", "sensory"): ("impression", (), None, None),
     ("S01", "caption"): ("detail", (), None, None),
     ("S02", "context_label"): ("context", (), None, None),
-    ("S03", "scene_label"): ("scene", (), None, None),
     ("S05", "beat1"): ("panel1", (), None, None),
     ("S05", "beat2"): ("panel2", (), None, None),
     ("S05", "beat3"): ("panel3", (), None, None),
@@ -1156,7 +1488,7 @@ def test_the_ten_documents_match_the_copied_reference():
     reference = json.loads(REFERENCE.read_bytes())
     assert reference["page_mm"] == [180, 240]
     assert reference["safe_mm"] == [14, 14, 166, 222]
-    assert len(reference["templates"]) == 10
+    assert len(reference["templates"]) == 10 == len(GOLDEN_IDS)
     assert {tref["id"] for tref in reference["templates"]} == set(ALL_IDS)
     assert set(ALL_IDS) <= set(library.templates())
     assert len(library.templates()) == len(LIBRARY_IDS)
@@ -1188,6 +1520,14 @@ def test_the_ten_documents_match_the_copied_reference():
                 assert slot.pairs == tuple(
                     (component_type, ref["role"]) for component_type in ref["types"]
                 ), (tref["id"], ref["id"])
+            # the subject bindings are the reference's own (L-d): every
+            # target and its role scope is the v0.3 file's
+            assert slot.same_subject_as == ref.get("same_subject_as"), (tref["id"], ref["id"])
+            only_for = ref.get("same_subject_as_only_for_role")
+            assert slot.same_subject_roles == ((only_for,) if only_for else ()), (
+                tref["id"],
+                ref["id"],
+            )
         rules = {d.id: d for d in template.page().decorations}
         assert len(rules) == len(tref.get("decor", []))
         for index, corners in enumerate(tref.get("decor", []), start=1):
@@ -1199,7 +1539,16 @@ def test_the_ten_documents_match_the_copied_reference():
 
 def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
     """The complete table: no slot of the library takes a pair that
-    GOLDEN_PAIRS does not name, and it names no slot that does not exist."""
+    GOLDEN_PAIRS does not name, and it names no slot that does not exist.
+    The golden scoping (L-c, Z1) compares the ten golden slots against the
+    golden view of the table, which on the merged tree also names the
+    authored pages of PR-24."""
+    golden_found = {
+        (template.id, slot.id): slot.pairs
+        for template in golden_templates()
+        for slot in template.page().slots
+    }
+    assert golden_found == {key: pairs for key, pairs in GOLDEN_PAIRS.items() if key[0] in GOLDEN_IDS}
     found = {
         (template.id, slot.id): slot.pairs
         for template in library.templates().values()
@@ -1210,7 +1559,26 @@ def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
 
 def test_golden_bindings_name_the_target_of_every_binding():
     """Every slot that binds itself to another slot, to a memory scope or to
-    a scope is in the table, and the table names no unbound slot."""
+    a scope is in the table, and the table names no unbound slot. The golden
+    scoping (L-c, Z1) compares the ten golden slots against the golden view
+    of the table, which on the merged tree also names the authored pages of
+    PR-24."""
+    golden_found = {}
+    for template in golden_templates():
+        for slot in template.page().slots:
+            if (
+                slot.same_subject_as is not None
+                or slot.same_memory_as is not None
+                or slot.same_scope_as is not None
+                or slot.same_subject_roles
+            ):
+                golden_found[(template.id, slot.id)] = (
+                    slot.same_subject_as,
+                    slot.same_subject_roles,
+                    slot.same_memory_as,
+                    slot.same_scope_as,
+                )
+    assert golden_found == {key: binding for key, binding in GOLDEN_BINDINGS.items() if key[0] in GOLDEN_IDS}
     found = {}
     for template in library.templates().values():
         for slot in template.page().slots:

@@ -1,0 +1,114 @@
+{
+  "version": "2",
+  "id": "F80",
+  "family": "story",
+  "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            23,
+            152,
+            29
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "scene",
+          "rect_mm": [
+            14,
+            61,
+            152,
+            88
+          ],
+          "accepted_pairs": [
+            [
+              "V08",
+              "scene"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "scene_label"
+          ]
+        },
+        {
+          "id": "scene_label",
+          "rect_mm": [
+            14,
+            133,
+            152,
+            14
+          ],
+          "required": true,
+          "z_index": 11,
+          "style": "small",
+          "label": {
+            "ru": "Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация Сцена восстановлена как иллюстрация ",
+            "en": "Scene recreated as an illustration"
+          }
+        },
+        {
+          "id": "story",
+          "rect_mm": [
+            14,
+            158,
+            152,
+            64
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            153,
+            166,
+            153
+          ],
+          "z_index": 5
+        }
+      ]
+    }
+  ]
+}

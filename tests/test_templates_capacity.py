@@ -1,11 +1,16 @@
 """Text capacity: measured against the pinned fonts, deterministic, in
 millimetres.
 
-The numbers pinned here were measured with the pinned Lato and Noto Serif
-files (``tools/fetch_fonts.py``, ADR-0004) at Pillow 13; a changed font, a
-changed Pillow or a changed scale moves them and this suite fails loudly
-rather than printing a book with different line breaks. A missing font file
-is an error, never a fallback.
+``fits`` and ``wrap`` measure every word through Pillow's ``ImageFont``
+against the pinned font files of the repository (``tools/fetch_fonts.py``,
+ADR-0004); their verdicts move with a changed font, a changed Pillow or a
+changed scale, and this suite fails loudly then rather than printing a book
+with different line breaks. ``capacity`` is the planning estimate: it
+measures the average advance of the script's calibration sentence with the
+slot's own face and leaves ``FILL_FACTOR`` of the line for the ragged lines
+of a text of paragraphs, so a text of exactly its ``characters`` fits --
+with paragraphs -- in every style token, in both scripts. A missing font
+file is an error, never a fallback.
 """
 
 import dataclasses
@@ -24,43 +29,177 @@ SPEC = capacity.TextSpec(
     leading_pt=14.0,
 )
 
+# The faces of the pinned style table that are set in Noto Serif: one
+# exact-wrap tripwire per face (Z6).
+NOTO_SERIF_REGULAR = "noto/NotoSerif-Regular.ttf"
+NOTO_SERIF_ITALIC = "noto/NotoSerif-Italic.ttf"
+WORD_OF_SCRIPT = {"latin": "wort", "cyrillic": "слово"}
+
+
+def prose_of(script: str, count: int) -> str:
+    """A text of paragraphs of exactly ``count`` characters: words of the
+    script, a paragraph break every fifteen spaces, never a trailing one."""
+    word = WORD_OF_SCRIPT[script]
+    words = []
+    total = 0
+    while total < count + 1:
+        words.append(word)
+        total += len(word) + 1
+    text = " ".join(words)
+    if len(text) > count:
+        text = text[:count]
+        if text.endswith(" "):
+            text = text[:-1] + word[0]
+    if len(text) < count:
+        text = text + word[: count - len(text)]
+    broken = []
+    spaces = 0
+    for character in text:
+        if character == " ":
+            spaces += 1
+            broken.append("\n" if spaces % 15 == 0 else character)
+        else:
+            broken.append(character)
+    built = "".join(broken)
+    assert len(built) == count
+    return built
+
 
 def test_a_60x40_slot_at_10pt_lato_holds_a_known_number_of_lines():
-    assert capacity.capacity(SPEC, script="latin") == capacity.Capacity(
-        lines=8, characters=279, longest_line_mm=60.0
-    )
+    estimate = capacity.capacity(SPEC, script="latin")
+    assert estimate.lines == 8
+    assert estimate.longest_line_mm == 60.0
+    # the characters are the measured bound of this face, at the fill factor
+    assert 0 < estimate.characters < 8 * SPEC.width_mm
 
 
 def test_the_estimate_takes_the_language_into_account():
-    """Ruling D: the estimate is per language, and a Cyrillic text planned
-    against it does not overflow. Both advances come from this suite's own
-    boundary: the pinned 279 characters of Latin and the forty words -- 239
-    characters -- of the five-letter Cyrillic word that fit, while the
-    forty-first does not."""
+    """N3: the estimate is per script and per face, measured, times the
+    fill factor -- a conservative estimate of the face it measures. The
+    Cyrillic advance is wider than the Latin one on the same face."""
     latin = capacity.capacity(SPEC, script="latin")
     cyrillic = capacity.capacity(SPEC, script="cyrillic")
     assert (latin.lines, cyrillic.lines) == (8, 8)
-    assert (latin.characters, cyrillic.characters) == (279, 239)
     assert cyrillic.characters < latin.characters
-    # the boundary text is exactly the estimated length, and it fits
-    boundary = " ".join(["слово"] * 40)
-    assert len(boundary) == cyrillic.characters
-    assert capacity.fits(SPEC, boundary) == (True, None)
+    sentence = capacity.CALIBRATIONS["cyrillic"]
+    root = str(capacity.font_root())
+    font = capacity._font(SPEC.font_file, round(SPEC.size_pt * capacity.SCALE), root)
+    average_mm = font.getlength(sentence) / capacity.SCALE * capacity.MM_PER_PT / len(sentence)
+    assert cyrillic.characters <= int(
+        8 * SPEC.width_mm / (average_mm * capacity.FILL_FACTOR) + 1e-9
+    )
 
 
-def test_the_advance_constants_are_what_the_record_says():
-    assert capacity.ADVANCES == {
-        "latin": capacity.LATIN_ADVANCE_MM_PER_PT,
-        "cyrillic": capacity.CYRILLIC_ADVANCE_MM_PER_PT,
-    }
-    assert capacity.LATIN_ADVANCE_MM_PER_PT == 480.0 / 279 / 10.0
-    assert capacity.CYRILLIC_ADVANCE_MM_PER_PT == 480.0 / 239 / 10.0
-    assert capacity.CYRILLIC_ADVANCE_MM_PER_PT > capacity.LATIN_ADVANCE_MM_PER_PT
+def test_the_fill_factor_and_the_calibrations_are_what_the_record_says():
+    assert capacity.FILL_FACTOR == 1.4
+    assert sorted(capacity.CALIBRATIONS) == ["cyrillic", "latin"]
+    assert sorted(capacity.SCRIPT_OF_LANGUAGE) == ["en", "ru"]
+
+
+def test_the_languages_of_the_book_map_to_scripts():
+    """N3: the product's languages map to scripts in code; another
+    language is refused."""
+    assert capacity.script_of("ru") == "cyrillic"
+    assert capacity.script_of("en") == "latin"
+    with pytest.raises(ValueError, match="no language of the book"):
+        capacity.script_of("de")
 
 
 def test_an_unknown_script_is_refused():
     with pytest.raises(ValueError, match="no script"):
         capacity.capacity(SPEC, script="greek")
+
+
+def largest_fitting(script: str, spec: capacity.TextSpec, estimate: int) -> int:
+    """The longest text of the suite's prose family that sits in the slot:
+    the family is walked downward from above the band until one fits."""
+    ceiling = int(1.9 * estimate) + 24
+    length = ceiling
+    while length > estimate and capacity.fits(spec, prose_of(script, length)) != (True, None):
+        length -= 1
+    return length
+
+
+def test_a_prose_text_planned_by_the_estimate_fits_and_the_band_holds():
+    """N3 and Z6: the estimate is a band. For every token of the pinned
+    style table (`library.styles()`, each token in its own face), in both
+    scripts: the text built to the estimate's length fits this text, and
+    the largest text of the family that fits stays inside the band --
+    the estimate at the bottom, 1.6 times the estimate at the top."""
+    for token, style in library.styles().items():
+        for script in ("latin", "cyrillic"):
+            spec = capacity.TextSpec(
+                width_mm=60.0,
+                height_mm=40.0,
+                font_file=style.file,
+                size_pt=style.pt,
+                leading_pt=style.leading,
+            )
+            estimate = capacity.capacity(spec, script=script).characters
+            assert estimate > 0, (token, script)
+            assert capacity.fits(spec, prose_of(script, estimate)) == (True, None), (
+                token,
+                script,
+            )
+            largest = largest_fitting(script, spec, estimate)
+            assert estimate <= largest <= int(1.6 * estimate) + 1, (token, script, largest)
+
+
+def test_the_wrap_of_the_two_noto_faces_is_pinned():
+    """Z6: one exact-wrap tripwire per Noto face -- a changed font, a
+    changed Pillow or a changed scale moves these lines and the suite fails
+    loudly rather than printing a book with other line breaks."""
+    body = capacity.TextSpec(
+        width_mm=60.0,
+        height_mm=40.0,
+        font_file=NOTO_SERIF_REGULAR,
+        size_pt=11.0,
+        leading_pt=16.0,
+    )
+    text = (
+        "Первый абзац с несколькими словами стоит здесь. "
+        "Второй абзац с некоторым числом слов. Третий."
+    )
+    assert capacity.wrap(body, text) == (
+        "Первый абзац с несколькими",
+        "словами стоит здесь. Второй",
+        "абзац с некоторым числом",
+        "слов. Третий.",
+    )
+    intro = capacity.TextSpec(
+        width_mm=60.0,
+        height_mm=40.0,
+        font_file=NOTO_SERIF_ITALIC,
+        size_pt=13.0,
+        leading_pt=18.0,
+    )
+    assert capacity.wrap(intro, text) == (
+        "Первый абзац с",
+        "несколькими словами",
+        "стоит здесь. Второй",
+        "абзац с некоторым",
+        "числом слов. Третий.",
+    )
+
+
+def test_the_estimate_doubles_when_the_slot_doubles():
+    """Z6: two invariants that hold whatever the face: twice the width or
+    twice the height, twice the characters (within one)."""
+    for face, size, leading in (
+        ("lato/Lato-Regular.ttf", 10.0, 14.0),
+        (NOTO_SERIF_REGULAR, 11.0, 16.0),
+    ):
+        spec = dataclasses.replace(SPEC, font_file=face, size_pt=size, leading_pt=leading)
+        doubled_width = dataclasses.replace(spec, width_mm=120.0)
+        doubled_height = dataclasses.replace(spec, height_mm=80.0)
+        for script in ("latin", "cyrillic"):
+            base = capacity.capacity(spec, script=script).characters
+            assert (
+                abs(capacity.capacity(doubled_width, script=script).characters - 2 * base) <= 1
+            ), (face, script)
+            assert (
+                abs(capacity.capacity(doubled_height, script=script).characters - 2 * base) <= 1
+            ), (face, script)
 
 
 def test_forty_words_fit_and_the_forty_first_does_not():
@@ -116,14 +255,14 @@ def test_a_missing_font_file_is_an_error_never_a_fallback():
         size_pt=10.0,
         leading_pt=14.0,
     )
-    # the estimate needs no font; what fits is measured, and that raises
-    assert capacity.capacity(missing, script="cyrillic") == capacity.Capacity(
-        lines=8, characters=239, longest_line_mm=60.0
-    )
+    # the estimate measures the face too: without the file there is no
+    # estimate and no verdict, only the refusal
     with pytest.raises(capacity.FontMissing) as raised:
-        capacity.fits(missing, "одним словом больше")
+        capacity.capacity(missing, script="cyrillic")
     assert "Lato-Missing.ttf" in str(raised.value)
     assert "TRAVELBOOK_FONT_ROOT" in str(raised.value)
+    with pytest.raises(capacity.FontMissing):
+        capacity.fits(missing, "одним словом больше")
 
 
 def test_the_font_root_is_the_setting_the_environment_reaches():
@@ -148,6 +287,8 @@ def test_a_present_but_corrupt_font_file_is_an_error(tmp_path, monkeypatch):
         capacity.fits(corrupt, "Слово за словом")
     assert "Lato-Corrupt.ttf" in str(raised.value)
     assert "cannot be read" in str(raised.value)
+    # the message names no path of the machine (L-f)
+    assert str(tmp_path) not in str(raised.value)
 
 
 def test_a_crlf_break_costs_the_line_it_costs_in_print():
@@ -155,9 +296,14 @@ def test_a_crlf_break_costs_the_line_it_costs_in_print():
     assert capacity.fits(SPEC, "Первый.\r\nВторой.") == capacity.fits(SPEC, "Первый.\nВторой.")
 
 
-def test_a_no_break_space_runs_as_a_space():
-    assert capacity.wrap(SPEC, "слово\u00a0ещё") == ("слово ещё",)
+def test_a_no_break_space_is_carried_literally_and_is_no_break():
+    """spec/04 says the text is preserved literally (L-h of the third
+    review): the wrapper neither breaks at a no-break space nor rewrites it
+    to a plain space, and CRLF is one break, not two."""
+    (line,) = capacity.wrap(SPEC, "слово\u00a0ещё")
+    assert line == "слово\u00a0ещё"
     assert capacity.fits(SPEC, "слово\u00a0ещё") == (True, None)
+    assert capacity.wrap(SPEC, "Первый.\r\nВторой.") == ("Первый.", "Второй.")
 
 
 def test_an_alignment_is_carried_and_an_unknown_one_is_refused():
@@ -200,21 +346,22 @@ def test_a_nonpositive_rect_or_type_size_is_refused():
         )
 
 
-def test_a_library_slot_is_measured_through_its_style_token():
+def test_an_estimate_of_a_library_slot_uses_its_style_token():
+    """N3: the estimate measures the slot's own face -- the `cap` slot of
+    V00 is set in Noto Serif, not in the Lato the old single advance came
+    from."""
     slot = library.template("V00").slot("cap")
     spec = library.text_spec(slot, "body")
     assert (spec.width_mm, spec.height_mm) == (152.0, 36.0)
     assert spec.font_file == "noto/NotoSerif-Regular.ttf"
     assert (spec.size_pt, spec.leading_pt) == (11.0, 16.0)
-    # the estimate moved with ruling D: six lines of 152 mm at the Latin
-    # advance stand for 481 characters, no longer the 447 the old slot-font
-    # measurement of the mixed calibration sentence gave; fits() decides
-    assert capacity.capacity(spec, script="latin") == capacity.Capacity(
-        lines=6, characters=481, longest_line_mm=152.0
-    )
+    latin = capacity.capacity(spec, script="latin")
+    cyrillic = capacity.capacity(spec, script="cyrillic")
+    assert latin.lines == cyrillic.lines == 6
+    assert 0 < cyrillic.characters < latin.characters
 
 
-def test_a_caption_slot_is_measured_in_the_pinned_lato():
+def test_a_caption_slot_is_estimated_in_the_pinned_lato():
     slot = library.template("S02").slot("context_label")
     spec = library.text_spec(slot, "caption")
     assert spec.font_file == "lato/Lato-Regular.ttf"
