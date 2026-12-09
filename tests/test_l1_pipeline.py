@@ -554,6 +554,7 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     transaction that writes the new one. Exactly one generation answers for
     the photo -- the one the versions in force select; the rows of both stay
     (written once)."""
+    real_prompt = l1.PROMPT_VERSION
     first = run(trip, Gateway(handoff.example("l1")))
     monkeypatch.setattr(l1, "PROMPT_VERSION", "f" * 64)
     other_description = handoff.example("l1")
@@ -561,7 +562,7 @@ def test_under_new_versions_the_photo_is_analysed_again_and_supersedes_the_earli
     second = run(trip, Gateway(other_description))
     assert first["analysis_id"] != second["analysis_id"] and second["reused"] is False
     assert [row.prompt_version for row in PhotoAnalysis.objects.order_by("created_at")] == [
-        "10ae7b9aea31bba27a3dc0736a19c97ada130c3c2b450f134011a2961b638a06",
+        real_prompt,
         "f" * 64,
     ]
     # Every generation makes the request for the photo itself, carrying the

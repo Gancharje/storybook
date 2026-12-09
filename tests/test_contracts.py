@@ -149,19 +149,31 @@ def kinds_in(pattern: str) -> tuple[str, ...]:
 
 
 def test_the_copies_are_byte_identical_to_the_baseline():
+    """Every copy is what the handoff had -- except a prompt a ruled revision
+    made into a new version in code (``handoff.PROMPT_REVISIONS``): its copy
+    is pinned to the hash of that revision, and the baseline keeps the v1.3
+    hashes as the immutable A/B baseline."""
     recorded = handoff.baseline()
     for path, digest in handoff.digest_of_copies().items():
-        assert digest == recorded[path], path
+        revised = handoff.PROMPT_REVISIONS.get(path)
+        if revised is None:
+            assert digest == recorded[path], path
+        else:
+            assert digest == revised[1], path
 
 
 def test_the_loaders_read_the_copied_bytes():
+    """What a loader reads is the copy: a prompt's version is its bytes' hash
+    -- the baseline's, or that of the ruled revision that replaced it."""
     recorded = handoff.baseline()
     for name in (*loader.SCHEMA_NAMES, loader.PAYLOAD_SCHEMA):
         assert loader.digest(name) == recorded[f"contracts/{name}.schema.json"]
     assert registry.digest() == recorded["contracts/components.json"]
     for name in loader.PROMPT_NAMES:
         text, version = loader.prompt(name)
-        assert version == recorded[f"prompts/runtime/{name}.md"]
+        revised = handoff.PROMPT_REVISIONS.get(f"prompts/runtime/{name}.md")
+        pinned = revised[1] if revised is not None else recorded[f"prompts/runtime/{name}.md"]
+        assert version == pinned, name
         assert text.strip()
 
 

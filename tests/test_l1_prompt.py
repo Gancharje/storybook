@@ -22,9 +22,11 @@ from travelbook.core.refs import KINDS
 from travelbook.gateway.interface import Image
 from travelbook.knowledge import l1
 
-# The prompt version of the v1.3 baseline: the SHA-256 of ``common.md``
-# followed by ``l1.md``. A change here is a new prompt version, on purpose.
-BASELINE_PROMPT_VERSION = "10ae7b9aea31bba27a3dc0736a19c97ada130c3c2b450f134011a2961b638a06"
+# The prompt version that runs: the SHA-256 of ``common.md`` followed by
+# ``l1.md`` -- the v1.3 baseline with the ruled revision of PR-08 (the form of
+# a new local id; the live probe of 2026-12-09). A change here is a new prompt
+# version, on purpose.
+DEPLOYED_PROMPT_VERSION = "e38739863b3eaf69bd29ce4878d51e9b64ab1a35150e9d426aac08d22f3a05bb"
 
 
 def a_prompt(**changes) -> object:
@@ -47,7 +49,7 @@ def test_the_system_message_is_the_two_copied_files_and_nothing_else():
     # As bytes: the version is the hash of one file after the other.
     files = (PROMPT_DIR / "common.md").read_bytes() + (PROMPT_DIR / "l1.md").read_bytes()
     assert l1.system_prompt().encode("utf-8") == files
-    assert l1.PROMPT_VERSION == hashlib.sha256(files).hexdigest() == BASELINE_PROMPT_VERSION
+    assert l1.PROMPT_VERSION == hashlib.sha256(files).hexdigest() == DEPLOYED_PROMPT_VERSION
 
 
 def test_the_prompt_tells_the_model_not_to_guess_identity_or_emotion():
@@ -69,6 +71,19 @@ def test_the_prompt_tells_the_model_not_to_guess_identity_or_emotion():
         assert words in system, words
 
 
+def test_the_prompt_states_the_form_of_a_new_local_id():
+    """(ruling L2 of the live probe of 2026-12-09) The model wrote ``obs:1``:
+    a colon is the mark of a typed id, and the validator refused the output
+    after the call was paid for. The prompt states the form of a NEW local id,
+    with examples, and says a colon marks a typed id that already exists."""
+    system = a_prompt().system
+    assert (
+        "A new local_id is 1 to 100 characters of letters, digits, '_' or '-' only "
+        "(obs_1, obj_1, req_1); a colon marks a typed id that already exists "
+        "(asset:p01), never a new local id."
+    ) in system
+
+
 def test_the_data_message_is_data_and_carries_no_words_of_the_host():
     sent = a_prompt()
     context = json.loads(sent.user)
@@ -87,7 +102,7 @@ def test_the_data_message_is_data_and_carries_no_words_of_the_host():
     # What names the call: the operation, the version, one image, the photo.
     assert (sent.operation, sent.prompt_version, sent.selector) == (
         "l1",
-        BASELINE_PROMPT_VERSION,
+        DEPLOYED_PROMPT_VERSION,
         P01,
     )
     assert sent.images == (
@@ -237,7 +252,7 @@ def test_the_contract_is_read_only_and_not_changed_by_narrowing():
 
 def test_the_versions_name_the_prompt_the_configuration_and_the_model():
     versions = l1.Versions.current(MODEL)
-    assert versions == l1.Versions(MODEL, BASELINE_PROMPT_VERSION, l1.config_version(MODEL))
+    assert versions == l1.Versions(MODEL, DEPLOYED_PROMPT_VERSION, l1.config_version(MODEL))
     assert versions.config_version == l1.config_version(MODEL)
     assert l1.config_version(MODEL) != l1.config_version("fixture:another")
     assert len(versions.config_version) == 64

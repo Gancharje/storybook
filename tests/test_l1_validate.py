@@ -13,7 +13,7 @@ import pytest
 
 from tests import handoff
 from tests.l1 import FIXTURES, P01, P02, case, cases, codes, for_photo
-from tests.test_l1_prompt import BASELINE_PROMPT_VERSION
+from tests.test_l1_prompt import DEPLOYED_PROMPT_VERSION
 from travelbook.catalog import registry
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
@@ -440,6 +440,8 @@ def test_an_output_of_a_case_is_accepted_or_refused_where_the_case_says(found):
 
 
 def test_the_prompt_was_not_changed_to_make_a_case_pass():
-    """The holdout case (PE-03) is run against the baseline and nothing else:
-    the prompts are the v1.3 baseline, byte for byte."""
-    assert l1.PROMPT_VERSION == BASELINE_PROMPT_VERSION
+    """The holdout case (PE-03) is run against the pinned prompt and nothing
+    else: the prompt that runs is the one this suite pins -- the v1.3 baseline
+    with the one revision the live probe ruled (PR-08: the form of a new local
+    id) -- and no case was tuned against it."""
+    assert l1.PROMPT_VERSION == DEPLOYED_PROMPT_VERSION
