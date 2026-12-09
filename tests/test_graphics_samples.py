@@ -66,9 +66,10 @@ def _register_raster_font() -> str | None:
                     f"the face behind {face_name!r} is not the pinned file {file}"
                 )
             registered += 1
-    if registered:
-        return pinned
-    return None
+    # Every pinned family registers, or none does: a partial set would
+    # leave a style name unregistered and svglib's find_font guessing --
+    # a stranger's face under the style's name.
+    return pinned if registered == len(PINNED_FONTS) else None
 
 
 def test_the_samples_run_on_the_pinned_fonts():
