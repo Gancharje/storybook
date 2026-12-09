@@ -816,6 +816,48 @@ def test_a_redelivery_after_a_crash_between_the_call_and_the_commit_asks_once(
     assert PhotoAnalysis.objects.get(trip=trip).status == ACCEPTED
 
 
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=MODEL)
+@pytest.mark.parametrize(
+    "binding",
+    ["asset_ref", "input_hash", "model_id", "prompt_version", "config_version"],
+)
+def test_a_checkpoint_of_another_photo_input_model_prompt_or_config_is_not_kept(
+    trip, binding
+):
+    """(M6) The checkpoint answers for one photo, one input, one model, one
+    prompt version and one config version: a recorded answer whose binding
+    differs is not kept -- the photo is analysed again. One test per
+    binding, so deleting any one comparison turns exactly its test red."""
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P01},
+        max_attempts=3,
+    )
+    versions = l1.Versions.current(None)
+    recorded = {
+        "asset_ref": P01,
+        "input_hash": "a" * 64,
+        "model_call_id": "11111111-1111-4111-8111-111111111111",
+        "model_id": versions.model_id,
+        "prompt_version": versions.prompt_version,
+        "config_version": versions.config_version,
+        "answer": {"asset_id": P01},
+    }
+    other = {
+        "asset_ref": P02,
+        "input_hash": "b" * 64,
+        "model_id": "another:model@1",
+        "prompt_version": "c" * 64,
+        "config_version": "d" * 64,
+    }[binding]
+    job.result = {l1_job.ANSWER_KEY: {**recorded, binding: other}}
+    job.save(update_fields=["result"])
+    assert l1_job._checkpointed_answer(job, P01, "a" * 64, versions) is None
+
+
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
 def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(two_photos, trip):
     """The ``still_held`` the handler hands the real completer of the gateway
