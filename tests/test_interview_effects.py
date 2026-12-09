@@ -26,6 +26,7 @@ from tests.test_interview_kit import (
     Book,
     counts,
     current,
+    new_key,
     option,
     refused,
     say,
@@ -36,9 +37,12 @@ from tests.test_interview_kit import (
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
+from travelbook.catalog.models import ComponentRequest
 from travelbook.interview import rules
 from travelbook.interview.models import Answer
-from travelbook.knowledge.models import Claim, Evidence, Memory
+from travelbook.knowledge import corrections
+from travelbook.knowledge import services as knowledge
+from travelbook.knowledge.models import Claim, Evidence
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
@@ -445,17 +449,60 @@ def test_a_draft_scoped_to_the_whole_trip_inside_a_topic_funnel_refuses_the_answ
     assert not Claim.objects.filter(trip=book.trip, predicate="sensory").exists()
 
 
-def excluding(book, memory) -> None:
-    """Take the memory out of force, as a person may exclude one: the plan
-    made while it existed is still the plan in force (a plan is known by the
-    topics of the trip, not by its memories)."""
-    Memory.objects.filter(pk=memory.pk).update(active=False)
+def story_of(book) -> str:
+    """The reference of the story the trip holds: the answer the person gave
+    through the interview itself, and the one ``book.remember`` made a memory
+    from."""
+    (answer,) = Answer.objects.filter(trip=book.trip)
+    return f"answer:{answer.id}"
+
+
+def citing_request(book, story: str) -> str:
+    """A request of the trip that names the memory, as a producer stands one:
+    the rows a command must find are the tests' own stand-in (the producers'
+    lifecycle is PR-19's), as the tests of the corrections write theirs. Its
+    reference."""
+    asked = ComponentRequest.objects.create(
+        trip=book.trip,
+        revision=book.trip.revisions.get(number=book.trip.current_revision),
+        producer="L4",
+        type="V08",
+        role="scene",
+        subject_ref=book.aliases[MEMORY],
+        scope_ref=book.aliases[MEMORY],
+        source_refs=[story],
+        payload={"description": "Сцена вокзала"},
+        visual_constraints=[],
+        dependencies=[],
+        allowed_representation="",
+        status="candidate",
+        spec_version="1.0",
+        priority="normal",
+        description="Вокзал ночью",
+    )
+    return str(knowledge.ref_of(asked))
+
+
+def barred(book, target_ref: str) -> dict:
+    """The person bars a record of the trip from the book, as the route takes
+    a command: one row, in the revision it makes. The closure takes what stands
+    on it out of force -- the memory made from the story, the request that
+    cited the memory --, and the plan stays in force, for it cites none of what
+    the command took: a plan that cited it would stand in force no more (W1)."""
+    return corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=target_ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
 
 
 def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
-    memory = book.remember()
+    book.remember()
+    story = story_of(book)
     scope = book.aliases[TOPIC]
-    gone = book.aliases[MEMORY]
+    gone = citing_request(book, story)
     staged(
         book,
         food(book),
@@ -469,8 +516,10 @@ def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
             "request_drafts": [],
         },
     )
-    # The plan was made while the memory existed; it goes out of force after.
-    excluding(book, memory)
+    # The plan was made while the record stood; the person bars the story, and
+    # what stood on it -- the memory, the request the draft names -- stands out
+    # of force after.
+    barred(book, story)
     assert current(book) is not None
     before = counts(book.trip)
 
@@ -481,9 +530,10 @@ def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
 
 
 def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(book):
-    memory = book.remember()
+    book.remember()
+    story = story_of(book)
     scope = book.aliases[TOPIC]
-    gone = book.aliases[MEMORY]
+    gone = citing_request(book, story)
     staged(
         book,
         food(book),
@@ -509,7 +559,7 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
             ],
         },
     )
-    excluding(book, memory)
+    barred(book, story)
     assert current(book) is not None
     before = counts(book.trip)
 
