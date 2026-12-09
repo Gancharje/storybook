@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
@@ -31,7 +32,14 @@ from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db
 
-DONE, FAILED, QUEUED, STALE, RUNNING = "succeeded", "failed", "queued", "stale", "running"
+DONE, FAILED, QUEUED, STALE, RUNNING, PAUSED = (
+    "succeeded",
+    "failed",
+    "queued",
+    "stale",
+    "running",
+    "paused",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -836,6 +844,103 @@ def test_a_review_delivered_before_its_round_is_over_ends_stale_and_the_round_re
     assert run.asked("l5_review") == ["global", "global"]
 
 
+def test_the_round_s_ask_tolerates_a_retry_another_step_won(runner, monkeypatch):
+    """The stale review job the round asks for is retried by the flow. When
+    the person's own retry won the race, the runner refuses a second one
+    (409): the ask goes with the job as the runner holds it now, and the
+    round still comes to its review."""
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("generic_filler", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        ),
+        CLEAN,
+    )
+    run.run(run.reviews()[0])
+    plan = services.current_plan(run.trip)
+    early, _created = run.stands.jobs.enqueue(
+        run.trip, operation="l5_review", payload={"plan_id": str(plan.id), "after": 1}, revision=1
+    )
+    run.run(early)
+    assert early.status == STALE
+
+    def the_person_won(_trip, job_id):
+        found = next(job for job in run.queue.jobs if job.id == job_id)
+        found.status, found.error, found.error_code = QUEUED, None, ""
+        raise ApiError("conflict", "This job cannot be retried now.", 409)
+
+    monkeypatch.setattr(run.stands.jobs, "retry", the_person_won)
+    run.write("u02", another_title())
+    run.run(run.repairs()[1])  # the round still waits for the first repair
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.run(run.repairs()[0])  # the ask: the retry is refused -- another won -- and re-reads
+    assert early.status == QUEUED
+    run.drain()
+    assert (early.status, early.result["state"]) == (DONE, "ready")
+    assert run.state()["ready"] is True
+    assert run.asked("l5_review") == ["global", "global"]
+
+
+def test_a_same_words_second_repair_does_not_stall_the_round(runner, settings):
+    """With two repairs allowed for a unit, the second repair of one may
+    write the very words its review had read: the round ends on that review,
+    decided again from the rows, and the flow comes to its end."""
+    settings.L5_MAX_REPAIRS_PER_UNIT = 2
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("repetition", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        ),
+        review(issue("repetition", severity="major")),
+    )
+    run.run(run.reviews()[0])  # review 1: a major issue on each unit
+    run.write("u01", written.the_first())  # the first repair: the very words
+    run.write("u02", another_title(), another_title())  # the second changes them
+    run.drain()  # review 2 runs on the new words and asks the second unit again
+    assert [job.status for job in run.repairs()] == [DONE, DONE, DONE]
+    assert [job.status for job in run.reviews()] == [DONE, DONE, DONE]
+    assert Review.objects.count() == 2
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert state["rounds"]["repairs"] == {
+        "limit": 2,
+        "units": {run.ref("u01"): 1, run.ref("u02"): 2},
+    }
+    assert run.asked("l5_review") == ["global", "global"]
+
+
+def test_the_approval_of_a_text_back_to_earlier_words_binds_that_review(runner, settings):
+    """A repair that returns the words to what an earlier review had read
+    makes that review the review in force. The gate follows the review of
+    the words -- the state's own pick -- and binds its hash: not the hash of
+    the last review, whose words are no longer the ones in force."""
+    settings.L5_MAX_REPAIRS_PER_UNIT = 2
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(issue("repetition", severity="major")),
+        review(issue("repetition", severity="major")),
+    )
+    run.run(run.reviews()[0])  # review 1: a major issue on the second unit
+    # The repair changes the words; the review of those words asks the unit
+    # again, and the second repair returns them to what review 1 had read.
+    run.write("u02", another_title(), written.the_second())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["ready"], state["review"]["number"]) == ("ready", True, 1)
+    services.approve(run.trip, user=run.trip.owner, idempotency_key="ok-back")
+    first_review = Review.objects.get(number=1)
+    approval = Approval.objects.get()
+    assert (approval.review, approval.input_hash) == (first_review, first_review.manuscript_hash)
+    assert run.state()["approval"]["current"] is True
+
+
 def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried_again(runner):
     run = runner
     run.to_the_review()
@@ -924,6 +1029,33 @@ def test_another_operation_s_jobs_are_not_the_manuscript_s(world, trip, stands):
     job.status = RUNNING
     state = flow.flow_status(run.trip)
     assert (state["status"], state["step"], state["failed"]) == ("running", "l5_plan", None)
+
+
+def test_the_flow_answers_for_the_revision_it_is_asked_of(world, trip, stands):
+    """``flow_status`` honours the revision it is asked of: the jobs of the
+    revision in force are nothing to a question about an earlier one, and
+    the failure of an earlier revision is not this one's to retry."""
+    foreign = stands.queue.enqueue(trip, operation="l5_plan", revision=1)[0]
+    foreign.status = FAILED
+    foreign.error = {"code": "throttled", "message": "The model is busy."}
+    foreign.error_code = "throttled"
+    foreign.retryable = True
+    foreign.finished_at = foreign.created_at
+    state = flow.flow_status(trip, revision=2)
+    assert state == {"status": "idle", "step": None, "pending": 0, "failed": None}
+    state = flow.flow_status(trip, revision=1)
+    assert state["status"] == "failed" and state["failed"]["job_id"] == str(foreign.id)
+
+
+def test_a_paused_step_is_named_for_the_person_to_act_on(world, trip, stands):
+    """A job the runner holds for a person reads as waiting, and the step it
+    holds is named: that is the one whose action waits for them."""
+    run = Run(stands, Material(world, trip))
+    run.plan(run.material.plan)
+    job = run.start()
+    job.status = PAUSED
+    state = flow.flow_status(run.trip)
+    assert (state["status"], state["step"], state["pending"]) == ("waiting", "l5_plan", 0)
 
 
 def test_a_repair_that_only_adds_its_citation_gets_its_own_review(world, trip, stands):
@@ -1288,6 +1420,55 @@ def test_only_the_owner_of_the_trip_approves_it(runner):
     with pytest.raises(ApiError) as caught:
         services.approve(run.trip, user=None, idempotency_key="ok-nobody")
     assert caught.value.status == 404
+
+
+def test_an_acknowledgement_of_another_shape_than_a_list_is_refused(runner):
+    """The places of the remarks come as a list of whole numbers: a bare
+    number with a decimal point is refused for what it is (400), not read
+    as something else."""
+    run = runner
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    with pytest.raises(ApiError) as caught:
+        services.approve(
+            run.trip, user=run.trip.owner, idempotency_key="ok-float", acknowledge_issues=1.5
+        )
+    assert (caught.value.code, caught.value.status) == ("invalid", 400)
+    assert Approval.objects.count() == 0
+
+
+def test_the_acknowledgement_records_an_array_of_texts(runner):
+    """The places of the remarks are kept as texts -- the constraint of the
+    rows says so whatever a service does: an array of strings is stored, an
+    array of numbers is refused by the database."""
+    run = runner
+    run.to_the_review()
+    run.review(CLEAN)
+    run.drain()
+    review = reviewing.latest_review(services.current_plan(run.trip))
+    fields = {
+        "trip": run.trip,
+        "revision": trips_services.revision_in_force(run.trip),
+        "user": run.trip.owner,
+        "review": review,
+        "input_hash": review.manuscript_hash,
+    }
+    kept = Approval.objects.create(
+        acknowledged_review=review, acknowledged_issues=["0", "2"], **fields
+    )
+    assert kept.acknowledged_issues == ["0", "2"]
+    # The reverse, for another trip of the same shape: the places as numbers.
+    # Nothing else of the row differs, so the refusal can only be the
+    # constraint's own: an array of texts is what the rows keep.
+    theirs = written.another_trip()
+    other = {
+        **fields,
+        "trip": theirs,
+        "revision": trips_services.revision_in_force(theirs),
+    }
+    with pytest.raises(IntegrityError):
+        Approval.objects.create(acknowledged_review=review, acknowledged_issues=[0, 2], **other)
 
 
 def test_the_approval_is_of_one_text_and_says_nothing_of_a_text_that_replaced_it(runner):

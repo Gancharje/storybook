@@ -47,4 +47,23 @@ def json_has_at_least(field: str, items: int) -> Func:
     return _json(field, f"jsonb_array_length(%s) >= {items:d}")
 
 
-__all__ = ["json_has_at_least", "json_is", "ref_syntax"]
+def json_array_of_strings(field: str) -> Func:
+    """A constraint: the JSON column is an array whose every element is a
+    string -- the places of a review are kept as text. The template names the
+    column twice, so it is written whole, as ``_json`` cannot: the function's
+    own name is not used, the template says everything. The check itself is
+    ``jsonb_path_exists`` and no subquery: a CHECK constraint of PostgreSQL
+    holds no subquery."""
+    return Func(
+        F(field),
+        function="check",
+        template=(
+            "jsonb_typeof(%(expressions)s) = 'array'"
+            " AND NOT jsonb_path_exists(%(expressions)s,"
+            " 'lax $[*] ? (@.type() != \"string\")')"
+        ),
+        output_field=BooleanField(),
+    )
+
+
+__all__ = ["json_array_of_strings", "json_has_at_least", "json_is", "ref_syntax"]

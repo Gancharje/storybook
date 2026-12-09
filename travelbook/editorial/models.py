@@ -561,7 +561,7 @@ class Approval(_PlanRecord):
             models.UniqueConstraint(fields=["trip", "revision"], name="editorial_approval_once"),
             models.CheckConstraint(
                 condition=(
-                    db.json_is("acknowledged_issues", "array")
+                    db.json_array_of_strings("acknowledged_issues")
                     & (
                         (
                             models.Q(acknowledged_review__isnull=True)

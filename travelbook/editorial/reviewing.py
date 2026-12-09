@@ -518,13 +518,12 @@ def _quote_proof(issue: Issue, source: ReviewInput) -> str | None:
     """What makes ``invented_quote`` true as a fact of characters, or None
     when the code cannot say so: the words of the text the issue names, or of
     every text of its unit, that are given as a quote and are in none of the
-    answers cited for that text -- by the issue or by the text itself."""
+    answers the manuscript cites -- the words of an answer another unit cites
+    are no invention either."""
     unit = str(issue.unit)
-    named = (issue.spec,) if issue.spec is not None else source.specs[unit]
-    texts = [source.texts[(unit, spec)] for spec in named if (unit, spec) in source.texts]
-    answers = [ref for ref in issue.sources if ref in source.originals]
-    answers += [ref for text in texts for ref in text.sources if ref in source.originals]
-    originals = list(dict.fromkeys(source.originals[ref] for ref in answers))
+    specs = (issue.spec,) if issue.spec is not None else source.specs[unit]
+    texts = [source.texts[(unit, spec)] for spec in specs if (unit, spec) in source.texts]
+    originals = list(dict.fromkeys(source.originals.values()))
     if not originals:
         return None  # nothing to compare the quote with
     for text in texts:
@@ -562,9 +561,9 @@ def prove(issue: Issue, source: ReviewInput) -> Issue:
 def code_issues(source: ReviewInput) -> list[Issue]:
     """What the code found without the model: every protected source no text
     cites, and every passage a text gives as a quotation that is in none of
-    the answers cited for it -- whether or not the text says of itself that it
-    is an exact quote, and whether or not the reviewer said a word about it.
-    Proven, and needing no reviewer to say so."""
+    the answers the manuscript cites -- whether or not the text says of
+    itself that it is an exact quote, and whether or not the reviewer said a
+    word about it. Proven, and needing no reviewer to say so."""
     issues = [
         Issue(
             MISSING_PROTECTED,
@@ -580,13 +579,16 @@ def code_issues(source: ReviewInput) -> list[Issue]:
         )
         for ref in source.uncited
     ]
+    originals = list(dict.fromkeys(source.originals.values()))
+    if not originals:
+        return issues  # nothing the quotation could be compared with
     for (unit, spec), text in source.texts.items():
+        # The issue names the answers the text cites (its unit's, when it
+        # names none); the comparison is with every original the manuscript
+        # cites -- the words of an answer another unit cites are no invention
+        # either.
         answers = [ref for ref in text.sources if ref in source.originals]
-        originals = [source.originals[ref] for ref in answers]
-        if not originals:
-            # The block names no answer of its own: the words are still
-            # compared with the answers the unit cites, and what the code
-            # finds there is marked for the human gate to weigh.
+        if not answers:
             answers = sorted(
                 {
                     ref
@@ -597,9 +599,6 @@ def code_issues(source: ReviewInput) -> list[Issue]:
                 },
                 key=str,
             )
-            originals = [source.originals[ref] for ref in answers]
-            if not originals:
-                continue  # nothing the quotation could be compared with
         for run in quoted_runs(text.text):
             if holding(run, originals) is None:
                 issues.append(
@@ -738,6 +737,19 @@ def latest_review(plan: EditorialPlan | None) -> Review | None:
     return plan.reviews.order_by("-number").first()
 
 
+def review_of_words(plan: EditorialPlan | None, in_force: Mapping) -> Review | None:
+    """The review of the words in force: the newest review that read the very
+    words the manuscript holds now, whatever later rounds read after it -- a
+    text that returns to earlier words is the text that review read. When no
+    review read them, the last review of the plan: what it found is what the
+    words stand under until their own review ends."""
+    if plan is None:
+        return None
+    words = text_hash(plan, in_force)
+    found = plan.reviews.filter(manuscript_hash=words).order_by("-number").first()
+    return found or latest_review(plan)
+
+
 def review_result(review: Review) -> dict[str, Any]:
     """What a job of the review keeps as its result."""
     return {
@@ -781,6 +793,7 @@ __all__ = [
     "quoted_runs",
     "read_review",
     "review_manuscript",
+    "review_of_words",
     "review_result",
     "system_text",
     "text_hash",

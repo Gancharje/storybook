@@ -364,8 +364,9 @@ def test_approve_is_refused_with_409_not_ready_until_the_text_is_ready_and_is_ne
     assert body["details"]["acknowledge_review"] == manuscript_of(client, run.trip)["review"]["id"]
     assert manuscript_of(client, run.trip)["approval"] is None and Approval.objects.count() == 0
     # A place that is not a whole number is refused for what it is: no
-    # decimal, no other shape a number might wear, no boolean dressed as one.
-    for bad_issues in ([1.5], [True], ["²"]):
+    # decimal, no other shape a number might wear, no boolean dressed as
+    # one -- and not a bare number at the top level either.
+    for bad_issues in ([1.5], [True], ["²"], 1.5):
         wrong = post(
             client,
             path,
@@ -373,7 +374,7 @@ def test_approve_is_refused_with_409_not_ready_until_the_text_is_ready_and_is_ne
                 "acknowledge_review": body["details"]["acknowledge_review"],
                 "acknowledge_issues": bad_issues,
             },
-            headers={"Idempotency-Key": f"the-key-of-{bad_issues[0]}"},
+            headers={"Idempotency-Key": f"the-key-of-{bad_issues}"},
         )
         assert (wrong.status_code, wrong.json()["code"]) == (400, "invalid"), bad_issues
     assert Approval.objects.count() == 0

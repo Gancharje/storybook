@@ -209,7 +209,7 @@ class Migration(migrations.Migration):
             model_name="approval",
             constraint=models.CheckConstraint(
                 condition=(
-                    db.json_is("acknowledged_issues", "array")
+                    db.json_array_of_strings("acknowledged_issues")
                     & (
                         (
                             models.Q(acknowledged_review__isnull=True)
