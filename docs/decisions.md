@@ -1747,6 +1747,68 @@ found that the pipeline could not pass live:
    re-runs the probe on the round's head: an accepted analysis is the proof
    of items 1 and 2 — nothing less is recorded as proven.
 
+*Amended in the ninth round, after the Lead's live gate of 2026-12-09 23:54
+— 2026-12-10 00:08 on head `70354c6` (stage `PR-08`, seven paid calls,
+0.00205148 USD; entries `L-0013` … `L-0019` of the ledger; every output
+scanned for the key — none). The gate produced the first accepted analyses
+— run 3 at the first attempt, run 5 by the one repair, both right in form:
+`asset_id` kept, `local_id` of the form `obs_1`, `obj_1`, descriptions in
+the trip's language, boxes in [0,1] — and three findings stood between a
+photo and its analysis (the run-by-run table and the evidence:
+`docs/evidence/pr-08/README.md`, "The live gate of the ninth round"):*
+
+7. **The output bound of L1 is 2000, and the prompt states the size it is
+   asked for** (N1, HIGH). Run 4's first answer was complete and correct
+   with five objects; the provider cut it at `finish_reason: length` —
+   `max_output_tokens` 500, the handoff's planning value (spec/07) — inside
+   the fifth object, and the photo ended FAILED. About 110 tokens per
+   object in the trip's language: a full object list does not fit in 500,
+   and a bound that is too low costs a repair that cannot mend a cut-off
+   (the repair of run 4 answered `{}`). Ruled: `OUTPUT_TOKENS["l1"]` is
+   2000 — the reasoning at the table of `gateway/config.py` — and the
+   prompt is a NEW version (`cd4c788a…` after `e3873986…`; the v1.3
+   baseline stays the immutable A/B baseline of
+   `docs/handoff-baseline.sha256`, the revision in
+   `tests/handoff.PROMPT_REVISIONS`) that states the size in numbers the
+   model and the bound agree on: at most 8 observations, at most 8 objects,
+   at most 3 requests, where "a few meaningful" invited an exhaustive
+   answer. The schema is unchanged (its own limits stay wider); the
+   reservation and the cap derive from the constant, never a literal — one
+   L1 call is estimated at about 0.0016 USD at the snapshot's prices, the
+   output reservation up by 0.00044550, within stage PR-08's cap.
+8. **The repair of a truncated answer asks for the complete object and a
+   shorter one, and names each distinct problem once** (N2, MEDIUM). The
+   sentence said only "Return the complete object, and nothing else" — the
+   model answered `{}` — and the note wrote one line per reported problem:
+   the refusal of `{}` came back once per required field (the schema
+   library reports `required` once per missing name), so five identical
+   `missing: …` lines read as five problems. Ruled, and only this: the
+   truncated sentence asks for the COMPLETE object and says to make it
+   shorter — fewer objects and observations — if it must be, to fit; the
+   note lists each DISTINCT problem once, in the order found. One repair
+   per call, the same problems, the same categories — unchanged.
+9. **The gate's document says what this run did** (N3, MEDIUM). Run 2 — the
+   gate run again for a photo whose job had ended — printed the old
+   failure as if it were this run's, and said nowhere that no call was
+   made. Ruled: the document carries `asked_in_this_run` — false, with the
+   job's status, when `enqueue` answers a job an earlier run made (the
+   gate runs nothing then; the exit stays at 1: no analysis was accepted
+   in THIS run), true when this run made the job. Asking an ended job's
+   work again is the jobs API's retry (`jobs.services.retry(trip,
+   job_id)`: a failed, canceled or stale job of the revision in force; a
+   succeeded one needs no retry — its analysis is in force); the gate adds
+   no retry of its own.
+10. **Open items, for PR-32's calibration.** The empty object `{}`: 3 of
+    the 11 recorded answers of the live runs, one brought back by the
+    repair (run 5), one not (run 4). The dash-prefixed keys of run 1
+    (`-asset_id`, `-local_id`, the first element of `observations` and of
+    `objects` not an object) — the raw text was not kept: the gate keeps
+    nothing of an answer. Calibration on real photographs (G2): the drawn
+    set is not one. The M5 item stands as carried (the jobs follow-up PR
+    from `main`). After the round the Lead runs the gate again on fresh
+    copies of photo 1: an accepted analysis that would have been cut off
+    at 500 is N1's proof.
+
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the
 earlier generation out of force without rewriting a row. Everything the
