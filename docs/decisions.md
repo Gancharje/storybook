@@ -1880,10 +1880,19 @@ grouped quietly without. The attempt of a job is kept only as the column
 holds it (1 < attempt ≤ 32767, else None), and a delivery past the runner's
 cap (`max_attempts`) pays for no new call. The checkpoint of PR-05 keeps the
 answer of every paid call with the job, keyed by the exact bytes of its
-prompt: an attempt that runs again answers the chunks it paid for from what
-is stored — a prompt of one job is paid for once (PR-07's note (c)) — and
-where the stored answer of an asked prompt cannot be read again, the job
-pauses with the reason named instead of paying twice.
+prompt under the versions in force — the model, the prompt version and the
+configuration are part of the key (W3 of the integration round, as PR-08
+binds its own checkpoint): what another set of versions kept is not kept, and
+the grouping is never stamped with one model over an answer another gave. An
+attempt that runs again answers the chunks it paid for from what is stored —
+a prompt of one job is paid for once (PR-07's note (c)) — and where the
+stored answer of an asked prompt cannot be read again it is not kept: the
+call is asked again, the answer then written takes its place, and what a
+committed answer that could not be written is, is the gateway's own
+`result_accepted` pause (W4); no pause of this layer's own remains for an
+unreadable entry. Every attempt of a logical call, the repair included, is
+asked in the JSON output format (T2), and the completer holds the same read
+of the revision in force before the repair as before the first attempt (W2).
 
 **Still waiting (named, not built here).** The enqueuer that passes
 `{"input_hash": …}` in the payload of the job — the L2 versions ride in the

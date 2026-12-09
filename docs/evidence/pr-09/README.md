@@ -86,8 +86,11 @@ kept line breaks and format characters, and `named`).
 - The checkpoint of PR-05 keeps the answer of every paid call with the job,
   keyed by the exact bytes of its prompt; an attempt that runs again answers
   what it paid for from the checkpoint — a prompt of one job is paid for
-  once (PR-07's note (c)) — and a stored answer that cannot be read again
-  pauses the job with the reason named, instead of a second paid call.
+  once (PR-07's note (c)). On the moved head the key carries the versions in
+  force (model, prompt, configuration — W3), and a stored answer that cannot
+  be read again is not kept: the call is asked again, and what a committed
+  answer that could not be written is, the gateway's own `result_accepted`
+  pause says (W4).
 - PR-08's parity: one copy of the storable rule (`core.text.unstorable`
   handed on by `contracts.checks`; the rebase's auto-merge had carried a
   second local copy back into `checks.py` — removed, found by the round's
@@ -136,7 +139,7 @@ kept line breaks and format characters, and `named`).
 - The runner seam: the registration at the start, the blocked barrier paused
   and not stale, the budget refusal kept as no failure, the chunk answered
   from the checkpoint on the second attempt, the unreadable stored answer
-  pausing the job.
+  not kept and its call asked again.
 
 ## 5. Known limits
 
@@ -154,5 +157,84 @@ kept line breaks and format characters, and `named`).
 `docs/decisions.md`, ADR-0038, amended with the integration (the runner's
 registration and pause, the gateway's binding and pause codes, the
 checkpoint and reuse, PR-08's parity) and with what still waits (the
-enqueuer, the superseded grouping's requests in PR-19, the waits in PR-07's
-sync, the measure of PR-32).
+enqueuer, the superseded grouping's requests in PR-19, the measure of
+PR-32). The waits of the gateway and the unreadable stored answer are said
+by what holds on the moved head (W1, W4), not as deferrals.
+
+## 7. The move onto PR-08's final head, and the seven rulings (2026-12-10)
+
+The lane moved onto PR-08's eighth-round head `70354c6`:
+`git rebase --onto 70354c6 7605a96` over the 34 own commits, with the union
+driver for `PROGRESS.md` and `docs/decisions.md`. Three conflicts:
+`docs/dependencies.md` twice (the base's rows for PR-08 and PR-09 kept —
+they describe this head), `travelbook/knowledge/l1_job.py` (the base's
+`_LazyCompleter` kept; PR-09's own docstring sentence about L2 sharing the
+lazy shape re-applied), `travelbook/gateway/runtime.py` (the base's tail
+kept; PR-09's `documented_context` seam re-applied, `__all__` merged).
+No duplicate heading, `lanes/` row, ADR heading or long line in the records
+after the union. The safety ref before the move: `tb/backup-pr-09-pre-b8`
+at `baf03cf`.
+
+The names PR-09 imports from the base's modules were checked against
+`70354c6`; one was wrong: `l2_job.py` imported `LazyCompleter`, which the
+base spells `_LazyCompleter` (the ImportError broke every process start at
+`l2_job.py:538` — seen red before the fix). Every other name
+(`gateway.interface`, `runtime.mode`, `jobs.registry`, `jobs.interface`,
+`PAUSE_CODES`, `jobs.services.checkpoint`/`pause`, `core.refs`,
+`l1.compact`, `l1.payload_contract`, `l1_job.register`) matched.
+
+Every new or rewritten test was seen red on the code before its change:
+the live-path test through `register()` and the runner (ImportError at
+`l2_job.py:538`), the JSON-format test (`assert None == {'type':
+'json_object'}` at `tests/test_l2_job.py:483`), the wait test (a
+`Grouping (failed)` row at `tests/test_l2_job.py:312`), the
+revision-moves test (`len(transport.requests) == 1` failed with 2 at
+`tests/test_l2_job.py:588`), the model-changes test
+(`['chunk:2/2', 'reconciliation']` vs the three calls at
+`tests/test_l2_job.py`), the unreadable-answer test (`'fenced' ==
+Status.SUCCEEDED` at `tests/test_l2_job.py:444` against the old code),
+the start-up check test (`DID NOT RAISE ImproperlyConfigured`). W5 sharpens
+a test of a rule that stands; no red applies to it.
+
+Commands on the final head, one process per command, exit codes as shown:
+
+```
+bash lanes/t.sh B tests/test_l2_grouping.py tests/test_l2_job.py \
+    tests/test_l2_prompt.py tests/test_l2_validate.py
+  216 passed                                            exit 0
+bash lanes/t.sh B tests/test_l1_pipeline.py tests/test_gateway_config.py \
+    tests/test_contracts.py                            (PR-08's files, unchanged)
+  331 passed                                            exit 0
+bash lanes/t.sh B tests/test_jobs_worker.py
+  60 passed                                             exit 0
+bash lanes/t.sh B tests/test_architecture.py tests/test_migrations.py
+  65 passed                                             exit 0
+python -m ruff check .                 All checks passed!   exit 0
+python -m ruff format --check .        263 files already formatted   exit 0
+DATABASE_URL=…/lane_b python manage.py makemigrations --check --dry-run
+  No changes detected                                   exit 0
+python -X utf8 tools/test_check_engineering_kit.py     OK     exit 0
+python -X utf8 tools/check_engineering_kit.py .        engineering kit: PASS   exit 0
+pytest --collect-only -q tests/test_l2_grouping.py \
+    tests/test_l2_job.py tests/test_l2_validate.py    180 collected   exit 0
+```
+
+`git diff 70354c6 HEAD` on PR-08's own files is empty for: the budget
+ledger, `docs/dependencies.md`, both evidence READMEs of PR-07 and the
+PR-08 one, the probe fixture, `tests/l1.py`, `test_budget_commands.py`,
+`test_gateway_config.py`, `test_jobs_services.py`, `test_l1_prompt.py`,
+`test_l1_validate.py`, both engineering-kit tools, `contracts/prompts/l1.md`,
+`gateway/completer.py`, `gateway/interface.py`, `gateway_probe`,
+`jobs/registry.py`, `jobs/services.py`, and `l1_probe`. What PR-09's own
+commits add on top of the base there, each named: `gateway/config.py` the
+`l2` binding of `output_bound`, `gateway/runtime.py` `documented_context`
+(both of the budget-binding commit); `jobs/interface.py` the naming of
+`max_attempts`; `tests/handoff.py` the L2 fixtures of the first commit;
+`tests/test_l1_pipeline.py` a new format-character test;
+`tests/test_contracts.py` the rule said for every member of Cc;
+`knowledge/l1_job.py` one docstring sentence (the T1 touch: the base's
+`_LazyCompleter` spelling kept, PR-09's sentence about L2 sharing the lazy
+shape re-applied). The records (`PROGRESS.md`, `docs/decisions.md`) carry
+both lanes' sections, unioned and deduped.
+
+The full suite: not run locally, for CI.
