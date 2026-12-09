@@ -531,16 +531,16 @@ def test_a_relation_with_no_free_band_at_a_contract_shape():
         "schematic": True,
     }
     with pytest.raises(Refusal) as raised:
-        render(req("V11", payload), Slot(80.0, 53.3))
+        render(req("V11", payload), Slot(80.0, 53.4))
     assert raised.value.code == "does_not_fit"
     assert "has no free place" in raised.value.message
 
 
 @pytest.mark.parametrize("height", [40.0, 49.0, 54.0])
-def test_the_four_node_map_keeps_to_its_edges_from_the_contract_floor(height):
+def test_the_four_node_map_keeps_to_its_edges_at_80_mm_wide(height):
     # With the measured widths the four-node map keeps every relation beside
-    # its own edge from the floor of the contract's range (1:1, 80x40) up --
-    # the heights the earlier rounds worried about included.
+    # its own edge at 80 mm wide, from 40 mm tall up -- heights at and below
+    # the contract's flat limit of 3:2, where the earlier rounds worried.
     payload = {
         "nodes": [
             {"id": "n1", "label": "Прага", "source_refs": ["claim:n1"]},
@@ -648,7 +648,7 @@ def test_a_negative_value_is_refused():
 
 
 def test_every_icon_of_the_vocabulary_renders():
-    # wide enough for the longest name at the fit bound of the style
+    # wide enough for the longest name at its measured width
     slot = Slot(50.0, 30.0)
     for name in ICONS:
         made = render(
@@ -1133,7 +1133,7 @@ def test_no_number_is_inferred_from_a_description():
         "scale_max": None,
         "unit": None,
     }
-    # a taller card: the long label wraps to four lines at the fit bound
+    # a taller card: the long label wraps to four lines at its measured width
     made = render(req("I01", payload), Slot(60.0, 44.0))
     for text in (*made.contents, *_text_nodes(made)):
         assert not any(char.isdigit() for char in text)

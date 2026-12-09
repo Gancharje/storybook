@@ -6,14 +6,13 @@ PNG by pypdfium2 (also of the lock; ``renderPM`` needs the ``rlPyCairo``
 backend, which the lock does not carry). The test asserts each sample
 produced a nonempty PNG; a person reads the pictures and judges them.
 
-For the raster only, a font is registered under the style's family names so
-the sample shows text, not boxes: the pinned Lato and Noto Serif of
-ADR-0004 from ``TRAVELBOOK_FONT_ROOT`` (bold from the real bold file), and
-a system font where the pinned ones are not fetched. The SVG itself always
-carries the family names as text and never embeds or fetches a font.
+For the raster only, the pinned Lato and Noto Serif of ADR-0004 are
+registered under the style's family names so the sample shows text, not
+boxes; without them the samples skip -- a system font is never registered
+under a pinned style's name. The SVG itself always carries the family
+names as text and never embeds or fetches a font.
 """
 
-import glob
 import os
 from pathlib import Path
 
@@ -34,43 +33,33 @@ PINNED_FONTS = {
     "serif": ("noto/NotoSerif-Regular.ttf", "noto/NotoSerif-Bold.ttf"),
 }
 
-# The rasterizer's candidates for the two families of the v0.3 style; the
-# runtime never reads any of these -- the vector text keeps its family names.
-FONT_CANDIDATES = (
-    r"C:\Windows\Fonts\segoeui.ttf",
-    r"C:\Windows\Fonts\arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Helvetica.ttc",
-)
-
 
 def _register_raster_font() -> str | None:
+    """Register the pinned fonts of ADR-0004 under the style's family
+    names. A system font is never registered under a pinned style's name:
+    without the pinned files the samples skip, so a stranger's shapes can
+    never pass for the style's type."""
     from svglib.svglib import register_font
 
-    pinned = os.environ.get("TRAVELBOOK_FONT_ROOT")
-    if pinned:
-        registered = 0
-        for family, (regular, bold) in PINNED_FONTS.items():
-            regular_path = Path(pinned) / regular
-            bold_path = Path(pinned) / bold
-            if regular_path.exists() and bold_path.exists():
-                register_font(family, str(regular_path), weight="normal")
-                register_font(family, str(bold_path), weight="bold")
-                registered += 1
-        if registered:
-            return pinned
-    for candidate in FONT_CANDIDATES:
-        found = glob.glob(candidate)
-        if found:
-            for family in ("Lato", "Noto Serif", "sans-serif", "serif"):
-                for weight in ("normal", "bold"):
-                    try:
-                        register_font(family, found[0], weight=weight)
-                    except Exception:
-                        return None
-            return found[0]
+    pinned = os.environ.get("TRAVELBOOK_FONT_ROOT") or str(
+        Path(__file__).resolve().parents[1] / ".fonts"
+    )
+    registered = 0
+    for family, (regular, bold) in PINNED_FONTS.items():
+        regular_path = Path(pinned) / regular
+        bold_path = Path(pinned) / bold
+        if regular_path.exists() and bold_path.exists():
+            register_font(family, str(regular_path), weight="normal")
+            register_font(family, str(bold_path), weight="bold")
+            registered += 1
+    if registered:
+        return pinned
     return None
+
+
+def test_the_samples_run_on_the_pinned_fonts():
+    if _register_raster_font() is None:
+        pytest.skip("the pinned fonts are not fetched on this machine (TRAVELBOOK_FONT_ROOT)")
 
 
 def _rasterize(name: str, svg: str) -> Path:
@@ -95,7 +84,14 @@ def _rasterize(name: str, svg: str) -> Path:
 
 @pytest.fixture(scope="module", autouse=True)
 def raster_font():
-    return _register_raster_font()
+    """The pinned fonts, registered under the style's family names. A
+    system font is never registered under a pinned style's name: without
+    the pinned files the samples skip, so a stranger's shapes can never
+    pass for the style's type in a PNG."""
+    pinned = _register_raster_font()
+    if pinned is None:
+        pytest.skip("the pinned fonts are not fetched on this machine (TRAVELBOOK_FONT_ROOT)")
+    return pinned
 
 
 # The slot of every sample family, a shape the type's contract names

@@ -17,6 +17,9 @@ from travelbook.artwork.graphics import measure
 from travelbook.artwork.graphics.base import LETTER_MAX, Refusal
 
 ROOT = Path(__file__).resolve().parents[1] / ".fonts"
+_FONTS_FETCHED = (ROOT / "lato" / "Lato-Regular.ttf").exists() and (
+    ROOT / "lato" / "Lato-Bold.ttf"
+).exists()
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +31,7 @@ def clean_cache():
     measure._FONTS.clear()
 
 
+@pytest.mark.skipif(not _FONTS_FETCHED, reason="the pinned fonts are not fetched on this machine")
 def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
     # Whatever took the names "Lato-Regular"/"Lato-Bold" in ReportLab's
     # process-wide registry, the measure holds its own font objects and
@@ -48,10 +52,12 @@ def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
     assert made > 0
 
 
+@pytest.mark.skipif(not _FONTS_FETCHED, reason="the pinned fonts are not fetched on this machine")
 def test_bold_measures_the_bold_face():
     assert measure.string_width("Ш", 10.0, bold=True) > measure.string_width("Ш", 10.0)
 
 
+@pytest.mark.skipif(not _FONTS_FETCHED, reason="the pinned fonts are not fetched on this machine")
 def test_a_wide_capital_beats_the_class_average():
     # The Cyrillic Щ is wider than the widest average of the letters: the
     # measured width says so, whatever a per-character average would claim.
@@ -95,3 +101,40 @@ def test_a_corrupt_font_file_is_refused(tmp_path):
         with pytest.raises(Refusal) as raised:
             measure.string_width("Шли", 10.0)
         assert raised.value.code == "unreadable_source"
+
+
+# -- the production system check ----------------------------------------------
+
+
+def test_the_production_check_requires_both_faces(tmp_path):
+    from travelbook.artwork.checks import font_measure
+
+    empty = tmp_path / "fonts"
+    empty.mkdir()
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(empty), SETTINGS_PROFILE="production"):
+        errors = font_measure(None)
+        assert [error.id for error in errors] == ["artwork.E001"]
+
+
+def test_the_check_is_silent_outside_the_production_profile():
+    # The test settings carry their own profile: the check gates on it, not
+    # on the settings module's name.
+    from django.conf import settings
+
+    assert settings.SETTINGS_PROFILE != "production"
+    from travelbook.artwork.checks import font_measure
+
+    assert font_measure(None) == []
+
+
+def test_the_check_yields_e001_when_only_the_bold_face_is_missing(tmp_path):
+    import shutil
+
+    from travelbook.artwork.checks import font_measure
+
+    half = tmp_path / "fonts"
+    (half / "lato").mkdir(parents=True)
+    shutil.copyfile(ROOT / "lato" / "Lato-Regular.ttf", half / "lato" / "Lato-Regular.ttf")
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(half), SETTINGS_PROFILE="production"):
+        errors = font_measure(None)
+        assert [error.id for error in errors] == ["artwork.E001"]
