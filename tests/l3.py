@@ -1,8 +1,9 @@
-"""Helpers of the tests of L3 (PR-10).
+"""Helpers of the tests of L3 and of the interview session (PR-10, PR-11).
 
 The photos, their analyses, the groupings, the memories and the outputs are
-synthetic, made here or under ``fixtures/handoff/l3``. The assets service and
-the gateway do not exist on this lane: ``tests.l1`` and ``tests.l2`` stand in
+synthetic, made here or under ``fixtures/handoff/l3``. The planner of the
+interview lives in ``travelbook.interview``; the assets service and the
+gateway do not exist on this lane: ``tests.l1`` and ``tests.l2`` stand in
 for them, and no model is called.
 
 * ``source`` -- the typed input of a call on the trip of the handoff's

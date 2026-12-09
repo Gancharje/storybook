@@ -27,8 +27,7 @@ from tests.test_interview_kit import (
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.interview import services
-from travelbook.interview.models import Interaction
-from travelbook.knowledge.models import Funnel
+from travelbook.interview.models import Funnel, Interaction
 
 pytestmark = pytest.mark.django_db
 

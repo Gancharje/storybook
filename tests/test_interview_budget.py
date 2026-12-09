@@ -43,9 +43,8 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.core.errors import ApiError
-from travelbook.interview import services
+from travelbook.interview import planning, services
 from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import planning
 from travelbook.knowledge.models import Claim
 from travelbook.trips import services as trips
 

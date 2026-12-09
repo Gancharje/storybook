@@ -3,7 +3,7 @@
 The photos are real: uploaded through the assets service (``add`` and
 ``upload`` of ``tests.test_assets_services``), analysed and grouped by the real
 jobs of L1 and L2 against stand-ins of the gateway. The plan is made through
-``knowledge.planning.apply`` from the synthetic outputs under
+``interview.planning.apply`` from the synthetic outputs under
 ``fixtures/handoff/l3`` and ``fixtures/interview``: hand-authored for tests, not
 the output of a live model and not anybody's memories. No model is called.
 
@@ -29,8 +29,8 @@ from tests.l3 import PROVENANCE, answer, case
 from tests.l3 import models_in_settings as models_in_settings
 from tests.test_assets_services import add, upload
 from travelbook.core.errors import ApiError
-from travelbook.interview import services
-from travelbook.knowledge import grouping, l1_job, l3, planning, refs
+from travelbook.interview import l3, planning, services
+from travelbook.knowledge import grouping, l1_job, refs
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips
 

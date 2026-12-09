@@ -19,10 +19,16 @@ from django.utils import timezone
 from tests.l1 import delete_trip
 from travelbook.core import refs
 from travelbook.core.refs import Ref, Verdict, resolve
-from travelbook.interview import rules
-from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import l3
-from travelbook.knowledge.models import Funnel, Plan, Stage, Variant
+from travelbook.interview import l3, rules
+from travelbook.interview.models import (
+    Answer,
+    Funnel,
+    Interaction,
+    Plan,
+    QuestionVariant,
+    Session,
+    Stage,
+)
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
@@ -91,7 +97,7 @@ def prompt(session, **changes) -> Interaction:
         position=0,
     )
     stage = Stage.objects.create(trip=trip, revision=revision, funnel=funnel, stage=1, question="q")
-    variant = Variant.objects.create(
+    variant = QuestionVariant.objects.create(
         trip=trip,
         revision=revision,
         funnel=funnel,
