@@ -38,7 +38,7 @@ from django.db import connection
 
 from travelbook.contracts.checks import local_ids
 from travelbook.contracts.parsing import NotAnObject
-from travelbook.contracts.problems import Problems
+from travelbook.contracts.problems import MAX_REPORTED, Problems
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref
@@ -100,14 +100,16 @@ def make_validator(trip, revision: int, shown: l2.Shown) -> Validator:
     shown. Then, for a request that passes them, every check the services make
     when they store it -- read-only, with the local IDs of the answer standing
     for the records they will become. A repair gets the chance to fix what
-    would have been refused only after the call was paid for.
+    would have been refused only after the call was paid for. The list is
+    capped at ``MAX_REPORTED`` -- as many problems as an error answer carries;
+    the rest is counted only, and the answer is refused all the same.
     """
 
     def validate(response: Mapping[str, Any]) -> list:
         problems = Problems()
         problems.extend(l2.output_problems(response, shown=shown))
         if problems or not isinstance(response, dict):
-            return problems.items
+            return problems.items[:MAX_REPORTED]
         local = LocalIds()
         for found in local_ids(response):
             local.declare(found.kind, found.token, Ref(found.kind, found.token))
@@ -122,7 +124,7 @@ def make_validator(trip, revision: int, shown: l2.Shown) -> Validator:
                     path=f"$.requests[{index}]",
                 )
             )
-        return problems.items
+        return problems.items[:MAX_REPORTED]
 
     return validate
 
@@ -171,7 +173,11 @@ def failure_of(error: BaseException) -> dict[str, Any]:
     """Why an attempt failed, in a shape that is safe to show: a stable code, a
     sentence, and the problems of a refused answer. Never the text of an
     unexpected error: it may hold a path, an address or a key -- only the name
-    of its class, for whoever looks after the deployment."""
+    of its class, for whoever looks after the deployment. Through the real
+    completer the gateway refuses a cut output itself and raises ApiErrors, so
+    what arrives here beside an ``ApiError`` is the ``NotAnObject`` of a
+    completer that hands the parse fault on -- the answer to both is the same
+    refusal."""
     problems: list[dict[str, str]] = []
     if isinstance(error, ApiError):
         code, message = error.code, error.message

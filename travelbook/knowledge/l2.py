@@ -67,6 +67,7 @@ from travelbook.contracts.loader import (
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core.errors import UNPROCESSABLE, ApiError
 from travelbook.core.refs import Ref
+from travelbook.gateway import runtime
 from travelbook.gateway.interface import Prompt, Validator
 from travelbook.knowledge import l1
 from travelbook.trips.services import LANGUAGE_CODES
@@ -148,10 +149,19 @@ PROMPT_VERSION = _sha256(system_prompt().encode("utf-8"))
 
 def context_budget() -> int:
     """How many estimated tokens one call of L2 may hold in all: the system
-    message, the data message, the contract and the reserve for the answer."""
+    message, the data message, the contract and the reserve for the answer.
+    The setting is the operator's estimate; when the dated snapshot of the
+    gateway documents a smaller context for the model configured for L2, the
+    documented one is what holds -- nothing is sent that the model is
+    documented not to take (spec/07). The snapshot is candidate data, no
+    measured limit, and the measured numbers come with the live gate of
+    PR-32; where no snapshot is readable, the setting stands."""
     value = getattr(settings, BUDGET_SETTING, None)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{BUDGET_SETTING} is a whole number of tokens, at least 1")
+    documented = runtime.documented_context(OPERATION)
+    if documented is not None and documented < value:
+        return documented
     return value
 
 

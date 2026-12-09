@@ -124,11 +124,25 @@ def stage(label: str) -> Any:
     return budget.stage(label)
 
 
+def documented_context(operation: str) -> int | None:
+    """The context the dated snapshot documents for the model configured for
+    ``operation`` (``context_tokens_candidate``), or None: when no snapshot is
+    readable, or the operation has no model, or the snapshot documents none.
+    Candidate data of the snapshot -- what the model really takes is measured
+    by the live gate (PR-32). Read-only: a caller that plans a budget takes
+    None as 'not documented here'."""
+    try:
+        return config.capability(config.model_for(operation)).context_tokens_candidate
+    except config.ConfigError:
+        return None
+
+
 __all__ = [
     "MODES",
     "call_rows_of",
     "completer_of_mode",
     "default_completer",
+    "documented_context",
     "mode",
     "stage",
 ]

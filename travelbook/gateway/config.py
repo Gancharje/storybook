@@ -356,7 +356,19 @@ def prices(model_id: str) -> Prices:
 
 def output_bound(operation: str) -> int:
     """The most output a call of the operation asks for and reserves.
-    ``ConfigError`` for an operation that makes no text call."""
+    ``ConfigError`` for an operation that makes no text call.
+
+    The bound of ``l2`` is the setting ``L2_OUTPUT_TOKENS`` (PR-09's own
+    budget for its answer, the reserve its plan keeps out of the input
+    budget); the planning value in ``OUTPUT_TOKENS`` stands only for a
+    setting that is not a whole number of at least one -- which the
+    validation of the settings refuses when Django starts."""
+    if operation == "l2":
+        from django.conf import settings
+
+        value = getattr(settings, "L2_OUTPUT_TOKENS", None)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            return value
     bound = OUTPUT_TOKENS.get(operation)
     if bound is None:
         raise ConfigError(f"the operation {operation!r} makes no text call")

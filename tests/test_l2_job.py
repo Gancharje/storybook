@@ -157,3 +157,78 @@ def test_the_runner_enters_the_handler_outside_any_transaction(trip, broker, fro
     job = support.queued(trip, handlers(outside))
     assert tasks.run(str(job.pk)) == Status.SUCCEEDED
     assert support.fresh(job).result == {"inside": False}
+
+
+# --- What the gateway binds for L2 -----------------------------------------------
+
+
+def test_the_output_bound_of_a_call_of_l2_is_the_setting():
+    """The gateway's completion bound and reserve for ``l2`` is the setting
+    ``L2_OUTPUT_TOKENS`` (the integration of PR-09 onto PR-06/07): the
+    planning value of the table stands only where the setting is no whole
+    number of at least one."""
+    from django.test import override_settings
+
+    from travelbook.gateway import config
+
+    with override_settings(L2_OUTPUT_TOKENS=1234):
+        assert config.output_bound("l2") == 1234
+    with override_settings(L2_OUTPUT_TOKENS=0):
+        assert config.output_bound("l2") == config.OUTPUT_TOKENS["l2"]
+    with override_settings(L2_OUTPUT_TOKENS="many"):
+        assert config.output_bound("l2") == config.OUTPUT_TOKENS["l2"]
+    # The other operations keep their planning values.
+    with override_settings(L2_OUTPUT_TOKENS=1234):
+        assert config.output_bound("l1") == 500
+
+
+def test_the_budget_of_a_call_holds_to_what_the_snapshot_documents(trip):
+    """``L2_INPUT_TOKENS`` is the operator's estimate; when the dated snapshot
+    documents a smaller context for the model configured for L2, the
+    documented one holds (the integration of PR-09 onto PR-06/07). Where no
+    snapshot is readable, or it documents a bigger context, the setting
+    stands."""
+    from django.test import override_settings
+
+    from tests.test_gateway_completer import SNAPSHOT
+    from travelbook.gateway import runtime
+    from travelbook.knowledge import l2
+
+    with override_settings(RUNWARE_MODEL_L2="fixture:l2", L2_INPUT_TOKENS=300_000):
+        assert runtime.documented_context("l2") is None
+        assert l2.context_budget() == 300_000
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="google:gemma@4-31b"):
+        assert runtime.documented_context("l2") == 262_144
+        with override_settings(L2_INPUT_TOKENS=300_000):
+            assert l2.context_budget() == 262_144
+        # A setting under the documented context is the operator's to lower.
+        with override_settings(L2_INPUT_TOKENS=9_000):
+            assert l2.context_budget() == 9_000
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="deepseek:v4@flash"):
+        # A documented context bigger than the setting changes nothing.
+        with override_settings(L2_INPUT_TOKENS=300_000):
+            assert runtime.documented_context("l2") == 1_000_000
+            assert l2.context_budget() == 300_000
+
+
+def test_the_validators_problem_list_is_capped():
+    """The validator of the layer hands the gateway at most ``MAX_REPORTED``
+    problems -- as many as an error answer carries; the answer is refused all
+    the same (the integration of PR-09 onto PR-06/07)."""
+    from tests.l2 import cover, example_shown
+    from travelbook.contracts.problems import MAX_REPORTED
+    from travelbook.knowledge import l2_job
+
+    shown = example_shown()
+    photos_of = ["asset:p01", "asset:p02"]
+    response = cover(photos_of, [[ref] for ref in photos_of * 30])
+    for number, topic in enumerate(response["topics"]):
+        topic["date"] = str(number)  # a field the contract of a topic has no room for
+
+    found = l2_job.make_validator(None, 1, shown)(response)
+    assert len(found) == MAX_REPORTED
+    assert [problem.path for problem in found[:3]] == [
+        "$.topics[0].date",
+        "$.topics[1].date",
+        "$.topics[2].date",
+    ]
