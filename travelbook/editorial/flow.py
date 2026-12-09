@@ -734,9 +734,9 @@ def register_handlers(complete: Completer, build_snapshot: SnapshotSource, regis
 # --- What the jobs of a revision say -----------------------------------------------------
 
 
-def _deciding_failure(trip, revision: int, reported: Mapping) -> Mapping | None:
+def _deciding_failure(trip, failed: list[Mapping], latest: Mapping[str, Mapping]) -> Mapping | None:
     """The failed job that still decides the state of the flow, from what the
-    runner reports of the revision in force and from the rows.
+    runner reports of this layer's steps and from the rows.
 
     The newest job of each logical step decides: of the plan and of the
     review, a failure decides while it is the newest job of its step. Of the
@@ -746,12 +746,11 @@ def _deciding_failure(trip, revision: int, reported: Mapping) -> Mapping | None:
     write of a plan a later plan replaced -- decides nothing: the state the
     rows hold now stands.
     """
-    failed = reported.get("failed") or []
     if not failed:
         return None
-    latest = reported.get("latest") or {}
-    plan = current_plan(trip, revision=revision)
+    plan = current_plan(trip)
     waiting = False
+    plan_moment = ""
     if plan is not None:
         units = ordered_units(plan)
         in_force = manuscripts_in_force(plan)
@@ -764,13 +763,13 @@ def _deciding_failure(trip, revision: int, reported: Mapping) -> Mapping | None:
                 last,
                 units=units,
                 repairs=repairs_used(units, before=last),
-                replans=replans_used(trip, revision),
+                replans=replans_used(trip, plan.revision.number),
                 repair_limit=repair_limit(),
                 replan_limit=replan_limit(),
             )
             pending = pending_repairs(decision, last, in_force)
         waiting = missing or bool(pending)
-    plan_moment = iso(plan.created_at) if plan is not None else ""
+        plan_moment = iso(plan.created_at)
     for row in failed:  # newest first, as the runner reports them
         operation = row.get("operation")
         if operation == WRITE:
@@ -792,24 +791,46 @@ def _retryable(code: str | None) -> bool:
 
 def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     """Where the flow of a revision stands, from what the job runner reports
-    of the revision in force -- its own shape, and nothing else. ``failed``
-    names the step that failed and what it said, for the one action that
-    helps: trying that step again -- and ``retryable`` says whether trying it
-    again can change something."""
+    of the revision in force -- its own shape, and nothing else. The jobs of
+    another operation on the same trip are not this layer's: only this
+    flow's steps decide. ``failed`` names the step that failed and what it
+    said, for the one action that helps: trying that step again -- and
+    ``retryable`` says whether trying it again can change something."""
     reported = jobs().progress(trip)
-    counts = reported.get("counts") or {}
-    running = reported.get("running") or []
-    queued = counts.get(QUEUED, 0)
-    failed = _deciding_failure(trip, reported.get("revision"), reported)
+    rows = [
+        row
+        for row in jobs().jobs_of(trip)
+        if row.get("operation") in OPERATIONS
+        and (revision is None or row.get("revision") == revision)
+    ]
+    running = [
+        row
+        for row in reported.get("running") or []
+        if row.get("operation") in OPERATIONS
+        and (revision is None or row.get("revision") == revision)
+    ]
+    failed_rows = [
+        row
+        for row in reported.get("failed") or []
+        if row.get("operation") in OPERATIONS
+        and (revision is None or row.get("revision") == revision)
+    ]
+    latest = {
+        operation: row
+        for operation, row in (reported.get("latest") or {}).items()
+        if operation in OPERATIONS and (revision is None or row.get("revision") == revision)
+    }
+    queued = sum(1 for row in rows if row.get("status") == QUEUED)
+    failed = _deciding_failure(trip, failed_rows, latest)
     if failed is not None:
         state = FAILED
     elif running or queued:
         state = RUNNING
-    elif not any(counts.values()):
+    elif not rows:
         state = "idle"
-    elif counts.get(CANCELED):
+    elif any(row.get("status") == CANCELED for row in rows):
         state = "stopped"
-    elif counts.get(PAUSED):
+    elif any(row.get("status") == PAUSED for row in rows):
         state = "waiting"  # the runner holds it for a person
     else:
         state = "done"
@@ -817,7 +838,6 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     # newest job of each operation, in the order of the flow.
     step = running[0].get("operation") if running else None
     if step is None and queued:
-        latest = reported.get("latest") or {}
         step = next(
             (
                 operation

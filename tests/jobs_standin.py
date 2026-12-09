@@ -224,6 +224,15 @@ class Queue:
             "latest": latest,
         }
 
+    def jobs_of(self, trip) -> list[dict]:
+        """The jobs of the revision in force of the trip, newest first, as
+        the runner of main shows them."""
+        revision = trip.current_revision
+        rows = [
+            job.report() for job in self.jobs if job.trip_id == trip.id and job.revision == revision
+        ]
+        return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)
+
     def retry(self, trip, job_id) -> Job:
         """Make the failed job run again -- a failed one, a cancelled one and
         a stale one of the revision in force, as the runner allows; the
@@ -437,6 +446,7 @@ def install(monkeypatch) -> SimpleNamespace:
         "enqueue",
         "checkpoint",
         "progress",
+        "jobs_of",
         "retry",
         "cancel",
         "cancel_all",
