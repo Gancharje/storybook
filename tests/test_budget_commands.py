@@ -1335,6 +1335,34 @@ def test_the_l1_probe_offline_accepts_the_handoff_example(trip, world, private_m
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_offline_gate_never_builds_the_paid_client(
+    caps, trip, world, private_media, monkeypatch
+):
+    """--offline in a process whose LLM_MODE is live still analyses over the
+    fixtures: the completer the gate runs is the fixture one, whatever the
+    mode, and no RunwareTransport is ever made -- a real paid call under a
+    flag the docstring calls "at no cost" would be one. PR-07's gate builds
+    its rehearsal completer the same way, itself."""
+    no_network(monkeypatch)
+
+    def no_transport(*args, **kwargs):
+        raise AssertionError("offline: the live transport was made")
+
+    monkeypatch.setattr(transport, "RunwareTransport", no_transport)
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    a_probe_photo(trip, world, private_media, monkeypatch)
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        document = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    assert document["live"] is False
+    assert document["analysis"]["status"] == "accepted"
+    [call] = document["calls"]
+    assert (call["attempt"], call["status"], call["error_category"]) == (1, "succeeded", None)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l1_probe_offline_walks_the_real_road(trip, private_media, tmp_path):
     """A photo that came through the real upload road is named by its own id:
     the fixture for the rehearsal is written for it -- the selector of an L1

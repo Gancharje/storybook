@@ -56,14 +56,9 @@ def default_completer(
     one given, or the budget guard of PR-07 made from the settings -- and
     with a place of the limiter taken around every attempt."""
     from travelbook.gateway.completer import make_completer
-    from travelbook.gateway.transport import FixtureTransport
 
     if mode() == "offline":
-        if isinstance(fixtures, Path | str):
-            transport = FixtureTransport.from_directory(fixtures)
-        else:
-            transport = FixtureTransport(fixtures or ())
-        return make_completer(transport=transport)
+        return fixture_completer(fixtures)
 
     if not getattr(settings, "RUNWARE_API_KEY", ""):
         raise config.ConfigError("RUNWARE_API_KEY is not set: LLM_MODE is live")
@@ -75,6 +70,25 @@ def default_completer(
     from travelbook.gateway.transport import RunwareTransport
 
     return make_completer(transport=RunwareTransport(), guard=guard, limiter=limiter.default())
+
+
+def fixture_completer(
+    fixtures: Iterable[Fixture] | Path | str | None = None,
+) -> Completer:
+    """The completer over the fixtures, whatever the mode: the one a
+    rehearsal runs on. A gate that says ``--offline`` must never reach the
+    live road -- in a live-mode process ``default_completer`` would build the
+    paid transport and ignore the fixtures -- so a gate asks for the fixture
+    completer here, by name. PR-07's gate builds the same completer for its
+    rehearsal, itself (``gateway_probe``)."""
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import FixtureTransport
+
+    if isinstance(fixtures, Path | str):
+        transport = FixtureTransport.from_directory(fixtures)
+    else:
+        transport = FixtureTransport(fixtures or ())
+    return make_completer(transport=transport)
 
 
 def call_rows_of(job_id: Any) -> dict[str, Any]:
@@ -129,6 +143,7 @@ __all__ = [
     "call_rows_of",
     "completer_of_mode",
     "default_completer",
+    "fixture_completer",
     "mode",
     "stage",
 ]

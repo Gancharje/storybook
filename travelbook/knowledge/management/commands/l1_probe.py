@@ -28,9 +28,13 @@ retry, its analysis is in force); this gate adds no retry of its own.
 
 ``--offline`` runs the same one analysis over the fixture transport, as
 PR-07's gate rehearses: the same road, at no cost, over recorded synthetic
-answers. What the rehearsal wrote stays -- the handler commits for real, and
-an accepted analysis is never unwritten -- so a rehearsal runs against a trip
-that is made for rehearsals.
+answers. The rehearsal's completer is asked for by name
+(``gateway.runtime.fixture_completer``): the fixture one whatever the
+process's mode -- ``--offline`` never builds the paid client, not even in a
+live-mode process. PR-07's gate builds its rehearsal completer the same way,
+explicitly (``gateway_probe``). What the rehearsal wrote stays -- the handler
+commits for real, and an accepted analysis is never unwritten -- so a
+rehearsal runs against a trip that is made for rehearsals.
 
 Nothing calls this command on its own.
 """
@@ -46,6 +50,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
 
 from travelbook.core.refs import Ref
@@ -129,9 +134,14 @@ def run(
     anchor, revision = _anchor(trip_id)
     asset_ref = _asset_ref(asset)
     try:
-        done = runtime.completer_of_mode(fixtures=directory)
+        # The fixture completer is asked for by name: --offline never builds
+        # the paid client, not even in a live-mode process -- the road that
+        # chooses by mode would build it and drop the fixtures.
+        done = runtime.default_completer() if live else runtime.fixture_completer(directory)
         handler = l1_job.make_handler(done)
-    except ValueError as error:
+    except (ValueError, ImproperlyConfigured) as error:
+        # A configuration that cannot be read (a ``ConfigError`` of the
+        # gateway, an ``ImproperlyConfigured`` of Django) says why here.
         raise CommandError(str(error)) from None
     # The one job of this process runs under the handler the gate made, with
     # the completer it built: what the start registered is put back after.
