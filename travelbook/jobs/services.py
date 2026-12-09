@@ -389,6 +389,23 @@ def latest_of(trip, operation: str) -> dict | None:
     return _summary(row) if row is not None else None
 
 
+def latest_with_payload(trip, operation: str) -> tuple[dict | None, dict]:
+    """The newest job of one operation on the trip as ``latest_of`` shows it,
+    with the payload it was enqueued with as ``payload_of_latest`` answers it
+    -- the row read once. ``None`` and empty when the trip has no job of that
+    operation."""
+    row = (
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .order_by("-created_at", "-pk")
+        .values(*FIELDS, "payload")
+        .first()
+    )
+    if row is None:
+        return None, {}
+    payload = row.pop("payload")
+    return _summary(row), dict(payload) if isinstance(payload, Mapping) else {}
+
+
 def lease_is_ours(job: Job) -> bool:
     """Whether the worker that holds ``job`` in memory still holds its lease
     in the database: the row is running and names the same worker. A handler
@@ -639,6 +656,7 @@ __all__ = [
     "job_payload",
     "jobs_of",
     "latest_of",
+    "latest_with_payload",
     "lease_is_ours",
     "older_running",
     "pause",
