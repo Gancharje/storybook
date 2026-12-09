@@ -519,20 +519,21 @@ private_volume() {
 # of the deployment (so no secret), no capability, an unprivileged user.
 #   media_container IMAGE ro PROGRAM [ARGUMENT...]  reads only
 #   media_container IMAGE rw PROGRAM [ARGUMENT...]  may write into the volume
-# In ``ro`` the root file system of the container is read-only too. In ``rw``
-# a program that needs scratch space writes into the container, which is gone
-# afterwards.
+# The root of the container is read-only in BOTH modes, and /tmp is the only
+# scratch it gets (found by the second review): a program that writes anywhere
+# else can only write into the volume, which is gone with the container. In
+# ``ro`` the volume itself is read-only too.
 media_container() {
     local image="$1" mode="$2"
     shift 2
     local -a options=(
         --rm --interactive --network none --user 10001:10001 --cap-drop ALL
         --security-opt no-new-privileges:true
+        --read-only --tmpfs /tmp
         --mount "type=volume,source=$(private_volume),target=/restore"
     )
     if [ "$mode" = ro ]; then
         options[-1]="${options[-1]},readonly"
-        options+=(--read-only)
     fi
     docker run "${options[@]}" --entrypoint "$1" "$image" "${@:2}"
 }

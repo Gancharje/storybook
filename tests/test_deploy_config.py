@@ -977,16 +977,18 @@ OPEN = (
 # POSIX mode at all (every file answers 644), so the tests stand in for the
 # ``stat`` of a POSIX host: STAT_MODE is what it answers, STAT_FAIL makes it
 # fail the way a host without POSIX modes does. Everything else goes to the
-# real stat: the size of an archive is read by the scripts as well.
-STAT_OF_POSIX_HOST = r"""
+# real stat: the size of an archive is read by the scripts as well. The real
+# stat is the one of THIS host (ruling S16): Git Bash and the runner of CI
+# name it differently, and /usr/bin is only where some of them keep it.
+STAT_OF_THIS_HOST = shutil.which("stat") or "/usr/bin/stat"
+STAT_OF_POSIX_HOST = f"""
 case "$*" in
-    *-c\ %a*)
-        if [ "${STAT_FAIL:-}" = yes ]; then exit 1; fi
-        printf '%s\n' "${STAT_MODE:-600}"
+    *-c\\ %a*)
+        if [ "${{STAT_FAIL:-}}" = yes ]; then exit 1; fi
+        printf '%s\\n' "${{STAT_MODE:-600}}"
         ;;
-    *) exec /usr/bin/stat "$@" ;;
-esac
-"""
+    *) exec "{STAT_OF_THIS_HOST}" "$@" ;;
+esac"""
 
 
 def test_a_backup_archive_is_encrypted_authenticated_and_refused_when_changed(tmp_path):
@@ -1735,14 +1737,14 @@ def test_the_operator_file_takes_only_settings_names_and_plain_values(tmp_path):
     )
     # The mode of the operator file is what this test sets, one file at a
     # time; everything else is private to its owner.
-    stat_with_modes = r"""
+    stat_with_modes = f"""
 case "$*" in
-    *-c\ %a*)
-        case "${3:-}" in
-            "$OPERATOR_FILE_FOR_STAT") printf '%s\n' "$OPERATOR_MODE" ;;
-            *) printf '600\n' ;;
+    *-c\\ %a*)
+        case "${{3:-}}" in
+            "$OPERATOR_FILE_FOR_STAT") printf '%s\\n' "$OPERATOR_MODE" ;;
+            *) printf '600\\n' ;;
         esac ;;
-    *) exec /usr/bin/stat "$@" ;;
+    *) exec "{STAT_OF_THIS_HOST}" "$@" ;;
 esac
 """
     environment = stand_in_path(
@@ -1781,15 +1783,15 @@ def test_a_file_of_the_deployment_that_others_can_read_is_refused(tmp_path):
     Windows development machine has no POSIX modes (the production-smoke job
     proves the real one on a Linux runner)."""
     environment, _calls, _volume = script_environment(tmp_path)
-    stat_with_mode = r"""
+    stat_with_mode = f"""
 case "$*" in
-    *-c\ %a*)
-        if [ "${STAT_FAIL:-}" = yes ]; then exit 1; fi
-        case "${3:-}" in
-            "${STAT_MODE_644_PATH:-}") printf '644\n' ;;
-            *) printf '600\n' ;;
+    *-c\\ %a*)
+        if [ "${{STAT_FAIL:-}}" = yes ]; then exit 1; fi
+        case "${{3:-}}" in
+            "${{STAT_MODE_644_PATH:-}}") printf '644\\n' ;;
+            *) printf '600\\n' ;;
         esac ;;
-    *) exec /usr/bin/stat "$@" ;;
+    *) exec "{STAT_OF_THIS_HOST}" "$@" ;;
 esac
 """
     environment = stand_in_path(tmp_path, {"stat": stat_with_mode}, environment)
@@ -2791,7 +2793,9 @@ private_volume() { printf 'travelbook_private-media\\n'; }
 media_container sha256:abc "$1" sh -c 'true' sh
 """
 # What the throwaway container of the private files is given, in order: the
-# volume of the private files and nothing else of the deployment.
+# volume of the private files and nothing else of the deployment. The root of
+# the container is read-only and /tmp is its scratch, in BOTH modes (ruling
+# S16): a program that writes anywhere else can only write into the volume.
 WITHOUT_THE_MODE = [
     "run",
     "--rm",
@@ -2804,6 +2808,9 @@ WITHOUT_THE_MODE = [
     "ALL",
     "--security-opt",
     "no-new-privileges:true",
+    "--read-only",
+    "--tmpfs",
+    "/tmp",
     "--mount",
     "type=volume,source=travelbook_private-media,target=/restore",
 ]
@@ -2818,10 +2825,10 @@ def container_arguments(mode: str) -> list[str]:
 def test_the_files_are_read_from_a_container_that_writes_nowhere():
     # Found by the first run of the smoke job: the volume was made read-only by
     # appending to the option added just before, which gave ``--read-only,readonly``.
-    assert container_arguments("ro") == [
+    arguments = container_arguments("ro")
+    assert arguments == [
         *WITHOUT_THE_MODE[:-1],
         "type=volume,source=travelbook_private-media,target=/restore,readonly",
-        "--read-only",
         "--entrypoint",
         "sh",
         "sha256:abc",
@@ -2829,12 +2836,16 @@ def test_the_files_are_read_from_a_container_that_writes_nowhere():
         "true",
         "sh",
     ]
+    assert "--read-only" in arguments and "--tmpfs" in arguments
 
 
 def test_a_container_that_brings_files_in_may_write_to_the_volume_only():
     arguments = container_arguments("rw")
     assert arguments == [*WITHOUT_THE_MODE, "--entrypoint", "sh", "sha256:abc", "-c", "true", "sh"]
-    assert "--read-only" not in arguments
+    # The root stays read-only in this mode as well; only the volume is
+    # writable (ruling S16).
+    assert "--read-only" in arguments and "--tmpfs" in arguments
+    assert "type=volume,source=travelbook_private-media,target=/restore,readonly" not in arguments
 
 
 def test_every_client_of_the_database_is_the_role_of_the_application():
@@ -2972,6 +2983,9 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     assert 'header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"' in text
     assert 'header ?X-Content-Type-Options "nosniff"' in text
     assert 'header ?X-Frame-Options "DENY"' in text
+    # Django answers its default Referrer-Policy (same-origin) itself; the
+    # proxy's own answers carry the same one (ruling S16).
+    assert 'header ?Referrer-Policy "same-origin"' in text
 
 
 def test_the_upload_cap_is_one_constant_set_by_the_scripts(tmp_path):
@@ -3090,6 +3104,35 @@ def test_both_ci_jobs_assert_the_entry_point_is_alone_in_the_image():
     dockerignore = text_of(".dockerignore")
     assert "deploy/*" in dockerignore
     assert "!deploy/entrypoint.sh" in dockerignore
+
+
+def test_the_smoke_watchdog_step_holds_the_lock_deterministically():
+    """Ruling S16: the step of the smoke job polled the stack for web going
+    down and raced the capture -- between "web is stopped" and the watchdog's
+    turn the capture could already be over and the lock free, and the
+    watchdog would act on a healthy stack. The step takes the lock itself
+    (the same file, the same flock), lets the watchdog refuse against it,
+    and releases it before the backup of the rehearsal runs."""
+    step = next(
+        step
+        for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]
+        if "watchdog holds itself back" in step.get("name", "")
+    )
+    run = step["run"]
+    assert run.index("flock --nonblock 9") < run.index("deploy/watchdog.sh")
+    assert "printf '%s\\n' \"$$\" >&9" in run
+    assert "exec 9>&-" in run
+    # No polling of a stop a capture may already have ended.
+    assert "for _ in $(seq 1 60)" not in run
+    assert "sleep 1" not in run
+
+
+def test_the_stat_stand_in_uses_the_stat_of_this_host():
+    """Ruling S16: the stand-ins for ``stat`` handed everything else to a
+    path only some hosts have; the stat of THIS host is what ``shutil.which``
+    finds -- Git Bash and the runner of CI name it differently."""
+    stat_path = shutil.which("stat") or "/usr/bin/stat"
+    assert stat_path in STAT_OF_POSIX_HOST
 
 
 def test_the_smoke_job_checks_the_deployment_strictly():

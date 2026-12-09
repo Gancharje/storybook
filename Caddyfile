@@ -40,6 +40,9 @@
 	header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	header ?X-Content-Type-Options "nosniff"
 	header ?X-Frame-Options "DENY"
+	# Django answers its default Referrer-Policy (same-origin) itself; the
+	# proxy's own answers -- a 502 or a 504 -- carry the same one.
+	header ?Referrer-Policy "same-origin"
 
 	# The upload routes of the application: the assets of a trip over the API,
 	# and the form of the trip page for a reader without scripts. The two

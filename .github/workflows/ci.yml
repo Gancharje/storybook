@@ -652,31 +652,32 @@ jobs:
           bash deploy/rollback.sh --skip-https-check
           test "$(web)" = "$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
           test "$(docker image inspect --format '{{.Id}}' "$way_back")" = "$(web)"
-      - name: The watchdog holds itself back while a backup runs
+      - name: The watchdog holds itself back while a run holds the lock
         run: |
           set -euo pipefail
           compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
-          current="$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
-          bash deploy/backup.sh --capture-only > "$RUNNER_TEMP/capture" 2>&1 &
-          capture_pid=$!
-          # The backup stops the application and holds the lock for the
-          # reading. The watchdog must not start anything meanwhile (found by
-          # the review: it restarted web mid-backup every night).
-          stopped=no
-          for _ in $(seq 1 60); do
-            if [ -z "$("${compose[@]}" ps --status running --quiet web)" ]; then
-              stopped=yes; break
-            fi
-            sleep 1
-          done
-          test "$stopped" = yes
+          # The lock of the runs of deploy/, held here deterministically: the
+          # second review found a timing race in polling for the capture's
+          # stop of web -- between "web is stopped" and the watchdog's turn
+          # the capture could already be over and the lock free, and the
+          # watchdog would act on a healthy stack. The step takes the lock
+          # itself (the same file, the same flock), the watchdog must refuse
+          # it and report nothing, and web must still be up after it.
+          exec 9>>"$TRAVELBOOK_STATE_DIR/travelbook.lock"
+          flock --nonblock 9
+          printf '%s\n' "$$" >&9
           bash deploy/watchdog.sh > "$RUNNER_TEMP/watchdog-held" 2>&1
           grep --quiet 'holds the lock' "$RUNNER_TEMP/watchdog-held"
           if grep --quiet 'PROBLEM' "$RUNNER_TEMP/watchdog-held"; then
             echo "the watchdog reported while it was told to stay out"; exit 1
           fi
-          test -z "$("${compose[@]}" ps --status running --quiet web)"
-          wait "$capture_pid"
+          test -n "$("${compose[@]}" ps --status running --quiet web)"
+          exec 9>&-
+          # The same rehearsal, under the lock the backup takes itself: the
+          # capture stops the application, the set is sealed afterwards, and
+          # the stack comes back on the release that is current.
+          current="$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
+          bash deploy/backup.sh --capture-only > "$RUNNER_TEMP/capture" 2>&1
           bash deploy/backup.sh --finalize "$(tail -n 1 "$RUNNER_TEMP/capture")" --no-copy
           TRAVELBOOK_IMAGE="$current" "${compose[@]}" up --detach --wait --wait-timeout 240
       - name: The watchdog finds nothing to do on a healthy stack
