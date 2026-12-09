@@ -938,10 +938,10 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["memories"] = [str(refs.memory_ref(memory)) for memory in ordered]
 
     # What cites what left force: the requests that named the record, or that
-    # hold a memory taken out of force as their subject or among their
-    # sources, can no longer be chosen. A protection and its withdrawal take
-    # nothing out of force (ADR-0044). Read through the catalog, and written
-    # by it (SN8).
+    # hold a memory taken out of force as their subject, their scope, or among
+    # their sources, can no longer be chosen. A protection and its withdrawal
+    # take nothing out of force (ADR-0044). Read through the catalog, and
+    # written by it (SN8).
     stopped: list[ComponentRequest] = []
     if changed:
 
@@ -949,7 +949,7 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
             return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
 
         def reaches(asked, ref: str) -> bool:
-            return ref in asked.source_refs or asked.subject_ref == ref
+            return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
 
         gone = [str(refs.memory_ref(memory)) for memory in ordered]
         stopped = [

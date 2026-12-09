@@ -413,6 +413,23 @@ def test_a_correction_excludes_the_requests_that_cited_it(book):
     assert len(receipt["invalidated"]["requests"]) == 1
 
 
+def test_a_request_scoped_to_a_memory_taken_out_of_force_is_excluded(book):
+    """The reach of a memory the command closed follows the scope too: a
+    request scoped to it names nothing the book can still use (Q6)."""
+    answer_ref = story_of(book)
+    memory = memory_of(book, answer_ref)
+    scoped = request_of(
+        book.trip,
+        subject_ref=book.uploads[0],
+        scope_ref=memory_ref(memory),
+        source_refs=[book.uploads[0]],
+    )
+    receipt = correct(book, answer_ref)
+    scoped.refresh_from_db()
+    assert scoped.status == "excluded"
+    assert receipt["invalidated"]["requests"] == [str(knowledge.ref_of(scoped))]
+
+
 def test_a_corrected_memory_takes_the_plans_that_used_it_out_of_force(fresh):
     """A funnel about the memory stands in a plan made for the corpus the
     memory was part of; corrected, the memory makes that plan one for a corpus
