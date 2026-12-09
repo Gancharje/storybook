@@ -1536,7 +1536,12 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
     driver (psycopg 3) exposes it, on the error the `django.db` wrapper
     carries as its cause. Any other integrity error of the database -- a
     check, a not-null, a foreign key -- is raised as it is: it is not a
-    taken key, and is not named one.*
+    taken key, and is not named one. Amended again (the second round of that
+    branch, its ruling S5): the gate answers that other integrity error of
+    its record all the same with a document that says
+    `record_refused_other_integrity` and names the constraint the driver
+    gave -- `unknown` when it names none -- and the exit 1, before the paid
+    call of that entry and every one after it; never a traceback.*
 
 **Consequences.** A deployment alerts by the exit of `budget_report`; a person
 sees what to act on from `budget_reconcile` and from the decisions of the

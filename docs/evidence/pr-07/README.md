@@ -49,7 +49,12 @@ and one test holds the two together. Amended on 2026-12-09 by the follow-up
 fix on the branch `fix/jobs-heartbeat-clock`: the clean refusal of G2 is the
 taken key alone — an integrity error whose constraint is `jobs_job_key`,
 read on the driver error the `django.db` wrapper carries as its cause — and
-any other integrity error is raised as it is, never named a taken key.
+any other integrity error is raised as it is, never named a taken key. The
+second round of that branch (its ruling S5, `45a8507`) made the gate's
+answer complete: a record the database refuses for any other reason stops
+the gate the same way, before any paid call and with a document —
+`record_refused_other_integrity`, naming the constraint the driver gave, or
+`unknown` when it names none — and the exit 1, never a traceback.
 
 The Lead ran the gate again on the FINAL head of the fourth round
 (`3c72ce6`), on 2026-12-09, against the same anchor trip — the second run
@@ -147,7 +152,14 @@ so the reconciler takes nothing back — proven on the clock of the jobs, the
 beats moving the clock themselves, red first on this machine (`AssertionError:
 fenced`, with the extension removed by a temporary local edit and reverted)
 and green three times in a row; the commands and exit codes stand in
-`PROGRESS.md`, the section "Fix on the jobs carried out of PR-07". Amended
+`PROGRESS.md`, the section "Fix on the jobs carried out of PR-07". The same
+guarantee holds for the three assertions of that round verbatim, none
+loosened — and, since the second round of that branch (its ruling S1,
+`fc4eb78`), for the cadence too: the beat must wait a third of the lease,
+and no read of the lease may find less than a beat of it left. The
+reconciler's "tenth past the expiry the claim wrote" is read off the
+handler's first read of the row — the claim's where that read wins against
+the first beat, which it does whenever the test runs. Amended
 by the ruling on the seam's default (the branch's last commit): the pause of
 the heart is not a sleep — its default is the heart's own `stop.wait(interval)`,
 the same call, the same thread and the same order as before the fix, so a
