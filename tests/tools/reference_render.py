@@ -151,6 +151,12 @@ def _font(style, scale: int):
     entry = library.styles()[style]
     size = max(6, round(entry.pt * MM_PER_PT * scale))
     path = capacity.font_root() / entry.file
+    # the pinned file, or the measurer's refusal: Pillow searches the
+    # system's font directories BY FILE NAME when the given path is
+    # absent, and would print the sheet in a substitute face (review J6;
+    # at PR-08's merge the loads go through core.fonts.pinned_face)
+    if not path.is_file():
+        raise capacity.FontMissing(entry.file, capacity.font_root())
     return ImageFont.truetype(str(path), size=size, layout_engine=ImageFont.Layout.BASIC)
 
 

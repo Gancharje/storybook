@@ -14,6 +14,7 @@ PR-28 repeats every proof through it.
 
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from tests.test_templates_library import BOOK_IDS
@@ -86,6 +87,22 @@ def test_the_preview_fonts_are_the_pinned_files(tmp_path):
             "NotoSerif-Italic.ttf",
             "Lato-Regular.ttf",
         }
+
+
+def test_a_missing_pinned_font_is_the_measurer_s_refusal(tmp_path, monkeypatch):
+    """J6: the harness loads a font only from the pinned root. A file that
+    is not there is the measurer's own refusal, named with the pinned
+    path -- Pillow must never fall back to the system's fonts, which it
+    searches by file name when the given path is absent."""
+    from django.conf import settings
+
+    from travelbook.publishing import capacity
+
+    monkeypatch.setattr(settings, "TRAVELBOOK_FONT_ROOT", str(tmp_path), raising=False)
+    with pytest.raises(capacity.FontMissing) as raised:
+        reference_render._font("small", 2)
+    assert "small" in str(raised.value) or "lato" in str(raised.value)
+    assert capacity.font_root().name == tmp_path.name
 
 
 def test_the_samples_are_generic_placeholders():
