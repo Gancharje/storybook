@@ -174,12 +174,16 @@ def test_the_corpus_of_a_walked_trip_is_whole(walked):
     assert row["id"] == str(knowledge_refs.memory_ref(memory))
     assert row["summary"] == "Дорога домой"
     assert row["event_asset_refs"] == [] and row["context_asset_refs"] == []
+    assert row["original_answer_refs"] == memory.original_answer_refs  # the store's index (SN10)
+    assert row["original_answer_refs"]
 
     claim = mine.the_claim(book.trip)
     claim_id = str(knowledge_refs.claim_ref(claim))
     claim_row = next(row for row in document["claims"] if row["id"] == claim_id)
     assert claim_row["predicate"] == "sensory"
     assert claim_row["status"] == "user_confirmed"
+    assert claim_row["source_refs"] == claim.source_refs  # the store's index (SN10)
+    assert claim_row["source_refs"]
 
     topic_row = document["topics"][0]
     assert topic_row["photos"]  # the photos of the topic, as the grouping put them

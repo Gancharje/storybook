@@ -317,6 +317,7 @@ def _claim_row(claim, ref: str, state: corrections.State, placed: _Placed) -> di
         "predicate": placed.scan(claim.predicate, ref, "predicate"),
         "value": placed.scan(claim.value, ref, "value"),
         "status": claim.status,
+        "source_refs": list(claim.source_refs),
         "correction": _correction_of(state, ref),
     }
 
@@ -327,6 +328,7 @@ def _memory_row(memory, state: corrections.State, placed: _Placed) -> dict[str, 
         "id": ref,
         "summary": placed.scan(memory.summary, ref, "summary"),
         "priority": memory.priority,
+        "original_answer_refs": list(memory.original_answer_refs),
         "claim_refs": sorted(str(knowledge_refs.claim_ref(claim)) for claim in memory.claims.all()),
         "topic_refs": placed.scan(list(memory.topic_refs), ref, "topic_refs"),
         "event_asset_refs": placed.scan(list(memory.event_asset_ids), ref, "event_asset_refs"),
