@@ -551,6 +551,47 @@ def test_the_accept_frees_a_key_and_needs_a_reason(caps):
     assert money_of(budget.current()) == before
 
 
+def test_an_accepted_call_with_an_unknown_cost_can_be_resolved(caps):
+    """(ruling of the second review, V3) A person's accept is its own
+    decision: it frees the key, and it is no resolve. It does not stand in
+    the way of ending the call either: a succeeded call whose cost stayed
+    unknown is resolved at the figure after the accept, as it would have
+    been before it."""
+    guard = budget.BudgetGuard()
+    call = row(request_fingerprint="4" * 64)
+    guard.reserve(call)
+    end(guard, call, status="succeeded", actual=None, tokens=(100, 10, None))
+
+    out = run("budget_accept", str(call.id), "--reason", "The result stands")
+    assert "accepted" in out
+
+    resolved = run(
+        "budget_resolve", str(call.id), "--actual-usd", "0.002", "--reason", "Console figure"
+    )
+
+    assert f"resolved {call.id} at 0.00200000" in resolved
+    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == D("0.002")
+    assert (budget.current().spent_usd, budget.current().unknown_usd) == (D("0.002"), 0)
+    assert list(
+        BudgetDecision.objects.order_by("created_at").values_list("command", flat=True)
+    ) == [Decision.ACCEPTED, Decision.RESOLVED_AT_FIGURE]
+
+
+def test_the_accept_refuses_a_call_that_is_not_succeeded(caps):
+    """(ruling of the second review, V3) Accepting frees the key of a
+    standing result: only a call that succeeded has one."""
+    guard = budget.BudgetGuard()
+    lost = row(request_fingerprint="5" * 64)
+    guard.reserve(lost)
+    end(guard, lost, status="unknown", actual=None)
+
+    with pytest.raises(CommandError, match="succeeded"):
+        run("budget_accept", str(lost.id), "--reason", "No standing result")
+
+    assert BudgetDecision.objects.count() == 0
+    assert budget.current().unknown_usd > 0  # nothing was changed
+
+
 # --- budget_unfreeze -----------------------------------------------------------------------
 
 

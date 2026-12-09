@@ -14,7 +14,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from travelbook.core.errors import ApiError
 from travelbook.gateway import budget
-from travelbook.gateway.models import BudgetDecision, Decision, ModelCall
+from travelbook.gateway.models import BudgetDecision, Decision, ModelCall, Status
 
 
 class Command(BaseCommand):
@@ -39,6 +39,13 @@ class Command(BaseCommand):
         call = ModelCall.objects.filter(pk=call_id).first()
         if call is None:
             raise CommandError("No model call has this id: its row may be gone with its trip.")
+        if call.status != Status.SUCCEEDED:
+            # (ruling V3 of the second review) Accepting frees the key of a
+            # standing result: only a call that succeeded has one.
+            raise CommandError(
+                "Only a call that succeeded has a standing result to accept: "
+                f"this one is {call.status}."
+            )
         decision = BudgetDecision.objects.create(
             command=Decision.ACCEPTED,
             model_call_id=call.id,

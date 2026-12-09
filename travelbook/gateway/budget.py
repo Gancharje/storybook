@@ -964,7 +964,13 @@ def resolve(
                 "No model call has this id: its row may be gone with its trip. "
                 "What it holds stays charged."
             ) from None
-        if BudgetDecision.objects.filter(model_call_id=call.id).exists():
+        # (ruling V3 of the second review) Only a resolve was a resolve: a
+        # person's accept of the call frees its key and is no resolve, and
+        # it does not stand in the way of ending the call.
+        if BudgetDecision.objects.filter(
+            model_call_id=call.id,
+            command__in=(Decision.RESOLVED_AT_FIGURE, Decision.RESOLVED_UNCHARGED),
+        ).exists():
             raise LookupError("The call was resolved already: its decision stands, nothing moves.")
         if call.status == Status.PREPARED:
             # (ruling L5) A prepared row younger than the timeout of the
