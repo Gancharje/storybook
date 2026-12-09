@@ -17,11 +17,13 @@ from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError
 from django.utils import timezone
 
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
@@ -1053,6 +1055,57 @@ def test_the_gate_stops_cleanly_when_a_record_is_refused(caps, tmp_path, monkeyp
     assert entry["calls"] == []  # the refusal came before the call: no line of it
     assert script.requests == []  # the transport was asked nothing, all run long
     assert Job.objects.count() == 1  # the record made by hand alone stands
+
+
+def test_the_gate_stops_cleanly_when_the_database_refuses_a_record_any_other_way(
+    caps, tmp_path, monkeypatch, trip
+):
+    """(fix round) A record the database refuses for a reason that is not
+    the taken key stops the gate all the same: a document that says
+    ``record_refused_other_integrity`` and names the constraint the driver
+    gave -- ``unknown`` when it names none -- the exit 1, and the transport
+    is asked nothing. Never a traceback."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+
+    class DriverError(Exception):
+        """The shape of an error of the driver: a ``diag`` with the name."""
+
+        diag = SimpleNamespace(constraint_name="jobs_job_input_hash")
+
+    named = IntegrityError("the database refused: not the key of a record")
+    named.__cause__ = DriverError()
+    nameless = IntegrityError("the database refused, and named no constraint")
+    first = {"call": True}
+
+    def refused(trip_id, *, input_hash):
+        if first["call"]:
+            first["call"] = False  # the first run: the driver names the constraint
+            raise named
+        raise nameless  # the second: no cause at all -- unknown
+
+    monkeypatch.setattr(jobs_services, "record", refused)
+    script = gate_over(monkeypatch, paid=True)  # nothing scripted: nothing may be asked
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"] == "record_refused_other_integrity (jobs_job_input_hash)"
+    (entry,) = document["models"]
+    assert entry["calls"] == []  # the refusal came before the call: no line of it
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"] == "record_refused_other_integrity (unknown)"
+    assert script.requests == []  # neither run asked the transport anything
+    assert Job.objects.count() == 0  # no record of either run stands
 
 
 def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch, trip):

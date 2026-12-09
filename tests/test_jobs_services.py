@@ -501,6 +501,61 @@ def test_an_integrity_error_that_is_not_the_key_is_raised_as_it_is(trip):
     assert Job.objects.count() == 0  # nothing was written, and nothing named a key
 
 
+def test_a_synthetic_integrity_error_is_raised_as_it_is(trip, monkeypatch):
+    """(fix round) An integrity error that names no constraint at all -- no
+    cause, or a cause without the driver's ``diag`` -- is not a taken key
+    either: the very object that came in goes out, and the caller reads of
+    it what it needs itself."""
+    broken = IntegrityError("the database refused, and named no constraint")
+
+    def without_cause(**kwargs):
+        raise broken
+
+    monkeypatch.setattr(Job.objects, "create", without_cause)
+    with pytest.raises(IntegrityError) as raised:
+        services.record(trip.id, input_hash="c" * 64)
+    assert raised.value is broken
+
+    class BareCause(Exception):
+        """The shape of an error of a driver without its ``diag``."""
+
+    def with_a_bare_cause(**kwargs):
+        raise broken from BareCause()
+
+    monkeypatch.setattr(Job.objects, "create", with_a_bare_cause)
+    with pytest.raises(IntegrityError) as raised:
+        services.record(trip.id, input_hash="d" * 64)
+    assert raised.value is broken
+    assert Job.objects.filter(operation=services.RECORD_OPERATION).count() == 0
+
+
+def test_a_refused_record_leaves_the_transaction_of_its_caller_usable(
+    trip, broker, handlers, monkeypatch
+):
+    """(fix round) A record refused inside a transaction of the caller does
+    not end that transaction: the caller goes on writing in it and the
+    commit carries what it wrote -- no row of the refused record stands."""
+    real_create = Job.objects.create
+    broken = IntegrityError("the database refused: not the key of a record")
+
+    def refuse_the_record(**kwargs):
+        if kwargs.get("operation") == services.RECORD_OPERATION:
+            raise broken
+        return real_create(**kwargs)
+
+    monkeypatch.setattr(Job.objects, "create", refuse_the_record)
+    operation = handlers(support.ok)
+    with transaction.atomic():  # a caller's own transaction
+        with pytest.raises(IntegrityError) as raised:
+            services.record(trip.id, input_hash="c" * 64)
+        assert raised.value is broken
+        job, made = services.enqueue(trip, operation=operation)  # the caller goes on
+        assert made
+    assert broker == [str(job.pk)]  # the transaction committed, message and all
+    assert Job.objects.filter(operation=services.RECORD_OPERATION).count() == 0
+    assert Job.objects.filter(pk=job.pk, operation=operation).exists()
+
+
 def test_a_deferred_job_is_not_handed_over_before_its_time(trip, broker, frozen, handlers):
     operation = handlers(support.ok)
     job, made = services.enqueue(

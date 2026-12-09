@@ -16,9 +16,9 @@ lists without token prices is named and not called.
 
 It prints, per call, the model, the provider's request id, the usage, the
 estimated and the actual cost and what was observed -- and nothing else: no
-key, no prompt text, no answer, no image. One call that ends in a refusal, an
-unknown fate, a refusal of the budget or a record that cannot be made stops
-the gate.
+key, no prompt text, no answer, no image. One call that ends in a refusal,
+an unknown fate, a refusal of the budget or a record that cannot be made --
+a key taken, or any other refusal of the database -- stops the gate.
 
 ``--offline`` runs the same three calls over the fixture transport and prints
 the same shape with ``"live": false``: a rehearsal that keeps nothing -- no
@@ -41,7 +41,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.test.utils import override_settings
 from django.utils import timezone
 
@@ -279,6 +279,14 @@ def _probe_job(trip_id: Any, selector: str, model: str, run_id: str) -> Any:
     )
 
 
+def _constraint(error: IntegrityError) -> str:
+    """The name of the constraint the database refused, as the driver exposes
+    it on the error the ``django.db`` wrapper carries as its cause (the way
+    ``jobs.services.record`` reads it); ``unknown`` when there is no such
+    name."""
+    return getattr(getattr(error.__cause__, "diag", None), "constraint_name", None) or "unknown"
+
+
 def run(
     *,
     live: bool,
@@ -368,6 +376,16 @@ def run(
                         # entry and every one after it, and the calls already
                         # made keep their lines.
                         result["stopped"] = f"record_refused ({error})"
+                        return result
+                    except IntegrityError as error:
+                        # (this fix round) Any other refusal of the database --
+                        # a check, a not-null, a foreign key -- is a record
+                        # that cannot be made all the same: the gate stops
+                        # here, before the paid call of this entry and every
+                        # one after it, with a document that names the
+                        # constraint the driver gave -- or ``unknown``. Never
+                        # a traceback.
+                        result["stopped"] = f"record_refused_other_integrity ({_constraint(error)})"
                         return result
                     observed, row, stops = _one(
                         done,
