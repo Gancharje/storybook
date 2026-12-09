@@ -2,8 +2,9 @@
 
 Branch `tb/pr-25-template-coverage` (lane W25), on top of the fixed
 PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
-`docs/decisions.md`, amended after the first independent review
-(rulings G1–G9).
+`docs/decisions.md`, amended after each independent review: rulings
+G1–G9 (the first), J1–J8 (the second), K1–K7 and MG1–MG3 (the third,
+with the merge of PR-24) and N1–N10 (the fourth).
 
 ## What is here
 
@@ -187,15 +188,55 @@ MG1-MG3 and the review rulings K1-K7. From the working copy, fonts at
 - Full suite: not run locally, for CI (the rule change of 2026-12-08
   22:10).
 
+## Commands and results (the fifth round, rulings N1–N10)
+
+One commit per ruling, on `16277b7`: N1 `df7cf3d` (the must-carry list
+of all thirty-one documents), N2 `e26e801`, N3 `1fd2d0b`, N4 `bbf796f`,
+N6 `535ee2a`, N7 `73cb68a`, N8 `8954e3f`, N9 `396f385` (amended once for
+a reformatting of its own lines), N10 `efcffeb` (the regenerated report
+rides with it: one line, the singular form), and the records `N5` last.
+Red first, seen on the code before each change: N1's test — a package
+without `S08.json` produced no refusal (the old constant held twenty);
+N2's reader with the old bare-name lookup — the lines judged 0.0 wide
+against the expected {0.4, 0.72}; N3's fixture row — the duplicate of an
+allowed empty variant loaded (`DID NOT RAISE`); N4's fixture — both
+variants refused `variant_dangling_target` on the page-wide hosts. The
+two tests of N9 assert more than the code changed; each was seen red
+under a temporary mutation (a skipped decor slot; the frame exception
+handed to every type), reverted before the commit. From the working
+copy, one pytest process at a time:
+
+- `bash lanes/t.sh W25 tests/test_templates_library.py
+  tests/test_templates_capacity.py tests/test_templates_topics.py
+  tests/test_templates_book_pages.py
+  tests/test_templates_contact_sheet.py
+  tests/test_templates_reference_render.py tests/test_artwork.py
+  tests/test_architecture.py tests/test_contracts.py
+  tests/test_core_refs.py tests/test_migrations.py
+  tests/test_editorial_apply.py -q` — 817 passed, exit 0 (802 before
+  the round, +15: the parametrized must-carry test runs thirty-one ids,
+  and the new tests of N1–N4).
+- `python -m ruff check .` — exit 0; `python -m ruff format --check .` —
+  exit 0.
+- `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
+  --dry-run` — "No changes detected", exit 0.
+- `python -I tools/test_check_engineering_kit.py` — OK, exit 0 (35
+  tests); `python -I tools/check_engineering_kit.py .` — PASS.
+- `python -m tests.tools.slot_coverage | diff -
+  docs/evidence/pr-25/coverage-report.txt` — no difference.
+- Full suite: not run locally, for CI (the rule change of 2026-12-08
+  22:10).
+
 ## Dependencies
 
 `docs/dependencies.md` row 25 names 23 and — since the fourth round
 (K7 7: the loader imports `artwork.decor` at start-up,
 `publishing/apps.py`) — 21 as write dependencies, 20 and 24 as integrate
 dependencies (the photo producers the fillability tables wait on, and
-PR-24's pages), 24 as merge order; the write kind waits for 21, so the
-merge order is 21 before 25. No new runtime or dev dependency: the
-harness uses Pillow and the settings the application already pins.
+PR-24's pages), and — since the fifth round (N7) — 21, 24 as merge
+order; the write kind waits for 21, so the merge order is 21 before 25.
+No new runtime or dev dependency: the harness uses Pillow and the
+settings the application already pins.
 
 ## Left open (recorded in ADR-0056 and its amendment)
 
@@ -205,4 +246,12 @@ counted separately, whether a required T06 quote must land in every
 book); the decor pass of PR-26 fills the decor slots; the mirrored
 margin of a spread's verso is inexpressible in schema v2; the colophon's
 credits are produced by no layer today (PR-27/PR-28 make them from the
-trip's data); every visual proof is PR-28's to repeat.
+trip's data); every visual proof is PR-28's to repeat. The 0.45 mm
+between S08's frame inner hairline and the story column (the fifth
+round's N5, recorded in ADR-0056): the inner hairline's near edge to the
+story column, by ink — acceptable for print (about five pixels at
+300 ppi, wider than the line itself), tight as typography; the two legal
+moves are the story slot inset 2 mm on each side, at the cost of about
+one line of capacity, or a smaller inner inset from PR-21's lane; the
+frame cannot grow (the divider `rule_1`'s box overlaps its top edge by
+0.2 mm). Nothing moves here; PR-28's proof settles the call.

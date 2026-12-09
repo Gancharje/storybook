@@ -1684,8 +1684,10 @@ where it disagrees with the card.
 2. Coverage is derived, not claimed. The report tool (derived from the
    library since the first round, as `tests/tools/coverage_report.py`;
    the production module `travelbook/publishing/slot_coverage` and the
-   tool's present name, `tests/tools/slot_coverage.py`, are the third
-   round's, which also handed the rows to `artwork.reachability`)
+   tool's present name, `tests/tools/slot_coverage.py`, are the SECOND
+   round's -- rulings G3 and G7, commit `534442a` -- which also handed
+   the rows to `artwork.reachability`; the third round changed none of
+   it and owns the report only by its amendment 3 below)
    prints one
    line per type -- the slots that take it and the variants that omit
    it -- from the library at run time; its output is committed evidence. All 31 content types reach
@@ -1793,7 +1795,9 @@ records commit).** The review's rulings G1-G9 bind this record.
    caller hands it -- the architecture rules let artwork import no
    publishing module -- and tests compare the production report with the
    committed coverage file line by line. The tool under `tests/tools` is
-   named slot coverage and prints the production lines.
+   named slot coverage and prints the production lines (this item marks
+   the third round's ownership of the report; the tool and the module it
+   names are the second round's, per Decision 2 -- the fifth round's N5).
 4. The note slots of M01, D01P, I02P and I03P accept T02 as PR-24's lede
    slots do, and each of the four templates carries a choice without a
    note: a book without interview answers still carries its map, its
@@ -1936,6 +1940,44 @@ the merge stopped at.
 5. The kinds/decor_type pairing has ONE home, the loader's
    (`KIND_DECOR_TYPES`, K7 5): a kind that disagrees with its
    `decor_type` is refused at load (`bad_decor_kind`).
+
+**Amendment (the fifth round, after the fourth independent review).**
+Rulings N1-N10 of `zcode-env/reviews/pr-25-review-v4.md` bind this record.
+
+1. The must-carry list is ALL THIRTY-ONE documents the packaged library
+   holds (N1): the golden ten, PR-24's ten and PR-25's eleven
+   (`PR25_IDS` joined into `MUST_CARRY_IDS`). The list had stopped at the
+   twenty of the golden and PR-24's pages, so a package without S08.json
+   started and ``template("S08")`` was None -- the defect PR-24's D1
+   closed for its own pages, reopened by the eleven documents this
+   record's decision 1 added. A file missing from the list stops the
+   start with `missing_template_file`.
+2. The tool-name correction (N5, the reviewer's answer): the production
+   module `travelbook/publishing/slot_coverage` and the tool's name
+   `tests/tools/slot_coverage.py` date from the SECOND round -- Decision
+   2 above now says so, and the third round's amendment 3 owns the
+   report without claiming its origin.
+3. Recorded for PR-28's proof (N5, nothing moves): S08's frame inner
+   hairline (the drawn 0.3 mm line of PR-21's `_frame`) stands 0.45 mm
+   from the story column at its nearest, by ink. Acceptable for print --
+   about five pixels at 300 ppi, wider than the line itself -- tight as
+   typography. The two legal moves: inset the story slot 2 mm on each
+   side, at the cost of about one line of capacity; or a smaller inner
+   inset, PR-21's lane to make. The frame cannot grow: the divider
+   `rule_1`'s box overlaps its top edge by 0.2 mm. A question for
+   PR-28's proof, not a defect of this library.
+4. The lows, one line each (N2, N3, N4, N6, N7, N8, N9, N10): the ink
+   test's reader takes a group's `stroke-width` by its local name; an
+   allowed empty variant registers its id before the empty branch, so a
+   duplicate of it is refused; a label's hosts are the generated slots of
+   the VARIANTS that carry it, never the page's alternates; the schema
+   names the four codes it implied (`frame_too_tight`, `bad_decor_kind`,
+   `decor_z_missing`, `same_asset_needs_window`); the merge order reads
+   21, 24; the evidence README no longer calls the places choice "the
+   contract's fallback" and gives the panorama's pixel minimum per
+   choice; the placed-decor and frame tests assert per slot what they
+   measure; the coverage note takes the singular form for one
+   unconditional holder.
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
