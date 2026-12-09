@@ -1573,7 +1573,9 @@ def test_the_doors_lock_the_trip_first_and_make_the_job_before_the_request(world
     for_update = [sql for sql in sqls if "FOR UPDATE" in sql]
     assert for_update and 'FROM "trips_trip"' in for_update[0]
     insert = sqls.index(next(sql for sql in sqls if 'INSERT INTO "jobs_job"' in sql))
-    lock = sqls.index(next(sql for sql in sqls if 'FOR UPDATE OF "catalog_componentrequest"' in sql))
+    lock = sqls.index(
+        next(sql for sql in sqls if 'FOR UPDATE OF "catalog_componentrequest"' in sql)
+    )
     assert insert < lock
 
     job = Job.objects.get(operation=production.OPERATION)
