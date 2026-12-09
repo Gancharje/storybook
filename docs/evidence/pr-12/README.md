@@ -1,16 +1,17 @@
 # PR-12 evidence
 
 What was verified with Django's test client on the development machine
-(Windows x64) on 2026-12-08, against the lane's own PostgreSQL database
-(`lane_e`). The session is the stand-in of `tests/interview_standin.py`,
-held to the real session of PR-11 (the barriers raise 409 by code from
-`interaction`, wrong member types are 400 `invalid` naming the member, a
-finished interview is refused as not stopped, a replay after a stop is
-409 `stopped`, any of the five skips is a way to leave any question, a
-context-only stage carries `context_only`); the two `_real` modules run the
-same walk against `travelbook.interview.services` itself and are skipped,
-by name, until PR-11 is on the branch. Nothing here contains secrets or
-personal data; every string on a screen is synthetic.
+(Windows x64) on 2026-12-08 and, after the integration, on 2026-12-09,
+against the lane's own PostgreSQL database (`lane_e`). The stand-in of
+`tests/interview_standin.py` is held to the real session of PR-11 (the
+barriers raise 409 by code from `interaction`, wrong member types are
+400 `invalid` naming the member, a finished interview is refused as not
+stopped, a replay after a stop is 409 `stopped`, any of the five skips is
+a way to leave any question, a context-only stage carries `context_only`);
+the two `_real` modules run the same walks against
+`travelbook.interview.services` itself — unskipped since the integration
+onto PR-11, below. Nothing here contains secrets or personal data; every
+string on a screen is synthetic.
 
 ## The screen and its four states
 
@@ -42,10 +43,12 @@ personal data; every string on a screen is synthetic.
   asks for one, shown to be copied where it does not.
 - Stop keeps every stored answer and shows the state; resume goes on at the
   same question; a resume refused on a screen that runs says the interview
-  was already running; a resume posted on a finished interview (its route,
-  for the screen has no such form) changes nothing and is said on the
-  finished screen; a stop from a screen the trip left behind says it did not
-  stop.
+  was already running; a resume the session refuses for now
+  (`not_allowed_now`) is said by its own sentence — the questions are not
+  ready; a resume posted on a finished interview (its route, for the screen
+  has no such form) changes nothing and is said on the finished screen; a
+  stop from a screen the trip left behind is said by the trip-changed
+  sentence, not by "did not stop".
 - The CSRF check enforced on all four forms; the methods each route does not
   have are 405 with `Allow`; a trip of somebody else is one 404 page, byte
   for byte, on every route, and the session is never asked; a visitor
@@ -74,14 +77,18 @@ personal data; every string on a screen is synthetic.
   checks — on both text fields with a bilingual hint; a story one character
   over the limit is refused on the page (422) in both languages, with the
   notice on the field and nothing sent to the session.
-- What nobody can see: a soft hyphen and a zero-width space are removed from
-  an answer and from a story before anything is sent, the words are stored
-  as they look, and the screen says so once in both languages; visible text
-  goes as typed; a text that is nothing but such characters is refused as
-  an empty answer, the session not asked.
-- A stage the plan marks context-only says so next to its photos, in both
-  languages ("A photo for context" / "Фото для контекста"); a stage without
-  the flag says nothing.
+- What nobody can see: a soft hyphen, a zero-width space and a control
+  character are removed from an answer and from a story before anything is
+  sent — the characters the session's text rules refuse — the words are
+  stored as they look, and the screen says so once in both languages;
+  visible text goes as typed; a text that is nothing but such characters is
+  refused as an empty answer, the session not asked.
+- A stage the plan marks context-only says what the flag means next to its
+  photos, in both languages ("The photo chosen here shows the theme in its
+  context — it does not lead the theme." / «Выбранное фото покажет тему в
+  её контексте — открывать тему оно не будет.»); the eyebrow keeps the
+  stage label the session gave the stage, and the words are not said twice;
+  a stage without the flag says nothing.
 
 ## What is on the page, and what is not
 
@@ -108,36 +115,55 @@ personal data; every string on a screen is synthetic.
   non-colour cue (a 2 px edge and bold words); the stylesheet's colours
   live in the tokens; the trip page links to the interview.
 - The real-session modules: `tests/test_web_interview_real.py` and
-  `tests/test_api_interview_real.py` — 9 tests, all skipped on this branch
-  with the reason naming the six functions that raise
-  `NotImplementedError`; they run unskipped when PR-11 is merged. What they
-  hold on this branch is what a trip without a plan gives: the barrier's
-  waiting screen beside the saved story, the barrier of an answer, the stop
-  that begins the interview and the 409 `conflict`
-  `{"reason": "not_allowed_now"}` of its resume.
+  `tests/test_api_interview_real.py` — 9 tests on the fix rounds' branch,
+  all skipped then, with the reason naming the six functions that raised
+  `NotImplementedError`. Since the integration onto PR-11 they run
+  unskipped — 15 tests: what a trip without a plan gives (the barrier's
+  waiting screen beside the saved story, the barrier of an answer, the
+  stop that begins the interview and the 409 `conflict`
+  `{"reason": "not_allowed_now"}` of its resume) and the walks over a real
+  plan, listed in the integration section below.
 
-## At the rebase onto PR-11
+## The integration onto PR-11 (2026-12-09)
 
-Three tests are written at the rebase, with the kit of PR-11's lane
-(`tests/test_interview_kit.py` of that lane), and the two `_real` modules
-are unskipped:
+The lane's eleven own commits were rebased `--onto 40b84a9`, the head of
+PR-11's lane, and the contract stub of `travelbook/interview/services.py`
+was replaced by the session itself. PR-12 brings no migration, so none was
+renumbered. What the reviews' integration lists asked, and what was done:
 
-1. The resume of a stopped interview answers 200 with the state when a plan
-   of the trip is in force — on this branch's fresh trip it is 409
-   `conflict` `{"reason": "not_allowed_now"}`, which is what the module
-   asserts here.
-2. The stop test with valid bodies across a real plan: a stop of a running
-   interview stops it and keeps every answer; a stop of a finished
-   interview changes nothing.
-3. The four-stage walk of the page against the real service — a question
-   per screen, the photo chosen by its reference, skip, stop, resume and
-   the story, the way the stand-in tests walk it here.
-
-Two contract points move with the rebase: the page's local set of invisible
-characters is replaced by the shared `unstorable()` of
-`travelbook.contracts.checks`; and PR-11 adds `"replayed": True` in
-`_replayed`, which sets the `Idempotency-Key-Replayed` header the endpoint
-already answers with (the stand-in marks its replays the same way).
+1. The three tests the fix round left for the rebase, written with the kit
+   of PR-11's lane (`tests/test_interview_kit.py`), and the two `_real`
+   modules unskipped (the skip machinery of the stub — the probe of the six
+   `NotImplementedError`s — is gone with the stub):
+   - the resume of a stopped interview with a plan in force answers 200
+     with the state of a running interview, and the walk goes on from the
+     prompt that waited, through the endpoint alone, to the end;
+   - a stop across a real plan: one answer stored and kept through the
+     stop, an answer after the stop refused 409 `stopped` and storing
+     nothing, a resume that finishes the walk, and a stop of the finished
+     interview that changes nothing;
+   - the four-stage walk of the page against a real plan: a question per
+     screen, the photo chosen by the exact reference the plan gave it,
+     skip, stop and resume in the middle, the story told at the end.
+2. PR-11's review, W8, on the page: the context-only stage's words are
+   said once — the eyebrow carries the session's `stage_label` ("Фото для
+   контекста") and the line next to the photos says what the flag means,
+   in other words, in both languages, with a test on a stage whose label
+   is the session's own word; a refused stop or resume is said by its own
+   truthful sentence (the session refuses the two with 409 `conflict`: a
+   stale screen is the trip-changed sentence, a resume refused
+   `not_allowed_now` is said as "the questions are not ready now" —
+   `?after=cannot_now` — and "did not stop" is said of neither; a 429
+   still says what the command did not do); the text a form sends is
+   stripped of what the session's text rules refuse — the control
+   characters (`Cc`) as well now, the tests carry one.
+3. What was left as named, not done: the shared `unstorable()` of
+   `travelbook.contracts.checks` that the second review expected at the
+   rebase is not on this base — the page's local rule stands, its
+   docstring names the session's text rules and no planned replacement.
+   The `"replayed": True` marker of `_replayed` is on the base already;
+   the real module asserts the `Idempotency-Key-Replayed` header of a
+   replayed story.
 
 ## Commands (final state of the branch)
 
@@ -145,21 +171,24 @@ already answers with (the stand-in marks its replays the same way).
 bash lanes/t.sh E tests/test_web_interview.py tests/test_api_interview.py
      tests/test_web_interview_real.py tests/test_api_interview_real.py
      tests/test_surface.py tests/test_architecture.py
-     → 232 passed, 9 skipped (the nine real-session tests)      exit 0
+     → 256 passed (the two stand-in files 185, the two real modules 15 —
+       none skipped, surface and architecture 56)              exit 0
 bash lanes/t.sh E tests/test_web_interview.py tests/test_api_interview.py
-     → 182 passed (113 before the first fix round)              exit 0
-bash lanes/t.sh E -q -p no:cacheprovider      (the full suite,
-     once, under the shared lock of the machine)
-     → 1387 passed, 19 skipped, 184 subtests passed in 846 s    exit 0
+     → 185 passed (113 before the first fix round)              exit 0
 python -m ruff check .                                           exit 0
-python -m ruff format --check .                                  exit 0
+python -m ruff format --check .          (254 files)             exit 0
 python manage.py makemigrations --check --dry-run                exit 0
 python -I tools/test_check_engineering_kit.py                    exit 0
 python -I tools/check_engineering_kit.py .                       exit 0
 ```
 
-The full suite ran on the lane's own database; its count and the exit codes
-of every command are recorded in `PROGRESS.md`. The screenshots of the two
+The files below PR-12 on this head, unchanged and green (byte-identical to
+the base `40b84a9`, one pytest process at a time): PR-10's seven
+`tests/test_l3_*.py` → 257 passed, exit 0; PR-11's nine files
+(`test_interview_kit.py`, records, session, stop, transitions, effects,
+budget, contract, `test_core_refs.py`) and `tests/test_migrations.py` →
+233 passed in 249.5 s, exit 0. The full suite: not run locally, for CI.
+The exit codes are recorded in `PROGRESS.md`. The screenshots of the two
 widths in both languages and the keyboard/focus review are the browser
 pass, below.
 

@@ -1645,3 +1645,37 @@ the API against the real service and are skipped, by name, until PR-11 is
 on the branch. The browser pass — the script in a real browser, at the two
 widths, in both languages — is recorded in `docs/evidence/pr-12/` before
 the pull request is opened.
+
+**Integration with the session (2026-12-09).** The lane's eleven own
+commits were rebased `--onto 40b84a9`, the head of PR-11's lane (PR-10's
+approved `fa24277` and PR-11's work on it; the last foreign commit here was
+`10e539a`), and the contract stub of `travelbook/interview/services.py`
+was replaced by the session itself — the base's file whole, as the reviews
+told. PR-12 brings no migration, so none was renumbered: the interview's
+migrations stay the base's `0001`–`0011`. The pages speak the session as it
+is: the stand-in patches the six functions of the contract (the module's
+`__all__` also names `planning`, the plan's records, and patches nothing);
+a refused stop or resume is said by its own truthful sentence — the
+session refuses the two with 409 `conflict` and tells a screen the trip
+has left behind (the details name the revisions) from a resume that may
+not happen now (`not_allowed_now`, said as "the questions are not ready
+now"), so "did not stop" is said of neither; the line next to the photos
+of a context-only stage says what the flag means, in other words than the
+eyebrow's `stage_label` (the session names the stage "Фото для
+контекста" itself, and the words are not said twice); the text a form
+sends is stripped of what the session's text rules refuse and a person
+cannot see or remove — the format characters and, now, the control
+characters as well. The shared `unstorable()` the second review named is
+not on this base: the local rule stands, and says so. The two real
+modules run unskipped, and the three tests the evidence file promised were
+written with PR-11's kit: the resume of a stopped interview with a plan in
+force answers 200 and the walk goes on, a stop across a real plan keeps
+every answer and a finished one stands, and the four stages of the page
+are walked against a real plan — with the waiting screen of a changed
+trip, and the counts of a replaced plan ("Отвечено 2 · Осталось 4": what
+was displayed stays counted, the new plan's stages are what remains), and
+the replay named by `Idempotency-Key-Replayed`. On the final head: the six
+files of PR-12 → 256 passed (the two real modules 15 of them, none
+skipped), PR-10's seven files → 257 passed, PR-11's nine files and
+`test_migrations.py` → 233 passed, all exit 0, the test files of PR-10 and
+PR-11 byte-identical to the base.

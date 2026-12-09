@@ -75,14 +75,18 @@ phase check of `resume` against `trips.move_phase` at the entry points of
 PR-12, and the one-record idempotency of the project at the integration of the
 runner.
 
-PR-12 (2026-12-08, fix round): written against the contract stub of PR-11
-(`travelbook/interview/services.py`, untouched), with the stand-in of
-`tests/interview_standin.py` held to that contract. Its integration with the
-real session (PR-11) waits for the rebase: the two `tests/*_real.py` modules
-walk the page and the API against `travelbook.interview.services` and are
-skipped until it is merged. Two contract points the session's fix round is
-expected to mirror: a stage may carry `context_only: true`, and a replay is
-marked (`"replayed": true` on the result, answered by the endpoint as the
-`Idempotency-Key-Replayed` header, as the trips API marks one) — or the
-session answers the replay with 409, which the contract allows, and the
-header is never set.
+PR-12 (2026-12-08, fix round; integrated onto PR-11 on 2026-12-09): written
+against the contract stub of PR-11, with the stand-in of
+`tests/interview_standin.py` held to that contract; the integration took the
+session of the base whole (`travelbook/interview/services.py`, migrations
+`0001`–`0011` of `interview`), added no migration of its own and patched the
+stand-in to the contract's six functions. The two `tests/*_real.py` modules
+walk the page and the API against `travelbook.interview.services` itself,
+unskipped since the integration, with the kit of PR-11's lane. What the
+session already mirrors of what the stub's round expected: a stage may carry
+`context_only: true` (said once on the page, in other words than the
+eyebrow's `stage_label`), and a replay is marked (`"replayed": true` on the
+result, answered by the endpoint as the `Idempotency-Key-Replayed` header,
+as the trips API marks one). The page strips what the session's text rules
+refuse of the characters a person cannot see (`Cf`, `Cc`); the shared
+`unstorable()` the second review expected is not on this base.
