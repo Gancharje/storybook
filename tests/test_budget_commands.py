@@ -810,12 +810,14 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
         "no image input in the snapshot",
         "json_mode_honoured",
     ]
-    # The JSON mode parameter went with that call and with no other; one
-    # attempt each.
+    # The JSON output format goes with the vision call and the JSON-mode
+    # call -- the finding PR-07 carried was the fenced answer the provider
+    # gives a vision call without it (the live probe of 2026-12-09, L5) --
+    # and with no other; one attempt each.
     json_mode = {"type": "json_object"}
     assert [request.response_format for request in script.requests] == [
         None,
-        None,
+        json_mode,
         json_mode,
         None,
         json_mode,
