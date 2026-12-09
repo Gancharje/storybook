@@ -14,6 +14,7 @@ import copy
 import json
 import threading
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -1000,6 +1001,113 @@ def test_in_live_mode_a_blank_setting_ends_the_start_with_nothing_registered(
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
         l1_job.register()
     assert job_registry.registered() == ()
+
+
+# A live configuration a start accepts: the synthetic snapshot, a model for
+# every role, the credential and the caps of a paid mode outside production.
+# ``tests.test_gateway_config`` proves the same values pass ``problems``.
+LIVE_START = dict(
+    LLM_MODE="live",
+    RUNWARE_API_KEY="stand-in-" + "x" * 24,
+    MODEL_CONFIG_PATH=SNAPSHOT,
+    RUNWARE_BASE_URL="https://api.runware.ai/v1",
+    RUNWARE_MODEL_L1="google:gemma@4-31b",
+    RUNWARE_MODEL_L2="deepseek:v4@flash",
+    RUNWARE_MODEL_L3="deepseek:v4@flash",
+    RUNWARE_MODEL_L4="deepseek:v4@flash",
+    RUNWARE_MODEL_L5="deepseek:v4@flash",
+    RUNWARE_ART_SIMPLE_MODEL="runware:400@4",
+    RUNWARE_ART_COMPLEX_MODEL="alibaba:qwen-image@2.1-turbo",
+    PROJECT_BUDGET_USD=Decimal("1.00"),
+    DEV_TOTAL_BUDGET_USD=Decimal("5.00"),
+    DEV_STAGE_BUDGETS_PATH=None,
+)
+
+
+@override_settings(**LIVE_START)
+def test_in_live_mode_the_start_refuses_before_any_handler_is_registered(
+    monkeypatch, tmp_path
+):
+    """(K6) Everything the first resolution of a live completer reads -- the
+    mode, the credential, the snapshot and its models, the caps the budget
+    guard is made with -- the start validates first, at its own gates and in
+    this order: ``validate_settings`` (raised by ``travelbook.apps`` before
+    any app's ``ready``), ``config.verify`` and ``budget.read_caps`` (raised
+    by the gateway's ``ready``). A configuration broken at any of them ends
+    the process here, before the knowledge app's ``ready`` ever registers a
+    handler: no job of a started process can meet the refusal."""
+    from django.apps import apps
+    from django.conf import settings as django_settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    from travelbook.core.config import validate_settings
+    from travelbook.gateway import config as gateway_config
+
+    travelbook_apps = apps.get_app_config("travelbook")
+    gateway_apps = apps.get_app_config("gateway")
+
+    # The credential missing: the first gate refuses the process.
+    monkeypatch.setattr(django_settings, "RUNWARE_API_KEY", "")
+    with pytest.raises(ImproperlyConfigured, match="RUNWARE_API_KEY"):
+        travelbook_apps.ready()
+
+    # The caps unreadable: the first gate passes, the second refuses.
+    monkeypatch.setattr(django_settings, "RUNWARE_API_KEY", LIVE_START["RUNWARE_API_KEY"])
+    assert validate_settings(django_settings) == []
+    monkeypatch.setattr(
+        django_settings, "DEV_STAGE_BUDGETS_PATH", str(tmp_path / "nowhere" / "caps.json")
+    )
+    with pytest.raises(gateway_config.ConfigError, match="DEV_STAGE_BUDGETS_PATH"):
+        gateway_apps.ready()
+
+    # The snapshot gone: again the second gate, before any handler exists.
+    monkeypatch.setattr(django_settings, "DEV_STAGE_BUDGETS_PATH", None)
+    monkeypatch.setattr(
+        django_settings, "MODEL_CONFIG_PATH", tmp_path / "missing" / "models.json"
+    )
+    with pytest.raises(ImproperlyConfigured, match="MODEL_CONFIG_PATH"):
+        gateway_apps.ready()
+
+    # The configuration the gates accepted: the start completes and the two
+    # handlers of L1 are the ones registered.
+    monkeypatch.setattr(django_settings, "MODEL_CONFIG_PATH", SNAPSHOT)
+    gateway_apps.ready()
+    from travelbook.jobs import registry as job_registry
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+    assert sorted(job_registry.registered()) == ["l1", "l1_barrier"]
+
+
+@override_settings(**LIVE_START)
+def test_in_live_mode_the_first_resolution_of_a_started_process_raises_nothing(
+    monkeypatch,
+):
+    """(K6, the other half) The completer is resolved when the first job asks
+    for it. On a configuration the start accepted, that resolution raises
+    nothing: the completer the job gets is the live one of the settings, with
+    the budget guard of PR-07 in front of it and a place of the limiter
+    around every attempt. No HTTP client is made for the proof -- stand-ins
+    stand where the SDK's client would, and nothing is asked of anyone."""
+    from travelbook.gateway import transport
+
+    made = []
+
+    class StandInClient:
+        def __init__(self, **fields):
+            made.append(fields)
+
+    monkeypatch.setattr(transport, "OpenAI", StandInClient)
+    monkeypatch.setattr(transport, "DefaultHttpxClient", lambda **fields: object())
+
+    from travelbook.gateway import budget, runtime
+
+    completer = runtime.default_completer()
+
+    assert isinstance(completer.transport, transport.RunwareTransport)
+    assert isinstance(completer.guard, budget.BudgetGuard)
+    assert completer.limiter is not None
+    assert made and made[0]["api_key"] == LIVE_START["RUNWARE_API_KEY"]
 
 
 def test_a_proxy_that_cannot_be_read_is_a_failure_of_the_photo(world, trip, photos, private_media):

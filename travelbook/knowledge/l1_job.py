@@ -394,9 +394,13 @@ class _LazyCompleter:
         still_held: Callable[[Any], None] | None = None,
     ) -> Answer:
         if self._completer is None:
-            # Resolved here, not at the start: in live mode the completer of
-            # the mode does not exist before the budget guard of PR-07, and
-            # asking for one now would end the start of every process.
+            # Resolved here, not at the start: only a process that runs a
+            # live job makes the live client, the budget guard and the
+            # limiter -- the web process that never asks the model makes
+            # none of them. The start has validated everything this reads
+            # (``core.config.validate_settings``; the gateway's ``ready``
+            # reads the caps in a paid mode), so a started process is not
+            # refused here.
             from travelbook.gateway import runtime
 
             self._completer = runtime.default_completer()
