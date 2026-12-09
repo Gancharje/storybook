@@ -78,6 +78,12 @@ OUTPUT_TOKENS = {
 
 TOKENS_PER_MILLION = Decimal(1_000_000)
 
+# The precision the ledger keeps a figure at: the amounts of the gateway are
+# columns of eight decimal places, and a ceiling that rounds to nothing
+# there, or one that does not fit it at all, authorizes nothing (PR-22,
+# review M4).
+LEDGER_CENTS = Decimal("0.00000001")
+
 # The roles the snapshot names a default model for, and the setting each one
 # is configured with. A snapshot whose default for a role differs from the
 # setting is a mismatched configuration, refused at start-up in every mode.
@@ -340,15 +346,18 @@ def _amount(model_id: str, entry: Mapping[str, Any], field: str) -> Decimal | No
     return amount
 
 
-def ceilings() -> Mapping[str, Mapping[str, Any]]:
+def ceilings(settings: object | None = None) -> Mapping[str, Mapping[str, Any]]:
     """The ceilings the operator supplied for the models the snapshot bills
     by compute (PR-22), read from the document ``ART_COMPUTE_CEILINGS_PATH``
-    names. The setting is unset by default and in every profile, and no
-    ceiling stands in this repository: unset, this is empty, and a
-    compute-billed model has no price a call could be reserved at. A document
-    that cannot be read, or an entry without its figure, its source, its date
-    and its approval, authorizes nothing: ``ConfigError``."""
-    path = _setting(CEILINGS)
+    names -- of ``settings`` when one is given, else of the process's own
+    settings, which is what ``problems`` must not do (review M4). The
+    setting is unset by default and in every profile, and no ceiling stands
+    in this repository: unset, this is empty, and a compute-billed model has
+    no price a call could be reserved at. A document that cannot be read, an
+    entry without its figure, its source, its date and its approval, a
+    figure the ledger cannot keep, or facts that are not text authorizes
+    nothing: ``ConfigError``."""
+    path = _setting(CEILINGS) if settings is None else getattr(settings, CEILINGS, None)
     if not path:
         return MappingProxyType({})
     try:
@@ -368,6 +377,10 @@ def ceilings() -> Mapping[str, Mapping[str, Any]]:
     for model_id, entry in listed.items():
         if not isinstance(model_id, str) or not model_id.strip() or not isinstance(entry, dict):
             raise ConfigError(f"{CEILINGS}: a ceiling is a model id and its object")
+        for name in ("source", "date", "approval"):
+            fact = entry.get(name)
+            if not isinstance(fact, str) or not fact.strip() or len(fact) > 200:
+                raise ConfigError(f"{CEILINGS}: the {name} of {model_id} is a short text")
         missing = [
             name for name in ("usd_per_image", "source", "date", "approval") if not entry.get(name)
         ]
@@ -379,7 +392,17 @@ def ceilings() -> Mapping[str, Mapping[str, Any]]:
             amount = Decimal(str(entry["usd_per_image"]))
         except InvalidOperation:
             raise ConfigError(f"{CEILINGS}: the ceiling of {model_id} is not a price") from None
-        if not amount.is_finite() or amount <= 0:
+        try:
+            bounded = amount.quantize(LEDGER_CENTS)
+        except InvalidOperation:
+            # A figure too large or too fine for the ledger's columns -- a
+            # "1E+400" -- keeps no price: it would not survive the row.
+            raise ConfigError(
+                f"{CEILINGS}: the ceiling of {model_id} is not a price the ledger keeps"
+            ) from None
+        if bounded <= 0:
+            # Finer than the columns keep -- a "0.000000001" -- is nothing
+            # reserved and nothing bounded: it authorizes nothing.
             raise ConfigError(f"{CEILINGS}: the ceiling of {model_id} is not a positive price")
         found[model_id] = entry
     return _freeze(found)
@@ -526,10 +549,16 @@ def problems(settings: object) -> list[str]:
         found.append("RUNWARE_BASE_URL: differs from the api_base of the model snapshot")
 
     # (PR-22) In a paid art mode, a ceilings document that cannot be read
-    # authorizes nothing: it is named at start-up, not on the first call.
+    # authorizes nothing: it is named at start-up, not on the first call --
+    # read from the settings this call was given, not from the process's own
+    # (review M4). The route is confirmed by a person with a true or a
+    # false: any other value would be read as its truthiness.
     if art_provider == "runware":
+        confirmed = getattr(settings, "RUNWARE_QWEN_ROUTE_CONFIRMED", False)
+        if not isinstance(confirmed, bool):
+            found.append("RUNWARE_QWEN_ROUTE_CONFIRMED: is not true or false")
         try:
-            ceilings()
+            ceilings(settings)
         except ConfigError as error:
             found.append(str(error))
 

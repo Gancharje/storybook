@@ -529,3 +529,62 @@ def test_a_model_missing_from_the_snapshot_refuses_to_start(tmp_path, mode):
     result = start(**environment)
     assert result.returncode != 0
     assert "RUNWARE_MODEL_L4" in result.stderr and "test:not-listed" in result.stderr
+
+
+# --- The settings of the art road at start-up (PR-22, review M4) ----------------------------
+
+FLUX = "runware:400@4"
+
+
+def ceilings_document(tmp_path, models):
+    """A ceilings document a test writes: per model, the figure and the facts
+    the setting asks for."""
+    path = tmp_path / f"ceilings-{abs(hash(json.dumps(models, sort_keys=True))) % 10**8}.json"
+    path.write_text(json.dumps({"models": models}), encoding="utf-8")
+    return path
+
+
+def test_a_route_setting_that_is_not_true_or_false_is_a_problem(snapshot):
+    """The route is confirmed by a person, with a true or a false: any other
+    value would be read as its truthiness, and a truthy string would take
+    user data onto a route nobody confirmed."""
+    found = config.problems(namespace(ART_PROVIDER="runware", RUNWARE_QWEN_ROUTE_CONFIRMED="yes"))
+    assert any(line.startswith("RUNWARE_QWEN_ROUTE_CONFIRMED") for line in found)
+    assert (
+        config.problems(namespace(ART_PROVIDER="runware", RUNWARE_QWEN_ROUTE_CONFIRMED=True)) == []
+    )
+    assert config.problems(namespace(ART_PROVIDER="runware")) == []
+
+
+def test_a_ceiling_the_ledger_cannot_keep_authorizes_nothing(settings, tmp_path):
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    facts = {"source": "the operator of the test", "date": "2026-12-09", "approval": "test"}
+    for figure in ("0.000000001", "1E+400"):
+        settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(
+            tmp_path, {FLUX: {"usd_per_image": figure, **facts}}
+        )
+        with pytest.raises(config.ConfigError):
+            config.prices(FLUX)
+
+
+def test_a_ceiling_whose_facts_are_not_text_authorizes_nothing(settings, tmp_path):
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(
+        tmp_path,
+        {FLUX: {"usd_per_image": "0.005", "source": 7, "date": "2026-12-09", "approval": "test"}},
+    )
+    with pytest.raises(config.ConfigError) as raised:
+        config.prices(FLUX)
+    assert "source" in str(raised.value)
+
+
+def test_the_problems_are_read_from_the_settings_they_are_given(tmp_path):
+    """M4: ``problems`` reads the ceilings document of the settings object it
+    was given. A deployment whose path names a document that authorizes
+    nothing is stopped at start-up -- even in this process, where the global
+    setting names nothing."""
+    bad = ceilings_document(
+        tmp_path, {FLUX: {"usd_per_image": "0", "source": "s", "date": "d", "approval": "a"}}
+    )
+    found = config.problems(namespace(ART_PROVIDER="runware", ART_COMPUTE_CEILINGS_PATH=bad))
+    assert any(line.startswith("ART_COMPUTE_CEILINGS_PATH") for line in found)
