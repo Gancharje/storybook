@@ -409,6 +409,10 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
 
 def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
     assert library.templates().keys() == set(LIBRARY_IDS)
+    # the sixth round's P5: the must-carry list is the whole palette -- an
+    # id dropped from PR25_IDS cannot shorten the parametrized must-carry
+    # test in silence.
+    assert set(library.MUST_CARRY_IDS) == set(LIBRARY_IDS)
     assert len(library.load()) == len(LIBRARY_IDS)
     for template_id in ALL_IDS:
         assert library.template(template_id) is not None
