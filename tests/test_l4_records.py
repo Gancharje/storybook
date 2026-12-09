@@ -245,7 +245,7 @@ def test_pe_11_a_correction_supersedes_and_nothing_is_lost(world):
     assert correction.supersedes == earlier
     assert earlier.status == "user_confirmed", "nothing was erased"
     # No branch was started: no funnel beyond the plan's own one.
-    from travelbook.knowledge.models import Funnel
+    from travelbook.interview.models import Funnel
 
     assert Funnel.objects.filter(trip=world.trip).count() == 1
 
@@ -383,8 +383,7 @@ def test_a_run_applies_claims_memories_and_requests_and_keeps_the_action(world):
     )
     # Nothing of the plan or the session was executed (A9 of the review):
     # no funnel created, no prompt shown, no session moved.
-    from travelbook.interview.models import Interaction, Session
-    from travelbook.knowledge.models import Funnel
+    from travelbook.interview.models import Funnel, Interaction, Session
 
     assert Funnel.objects.filter(trip=world.trip).count() == 1
     assert Session.objects.filter(trip=world.trip).count() == 1

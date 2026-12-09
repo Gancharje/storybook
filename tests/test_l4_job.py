@@ -342,9 +342,11 @@ def test_a_boundary_without_a_model_stores_the_answers_and_says_why(book, settin
     mine.walked(book)
     before = mine.counts(book.trip)
     state = mine.boundary(book)
-    # The raw answers stand, and no job was made: the state says why.
+    # The raw answers stand, and no job was made: the state says why. What
+    # waits is read from the store alone here -- the five answers no
+    # extraction covers, whatever the configuration says.
     assert "RUNWARE_MODEL_L4" in state["reason"]
-    assert state["pending"] == 0
+    assert state["pending"] == 5
     assert mine.counts(book.trip) == before
     # With the model configured, the next boundary answers the state alone.
     settings.RUNWARE_MODEL_L4 = "deepseek:v4@flash"
