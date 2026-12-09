@@ -6,6 +6,12 @@
 
 NAME_MAX_LENGTH = 120
 
+# The trips one account may hold at once (PR-30): the quota abuse protection
+# of the handoff. Deleted trips do not count — a person who removes one makes
+# room for the next. The number is the product's, like the batch of an upload
+# above: no setting of an environment raises it.
+TRIPS_PER_OWNER = 10
+
 # --- Photos (PR-04) ---
 
 # What a person may call an uploaded file: a bare file name, short enough to be

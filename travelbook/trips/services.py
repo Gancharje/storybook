@@ -47,6 +47,7 @@ from travelbook.core.errors import (
     forbidden,
     invalid,
     not_found,
+    throttled,
     unauthenticated,
 )
 from travelbook.core.storage import (
@@ -74,6 +75,7 @@ from travelbook.trips.rules import (
     ASSETS_PAGE_MAX,
     IDEMPOTENCY_KEY_SYNTAX,
     NAME_MAX_LENGTH,
+    TRIPS_PER_OWNER,
     UPLOAD_BATCH_MAX_FILES,
     UPLOAD_NAME_MAX_LENGTH,
 )
@@ -87,6 +89,7 @@ TRIP_MESSAGE = "The trip could not be created."
 CONSENT_MESSAGE = "Consent to processing is required to create a trip."
 LANGUAGE_MESSAGE = "Choose one of: " + ", ".join(LANGUAGE_CODES) + "."
 NAME_MESSAGE = f"Use at most {NAME_MAX_LENGTH} characters, without control characters."
+TRIPS_QUOTA_MESSAGE = "This account already holds its {limit} trips."
 
 
 @dataclass(frozen=True)
@@ -134,13 +137,30 @@ def _consent(value) -> None:
         raise invalid(TRIP_MESSAGE, {"consent": [CONSENT_MESSAGE]})
 
 
+def _lock_owner(user) -> None:
+    """The account's row, locked until the caller's transaction ends, so that
+    two requests of one account that each make a trip take turns and the
+    quota is checked against what the other did. The row is reached through
+    the relation the trip declares — never by importing the model of another
+    module (the import rules, ADR-0024)."""
+    owner = Trip._meta.get_field("owner").remote_field.model
+    owner.objects.select_for_update().get(pk=user.pk)
+
+
 def create_trip(user, *, language, name="", consent=False) -> Trip:
-    """Create a trip in phase ``draft`` with its first revision."""
+    """Create a trip in phase ``draft`` with its first revision — at most the
+    account's quota of them (PR-30): the check and the insert are one step
+    under the account's row lock, so two requests at once cannot pass it
+    together. A trip that was deleted does not count: its place is free."""
     _require_user(user)
     name = _name(name)
     language = _language(language)
     _consent(consent)
     with transaction.atomic():
+        _lock_owner(user)
+        held = Trip.objects.filter(owner=user, active=True).count()
+        if held >= TRIPS_PER_OWNER:
+            raise throttled(TRIPS_QUOTA_MESSAGE.format(limit=TRIPS_PER_OWNER))
         trip = Trip.objects.create(
             owner=user,
             name=name,

@@ -29,7 +29,7 @@ from django.core.validators import EmailValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from travelbook.accounts.models import Invite
+from travelbook.accounts.models import Attempt, Invite
 from travelbook.core.errors import invalid
 
 # 256 bits, url-safe.
@@ -50,6 +50,101 @@ _EMAIL_HELP = (
 
 _USERNAME = UnicodeUsernameValidator()
 _EMAIL = EmailValidator()
+
+# --- The throttle (PR-30) ----------------------------------------------------------
+# The limits of what the pages accept: refused attempts to sign in or to sign
+# up are counted over a window, and past the limit the next attempt waits for
+# it to pass. They are the product's numbers, not a setting of an environment:
+# the deployment cannot open them, and a test reads them from here.
+#
+# Signing in: a name that is asked for with a wrong passphrase again and again
+# is held for the window. A name that is held cannot be signed into even with
+# the right passphrase — that is the point; a successful sign-in forgets the
+# failures at once.
+SIGN_IN_FAILURES_LIMIT = 5
+SIGN_IN_FAILURE_WINDOW = timedelta(minutes=15)
+# Signing up: one name whose sign-up the service refuses again and again is
+# held for its window; and the refusals of every name together are counted
+# too, past a wider bound. That second count is what keeps an invitation code
+# from being guessed: a code is 256 bits, so the only way to try many of them
+# is many refused sign-ups, and the page stops answering long before a
+# million of them.
+SIGN_UP_FAILURES_LIMIT = 10
+SIGN_UP_FAILURE_WINDOW = timedelta(hours=1)
+SIGN_UP_GLOBAL_FAILURES_LIMIT = 200
+THROTTLE_MESSAGE = "Too many attempts. Try again later."
+
+
+def _identity(value) -> str:
+    """The name an attempt was made under, as the throttle reads it: trimmed,
+    lower cased, and never longer than the record holds."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower()[:EMAIL_MAX_LENGTH]
+
+
+def _refused_lately(kind, identity, *, limit, window, now=None, every_name=False) -> bool:
+    moment = timezone.now() if now is None else now
+    rows = Attempt.objects.filter(kind=kind, created_at__gt=moment - window)
+    if not every_name:
+        rows = rows.filter(identity=identity)
+    return rows.count() >= limit
+
+
+def _write_refusal(kind, identity, *, window, now=None) -> None:
+    moment = timezone.now() if now is None else now
+    Attempt.objects.bulk_create([Attempt(kind=kind, identity=identity)])
+    # What the window cannot count any more is taken away when the next
+    # failure is written, so that the table stays as small as the window is.
+    Attempt.objects.filter(kind=kind, created_at__lt=moment - window).delete()
+
+
+def sign_in_throttled(identity, *, now=None) -> bool:
+    """Whether the name is held: it was refused too many times inside the
+    window. An empty identity is never held — there is no name to hold."""
+    identity = _identity(identity)
+    return bool(identity) and _refused_lately(
+        Attempt.Kind.SIGN_IN, identity, limit=SIGN_IN_FAILURES_LIMIT,
+        window=SIGN_IN_FAILURE_WINDOW, now=now,
+    )
+
+
+def record_sign_in_failure(identity, *, now=None) -> None:
+    """One more refused attempt to sign in under the name."""
+    identity = _identity(identity)
+    if not identity:
+        return
+    _write_refusal(Attempt.Kind.SIGN_IN, identity, window=SIGN_IN_FAILURE_WINDOW, now=now)
+
+
+def clear_sign_in_failures(identity) -> None:
+    """The name signed in: whatever it failed before is forgotten."""
+    identity = _identity(identity)
+    if identity:
+        Attempt.objects.filter(kind=Attempt.Kind.SIGN_IN, identity=identity).delete()
+
+
+def sign_up_throttled(identity, *, now=None) -> bool:
+    """Whether making an account is refused for now: either the name was
+    refused too many times inside its window, or the page refused too many
+    sign-ups altogether — whatever name the next attempt brings."""
+    identity = _identity(identity)
+    if _refused_lately(
+        Attempt.Kind.SIGN_UP, "", limit=SIGN_UP_GLOBAL_FAILURES_LIMIT,
+        window=SIGN_UP_FAILURE_WINDOW, now=now, every_name=True,
+    ):
+        return True
+    return bool(identity) and _refused_lately(
+        Attempt.Kind.SIGN_UP, identity, limit=SIGN_UP_FAILURES_LIMIT,
+        window=SIGN_UP_FAILURE_WINDOW, now=now,
+    )
+
+
+def record_sign_up_failure(identity, *, now=None) -> None:
+    """One more sign-up the service refused, under this name and on the page's
+    own count."""
+    identity = _identity(identity)
+    _write_refusal(Attempt.Kind.SIGN_UP, identity, window=SIGN_UP_FAILURE_WINDOW, now=now)
 
 
 def _hash(code: str) -> str:

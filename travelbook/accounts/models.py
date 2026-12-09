@@ -59,3 +59,42 @@ class Invite(models.Model):
     def __str__(self) -> str:
         state = "unused" if self.used_at is None else "used"
         return f"Invite {self.id} ({state})"
+
+
+class Attempt(models.Model):
+    """One refused attempt to make an account or to sign in (PR-30).
+
+    The throttle of ``travelbook.accounts.services`` counts these rows over a
+    window: after the limit, the name — or, for sign-ups, the whole page —
+    waits until the window has passed. A row holds the attempted name, lower
+    cased, and the moment: never a passphrase, never an invitation code.
+    Old rows are deleted when the next failure of their kind is written.
+    """
+
+    class Kind(models.TextChoices):
+        SIGN_IN = "sign_in", "Signing in"
+        SIGN_UP = "sign_up", "Signing up"
+
+    id = models.BigAutoField(primary_key=True)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    identity = models.CharField(max_length=254)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(kind__in=("sign_in", "sign_up")),
+                name="accounts_attempt_kind",
+            ),
+        ]
+        indexes = [
+            # What the throttle counts: the failures of one name in the window.
+            models.Index(
+                fields=["kind", "identity", "created_at"], name="accounts_attempt_identity"
+            ),
+            # What the sign-up throttle counts over every name at once.
+            models.Index(fields=["kind", "created_at"], name="accounts_attempt_kind_at"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} refused for {self.identity}"
