@@ -2296,6 +2296,48 @@ and tests only.
    item 1 names ADR-0052 section 9 as superseded (P3; ADR-0052's own
    text is not rewritten).
 
+**Amendment (the catch-up round, the merge of PR-24's head).**
+The lane caught up with the merged head: PR-24's head `6c13009` (PR-16,
+PR-19 final, PR-20, PR-21, PR-23 and `main` `df872d1` with it) merged
+no-ff as `d6fa903`, one merge, not a rebase -- the lane's history already
+merges PR-24's old head `3b9d69f`.
+
+1. P8 (a), owed from the sixth round, is done (`8e0d81b`): the
+   placed-decor test's placed z is the one the placement USED, read off
+   the graphic it returned (`graphic.z`), and the expected z is the
+   catalogue's -- the value the test itself passed could not fail the
+   comparison (the sixth amendment's item 2 had found it "already the
+   passed-in one"; the catch-up makes the value check able to fail). Red
+   first under a temporary mutation that made the placement record
+   another layer (`finish(..., z=z + 1)`): the old check passed green
+   under it, the new check failed on every slot, the mutation reverted
+   before the commit.
+2. The re-pin of this PR's own file to the merged finals (`f46563c`): the
+   may-go-without set {T02, T09, V05, V06, V11, V12, I06} is pinned where
+   the catalogue's `optional` flag stood -- PR-19's final rules name no
+   type optional of its own (ADR-0048), and the assertions still run
+   against the live library; the stamp draws its word (the final D05
+   refuses a missing inscription; the test stands in for the
+   per-language word as PR-21's own tests do) and the ink reader reads
+   the `text` tag's glyph box; the I05 callout's sample note is the
+   two-line one at 100x24 -- the final renderer lays out with the box's
+   own budget and refuses the rest, so the K7 6 finding (three and four
+   drawn lines outside the box) is superseded on the merged tree: the
+   lines are refused now, not drawn; the matcher of PR-26 still owns the
+   bound.
+3. No migration of PR-25 exists, none renumbered; no migration the merge
+   brings shares a number with one of this lane. The records kept every
+   section once (no duplicated heading, no duplicated `| lanes/` row, no
+   duplicated long line); `docs/decisions.md` keeps ADR-0053 before
+   ADR-0052 -- the order both sides already carried (the Lead reorders
+   at the integration).
+4. Counts: the touched files on the final head -- the book-pages file
+   161 passed, exit 0; `test_artwork.py` 79 passed, exit 0 (this PR's
+   three coverage tests stand on the merged services); the committed
+   coverage report compared with the served one, no difference; ruff,
+   format, `makemigrations --check --dry-run` and the two kit commands
+   exit 0. Full suite: not run locally, for CI.
+
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
 *Status: accepted (PR-16, fix round)*

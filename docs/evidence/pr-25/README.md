@@ -277,6 +277,64 @@ the working copy, one pytest process at a time:
 - Full suite: not run locally, for CI (the rule change of 2026-12-08
   22:10).
 
+## Commands and results (the catch-up onto PR-24's head, and the item P8 (a))
+
+The lane caught up with the merged head: PR-24's head `6c13009` (PR-16,
+PR-19 final, PR-20, PR-21, PR-23 and `main` `df872d1` with it) merged
+no-ff as `d6fa903`, one merge, not a rebase — the lane's history already
+merges PR-24's old head `3b9d69f`. The git conflicts: the import block of
+`tests/test_artwork.py` (both imports kept), and the records under the
+union driver — the merged head's final rows kept, PR-25's own rows
+re-applied, every section once (no duplicated heading, no duplicated
+`| lanes/` row, no duplicated long line). `docs/decisions.md` keeps
+ADR-0053 before ADR-0052 — the order both sides already carried (the Lead
+reorders at the integration). No migration of PR-25 exists, none
+renumbered; no migration the merge brings shares a number with one of
+this lane. The stale adaptations of this PR's own file to the merged
+finals, one commit (`f46563c`): the may-go-without set
+{T02, T09, V05, V06, V11, V12, I06} is pinned where the catalogue's
+`optional` flag stood (PR-19's final rules name no type optional of its
+own, ADR-0048; the assertions still run against the live library); the
+stamp draws its word — the final D05 refuses a missing inscription, the
+test stands in for the per-language word as PR-21's own tests do, and the
+ink reader reads the `text` tag's glyph box; the I05 callout's sample
+note is the two-line one at 100x24 (the final renderer lays out with the
+box's own budget and refuses the rest — the K7 6 finding is superseded on
+the merged tree: the lines are refused now, not drawn outside the box;
+the matcher of PR-26 still owns the bound). The item P8 (a), owed from
+the sixth round, one commit (`8e0d81b`): the placed-decor test's placed z
+is the one the placement USED, read off the graphic it returned
+(`graphic.z`), against the catalogue's z — the value the test itself
+passed could not fail the comparison. Red first under a temporary
+mutation that made the placement record another layer
+(`finish(..., z=z + 1)`): the old check passed green under it (161
+passed — the tautology), the new check failed on every slot
+(`('S07', 'arrow'): 31 != 30` and the rest, 1 failed); the mutation
+reverted before the commit. From the working copy, one pytest process at
+a time:
+
+- `bash lanes/t.sh W25 tests/test_templates_book_pages.py -q -p
+  no:cacheprovider` — 161 passed, exit 0 (the file the round touches,
+  with the item's test and the re-pins); `bash lanes/t.sh W25
+  tests/test_artwork.py -q -p no:cacheprovider` — 79 passed, exit 0 (the
+  merge resolves its reachability region: this PR's three coverage tests
+  stand on the merged services). The first test command of the round
+  segfaulted once at the runner (exit 139, no test output); the re-run
+  collected normally — environmental, not a test result.
+- `python -m tests.tools.slot_coverage | diff -
+  docs/evidence/pr-25/coverage-report.txt` — no difference, exit 0.
+- `python -m ruff check .` — exit 0; `python -m ruff format --check .`
+  — exit 0 (297 files).
+- `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
+  --dry-run` — "No changes detected", exit 0.
+- `python -I tools/test_check_engineering_kit.py` — OK, 35 tests, exit 0;
+  `python -I tools/check_engineering_kit.py .` — PASS, exit 0.
+- `docs/dependencies.md`: nothing added this round (the merged head's
+  rows stand, and this PR's row 25 of N7 stands with them).
+- Full suite: not run locally, for CI (the rule change of 2026-12-08
+  22:10); only the two files the round touches ran here, the wider
+  battery is CI's.
+
 ## Dependencies
 
 `docs/dependencies.md` row 25 names 23 and — since the fourth round
