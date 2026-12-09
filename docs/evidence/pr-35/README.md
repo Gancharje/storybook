@@ -125,8 +125,11 @@ after migrate, worker without `-B`, `timeout` on a shell function), H5
 not work — its message test is this round's), M1–M4, M6–M12 and L1–L5: each
 closed on its commit below; M5 and the integration list stay deferred to the
 rebase (K9), as do the smoke delivery of the reconciler and the assertion
-that a multi-file upload creates photos. Round 2 (S1–S16), all closed on the
-final head:
+that a multi-file upload creates photos. Round 2 (S1–S16) was closed on the
+head of its round except what the third review found still open — S4, S7,
+S10, S15 and S16 in part — and those parts are closed by the fourth round
+(rulings Y1–Y12, recorded in the section below); the wording here no longer
+claims "closed in full" for them (ruling Y10):
 
 - S1 (the lock of a child): `0aafc9f` — `capture_backup` and the seal run in
   the caller's process; `acquire_lock` refuses with the holder's pid. Tests:
