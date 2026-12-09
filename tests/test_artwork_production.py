@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from django.apps import apps
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import OperationalError
@@ -52,6 +53,8 @@ from travelbook.core.errors import ApiError
 from travelbook.core.errors import conflict as refuse_state
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage
+from travelbook.gateway import runtime as gateway_runtime
+from travelbook.gateway.models import ModelCall
 from travelbook.jobs import registry as job_registry
 from travelbook.jobs import runner as job_runner
 from travelbook.jobs import services as job_services
@@ -265,6 +268,40 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
             for problem in error.details["problems"]
         ]
     assert Component.objects.count() == 0
+
+
+def test_the_registration_starts_live_without_a_guard_and_nothing_is_paid(
+    world, trip, r, settings, monkeypatch
+):
+    """The registration an app's ``ready()`` makes is all the start-up does
+    for this operation: no completer is resolved, no guard is built, no key
+    is read -- a process starts in live mode without either, as PR-08's
+    review ruled for the analysis (K1). The production of a component makes
+    no model call at all (``production.handle``, through ``produce``): a job
+    of the operation runs to a ready request and nothing is paid -- the
+    completer the gateway would hand out was never asked for, and no row of
+    a model call exists."""
+    settings.LLM_MODE = "live"
+    settings.RUNWARE_API_KEY = ""  # a live completer could not even be made
+    never = {"asked": 0}
+
+    def unasked(*args, **kwargs):
+        never["asked"] += 1
+        raise AssertionError("the start-up asked the gateway for a completer")
+
+    monkeypatch.setattr(gateway_runtime, "default_completer", unasked)
+    apps.get_app_config("artwork").ready()
+    assert job_registry.handler_for(production.OPERATION) is production.handle
+
+    # The same live process runs a job of the operation, through the runner.
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["one"])
+    assert job_runner.execute(job.id) == "succeeded"
+    assert status_of(request) == "ready"
+    assert never["asked"] == 0
+    assert ModelCall.objects.count() == 0
 
 
 @pytest.mark.parametrize(
