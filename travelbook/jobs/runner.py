@@ -360,10 +360,14 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
 
 def asked_wait(error: BaseException) -> timedelta | None:
     """The wait the provider named before the same call is made again (its
-    Retry-After, drawn with the jitter of the runner -- a third up or down,
-    so that two workers refused together do not ask again in lockstep,
-    ruling V7 of the second review), never longer than the longest wait of
-    the runner; None when the error names none."""
+    Retry-After, as the gateway writes it), never longer than the longest
+    wait of the runner; None when the error names none. The wait the
+    gateway's own limiter invents -- ``busy``: no place among the calls in
+    flight -- is drawn with the jitter of the runner (a third up or down,
+    ruling V7 of the second review): the wait is its own invention, and two
+    workers refused together do not ask again in lockstep. A wait the
+    provider named, and one that names what is left of a timeout, is kept as
+    it stands."""
     if isinstance(error, ApiError) and isinstance(error.details, Mapping):
         seconds = error.details.get("retry_after_seconds")
         if (
@@ -372,8 +376,10 @@ def asked_wait(error: BaseException) -> timedelta | None:
             and math.isfinite(seconds)
             and seconds > 0
         ):
-            jittered = min(seconds, settings.JOBS_RETRY_MAX_SECONDS) * clock.uniform(2 / 3, 4 / 3)
-            return timedelta(seconds=min(jittered, settings.JOBS_RETRY_MAX_SECONDS))
+            capped = min(seconds, settings.JOBS_RETRY_MAX_SECONDS)
+            if error.code == "busy":  # the limiter's own wait (gateway.limiter)
+                capped *= clock.uniform(2 / 3, 4 / 3)
+            return timedelta(seconds=min(capped, settings.JOBS_RETRY_MAX_SECONDS))
     return None
 
 
