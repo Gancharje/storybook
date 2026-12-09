@@ -9,6 +9,7 @@ The examples are the handoff's own: synthetic, hand-authored, never a
 person's experience (``fixtures/handoff/README.md``).
 """
 
+import inspect
 import uuid
 from collections.abc import Mapping
 
@@ -787,6 +788,30 @@ def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
     assert quotes.excerpt_problem(None, "$", ["Мы ели блины дома."]) is not None
     assert quotes.holding("блины", ["чай", "блины"]) == "блины"
     assert quotes.holding("чай", ["блины"]) is None
+
+
+def test_the_quotes_module_is_whole_from_pr_17():
+    """PR-18's review takes the quotes contract as PR-17 wrote it: ``normalize``
+    drops the format characters (a soft hyphen inside the words is no letter
+    of them) and folds the whitespace; one word with a letter is a quotation
+    and a run without one is not; and the signatures the write validator and
+    the review call are these."""
+    assert quotes.normalize("бли\u00adны") == "блины"
+    assert quotes.normalize("Мы\r\nблины") == "Мы блины"
+    assert quotes.quoted_runs("«Один»") == ["Один"]
+    assert quotes.quoted_runs("«12 30»") == []
+    assert list(inspect.signature(quotes.is_exact).parameters) == ["quote", "original"]
+    assert list(inspect.signature(quotes.holding).parameters) == ["quote", "originals"]
+    assert list(inspect.signature(quotes.quote_problem).parameters) == [
+        "text",
+        "path",
+        "originals",
+    ]
+    assert list(inspect.signature(quotes.excerpt_problem).parameters) == [
+        "excerpt",
+        "path",
+        "originals",
+    ]
 
 
 # --- Statuses ------------------------------------------------------------------
