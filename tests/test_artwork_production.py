@@ -1557,6 +1557,37 @@ def test_an_approved_request_that_cannot_be_made_leaves_no_job_row(world, trip, 
     assert Component.objects.count() == 0 and stored() == before
 
 
+def test_the_doors_lock_the_trip_first_and_make_the_job_before_the_request(world, trip, r):
+    """The one order of the locks, read on the statements the doors send (E3,
+    in the manner of the catalog's own lock test): in the ask and in the door
+    back in the first FOR UPDATE is the trip's row; in the ask the job is
+    made before the request's row is locked -- a refusal under the lock rolls
+    the job back with the transaction, as the proof beside this test shows."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    request = queued(trip, ask(trip, r, "V01"))
+    with CaptureQueriesContext(connection) as captured:
+        production.enqueue(trip, request, (900, 600))
+    sqls = [query["sql"] for query in captured.captured_queries]
+    for_update = [sql for sql in sqls if "FOR UPDATE" in sql]
+    assert for_update and 'FROM "trips_trip"' in for_update[0]
+    insert = sqls.index(next(sql for sql in sqls if 'INSERT INTO "jobs_job"' in sql))
+    lock = sqls.index(next(sql for sql in sqls if 'FOR UPDATE OF "catalog_componentrequest"' in sql))
+    assert insert < lock
+
+    job = Job.objects.get(operation=production.OPERATION)
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(job.id) == "failed"
+    (root() / key).write_bytes(r["one"])
+    with CaptureQueriesContext(connection) as captured:
+        production.retry(trip, request)
+    sqls = [query["sql"] for query in captured.captured_queries]
+    for_update = [sql for sql in sqls if "FOR UPDATE" in sql]
+    assert for_update and 'FROM "trips_trip"' in for_update[0]
+
+
 def test_the_runner_makes_the_component_of_a_real_job(world, trip, r):
     """The whole road: the request scheduled, the job asked for, the runner
     claims it, the handler makes the file and fails the request's waiting,
