@@ -321,6 +321,10 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
     [
         (QUOTE_NOT_SAID, True),  # words in quotation marks that are in no answer
         (QUOTE_SAID, False),  # the words in quotation marks are the person's own
+        (  # a joiner inside the words is no letter: the words are the person's own
+            QUOTE_SAID.replace("приготовить", "приго\u00adтовить"),
+            False,
+        ),
     ],
 )
 def test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original(
