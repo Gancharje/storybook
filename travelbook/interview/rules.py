@@ -28,7 +28,7 @@ KEY_MAX_LENGTH = trips_rules.IDEMPOTENCY_KEY_MAX_LENGTH
 KEY_SYNTAX = trips_rules.IDEMPOTENCY_KEY_SYNTAX
 
 # A visual funnel has four stages, 1 to 4 (spec/01). The contract of L3 says
-# the same (``knowledge.l3.STAGES``); a test holds the two together.
+# the same (``interview.l3.STAGES``); a test holds the two together.
 STAGES = 4
 
 __all__ = ["KEY_MAX_LENGTH", "KEY_SYNTAX", "SKIPS", "STAGES", "STATUS_OF_SKIP"]

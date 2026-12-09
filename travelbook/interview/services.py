@@ -8,9 +8,15 @@ row of the session, so that two requests to one trip take turns and the second
 finds what the first did.
 
 Nothing is shown before the plan of the trip is in force. ``interaction``
-passes the barrier of L1, that of L2 and then ``knowledge.planning.barrier``;
+passes the barrier of L1, that of L2 and then ``interview.planning.barrier``;
 when one of them blocks, the ``ApiError`` it raises is the answer (409, not
 retryable). A stop is checked before anything else is answered or shown.
+
+The move of the plan is ``planning.complete`` -- the plan persisted and
+validated moves a trip from ``planning_interview`` to ``interviewing`` -- and
+it is reached as ``interview.services.planning.complete``. The records of the
+plan live in ``interview.planning``; this module is how the state machine
+names them.
 
 A prompt is displayed once: ``interaction`` reserves the four stages of a
 funnel when the funnel starts and shows its first prompt, and a reload or a
@@ -49,9 +55,9 @@ from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
 from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unprocessable
 from travelbook.core.refs import Ref, resolve
-from travelbook.interview import refs, rules
+from travelbook.interview import l3, planning, refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import analysis, l3, planning
+from travelbook.knowledge import analysis
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips
@@ -1219,4 +1225,4 @@ def story(
         return {"answer_id": str(stored.id)}
 
 
-__all__ = ["answer", "interaction", "resume", "state", "stop", "story"]
+__all__ = ["answer", "interaction", "planning", "resume", "state", "stop", "story"]
