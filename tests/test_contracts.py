@@ -955,3 +955,32 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+def test_pr16_the_rule_of_the_records_and_the_component_texts():
+    """The shared rule the validators say of an answer and the services say
+    again when they write what the answer asked for: what the records keep
+    as it was typed, and what they do not (PR-16's copy of the table)."""
+    kept = [
+        "простой текст",
+        "первая строка\nвторая",
+        "табуляция\tвнутри",
+        "возврат каретки\rвнутри",
+        "семья \U0001f468\u200d\U0001f469\u200d\U0001f467 эмодзи",
+        "нулевой пробел\u200bи мягкий перенос\u00ad",
+        "метки \u200eслева направо\u200f",
+    ]
+    for text in kept:
+        assert checks.unstorable(text) is None, repr(text)
+    refused = {
+        "\x00": "U+0000",
+        "звонок\x07в тексте": "U+0007",
+        "\ud800": "U+D800",
+        "дорога \u202eанансированная": "U+202E",
+        "скрытый \u2066сдвиг": "U+2066",
+    }
+    for text, code in refused.items():
+        assert checks.named(checks.unstorable(text)) == code, repr(text)
+    # Nothing of the kind is found where there is no text at all.
+    assert checks.unstorable(None) is None
+    assert checks.unstorable(7) is None

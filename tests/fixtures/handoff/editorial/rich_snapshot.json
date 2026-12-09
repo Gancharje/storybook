@@ -1,0 +1,160 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "language": "ru",
+  "trip_context": [
+    {"answer_ref": "answer:t01", "status": "answered", "text": "Ехали на четыре дня в конце осени."}
+  ],
+  "photo_descriptions": [
+    {
+      "asset_ref": "asset:p01",
+      "description": "На столе стоит чашка кофе. Рядом видна ложка.",
+      "observations": [
+        {"observation_ref": "observation:ob1", "text": "Чашка кофе на столе", "certainty": "visible"}
+      ],
+      "object_refs": ["object:cup"]
+    },
+    {
+      "asset_ref": "asset:p02",
+      "description": "Продавец у жаровни",
+      "observations": [],
+      "object_refs": ["object:vendor"]
+    },
+    {
+      "asset_ref": "asset:p03",
+      "description": "Улица вечером; на первом плане фонарь и мокрая мостовая.",
+      "observations": [
+        {"observation_ref": "observation:ob3", "text": "Мокрая мостовая при свете фонаря", "certainty": "visible"}
+      ],
+      "object_refs": ["object:lantern"]
+    },
+    {
+      "asset_ref": "asset:p04",
+      "description": "Рыночный прилавок с фруктами",
+      "observations": [],
+      "object_refs": []
+    }
+  ],
+  "topics": [
+    {
+      "topic_ref": "topic:food",
+      "title": "Еда и напитки",
+      "summary": "Кофе, уличная еда и рынок",
+      "asset_refs": ["asset:p01", "asset:p02", "asset:p04"],
+      "object_refs": ["object:cup", "object:vendor"]
+    },
+    {
+      "topic_ref": "topic:streets",
+      "title": "Вечерние улицы",
+      "summary": "Один вечерний снимок",
+      "asset_refs": ["asset:p03"],
+      "object_refs": ["object:lantern"]
+    }
+  ],
+  "raw_answers": [
+    {"answer_ref": "answer:a01", "status": "answered", "text": "Смешанные впечатления"},
+    {"answer_ref": "answer:a02", "status": "answered", "text": "Некоторые блюда слишком острые"},
+    {"answer_ref": "answer:a03", "status": "answered", "asset_ref": "asset:p03"},
+    {"answer_ref": "answer:a04", "status": "answered", "text": "Вспоминается продавец"},
+    {"answer_ref": "answer:a05", "status": "answered", "text": "Продавец предложил самому приготовить блинчик."},
+    {"answer_ref": "answer:a06", "status": "answered", "text": "Мы свернули не туда по дороге на рынок и спросили дорогу у прохожего."}
+  ],
+  "memories": [
+    {
+      "memory_ref": "memory:m01",
+      "summary": "Продавец предложил приготовить блинчик; неизвестно, согласился ли путешественник.",
+      "answer_refs": ["answer:a05"],
+      "claim_refs": ["claim:c01"],
+      "topic_refs": ["topic:food"],
+      "event_asset_refs": [],
+      "context_asset_refs": ["asset:p02"]
+    },
+    {
+      "memory_ref": "memory:m02",
+      "summary": "Дорога на рынок: свернули не туда и спросили дорогу у прохожего. Фото этого момента нет.",
+      "answer_refs": ["answer:a06"],
+      "claim_refs": [],
+      "topic_refs": [],
+      "event_asset_refs": [],
+      "context_asset_refs": []
+    }
+  ],
+  "claims": [
+    {
+      "claim_ref": "claim:c01",
+      "subject_ref": "object:vendor",
+      "scope_ref": "memory:m01",
+      "predicate": "offered_to_cook",
+      "value": true,
+      "status": "user_confirmed",
+      "source_refs": ["answer:a05"]
+    }
+  ],
+  "available_component_requests": [
+    {
+      "request_ref": "request:hero_streets",
+      "type": "V01",
+      "role": "hero",
+      "subject_ref": "asset:p03",
+      "scope_ref": "topic:streets",
+      "source_refs": ["answer:a03"],
+      "description": "Улица вечером: фото, выбранное пользователем",
+      "status": "candidate"
+    },
+    {
+      "request_ref": "request:header_food",
+      "type": "V06",
+      "role": "header_art",
+      "subject_ref": "topic:food",
+      "scope_ref": "topic:food",
+      "source_refs": ["asset:p01", "asset:p04"],
+      "description": "Коллаж из двух исходных фото",
+      "status": "candidate"
+    },
+    {
+      "request_ref": "request:header_streets",
+      "type": "V06",
+      "role": "header_art",
+      "subject_ref": "topic:streets",
+      "scope_ref": "topic:streets",
+      "source_refs": ["asset:p03"],
+      "description": "Шапка темы из одного исходного фото",
+      "status": "candidate"
+    },
+    {
+      "request_ref": "request:scene",
+      "type": "V08",
+      "role": "scene",
+      "subject_ref": "memory:m01",
+      "scope_ref": "memory:m01",
+      "source_refs": ["answer:a05"],
+      "description": "Продавец предлагает приготовить блинчик; только предложение, без последующего действия",
+      "status": "candidate"
+    },
+    {
+      "request_ref": "request:detail_cup",
+      "type": "V03",
+      "role": "detail",
+      "subject_ref": "object:cup",
+      "scope_ref": "asset:p01",
+      "source_refs": ["asset:p01"],
+      "description": "Чашка по фото",
+      "status": "candidate"
+    }
+  ],
+  "protected_refs": ["asset:p03", "memory:m02"],
+  "excluded_refs": [],
+  "text_capacity_bands": {
+    "title": {"micro": {"words": [1, 6]}},
+    "pull": {"micro": {"words": [1, 12]}},
+    "intro": {"short": {"words": [15, 40]}, "medium": {"words": [41, 90]}},
+    "impression": {"short": {"words": [10, 40]}, "medium": {"words": [41, 90]}},
+    "caption": {"micro": {"words": [1, 12]}, "short": {"words": [13, 40]}},
+    "story": {"short": {"words": [20, 80]}, "medium": {"words": [81, 200]}, "long": {"words": [201, 500]}},
+    "story_2": {"short": {"words": [20, 80]}, "medium": {"words": [81, 200]}},
+    "quote": {"micro": {"words": [1, 15]}, "short": {"words": [16, 50]}},
+    "speech": {"micro": {"words": [1, 20]}},
+    "meta": {"micro": {"words": [1, 10]}},
+    "sensory": {"short": {"words": [10, 40]}}
+  },
+  "editorial_preferences": ["Держаться сдержанного тона, без превосходных степеней"]
+}

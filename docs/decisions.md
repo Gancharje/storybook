@@ -1538,3 +1538,146 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
+
+## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
+
+*Status: accepted (PR-16, fix round)*
+
+**Context.** The independent review of PR-16 found that a redelivered job paid
+for a second plan and stored it, that the model was paid before the trip's
+state was checked, that a protected hero was "carried" by a request that only
+mentioned it among its sources, that a snapshot no plan could satisfy was
+paid for all the same, that whatever the builder returned was sent to the
+model whole, and that the plan's tables had no written-once trigger of their
+own.
+
+**Decision.**
+
+1. One job, one plan, one paid call. `EditorialPlan.job_id` is a nullable
+   unique id (no foreign key until the runner exists). The handler answers a
+   delivered job from the database before it builds anything; `apply_plan`
+   stores the job id in the plan's own transaction, under the trip lock; the
+   `model_call_id` lookup stays as the second guard. A plan for one call made
+   for another trip or input is refused with 422 `invalid_contract` and the
+   path `$.model_call_id`; a redelivery of the job is answered whatever its
+   input says now. The concurrency caveat: two live handlers of one job can
+   both pay -- one plan is stored, and the second payment is stopped only by
+   the key of one logical call that the gateway makes (PR-06); a concurrent
+   test of that key lives there, with the lease of the runner (PR-05) to
+   outlast the transport.
+2. Check first, pay second. The handler runs
+   `trips.services.revision_in_force` before it reads the snapshot; the
+   service keeps the authoritative check inside its transaction. A trip that
+   moved on or was deleted is 409 with nothing asked of the model.
+3. What "carrying" means. A protected asset or object is carried by an
+   available visual request whose subject it is (a request record that names
+   no subject keeps the wider rule: everything it mentions); a protected
+   story is carried by a unit scoped to it, or by one of its text specs that
+   cites it or is about it -- never by a name in the unit's own sources.
+4. A snapshot no plan can satisfy is refused before the call (422
+   `invalid_input`, the path named): a protected asset or object that no
+   available request can carry, and any protected `component:` or `unit:`
+   reference, which was skipped in silence before.
+5. The three tables of a plan are written once in the database as well: a
+   trigger refuses every `UPDATE`, and every `DELETE` but the deletion of an
+   inactive or gone trip, reached through the plan a row belongs to. The
+   editorial twin of the evidence trigger (ADR-0032, item 6).
+6. The model is sent the contract and nothing else: only the twelve keys of
+   spec/03 are serialised, whatever the builder returns; a value shaped like
+   a key of the private storage (the grammar of `core.storage`) is refused
+   with its path, and an address under a key of the builder that names a
+   reference, a key, a path or an address -- never under the free text of
+   the person; the snapshot names the trip and the revision it was built
+   for, and a snapshot of another trip or revision, or one that names
+   nothing at all, is refused by `make_plan` before the call and by
+   `apply_plan` before anything is read -- with no trip id in the payload.
+7. Compaction never keeps less than `KEEP_CHARS` of a beginning, and the
+   last rung of the ladder keeps `KEEP_CHARS`, not nothing; below the bound
+   at that floor the snapshot is refused with the count against the bound.
+8. `supersedes` stays `RESTRICT` where the evidence of knowledge uses
+   `CASCADE`: a replaced plan stays as long as its successor, and both leave
+   with the deleted trip.
+9. The owners are asked about the records of the kinds they answer for, when
+   the snapshot names its trip and revision, and their two verdicts are told
+   apart as the reference registry tells them apart: a record of another
+   trip, or none at all, refuses the snapshot with the reference named; a
+   record no longer in force is left out of what is sent, and the omission
+   is recorded -- the count per kind and the references in the compaction of
+   the plan, and one warning line with kinds and counts only. A kind without
+   an owner is left as it is; the builders of PR-15 answer for the rest at
+   integration, with one query per kind there.
+10. `current_plan` is a read and takes nothing: one query, no lock -- the
+    active trip, the revision in force read from the database, never from
+    the instance; a deleted trip answers None, and a read of what is gone is
+    404 by the rule of inaccessible objects, never 409.
+11. What the records keep as it was typed is one shared rule (S1), said by
+    the validators of an answer and said again, with the same words, by the
+    services that write what the answer asked for. Its home moves to
+    `travelbook/core/text.py` (PR-08, the first of the lanes to merge):
+    `contracts.checks` holds the rule for now and hands it on there, and the
+    call sites of `catalog`, `knowledge` and `editorial` call it through it.
+    `trips` keeps a NAME clause on top of the rule: a trip's name is one
+    line, and a line break and a tabulator are refused there by design --
+    stricter than the rule, which keeps them.
+12. The catch-up onto `main` (`df872d1`: PR-04, PR-05, PR-06, PR-07) makes
+    the runner, the gateway and the guard the real neighbours of the plan.
+    The handler runs as the runner runs it: the paid call under no open
+    transaction (a `transaction=True` test takes the trip's row with `FOR
+    UPDATE NOWAIT` while the model answers); `lease_is_ours` -- a new
+    function of this pull request in `jobs.services`, beside the checkpoint
+    -- is run before the call and again before the write; what the gateway
+    answers is kept with the job by `checkpoint` before the write, so a
+    worker that stops between the call and the write is answered from the
+    checkpoint and a redelivery asks once. The handler is registered once,
+    from the `ready` of the app (`editorial.l5_job.register`), the way the
+    ruling on the registration of the L1 handler has it: offline the
+    completer of the mode is made at the start; live a lazy completer
+    resolves `runtime.default_completer()` on its first call and keeps what
+    resolved, and nothing is resolved and nothing is paid while the process
+    starts. `operation="l5_plan"` is a known operation of the gateway, and
+    the dated snapshot prices its model -- the row of `deepseek:v4@flash`
+    (0.076 and 0.153 USD per million tokens, snapshot
+    `1.1-candidate-2026-12-05`); the input bound is held, in a test, against
+    the context that row documents, with the gateway's own estimate. One
+    logical call per job is the gateway's key -- the job is in every call
+    the handler makes -- and every call goes through the guard, which the
+    runtime builds structurally. A budget refusal pauses the job and is no
+    failure of the plan (a test); a `ConfigError` first seen inside a job --
+    what remains after PR-07's start-up verification, a blank per-operation
+    model setting -- is kept as a plain failure that is asked again and pays
+    nothing (K6's case, decided on PR-07's final wiring). The kinds whose
+    owners the snapshot asks grew with PR-04's `asset`; the owners of
+    `answer`, `topic` and `funnel` are PR-15's integration. This lane's
+    copies of the shared character rule give way to the one copy in
+    `contracts.checks` as `main` has the file, with the call sites of
+    `catalog`, `knowledge` and the tests re-applied on `main`'s versions;
+    `shaped_like_key` stays a new function of this pull request in
+    `core.storage`.
+
+**Consequences.** A job delivered twice is answered from the database: one
+plan is stored, whatever the gateway answers. The caveat of item 1 holds:
+two live handlers of one job can both pay, and the second payment is
+stopped only by the gateway's key for one logical call -- which now exists
+(PR-06/07), with the job in it. The host refuses a snapshot whose protected
+records are gone rather than paying for a plan that cannot be accepted.
+The runner, the gateway and the guard are real on this head; the stand-ins
+that remain are the test's completer (a layer's tests take one, as the
+interface says) and the builder of the snapshot of a revision, which is
+PR-15's. Until its integration binds the builder, the registered handler
+refuses its job with 422 `invalid_input` before anything is built,
+resolved or paid -- a job no one queues yet ends visibly failed and costs
+nothing. The character bound is held against the context the dated
+snapshot documents for the model that prices `l5_plan`; a candidate
+context is not a measured one. The structural keys of the snapshot -- the
+names and suffixes this lane takes for "a key, a path, an address and the
+lists of them" -- are this lane's guess until PR-15 names its own; they
+give way there, with a contract test on its real output, lists of file
+keys included.
+
+**What is left open.** The detail batches of spec/03: the compact manifest
+says what was cut, and nothing of it is retrievable in this pull request.
+The builder of the snapshot of a revision, its structural keys, the
+contract test on its real output and the owners of `answer`, `topic` and
+`funnel` are PR-15's integration; the reader's move to
+`editorial/reading.py` goes with it. Not in this round, and said so: the
+snapshot conventions of PR-15, PR-17 and PR-24.
