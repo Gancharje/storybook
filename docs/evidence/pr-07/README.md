@@ -10,15 +10,44 @@ round. Nothing here contains secrets, server addresses or personal paths.
 ## 1. Environment
 
 No dependency changed (`docs/dependencies.md` holds the PR-07 line: base PR-06,
-the live gate of at most 0.25 USD; nothing added). No live model call was
-made: the Runware key does not exist on this machine, and the live gate —
-`gateway_probe --live --stage PR-07 --trip <anchor> --model
-google:gemma@4-31b --model deepseek:v4@flash`, where the anchor trip is made
-once by the operator through `trips.services.create_trip(user, *,
-language=..., consent=True)` and named by its id — was not run. Its result,
-the entry in `docs/budget-ledger.json`, and the report and reconciliation
-after it remain for the Lead's authorized session (ADR-0036, point 12). The
-ledger file stands at $0.00 charged.
+the live gate of at most 0.25 USD; nothing added). The lane itself made no
+live model call: the Runware key does not exist on this machine, and nothing
+of the lane's rounds reaches a network.
+
+The live gate WAS run, by the Lead, on this branch's head as it stood after
+the third round (`09a557b`), on 2026-12-09, against the lane's own database
+(`lane_e3`), with one anchor trip — made once by the operator through
+`trips.services.create_trip(user, *, language=..., consent=True)` and named
+by its id — through the budget guard, under the stage cap PR-07:
+
+- Run 1, 15:53:44–15:54:08, exit 0, the document printed: five paid calls,
+  `"stopped": null`, spent 0.00011535 USD, reserved and unknown 0, `frozen`
+  false; text and json_mode accepted for both models. The vision call of
+  `google:gemma@4-31b` answered `invalid_contract` — the row holds
+  `error_category` `invalid_output`, 93 output tokens, actual 0.00006588 USD,
+  settled. The instruction had named four of the five fields it demanded
+  (`asset_id` was never named): a model that answered exactly what it was
+  asked for was marked `invalid_contract`. Closed below by G3.
+- Run 2, 15:58:39, the same anchor trip: the command crashed with a traceback
+  and printed no document — `django.db.utils.IntegrityError: duplicate key
+  value violates unique constraint "jobs_job_key"`, the key
+  `(trip_id, revision, operation, input_hash, prompt_version, config_version)`
+  of run 1's record of the same call, whose input hash named only
+  `"model/selector"`. It crashed before the first paid call of run 2, so
+  nothing was spent — by the order of the calls, not by design. Closed below
+  by G1 and G2.
+
+The fourth round closes the two defects of the live run, one commit per
+ruling: G1 — one run id per run, printed as `"run"` in the document and named
+by the hash of every call's input, so the anchor serves many runs and a
+re-run pays again and counts again; G2 — a record that cannot be made is a
+clean refusal (`record` raises `LookupError` naming the key a record already
+holds; the gate answers with a document that says `record_refused`, exits 1,
+and asks the transport nothing for the rest of the run); G3 — the vision
+instruction names every field of the expected object, `asset_id` included,
+and one test holds the two together. The gate is run again on the final head
+of the branch, and the entry in `docs/budget-ledger.json` is written then:
+both are the Lead's. The ledger file stands at $0.00 charged.
 
 ## 2. Step A, verified before the round (the Lead's rebase, checks of the lane)
 
@@ -149,8 +178,8 @@ evidence. The full suite is CI's, on the head the Lead pushes.
 
 ## 5. Not done here
 
-The live gate (no key on this machine — see above); the entry in
-`docs/budget-ledger.json` (the Lead writes it after the live gate); the push
-and the CI run (the Lead's); the full suite (CI, on the pushed head). The
+The live gate on the final head and the ledger entry (the Lead's; the run of
+2026-12-09 above was the Lead's too — no key on this machine); the push and
+the CI run (the Lead's); the full suite (CI, on the pushed head). The
 `import random` the review named for PR-22's lane is recorded in ADR-0036,
 not changed here.
