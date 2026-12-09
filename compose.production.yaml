@@ -234,8 +234,11 @@ services:
     # ``-B``: the periodic reconciler of the jobs runs inside the worker; this
     # stack has no service of its own for it, so one worker is also the one
     # beat (ADR-0034; after a restore it is what delivers the queued jobs
-    # again).
-    command: ["celery", "-A", "travelbook", "worker", "-B", "-l", "INFO"]
+    # again). ``-S celery.beat.Scheduler`` keeps the beat in memory: the
+    # scheduler the flag would otherwise pick writes its schedule into the
+    # working directory, and the root of this container is read-only (found
+    # by the second review).
+    command: ["celery", "-A", "travelbook", "worker", "-B", "-S", "celery.beat.Scheduler", "-l", "INFO"]
     environment:
       <<: *app-environment
       DATABASE_URL: postgresql://travelbook_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in the environment file}@postgres:5432/travelbook

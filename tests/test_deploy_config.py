@@ -258,6 +258,22 @@ def test_the_data_keeps_volumes_and_a_network_without_a_route_out(production):
             )
 
 
+def test_the_worker_is_its_own_beat_without_a_file_scheduler(production):
+    """Found by the second review: ``-B`` alone picks the scheduler that
+    writes its schedule into the working directory, and the root of the
+    container is read-only -- the worker crashed at start (S5). The beat runs
+    in memory, in this one worker; no other service of the stack carries a
+    beat (ruling K4)."""
+    command = production["services"]["worker"]["command"]
+    assert command[:4] == ["celery", "-A", "travelbook", "worker"]
+    assert command[command.index("-B") + 1] == "-S"
+    assert command[command.index("-S") + 1] == "celery.beat.Scheduler"
+    assert command[command.index("-l") + 1] == "INFO"
+    for name, service in production["services"].items():
+        if name != "worker":
+            assert "-B" not in service.get("command", []), name
+
+
 def test_health_decides_what_starts_and_what_is_restarted(production):
     services = production["services"]
     for name in LONG_RUNNING:
