@@ -23,7 +23,10 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
   the crop keeps every subject box the candidate carries -- a crop that loses
   a subject is no fit, never a smaller image, and a text that does not fit is
   no fit at the slot's one size, never a shrunken one ("overflow no shrink",
-  the ruling R1 of PR-25);
+  the ruling R1 of PR-25). A ready callout (I05) carries its text, and the
+  text is judged by the renderer's own estimate at the slot's size -- two
+  lines of 22 characters at the authored 100 x 24 -- because the renderer
+  checks its slot, not its box (the review's K7 6);
 * links -- slots bound by ``same_subject_as`` carry one subject, one scope and
   one story (the comparison the specification asks of a caption: subject AND
   scope/story), ``same_scope_as`` one scope, ``same_memory_as`` one story, and
@@ -95,7 +98,7 @@ from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.capabilities import current as current_profile
 from travelbook.artwork.decor import library as decor_library
 from travelbook.artwork.decor.placement import placement as decor_placement
-from travelbook.artwork.graphics.base import Refusal
+from travelbook.artwork.graphics.base import LETTER, Refusal
 from travelbook.artwork.graphics.base import Slot as ArtSlot
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
@@ -404,6 +407,66 @@ def text_fits(slot: library.Slot, token: str, text: str) -> tuple[bool, str | No
     if len(lines) > int((spec.height_mm + _TOL) // line_mm):
         return False, "too_many_lines"
     return True, None
+
+
+# ---------------------------------------------------------------------------
+# The callout's text budget (the renderer's own estimate, mirrored)
+
+# The callout renderer of PR-21 lays its text in a box on the right of its
+# slot; the shares and the cap below are that renderer's own numbers, mirrored
+# here so a ready callout is judged before it is scheduled: the renderer
+# checks its slot, not its box, and three drawn lines at the authored
+# 100 x 24 size run outside the box without a refusal (K7 6 of the third
+# review of PR-25). The matcher's tests pin the mirror against the renderer
+# itself.
+_CALLOUT_BOX_W = 0.54  # the share of the slot's width the text box takes
+_CALLOUT_BOX_H = 0.64  # the share of the slot's height the text box takes
+_CALLOUT_MARGIN = 2.0  # millimetres between the box and the slot's edge
+_CALLOUT_PAD = 3.0  # millimetres of padding the wrap keeps inside the box
+_CALLOUT_SIZE_CAP_MM = 4.2  # the largest type the callout sets
+_CALLOUT_TYPE = "I05"
+
+
+def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
+    """The characters per line and the lines the callout holds in ``slot``:
+    the renderer's own estimate (``LETTER``), so a text the matcher accepts
+    is a text the renderer lays inside its box. At the authored 100 x 24
+    size: 22 characters, two lines."""
+    box_w = slot.rect.w * _CALLOUT_BOX_W - _CALLOUT_MARGIN
+    box_h = slot.rect.h * _CALLOUT_BOX_H
+    size = min(box_h / 3.5, _CALLOUT_SIZE_CAP_MM)
+    per_line = max(1, int((box_w - _CALLOUT_PAD) / (size * LETTER)))
+    return per_line, int(box_h // (size * 1.3))
+
+
+def _callout_lines(text: str, per_line: int) -> int:
+    """The lines the renderer's wrap makes for ``text``: its own discipline --
+    whole words counted in characters, a word longer than a line cut hard,
+    every paragraph at least one line."""
+    lines = 0
+    for paragraph in text.split("\n"):
+        current = ""
+        for word in paragraph.split(" "):
+            candidate = f"{current} {word}" if current else word
+            if len(candidate) <= per_line:
+                current = candidate
+                continue
+            if current:
+                lines += 1
+            while len(word) > per_line:
+                lines += 1
+                word = word[per_line:]
+            current = word
+        lines += 1
+    return lines
+
+
+def callout_fits(slot: library.Slot, text: str) -> bool:
+    """Whether a ready callout's text lays inside the renderer's box: two
+    lines of 22 characters at the authored 100 x 24 size -- the bound the
+    review recorded for this module."""
+    per_line, max_lines = callout_text_budget(slot)
+    return _callout_lines(text, per_line) <= max_lines
 
 
 # ---------------------------------------------------------------------------
@@ -792,6 +855,12 @@ def _feasible(
     if slot.is_vector:
         if production != "vector":
             return False
+        if (
+            candidate.type == _CALLOUT_TYPE
+            and candidate.text is not None
+            and not callout_fits(slot, candidate.text)
+        ):
+            return False  # the renderer would lay it outside its box (K7 6)
         if not candidate.ready:
             return True  # drawn to the slot's geometry
         aspect = candidate.width_px / candidate.height_px if candidate.width_px else None
@@ -1171,6 +1240,8 @@ __all__ = [
     "Placement",
     "Unit",
     "boxes_hit",
+    "callout_fits",
+    "callout_text_budget",
     "covers_whole",
     "decor_fills",
     "fold_strip",
