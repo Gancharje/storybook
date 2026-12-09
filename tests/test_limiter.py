@@ -419,7 +419,6 @@ def test_a_place_is_held_for_a_positive_number_of_seconds():
 # --- A 429 of the provider -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("retry_after", [0.0, 0.4, 7.5, 60.0])
 def test_the_codes_the_runner_acts_on_are_the_codes_the_gateway_refuses_with():
     """(ruling of the second review, V8) The runner's sets of codes are the
     gateway's own: what pauses a job is exactly what the budget and the
@@ -432,6 +431,7 @@ def test_the_codes_the_runner_acts_on_are_the_codes_the_gateway_refuses_with():
     assert runner.WAIT_CODES == {limiter.BUSY, "attempt_underway"}
 
 
+@pytest.mark.parametrize("retry_after", [0.0, 0.4, 7.5, 60.0])
 def test_a_provider_rate_limit_carries_the_wait_with_a_jitter_of_at_most_a_third(
     priced, monkeypatch, retry_after
 ):
