@@ -427,8 +427,10 @@ def test_one_photo_in_one_answer_and_none_on_a_story_or_a_skip(trip):
             )
         )
     assert Answer.objects.get(pk=kept.pk).context_ref == ""
-    # Both photos in one answer: the constraint refuses the row on insertion.
-    refused_by_database(reply, answered(held), hero_ref="asset:p01", context_ref="asset:p02")
+    # Both photos in one answer: the constraint refuses the row on insertion,
+    # by its own name -- no other refusal of the database passes for it.
+    with pytest.raises(IntegrityError, match="interview_answer_one_photo"), transaction.atomic():
+        reply(answered(held), hero_ref="asset:p01", context_ref="asset:p02")
     # A story is words alone; a way of not answering carries no photo.
     refused_by_database(story, trip, held, context_ref="asset:p01")
     refused_by_database(reply, answered(held), status="skipped", context_ref="asset:p01")
