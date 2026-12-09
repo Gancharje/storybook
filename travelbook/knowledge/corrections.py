@@ -37,11 +37,14 @@ first, then what cites them:
   and planning the interview again is the interview's (PR-11).
 
 What a correction names rides on its own row, and the readers of the trip
-honor it: an answer a ``correct`` names is covered (``knowledge.l4.pending``
-does not send the words the person overruled -- W2), and what an ``exclude``
-names stands out of the contexts the layers are given (W2): the excluded
-memory, claim and photo stand in no context of L4 and in no input of L3, and
-an excluded memory is no scope of a branch.
+honor it: an answer a ``correct`` or an ``exclude`` names is covered
+(``knowledge.l4.pending`` does not send the words the person overruled, and
+does not pay for what the person barred from the book -- W2, F1), and what an
+``exclude`` names stands out of the contexts the layers are given (W2): the
+excluded memory, claim and photo stand in no context of L4 and in no input of
+L3 -- a photo a standing memory keeps among its own event and context photos
+is named there still, for the memory keeps its row whole --, and an excluded
+memory is no scope of a branch.
 
 Every other record keeps its force: a corrected memory is a memory with a
 correction, an excluded memory is a memory the book may not use -- both stay

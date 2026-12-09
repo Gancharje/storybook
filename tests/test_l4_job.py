@@ -236,6 +236,37 @@ def test_an_answer_corrected_before_its_extraction_is_not_sent(book):
     assert len(extraction.answer_refs) == 4
 
 
+def test_an_answer_excluded_before_its_extraction_is_not_sent(book):
+    """An answer the person excluded before its extraction ran is covered (F1):
+    the next run does not send it -- no paid call on what the person barred
+    from the book --, and what the boundary held besides is sent as it was."""
+    from travelbook.knowledge import corrections
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    cue = next(
+        f"answer:{row.id}" for row in Answer.objects.filter(trip=book.trip, text=mine.CUE_TEXT)
+    )
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=cue,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = l4.pending(book.trip, payload, book.trip.current_revision)
+    assert cue not in found.refs()
+    assert len(found.entries) == 4
+    gateway = Gateway(mine.response())
+    mine.run(book.trip, payload, gateway)
+    assert gateway.calls == 1  # one call for the answers that stand
+    [prompt] = gateway.asked
+    assert cue not in prompt.user  # the excluded answer is not in the request
+    extraction = mine.applied(book.trip)
+    assert cue not in extraction.answer_refs
+    assert len(extraction.answer_refs) == 4
+
+
 def test_no_call_is_made_when_every_answer_the_boundary_names_is_corrected(book):
     """A boundary whose every answer the person corrected is covered: the run
     asks nothing -- no paid call on corrected words (W2, the money rule)."""

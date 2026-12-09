@@ -2,9 +2,10 @@
 input it is given, what its answer must satisfy, and what is written from it.
 
 One run of L4 covers every answer of the trip that no applied extraction
-lists and that no correction of the person names (``knowledge.l4_job``
-enqueues one job per boundary; the answers of the boundary are named in the
-payload of the job, and the run reads them back from the store).
+lists and that no correction of the person names -- a ``correct`` or an
+``exclude`` (``knowledge.l4_job`` enqueues one job per boundary; the answers
+of the boundary are named in the payload of the job, and the run reads them
+back from the store).
 ``pending`` reads the uncovered answers and the context the
 specification names (spec/03): the language; every uncovered answer with its
 original text exactly as stored -- the words the person typed, or the labels
@@ -382,8 +383,9 @@ class Read:
 def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
     """What a run covers and is shown, read from the store: the answers of the
     boundary that no applied extraction lists and that no correction of the
-    person names (W2: the words the person overruled are not sent again), and
-    the context around them.
+    person names -- a ``correct`` (W2: the words the person overruled are not
+    sent again) or an ``exclude`` (F1: what the book may not use is not paid
+    for) --, and the context around them.
 
     The caller holds the trip's lock in a short transaction; the call to the
     model is made outside it. An answer the payload names that no longer
@@ -406,18 +408,19 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
             raise ValueError(f"an L4 job covers answers, not {ref}")
         named.append((ref, item))
     # An answer a correction of the person names is covered as it stands (W2):
-    # its words ride on the row of the command, and this run must not pay for
-    # the words the person overruled. One query.
-    corrected = set(
+    # its words ride on the row of the command -- overruled by a ``correct``,
+    # or barred from the book by an ``exclude`` (F1) --, and this run must not
+    # pay for them. One query.
+    covered_by_command = set(
         Correction.objects.filter(
             trip_id=trip.id,
-            action=Correction.Action.CORRECT,
+            action__in=(Correction.Action.CORRECT, Correction.Action.EXCLUDE),
             target_ref__in=[str(ref) for ref, _item in named],
         ).values_list("target_ref", flat=True)
     )
     entries = []
     for ref, item in named:
-        if str(ref) in covered or str(ref) in corrected:
+        if str(ref) in covered or str(ref) in covered_by_command:
             continue
         outcome = resolve(trip.id, ref, revision=revision)
         if outcome.ok:
