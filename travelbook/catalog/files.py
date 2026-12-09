@@ -156,18 +156,30 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
     # One open serves the header and the pixels, and stands outside the
     # decoder's refusals: what the storage raises on the way in is its own
     # trouble, and is never a refusal of the content -- only what the decoder
-    # says of the bytes it was handed is.
+    # says of the bytes it was handed is. An OSError with the system's own
+    # error number is a read that failed -- a disk that did not answer, a
+    # file that vanished mid-read -- and raises as it is, the attempt asked
+    # again; what remains of an OSError, the decoder's own word, is refused
+    # like any content that does not decode.
     with storage.open(key) as handle:
         try:
             image = Image.open(handle)
             width, height = image.size
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        except (ValueError, SyntaxError, Image.DecompressionBombError):
+            raise Refused("the file does not decode as an image") from None
+        except OSError as error:
+            if error.errno is not None:
+                raise
             raise Refused("the file does not decode as an image") from None
         if width * height > settings.MAX_IMAGE_PIXELS:
             raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
         try:
             image.load()
-        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        except (ValueError, SyntaxError, Image.DecompressionBombError):
+            raise Refused("the file does not decode as an image") from None
+        except OSError as error:
+            if error.errno is not None:
+                raise
             raise Refused("the file does not decode as an image") from None
     if image.format != DECODED_AS[suffix]:
         raise Refused(NOT_AS_NAMED)
