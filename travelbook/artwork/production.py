@@ -546,24 +546,71 @@ def enqueue(
     trip: Trip,
     request: ComponentRequest,
     target: images.Size | tuple[int, int] | None = None,
+    *,
+    skip: ComponentRequest | None = None,
 ) -> tuple[jobs.Job, bool]:
     """The production of one request as a job of the runner, through
     ``jobs.services.enqueue``: the logical key is the trip, the operation, the
     request and the place -- two asks for the same work of one revision are
     one row, and the message to a worker goes at the commit that made it.
 
-    The caller's order is: the request is scheduled first, then the job is
-    asked for, in one transaction (ADR-0049, item 10). This ask requires the
-    request queued and of the revision in force -- anything else is 409 -- and
-    passes that revision to the job, so a job is never made for a revision the
-    trip has left. Before the job is made the trip's requests are reconciled:
-    a queued request whose job ended outside the handler does not wait for a
-    new one. The place is checked here, before a job is asked for: a place
-    the type does not take makes no job. The place of a component comes from
-    the layout of a book, which no lane of this build computes yet: the first
-    caller is an integration item of the layout PRs.
+    This ask is the one door: it takes a request that is approved -- and
+    schedules it here, in its own transaction -- or one that is queued
+    already, always of the revision in force (anything else is 409), and
+    passes that revision to the job, so a job is never made for a revision
+    the trip has left. A place the type does not take is 422, decided before
+    any row is locked: a job is not made for a corner. Before the job is
+    made the trip's requests are reconciled -- a queued request whose job
+    ended outside the handler does not wait for a new one; ``skip`` leaves
+    one request out of the reconciliation, for the door that re-queues a
+    request whose job it is about to ask for again. The place of a component
+    comes from the layout of a book, which no lane of this build computes
+    yet: the first caller is an integration item of the layout PRs.
     """
-    reconcile(trip)
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip)
+        if request.revision_id != revision.pk:
+            raise conflict(
+                "The request was made for another revision than the one in force.",
+                {"revision": revision.number, "request_revision": request.revision.number},
+            )
+        try:
+            place = photos.place_of(request.type, target)[1]
+        except Refused as error:
+            raise ApiError(
+                "invalid_input",
+                str(error),
+                UNPROCESSABLE,
+                {"reason": str(error), "path": "$.target"},
+                retryable=False,
+            ) from error
+        reconcile(trip, skip=skip)
+        current = lifecycle.locked(trip, request, revision)
+        if current.status == lifecycle.APPROVED:
+            current = services.schedule(trip, current, expected_revision=revision.number)
+        if current.status != lifecycle.QUEUED:
+            raise conflict(
+                "The production of a request is asked for when it is queued.",
+                {"status": current.status},
+            )
+        payload = {REQUEST: str(current.pk), TARGET: [place.width, place.height]}
+        return jobs.enqueue(trip, operation=OPERATION, payload=payload, revision=revision.number)
+
+
+def retry(
+    trip: Trip,
+    request: ComponentRequest,
+    target: images.Size | tuple[int, int] | None = None,
+) -> tuple[jobs.Job, bool]:
+    """The one door back in: a production that failed cannot be made to run
+    again by the runner -- a retry of its job would find its request failed
+    and refuse it. Here the request moves to queued (``services.retry``,
+    which says again what can be made) and its job is asked for again: the
+    one it failed for is re-queued, its attempts kept, when no other place is
+    given; another place makes a new job. In one transaction that holds the
+    one order of the locks -- the trip's row, then the request's, then the
+    job's -- with the reconciliation leaving this request out: its dead job
+    is why the door exists."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip)
         if request.revision_id != revision.pk:
@@ -572,14 +619,28 @@ def enqueue(
                 {"revision": revision.number, "request_revision": request.revision.number},
             )
         current = lifecycle.locked(trip, request, revision)
-        if current.status != lifecycle.QUEUED:
+        if current.status != lifecycle.FAILED:
             raise conflict(
-                "The production of a request is asked for when it is queued.",
+                "A production is asked again when its request is failed.",
                 {"status": current.status},
             )
-        place = photos.place_of(current.type, target)[1]
-        payload = {REQUEST: str(current.pk), TARGET: [place.width, place.height]}
-        return jobs.enqueue(trip, operation=OPERATION, payload=payload, revision=revision.number)
+        services.retry(trip, current, expected_revision=revision.number)
+        if target is None:
+            earlier = (
+                jobs.Job.objects.filter(
+                    trip_id=trip.pk,
+                    operation=OPERATION,
+                    revision=revision.number,
+                    payload__contains={REQUEST: str(current.pk)},
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            if earlier is not None:
+                if earlier.status in (jobs.Status.QUEUED, jobs.Status.RUNNING, jobs.Status.PAUSED):
+                    return earlier, False  # already on its way: the ask is answered
+                return jobs.retry(trip, earlier.id), False
+        return enqueue(trip, current, target, skip=current.pk)
 
 
 def _target(payload: Mapping) -> tuple[int, int] | None:
@@ -653,7 +714,7 @@ def _settle(job: Job, request: ComponentRequest) -> None:
         _settle_failed(request)
 
 
-def reconcile(trip: Trip) -> int:
+def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
     """The owner's settle for the ends that happen without the handler: a
     job staled by an advance of the revision, cancelled, ended by the
     reconciler, its attempts used up -- its request does not wait for it.
@@ -663,11 +724,16 @@ def reconcile(trip: Trip) -> int:
     asked for yet is left alone: its job is on its way. Called where the
     trip is read for production -- at the top of
     ``artwork.services.availability``, and inside ``enqueue`` before a job
-    is made. Answers how many requests were failed."""
+    is made. ``skip`` names one request the reconciliation leaves alone: the
+    door that re-queues its dead job (``retry``) answers to it. Answers how
+    many requests were failed."""
     settled = 0
     waiting = lifecycle.ComponentRequest.objects.filter(
         trip_id=trip.pk, status=lifecycle.QUEUED
-    ).only("pk", "revision_id")
+    )
+    if skip is not None:
+        waiting = waiting.exclude(pk=getattr(skip, "pk", skip))
+    waiting = waiting.only("pk", "revision_id")
     for request in waiting:
         mine = jobs.Job.objects.filter(
             trip_id=trip.pk,
@@ -789,5 +855,6 @@ __all__ = [
     "produce",
     "read",
     "reconcile",
+    "retry",
     "subjects_of",
 ]

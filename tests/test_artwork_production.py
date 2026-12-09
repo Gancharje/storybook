@@ -1103,9 +1103,8 @@ def test_the_reconciliation_fails_what_a_cancel_left_behind(world, trip, r):
 
 
 def test_the_reconciliation_fails_what_an_advance_left_behind(world, trip, r):
-    """A job staled by an advance of the revision, and its attempts used up:
-    their requests are failed by the reconciliation, and one whose job is on
-    its way is left alone."""
+    """A job staled by an advance of the revision: its request is failed by
+    the reconciliation, and one whose job is on its way is left alone."""
     staled = queued(trip, ask(trip, r, "V01"))
     job, _made = production.enqueue(trip, staled, (900, 600))
     next_revision(trip)
@@ -1118,6 +1117,80 @@ def test_the_reconciliation_fails_what_an_advance_left_behind(world, trip, r):
     production.enqueue(trip, fresh, (900, 600))
     artwork.availability(trip, fresh)
     assert status_of(fresh) == "queued"
+
+
+def test_a_failed_production_is_asked_again_through_the_one_door(world, trip, r):
+    """Refuse, fail, retry: the refusal fails the request and its job, and
+    ``production.retry`` moves the request back to queued and re-queues its
+    job -- the runner then makes the request ready."""
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(job.id) == "failed"
+    assert status_of(request) == "failed"
+    assert Job.objects.get(pk=job.pk).status == "failed"
+    (root() / key).write_bytes(r["one"])
+    asked, made_again = production.retry(trip, request)
+    assert made_again is False and asked.pk == job.pk
+    assert status_of(request) == "queued"
+    assert Job.objects.get(pk=job.pk).status == "queued"
+    assert job_runner.execute(job.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
+def test_a_new_place_makes_a_new_job(world, trip, r):
+    """A place that is not the one the production failed for is a new job;
+    the failed one stays as it is."""
+    request = queued(trip, ask(trip, r, "V07"))
+    job, _made = production.enqueue(trip, request, (1600, 400))
+    key = asset_row(trip, r["p01"]).original_key
+    (root() / key).write_bytes(r["two"])
+    assert job_runner.execute(job.id) == "failed"
+    (root() / key).write_bytes(r["one"])
+    asked, made_again = production.retry(trip, request, (1600, 500))
+    assert made_again is True and asked.pk != job.pk
+    assert asked.payload["target"] == [1600, 500]
+    assert Job.objects.get(pk=job.pk).status == "failed"
+    assert job_runner.execute(asked.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
+def test_a_failed_request_without_a_job_gets_one_from_the_door(world, trip, r):
+    """A request failed with no job of its own is not forgotten: the door
+    makes the job, and the runner makes the request ready."""
+    request = queued(trip, ask(trip, r, "V01"))
+    lifecycle.fail(trip, request)
+    assert Job.objects.filter(operation=production.OPERATION).count() == 0
+    asked, made_again = production.retry(trip, request, (900, 600))
+    assert made_again is True
+    assert status_of(request) == "queued" and Job.objects.get(pk=asked.pk).status == "queued"
+    assert job_runner.execute(asked.id) == "succeeded"
+    assert status_of(request) == "ready"
+
+
+def test_a_request_whose_job_gave_up_is_asked_again(world, trip, r, settings, monkeypatch):
+    """A job whose attempts are used up is not live: the reconciliation fails
+    its request, and the door asks for the attempt the person owes it."""
+    settings.JOBS_MAX_ATTEMPTS = 1
+    request = queued(trip, ask(trip, r, "V01"))
+    job, _made = production.enqueue(trip, request, (900, 600))
+
+    def unavailable(*args, **fields):
+        raise ApiError("provider_unreachable", "The provider did not answer.", 503, retryable=True)
+
+    monkeypatch.setattr(lifecycle, "register_file", unavailable)
+    assert job_runner.execute(job.id) == "failed"
+    row = Job.objects.get(pk=job.pk)
+    assert row.status == "failed" and row.retry_after is None
+    artwork.availability(trip, request)
+    assert status_of(request) == "failed"
+    monkeypatch.undo()
+    asked, _made_again = production.retry(trip, request)
+    assert status_of(request) == "queued"
+    assert Job.objects.get(pk=asked.pk).status == "queued"
+    assert job_runner.execute(asked.id) == "succeeded"
+    assert status_of(request) == "ready"
 
 
 def test_a_settle_is_fenced_by_the_lease(world, trip, r):
@@ -1183,19 +1256,23 @@ def test_the_production_of_a_request_is_one_job_for_one_work(world, trip, r):
     # The same ask again is the same job: one row, made once.
     again, made_again = production.enqueue(trip, request, (1600, 400))
     assert again.pk == job.pk and made_again is False
-    # A place the type does not take makes no job.
-    with pytest.raises(images.Refused, match="V07 is made from"):
+    # A place the type does not take is 422 from the ask, and makes no job.
+    with pytest.raises(ApiError, match="V07 is made from") as refused_place:
         production.enqueue(trip, request, (900, 900))
+    assert (refused_place.value.status, refused_place.value.retryable) == (422, False)
     assert Job.objects.filter(operation=production.OPERATION).count() == 1
 
 
 def test_a_job_is_asked_for_a_queued_request_of_the_revision_in_force(world, trip, r):
-    """The ask requires the request queued and of the revision in force, and
-    passes that revision to the job: a job is never made for a revision the
-    trip has left, nor for a request nobody scheduled."""
+    """The ask is the one door: it takes a request that is approved and
+    schedules it here, or one that is queued already, always of the revision
+    in force, and passes that revision to the job: a job is never made for a
+    revision the trip has left."""
     approved = lifecycle.approve(trip, ask(trip, r, "V07", role="hero"))
-    error = conflict(production.enqueue, trip, approved, (1600, 400))
-    assert error.details == {"status": "approved"}
+    job, made = production.enqueue(trip, approved, (1600, 400))
+    assert made is True and status_of(approved) == "queued"
+    assert job.revision == trip.current_revision
+    assert job.payload == {"request": str(approved.pk), "target": [1600, 400]}
     # A request of another revision than the one in force is refused.
     candidate = ask(trip, r, "V07", role="scene")
     lifecycle.approve(trip, candidate)
@@ -1210,6 +1287,23 @@ def test_a_job_is_asked_for_a_queued_request_of_the_revision_in_force(world, tri
     fresh = queued(trip, ask(trip, r, "V07", role="scene"))
     job, made = production.enqueue(trip, fresh, (1600, 400))
     assert made is True and job.revision == trip.current_revision
+
+
+def test_a_refused_place_is_an_api_error_before_any_row_is_locked(world, trip, r):
+    """A place the type does not take is 422 from the ask, decided before
+    any row is locked: such a request cannot be produced by the public
+    functions."""
+    approved = lifecycle.approve(trip, ask(trip, r, "V07", role="hero"))
+    before = stored()
+    with pytest.raises(ApiError) as caught:
+        production.enqueue(trip, approved, (900, 900))
+    error = caught.value
+    assert (error.status, error.code, error.retryable) == (422, "invalid_input", False)
+    assert error.details["path"] == "$.target"
+    assert status_of(approved) == "approved" and Component.objects.count() == 0
+    with pytest.raises(ApiError):
+        production.retry(trip, approved, (900, 900))
+    assert stored() == before
 
 
 def test_the_runner_makes_the_component_of_a_real_job(world, trip, r):
