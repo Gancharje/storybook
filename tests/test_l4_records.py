@@ -737,6 +737,59 @@ def test_a_contradicting_claim_is_linked_to_the_one_it_corrects(world):
     assert Evidence.objects.filter(trip=world.trip, target_ref=f"claim:{stored.id}")
 
 
+def test_a_correction_back_to_an_earlier_value_supersedes_the_claim_in_force(world):
+    """A correction A to B and back to A (N13): the flip back is not counted a
+    duplicate of the claim it stands behind -- what is in force decides, and
+    the newest word supersedes the newest claim that stood, leaving every
+    earlier claim and its evidence as they were."""
+    stored = claim_of(world.trip, "sensory")
+    contradicting = mine.claim_entry(
+        "k01",
+        stored.subject_ref,
+        stored.scope_ref,
+        "sensory",
+        "all_dishes_too_spicy",
+        sources=[stored.source_refs[0]],
+        excerpt=None,
+    )
+    run(world, mine.response(claims=[contradicting]))
+    corrected = Claim.objects.get(trip=world.trip, value="all_dishes_too_spicy")
+    assert corrected.supersedes == stored
+
+    services.story(world.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    story = mine.pending_of(world).entries[-1]
+    flip_back = mine.claim_entry(
+        "k01",
+        stored.subject_ref,
+        stored.scope_ref,
+        "sensory",
+        "some_dishes_too_spicy",
+        sources=[story.ref],
+        excerpt=None,
+    )
+    result = run(world, mine.response(claims=[flip_back]))
+
+    counts_of = (
+        Extraction.objects.filter(trip=world.trip, status="applied")
+        .order_by("-created_at")
+        .first()
+        .counts
+    )
+    assert (counts_of["claims"], counts_of["claims_duplicate"]) == (1, 0), (
+        "the flip back is a correction, not a duplicate of the superseded claim"
+    )
+    assert result["claims_duplicate"] == 0
+    flip = Claim.objects.get(trip=world.trip, supersedes=corrected)
+    assert flip.value == "some_dishes_too_spicy"
+    stored.refresh_from_db()
+    corrected.refresh_from_db()
+    assert (stored.status, corrected.status) == ("user_confirmed", "user_confirmed")
+    assert corrected.supersedes == stored
+    assert Evidence.objects.filter(trip=world.trip, target_ref=f"claim:{stored.id}").exists()
+    assert Evidence.objects.filter(trip=world.trip, target_ref=f"claim:{corrected.id}").exists()
+    assert Claim.objects.filter(trip=world.trip, predicate="sensory").count() == 3
+
+
 def test_a_memory_is_extended_and_keeps_everything_it_held(world):
     run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
     first = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
