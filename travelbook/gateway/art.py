@@ -170,6 +170,43 @@ def _configured(operation: str) -> tuple[str, Any, Any]:
     return model, entry, price
 
 
+# What the caller reads for a category of the transport: the core's table
+# (``gateway.completer.SEEING``) with the two categories an image road can
+# never call "ran nothing and owes nothing" named as what they are. A 5xx or
+# an answer in a form the API does not document may name a task that was
+# accepted and is running or has run: its fate is unknown, and nothing is
+# resubmitted on its own (ruling 2).
+SEEING = {
+    **completer.SEEING,
+    completer.SERVER_ERROR: (
+        "outcome_unknown",
+        completer.UNKNOWN_MESSAGE,
+        completer.GATEWAY_TIMEOUT,
+        False,
+    ),
+    completer.PROTOCOL: (
+        "outcome_unknown",
+        completer.NOT_UNDERSTOOD_MESSAGE,
+        completer.GATEWAY_TIMEOUT,
+        False,
+    ),
+}
+
+
+def api_error(
+    category: str, call: ModelCall, *, retry_after: float | None = None, job_id: str | None = None
+) -> ApiError:
+    """The ``ApiError`` the art road's caller reads for a category of an
+    attempt that gave no picture: the core's construction, over the road's
+    own table. ``retry_after_seconds`` is kept for the two categories the
+    runner may ask again after."""
+    error = completer.api_error(category, call, retry_after=retry_after, job_id=job_id)
+    if SEEING[category] == completer.SEEING[category]:
+        return error
+    code, message, status, retryable = SEEING[category]
+    return ApiError(code, message, status, error.details, retryable=retryable, job_id=job_id)
+
+
 # --- What the caller reads -----------------------------------------------------------------
 
 
@@ -458,14 +495,14 @@ class _ArtRoad:
                 # never retried on its own.
                 status, owed = _ended(error.category)
                 self._end(call, started, status, error.category, owed, error.provider_request_id)
-                raise completer.api_error(
+                raise api_error(
                     error.category, call, retry_after=error.retry_after, job_id=job_id
                 ) from None
             except Exception as error:
                 # A fault while asking: whether the request left is not known.
                 self._fault(call, error)
                 self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
-                raise completer.api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
+                raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
             actual = (
                 None
@@ -597,7 +634,7 @@ class _ArtRoad:
                     # charged, and the delivery is refused -- no second task
                     # is ever made for it here.
                     self._end(row, row.started_at, Status.UNKNOWN, ErrorCategory.TIMEOUT, None, "")
-                    raise completer.api_error("timeout", row, job_id=job_id) from None
+                    raise api_error("timeout", row, job_id=job_id) from None
             if underway is not None:
                 fresh = ModelCall.objects.filter(pk=underway.pk).first()
                 moment = (fresh.started_at or fresh.created_at) if fresh else now
