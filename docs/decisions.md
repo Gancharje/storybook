@@ -1015,7 +1015,9 @@ never run outside CI yet)*
 
 **Context.** The independent review of PR-35 (BLOCK: 7 high, 12 medium,
 5 low) and the rulings of the Lead on it (K1–K10); then the second review of
-the branch (BLOCK: 8 high, 7 medium, 3 low) and its rulings S1–S16. This
+the branch (BLOCK: 8 high, 7 medium, 3 low) and its rulings S1–S16; then the
+third review (FIX FIRST: 2 high, 4 medium, 7 low, with CI red on the `test`
+and the `production-smoke` jobs) and its rulings Y1–Y12. This
 branch carries the
 independent part on the base of PR-03; the wiring to what PR-04 and PR-05
 later add (their ten variables, the reconciler's smoke delivery, the
@@ -1041,7 +1043,10 @@ numbers, so that the rebase does not reopen it.
    why (S1). The safety capture and its seal of deploy.sh and restore.sh run
    IN the calling process, under the lock it already holds: a child that
    opened the lock file again waited for ever on it (S1); backup.sh keeps its
-   own `acquire_lock` for its standalone runs.
+   own `acquire_lock` for its standalone runs. The lock file is opened for
+   appending, never truncating, and the winner rewrites it to its pid alone
+   -- the holder's pid is what a refused run names, and a watchdog that only
+   tries the lock must not erase it (Y1 round, L1).
 3. *The backup (K5).* Encrypt-then-MAC, streamed: the tar of the set goes
    through `openssl enc -aes-256-ctr` into `travelbook-<time>.tar.enc.tmp`,
    and the plaintext of the set is never a file next to the archive. The
@@ -1082,9 +1087,27 @@ numbers, so that the rebase does not reopen it.
    and a digest that is not 64 hex characters refuses the pack and keeps the
    set (S8). Every caller of the seal holds it in an `if`, where `set -e`
    and the ERR trap are switched off: backup_finalize therefore asks each of
-   its steps itself — a failed seal would otherwise have come back as an
+   its steps itself -- a failed seal would otherwise have come back as an
    empty archive and a restore that said it was done (the hole the test of
-   the first review's H7 caught).
+   the first review's H7 caught). Three mechanics of the fourth round: an
+   archive NEVER takes a name that is on the disk already -- the capture
+   computes the stamp and the next free name (a numbered suffix) BEFORE the
+   application is stopped, and the pack asks for the next free name once
+   more, so two backups in one second cannot collide and nothing is ever
+   overwritten (Y1); a refusal the code can foresee comes before the stop --
+   backup.sh refuses a run with no target off the host and no `--no-copy`
+   before anything is stopped, and the capture asks every one of its steps,
+   for deploy.sh and restore.sh call it under an `if`, where `set -e` and
+   the ERR trap are off (Y1, Y5/M1); the listing of the files inside an
+   archive is STREAMED member by member (deploy/media_listing.py in the
+   helper container, `python3 -c`) and nothing is extracted -- the old
+   `tar -xf` of the whole set ran in the helper's tmpfs, RAM with no
+   ceiling, and grew with the largest set anybody ever packs (Y8/M4). The
+   pack removes the pieces (`*.tmp`, the digest file, the pipe) a kill -9 of
+   an earlier run left behind, so the message of the watchdog stays true
+   (L5). The names of the operator file are validated as
+   `^TRAVELBOOK_[A-Z0-9_]+$`: a setting that only looks like one is refused
+   with its name, never silently ignored as a comment (L2).
 4. *Two database roles (K6).* The owner `travelbook` keeps the schema and is
    who migrate, the backups and the restores connect as. web and worker
    connect as `travelbook_app`, made on the first start of an empty data
@@ -1118,9 +1141,14 @@ numbers, so that the rebase does not reopen it.
    against the limits of main): one upload carries at most 10 files of
    MAX_IMAGE_BYTES (10 x 20 MiB = 200 MiB) and the multipart frame of ten
    files fits in the rest; it is named in the template, handed to the proxy
-   by compose.production.yaml and exported by the scripts of deploy/
-   (deploy/common.sh). Too large is 413 before Django. Caddy bounds the time
-   on both sides: read_body 1h, read_header 30s, write 30m, idle 10m; the
+   by the default of compose.production.yaml, and the scripts export
+   NOTHING -- an export of the shell would beat the environment file in
+   Compose's interpolation, and a cap lowered in that file for one run (the
+   smoke's 12 MiB) could never take effect (Y4). Too large is 413 before
+   Django. Caddy bounds the time
+   on both sides: read_body 15m -- the same 900 s that gunicorn's --timeout
+   gives the request, one number for both (L7) --, read_header 30s, write
+   30m, idle 10m; the
    transport to the application dial_timeout 10s and
    response_header_timeout 120s (the application side is bounded by
    read_body and by gunicorn's own timeout). Gunicorn runs with three sync
@@ -1135,9 +1163,14 @@ numbers, so that the rebase does not reopen it.
    (same-origin): all four security headers stand on the proxy as well, each
    set only when the application did not set it (S16).
 6. *Hardening (K8).* web, worker, migrate and caddy run with a read-only
-   root; scratch space is tmpfs (/tmp everywhere, /app/staticfiles for web,
-   where the entrypoint rewrites the manifest of the static files at every
-   start). postgres and redis do NOT run read-only, on purpose and named
+   root; scratch space is tmpfs (/tmp everywhere). The static files are
+   collected at BUILD time and carried by the image (Y2): the web process
+   reads them and writes nothing at its start -- the first run of the smoke
+   job died with a permission denied writing the manifest into the tmpfs
+   that stood on the static root, which is not writable by the application
+   user. The signing key the build-time collection needs (the start-up
+   validation runs in every process) is generated inside that one RUN and
+   carried in no layer. postgres and redis do NOT run read-only, on purpose and named
    here: the entrypoints of their official images rewrite their data and
    socket directories at every start, and the socket directory's permissions
    are the image's business; what they write lives on their volumes. Every
@@ -1162,19 +1195,28 @@ numbers, so that the rebase does not reopen it.
    must still be there with at least its rows — Django's bookkeeping tables
    (auth_permission, django_content_type, django_migrations) may grow. A
    failed swap leaves nothing running: the displaced database keeps its name
-   and is printed, and the broker is emptied only after the swap succeeded.
-   The restore names its states apart (S15): it marks the directory of the
+   and is printed, and the broker is emptied only after the swap succeeded —
+   and the phase `swapped` is set when the database is IN, before the broker
+   is emptied, so a flush that fails takes the branch that names the
+   displaced database and starts nothing on the mixed state (Y6/M2). The
+   restore names its states apart (S15): it marks the directory of the
    incoming files as brought in BEFORE the extract, so the trap removes even
    a half-finished one, and it tracks `media_swapped` apart from the phase —
    the message of a failure names exactly what stands (the displaced
    database, the displaced files, the files still in their incoming
    directory, or the files already live at the root) and what to do next;
-   when the whole restore serves and only the seal of the safety backup
+   an exchange of the files that did not run is said apart from displaced
+   files: no `.displaced-` directory is named where none exists (L3); when
+   the whole restore serves and only the seal of the safety backup
    failed, nothing is called unfinished and nothing is asked to be removed.
-   The runbook's recovery commands name the image through the record of the
-   release (`TRAVELBOOK_IMAGE` read from `/var/lib/travelbook/current`),
-   never a placeholder, and the host key of an SSH backup target is pinned
-   into ROOT's known_hosts, for the copy runs as root (S15).
+   The runbook's recovery commands run: the database commands speak to the
+   database container directly (`docker exec travelbook-postgres-1`), for a
+   bare `docker compose` would have to load a file whose interpolation
+   requires TRAVELBOOK_IMAGE, and that variable is defined before its first
+   use in every block that uses it (Y7/M3); step 2 carries the caveat of a
+   failed run that used `--skip-safety-backup`, and step 3 names the archive
+   the sealing of step 1 printed. The host key of an SSH backup target is
+   pinned into ROOT's known_hosts, for the copy runs as root (S15).
 8. *The proof of CI (S12, S13, S16).* Both jobs that build or run the image
    assert that `/app/deploy` holds the entry point alone. The strict
    deployment checklist runs `check --deploy` at the default level first —
@@ -1186,7 +1228,15 @@ numbers, so that the rebase does not reopen it.
    of polling for a stop that a capture may already have ended: no timing
    race. The upload of the smoke job carries a body over the 1 MiB cap of
    the other routes on BOTH upload routes (a smaller one would have passed a
-   form the `@upload` matcher missed as well).
+   form the `@upload` matcher missed as well), and what the application
+   answers is PINNED, for "not 413" alone passes on a 502 of the proxy
+   (Y11): on this base the endpoints do not exist yet, and the application
+   answers the API 404 and the page form 403 — the refusal of the CSRF
+   middleware for an anonymous POST without a token, verified with the test
+   client; the rebase onto main pins the codes of the real endpoints the
+   same way. A test pins that the static files are carried by the image and
+   that neither the entry point nor the compose file writes anything at the
+   start of web (Y2).
 
 **Consequences.** The restore of an older backup onto a newer release works,
 and the smoke job rehearses it on CI with a synthetic state, together with a
@@ -1206,7 +1256,9 @@ and the tests of `tests/test_deploy_config.py` can only pin what is written.
 **Left open.** The deferred list of K9 for the rebase onto main after PR-34:
 the ten variables of PR-04 and PR-05 in the template and the compose file,
 the worker's reconciler delivered by a restore in the smoke job, the
-multi-file upload asserted to create photos, the deployment-wide spend cap of
+multi-file upload asserted to create photos, the codes of the two upload
+endpoints pinned in the smoke job (this base answers 404 and 403), the
+deployment-wide spend cap of
 PR-07 (its setting belongs to PR-07, its place here), and the management
 commands PR-04 to PR-34 add to `deploy/manage.sh` and the runbook. The
 restore on the real server and its duration are PR-36.
