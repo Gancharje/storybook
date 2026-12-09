@@ -370,6 +370,8 @@ def _acknowledged_issues(value) -> list[int]:
         return []
     if isinstance(value, (str, int)):
         value = [value]
+    if not isinstance(value, (list, tuple)):
+        raise invalid(ACK_MESSAGE, {"acknowledge_issues": [ACK_MESSAGE]}) from None
     ids = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, str)):
@@ -538,13 +540,10 @@ def manuscript_state(trip) -> dict[str, Any]:
         # The plans of a revision are numbered without a gap and the one in
         # force is the last: those before it are the replans.
         state["rounds"]["replans"]["used"] = plan.number - 1
-        words_now = reviewing.text_hash(plan, in_force)
         # The review in force is the review of the words in force: a text
         # that returned to earlier words is the text an earlier review read,
         # and what that review decided -- its repairs made -- is what stands.
-        review = plan.reviews.filter(manuscript_hash=words_now).order_by(
-            "-number"
-        ).first() or reviewing.latest_review(plan)
+        review = reviewing.review_of_words(plan, in_force)
         settled = False
         if review is not None:
             # What the user protected and no text cites now, read from the
@@ -564,7 +563,6 @@ def manuscript_state(trip) -> dict[str, Any]:
             # list, the critical remarks of the model the code did not check:
             # what an approval of a blocked text must name, exactly.
             issues = []
-            remarks = []
             for index, issue in enumerate(review.issues):
                 cured = (
                     issue.get("code") == reviewing.MISSING_PROTECTED
@@ -573,13 +571,9 @@ def manuscript_state(trip) -> dict[str, Any]:
                 )
                 row = dict(issue, id=index, cured=cured)
                 issues.append(row)
-                if (
-                    not cured
-                    and issue.get("severity") == reviewing.CRITICAL
-                    and issue.get("origin") != reviewing.CODE
-                    and not issue.get("proven")
-                ):
-                    remarks.append(row)
+            # What is open is one list, the gate's and the page's: the same
+            # places, named by the same filter (``_open_remarks``).
+            remarks = [issues[index] for index in _open_remarks(review)]
             decision = flow.decide(
                 plan,
                 review,
@@ -590,15 +584,15 @@ def manuscript_state(trip) -> dict[str, Any]:
                 repair_limit=flow.repair_limit(),
                 replan_limit=flow.replan_limit(),
             )
-            if decision.repairs and flow.pending_repairs(decision, review, in_force):
-                settled = False  # the round is writing itself out
-            elif reviewing.text_hash(plan, in_force) == review.manuscript_hash:
-                # The text in force is the very text the review read, and its
-                # repairs have their text: the same text is not reviewed
-                # again, and what its decision cannot cure, the text keeps.
-                # This second decision is read from the rows, and the rows
-                # prove it: what it blocks, and whether the code checked the
-                # fault or the word is the model's alone.
+            if reviewing.text_hash(plan, in_force) == review.manuscript_hash:
+                # The text in force is the very text the review read: the same
+                # text is not reviewed again, and what its decision cannot
+                # cure, the text keeps -- decided with every repair made, as
+                # the review job that finds these very words decides (a text
+                # back to earlier words included, whatever review its repairs
+                # answered). The rows prove the rest: what it blocks, and
+                # whether the code checked the fault or the word is the
+                # model's alone.
                 decision = flow.decide(
                     plan,
                     review,
@@ -610,6 +604,8 @@ def manuscript_state(trip) -> dict[str, Any]:
                     replan_limit=flow.replan_limit(),
                 )
                 settled = not decision.repairs and not decision.replan and decision.blocked is None
+            elif decision.repairs and flow.pending_repairs(decision, review, in_force):
+                settled = False  # the round is writing itself out
             else:
                 settled = False  # the text changed since: a further review is to come
             state["review"] = {
@@ -680,7 +676,7 @@ def approve(
     of the trip finds nothing here (404). A request sent again under its key
     is read under the lock of the trip and gets the answer that was kept.
     """
-    reviewing = _flow()[2]
+    flow, manuscript, reviewing = _flow()
     key = idempotency.key_of(idempotency_key)
     expected = idempotency.revision_of(expected_revision)
     ack_review = _acknowledged_review(acknowledge_review)
@@ -706,8 +702,10 @@ def approve(
                     {"revision": approved.revision.number},
                 )
             plan = current_plan(trip)
-            review = reviewing.latest_review(plan)
             state = manuscript_state(trip)
+            # The gate answers for the words in force: it follows the review
+            # of those words -- the state's own pick -- and binds that hash.
+            review = reviewing.review_of_words(plan, flow.manuscripts_in_force(plan))
             blocked = state.get("blocked")
             if blocked is not None and blocked["proven"]:
                 # A fault the code proved is not the owner's to acknowledge

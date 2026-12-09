@@ -360,6 +360,34 @@ def test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original(
     assert problems == [] and reviewing.prove(read.issues[0], source).proven is proven
 
 
+def test_a_quote_of_an_answer_another_unit_cites_is_no_invention(world, trip):
+    """The words of an answer another unit cites are no invention: what the
+    code compares a quotation with is every original the manuscript cites,
+    not only the answers the quoting text names."""
+    plan = written.sparse_plan()
+    for unit in plan["units"]:
+        if unit["local_id"] == "u01":
+            unit["source_refs"].append("answer:a05")
+        else:
+            unit["source_refs"].append("answer:a01")
+    book = written.Book(world, trip, plan, written.a_sparse_snapshot())
+    first = written.the_first()
+    first["blocks"][-1]["source_refs"] = [*first["blocks"][-1]["source_refs"], "answer:a05"]
+    story = written.the_second()
+    story["blocks"][0]["source_refs"] = ["answer:a01"]  # the quoting text cites a05 not
+    story["blocks"][1]["source_refs"] = ["answer:a01"]
+    story["blocks"][1]["text"] = QUOTE_SAID
+    write_the(book, u01=first, u02=story)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    assert A05 in source.originals  # the manuscript cites it, by the first unit
+    said = for_the(book, review(issue("invented_quote")))
+    found = reviewing.review_manuscript(book.trip, source, a_review(said))
+    [model_found] = [row for row in found.issues if row["origin"] == "model"]
+    assert (model_found["proven"], model_found["proof"]) == (False, None)
+    # The code says so on its own: the words are in an answer it compares with.
+    assert [row for row in found.issues if row["origin"] == "code"] == []
+
+
 def test_an_invented_quote_nobody_can_compare_is_the_reviewers_remark(world, trip):
     """A quote the text marks as exact is word for word in a cited answer (the
     writer's own check); the reviewer who calls it invented is not proven

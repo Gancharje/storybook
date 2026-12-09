@@ -56,7 +56,7 @@ from uuid import UUID
 from django.conf import settings
 
 from travelbook.core.clock import iso
-from travelbook.core.errors import conflict, unprocessable
+from travelbook.core.errors import ApiError, conflict, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET as PLAN_CHAR_BUDGET
 from travelbook.editorial.assembly import PlanInput, build_input
@@ -83,6 +83,7 @@ from travelbook.editorial.reviewing import (
     build_review_input,
     latest_review,
     review_manuscript,
+    review_of_words,
     review_result,
     text_hash,
 )
@@ -423,7 +424,14 @@ def _enqueue_review(trip, plan: EditorialPlan, *, answered: Review | None, in_fo
         after = last.number
     job = _enqueue(trip, REVIEW, {"plan_id": str(plan.id), "after": after}, plan.revision.number)
     if job.status == STALE:
-        jobs().retry(job.trip, job.id)
+        try:
+            jobs().retry(job.trip, job.id)
+        except ApiError:
+            # Another step's retry won the race: the job runs again already,
+            # and the runner refuses a second one. The ask goes with the job
+            # as the runner holds it now.
+            row = next(row for row in jobs().jobs_of(trip) if row["id"] == str(job.id))
+            job.status = row["status"]
     return job
 
 
@@ -432,7 +440,7 @@ def _round_pending(trip, plan: EditorialPlan, answered, units, in_force: Mapping
     its own: the review is asked for by the step that ends the round -- the
     last repair of it, or the write that completes the manuscript -- and
     never while one of the repairs the review asked for has no text yet."""
-    last = answered if answered is not None else latest_review(plan)
+    last = answered if answered is not None else review_of_words(plan, in_force)
     if last is None:
         return False
     earlier = decide(
@@ -835,7 +843,9 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     else:
         state = "done"
     # What the queued step is, the runner does not list: it is read from the
-    # newest job of each operation, in the order of the flow.
+    # newest job of each operation, in the order of the flow. A step the
+    # runner holds for a person is named as well: that is the one whose
+    # action -- the resume of the runner -- waits for them.
     step = running[0].get("operation") if running else None
     if step is None and queued:
         step = next(
@@ -843,6 +853,15 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
                 operation
                 for operation in OPERATIONS
                 if (latest.get(operation) or {}).get("status") == QUEUED
+            ),
+            None,
+        )
+    if step is None:
+        step = next(
+            (
+                operation
+                for operation in OPERATIONS
+                if (latest.get(operation) or {}).get("status") == PAUSED
             ),
             None,
         )

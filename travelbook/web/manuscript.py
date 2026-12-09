@@ -550,7 +550,7 @@ def manuscript_page(request, trip_id) -> HttpResponse:
             form.add_error(
                 None,
                 text["changed"]
-                if error.code == "conflict" and not error.details.get("reason")
+                if error.code == "conflict" and not (error.details or {}).get("reason")
                 else _words(error, text),
             )
         if refused is None:

@@ -767,6 +767,18 @@ def test_what_an_exact_quote_is():
     assert quotes.is_exact("бли\u00adны", "блины")
 
 
+@pytest.mark.parametrize(
+    "control",
+    ["\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"],
+)
+def test_each_bidirectional_control_is_refused(control):
+    """Each of the nine controls that can make text read other than it is:
+    written as an escape here, refused by the check there -- the records and
+    the texts keep none of them."""
+    assert checks.unstorable(f"до встречи{control}друг") == control
+    assert checks.unstorable("до встречи друг") is None
+
+
 def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
     assert quotes.excerpt_problem("блины", "$", []) is not None
     assert quotes.quote_problem("блины", "$", []) is not None
