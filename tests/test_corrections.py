@@ -9,6 +9,7 @@ itself. The request rows a correction excludes are written as the tests' own
 stand-in for the producers (PR-19 owns their lifecycle). No model is called.
 """
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -679,6 +680,73 @@ def test_the_overview_of_a_named_plan_names_the_cause(fresh):
     assert said["state"] == "stale"
     assert said["cause"] == "corrected"
     assert said["plan_id"] == str(plan.id)
+
+
+# --- What the reads cost (Q14) --------------------------------------------------------
+
+
+def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
+    """The requests a command excludes are read by one query, filtered by the
+    references (Q14): the count of queries does not grow with them."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    book = fresh
+    memory = memory_of(book, story_of(book))
+    request_of(
+        book.trip,
+        subject_ref=memory_ref(memory),
+        scope_ref=book.aliases["topic:food"],
+        source_refs=[book.uploads[0]],
+    )
+    with CaptureQueriesContext(connection) as first:
+        correct(book, memory_ref(memory))
+
+    other = Book(trips.create_trip(book.trip.owner, language="ru", consent=True)).begin()
+    memory = memory_of(other, story_of(other))
+    for _ in range(50):
+        request_of(
+            other.trip,
+            subject_ref=memory_ref(memory),
+            scope_ref=other.aliases["topic:food"],
+            source_refs=[other.uploads[0]],
+        )
+    with CaptureQueriesContext(connection) as second:
+        correct(other, memory_ref(memory))
+    assert len(second.captured_queries) == len(first.captured_queries)
+
+
+def test_the_named_plans_cost_the_same_whatever_the_plans(fresh):
+    """The plans a command named are read without loading every plan's
+    variants (Q14): the count of queries does not grow with the plans."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from travelbook.knowledge import planning
+
+    book = fresh
+    _memory, plan = a_memory_plan(book)
+    assert planning.in_force(book.trip) == plan  # one accepted plan in force
+    with CaptureQueriesContext(connection) as first:
+        corrections.invalidated_plans(book.trip)
+
+    revision = book.trip.revisions.get(number=book.trip.current_revision)
+    Plan.objects.bulk_create(
+        Plan(
+            trip=book.trip,
+            revision=revision,
+            status="accepted",
+            input_hash=f"{index:064x}",
+            model_call_ids=[str(uuid.uuid4())],
+            model_id="test-model",
+            prompt_version="a" * 64,
+            config_version="b" * 64,
+        )
+        for index in range(50)
+    )
+    with CaptureQueriesContext(connection) as second:
+        corrections.invalidated_plans(book.trip)
+    assert len(second.captured_queries) == len(first.captured_queries)
 
 
 # --- A command names the jobs it took stale (SN3) ----------------------------------

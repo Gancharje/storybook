@@ -21,6 +21,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Q
 
 from travelbook.catalog import registry
 from travelbook.catalog.models import (
@@ -319,6 +320,26 @@ def selectable(trip) -> list[ComponentRequest]:
     )
 
 
+def citing(trip, refs: Iterable[str]) -> list[ComponentRequest]:
+    """The requests of the trip that can still be chosen and name one of
+    ``refs`` -- as their subject, their scope, or among their sources: the
+    reach a command of the person reads (Q14). One query, filtered by the
+    references: not every selectable request loaded under the trip's lock,
+    whatever the requests number."""
+    named = sorted({ref for ref in refs if isinstance(ref, str)})
+    if not named:
+        return []
+    reach = Q()
+    for ref in named:
+        reach |= Q(subject_ref=ref) | Q(scope_ref=ref) | Q(source_refs__contains=[ref])
+    return list(
+        ComponentRequest.objects.filter(trip_id=trip.pk)
+        .filter(status__in=SELECTABLE)
+        .filter(reach)
+        .order_by("created_at", "pk")
+    )
+
+
 def exclude(trip, requests: Iterable[ComponentRequest]) -> int:
     """Take ``requests`` of this trip out of the book (PR-15): the status a
     command of the person leaves behind, written here, where the statuses of
@@ -372,6 +393,7 @@ __all__ = [
     "SELECTABLE",
     "TEXT_MAX_LENGTH",
     "add_text",
+    "citing",
     "create_checked_request",
     "create_request",
     "exclude",

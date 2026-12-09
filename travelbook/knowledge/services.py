@@ -32,6 +32,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import BooleanField, F, Func, Q, Value
 
 from travelbook.catalog import services as catalog
 from travelbook.catalog.refs import request_ref
@@ -39,7 +40,6 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
-    members,
     named,
     unstorable,
 )
@@ -800,7 +800,10 @@ def _memories_made_from(trip, ref: str, *, in_force: bool | None) -> list[Memory
 def plans_citing(trip, cited: Iterable[str]) -> list[Plan]:
     """The accepted plans of the interview that cite any of ``cited``: a funnel
     about one of them, or a member of a variant's drafts or photo choices that
-    names one. Deterministic: the order the plans were made in."""
+    names one. Deterministic: the order the plans were made in. Read by query,
+    filtered by the references (Q14): a funnel by its scope, the variants
+    through a match anywhere in their JSON -- the same few queries, whatever
+    the plans number, and no plan's variants loaded but the matching ones."""
     wanted = {item for item in cited if isinstance(item, str)}
     if not wanted:
         return []
@@ -811,26 +814,35 @@ def plans_citing(trip, cited: Iterable[str]) -> list[Plan]:
     )
     if not plans:
         return []
-    hits: set[int] = set()
-    funnels = list(Funnel.objects.filter(plan__in=plans).only("id", "plan_id", "scope_ref"))
-    plan_of_funnel = {funnel.id: funnel.plan_id for funnel in funnels}
-    for funnel in funnels:
-        if funnel.scope_ref in wanted:
-            hits.add(funnel.plan_id)
-    for variant in Variant.objects.filter(funnel__plan__in=plans):
-        document = {
-            "options": variant.options,
-            "guard_option_ids": variant.guard_option_ids,
-            "photo_ids": variant.photo_ids,
-        }
-        if any(
-            isinstance(value, str) and value in wanted
-            for _key, value, _where, _container, _draft in members(document)
-        ):
-            plan_id = plan_of_funnel.get(variant.funnel_id)
-            if plan_id is not None:
-                hits.add(plan_id)
+    hits = set(
+        Funnel.objects.filter(plan__in=plans, scope_ref__in=wanted).values_list(
+            "plan_id", flat=True
+        )
+    )
+    matches = Q()
+    for field in ("options", "guard_option_ids", "photo_ids"):
+        matches |= Func(
+            F(field),
+            Value(_json_path_of(wanted)),
+            function="jsonb_path_exists",
+            output_field=BooleanField(),
+        )
+    hits.update(
+        Variant.objects.filter(funnel__plan__in=plans)
+        .filter(matches)
+        .values_list("funnel__plan_id", flat=True)
+    )
     return [plan for plan in plans if plan.id in hits]
+
+
+def _json_path_of(wanted: set[str]) -> str:
+    """One sql/json path that matches a text carrying any of ``wanted`` at any
+    depth. A reference is a kind, a colon and an id -- nothing that would break
+    out of the string literal, and the two characters that could are escaped."""
+    alternatives = " || ".join(
+        '@ == "{}"'.format(ref.replace("\\", "\\\\").replace('"', '\\"')) for ref in sorted(wanted)
+    )
+    return f"$.** ? ({alternatives})"
 
 
 def named_refs_of(trip, record: Correction) -> set[str]:
@@ -940,23 +952,12 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     # What cites what left force: the requests that named the record, or that
     # hold a memory taken out of force as their subject, their scope, or among
     # their sources, can no longer be chosen. A protection and its withdrawal
-    # take nothing out of force (ADR-0044). Read through the catalog, and
-    # written by it (SN8).
+    # take nothing out of force (ADR-0044). Read through the catalog, by one
+    # query filtered by the references (Q14), and written by it (SN8).
     stopped: list[ComponentRequest] = []
     if changed:
-
-        def cited(asked, ref: str) -> bool:
-            return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
-
-        def reaches(asked, ref: str) -> bool:
-            return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
-
         gone = [str(refs.memory_ref(memory)) for memory in ordered]
-        stopped = [
-            asked
-            for asked in catalog.selectable(trip)
-            if cited(asked, named_ref) or any(reaches(asked, memory_named) for memory_named in gone)
-        ]
+        stopped = catalog.citing(trip, {named_ref, *gone})
         catalog.exclude(trip, stopped)
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
