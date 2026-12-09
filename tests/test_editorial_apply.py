@@ -192,14 +192,6 @@ def claimed(trip, *, payload=None) -> Job:
     return runner.claim(queued(trip, payload=payload).pk)
 
 
-def stand_in_job(trip) -> SimpleNamespace:
-    """A job as its handler sees it, for a test that holds the transaction
-    the handler refuses: no row is needed, for nothing of the handler runs."""
-    return SimpleNamespace(
-        id=uuid.uuid4(), trip=trip, revision=trip.current_revision, payload={}, attempts=1
-    )
-
-
 @pytest.fixture(autouse=True)
 def owners(trip, registry):
     """Stand-in owners for the kinds that have a real one: every record a
@@ -1147,22 +1139,6 @@ def test_the_handler_refuses_a_plan_the_validators_refuse_and_stores_nothing(tri
     with pytest.raises(ApiError) as caught:
         handle(claimed(trip))
     assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
-    assert EditorialPlan.objects.count() == 0
-
-
-def test_the_plan_handler_refuses_to_run_inside_a_transaction(trip):
-    """The runner holds no transaction around a handler (PR-05): a paid call
-    inside one would hold the row of the trip across the call. The handler
-    refuses itself before anything is asked of the model."""
-    asked = []
-
-    def completer(prompt, *, trip, job=None, schema=None, validate=None):
-        asked.append(prompt)
-        raise AssertionError("the model was asked")
-
-    with pytest.raises(RuntimeError, match="outside a transaction"), transaction.atomic():
-        plan_handler(completer, lambda *_: sparse())(stand_in_job(trip))
-    assert asked == []
     assert EditorialPlan.objects.count() == 0
 
 

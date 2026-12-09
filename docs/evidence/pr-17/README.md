@@ -485,4 +485,10 @@ files are byte-identical to the base (`git diff d5e0acb HEAD` over
 `test_architecture`, `test_editorial_jobs`, `test_jobs_worker`,
 `test_jobs_services`, `test_settings`, `test_budget_guard`,
 `test_budget_commands`, `test_gateway_config` is empty); they were not run
-here. full suite: not run locally, for CI.
+here -- CI is their proof, and CI's first run on the integration head
+(`809f259`) was red in `test_editorial_jobs` at the plan handler's guard,
+which was this lane's to carry: the guard went back to PR-16's lane in the
+fix round (section 12), and `travelbook/editorial/handlers.py` is
+byte-identical to the base again, while `test_editorial_apply.py` stands
+against it by the `transaction=True` marks of section 9 and one test fewer
+(the guard's). full suite: not run locally, for CI.
