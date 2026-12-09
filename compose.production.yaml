@@ -193,14 +193,26 @@ services:
     environment:
       <<: *app-environment
       DATABASE_URL: postgresql://travelbook_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in the environment file}@postgres:5432/travelbook
+      # The directory gunicorn 27 reads for the socket of its control server
+      # (_get_default_control_socket in gunicorn/config.py: XDG_RUNTIME_DIR,
+      # else $HOME/.gunicorn). Without it the fallback lands on the
+      # read-only root, and the release log carries an [Errno 30] -- the
+      # fifth smoke run served anyway, with that error in it (ruling N2).
+      XDG_RUNTIME_DIR: /run/gunicorn
     volumes:
       - private-media:/app/private-media
-    # The root is read-only, and nothing writes at the start of the service:
-    # the static files are carried by the image, collected at build time
-    # (ruling Y2). Scratch space comes from the tmpfs below.
+    # The root is read-only: the static files are carried by the image,
+    # collected at build time (ruling Y2), and what the service itself
+    # writes at its start -- gunicorn's heartbeat and control socket -- goes
+    # to the tmpfs below (ruling N2, ADR-0054).
     read_only: true
     tmpfs:
       - /tmp
+      # gunicorn's own files (ruling N2): the heartbeat of its workers and
+      # the socket of its control server, on a tmpfs of this container
+      # alone, mode 0700, owned by the application user of the image
+      # (uid 10001).
+      - "/run/gunicorn:mode=0700,uid=10001,gid=10001"
     depends_on:
       migrate:
         condition: service_completed_successfully

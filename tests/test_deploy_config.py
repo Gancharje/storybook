@@ -340,6 +340,52 @@ def test_every_place_the_worker_could_write_lies_on_a_mount_it_names(production)
     assert "private-media:/app/private-media" in service["volumes"]
 
 
+RUNTIME_TMPFS = "/run/gunicorn"
+
+
+def tmpfs_mounts(service) -> dict:
+    """The tmpfs of a service, target -> the whole entry (the short syntax of
+    the Compose file carries the options after the target, ``/x:mode=...``)."""
+    return {entry.split(":", 1)[0]: entry for entry in service["tmpfs"]}
+
+
+def test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names(production):
+    """Ruling N2 (the fifth run of the smoke): the web served, but gunicorn 27
+    logged ``[Errno 30] Read-only file system: '/home/travelbook/.gun...'`` --
+    its control server wants a socket, and the directory it reads for it
+    (``_get_default_control_socket`` in gunicorn/config.py 27.0.1) is
+    ``XDG_RUNTIME_DIR``, falling back to ``$HOME/.gunicorn`` on the read-only
+    root of the image. The heartbeat file of its workers is created in
+    ``worker_tmp_dir`` (``--worker-tmp-dir``, gunicorn/workers/workertmp.py),
+    which otherwise follows the system temporary directory. The compose file
+    pins both on one tmpfs of the web container: mode 0700, owned by the
+    application user."""
+    service = production["services"]["web"]
+    # The directory of the control server: the variable gunicorn 27 reads,
+    # pointed at the tmpfs of this service.
+    assert service["environment"]["XDG_RUNTIME_DIR"] == RUNTIME_TMPFS
+    # The heartbeat of the workers: the same directory, set on the command
+    # the image runs.
+    dockerfile = text_of("Dockerfile")
+    match = re.search(r'^CMD \["gunicorn"(.*?)\]$', dockerfile, re.MULTILINE | re.DOTALL)
+    assert match
+    arguments = re.findall(r'"([^"]+)"', match.group(1))
+    assert arguments[arguments.index("--worker-tmp-dir") + 1] == RUNTIME_TMPFS
+    # The tmpfs both live on: mode 0700, owned by the application user (the
+    # uid and group of the image), so nothing else of the container writes
+    # or reads there.
+    mounts = tmpfs_mounts(service)
+    options = dict(
+        piece.split("=", 1) for piece in mounts[RUNTIME_TMPFS].split(":", 1)[1].split(",")
+    )
+    assert options["mode"] == "0700"
+    assert options["uid"] == "10001" and options["gid"] == "10001"
+    # The fallback into the home is dead: no string of the web service names
+    # a path there.
+    for text in strings_of(service):
+        assert not text.startswith("/home/"), text
+
+
 def test_health_decides_what_starts_and_what_is_restarted(production):
     services = production["services"]
     for name in LONG_RUNNING:
@@ -392,24 +438,38 @@ def test_the_application_is_unprivileged_on_one_image_named_by_digest(production
         assert service["read_only"] is True, name
         assert "/tmp" in service["tmpfs"], name
         environments.append(service["environment"])
-    # The three services of the application differ in exactly one value: the
-    # role they connect to the database as. migrate and the backups are the
-    # owner; web and worker are the role of the application, which owns
-    # nothing (deploy/postgres/init/01-app-role.sh makes it).
+    # The three services of the application differ in the role they connect
+    # to the database as, and in nothing else of the shared environment:
+    # migrate and the backups are the owner; web and worker are the role of
+    # the application, which owns nothing (deploy/postgres/init/01-app-role.sh
+    # makes it).
     database_url = "DATABASE_URL"
-    owner_url = services["migrate"]["environment"][database_url]
+
+    def without_role(environment):
+        # XDG_RUNTIME_DIR is web's alone (ruling N2: only web runs gunicorn),
+        # named apart below.
+        return {
+            key: value
+            for key, value in {**environment, database_url: None}.items()
+            if key != "XDG_RUNTIME_DIR"
+        }
+
+    shared = without_role(services["migrate"]["environment"])
     for environment in environments:
-        without_role = {**environment, database_url: None}
-        for other in environments:
-            assert {**other, database_url: None} == without_role
-    assert owner_url.startswith("postgresql://travelbook:")
+        assert without_role(environment) == shared
+    assert set(services["web"]["environment"]) - set(services["worker"]["environment"]) == {
+        "XDG_RUNTIME_DIR"
+    }
+    assert "XDG_RUNTIME_DIR" not in services["migrate"]["environment"]
+    assert services["migrate"]["environment"][database_url].startswith("postgresql://travelbook:")
     for name in ("web", "worker"):
         url = services[name]["environment"][database_url]
         assert url.startswith("postgresql://travelbook_app:"), name
         assert "${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD" in url
     # The static files are carried by the image, collected at build time
-    # (ruling Y2): web mounts no tmpfs over them and writes nothing at its
-    # start; the root stays read-only.
+    # (ruling Y2): web mounts no tmpfs over them; what the service writes at
+    # its start -- gunicorn's heartbeat and control socket -- goes to the
+    # /run/gunicorn tmpfs (ruling N2), and the root stays read-only.
     assert "/app/staticfiles" not in services["web"].get("tmpfs", [])
     assert "tmpfs" not in services["postgres"]
     assert "tmpfs" not in services["redis"]

@@ -41,8 +41,10 @@ RUN mkdir -p /app/private-media /app/staticfiles \
     && chown travelbook:travelbook /app/private-media \
     && chmod 755 /app/deploy/entrypoint.sh
 # The static files of this exact code are collected at build time and carried
-# by the image (ruling Y2): the web process reads them and writes nothing at
-# its start. The start-up validation runs in every process, so the collection
+# by the image (ruling Y2): the web process reads them, and what it writes at
+# its start -- gunicorn's heartbeat and control socket -- goes to the tmpfs
+# the compose file mounts at /run/gunicorn (ruling N2). The start-up
+# validation runs in every process, so the collection
 # needs a signing key and a host; the key is generated for this one build,
 # signs no session and is carried in no layer of the image.
 RUN key="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" && \
@@ -57,5 +59,8 @@ ENTRYPOINT ["/app/deploy/entrypoint.sh"]
 # numbers and their reasons are in ADR-0054. --forwarded-allow-ips="*"
 # trusts the forwarded headers on every address of the Compose network,
 # which holds our containers only: the proxy overwrites them, and web
-# publishes no port.
-CMD ["gunicorn", "travelbook.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "1", "--timeout", "900", "--graceful-timeout", "30", "--forwarded-allow-ips", "*", "--access-logfile", "-", "--error-logfile", "-"]
+# publishes no port. --worker-tmp-dir keeps the heartbeat file of the
+# workers off the read-only root: it lives on the tmpfs the compose file
+# mounts at /run/gunicorn, where the socket of gunicorn's control server
+# goes too, through the XDG_RUNTIME_DIR of the web service (ruling N2).
+CMD ["gunicorn", "travelbook.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "1", "--timeout", "900", "--graceful-timeout", "30", "--forwarded-allow-ips", "*", "--worker-tmp-dir", "/run/gunicorn", "--access-logfile", "-", "--error-logfile", "-"]
