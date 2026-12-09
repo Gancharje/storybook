@@ -505,6 +505,27 @@ def test_the_state_of_a_stopped_interview_names_the_waiting_story(book):
     assert l4.extraction_state(book.trip)["pending"] == 1
 
 
+def test_an_answer_a_correction_covers_is_not_counted_as_waiting(book):
+    """An answer a correction covers before its extraction ran waits no more
+    (F3): the state of the page counts it the way a run does -- as covered --
+    and says ``pending 0``."""
+    from travelbook.knowledge import corrections
+
+    services.story(book.trip, text=STORY, idempotency_key=new_key())
+    payload = mine.payload_of(book)
+    [answer_ref] = [item["ref"] for item in payload["answers"]]
+    assert l4.extraction_state(book.trip)["pending"] == 1
+    corrections.create(
+        book.trip,
+        action="correct",
+        target_ref=answer_ref,
+        text="Мы уехали только утром",
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    assert l4.extraction_state(book.trip)["pending"] == 0
+
+
 # --- The boundary holds whatever the configuration says (A12 of the review) ----------
 
 

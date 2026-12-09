@@ -380,6 +380,28 @@ class Read:
         return input_hash(self.entries)
 
 
+def covered_refs(trip, refs: Iterable[str]) -> set[str]:
+    """The answers of ``refs`` that stand covered for a run of L4: an applied
+    extraction lists them, or a correction of the person names one -- a
+    ``correct`` (W2: the words the person overruled are not asked for again)
+    or an ``exclude`` (F1: nothing is paid on what the book may not use). One
+    read of each table. ``pending`` and ``extraction_state`` cover by it, so
+    that a run and the page say the same (F3)."""
+    applied = {
+        ref
+        for row in Extraction.objects.filter(trip_id=trip.id, status=APPLIED)
+        for ref in row.answer_refs
+    }
+    named_by_command = set(
+        Correction.objects.filter(
+            trip_id=trip.id,
+            action__in=(Correction.Action.CORRECT, Correction.Action.EXCLUDE),
+            target_ref__in=list(refs),
+        ).values_list("target_ref", flat=True)
+    )
+    return applied | named_by_command
+
+
 def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
     """What a run covers and is shown, read from the store: the answers of the
     boundary that no applied extraction lists and that no correction of the
@@ -394,11 +416,6 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
     answers = payload.get("answers") if isinstance(payload, Mapping) else None
     if not isinstance(answers, list):
         raise ValueError("an L4 job names the answers of its boundary in payload['answers']")
-    covered = {
-        ref
-        for row in Extraction.objects.filter(trip_id=trip.id, status=APPLIED)
-        for ref in row.answer_refs
-    }
     named: list[tuple[Ref, Mapping[str, Any]]] = []
     for item in answers:
         if not isinstance(item, Mapping) or not isinstance(item.get("ref"), str):
@@ -407,20 +424,13 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
         if ref.kind != "answer":
             raise ValueError(f"an L4 job covers answers, not {ref}")
         named.append((ref, item))
-    # An answer a correction of the person names is covered as it stands (W2):
-    # its words ride on the row of the command -- overruled by a ``correct``,
-    # or barred from the book by an ``exclude`` (F1) --, and this run must not
-    # pay for them. One query.
-    covered_by_command = set(
-        Correction.objects.filter(
-            trip_id=trip.id,
-            action__in=(Correction.Action.CORRECT, Correction.Action.EXCLUDE),
-            target_ref__in=[str(ref) for ref, _item in named],
-        ).values_list("target_ref", flat=True)
-    )
+    # What a run covers as it stands: no applied extraction lists the answer,
+    # and no correction of the person names it (W2, F1) -- one helper for the
+    # run and for the page (F3).
+    covered = covered_refs(trip, [str(ref) for ref, _item in named])
     entries = []
     for ref, item in named:
-        if str(ref) in covered or str(ref) in covered_by_command:
+        if str(ref) in covered:
             continue
         outcome = resolve(trip.id, ref, revision=revision)
         if outcome.ok:
@@ -1477,18 +1487,15 @@ def extraction_state(trip) -> dict[str, Any]:
     the operation -- ended or waiting, with what the person can do about it.
 
     What waits is what the newest boundary named and no applied extraction
-    lists: an answer given after the last boundary is not counted until the
-    boundary that ends its stage names it. Answers wait behind a failure only
-    while the failed run is the newest thing that happened and no attempt is
-    scheduled: a retry the runner has put on the clock keeps them merely
-    waiting, and a run that applied after the failure leaves nothing waiting
-    behind it."""
+    lists and no correction of the person names (F3: the run and the page
+    cover by the one read, ``covered_refs``): an answer given after the last
+    boundary is not counted until the boundary that ends its stage names it.
+    Answers wait behind a failure only while the failed run is the newest
+    thing that happened and no attempt is scheduled: a retry the runner has
+    put on the clock keeps them merely waiting, and a run that applied after
+    the failure leaves nothing waiting behind it."""
     from travelbook.jobs import services as jobs
 
-    applied = list(
-        Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at")
-    )
-    covered = {ref for row in applied for ref in row.answer_refs}
     newest = jobs.latest_of(trip, OPERATION)
     named = jobs.payload_of_latest(trip, OPERATION).get("answers")
     named_refs = [
@@ -1496,9 +1503,11 @@ def extraction_state(trip) -> dict[str, Any]:
         for item in (named if isinstance(named, list) else [])
         if isinstance(item, dict) and isinstance(item.get("ref"), str)
     ]
-    waiting = [ref for ref in named_refs if ref not in covered]
+    waiting = [ref for ref in named_refs if ref not in covered_refs(trip, named_refs)]
     last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at").first()
-    newest_applied = applied[-1] if applied else None
+    newest_applied = (
+        Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("-created_at").first()
+    )
     scheduled = newest is not None and newest["retry_after"] is not None
     failed = (
         len(waiting)
@@ -1560,6 +1569,7 @@ __all__ = [
     "configured_model",
     "constraints",
     "context_budget",
+    "covered_refs",
     "entry_of",
     "extraction_state",
     "find_applied",
