@@ -416,6 +416,52 @@ def test_no_private_shape_reaches_the_model_and_own_words_are_exempt(fresh):
     assert ("address", emptied[0]["id"]) in codes
 
 
+def test_an_address_is_named_in_the_shapes_the_web_writes_it(fresh):
+    """A bare host, a mailbox, and an address glued to a word of the person's
+    language are addresses all the same; the name of a file of the trip is
+    not (SN11)."""
+    book = fresh
+    answer_ref = story_of(book, "Мы жили у моря и писали друг другу.")
+    memory = memory_of(
+        book,
+        answer_ref,
+        summary="Пример: пример.рф и сайтhttps://files.example.com/photo, снимок.jpeg",
+        visual_constraints=["писали на info@example.com"],
+    )
+    built = snapshot.build(book.trip)
+    row = built.document["memories"][0]
+    assert row["summary"] == ""  # the host, the glued address: emptied
+    assert row["visual_constraints"] == [""]  # the mailbox: emptied
+    ref = str(knowledge_refs.memory_ref(memory))
+    codes = {
+        (item["code"], item["ref"], item["detail"])
+        for item in built.document["coverage"]["diagnostics"]
+    }
+    assert ("address", ref, "summary") in codes
+    assert ("address", ref, "visual_constraints[0]") in codes
+
+
+def test_a_private_shape_inside_an_object_is_walked_item_by_item():
+    """An object in a scanned field keeps its shape, and every text in it is
+    scanned: an object is never passed as it is (SN11)."""
+    key = storage.new_key(uuid.uuid4(), "original", "jpg")
+    placed = snapshot._Placed([])
+    carried = placed.scan({"город": key, "свет": "тихий"}, "memory:1", "payload")
+    assert carried == {"город": "", "свет": "тихий"}
+    assert placed.items == [{"code": "storage_key", "ref": "memory:1", "detail": "payload.город"}]
+
+
+def test_the_key_shape_is_the_storages_own():
+    """The scanner's grammar of a key is the storage's own (SN11): every key
+    the storage makes, of every category and every form, is found by it."""
+    owner = uuid.uuid4()
+    for category in sorted(storage.CATEGORIES):
+        for suffix in sorted(storage.SUFFIX_TYPES):
+            key = storage.new_key(owner, category, suffix)
+            storage.parse_key(key)  # the storage holds the key to be its own
+            assert snapshot._KEY_SHAPE.search(key) is not None, key
+
+
 def test_a_label_of_a_choice_is_scanned_like_the_plans_text(book):
     """A choice without typed words carries the labels the plan showed: the
     plan's text, scanned like every other text. The exemption from the scan is

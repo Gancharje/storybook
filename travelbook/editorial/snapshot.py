@@ -47,6 +47,7 @@ from typing import Any
 
 from travelbook.catalog import services as catalog
 from travelbook.contracts import loader
+from travelbook.core import storage
 from travelbook.core.errors import conflict
 from travelbook.core.refs import TRIP_CONTEXT
 from travelbook.interview import reading as interview_reading
@@ -61,17 +62,25 @@ from travelbook.trips import services as trips
 DOCUMENT_VERSION = 2
 SCHEMA = "l5_plan"
 
-# The shape of a key of the private storage, anywhere in a text: the grammar
-# of ``core.storage`` (a trip id, a category, a file id, a form), read loose
-# enough for any category and any form the storage may come to hold. A test
-# compares it with the keys the storage itself makes.
-_KEY_SHAPE = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r"/[a-z]+/"
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+"
+# The shape of a key of the private storage, anywhere in a text: the one
+# grammar of ``core.storage``, read loose enough for any category and any form
+# the storage may come to hold. A test compares it with the keys the storage
+# itself makes (SN11, SN15).
+_KEY_SHAPE = storage.KEY_SHAPE
+# The forms of a file the storage itself makes: a name that ends in one is a
+# file of the trip, not a host.
+_FILE_FORMS = "|".join(sorted(storage.SUFFIX_TYPES))
+# An address: a scheme with its target -- glued to a word of any language too
+# --, a host named as the web names them, with or without its scheme, and a
+# mailbox (SN11). A bare label of one part is no address: a sentence with dots
+# in it, and the name of a file of the trip, pass.
+_ADDRESS = re.compile(
+    rf"(?i)(?:https?|ftp)://\S+"  # a scheme, wherever it stands
+    rf"|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+"  # a host the web names itself
+    rf"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"  # a mailbox
+    rf"|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*"  # a bare host, last part letters
+    rf"\.(?!(?:{_FILE_FORMS})(?![a-z0-9]))[a-z]{{2,}}(?![a-z0-9])(?:/\S*)?"
 )
-# An address: a scheme with its target, or a host named as the web names them.
-_ADDRESS = re.compile(r"(?i)\b(?:https?|ftp)://\S+|\bwww\.[a-z0-9-]+(?:\.[a-z0-9-]+)+")
 
 
 def _private(text: str) -> str | None:
@@ -94,8 +103,9 @@ class _Placed:
 
     def scan(self, value: object, ref: str, field: str) -> Any:
         """The value as the document carries it: a text that carries a private
-        shape is emptied and named. Lists keep their shape, item by item;
-        numbers and booleans are not texts."""
+        shape is emptied and named. Lists and objects keep their shape, item by
+        item; numbers and booleans are not texts (SN11: an object is walked,
+        never passed as it is)."""
         if isinstance(value, str):
             code = _private(value)
             if code is not None:
@@ -104,6 +114,8 @@ class _Placed:
             return value
         if isinstance(value, list):
             return [self.scan(item, ref, f"{field}[{index}]") for index, item in enumerate(value)]
+        if isinstance(value, dict):
+            return {name: self.scan(item, ref, f"{field}.{name}") for name, item in value.items()}
         return value
 
 

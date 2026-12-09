@@ -46,6 +46,10 @@ _HEX = r"[0-9a-f]"
 _UUID = rf"{_HEX}{{8}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{12}}"
 # Matched over the whole key, and not with ``$``: that accepts a final newline.
 _KEY = re.compile(rf"({_UUID})/([a-z]+)/({_UUID})\.([a-z0-9]+)")
+# The one grammar of a key of the private storage, anywhere in a text: what a
+# scanner looks for when it must not put a key in front of a model (PR-15,
+# SN11). The same shape ``parse_key`` holds the line to.
+KEY_SHAPE = re.compile(rf"{_UUID}/[a-z]+/{_UUID}\.[a-z0-9]+")
 
 
 class InvalidKey(ValueError):
