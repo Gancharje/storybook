@@ -1017,7 +1017,12 @@ never run outside CI yet)*
 5 low) and the rulings of the Lead on it (K1–K10); then the second review of
 the branch (BLOCK: 8 high, 7 medium, 3 low) and its rulings S1–S16; then the
 third review (FIX FIRST: 2 high, 4 medium, 7 low, with CI red on the `test`
-and the `production-smoke` jobs) and its rulings Y1–Y12. This
+and the `production-smoke` jobs) and its rulings Y1–Y12; then the fifth
+round, on the CI run of this branch's head (run 48341590253: five jobs
+green, `production-smoke` red -- web healthy, the worker dead on the
+read-only root, an `[Errno 30]` of gunicorn's control server in the log,
+and a release verdict that did not name the cause) with the rulings N1–N4.
+This
 branch carries the
 independent part on the base of PR-03; the wiring to what PR-04 and PR-05
 later add (their ten variables, the reconciler's smoke delivery, the
@@ -1165,10 +1170,13 @@ numbers, so that the rebase does not reopen it.
 6. *Hardening (K8).* web, worker, migrate and caddy run with a read-only
    root; scratch space is tmpfs (/tmp everywhere). The static files are
    collected at BUILD time and carried by the image (Y2): the web process
-   reads them and writes nothing at its start -- the first run of the smoke
+   reads them, and the only things it writes at its start -- gunicorn's
+   heartbeat and control socket -- live on the tmpfs of item 9 since the
+   fifth round (before that round the service wrote nothing at its start;
+   the first run of the smoke
    job died with a permission denied writing the manifest into the tmpfs
    that stood on the static root, which is not writable by the application
-   user. The signing key the build-time collection needs (the start-up
+   user). The signing key the build-time collection needs (the start-up
    validation runs in every process) is generated inside that one RUN and
    carried in no layer. postgres and redis do NOT run read-only, on purpose and named
    here: the entrypoints of their official images rewrite their data and
@@ -1236,7 +1244,59 @@ numbers, so that the rebase does not reopen it.
    client; the rebase onto main pins the codes of the real endpoints the
    same way. A test pins that the static files are carried by the image and
    that neither the entry point nor the compose file writes anything at the
-   start of web (Y2).
+   start of web (Y2) -- as it was from that round to the fifth, which moved
+   gunicorn's own files onto a tmpfs and trued this sentence (N4, item 9).
+9. *The writable map of the stack (N1–N3, the fifth round).* Every place the
+   application services open for writing is named here; a path a service
+   writes lies on a mount the compose file names, or the write does not
+   happen.
+   - *worker -- nothing on the image root, nothing in the home of its user.*
+     The `-S celery.beat.Scheduler` of the fourth round was read by
+     `celery worker` as its `--statedb` (the state-database path; in
+     celery/bin/worker.py of Celery 5.7 the flag that names the scheduler
+     class of the embedded beat is `--scheduler`), so the worker silently
+     carried a persistent state database and died opening its shelve file
+     in the read-only working directory -- the red `production-smoke` run.
+     The command now names the scheduler class properly
+     (`--scheduler celery.beat.Scheduler`: the in-memory scheduler of
+     celery.beat, whose `sync` writes nothing) and the state database stays
+     OFF on purpose (N1): it keeps only revoked task ids between restarts,
+     and nothing of this stack revokes across one. A schedule file is not
+     written either: the schedule entries come from the settings at every
+     start, and what beat books about their last run lives in memory. What
+     stays writable in the worker: `/tmp` on a tmpfs (scratch) and
+     `private-media` (the named volume of the private files).
+   - *web -- the two files gunicorn writes at its start on one tmpfs of its
+     container.* `/run/gunicorn`, mode 0700, owned by the application user
+     (uid 10001), carries the heartbeat of the workers
+     (`--worker-tmp-dir /run/gunicorn` on the command of the image --
+     gunicorn/workers/workertmp.py creates it in `worker_tmp_dir`) and the
+     socket of the control server (`XDG_RUNTIME_DIR=/run/gunicorn` in the
+     environment of the web service -- the directory gunicorn 27 reads
+     first, `_get_default_control_socket` in gunicorn/config.py; without it
+     the fallback is `$HOME/.gunicorn`, the `[Errno 30]` the red run
+     carried in its log while web served, ruling N2).
+   - *migrate* -- nothing beyond the tmpfs scratch. postgres and redis keep
+     the map of items 1 and 6 (their data on their volumes, the entrypoints
+     rewrite their directories), caddy keeps its two volumes; the helper
+     container of the private files keeps `/tmp` and the volume, in both
+     modes (S16).
+   - *The report of a failed release names its cause (N3).* When a service
+     of the new release did not stay up, the verdict of deploy.sh names it
+     ("...: worker did not stay up") and its last lines are printed under
+     its name before the verdict. The containers are found by the labels of
+     Compose; a one-shot migrate that ended with 0 is not an outage; a
+     service that never got a container is not named, for it never ran and
+     `stack_state` shows the empty list.
+   Tests: `test_the_worker_is_its_own_beat_without_a_file_scheduler`
+   (rewritten to the correct behaviour -- the fourth round's form enshrined
+   the `-S` flag), `test_every_place_the_worker_could_write_lies_on_a_mount_it_names`,
+   `test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names`,
+   `test_a_failed_release_names_the_service_that_died_and_its_last_lines`
+   -- each RED first against the head the round started from. What only CI
+   can prove: the worker comes up and stays up on the new command, Compose
+   accepts the options of the tmpfs short syntax, and the stack serves with
+   no `[Errno 30]` in its log.
 
 **Consequences.** The restore of an older backup onto a newer release works,
 and the smoke job rehearses it on CI with a synthetic state, together with a

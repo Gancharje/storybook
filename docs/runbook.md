@@ -160,7 +160,9 @@ Releases are made by the workflow, not on the server.
    backup is verified and encrypted. The release is recorded for the rollback.
 3. **The first release** is the same command. There is no data to lose yet, so
    no backup is read, and there is no previous release to return to: if the
-   checks fail, the stack is left as it is and the cause is in its logs
+   checks fail, the stack is left as it is, the verdict names the service
+   that did not stay up and prints its last lines, and the rest of the
+   picture is in its logs
    (`docker compose -f compose.production.yaml ps`, `logs`).
 4. **When a release fails** on a server that already served: the script puts
    the previous release back at once and says so. Migrations the failed release

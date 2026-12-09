@@ -1,13 +1,15 @@
 # PR-35 evidence
 
-The four fix rounds on the independent part of PR-35, on the branch
+The five fix rounds on the independent part of PR-35, on the branch
 `tb/pr-35-deployment-config`, base `b4a8619` (PR-03), review
 `zcode-env/reviews/pr-35-review-v1.md` (BLOCK: 7 high, 12 medium, 5 low) with
 the rulings K1–K10, review `zcode-env/reviews/pr-35-review-v2.md`
-(BLOCK: 8 high, 7 medium, 3 low) with the rulings S1–S16, and review
+(BLOCK: 8 high, 7 medium, 3 low) with the rulings S1–S16, review
 `zcode-env/reviews/pr-35-review-v3.md` (FIX FIRST: 2 high, 4 medium, 7 low,
 with CI red on the `test` and the `production-smoke` jobs) with the rulings
-Y1–Y12. Commands ran on the
+Y1–Y12, and the fifth round on the CI run of the fourth round's head
+(`4010eab`, run 48341590253: five jobs green, `production-smoke` red — the
+worker dead on the read-only root) with the rulings N1–N4. Commands ran on the
 development machine (Windows x64, Git Bash, no Docker, no Make, no Caddy —
 ADR-0013) on 2026-12-08 and 2026-12-09, through the lane wrapper
 (`lanes/t.sh deploy …`, database `lane_deploy`). Nothing here contains
@@ -222,7 +224,9 @@ static root. What each ruling closed, with its commit and its test:
 - Y2 (the web container could not write its static root): `1e42a5d` — of the
   two options the ruling named, the preferred one: the static files are
   collected at BUILD time and carried by the image, so the web service
-  writes nothing at its start; the entry point keeps only the worker's
+  wrote nothing at its start (from the fifth round on it writes gunicorn's
+  heartbeat and control socket, on a tmpfs — see the fifth round below);
+  the entry point keeps only the worker's
   `migrate --check`, and the compose file mounts no tmpfs on the static
   root. The signing key the build needs (the start-up validation runs in
   every process) is generated inside that one RUN and carried in no layer.
@@ -305,11 +309,69 @@ static root. What each ruling closed, with its commit and its test:
 - Y12 (the records): this commit — ADR-0054 carries the mechanics of the
   round, PROGRESS.md the commands and the counts, this file the closure.
 
-## 5. Commands (final state of the fourth round)
+## 5. The fifth round (the red `production-smoke` run on the fourth round's head, rulings N1–N4)
+
+CI on `4010eab`, run 48341590253: five jobs green, `production-smoke` red.
+The web container came up healthy (Y2 holds), then the release failed: the
+worker died opening its persistent state database on the read-only root
+(`_gdbm.error: [Errno 30] Read-only file system: 'celery.beat.Scheduler'`),
+gunicorn 27 logged `[Errno 30] Read-only file system: '/home/travelbook/.gun…'`
+for its control server while serving, and the verdict of the release script
+was only "there is no previous release to return to … to see why".
+
+- N1 (HIGH — the worker died on the read-only root): `a62efed` — the cause
+  is in Celery's own CLI: in `celery worker` (celery/bin/worker.py of the
+  installed Celery 5.7) the `-S` flag is `--statedb`, the path of the
+  worker's state database, so the fourth round's `-S celery.beat.Scheduler`
+  silently switched the state database ON and the shelve file it opened in
+  the read-only working directory is what killed the worker. The flag that
+  names the scheduler class of the embedded beat is `--scheduler`; the
+  command now reads `celery … worker -B --scheduler celery.beat.Scheduler
+  -l INFO` and the state database stays off on purpose (it keeps only
+  revoked task ids between restarts, and nothing of this stack revokes
+  across one); the in-memory scheduler writes no schedule file, so the
+  worker opens nothing on the image root. Tests, RED first against
+  `4010eab`:
+  `test_the_worker_is_its_own_beat_without_a_file_scheduler` (rewritten to
+  the correct behaviour — the fourth round's form enshrined the `-S` flag)
+  and `test_every_place_the_worker_could_write_lies_on_a_mount_it_names`
+  (new; pins the command whole, for the state database of the fourth round
+  was a relative name no path-scan catches).
+- N2 (MEDIUM — gunicorn's own files): `82e2993` — the directory gunicorn 27
+  reads for its control server is `XDG_RUNTIME_DIR`
+  (`_get_default_control_socket` in gunicorn/config.py; the fallback is
+  `$HOME/.gunicorn`), and the heartbeat file of its workers is created in
+  `worker_tmp_dir` (gunicorn/workers/workertmp.py). The compose file pins
+  both on one tmpfs of the web container: `XDG_RUNTIME_DIR=/run/gunicorn`
+  in the environment of web, `--worker-tmp-dir /run/gunicorn` on the
+  command of the image, and the tmpfs `/run/gunicorn:mode=0700,uid=10001,
+  gid=10001` (the uid of the application user). The environment of web and
+  worker now differs in one documented value (only web runs gunicorn);
+  the test of the three services was rewritten for that. Test, RED first:
+  `test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names`.
+- N3 (MEDIUM — the verdict named no cause): `dad0682` — before the verdict,
+  `release_failed` asks `services_not_up` (containers found by the labels
+  of Compose, as the smoke job finds them): a long-running service that is
+  not running or not healthy, the one-shot migrate that did not end with 0;
+  each named service has its last 20 log lines printed under its name, and
+  the verdict names it: "ERROR: the release failed and there is no previous
+  release to return to: worker did not stay up." A service that never got a
+  container is not named (it never ran; `stack_state` shows the list).
+  Test, RED first, on the stand-in harness of Y5/Y6 with a container that
+  died while the stack was failing the wait
+  (`test_a_failed_release_names_the_service_that_died_and_its_last_lines`):
+  it asserts the verdict names the worker and NOT web, and that the
+  worker's log lines were asked for.
+- N4 (the records): this commit — ADR-0054 item 9 (the writable map of the
+  stack) and the trued sentences of items 6 and 8, the runbook's first
+  release step, the docstrings the fifth round made untrue, PROGRESS.md and
+  this file true for the final head.
+
+## 6. Commands (final state of the fifth round)
 
 ```
 bash lanes/t.sh deploy tests/test_deploy_config.py -q -p no:cacheprovider
-110 passed, 4 skipped (flock absent locally)          exit 0
+113 passed, 4 skipped (flock absent locally)          exit 0
 python -m ruff check .                                exit 0
 python -m ruff format --check .                       exit 0 (169 files)
 DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_deploy \
@@ -323,9 +385,12 @@ bash -n deploy/*.sh deploy/postgres/init/01-app-role.sh   exit 0
 
 The full suite is not run locally (the amended rule of 2026-12-08): the Lead
 runs it in CI, together with the `production-smoke` job — which on this
-branch must get past the health of web (the subject of Y2), the upload step
-with its pinned codes (Y11), and the release, backup, restore, second
-release and rollback of the rehearsal. The build of the image (Y2's
-collectstatic at build time) runs in the `docker` job of CI only; this
-machine has no Docker (ADR-0013), so neither the build nor the smoke was
-run here.
+branch must get past the health of web (the subject of Y2), the worker's
+start on `--scheduler` and its steady state with the state database off (the
+subject of N1), the gunicorn files on their tmpfs with no `[Errno 30]` in
+the log (N2), the verdict of the rehearsed failed release naming its cause
+(N3), the upload step with its pinned codes (Y11), and the release, backup,
+restore, second release and rollback of the rehearsal. The build of the
+image (Y2's collectstatic at build time) runs in the `docker` job of CI
+only; this machine has no Docker (ADR-0013), so neither the build nor the
+smoke was run here.

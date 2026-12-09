@@ -479,10 +479,12 @@ def test_the_static_files_are_carried_by_the_image_and_written_by_nobody():
     """Ruling Y2 (the red ``production-smoke`` job): the tmpfs mounted at the
     static root is not writable by the application user, and the first start
     of web died collecting into it. The image carries its static files
-    instead: they are collected at build time, into the image, and neither
-    the entry point nor the web service writes anything at start. The signing
-    key the collection needs (the start-up validation runs in every process)
-    is generated for that one build and carried in no layer."""
+    instead: they are collected at build time, into the image, and the entry
+    point writes nothing at start. (Until the fifth round the web service
+    wrote nothing at start either; since N2 it writes gunicorn's heartbeat
+    and control socket, on the /run/gunicorn tmpfs.) The signing key the
+    collection needs (the start-up validation runs in every process) is
+    generated for that one build and carried in no layer."""
     dockerfile = text_of("Dockerfile")
     build = dockerfile[dockerfile.index("COPY . /app") : dockerfile.index("USER travelbook")]
     assert "collectstatic --noinput --clear" in build
