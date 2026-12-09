@@ -782,3 +782,82 @@ No new runtime dependency, no live model call, no network call, no spending.
 No database `connection timeout expired` and no ordering flake was met. The
 full suite is not run on this computer (the rule of 2026-12-08 22:10); the
 Lead pushes the head and reads CI.
+
+## 14. The round of the CI finding (2026-12-10, run 48414494780 on `b8560e6`)
+
+CI on the sixth round's head: 2 failed, 2584 passed, 3 skipped, the other five
+jobs green. The two red are
+`tests/test_interview_effects.py::test_a_draft_that_no_longer_names_a_record_
+refuses_the_whole_answer` and `::test_what_an_earlier_draft_made_is_taken_
+back_when_a_later_one_is_refused`, both `PlanningBlocked` with the cause
+`corrected` (`travelbook/knowledge/planning.py:691`, `raise
+PlanningBlocked("corrected")` in `barrier`) -- the same two were red on the
+fifth round's head `d058df0` (run 48401343457).
+
+**The finding.** The file is PR-11's, untouched since `ee0bef1`; the cause
+entered with the fourth round's W1 (`8d6e673`), which added the trip's
+inactive memories to what the commands of the person name
+(`named_refs_of_trip`, `travelbook/knowledge/services.py:962`, through
+`memories_out_of_force`, services.py:887). The tests' helper `excluding`
+(`tests/test_interview_effects.py:452` of that head) wrote
+`Memory.objects.filter(pk=...).update(active=False)` directly -- a state the
+services cannot write (`invalidate` is the only writer of the flip, and it
+writes a `Correction` row beside it), which the W1 read answers with "a
+command of the person named it". The drafts of the two staged options name the
+memory, so `plans_citing` matches the plan (`travelbook/knowledge/
+services.py:822-839`), `invalidated_plans` names it
+(`travelbook/knowledge/corrections.py:275-286`), and the barrier refuses the
+screen and the answer with `corrected` (`travelbook/interview/services.py:562,
+884`) before the `invalid_contract` refusal can be reached.
+
+**The road.** The tests' staging is what aged, not the code: every
+production state answers the read as W1 states it, and the staging's own
+premise -- "the plan made while it existed is still the plan in force (a plan
+is known by the topics of the trip, not by its memories)", the helper's
+docstring at that head -- is superseded by W1 (a plan about a memory taken out
+of force stands in force no more, `decisions.md` 1826-1838). No staging
+through the services can keep the drafts naming the memory with the plan in
+force: the plan's options carry the drafts, so any plan that still names the
+memory is named itself (the W3 read folds the whole trip), and `planning.
+validate` refuses a new plan whose drafts name what the person excluded (L2,
+`travelbook/knowledge/planning.py:416-419`). The tests were re-staged with
+the record that leaves force outside the named set: a request of the trip
+that cited the memory (the stand-in row the corrections' own tests write,
+`tests/test_corrections.py:397-417`) stands `excluded` by the closure of a
+real `exclude` of the story (`catalog.citing` + `catalog.exclude`,
+`travelbook/catalog/services.py:343-355`), and the drafts name that request.
+The plan cites none of what the command took, stays in force, and the answer
+is refused by the store as before: `record_claim` and `create_request` read
+the request as no longer in force (`travelbook/catalog/refs.py:26`,
+`status != EXCLUDED`). Every assertion is kept verbatim: the 422
+`invalid_contract`, the option id, the paths `$.subject_ref` and
+`$.options[0].request_drafts[0].subject_ref`, `current(book) is not None`,
+and the unchanged counts. The helper `excluding` is gone (its premise is the
+thing that aged); the `Memory` import went with it.
+
+Commands (through the lane wrapper, against `lane_b15`; the minimum local
+proof, this round's two tests only):
+
+```
+bash lanes/t2.sh B15 tests/test_interview_effects.py \
+     -k "draft_that_no_longer_names or earlier_draft_made" -q
+2 failed, 23 deselected (before the re-stage; the red line is the
+`PlanningBlocked` above)                              exit 0
+bash lanes/t2.sh B15 tests/test_interview_effects.py \
+     -k "draft_that_no_longer_names or earlier_draft_made" -q
+2 passed, 23 deselected (after the re-stage)          exit 0
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py -> OK (35 tests)          exit 0
+python -I tools/check_engineering_kit.py .    -> engineering kit: PASS  exit 0
+```
+
+Commit of the round: `8a5babf` (the two tests re-staged; this section and
+`PROGRESS.md` are the records commit). The wider files and the full suite:
+CI.
