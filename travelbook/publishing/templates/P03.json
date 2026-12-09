@@ -1,0 +1,91 @@
+{
+  "version": "2",
+  "id": "P03",
+  "family": "service",
+  "description": "Служебная страница книги: колофон или одна строка выходных данных; никакой главы она не открывает",
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "kinds": [],
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "credits",
+          "rect_mm": [
+            22,
+            128,
+            136,
+            76
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            22,
+            168,
+            136,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            22,
+            118,
+            158,
+            122
+          ],
+          "decor_type": "D08"
+        },
+        {
+          "id": "stamp",
+          "kind": "stamp",
+          "rect_mm": [
+            130,
+            60,
+            158,
+            88
+          ],
+          "decor_type": "D05"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "colophon",
+      "slots": [
+        "credits"
+      ]
+    },
+    {
+      "id": "imprint",
+      "slots": [
+        "edition"
+      ]
+    }
+  ]
+}

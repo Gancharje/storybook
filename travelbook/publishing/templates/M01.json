@@ -1,0 +1,192 @@
+{
+  "version": "2",
+  "id": "M01",
+  "family": "map",
+  "description": "Схематическая карта с заметками; без известной географии остаётся текст маршрута, и карта печатается без заметок",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            38
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "map",
+          "rect_mm": [
+            30,
+            64,
+            120,
+            92
+          ],
+          "accepted_pairs": [
+            [
+              "V11",
+              "map"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain"
+        },
+        {
+          "id": "map_cap",
+          "rect_mm": [
+            30,
+            158,
+            120,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "map"
+        },
+        {
+          "id": "notes",
+          "rect_mm": [
+            14,
+            176,
+            152,
+            38
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            14,
+            178,
+            152,
+            36
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        },
+        {
+          "id": "places",
+          "rect_mm": [
+            30,
+            64,
+            120,
+            150
+          ],
+          "accepted_pairs": [
+            [
+              "T02",
+              "intro"
+            ],
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            59,
+            166,
+            63
+          ],
+          "decor_type": "D08"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "with_notes",
+      "slots": [
+        "title",
+        "map",
+        "map_cap",
+        "notes"
+      ]
+    },
+    {
+      "id": "map_only",
+      "slots": [
+        "title",
+        "map",
+        "map_cap",
+        "edition"
+      ]
+    },
+    {
+      "id": "places_only",
+      "slots": [
+        "title",
+        "places"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,231 @@
+{
+  "version": "2",
+  "id": "S07",
+  "family": "story",
+  "description": "Продолжение истории: длинный одобренный текст без новой темы, по выбору с цитатой, репликой или персонажем",
+  "kinds": [
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "continuation_plain",
+          "rect_mm": [
+            22,
+            58,
+            136,
+            156
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        },
+        {
+          "id": "continuation_quote",
+          "rect_mm": [
+            22,
+            58,
+            136,
+            84
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        },
+        {
+          "id": "continuation_speech",
+          "rect_mm": [
+            22,
+            58,
+            136,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        },
+        {
+          "id": "continuation_narrow",
+          "rect_mm": [
+            22,
+            58,
+            90,
+            156
+          ],
+          "accepted_pairs": [
+            [
+              "T07",
+              "story"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        },
+        {
+          "id": "quote",
+          "rect_mm": [
+            22,
+            152,
+            136,
+            62
+          ],
+          "accepted_pairs": [
+            [
+              "T06",
+              "quote"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "quote"
+        },
+        {
+          "id": "speech",
+          "rect_mm": [
+            22,
+            174,
+            136,
+            40
+          ],
+          "accepted_pairs": [
+            [
+              "T08",
+              "speech"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "episode"
+        },
+        {
+          "id": "character",
+          "rect_mm": [
+            118,
+            70,
+            48,
+            72
+          ],
+          "accepted_pairs": [
+            [
+              "V05",
+              "detail"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "character_cap",
+          "rect_mm": [
+            118,
+            146,
+            48,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "character"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            50,
+            166,
+            54
+          ],
+          "decor_type": "D08"
+        },
+        {
+          "id": "arrow",
+          "kind": "arrow",
+          "rect_mm": [
+            128,
+            28,
+            160,
+            44
+          ],
+          "decor_type": "D01"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "plain",
+      "slots": [
+        "continuation_plain"
+      ]
+    },
+    {
+      "id": "with_quote",
+      "slots": [
+        "continuation_quote",
+        "quote"
+      ]
+    },
+    {
+      "id": "with_speech",
+      "slots": [
+        "continuation_speech",
+        "speech"
+      ]
+    },
+    {
+      "id": "with_character",
+      "slots": [
+        "continuation_narrow",
+        "character",
+        "character_cap"
+      ]
+    }
+  ]
+}

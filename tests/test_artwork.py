@@ -19,6 +19,7 @@ materialization repeats here.
 import inspect
 import json
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1273,15 +1274,55 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
 # --- Reachability ---------------------------------------------------------------
 
 
-def test_the_reachability_report_says_not_evaluated_and_never_ready():
-    # There is no argument by which it could say anything else.
-    assert list(inspect.signature(reachability.report).parameters) == []
-    report = artwork.reachability_report()
-    assert (report["evaluated"], report["status"]) == (False, "not_evaluated")
-    assert [entry["type"] for entry in report["types"]] == list(registry.entries())
-    assert {entry["status"] for entry in report["types"]} == {"not_evaluated"}
+def test_the_reachability_report_evaluates_the_rows_it_is_handed():
+    """The stub is gone (PR-25, review G3): the report is evaluated from
+    the fixed template library's slot coverage, which publishing derives
+    and the caller hands in -- artwork imports no publishing module, so
+    the rows travel by value and are published unchanged."""
+    from travelbook.publishing import slot_coverage
+
+    rows = slot_coverage.evaluations()
+    report = reachability.report(rows)
+    assert (report["evaluated"], report["status"]) == (True, "evaluated")
+    assert [entry["type"] for entry in report["types"]] == sorted(registry.entries())
     assert len(report["types"]) == 39
-    words = json.dumps(report).lower()
-    for claim in ("ready", "supported", "reachable", "available", "conditional", "satisfied"):
-        assert claim not in words, claim
-    assert reachability.NOT_EVALUATED == "not_evaluated"
+    assert {entry["status"] for entry in report["types"]} <= set(reachability.STATUSES)
+    assert report["types"] == list(rows)  # published unchanged, nothing decided here
+    # the service is the same wrapper
+    assert artwork.reachability_report(rows) == report
+
+
+def test_an_unevaluated_combination_answers_not_evaluated():
+    """K7 (4): the flag is derived from the rows -- a report of no rows at
+    all, or of a row whose status the coverage definitions do not name, is
+    no evaluation and says so, with the rows still published unchanged."""
+    empty = reachability.report(())
+    assert (empty["evaluated"], empty["status"]) == (False, "not_evaluated")
+    assert empty["types"] == []
+    bad = [
+        {
+            "type": "T01",
+            "production": "text",
+            "status": "maybe",
+            "slots": "-",
+            "gates": "-",
+            "note": "",
+        }
+    ]
+    report = reachability.report(bad)
+    assert (report["evaluated"], report["status"]) == (False, "not_evaluated")
+    assert report["types"] == bad  # published unchanged even when not evaluated
+
+
+def test_the_reachability_report_agrees_with_the_committed_coverage_report():
+    """Line by line: the report the production code serves and the committed
+    evidence file say the same thing, so neither can drift."""
+    from travelbook.publishing import slot_coverage
+
+    committed = (
+        (Path(__file__).parent.parent / "docs" / "evidence" / "pr-25" / "coverage-report.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    report = artwork.reachability_report(slot_coverage.evaluations())
+    assert [slot_coverage.line(entry) for entry in report["types"]] == committed

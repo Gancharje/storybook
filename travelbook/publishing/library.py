@@ -11,6 +11,14 @@ token the plan fills with words, never the words), decorations owned by the
 template (its id and its ``style_version``). The handoff file itself stays a
 baseline outside the production code and is not read here.
 
+Since PR-25 a slot may name ``source_window``, the part of the source it
+shows as fractions of it, and ``same_asset_as``, the id of the slot whose
+component it shows: the facing-page panorama is ONE component seen through
+TWO authored windows, and the windows, not the loader, leave out what would
+land in the fold. A decoration may name its catalogue type (``decor_type``,
+D01..D08); the drawing stays template-owned. A template of the service and
+padding families declares no unit kind.
+
 A document is read once through the strict schema beside the files and then
 through the rules of this module; a document that breaks one of them is
 refused at load, each refusal a ``TemplateProblem`` with a stable code, the
@@ -31,6 +39,11 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_target_missing``, ``same_scope_target_missing``,
 ``same_memory_target_missing``, ``memory_group_conflict``,
 ``same_subject_cycle``, ``memory_subject_conflict``,
+``bad_source_window``, ``same_asset_target_missing``, ``same_asset_needs_window``,
+``overlapping_source_windows``, ``source_window_aspect``,
+``bad_decor_type``, ``bad_decor_kind``, ``decor_z_authored``, ``decor_z_missing``,
+``decor_needs_box``, ``frame_too_tight``,
+``service_kind_refused``, ``kinds_missing``,
 ``label_not_text``, ``label_not_over_generated``, ``label_does_not_fit``,
 ``empty_variant``, ``wrong_kind_member``, ``missing_template_file``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
@@ -50,6 +63,7 @@ authored, and what the planner may do with them is another module's question.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -58,6 +72,7 @@ from types import MappingProxyType
 
 from jsonschema import Draft202012Validator
 
+from travelbook.artwork.decor.library import DECORS
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity
@@ -80,11 +95,17 @@ VERSION = "2"
 GOLDEN_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
 # The ten pages PR-24 adds around them (PR-24.md; spec/04 line 32).
 PR24_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
-# The must-carry list of ALL TWENTY documents the packaged library holds: a
-# file missing from it stops the start (L-k of the third review; D1 of the
-# fourth -- the refusal covered the golden ten only, so without A04.json the
-# application started and ``template("A04")`` was None).
-MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS
+# The eleven pages PR-25 adds (PR-25.md; spec/04 line 32): the story
+# continuation S07 and the two-page story S08, the evaluation pages I02P and
+# I03P, the map page M01, the artifact collage D01P and the book pages
+# P01-P05 (opening, closing, service, padding, facing-page panorama).
+PR25_IDS = ("S07", "S08", "I02P", "I03P", "M01", "D01P", "P01", "P02", "P03", "P04", "P05")
+# The must-carry list of ALL THIRTY-ONE documents the packaged library
+# holds: a file missing from it stops the start (PR-25's reviews: L-k of
+# the third, D1 of the fourth, N1 of the fifth -- the refusal covered the
+# golden ten only at first, then the golden and PR-24's twenty, so without
+# S08.json the application started and ``template("S08")`` was None).
+MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS + PR25_IDS
 STYLES_VERSION = "1"
 PAGE_SIDES = ("left", "right", "either", "spread")
 DENSITIES = ("low", "medium", "high")
@@ -93,6 +114,40 @@ UNIT_KINDS = ("opening", "topic", "episode", "episode_group", "closing")
 # What a ``section`` token may name: the scope a plan fills in, never a label
 # a template hardcodes.
 SECTION_TOKENS = ("topic", "episode")
+# The families whose pages are the book's own service, counted separately
+# from the narrative units (spec/04 line 39): they declare no unit kind.
+SERVICE_FAMILIES = ("service", "padding")
+# The one family an empty variant is a choice of: the padding page of P04
+# selects nothing by design, and the same declared-empty variant on any
+# content template is refused (the merge ruling MG1; PR-24's
+# ``empty_variant`` everywhere else).
+PADDING_FAMILY = "padding"
+# The catalogue's aspect ranges, parsed from ``format_geometry`` ("2:1-4:1"
+# and kin; a type whose geometry names no range -- I05, "the slot's own
+# geometry" -- is checked against none). The aspect a window implies for the
+# WHOLE source is the slot's aspect divided by the window's: a window that
+# shows half the width of a slot 152 by 108 implies a source of 304 by 108.
+_WINDOW_RANGE = re.compile(r"(\d+)\s*:\s*(\d+)\s*[–-]\s*(\d+)\s*:\s*(\d+)")
+# The decoration types and their fixed layers have ONE home: the catalogue
+# of ``artwork.decor`` (the architecture table lets publishing import
+# artwork; the import itself stands with the others above). A typed decor
+# slot carries the catalogue's z, never an authored one (review v2, J2).
+DECOR_TYPES = tuple(sorted(DECORS))
+# The drawing family a decor slot's kind names, and the catalogue's
+# decoration type it stands for: one pairing, owned here (K7 5) so a kind
+# that disagrees with its decor_type is refused at load -- it was pinned by
+# the tests alone. The golden rules carry no decor_type and are checked
+# against none.
+KIND_DECOR_TYPES = {
+    "rule": "D08",
+    "arrow": "D01",
+    "dots": "D02",
+    "frame": "D03",
+    "medallion": "D04",
+    "stamp": "D05",
+    "ribbon": "D06",
+    "texture": "D07",
+}
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
@@ -216,7 +271,10 @@ class Slot:
     implicit choice when the template declares none). A slot may carry a
     ``label``: words the template itself owns, both languages of it, that
     the renderer draws on the slot's rect -- the label of a generated
-    scene, for one.
+    scene, for one. It may also carry a ``source_window`` (the part of the
+    source it shows, as fractions of it) and ``same_asset_as`` (the slot
+    whose component it shows): two slots of one asset are two authored
+    windows on one component, never two components.
     """
 
     id: str
@@ -232,6 +290,8 @@ class Slot:
     same_subject_roles: tuple[str, ...] = ()
     same_scope_as: str | None = None
     same_memory_as: str | None = None
+    same_asset_as: str | None = None
+    source_window: tuple[float, float, float, float] | None = None
     permits: tuple[str, ...] = ()
 
     @property
@@ -273,13 +333,23 @@ class Slot:
 
 @dataclass(frozen=True, slots=True)
 class Decoration:
-    """A drawing the template owns; ``owner`` names the template and its style."""
+    """A drawing the template owns; ``owner`` names the template and its style.
+
+    ``decor_type`` names the catalogue's decoration type the drawing stands
+    for (D01..D08) when the page authors one: the matcher of PR-26 fills it
+    deterministically, never from the person's content, and the layer is the
+    catalogue's fixed z-order -- an authored z on a typed decor slot is
+    refused. A plain rule names no type and keeps its authored z.
+    """
 
     id: str
     kind: str
     rect: Rect
     z_index: int
     owner: str
+    decor_type: str | None = None
+    z_authored: bool = False
+    z_missing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,8 +604,44 @@ def _schema_problems(path: Path, document: dict) -> list[TemplateProblem]:
     return found
 
 
+@cache
+def aspect_ranges() -> dict[str, tuple[float, float]]:
+    """The catalogue's aspect ranges by type, parsed from ``format_geometry``
+    ("2:1–4:1" and kin); a type whose geometry names no range -- I05 names
+    "the slot's own geometry" -- is in no range and is checked against none."""
+    found: dict[str, tuple[float, float]] = {}
+    for component_type, entry in registry.entries().items():
+        match = _WINDOW_RANGE.search(entry.format_geometry or "")
+        if match:
+            first_w, first_h, second_w, second_h = (int(part) for part in match.groups())
+            found[component_type] = tuple(sorted((first_w / first_h, second_w / second_h)))
+    return found
+
+
+def cover_shares(
+    window_w: float, window_h: float, slot_w: float, slot_h: float, source_aspect: float
+) -> tuple[float, float, float]:
+    """What a ``cover`` window keeps of its source when the WHOLE source has
+    the given aspect (K3, review v3 M2): the share of the window's width,
+    of the window's height, and -- the window being a fraction of the
+    source -- the share of the source one page keeps. Computed, never
+    typed: the window's region of the source has the aspect
+    (window_w/window_h) * source_aspect, and cover fills it into the slot's
+    aspect by cropping the shorter relative side. At the window's implied
+    aspect there is no crop and the shares answer what the evidence README
+    records for the panorama."""
+    slot_aspect = slot_w / slot_h
+    region_aspect = (window_w / window_h) * source_aspect
+    if region_aspect >= slot_aspect:
+        width_share, height_share = slot_aspect / region_aspect, 1.0
+    else:
+        width_share, height_share = 1.0, region_aspect / slot_aspect
+    return width_share, height_share, window_w * width_share * window_h * height_share
+
+
 def _slot(slot: dict) -> Slot:
     rect = Rect(*(float(value) for value in slot["rect_mm"]))
+    window = slot.get("source_window")
     return Slot(
         id=slot["id"],
         rect=rect,
@@ -551,6 +657,8 @@ def _slot(slot: dict) -> Slot:
         same_subject_roles=tuple(slot.get("same_subject_roles", ())),
         same_scope_as=slot.get("same_scope_as"),
         same_memory_as=slot.get("same_memory_as"),
+        same_asset_as=slot.get("same_asset_as"),
+        source_window=tuple(float(value) for value in window) if window is not None else None,
         permits=tuple(slot.get("permits_overlap_with", ())),
     )
 
@@ -569,14 +677,23 @@ def _document(document: dict, path: Path) -> TemplateRecord:
                     kind=decor["kind"],
                     # A decoration names its two corners (a rule is a line, one
                     # extent may be zero); the slot rect names x, y, w, h.
+                    # A typed decor slot sits on the catalogue's fixed layer;
+                    # an untyped rule keeps its authored z.
                     rect=Rect(
                         float(decor["rect_mm"][0]),
                         float(decor["rect_mm"][1]),
                         float(decor["rect_mm"][2]) - float(decor["rect_mm"][0]),
                         float(decor["rect_mm"][3]) - float(decor["rect_mm"][1]),
                     ),
-                    z_index=decor["z_index"],
+                    z_index=(
+                        DECORS[decor["decor_type"]].z_order
+                        if decor.get("decor_type") in DECORS
+                        else decor.get("z_index", 0)
+                    ),
                     owner=owner,
+                    decor_type=decor.get("decor_type"),
+                    z_authored="z_index" in decor and decor.get("decor_type") is not None,
+                    z_missing=decor.get("decor_type") is None and "z_index" not in decor,
                 )
                 for decor in page.get("decorations", ())
             ),
@@ -593,7 +710,7 @@ def _document(document: dict, path: Path) -> TemplateRecord:
         id=document["id"],
         family=document["family"],
         description=document["description"],
-        kinds=tuple(document["kinds"]),
+        kinds=tuple(document.get("kinds", ())),
         page_side=document["page_side"],
         page_count=document["page_count"],
         density=document["density"],
@@ -618,6 +735,23 @@ def _crosses(decor: Rect, slot: Rect) -> bool:
     if decor.w <= EPS:  # a vertical rule
         return y > EPS and slot.x < decor.x < slot.right
     return x > EPS and y > EPS
+
+
+def _inside(rect: Rect, box: Rect) -> bool:
+    """Whether the rectangle lies wholly inside the box, its edges allowed
+    to touch the box's."""
+    return (
+        rect.x >= box.x - EPS
+        and rect.y >= box.y - EPS
+        and rect.right <= box.right + EPS
+        and rect.bottom <= box.bottom + EPS
+    )
+
+
+# The clearance a slot wholly inside a frame's box keeps from every edge of
+# the box (K1, J3's clearance): the frame is the one decoration drawn AROUND
+# content, and its ink leaves 0.45 mm to the inner line by this measure.
+FRAME_CLEARANCE_MM = 3.2
 
 
 def _layout_problems(slots, decorations, where: str, refuse) -> None:
@@ -674,6 +808,27 @@ def _layout_problems(slots, decorations, where: str, refuse) -> None:
                 )
     for decoration in decorations:
         for slot in slots:
+            # the frame is the one decoration drawn AROUND content (K1): a
+            # slot wholly inside its box keeps at least the clearance from
+            # every edge -- less is refused; a slot that crosses the box's
+            # edge is refused as any decoration is below; a slot wholly
+            # outside it is free. No other type gets the exception.
+            if decoration.decor_type == "D03" and _inside(slot.rect, decoration.rect):
+                box = decoration.rect
+                clearance = min(
+                    slot.rect.x - box.x,
+                    box.right - slot.rect.right,
+                    slot.rect.y - box.y,
+                    box.bottom - slot.rect.bottom,
+                )
+                if clearance < FRAME_CLEARANCE_MM - EPS:
+                    refuse(
+                        "frame_too_tight",
+                        where,
+                        f"the slot {slot.id!r} keeps {clearance:.1f} mm of the frame "
+                        f"{decoration.id!r}, less than {FRAME_CLEARANCE_MM:g}",
+                    )
+                continue
             if not _crosses(decoration.rect, slot.rect):
                 continue
             if slot.is_text:
@@ -706,6 +861,17 @@ def _template_problems(
     unknown_kinds = [kind for kind in found.kinds if kind not in UNIT_KINDS]
     if unknown_kinds:
         refuse("bad_unit_kind", "$.kinds", f"no narrative unit has the kind {unknown_kinds[0]!r}")
+    if found.family in SERVICE_FAMILIES:
+        # the book's own service pages are counted separately from the
+        # narrative units (spec/04 line 39): they declare no kind
+        if found.kinds:
+            refuse(
+                "service_kind_refused",
+                "$.kinds",
+                f"a template of the {found.family!r} family declares no unit kind",
+            )
+    elif not found.kinds:
+        refuse("kinds_missing", "$.kinds", "the template declares no unit kind")
     if found.section is not None and found.section.token not in SECTION_TOKENS:
         refuse("bad_section", "$.section.token", f"{found.section.token!r} is no section token")
     if found.section is not None and found.section.style not in style_tokens:
@@ -824,6 +990,45 @@ def _template_problems(
     # closure of a variant runs both ways through them (N2, L-j).
     label_hosts: dict[str, tuple[str, ...]] = {}
 
+    # Windows of one asset may not overlap: slots bound by ``same_asset_as``
+    # (directly or through a chain) show one component, and two windows that
+    # share area would print its middle twice. Windows that only touch at an
+    # edge show disjoint halves and are fine.
+    asset_parent = {slot.id: slot.id for page in found.pages for slot in page.slots}
+
+    def asset_root(name: str) -> str:
+        while asset_parent[name] != name:
+            asset_parent[name] = asset_parent[asset_parent[name]]
+            name = asset_parent[name]
+        return name
+
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.same_asset_as in asset_parent:
+                asset_parent[asset_root(slot.id)] = asset_root(slot.same_asset_as)
+    window_groups: dict[str, list] = {}
+    for page in found.pages:
+        for slot in page.slots:
+            if slot.source_window is not None:
+                window_groups.setdefault(asset_root(slot.id), []).append(slot)
+    for _root, members in window_groups.items():
+        for position, first in enumerate(members):
+            for second in members[position + 1 :]:
+                x_over = min(
+                    first.source_window[0] + first.source_window[2],
+                    second.source_window[0] + second.source_window[2],
+                ) - max(first.source_window[0], second.source_window[0])
+                y_over = min(
+                    first.source_window[1] + first.source_window[3],
+                    second.source_window[1] + second.source_window[3],
+                ) - max(first.source_window[1], second.source_window[1])
+                if x_over > EPS and y_over > EPS:
+                    refuse(
+                        "overlapping_source_windows",
+                        "$",
+                        f"the windows of {first.id!r} and {second.id!r} overlap on one asset",
+                    )
+
     for page in found.pages:
         where = f"$.pages[{page.index}]"
         names = [slot.id for slot in page.slots]
@@ -918,7 +1123,15 @@ def _template_problems(
                     ]
                     hosts = tuple(other.id for other in overlapping if _is_generated(other))
                     strangers = [other.id for other in overlapping if not _is_generated(other)]
-                    if strangers or not hosts:
+                    # the label rule holds per variant (the merge ruling MG2;
+                    # ADR-0053): with declared variants the strangers are
+                    # judged among the slots of the VARIANTS that carry the
+                    # label -- a slot that is only an alternate on the page
+                    # (S08's `context` against `scene`) is no stranger. The
+                    # page where no variant is declared is the one implicit
+                    # variant, so the check stays here for it; a label over
+                    # nothing generated at all is refused either way.
+                    if not found.variants and (strangers or not hosts):
                         refuse(
                             "label_not_over_generated",
                             at,
@@ -928,6 +1141,12 @@ def _template_problems(
                                 if strangers
                                 else "nothing generated"
                             ),
+                        )
+                    elif not hosts:
+                        refuse(
+                            "label_not_over_generated",
+                            at,
+                            f"the owned slot {slot.id!r} sits over nothing generated",
                         )
                     label_hosts[slot.id] = hosts
                     if slot.style is not None and slot.style in style_tokens:
@@ -989,6 +1208,65 @@ def _template_problems(
                         f"{at}.{bound}",
                         f"{bound} names {target!r}, which is no slot of the template",
                     )
+            if slot.source_window is not None:
+                window_x, window_y, window_w, window_h = slot.source_window
+                if (
+                    window_x < -EPS
+                    or window_y < -EPS
+                    or window_w <= EPS
+                    or window_h <= EPS
+                    or window_x + window_w > 1 + EPS
+                    or window_y + window_h > 1 + EPS
+                ):
+                    refuse(
+                        "bad_source_window",
+                        f"{at}.source_window",
+                        "the window leaves the source: it needs x, y >= 0, w, h > 0 "
+                        "and x + w, y + h <= 1",
+                    )
+                else:
+                    # the aspect the WHOLE source must have for this window to
+                    # fill the slot: the slot's own aspect divided by the
+                    # window's (a window of half the width on a slot 152 by
+                    # 108 implies a source of 304 by 108)
+                    implied = (slot.rect.w / slot.rect.h) * (window_h / window_w)
+                    for pair_type in sorted({kind for kind, _ in slot.pairs}):
+                        found_range = aspect_ranges().get(pair_type)
+                        if found_range and not (
+                            found_range[0] - EPS <= implied <= found_range[1] + EPS
+                        ):
+                            refuse(
+                                "source_window_aspect",
+                                pair_at,
+                                f"the window implies a whole source of aspect "
+                                f"{implied:.3f}, outside the {found_range[0]:g}:1 to "
+                                f"{found_range[1]:g}:1 the contract of {pair_type!r} gives",
+                            )
+            target = slot.same_asset_as
+            if target is not None and (target == slot.id or target not in all_names):
+                refuse(
+                    "same_asset_target_missing",
+                    f"{at}.same_asset_as",
+                    f"same_asset_as names {target!r}, which is no slot of the template",
+                )
+            elif target is not None:
+                # a binding is two windows on one asset: both slots carry a
+                # window (review v2, J8 1)
+                if slot.source_window is None:
+                    refuse(
+                        "same_asset_needs_window",
+                        f"{at}.same_asset_as",
+                        f"the slot {slot.id!r} is bound to another asset but carries "
+                        "no source_window",
+                    )
+                elif target in all_names:
+                    bound = found.find_slot(target)
+                    if bound is not None and bound.source_window is None:
+                        refuse(
+                            "same_asset_needs_window",
+                            f"{at}.same_asset_as",
+                            f"same_asset_as names {target!r}, which carries no source_window",
+                        )
             if slot.takes_role("caption"):
                 if slot.same_subject_as is None:
                     refuse(
@@ -1023,8 +1301,60 @@ def _template_problems(
         for index, decoration in enumerate(page.decorations):
             at = f"{where}.decorations[{index}]"
             rect = decoration.rect
+            # who owns the layer (review v2, J2): the catalogue does. A typed
+            # decor slot authors no z of its own, and an untyped rule must
+            # author one -- the catalogue owns the layer only where a type
+            # names it
+            if (
+                decoration.decor_type is not None
+                and decoration.decor_type in DECOR_TYPES
+                and decoration.z_authored
+            ):
+                refuse(
+                    "decor_z_authored",
+                    f"{at}.z_index",
+                    f"the decor slot {decoration.id!r} carries a z_index; its layer is "
+                    f"the catalogue's ({DECORS[decoration.decor_type].z_order})",
+                )
+            if decoration.z_missing:
+                refuse(
+                    "decor_z_missing",
+                    f"{at}.z_index",
+                    f"the rule {decoration.id!r} names no decoration type and authors no z_index",
+                )
+            if decoration.decor_type is not None and decoration.decor_type not in DECOR_TYPES:
+                refuse(
+                    "bad_decor_type",
+                    f"{at}.decor_type",
+                    f"{decoration.decor_type!r} is no decoration type of the catalogue",
+                )
+            # the kind and the type name one drawing together (K7 5): a kind
+            # that disagrees with the type is a lie the matcher would draw
+            if (
+                decoration.decor_type in DECOR_TYPES
+                and KIND_DECOR_TYPES.get(decoration.kind) != decoration.decor_type
+            ):
+                refuse(
+                    "bad_decor_kind",
+                    f"{at}.kind",
+                    f"the decor slot {decoration.id!r} names the kind {decoration.kind!r} "
+                    f"beside {decoration.decor_type!r}, which draws as "
+                    f"{KIND_DECOR_TYPES.get(decoration.kind, 'no family of the catalogue')!r}",
+                )
             if rect.w < -EPS or rect.h < -EPS or (rect.w <= EPS and rect.h <= EPS):
                 refuse("bad_decor_rect", f"{at}.rect_mm", "the decoration has no extent")
+                continue
+            # a decoration is an authored BOX (K1): a typed decor slot needs
+            # both extents above zero -- the drawing feeds on the box's size
+            # and the placement refuses a zero extent. An UNTYPED rule, the
+            # furniture of a page at its authored z, may still be a line.
+            if decoration.decor_type is not None and (rect.w <= EPS or rect.h <= EPS):
+                refuse(
+                    "decor_needs_box",
+                    at,
+                    f"the decor slot {decoration.id!r} of {decoration.decor_type} is a line: "
+                    "a typed decoration is drawn in a box and authors one",
+                )
                 continue
             if not rect.inside((0.0, 0.0, PAGE_MM[0], PAGE_MM[1])):
                 refuse("decor_outside_page", at, "the decoration lies outside the page")
@@ -1053,17 +1383,23 @@ def _template_problems(
                     f"the variant id {variant.id!r} is taken twice",
                 )
                 continue
-            if not variant.slots:
-                # found by the third review (L-i): an empty variant was a
-                # selectable choice of nothing; a padding page is PR-25's
-                # own template kind, not a variant
-                refuse(
-                    "empty_variant",
-                    variant_at,
-                    f"the variant {variant.id!r} carries no slot",
-                )
-                continue
+            # the id is registered before the empty branch (the fifth
+            # round's N3): an ALLOWED empty variant -- the padding family's
+            # -- takes its id too, so a second variant of the same id is a
+            # duplicate wherever the first one was empty
             seen.add(variant.id)
+            if not variant.slots:
+                # found by the third review (L-i), decided by the merge
+                # ruling MG1: an empty variant is the padding family's
+                # alone -- P04's `padding` choice is a page that selects
+                # nothing by design; on any content template it is refused
+                if found.family != PADDING_FAMILY:
+                    refuse(
+                        "empty_variant",
+                        variant_at,
+                        f"the variant {variant.id!r} carries no slot",
+                    )
+                continue
             chosen = set(variant.slots)
             unknown = sorted(name for name in chosen if name not in all_names)
             if unknown:
@@ -1102,14 +1438,37 @@ def _template_problems(
                         continue
                     hosts = label_hosts[slot.id]
                     if slot.id in chosen:
-                        for host in hosts:
-                            if host not in chosen:
-                                refuse(
-                                    "variant_dangling_target",
-                                    variant_at,
-                                    f"the variant {variant.id!r} carries the label "
-                                    f"{slot.id!r} without the generated slot {host!r} it labels",
-                                )
+                        # a label's hosts are the slots of the variants that
+                        # carry it (the merge ruling MG2; the fifth round's
+                        # N4): a generated host that lives only in another
+                        # variant is no host of THIS one -- a variant that
+                        # carries none of them is the dangling one
+                        carried = tuple(host for host in hosts if host in chosen)
+                        if not carried:
+                            refuse(
+                                "variant_dangling_target",
+                                variant_at,
+                                f"the variant {variant.id!r} carries the label "
+                                f"{slot.id!r} over none of the generated slots it labels",
+                            )
+                        # the label rule per variant (the merge ruling MG2):
+                        # the strangers are the non-generated slots of THIS
+                        # variant, never the page's other alternates
+                        strangers = [
+                            other.id
+                            for other in page.slots
+                            if other.id in chosen
+                            and other is not slot
+                            and other.rect.overlaps(slot.rect)
+                            and not _is_generated(other)
+                        ]
+                        if strangers:
+                            refuse(
+                                "label_not_over_generated",
+                                variant_at,
+                                f"the variant {variant.id!r} carries the label "
+                                f"{slot.id!r} over {strangers[0]!r}, which is not generated",
+                            )
                     elif any(host in chosen for host in hosts):
                         refuse(
                             "missing_required_slot",
@@ -1121,7 +1480,12 @@ def _template_problems(
                 for slot in selected:
                     if slot.owned:
                         continue
-                    for bound in ("same_subject_as", "same_scope_as", "same_memory_as"):
+                    for bound in (
+                        "same_subject_as",
+                        "same_scope_as",
+                        "same_memory_as",
+                        "same_asset_as",
+                    ):
                         target = getattr(slot, bound)
                         if target is not None and target not in chosen:
                             refuse(
@@ -1265,8 +1629,9 @@ def _collect(
     if paths is None:
         # the packaged library is the whole book's palette: a file that fell
         # away stops the start, not a page that plans without it (L-k) --
-        # the must-carry list is all twenty documents, not the golden ten
-        # only (D1). A file that is there but was refused is named by its
+        # the must-carry list is all thirty-one documents, not the golden
+        # ten only (D1, N1). A file that is there but was refused is named
+        # by its
         # own refusal; a file whose stem names one must-carry id while the
         # document inside carries another is a missing file with a false
         # name on it (Z3).
@@ -1350,16 +1715,19 @@ def text_spec(slot: Slot, token: str, *, alignment: str = "left") -> capacity.Te
 
 __all__ = [
     "CONTENT_BOX_MM",
+    "DECOR_TYPES",
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",
     "FITS",
     "GOLDEN_IDS",
+    "KIND_DECOR_TYPES",
     "MUST_CARRY_IDS",
     "PAGE_MM",
     "PAGE_SIDES",
     "SCHEMA",
     "SECTION_TOKENS",
+    "SERVICE_FAMILIES",
     "STYLES",
     "STYLES_SCHEMA",
     "STYLES_VERSION",
@@ -1378,6 +1746,8 @@ __all__ = [
     "TemplateRecord",
     "UnknownVariant",
     "Variant",
+    "aspect_ranges",
+    "cover_shares",
     "free_area",
     "load",
     "problems",

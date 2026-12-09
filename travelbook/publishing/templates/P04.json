@@ -1,0 +1,71 @@
+{
+  "version": "2",
+  "id": "P04",
+  "family": "padding",
+  "description": "Техническая страница выравнивания: пустая или с одной короткой заметкой; никакой главы она не открывает",
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "kinds": [],
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "note",
+          "rect_mm": [
+            67,
+            114,
+            46,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            67,
+            106,
+            113,
+            110
+          ],
+          "decor_type": "D08"
+        },
+        {
+          "id": "ribbon",
+          "kind": "ribbon",
+          "rect_mm": [
+            40,
+            60,
+            140,
+            76
+          ],
+          "decor_type": "D06"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "padding",
+      "slots": []
+    },
+    {
+      "id": "note",
+      "slots": [
+        "note"
+      ]
+    }
+  ]
+}

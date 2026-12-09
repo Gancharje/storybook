@@ -1,0 +1,51 @@
+{
+  "version": "2",
+  "id": "F89",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a decoration naming a type outside the catalogue's eight is refused.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "ornament",
+          "kind": "medallion",
+          "rect_mm": [
+            80,
+            60,
+            100,
+            80
+          ],
+          "z_index": 5,
+          "decor_type": "D09"
+        }
+      ]
+    }
+  ]
+}

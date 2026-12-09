@@ -1,0 +1,279 @@
+{
+  "version": "2",
+  "id": "I03P",
+  "family": "evaluation",
+  "description": "Палитра, выноска или схема действий: три целых выбора одной страницы оценки",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "source",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            84
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300
+        },
+        {
+          "id": "source_cap",
+          "rect_mm": [
+            14,
+            144,
+            152,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "source"
+        },
+        {
+          "id": "palette",
+          "rect_mm": [
+            14,
+            164,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "I06",
+              "palette"
+            ]
+          ],
+          "required": false,
+          "z_index": 10
+        },
+        {
+          "id": "palette_note",
+          "rect_mm": [
+            14,
+            196,
+            152,
+            18
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "sensory"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body",
+          "same_subject_as": "source"
+        },
+        {
+          "id": "subject",
+          "rect_mm": [
+            14,
+            58,
+            152,
+            126
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "detail"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "callout"
+          ]
+        },
+        {
+          "id": "subject_cap",
+          "rect_mm": [
+            14,
+            188,
+            152,
+            26
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "subject"
+        },
+        {
+          "id": "callout",
+          "rect_mm": [
+            60,
+            156,
+            100,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "I05",
+              "callout"
+            ]
+          ],
+          "required": false,
+          "z_index": 11,
+          "same_subject_as": "subject"
+        },
+        {
+          "id": "process",
+          "rect_mm": [
+            14,
+            58,
+            72,
+            144
+          ],
+          "accepted_pairs": [
+            [
+              "I08",
+              "process"
+            ]
+          ],
+          "required": false,
+          "z_index": 10
+        },
+        {
+          "id": "proc_note",
+          "rect_mm": [
+            92,
+            58,
+            74,
+            156
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            50,
+            166,
+            54
+          ],
+          "decor_type": "D08"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "palette",
+      "slots": [
+        "title",
+        "source",
+        "source_cap",
+        "palette",
+        "palette_note"
+      ]
+    },
+    {
+      "id": "callout",
+      "slots": [
+        "title",
+        "subject",
+        "subject_cap",
+        "callout"
+      ]
+    },
+    {
+      "id": "process",
+      "slots": [
+        "title",
+        "process",
+        "proc_note"
+      ]
+    }
+  ]
+}

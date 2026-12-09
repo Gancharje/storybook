@@ -1,0 +1,215 @@
+{
+  "version": "2",
+  "id": "P05",
+  "family": "panorama",
+  "description": "Панорама на двух соседних страницах: один кадр двумя окнами, полоса корешка не печатается; вторым выбором кадр целиком, у которого середина уходит в корешок",
+  "kinds": [
+    "episode",
+    "topic"
+  ],
+  "page_side": "spread",
+  "page_count": 2,
+  "density": "low",
+  "style_version": "1",
+  "section": {
+    "token": "episode",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "pan_left",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0,
+            0,
+            0.457831,
+            1
+          ]
+        },
+        {
+          "id": "pan_left_full",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0,
+            0,
+            0.5,
+            1
+          ]
+        },
+        {
+          "id": "whole_cap",
+          "rect_mm": [
+            14,
+            192,
+            152,
+            22
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "pan_left_full"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "dots",
+          "kind": "dots",
+          "rect_mm": [
+            30,
+            186,
+            150,
+            190
+          ],
+          "decor_type": "D02"
+        }
+      ]
+    },
+    {
+      "slots": [
+        {
+          "id": "pan_right",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0.542169,
+            0,
+            0.457831,
+            1
+          ],
+          "same_asset_as": "pan_left"
+        },
+        {
+          "id": "pan_cap",
+          "rect_mm": [
+            14,
+            192,
+            152,
+            22
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "pan_right"
+        },
+        {
+          "id": "pan_right_full",
+          "rect_mm": [
+            14,
+            76,
+            152,
+            108
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0.5,
+            0,
+            0.5,
+            1
+          ],
+          "same_asset_as": "pan_left_full"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "windows",
+      "slots": [
+        "pan_left",
+        "pan_right",
+        "pan_cap"
+      ]
+    },
+    {
+      "id": "whole",
+      "slots": [
+        "pan_left_full",
+        "pan_right_full",
+        "whole_cap"
+      ]
+    }
+  ]
+}

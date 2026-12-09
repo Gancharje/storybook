@@ -1283,6 +1283,10 @@ what is left to later pull requests.
    slot that names a fit or a dpi (a raster or a vector slot), refuses a
    label sitting over anything but a generated slot, and measures both
    texts with `fits()`, refusing the label when one of them does not sit.
+   The over-generated rule holds PER VARIANT (the merge ruling of PR-24
+   into PR-25): a label's hosts and strangers are the slots of the
+   variants that carry it, never all the slots of the page -- a slot that
+   is only an alternate on the page is no stranger.
    The closure of a variant runs both ways: a variant that carries the
    generated slot a label sits over carries the label, and a label is never
    carried without its slot; a label may live in no variant when its slot
@@ -1901,6 +1905,438 @@ does not. A stage that is not named in the caps file blocks its calls, so
 a new stage is added to the file by a person. The limiter bounds one
 process: two workers may hold twice the places. No live call was made
 under this record: the probe waits for a key and an authorized session.
+
+## ADR-0056 — PR-25: the story and book pages, and what the library now reaches
+
+*Status: accepted (PR-25)*
+
+**Context.** The library of PR-23 and PR-24 holds the ten golden pages and
+fifteen topic choices; the card of PR-25 names the pages still missing:
+S07 (a story continuation for long text), S08 (a two-page story with a
+real context image or a scene), I02P (number/chart/comparison), I03P
+(palette/callout/process), M01 (a schematic map with notes), D01P (an
+artifact/photo collage) and P01-P05 (opening, closing, service, padding
+and the fixed facing-page panorama), plus the variants that make the
+remaining types reachable: quote, speech, meta and the art-gated scenes.
+The acceptance: every one of the 39 types reachable when its provider is
+available, every optional type with gate and slot, no invented scene, no
+claim of print readiness, the library at 24+ distinct usable layouts, and
+book design QA (AC17, AC19, AC20). The lead ruled: a title is never shrunk
+or truncated and the contract's four-line title must have a page, proven
+with the contract's longest title; ADR-0056 is this record; the spec wins
+where it disagrees with the card.
+
+**Decision.**
+
+1. Eleven documents join `travelbook/publishing/templates/`, schema
+   version "2", style version "1", no new field and no new style token:
+   the loader and the schema of PR-23 are unchanged. S07 declares four
+   whole variants -- `plain` (a 136x156 continuation, nineteen literary
+   lines), `with_quote` (a shorter continuation and a quote band sized for
+   the full 1-5 lines the T06 contract admits), `with_speech` (a
+   continuation and a speech band for the three lines of T08) and
+   `with_character` (a narrow continuation beside a V05 character and its
+   caption) -- each with its own continuation slot, the V01/A08 precedent
+   of two whole layouts. S08 is the second spread of the library: verso
+   title and story, recto a full-height context photo (`context_photo`,
+   its caption on paper below it, as the golden S02 keeps) or a labeled
+   generated scene (`scene`, the template's label riding the lower edge
+   with permit, the golden S03 pattern); the spread counts two pages.
+   (The third round moved the context caption off the photo; the first
+   text here named the riding-caption reading -- superseded.) I02P takes I04, I07 and I09 in one 124x124 band at 1:1, inside
+   all three contracts at once. I03P declares three whole variants:
+   `palette` (source photo, measured palette band of 5.43:1 inside
+   4:1-6:1, the sensory note), `callout` (subject, caption, callout bound
+   to the same subject) and `process` (a 1:2 process column, the shape the
+   I08 contract names, beside a note column). M01 carries the V11 map and
+   its caption; the `no_map` choice carries the textual place names, which
+   is the contract's own fallback for an unknown geography. (Superseded by
+   amendment 2 item 4, in the evidence README's words -- the sixth round's
+   P2: M01 declares `with_notes`, `map_only` and `places_only`; the map
+   prints without notes and the page without a map carries the textual
+   place names, `places` taking T09, the contract's type for a confirmed
+   place, with T02 recorded as the fallback for an unknown geography.)
+   D01P pairs the
+   V12 artifact with a photo; `photos_only` is the choice without the
+   artifact. P01 opening (title, optional subtitle, optional meta line;
+   the `simple` choice is a centered title alone), P02 closing (a T10
+   pull phrase; `with_quote` adds a final quote band), P03 service
+   (colophon or imprint line), P04 padding (the empty `padding` choice the
+   schema names a padding page, beside a `note` choice), P05 panorama: one
+   V07 scene through two authored windows (rewritten in the third
+   round, superseding the same-subject-halves reading of this
+   paragraph; the amendment below carries the windows and the crop
+   record).
+2. Coverage is derived, not claimed. The report tool (derived from the
+   library since the first round, as `tests/tools/coverage_report.py`;
+   the production module `travelbook/publishing/slot_coverage` and the
+   tool's present name, `tests/tools/slot_coverage.py`, are the SECOND
+   round's -- rulings G3 and G7, commit `534442a` -- which also handed
+   the rows to `artwork.reachability`; the third round changed none of
+   it and owns the report only by its amendment 3 below)
+   prints one
+   line per type -- the slots that take it and the variants that omit
+   it -- from the library at run time; its output is committed evidence. All 31 content types reach
+   a slot; the eight D01-D08 decorations are template-owned drawings (the
+   loader refuses them as accepted pairs) and their kind vocabulary and
+   placements are authored in PR-26. Art-gating is structural: a choice
+   with a slot that only a generated type can fill always has a sibling
+   choice without one (S08 `scene`/`context_photo`, S07
+   `with_character`/`plain`); a collection or detail cell that also
+   accepts the photo types is not art-gated -- the planner fills it from
+   the photo, which is the contract's fallback, not an invention.
+3. The four-line title (ruling R1). Titles are never shrunk or truncated;
+   the contract lets T10 run to four lines and T01 to three. The bands
+   that hold them exist since PR-24 and PR-25: A08.`title_high` and
+   P01.`title_big` take the four-line title whole, S04.`title` and
+   S08.`title` the three-line one. The proof is measured, in both scripts:
+   the contract's longest title wraps to exactly four lines at the title
+   style, fits the high bands, and is refused `too_many_lines` on the
+   two-line and three-line bands -- overflow is named, never absorbed.
+4. Distinctness and the count. (Superseded by amendment 7, which pins the
+   count at 52, and by the merge of PR-24, whose amended subset rule
+   bounds a pure-subset choice's uncovered area at 1,200 mm2; this item's
+   "48" and its unbounded subset rule are the first round's reading.) A
+   layout's signature is its rectangles and
+   roles over every page of the choice (the count now reads both pages of
+   a spread; before, it judged a spread by its first page alone). The
+   empty padding choice of P04 is not a layout:
+   it covers nothing, collides with no geometry and pads no count, so the
+   count and the subset rule skip it.
+5. (Superseded by amendment 6: the service and padding families declare
+   NO unit kind, and the loader refuses a kind on them.) The kinds of the
+   book pages were approximations the plan contract had
+   not named yet: the first round declared `closing` on P03 and
+   `topic` and `episode` on P04 (parity between content pages);
+   the planner of PR-27 must treat the `service` and `padding` families
+   specially, by family, not by kind. P01-P04 carry no `section`: they are
+   the book's own pages, not scoped to a topic or an episode -- the
+   running head above them is the book's, and the running head and folio
+   zones themselves are renderer territory (PR-28), annotated in the
+   preview only.
+6. The reference render preview `tests/tools/reference_render.py` is
+   development-only, adapted from the v0.3 reference (its paper and rule
+   colours, its style table, its running head and folio zones) and written
+   anew in this repository's idiom; nothing under `travelbook/` imports
+   it. It draws sample words -- generic placeholders about the sheet
+   itself -- set with the pinned fonts at the styles' sizes and wrapped by
+   the capacity measurer, in Cyrillic and Latin; raster and vector slots
+   are honest empty frames that name their types and fit, never a
+   placeholder photo; a slot draws only the lines it holds and marks an
+   overflow; a spread is drawn on both pages with the fold marked. The
+   box-level sheets of PR-24 learned spreads. The previews are PNG, made
+   with Pillow as PR-24's are; the PDF preview waits for the production
+   renderer, and PR-28 repeats every proof made here.
+7. Book design QA is pinned by test, at the geometry the templates own:
+   every choice of the content pages tiles its page with no blank band
+   above 20 mm and runs to the bottom margin; no decoration runs through a
+   slot (the stronger of the loader's two rules, and the golden pages'
+   own); a cover slot accepts only the photo or the bound panorama pair;
+   the ranged vector slots hold the aspects their contracts name; the fold
+   zone of both spreads holds no content.
+
+**Consequences.** The library reaches all 31 content types and counts 52
+distinct usable layouts (amendment 7; the merge of PR-24 keeps the count
+at 52 with its amended subset rule); a story can continue without loss, run as a
+two-page spread, be quoted, be given a replica or a drawn character, be
+mapped, keep its ticket, and open, close and pad the book. Left open: the
+decor pass of PR-26 (the D01-D08 placements at the catalogue's z, the
+placement of each
+decoration, S05's beats beside its panels); the matcher of PR-26/PR-27
+weighs what a role set cannot (photo count, aspect, providers) and owns
+the real reachability decision, including whether a required T06 quote
+must find its slot in every book or be bounded by the plan; the kinds of
+P03/P04 await the plan contract's own word (amendment 6 declares none
+today); every proof on the preview
+sheets -- line breaks, fits, the panorama seam -- is preview-only until
+PR-28 renders it through the production renderer, and nothing here claims
+print readiness.
+
+**Amendment (the second round, after the first independent review of the
+records commit).** The review's rulings G1-G9 bind this record.
+
+1. The panorama is ONE component seen through TWO authored windows. A slot
+   carries `source_window`, the part of the source it shows as fractions
+   of it, and `same_asset_as`, the slot whose component it shows; the
+   loader refuses a window outside the source, overlapping windows of one
+   asset, a dangling `same_asset_as`, and a ranged type on a window whose
+   implied whole-source aspect leaves the type's contract range -- with no
+   exemption by id. P05's `windows` choice derives its numbers from the
+   geometry: the source spans both content widths plus the two inner
+   margins the binding eats, 152 + 14 + 14 + 152 = 332 mm, so each page's
+   window is 152/332 of it and the 28/332 strip in the middle is shown
+   nowhere -- gutter-safe by construction. The `whole` choice shows the
+   source completely, the centre line in the fold; the matcher of PR-26
+   may choose it only for an asset with no protected subject near the
+   centre (integration), and originals of at least 3590x1276 px at
+   300 ppi are PR-28's.
+2. The subset rule of distinctness compares coverage PER PAGE of a spread,
+   and a source window is part of a page's geometry. P05 is re-authored
+   as two whole choices (`windows`, `whole`); a mutation that drops a slot
+   from one page of a spread is refused.
+3. The reachability report is PR-25's to own:
+   `travelbook/publishing/slot_coverage` derives the coverage of all 39
+   types from the library (supported / conditional with the gates named /
+   unsupported with the reason), `artwork.reachability` wraps the rows the
+   caller hands it -- the architecture rules let artwork import no
+   publishing module -- and tests compare the production report with the
+   committed coverage file line by line. The tool under `tests/tools` is
+   named slot coverage and prints the production lines (this item marks
+   the third round's ownership of the report; the tool and the module it
+   names are the second round's, per Decision 2 -- the fifth round's N5).
+4. The note slots of M01, D01P, I02P and I03P accept T02 as PR-24's lede
+   slots do, and each of the four templates carries a choice without a
+   note: a book without interview answers still carries its map, its
+   place names and its artifact. M01 grows `map_only` and `places_only`,
+   D01P `artifact_meta` and `photos_meta`, I02P `chart_meta`.
+5. All eight decoration types carry an authored decor slot -- a drawing
+   named by its catalogue type, template-owned, filled by the matcher of
+   PR-26 deterministically, never from the person's content. D03 (the
+   frame of S08 around its story) and D04 (the medallion of P02) sit
+   beneath their slots' z-order; the optional decorations live on pages
+   the plan may skip (service, padding, panorama, opening, closing).
+6. The service and padding families declare NO unit kind -- the loader
+   refuses a kind there, and refuses a kindless narrative page; P03 and
+   P04 declare none. This is the honest kind ADR-0052, section 11, left
+   to this PR; of that section's three items the empty padding page
+   exists (P04's `padding` choice) and the kind question is answered by
+   declaring none; the mirrored margin of a spread's verso remains
+   INEXPRESSIBLE in schema v2 -- P05 keeps the shared content box, and
+   the question stays open beyond schema v2.
+7. The count of distinct usable layouts is 52 (10 golden + 15 of PR-24 +
+   27 of PR-25), six of them one-slot pages (S07 `plain`, P01 `simple`,
+   P02 `phrase_only`, P03 `colophon` and `imprint`, P04 `note`); the
+   specification's target of 24 holds without them (46).
+8. The graphics slots are wired to PR-21's renderers by test at their own
+   sizes (I04, I07, I09 at 124x124; I06 at 152x28; I05 at 100x24 riding
+   its photo; I08 at 72x144; V11 at 120x92); the cover cuts of the cover
+   slots are recorded in the evidence README, worst case per slot.
+9. The samples the preview draws are about the sheet itself; a T02 is
+   never set in the `small` style (P03's credits and P04's note take T05;
+   the colophon's credits are produced by no layer today -- PR-27/PR-28
+   make them from the trip's data); M01's `places` takes T09, the
+   contract's type for a confirmed place, with T02 recorded as the spec's
+   fallback; M01 and D01P carry three-line title bands while I02P and
+   I03P keep two lines, recorded here.
+
+**Amendment (the third round, after the second independent review).**
+Rulings J1-J8 of `zcode-env/reviews/pr-25-review-v2.md` bind this record;
+the correction of the Lead: `publishing` MAY import `artwork` -- what the
+architecture table forbids is the other way.
+
+1. Who owns the layer of a decoration: THE CATALOGUE. PR-21's rule stands
+   ("the z-orders are fixed and unique"), so a typed decor slot authors no
+   `z_index` -- the loader refuses an authored one (`decor_z_authored`)
+   and reads the layer from `travelbook.artwork.decor`
+   (D01 30, D02 31, D03 40, D04 45, D05 20, D06 50, D07 10, D08 35); an
+   untyped rule must still author its z (`decor_z_missing`). The templates
+   are made true under the catalogue's z: the frame of S08 is its ruled
+   rectangle [18.8, 62.8, 161.2, 217.2], authored as the four border
+   lines, 3.2 mm clear of the story it surrounds (the drawn inner
+   hairline of PR-21 stays 0.6 mm outside the story column); the slots of
+   P01 sit above its D07 texture at z 12; the dividers, the dashes, the
+   stamp, the ribbon, the arrow and the medallion cross no slot, and the
+   drawn INK of every typed decor slot, through PR-21's own drawing
+   functions, is proved outside every slot of every variant -- the
+   texture excepted, named: it is the one decoration the catalogue puts
+   beneath the slots it backs.
+2. The panorama's crop record (J4, the shares computed by
+   `library.cover_shares` since K3 of the fourth round). `windows` shows
+   the source 332x108 mm (implied aspect 3.07:1) and needs originals of
+   at least 3921x1276 px at 300 ppi; `whole` shows 304x108 mm (implied
+   aspect 2.81:1) and needs at least 3590x1276 px -- the exact minima are
+   3921.26 and 3590.55 px wide at 300 ppi, the integers rounded (the
+   sixth round's P8). At the ends of V07's
+   contract range `cover` keeps, of each page's window, the full width
+   and 65.1% of its height at a 2:1 source (29.8% of the whole source
+   per page) and 76.9% of its width at 4:1 (35.2%); for `whole` the
+   height share is 71.1% at 2:1 (35.5% of the source per page) and the
+   width share 70.4% at 4:1 (35.2%); at the implied aspect there is no
+   crop. By authoring, only the 28 mm fold strip (8.4% of the `windows`
+   source) is shown on no page; `whole` shows the complete source with
+   the centre line in the fold. The loader keeps checking the implied
+   aspect against the type's range and never the asset; the real crop
+   and each protected subject inside its window (spec/04 line 38) is the
+   matcher's of PR-26, with a 2:1 test.
+3. The truth about the decoration gates (J8 2, completed by K5 of the
+   fourth round): every decoration's activation is the template's own --
+   the contract rates each decoration "шаблон" -- so a decoration prints
+   where its template prints. D05 on the service page, D07 on the opening
+   page and D08 on the closing AND the service pages print in EVERY book
+   (spec/04 line 39: opening, closing and service appear exactly once) --
+   the catalogue's optional flag makes them optional types, not optional
+   placements. The gate test asserts the EXACT set of typed decorations
+   on the three book pages and fails when one is added, moved or
+   removed. The genuinely optional placements are the ribbon of the
+   padding page (parity may need it) and the dotted line of the panorama
+   (only when a V07 exists); the test fails when an optional decoration
+   moves onto a page every book holds.
+4. A binding is two windows on one asset: `same_asset_as` names only a
+   slot that carries a `source_window`, and a bound slot carries one --
+   refused otherwise (`same_asset_needs_window`, two fixtures).
+5. The `places_only` choice of M01 (one T09 line, about 140 mm blank
+   beneath the title) is recorded for PR-26's fill bound; I05's contract
+   names no aspect ("геометрия слота"), so its 100x24 slot on I03P has no
+   contract minimum to miss, and the two-shape contract of I08 ("3:1 или
+   1:2") is met by the slot's exact 1:2.
+
+**Amendment (the fourth round, after the third independent review and
+the merge of PR-24).** Rulings K1-K7 of `zcode-env/reviews/pr-25-review-v3.md`
+bind this record, and the merge rulings MG1-MG3 decide the two collisions
+the merge stopped at.
+
+1. A decoration is an AUTHORED BOX (K1, the high finding). PR-21's
+   renderer draws every decoration inside a box whose size feeds the
+   drawing, and a placement needs both extents above zero -- a rule is
+   therefore no decor slot. Every typed decor slot names a box: the nine
+   D08 rules and the panorama's D02 dots keep their centre line and are
+   4 mm high; S08's four D03 border lines are ONE D03 slot with the box
+   [18.8, 62.8, 161.2, 217.2]. Nothing derives a box. The loader refuses
+   a typed decor slot with a zero extent (`decor_needs_box`); an UNTYPED
+   rule, the furniture of a page, may still be a line. The frame is the
+   one decoration drawn AROUND content: a slot wholly inside its box
+   keeps at least 3.2 mm from every edge (`frame_too_tight` below that),
+   a slot that crosses the edge is refused as any decoration is, a slot
+   wholly outside is free -- no other type gets the exception. The schema
+   says a typed decoration's rect_mm is a box; the harnesses draw it as
+   its box. WHY: the drawing is drawn IN the box the template authors,
+   so the box must be authored, never derived from lines.
+2. The merge rulings. An empty variant is the padding family's alone
+   (MG1): the loader names the family in one constant (`PADDING_FAMILY`),
+   P04's `padding` choice loads and selects nothing, and the same
+   declared-empty variant on a content template is refused
+   (`empty_variant`, PR-24's rule unchanged). The label rule holds per
+   variant (MG2): a labelled slot's hosts and strangers are the slots of
+   the variants that carry it, never all the slots of the page -- a slot
+   that is only an alternate on the page (S08's `context` against
+   `scene`) is no stranger; S08's `scene_label` is re-encoded to the
+   label shape the schema requires, exactly as PR-24 re-encoded the
+   golden S03 slot, and its rect does not move. One distinctness rule
+   (MG3): per page, the source window in the signature, the amended D2's
+   uncovered-area bound of 1,200 mm2 and the band containment, whichever
+   is stricter.
+3. The crop shares are computed, not typed (K3): `library.cover_shares`
+   answers the width, height and per-page source shares of a cover
+   window; the reviewer's figures (65.1 % of the height at 2:1 for
+   `windows`, 71.1 % for `whole`; 76.9 % and 70.4 % of the width at 4:1)
+   are its pinned answers.
+4. Recorded for PR-26 (K7 6): at 100x24 the matcher bounds an I05 text
+   to two lines -- three and four lines draw outside the box because
+   PR-21's `_finish` checks the slot, not the box
+   (`renderers.py:430-450`); the fact is PR-21's lane to fix, and the
+   slot is not enlarged here.
+5. The kinds/decor_type pairing has ONE home, the loader's
+   (`KIND_DECOR_TYPES`, K7 5): a kind that disagrees with its
+   `decor_type` is refused at load (`bad_decor_kind`).
+
+**Amendment (the fifth round, after the fourth independent review).**
+Rulings N1-N10 of `zcode-env/reviews/pr-25-review-v4.md` bind this record.
+
+1. The must-carry list is ALL THIRTY-ONE documents the packaged library
+   holds (N1): the golden ten, PR-24's ten and PR-25's eleven
+   (`PR25_IDS` joined into `MUST_CARRY_IDS`). The list had stopped at the
+   twenty of the golden and PR-24's pages, so a package without S08.json
+   started and ``template("S08")`` was None -- the defect PR-24's D1
+   closed for its own pages, reopened by the eleven documents this
+   record's decision 1 added. The golden-only must-carry this supersedes
+   is ADR-0052 section 9's, not ADR-0053's (the sixth round's P3): a
+   later ADR amends an earlier one, and ADR-0052's own text stays as
+   PR-23's lane wrote it. A file missing from the list stops the
+   start with `missing_template_file`.
+2. The tool-name correction (N5, the reviewer's answer): the production
+   module `travelbook/publishing/slot_coverage` and the tool's name
+   `tests/tools/slot_coverage.py` date from the SECOND round -- Decision
+   2 above now says so, and the third round's amendment 3 owns the
+   report without claiming its origin.
+3. Recorded for PR-28's proof (N5, nothing moves): S08's frame inner
+   hairline (the drawn 0.3 mm line of PR-21's `_frame`) stands 0.45 mm
+   from the story column at its nearest, by ink. Acceptable for print --
+   about five pixels at 300 ppi, wider than the line itself -- tight as
+   typography. The two legal moves: inset the story slot 2 mm on each
+   side, at the cost of about one line of capacity; or a smaller inner
+   inset, PR-21's lane to make. The frame cannot grow: the divider
+   `rule_1`'s box overlaps its top edge by 0.2 mm. A question for
+   PR-28's proof, not a defect of this library.
+4. The lows, one line each (N2, N3, N4, N6, N7, N8, N9, N10): the ink
+   test's reader takes a group's `stroke-width` by its local name; an
+   allowed empty variant registers its id before the empty branch, so a
+   duplicate of it is refused; a label's hosts are the generated slots of
+   the VARIANTS that carry it, never the page's alternates; the schema
+   names the four codes it implied (`frame_too_tight`, `bad_decor_kind`,
+   `decor_z_missing`, `same_asset_needs_window`); the merge order reads
+   21, 24; the evidence README no longer calls the places choice "the
+   contract's fallback" and gives the panorama's pixel minimum per
+   choice; the placed-decor and frame tests assert per slot what they
+   measure; the coverage note takes the singular form for one
+   unconditional holder.
+
+**Amendment (the sixth round, after the fifth independent review).**
+Rulings P1-P8 of `zcode-env/reviews/pr-25-review-v5.md` bind this record;
+the reviewer confirmed rulings N1-N10 in substance and demanded records
+and tests only.
+
+1. Recorded for PR-28 (P7; the orphan rule is NOT added in this round): a
+   slot the page lists that no variant carries is refused by no code
+   today -- the fixture `case_duplicate_variant_of_empty.json` no longer
+   holds its `note` slot as an orphan (the schema gives a page no empty
+   slot list, so the first variant carries it now), and the rule itself
+   is PR-28's to add.
+2. The lows, one line each (P4, P5, P6, P8): the ink reader test gains a
+   nested group (1.2 inside the 0.4) and a line with its own width (0.2)
+   and expects {0.2, 0.4, 0.72, 1.2}, red first under the two temporary
+   mutations of the reader; the palette test pins `MUST_CARRY_IDS` to the
+   whole palette; the dedicated refusal-case map is true and resolved --
+   every value is looked up, so a renamed test fails it; the panorama's
+   pixel minima stand exact (3921.26 and 3590.55 px wide at 300 ppi,
+   item 2 of amendment 2 above) with the integers named as rounded, the
+   must-carry comment names PR-25's reviews, and the placed-decor z of
+   P8 was found already the passed-in one -- true since the fifth round's
+   N9, no change made. The `no_map` passage of decision 1 is superseded
+   by amendment 2 item 4 (P2, the README's words), and amendment 5
+   item 1 names ADR-0052 section 9 as superseded (P3; ADR-0052's own
+   text is not rewritten).
+
+**Amendment (the catch-up round, the merge of PR-24's head).**
+The lane caught up with the merged head: PR-24's head `6c13009` (PR-16,
+PR-19 final, PR-20, PR-21, PR-23 and `main` `df872d1` with it) merged
+no-ff as `d6fa903`, one merge, not a rebase -- the lane's history already
+merges PR-24's old head `3b9d69f`.
+
+1. P8 (a), owed from the sixth round, is done (`8e0d81b`): the
+   placed-decor test's placed z is the one the placement USED, read off
+   the graphic it returned (`graphic.z`), and the expected z is the
+   catalogue's -- the value the test itself passed could not fail the
+   comparison (the sixth amendment's item 2 had found it "already the
+   passed-in one"; the catch-up makes the value check able to fail). Red
+   first under a temporary mutation that made the placement record
+   another layer (`finish(..., z=z + 1)`): the old check passed green
+   under it, the new check failed on every slot, the mutation reverted
+   before the commit.
+2. The re-pin of this PR's own file to the merged finals (`f46563c`): the
+   may-go-without set {T02, T09, V05, V06, V11, V12, I06} is pinned where
+   the catalogue's `optional` flag stood -- PR-19's final rules name no
+   type optional of its own (ADR-0048), and the assertions still run
+   against the live library; the stamp draws its word (the final D05
+   refuses a missing inscription; the test stands in for the
+   per-language word as PR-21's own tests do) and the ink reader reads
+   the `text` tag's glyph box; the I05 callout's sample note is the
+   two-line one at 100x24 -- the final renderer lays out with the box's
+   own budget and refuses the rest, so the K7 6 finding (three and four
+   drawn lines outside the box) is superseded on the merged tree: the
+   lines are refused now, not drawn; the matcher of PR-26 still owns the
+   bound.
+3. No migration of PR-25 exists, none renumbered; no migration the merge
+   brings shares a number with one of this lane. The records kept every
+   section once (no duplicated heading, no duplicated `| lanes/` row, no
+   duplicated long line); `docs/decisions.md` keeps ADR-0053 before
+   ADR-0052 -- the order both sides already carried (the Lead reorders
+   at the integration).
+4. Counts: the touched files on the final head -- the book-pages file
+   161 passed, exit 0; `test_artwork.py` 79 passed, exit 0 (this PR's
+   three coverage tests stand on the merged services); the committed
+   coverage report compared with the served one, no difference; ruff,
+   format, `makemigrations --check --dry-run` and the two kit commands
+   exit 0. Full suite: not run locally, for CI.
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 

@@ -1,0 +1,74 @@
+{
+  "version": "2",
+  "id": "F84",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: two windows of one asset that overlap are refused.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "spread",
+  "page_count": 2,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "left",
+          "rect_mm": [
+            14,
+            50,
+            152,
+            76
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0,
+            0,
+            0.6,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "slots": [
+        {
+          "id": "right",
+          "rect_mm": [
+            14,
+            50,
+            152,
+            76
+          ],
+          "accepted_pairs": [
+            [
+              "V07",
+              "scene"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "fit": "cover",
+          "min_dpi": 300,
+          "source_window": [
+            0.5,
+            0,
+            0.5,
+            1
+          ],
+          "same_asset_as": "left"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "version": "2",
+  "id": "P01",
+  "family": "opening",
+  "description": "Начало книги: заглавие, по выбору подзаголовок и строка места и даты",
+  "kinds": [
+    "opening"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title_big",
+          "rect_mm": [
+            14,
+            64,
+            152,
+            64
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": false,
+          "z_index": 12,
+          "style": "title"
+        },
+        {
+          "id": "subtitle",
+          "rect_mm": [
+            14,
+            140,
+            152,
+            30
+          ],
+          "accepted_pairs": [
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 12,
+          "style": "intro"
+        },
+        {
+          "id": "meta",
+          "rect_mm": [
+            14,
+            178,
+            152,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 12,
+          "style": "small"
+        },
+        {
+          "id": "title_center",
+          "rect_mm": [
+            14,
+            96,
+            152,
+            56
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": false,
+          "z_index": 12,
+          "style": "title"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "texture",
+          "kind": "texture",
+          "rect_mm": [
+            14,
+            14,
+            166,
+            58
+          ],
+          "decor_type": "D07"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "full",
+      "slots": [
+        "title_big",
+        "subtitle",
+        "meta"
+      ]
+    },
+    {
+      "id": "simple",
+      "slots": [
+        "title_center"
+      ]
+    }
+  ]
+}

@@ -35,7 +35,24 @@ TEMPLATES_DIR = library.TEMPLATES
 ALL_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
 # The pages PR-24 adds around the ten golden ones (PR-24.md; spec/04 line 32).
 NEW_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
-LIBRARY_IDS = ALL_IDS + NEW_IDS
+# The story and book pages PR-25 adds (PR-25.md; spec/04 line 32): the story
+# continuation S07 and the two-page story S08, the evaluation pages I02P and
+# I03P, the map page M01, the artifact collage D01P and the book pages
+# P01-P05 (opening, closing, service, padding, facing-page panorama).
+BOOK_IDS = (
+    "S07",
+    "S08",
+    "I02P",
+    "I03P",
+    "M01",
+    "D01P",
+    "P01",
+    "P02",
+    "P03",
+    "P04",
+    "P05",
+)
+LIBRARY_IDS = ALL_IDS + NEW_IDS + BOOK_IDS
 GOLDEN_IDS = library.GOLDEN_IDS
 
 
@@ -168,6 +185,69 @@ GOLDEN_RECTS = {
     ("I01P", "subject_cap"): (14, 138, 152, 14),
     ("I01P", "rating"): (14, 156, 152, 32),
     ("I01P", "impression"): (14, 192, 152, 28),
+    # The authored pages of PR-25: pinned like the golden ones, page 0 and
+    # page 1 of a spread alike.
+    ("S07", "continuation_plain"): (22, 58, 136, 156),
+    ("S07", "continuation_quote"): (22, 58, 136, 84),
+    ("S07", "continuation_speech"): (22, 58, 136, 108),
+    ("S07", "continuation_narrow"): (22, 58, 90, 156),
+    ("S07", "quote"): (22, 152, 136, 62),
+    ("S07", "speech"): (22, 174, 136, 40),
+    ("S07", "character"): (118, 70, 48, 72),
+    ("S07", "character_cap"): (118, 146, 48, 24),
+    ("S08", "title"): (14, 21, 152, 38),
+    ("S08", "story"): (22, 66, 136, 148),
+    ("S08", "context"): (24, 58, 132, 142),
+    ("S08", "context_label"): (24, 204, 132, 14),
+    ("S08", "scene"): (24, 58, 132, 156),
+    ("S08", "scene_label"): (24, 196, 132, 14),
+    ("I02P", "title"): (14, 21, 152, 28),
+    ("I02P", "chart"): (28, 58, 124, 124),
+    ("I02P", "note"): (14, 190, 152, 24),
+    ("I02P", "edition"): (14, 190, 152, 24),
+    ("I03P", "title"): (14, 21, 152, 28),
+    ("I03P", "source"): (14, 58, 152, 84),
+    ("I03P", "source_cap"): (14, 144, 152, 14),
+    ("I03P", "palette"): (14, 164, 152, 28),
+    ("I03P", "palette_note"): (14, 196, 152, 18),
+    ("I03P", "subject"): (14, 58, 152, 126),
+    ("I03P", "subject_cap"): (14, 188, 152, 26),
+    ("I03P", "callout"): (60, 156, 100, 24),
+    ("I03P", "process"): (14, 58, 72, 144),
+    ("I03P", "proc_note"): (92, 58, 74, 156),
+    ("M01", "title"): (14, 21, 152, 38),
+    ("M01", "map"): (30, 64, 120, 92),
+    ("M01", "map_cap"): (30, 158, 120, 14),
+    ("M01", "notes"): (14, 176, 152, 38),
+    ("M01", "edition"): (14, 178, 152, 36),
+    ("M01", "places"): (30, 64, 120, 150),
+    ("D01P", "title"): (14, 21, 152, 38),
+    ("D01P", "artifact"): (14, 64, 72, 90),
+    ("D01P", "artifact_cap"): (14, 156, 72, 24),
+    ("D01P", "photo"): (94, 64, 72, 90),
+    ("D01P", "photo_cap"): (94, 156, 72, 24),
+    ("D01P", "photo1"): (14, 64, 74, 100),
+    ("D01P", "photo1_cap"): (14, 166, 74, 14),
+    ("D01P", "photo2"): (92, 64, 74, 100),
+    ("D01P", "photo2_cap"): (92, 166, 74, 14),
+    ("D01P", "note"): (14, 186, 152, 28),
+    ("D01P", "edition"): (14, 186, 152, 28),
+    ("P01", "title_big"): (14, 64, 152, 64),
+    ("P01", "subtitle"): (14, 140, 152, 30),
+    ("P01", "meta"): (14, 178, 152, 14),
+    ("P01", "title_center"): (14, 96, 152, 56),
+    ("P02", "phrase"): (22, 84, 136, 60),
+    ("P02", "final_quote"): (22, 152, 136, 52),
+    ("P02", "phrase_center"): (22, 100, 136, 60),
+    ("P03", "credits"): (22, 128, 136, 76),
+    ("P03", "edition"): (22, 168, 136, 14),
+    ("P04", "note"): (67, 114, 46, 14),
+    ("P05", "pan_left"): (14, 76, 152, 108),
+    ("P05", "pan_left_full"): (14, 76, 152, 108),
+    ("P05", "pan_right"): (14, 76, 152, 108),
+    ("P05", "pan_right_full"): (14, 76, 152, 108),
+    ("P05", "pan_cap"): (14, 192, 152, 22),
+    ("P05", "whole_cap"): (14, 192, 152, 22),
 }
 
 # The v0.3 rules (two corners); a line is one zero extent.
@@ -197,6 +277,27 @@ GOLDEN_DECOR = {
     ("C01", "rule_1"): (14, 52, 166, 52),
     ("C02", "rule_1"): (14, 52, 166, 52),
     ("I01P", "rule_1"): (14, 52, 166, 52),
+    # The authored rules and decor slots of PR-25's pages (G5): a decor slot
+    # names the catalogue's decoration type it stands for and authors a BOX
+    # (K1) -- the rules keep their centre line and are 4 mm high; the frame
+    # of S08 is ONE slot with the box [18.8, 62.8, 161.2, 217.2], 3.2 mm
+    # clear of the story it surrounds (review v2, J3).
+    ("S07", "rule_1"): (14, 50, 166, 54),
+    ("S07", "arrow"): (128, 28, 160, 44),
+    ("S08", "rule_1"): (14, 59, 166, 63),
+    ("S08", "frame"): (18.8, 62.8, 161.2, 217.2),
+    ("I02P", "rule_1"): (14, 50, 166, 54),
+    ("I03P", "rule_1"): (14, 50, 166, 54),
+    ("M01", "rule_1"): (14, 59, 166, 63),
+    ("D01P", "rule_1"): (14, 59, 166, 63),
+    ("P02", "rule_1"): (22, 76, 94, 80),
+    ("P02", "medallion"): (80, 40, 100, 60),
+    ("P03", "rule_1"): (22, 118, 158, 122),
+    ("P03", "stamp"): (130, 60, 158, 88),
+    ("P04", "rule_1"): (67, 106, 113, 110),
+    ("P04", "ribbon"): (40, 60, 140, 76),
+    ("P01", "texture"): (14, 14, 166, 58),
+    ("P05", "dots"): (30, 186, 150, 190),
 }
 
 # Family and density as the v0.3 reference carries them.
@@ -308,6 +409,10 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
 
 def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
     assert library.templates().keys() == set(LIBRARY_IDS)
+    # the sixth round's P5: the must-carry list is the whole palette -- an
+    # id dropped from PR25_IDS cannot shorten the parametrized must-carry
+    # test in silence.
+    assert set(library.MUST_CARRY_IDS) == set(LIBRARY_IDS)
     assert len(library.load()) == len(LIBRARY_IDS)
     for template_id in ALL_IDS:
         assert library.template(template_id) is not None
@@ -320,11 +425,12 @@ def test_a_library_that_lacks_any_must_carry_file_stops_the_start(
     tmp_path, monkeypatch, template_id
 ):
     """L-k, and the fourth round's D1: the packaged library is the whole
-    palette, so the must-carry list is all twenty documents -- the golden
-    ten and the pages of PR-24 alike. A file that fell away, A04.json among
-    them (the refusal covered the golden ten only, so a package without
-    A04.json started and ``template("A04")`` was None), is a refusal at load
-    with its own code, and the start stops."""
+    palette, so the must-carry list is all thirty-one documents -- the
+    golden ten, the pages of PR-24 and the pages of PR-25 alike. A file
+    that fell away, A04.json among them (the refusal covered the golden
+    ten only, so a package without A04.json started and ``template("A04")``
+    was None), is a refusal at load with its own code, and the start
+    stops."""
     for must_id in library.MUST_CARRY_IDS:
         shutil.copy(TEMPLATES_DIR / f"{must_id}.json", tmp_path / f"{must_id}.json")
     (tmp_path / f"{template_id}.json").unlink()
@@ -332,6 +438,27 @@ def test_a_library_that_lacks_any_must_carry_file_stops_the_start(
     found = library.problems()
     assert {problem.code for problem in found} == {"missing_template_file"}
     assert found[-1].message.endswith(repr(template_id))
+    library._packaged.cache_clear()
+    try:
+        with pytest.raises(LibraryError):
+            library.load()
+    finally:
+        library._packaged.cache_clear()
+
+
+def test_a_library_that_lacks_the_spread_file_stops_the_start(tmp_path, monkeypatch):
+    """The fifth round's N1: the must-carry list covers the pages of PR-25
+    too, S08 among them. The list held the golden ten and PR-24's ten, so a
+    package without S08.json started and ``template("S08")`` was None --
+    the defect PR-24's D1 closed for its own pages, reopened by the eleven
+    documents this pull request adds."""
+    for must_id in (*library.MUST_CARRY_IDS, "S08"):
+        shutil.copy(TEMPLATES_DIR / f"{must_id}.json", tmp_path / f"{must_id}.json")
+    (tmp_path / "S08.json").unlink()
+    monkeypatch.setattr(library, "TEMPLATES", tmp_path)
+    found = library.problems()
+    assert {problem.code for problem in found} == {"missing_template_file"}
+    assert found[-1].message.endswith(repr("S08"))
     library._packaged.cache_clear()
     try:
         with pytest.raises(LibraryError):
@@ -428,14 +555,23 @@ def test_the_golden_rectangles_are_the_v03_millimetres():
 
 
 def test_the_library_rectangles_are_the_pinned_millimetres():
-    """The ten golden geometries and, since PR-24, the authored pages around
-    them: every rectangle of the library is pinned here."""
+    """The ten golden geometries, the authored pages of PR-24 and, since
+    PR-25, the story and book pages: every rectangle of the library is
+    pinned here, on every page of a template (the second page of a spread
+    included)."""
     found = {
         (template.id, slot.id): (slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h)
         for template in library.templates().values()
-        for slot in template.page().slots
+        for page in template.pages
+        for slot in page.slots
     }
     assert found == GOLDEN_RECTS
+
+
+# The pairing of a decor slot's kind and its catalogue type is the LOADER's
+# (K7 5): a kind that disagrees with its decor_type is refused at load, and
+# the tests read the pairing from there instead of pinning their own copy.
+KIND_DECOR_TYPES = library.KIND_DECOR_TYPES
 
 
 def test_the_golden_rules_are_the_v03_lines_of_the_template():
@@ -470,14 +606,31 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
             decoration.rect.bottom,
         )
         for template in library.templates().values()
-        for decoration in template.page().decorations
+        for page in template.pages
+        for decoration in page.decorations
     }
     assert found == GOLDEN_DECOR
     for template in library.templates().values():
         for decoration in template.page().decorations:
-            assert decoration.kind == "rule"
-            assert decoration.z_index == 5
             assert decoration.owner == template.owner
+            if template.id in ALL_IDS:
+                assert decoration.kind == "rule" and decoration.decor_type is None
+                assert decoration.z_index == 5
+            elif decoration.kind == "rule":
+                # the plain rules of PR-24's pages name no type; the pages
+                # of PR-25 name D08
+                assert decoration.decor_type in (None, "D08"), (template.id, decoration.id)
+            else:
+                assert KIND_DECOR_TYPES.get(decoration.kind) == decoration.decor_type, (
+                    template.id,
+                    decoration.id,
+                )
+            # the layer (review v2, J2): a typed decor slot sits on the
+            # catalogue's fixed z; an untyped rule keeps its authored one
+            if decoration.decor_type is not None:
+                from travelbook.artwork.decor.library import DECORS
+
+                assert decoration.z_index == DECORS[decoration.decor_type].z_order
 
 
 def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
@@ -716,6 +869,25 @@ def test_the_label_closure_runs_both_ways():
     assert codes == ["missing_required_slot", "variant_dangling_target"]
 
 
+def test_the_label_rule_holds_per_variant_of_the_label():
+    """The merge ruling MG2: a labelled slot's hosts and strangers are the
+    slots of the VARIANTS that carry it, never all the slots of the page.
+    A label over a non-generated slot of its own variant is refused; a
+    non-generated slot that is only an alternate on the page (S08's
+    `context` against `scene`) is no stranger, and the spread loads. The
+    label sits over the same rect on both variants here, so the page-level
+    view alone cannot tell the two cases apart."""
+    assert codes_of(FIXTURES / "case_label_alternate.json") == ["label_not_over_generated"]
+    template = library.template("S08")
+    label = template.slot("scene_label", page=1)
+    context = template.slot("context", page=1)
+    assert label.owned is True
+    assert label.rect.overlaps(context.rect)  # the page-level stranger
+    assert library.problems() == ()  # and yet the spread loads
+    scene_variant = template.variant_slots("scene", page=1)
+    assert sorted(slot.id for slot in scene_variant) == ["scene", "scene_label"]
+
+
 def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
     path = FIXTURES / "case_label_closure_positive.json"
     assert library.problems([path]) == ()
@@ -726,6 +898,27 @@ def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
         "scene_label",
     ]
     assert [slot.id for slot in template.variant_slots("text_only")] == ["title"]
+
+
+def test_a_label_over_two_alternate_generated_slots_loads():
+    """The fifth round's N4: a label's hosts are the slots of the VARIANTS
+    that carry it -- the merge ruling MG2's own rule -- never all the slots
+    of the page. A label that rides one generated slot of each of two
+    alternate variants (each variant carries exactly one of its hosts)
+    loads; the refused half of the same rule, a label over a non-generated
+    slot of its own variant, is the ``label_alternate`` case of the refusal
+    table."""
+    path = FIXTURES / "case_label_alternate_generated.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F97")
+    assert [slot.id for slot in template.variant_slots("scene_choice")] == [
+        "scene",
+        "scene_label",
+    ]
+    assert [slot.id for slot in template.variant_slots("panel_choice")] == [
+        "panel",
+        "scene_label",
+    ]
 
 
 def test_the_free_area_of_a_slot_excludes_the_band_of_the_text_over_it():
@@ -888,6 +1081,7 @@ REFUSED_CASES = (
     ("decor_outside_page", "decor_outside_page"),
     ("bad_decor_rect", "bad_decor_rect"),
     ("duplicate_variant_id", "duplicate_variant_id"),
+    ("duplicate_variant_of_empty", "duplicate_variant_id"),
     ("reserved_variant_id", "reserved_variant_id"),
     ("unknown_variant_slot", "unknown_variant_slot"),
     ("bad_fit", "bad_fit"),
@@ -898,9 +1092,24 @@ REFUSED_CASES = (
     ("duplicate_slot_across_pages", "duplicate_slot_id"),
     ("bad_fit_text", "bad_fit"),
     ("memory_subject_conflict", "memory_subject_conflict"),
+    ("bad_source_window", "bad_source_window"),
+    ("overlapping_source_windows", "overlapping_source_windows"),
+    ("same_asset_missing", "same_asset_target_missing"),
+    ("same_asset_bound_without_window", "same_asset_needs_window"),
+    ("same_asset_target_without_window", "same_asset_needs_window"),
+    ("source_window_aspect", "source_window_aspect"),
+    ("service_kind", "service_kind_refused"),
+    ("kinds_missing", "kinds_missing"),
+    ("bad_decor_type", "bad_decor_type"),
+    ("bad_decor_kind", "bad_decor_kind"),
+    ("decor_z_authored", "decor_z_authored"),
+    ("decor_z_missing", "decor_z_missing"),
+    ("decor_needs_box", "decor_needs_box"),
+    ("frame_too_tight", "frame_too_tight"),
     ("memory_swapped", "memory_subject_conflict"),
     ("label_on_raster", "label_not_text"),
     ("label_over_photo", "label_not_over_generated"),
+    ("label_alternate", "label_not_over_generated"),
     ("label_too_long", "label_does_not_fit"),
     ("empty_variant", "empty_variant"),
     ("style_on_raster", "wrong_kind_member"),
@@ -915,7 +1124,7 @@ DEDICATED_CASES = {
     "bad_style_entry": "test_a_broken_style_entry_is_refused_with_its_own_code",
     "duplicate_template_id": "test_a_duplicate_template_id_is_refused",
     "unreadable_json": "test_an_unreadable_file_is_refused",
-    "missing_template_file": "test_a_library_that_lacks_a_golden_file_stops_the_start",
+    "missing_template_file": "test_a_library_that_lacks_any_must_carry_file_stops_the_start",
 }
 
 
@@ -933,13 +1142,22 @@ def test_every_code_the_module_docstring_names_has_its_own_test():
     test. Found by the second independent review (M2): the claim named
     ``fit_missing`` and ``dpi_missing`` while no test covered them. The
     claim checks itself here: the codes the docstring names must be exactly
-    the codes these tests cover, so a new code without a test fails."""
+    the codes these tests cover, so a new code without a test fails. The
+    sixth round's P6: the dedicated map is true AND resolved -- its values
+    are looked up below, and a renamed test fails this one (the map's
+    ``missing_template_file`` row named a golden-only test that existed
+    nowhere)."""
     doc = library.__doc__ or ""
     claimed = doc.partition("The codes, each with its own test:")[2]
     claimed = claimed.partition("An id no variant declares")[0]
     found = set(re.findall(r"``([a-z0-9_]+)``", claimed))
     covered = {code for _case, code in REFUSED_CASES} | set(DEDICATED_CASES)
     assert found == covered
+    # the sixth round's P6: the dedicated map is RESOLVED -- every value is
+    # looked up by name, so a test renamed or deleted away fails here
+    # instead of leaving the map pointing into the void.
+    for name in DEDICATED_CASES.values():
+        assert callable(globals()[name]), name
 
 
 def test_a_decoration_pair_is_refused_and_alone():
@@ -1087,6 +1305,19 @@ def test_an_empty_variant_is_refused_at_load():
     (L-i): an empty variant was accepted as a choice that selects nothing.
     It is refused with its own code -- a padding page is PR-25's own
     template kind, not a variant."""
+    assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
+
+
+def test_an_empty_variant_is_a_choice_that_selects_nothing():
+    """The merge ruling MG1 decides the collision of the two lanes: an
+    empty variant is the PADDING FAMILY's alone. P04's `padding` choice
+    loads and selects nothing -- a book page that carries nothing is a
+    real choice -- and the same empty variant on a content template (this
+    fixture, family `test_case`) is still refused `empty_variant` at
+    load, PR-24's rule unchanged."""
+    padding = library.template("P04")
+    assert "padding" in padding.variant_ids()
+    assert padding.variant_slots("padding") == ()
     assert codes_of(FIXTURES / "case_empty_variant.json") == ["empty_variant"]
 
 
@@ -1422,6 +1653,68 @@ GOLDEN_PAIRS = {
     ("I01P", "subject_cap"): CAPTION_PAIRS,
     ("I01P", "rating"): (("I01", "rating"), ("I02", "sensory"), ("I03", "favorite")),
     ("I01P", "impression"): (("T05", "impression"),),
+    # The authored pages of PR-25, in the same complete table.
+    ("S07", "continuation_plain"): (("T07", "story"),),
+    ("S07", "continuation_quote"): (("T07", "story"),),
+    ("S07", "continuation_speech"): (("T07", "story"),),
+    ("S07", "continuation_narrow"): (("T07", "story"),),
+    ("S07", "quote"): (("T06", "quote"),),
+    ("S07", "speech"): (("T08", "speech"),),
+    ("S07", "character"): (("V05", "detail"),),
+    ("S07", "character_cap"): CAPTION_PAIRS,
+    ("S08", "title"): TITLE_PAIRS,
+    ("S08", "story"): (("T07", "story"),),
+    ("S08", "context"): (("V01", "context"),),
+    ("S08", "context_label"): CAPTION_PAIRS,
+    ("S08", "scene"): (("V08", "scene"),),
+    ("S08", "scene_label"): (),
+    ("I02P", "title"): TITLE_PAIRS,
+    ("I02P", "chart"): (("I04", "number"), ("I07", "chart"), ("I09", "comparison")),
+    ("I02P", "note"): (("T05", "impression"), ("T02", "intro")),
+    ("I02P", "edition"): (("T09", "meta"),),
+    ("I03P", "title"): TITLE_PAIRS,
+    ("I03P", "source"): (("V01", "detail"),),
+    ("I03P", "source_cap"): CAPTION_PAIRS,
+    ("I03P", "palette"): (("I06", "palette"),),
+    ("I03P", "palette_note"): (("T05", "sensory"), ("T02", "intro")),
+    ("I03P", "subject"): (("V01", "detail"),),
+    ("I03P", "subject_cap"): CAPTION_PAIRS,
+    ("I03P", "callout"): (("I05", "callout"),),
+    ("I03P", "process"): (("I08", "process"),),
+    ("I03P", "proc_note"): (("T05", "impression"), ("T02", "intro")),
+    ("M01", "title"): TITLE_PAIRS,
+    ("M01", "map"): (("V11", "map"),),
+    ("M01", "map_cap"): CAPTION_PAIRS,
+    ("M01", "notes"): (("T05", "impression"), ("T02", "intro")),
+    ("M01", "edition"): (("T09", "meta"),),
+    ("M01", "places"): (("T02", "intro"), ("T09", "meta")),
+    ("D01P", "title"): TITLE_PAIRS,
+    ("D01P", "artifact"): (("V12", "artifact"),),
+    ("D01P", "artifact_cap"): CAPTION_PAIRS,
+    ("D01P", "photo"): COLLECTION_PAIRS,
+    ("D01P", "photo_cap"): CAPTION_PAIRS,
+    ("D01P", "photo1"): COLLECTION_PAIRS,
+    ("D01P", "photo1_cap"): CAPTION_PAIRS,
+    ("D01P", "photo2"): COLLECTION_PAIRS,
+    ("D01P", "photo2_cap"): CAPTION_PAIRS,
+    ("D01P", "note"): (("T05", "impression"), ("T02", "intro")),
+    ("D01P", "edition"): (("T09", "meta"),),
+    ("P01", "title_big"): TITLE_PAIRS,
+    ("P01", "subtitle"): (("T02", "intro"),),
+    ("P01", "meta"): (("T09", "meta"),),
+    ("P01", "title_center"): TITLE_PAIRS,
+    ("P02", "phrase"): (("T10", "pull"),),
+    ("P02", "final_quote"): (("T06", "quote"),),
+    ("P02", "phrase_center"): (("T10", "pull"),),
+    ("P03", "credits"): (("T05", "impression"),),
+    ("P03", "edition"): (("T09", "meta"),),
+    ("P04", "note"): (("T05", "impression"),),
+    ("P05", "pan_left"): (("V07", "scene"),),
+    ("P05", "pan_left_full"): (("V07", "scene"),),
+    ("P05", "pan_right"): (("V07", "scene"),),
+    ("P05", "pan_right_full"): (("V07", "scene"),),
+    ("P05", "pan_cap"): CAPTION_PAIRS,
+    ("P05", "whole_cap"): CAPTION_PAIRS,
 }
 
 # The target of every binding a slot of the library carries:
@@ -1468,6 +1761,28 @@ GOLDEN_BINDINGS = {
     ("I01P", "subject_cap"): ("subject", (), None, None),
     ("I01P", "rating"): ("subject", (), None, None),
     ("I01P", "impression"): ("subject", (), None, None),
+    # The authored bindings of PR-25's pages, in the same complete table.
+    ("S07", "character_cap"): ("character", (), None, None),
+    ("S08", "context_label"): ("context", (), None, None),
+    ("I02P", "note"): ("chart", (), None, None),
+    ("I03P", "source_cap"): ("source", (), None, None),
+    ("I03P", "palette_note"): ("source", (), None, None),
+    ("I03P", "subject_cap"): ("subject", (), None, None),
+    ("I03P", "callout"): ("subject", (), None, None),
+    ("M01", "map_cap"): ("map", (), None, None),
+    ("D01P", "artifact_cap"): ("artifact", (), None, None),
+    ("D01P", "photo_cap"): ("photo", (), None, None),
+    ("D01P", "photo1_cap"): ("photo1", (), None, None),
+    ("D01P", "photo2_cap"): ("photo2", (), None, None),
+    ("P05", "pan_cap"): ("pan_right", (), None, None),
+    ("P05", "whole_cap"): ("pan_left_full", (), None, None),
+}
+
+# The asset bindings: the slots that show another slot's component, with
+# the slot they show -- the two windows of each panorama variant.
+GOLDEN_ASSET_BINDINGS = {
+    ("P05", "pan_right"): "pan_left",
+    ("P05", "pan_right_full"): "pan_left_full",
 }
 
 # The six slots that contracts/MIGRATION_NOTES.md moves away from the
@@ -1556,9 +1871,10 @@ def test_the_ten_documents_match_the_copied_reference():
 def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
     """The complete table: no slot of the library takes a pair that
     GOLDEN_PAIRS does not name, and it names no slot that does not exist.
-    The golden scoping (L-c, Z1) compares the ten golden slots against the
-    golden view of the table, which on the merged tree also names the
-    authored pages of PR-24."""
+    Every page of a template is read, the second page of a spread
+    included. The golden scoping (L-c, Z1) compares the ten golden slots
+    against the golden view of the table, which on the merged tree also
+    names the authored pages of PR-24."""
     golden_found = {
         (template.id, slot.id): slot.pairs
         for template in golden_templates()
@@ -1570,17 +1886,20 @@ def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
     found = {
         (template.id, slot.id): slot.pairs
         for template in library.templates().values()
-        for slot in template.page().slots
+        for page in template.pages
+        for slot in page.slots
     }
     assert found == GOLDEN_PAIRS
 
 
 def test_golden_bindings_name_the_target_of_every_binding():
     """Every slot that binds itself to another slot, to a memory scope or to
-    a scope is in the table, and the table names no unbound slot. The golden
-    scoping (L-c, Z1) compares the ten golden slots against the golden view
-    of the table, which on the merged tree also names the authored pages of
-    PR-24."""
+    a scope is in the table, and the table names no unbound slot. Every page
+    of a template is read, the second page of a spread included. The asset
+    bindings (``same_asset_as``, the windows of one panorama) are pinned
+    beside them, in their own table. The golden scoping (L-c, Z1) compares
+    the ten golden slots against the golden view of the table, which on the
+    merged tree also names the authored pages of PR-24."""
     golden_found = {}
     for template in golden_templates():
         for slot in template.page().slots:
@@ -1600,21 +1919,26 @@ def test_golden_bindings_name_the_target_of_every_binding():
         key: binding for key, binding in GOLDEN_BINDINGS.items() if key[0] in GOLDEN_IDS
     }
     found = {}
+    assets = {}
     for template in library.templates().values():
-        for slot in template.page().slots:
-            if (
-                slot.same_subject_as is not None
-                or slot.same_memory_as is not None
-                or slot.same_scope_as is not None
-                or slot.same_subject_roles
-            ):
-                found[(template.id, slot.id)] = (
-                    slot.same_subject_as,
-                    slot.same_subject_roles,
-                    slot.same_memory_as,
-                    slot.same_scope_as,
-                )
+        for page in template.pages:
+            for slot in page.slots:
+                if (
+                    slot.same_subject_as is not None
+                    or slot.same_memory_as is not None
+                    or slot.same_scope_as is not None
+                    or slot.same_subject_roles
+                ):
+                    found[(template.id, slot.id)] = (
+                        slot.same_subject_as,
+                        slot.same_subject_roles,
+                        slot.same_memory_as,
+                        slot.same_scope_as,
+                    )
+                if slot.same_asset_as is not None:
+                    assets[(template.id, slot.id)] = slot.same_asset_as
     assert found == GOLDEN_BINDINGS
+    assert assets == GOLDEN_ASSET_BINDINGS
 
 
 def test_the_schema_ranges_agree_with_the_loader():

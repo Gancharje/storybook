@@ -1,0 +1,112 @@
+{
+  "version": "2",
+  "id": "P02",
+  "family": "closing",
+  "description": "Конец книги: крупная фраза и, по выбору, последняя точная цитата",
+  "kinds": [
+    "closing"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "phrase",
+          "rect_mm": [
+            22,
+            84,
+            136,
+            60
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "pull"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        },
+        {
+          "id": "final_quote",
+          "rect_mm": [
+            22,
+            152,
+            136,
+            52
+          ],
+          "accepted_pairs": [
+            [
+              "T06",
+              "quote"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "quote"
+        },
+        {
+          "id": "phrase_center",
+          "rect_mm": [
+            22,
+            100,
+            136,
+            60
+          ],
+          "accepted_pairs": [
+            [
+              "T10",
+              "pull"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "literary"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            22,
+            76,
+            94,
+            80
+          ],
+          "decor_type": "D08"
+        },
+        {
+          "id": "medallion",
+          "kind": "medallion",
+          "rect_mm": [
+            80,
+            40,
+            100,
+            60
+          ],
+          "decor_type": "D04"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "with_quote",
+      "slots": [
+        "phrase",
+        "final_quote"
+      ]
+    },
+    {
+      "id": "phrase_only",
+      "slots": [
+        "phrase_center"
+      ]
+    }
+  ]
+}

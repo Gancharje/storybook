@@ -1,0 +1,35 @@
+{
+  "version": "2",
+  "id": "F96",
+  "family": "padding",
+  "description": "SYNTHETIC TEST ONLY: a refusal case for the library validator, not a production template.",
+  "kinds": [],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "note",
+          "rect_mm": [67, 114, 46, 14],
+          "accepted_pairs": [["T05", "impression"]],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "padding",
+      "slots": ["note"]
+    },
+    {
+      "id": "padding",
+      "slots": []
+    }
+  ]
+}

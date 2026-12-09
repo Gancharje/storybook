@@ -1,0 +1,377 @@
+{
+  "version": "2",
+  "id": "D01P",
+  "family": "collection",
+  "description": "Артефакт и фотография рядом; без артефакта остаются две фотографии, и без заметок остаётся сам коллаж",
+  "kinds": [
+    "topic",
+    "episode"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "medium",
+  "style_version": "1",
+  "section": {
+    "token": "topic",
+    "style": "small"
+  },
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            38
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ],
+            [
+              "T10",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        },
+        {
+          "id": "artifact",
+          "rect_mm": [
+            14,
+            64,
+            72,
+            90
+          ],
+          "accepted_pairs": [
+            [
+              "V12",
+              "artifact"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "artifact_cap",
+          "rect_mm": [
+            14,
+            156,
+            72,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "artifact"
+        },
+        {
+          "id": "photo",
+          "rect_mm": [
+            94,
+            64,
+            72,
+            90
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "photo_cap",
+          "rect_mm": [
+            94,
+            156,
+            72,
+            24
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "photo"
+        },
+        {
+          "id": "photo1",
+          "rect_mm": [
+            14,
+            64,
+            74,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "photo1_cap",
+          "rect_mm": [
+            14,
+            166,
+            74,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "photo1"
+        },
+        {
+          "id": "photo2",
+          "rect_mm": [
+            92,
+            64,
+            74,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "collection"
+            ],
+            [
+              "V02",
+              "collection"
+            ],
+            [
+              "V03",
+              "collection"
+            ],
+            [
+              "V04",
+              "collection"
+            ],
+            [
+              "V10",
+              "collection"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300
+        },
+        {
+          "id": "photo2_cap",
+          "rect_mm": [
+            92,
+            166,
+            74,
+            14
+          ],
+          "accepted_pairs": [
+            [
+              "T03",
+              "caption"
+            ],
+            [
+              "T04",
+              "caption"
+            ],
+            [
+              "T05",
+              "caption"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "caption",
+          "same_subject_as": "photo2"
+        },
+        {
+          "id": "note",
+          "rect_mm": [
+            14,
+            186,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T05",
+              "impression"
+            ],
+            [
+              "T02",
+              "intro"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "body"
+        },
+        {
+          "id": "edition",
+          "rect_mm": [
+            14,
+            186,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T09",
+              "meta"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "style": "small"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            59,
+            166,
+            63
+          ],
+          "decor_type": "D08"
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "with_artifact",
+      "slots": [
+        "title",
+        "artifact",
+        "artifact_cap",
+        "photo",
+        "photo_cap",
+        "note"
+      ]
+    },
+    {
+      "id": "artifact_meta",
+      "slots": [
+        "title",
+        "artifact",
+        "artifact_cap",
+        "photo",
+        "photo_cap",
+        "edition"
+      ]
+    },
+    {
+      "id": "photos_only",
+      "slots": [
+        "title",
+        "photo1",
+        "photo1_cap",
+        "photo2",
+        "photo2_cap",
+        "note"
+      ]
+    },
+    {
+      "id": "photos_meta",
+      "slots": [
+        "title",
+        "photo1",
+        "photo1_cap",
+        "photo2",
+        "photo2_cap",
+        "edition"
+      ]
+    }
+  ]
+}

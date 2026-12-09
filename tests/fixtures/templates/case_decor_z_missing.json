@@ -1,0 +1,49 @@
+{
+  "version": "2",
+  "id": "F92",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: an untyped rule that authors no z is refused; the catalogue owns the layer only where a type names it.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "title",
+          "rect_mm": [
+            14,
+            21,
+            152,
+            28
+          ],
+          "accepted_pairs": [
+            [
+              "T01",
+              "title"
+            ]
+          ],
+          "required": true,
+          "z_index": 10,
+          "style": "title"
+        }
+      ],
+      "decorations": [
+        {
+          "id": "rule_1",
+          "kind": "rule",
+          "rect_mm": [
+            14,
+            52,
+            166,
+            52
+          ]
+        }
+      ]
+    }
+  ]
+}
