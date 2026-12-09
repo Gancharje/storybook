@@ -383,20 +383,30 @@ def _acknowledged_issues(value) -> list[int]:
     return sorted(set(ids))
 
 
-def _open_remarks(review) -> list[int]:
+def _open_remarks(review, missing=()) -> list[int]:
     """The places in the review of the critical remarks of the model that the
     code did not check: what an approval of a text blocked on them must name.
-    Read with the codes of ``reviewing``, as they are stored."""
+    A remark that a protected source is missing stands only for what no text
+    cites now: what a repair has since cited -- or what the text cited and
+    the reviewer missed -- is cured, and no approval names it. ``missing`` is
+    what is still uncited, as the state reads it. Read with the codes of
+    ``reviewing``, as they are stored."""
     from travelbook.editorial import reviewing
 
     if review is None:
         return []
+    still = {str(ref) for ref in missing}
     return [
         index
         for index, issue in enumerate(review.issues)
         if issue.get("severity") == reviewing.CRITICAL
         and issue.get("origin") != reviewing.CODE
         and not issue.get("proven")
+        and not (
+            issue.get("code") == reviewing.MISSING_PROTECTED
+            and bool(issue.get("source_refs"))
+            and not set(issue.get("source_refs") or ()) & still
+        )
     ]
 
 
@@ -572,8 +582,9 @@ def manuscript_state(trip) -> dict[str, Any]:
                 row = dict(issue, id=index, cured=cured)
                 issues.append(row)
             # What is open is one list, the gate's and the page's: the same
-            # places, named by the same filter (``_open_remarks``).
-            remarks = [issues[index] for index in _open_remarks(review)]
+            # places, named by the same filter (``_open_remarks``), with the
+            # cured rows left out.
+            remarks = [issues[index] for index in _open_remarks(review, missing=still_missing)]
             decision = flow.decide(
                 plan,
                 review,
@@ -736,7 +747,10 @@ def approve(
                         "status": state["status"],
                     },
                 )
-            open_ids = _open_remarks(review)
+            # The gate names the same places the page does: the remarks are
+            # one list, the state's own -- what a repair has cured (or what
+            # the words of the text answer) is no place to acknowledge.
+            open_ids = [row["id"] for row in (state.get("review") or {}).get("remarks", [])]
             if open_ids:
                 if ack_review != str(review.id) or ack_issues != sorted(open_ids):
                     raise ApiError(
