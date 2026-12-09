@@ -35,12 +35,14 @@ import base64
 import hashlib
 import http.client
 import io
+import ipaddress
 import json
 import logging
 import math
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -677,12 +679,61 @@ def image_task(request: ImageRequest) -> dict[str, Any]:
     return task
 
 
+# The shared address space of the carrier-grade NAT range: no address of it
+# is a public one the road may post to, though this interpreter's
+# ``is_private`` does not say so of it.
+_SHARED_ADDRESSES = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _endpoint_fault(url: str) -> str | None:
+    """Why the image road may not post to ``url``, or None when it may: only
+    https, and a host that is no localhost, no loopback and no private or
+    reserved address -- validated from the address alone, before any request
+    is built (the rule the process holds wherever it requests a URL). A name
+    that is no address literal is left to the system's own resolver."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() != "https":
+        return "the image road posts only over https"
+    host = (parts.hostname or "").strip().rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return "the image road posts to no local host"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if (
+        address.is_private
+        or address.is_loopback
+        or address.is_reserved
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address in _SHARED_ADDRESSES
+    ):
+        return "the image road posts to no local, private or reserved address"
+    return None
+
+
+def check_image_endpoint(url: str) -> str:
+    """The address of the image road, when it may be posted to. The
+    configuration cannot serve a call to one it may not: ``ConfigError``."""
+    fault = _endpoint_fault(url)
+    if fault is not None:
+        raise ConfigError(f"RUNWARE_BASE_URL: {fault}")
+    return url
+
+
 def _urllib_post(
     url: str, headers: Mapping[str, str], body: bytes, timeout: float
 ) -> tuple[int, bytes]:
     """The HTTP step as the process makes it: one ``POST`` of
     ``urllib.request``, the status and the body of the answer. A status the
-    provider answered with -- any status -- is returned, not raised."""
+    provider answered with -- any status -- is returned, not raised. The
+    step itself refuses an address the process may not post to, before any
+    request is built."""
+    fault = _endpoint_fault(url)
+    if fault is not None:
+        raise ValueError(fault)
     request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -975,7 +1026,12 @@ class RunwareTransport:
         base = str(getattr(settings, "RUNWARE_BASE_URL", "") or "").strip()
         if not base:
             raise ConfigError("RUNWARE_BASE_URL is not set: the image road has no address")
-        return {"Authorization": f"Bearer {held}", "Content-Type": "application/json"}, base
+        # The address is what the road posts to: only https, and no host the
+        # process may not post to -- read before any request is built.
+        return (
+            {"Authorization": f"Bearer {held}", "Content-Type": "application/json"},
+            check_image_endpoint(base),
+        )
 
     def infer_image(self, request: ImageRequest) -> Response:
         """One image attempt (spec/07, the graphic transport): one validated
@@ -1039,6 +1095,10 @@ class RunwareTransport:
                 document = _document(status, payload)
             except TransportError:
                 failures += 1
+                if time.monotonic() >= deadline:
+                    # The failures of the polls do not outlive the deadline of
+                    # the attempt (L4): past it the task is left unknown.
+                    raise TransportError(TIMEOUT) from None
                 if failures >= IMAGE_POLL_MAX_FAILURES:
                     raise
                 continue  # the poll failed, not the task: ask again
