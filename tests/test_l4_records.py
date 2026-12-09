@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-from django.db import DatabaseError
+from django.db import DatabaseError, IntegrityError
 from django.test import override_settings
 
 from tests import handoff
@@ -29,6 +29,7 @@ from travelbook.interview import services
 from travelbook.knowledge import l2, l4, refs
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory, ObjectCandidate
+from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db
 
@@ -512,6 +513,91 @@ def test_a_retracted_claim_is_refused_by_the_validator_on_the_paid_answer(world)
     assert gateway.answers == [], "refused at the gateway, not by the store after it"
     memory.refresh_from_db()
     assert story.ref not in memory.original_answer_refs, "nothing of the answer was applied"
+
+
+# --- A twin that wrote first is an answer, not an error (N4) -------------------------
+
+
+def twin_of(world, read) -> Extraction:
+    """An applied extraction of another writer, under the same input and
+    versions -- the row a twin inserts between the check and the insert. The
+    database ties the hash to nothing, so its references are its own and the
+    answers of the chunk stay uncovered for the run that is applying."""
+    return Extraction.objects.create(
+        trip=world.trip,
+        revision=trips.revision_in_force(world.trip),
+        status="applied",
+        input_hash=l4.input_hash(l4.chunks(read).chunks[0].entries),
+        answer_refs=["answer:a-twin-of-its-own"],
+        model_call_ids=[str(uuid.uuid4())],
+        model_id=mine.MODEL,
+        prompt_version=l4.PROMPT_VERSION,
+        config_version=l4.config_version(mine.MODEL),
+        counts=dict.fromkeys(l4.COUNTS, 0),
+        action=None,
+        fallback_actions=[],
+    )
+
+
+def apply_chunk(world, read, response) -> object:
+    return l4.apply(
+        world.trip,
+        mine.payload_of(world),
+        response,
+        chunk=l4.chunks(read).chunks[0],
+        model_call_ids=[uuid.uuid4()],
+        model_id=mine.MODEL,
+        prompt_version=l4.PROMPT_VERSION,
+        config_version=l4.config_version(mine.MODEL),
+        expected_revision=world.trip.current_revision,
+    )
+
+
+def test_a_twin_that_inserted_first_is_answered_not_raised(world, monkeypatch):
+    """A twin that inserts between the check and the insert is not an error
+    (N4): the catch is on the applied extraction's own constraint, the row of
+    (trip, input) is read again, and what the twin wrote this run keeps --
+    no traceback, no retry."""
+    read = mine.pending_of(world)
+    twin = twin_of(world, read)
+    # The check is made to miss, as it does when the twin's insert lands
+    # between it and the insert of this run.
+    real = l4.find_applied
+    asked = {"n": 0}
+
+    def missing_once(*args, **kwargs):
+        asked["n"] += 1
+        return None if asked["n"] == 1 else real(*args, **kwargs)
+
+    monkeypatch.setattr(l4, "find_applied", missing_once)
+    written = apply_chunk(world, read, mine.response())
+    assert asked["n"] >= 2, "the row was read again after the collision"
+    assert written.reused is True and written.extraction.pk == twin.pk
+    assert Extraction.objects.filter(trip=world.trip, status="applied").count() == 1
+
+
+def test_an_integrity_error_that_is_not_the_twin_is_raised(world, monkeypatch):
+    """Any other integrity error is a defect (N4): it goes on as it is, and is
+    never swallowed as an answer the twin wrote -- even where a twin's row
+    stands."""
+    read = mine.pending_of(world)
+    twin_of(world, read)
+    real = l4.find_applied
+    asked = {"n": 0}
+
+    def missing_once(*args, **kwargs):
+        asked["n"] += 1
+        return None if asked["n"] == 1 else real(*args, **kwargs)
+
+    monkeypatch.setattr(l4, "find_applied", missing_once)
+
+    def broken(*args, **kwargs):
+        raise IntegrityError("a constraint that is not the extraction's")
+
+    monkeypatch.setattr(knowledge, "record_claim", broken)
+    with pytest.raises(IntegrityError):
+        apply_chunk(world, read, mine.response(claims=[evening_claim(world)]))
+    assert Extraction.objects.filter(trip=world.trip, status="applied").count() == 1
 
 
 # --- What the store refuses, the handler refuses as a refusal (A14) -------------------

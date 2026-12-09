@@ -1049,6 +1049,20 @@ class _Writer:
         return self.shown.read(ref)
 
 
+# The applied extraction's own constraint: one applied extraction per input
+# and versions (migration ``0006``) -- the one collision a twin's insert makes.
+APPLIED_UNIQUE = "knowledge_extraction_applied"
+
+
+def _twin_wrote(error: IntegrityError) -> bool:
+    """Whether the database refused the insert of the applied extraction
+    itself, on its own unique constraint: what a twin that wrote first
+    collides with. Any other integrity error is a defect and is raised as it
+    is."""
+    cause = error.__cause__
+    return getattr(getattr(cause, "diag", None), "constraint_name", None) == APPLIED_UNIQUE
+
+
 @contextmanager
 def _one_writer(trip) -> Iterator[None]:
     """A lock of the database on the extractions of a trip, held until the
@@ -1157,9 +1171,14 @@ def apply(
                     config_version=config_version,
                 )
                 return Applied(extraction, False, dict(extraction.counts))
-        except IntegrityError:
-            # A writer that did not take the lock: the database still allows
-            # one applied extraction, and this run keeps what the other wrote.
+        except IntegrityError as error:
+            # A twin that inserted between the check and the insert: the
+            # database still allows one applied extraction, and this run
+            # keeps what the other wrote. The catch is on the extraction's
+            # own constraint; any other integrity error is a defect and is
+            # raised as it is.
+            if not _twin_wrote(error):
+                raise
             held = find_applied(trip, **again)
             if held is None:
                 raise
