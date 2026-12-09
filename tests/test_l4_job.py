@@ -135,15 +135,17 @@ def test_the_input_is_what_the_stores_hold(book):
 def test_what_the_person_excluded_stands_out_of_the_context(book):
     """A memory, a claim or a photo the person excluded names nothing the
     extraction is given (W2): the memory stands out of the memories, the claim
-    out of the claims -- the claims a memory holds included --, and the photo
-    out of the photos of every topic, so that no call is paid on an excluded
-    input."""
+    out of the claims -- the claims a memory holds included, a memory that
+    stands too (F5) --, and the photo out of the photos of every topic, so
+    that no call is paid on an excluded input."""
     from travelbook.knowledge import corrections
     from travelbook.knowledge import refs as knowledge_refs
 
     mine.walked(book)
     memory = mine.remember(book)
     memory.claims.add(mine.the_claim(book.trip))
+    standing = mine.remember(book)  # a second memory, never excluded (F5)
+    standing.claims.add(mine.the_claim(book.trip))
     excluded = {
         "memory": str(knowledge_refs.memory_ref(memory)),
         "claim": str(knowledge_refs.claim_ref(mine.the_claim(book.trip))),
@@ -163,7 +165,12 @@ def test_what_the_person_excluded_stands_out_of_the_context(book):
         )
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
     context = found.context()
-    assert [row["id"] for row in context["memories"]] == []  # the excluded memory
+    assert [row["id"] for row in context["memories"]] == [
+        str(knowledge_refs.memory_ref(standing))
+    ]  # the excluded memory stands out, the standing one is carried
+    assert [row["claims"] for row in context["memories"]] == [
+        []
+    ]  # the excluded claim is no claim of the standing memory (F5)
     assert excluded["claim"] not in {claim["id"] for claim in context["known_claims"]}
     assert all(
         excluded["photo"] not in [photo["asset_id"] for photo in topic["photos"]]
