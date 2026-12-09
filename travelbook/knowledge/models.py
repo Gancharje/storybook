@@ -27,6 +27,11 @@ sits inside that option until a person chooses it (PR-11).
 made, the counts of what it applied, and the action it proposes -- kept, not
 executed (PR-14 reads it). ``knowledge.l4`` writes it.
 
+``Correction`` is one command of the person that corrects a record, or takes
+it out of the book, or protects it, or withdraws such a protection (PR-15):
+written once, like the records it names; ``knowledge.corrections`` reads the
+state of a record by folding its rows, and nothing is ever rewritten.
+
 The limits of the text fields are those of the wire contracts of L1, L2, L3
 and L4, so that nothing that passes a contract is refused by a column.
 """
@@ -40,6 +45,7 @@ from travelbook.contracts.checks import EVIDENCE_KINDS
 from travelbook.contracts.status import CLAIM_STATUSES, EVIDENCE_STATUSES
 from travelbook.core import db
 from travelbook.core.refs import REF_MAX_LENGTH, TRIP_CONTEXT
+from travelbook.trips import rules as trips_rules
 
 OBSERVATION_TEXT_MAX_LENGTH = 800
 OBJECT_LABEL_MAX_LENGTH = 200
@@ -1114,3 +1120,94 @@ class Extraction(Stamped):
 
     def delete(self, *args, **kwargs):
         raise RuntimeError("An extraction is not removed on its own: it goes with a deleted trip.")
+
+
+# --- What the person corrected, excluded, protected ------------------------------
+
+CORRECTION_ACTION_MAX_LENGTH = 9
+# The kinds a command of the person may name (spec/02: a referenced fact,
+# answer or memory; a photo for an exclusion or a protection).
+CORRECTION_TARGET_KINDS = ("asset", "answer", "claim", "memory")
+
+
+class Correction(Stamped):
+    """One command of the person that corrects a record, or takes it out of the
+    book, or protects it, or withdraws such a protection.
+
+    Written once, like every word of the person: the row is the history, and no
+    service changes or removes it -- the state of a record is read by folding
+    the rows of its reference in order (``knowledge.corrections``), never by
+    rewriting one. A correction does not carry a new version of what the person
+    said before: the original of the target stays exactly as it was stored, and
+    the correction's words are kept here, on their own row. ``text`` holds words
+    only with ``correct`` -- an exclusion, a protection and a withdrawal say
+    nothing; what each command asked is compared again when the request is sent
+    again, by the hash of the command the row keeps.
+
+    The row names the revision the command made: the service bumps the
+    revision of the trip before it writes (spec/01: a change of the source is a
+    new revision), so everything built on the trip before is made for a
+    revision that no longer stands, and nothing queued for the one that was
+    publishes. Which records a command took out of force -- the requests and
+    the plans that cited its target -- is named in the answer of the command
+    and in what ``knowledge.corrections`` reads; the rows themselves are never
+    rewritten.
+    """
+
+    class Action(models.TextChoices):
+        CORRECT = "correct", "Corrected"
+        EXCLUDE = "exclude", "Excluded"
+        PROTECT = "protect", "Protected"
+        UNPROTECT = "unprotect", "Protection withdrawn"
+
+    action = models.CharField(max_length=CORRECTION_ACTION_MAX_LENGTH, choices=Action.choices)
+    target_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    # The words of a correction; empty -- ``""``, never NULL -- for the
+    # commands that carry no words.
+    text = models.TextField(blank=True)
+    # The receipt of the command: the key is answered again with what it
+    # answered first, and never writes a second row.
+    idempotency_key = models.CharField(max_length=trips_rules.IDEMPOTENCY_KEY_MAX_LENGTH)
+    request_hash = models.CharField(max_length=HASH_MAX_LENGTH)
+
+    objects = _AppendOnly.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "idempotency_key"], name="knowledge_correction_key_once"
+            ),
+            models.CheckConstraint(
+                # The values, not ``Action``: a nested class is not in scope in ``Meta``.
+                condition=Q(action__in=("correct", "exclude", "protect", "unprotect")),
+                name="knowledge_correction_action",
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("target_ref", kinds=CORRECTION_TARGET_KINDS),
+                name="knowledge_correction_target",
+            ),
+            # The words ride with a correction, and with it alone.
+            models.CheckConstraint(
+                condition=Q(action="correct", text__gt="") | ~Q(action="correct") & Q(text=""),
+                name="knowledge_correction_text",
+            ),
+            models.CheckConstraint(
+                condition=Q(idempotency_key__regex=trips_rules.IDEMPOTENCY_KEY_SYNTAX)
+                & Q(request_hash__regex=_HEX),
+                name="knowledge_correction_key",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["trip", "target_ref"], name="knowledge_correction_target_ix"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action} {self.target_ref}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A correction is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("A correction is not removed on its own: it goes with a deleted trip.")

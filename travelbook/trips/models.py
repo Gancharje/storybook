@@ -128,6 +128,11 @@ class Revision(models.Model):
         CREATED = "created", "Trip created"
         ASSETS_ADDED = "assets_added", "Photos added"
         ASSET_REMOVED = "asset_removed", "Photo removed"
+        # A correction, an exclusion, a protection or a withdrawal of one
+        # (PR-15): the source of the trip changed, so what was built on it is
+        # made for the revision that was and nothing queued for this one
+        # publishes (spec/01).
+        CORRECTED = "corrected", "Correction of the person"
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="revisions")
     number = models.PositiveSmallIntegerField()

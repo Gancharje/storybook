@@ -80,6 +80,11 @@ from travelbook.trips.rules import (
 
 logger = logging.getLogger(__name__)
 
+# The reason of the revision a correction of the person makes (PR-15), named
+# here so that another module passes it without reaching into this module's
+# models.
+REASON_CORRECTED = Revision.Reason.CORRECTED
+
 # The codes of ``Language``, as a form lists them and a request may send them.
 LANGUAGE_CHOICES = tuple(Language.choices)
 LANGUAGE_CODES = tuple(code for code, _label in LANGUAGE_CHOICES)
@@ -395,6 +400,12 @@ def idempotency_key(value) -> str:
     return _idempotency_key(value)
 
 
+def expected_revision(value) -> int | None:
+    """The ``Expected-Revision`` header of a request as it must be written, or
+    400; None when the caller names none."""
+    return _expected_revision(value)
+
+
 def request_fingerprint(*parts) -> str:
     """The SHA-256 of what a request asked, in the form every request uses."""
     return _fingerprint(*parts)
@@ -434,6 +445,15 @@ def move_phase(trip: Trip, service: str, phase: str) -> None:
     if (trip.phase, phase) not in PHASE_MOVES[service]:
         raise RuntimeError(f"{service} does not move a trip from {trip.phase} to {phase}")
     trip.phase = phase
+
+
+def advance_revision(trip: Trip, reason: str) -> Revision:
+    """Write the next revision of the caller's trip, for a service of another
+    module that changes the source of the trip itself (a correction, an
+    exclusion, a protection: PR-15). No phase moves: a correction does not move
+    the trip. The caller holds the row of the trip; what was queued for the
+    revision the trip leaves is stale from this moment (``_advance``)."""
+    return _advance(trip, reason, ())
 
 
 def _advance(trip: Trip, reason: str, moves: tuple[tuple[str, str], ...]) -> Revision:
