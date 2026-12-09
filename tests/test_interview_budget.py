@@ -21,12 +21,20 @@ from synthetic outputs. No model is called.
 from __future__ import annotations
 
 import threading
+import uuid
 
 import pytest
 from django.db import connection, transaction
+from django.test import override_settings
 
+from tests.l3 import MODEL as L3_MODEL
+from tests.l3 import answer as l3_answer
+from tests.l3 import move_on
+from tests.l3 import visual
 from tests.test_interview_kit import (
     PHOTOS,
+    P02,
+    STREET,
     counts,
     current,
     delta,
@@ -43,7 +51,7 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.core.errors import ApiError
-from travelbook.interview import planning, services
+from travelbook.interview import l3, planning, services
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge.models import Claim
 from travelbook.trips import services as trips
@@ -196,9 +204,11 @@ def keep_two_funnels(book) -> None:
 
 def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
     """A real plan over the cap: the revision keeps a budget of two funnels,
-    and the plan holds three active ones. The walk starts two; the third is
-    never shown -- the interview ends the way it ends at the steps cap, with
-    everything it answered, and ``state`` reports it the same way."""
+    and the plan holds three active ones -- it is out of force (``cap``), and
+    a replacement carries the two funnels of the budget. The walk runs them
+    whole; the funnel past the cap is never shown -- the interview ends the
+    way it ends at the steps cap, with everything it answered, and ``state``
+    reports it the same way."""
     funnels = book.funnels("transitions.json")
     book.plan(
         first_funnel(book),
@@ -206,7 +216,13 @@ def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
         funnels["street"],
         active=["f01", "kitchen", "street"],
     )
+    first = planning.latest(book.trip)
     keep_two_funnels(book)
+    error = refused(lambda: current(book), "plan_stale")
+    assert error.details == {"reason": "stale", "cause": "cap"}
+
+    second = book.plan(first_funnel(book), funnels["kitchen"], active=["f01", "kitchen"])
+    assert (second.replacement, second.supersedes_id) == (1, first.pk)
 
     seen = walk(book, first_option)
 
@@ -230,16 +246,17 @@ def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
 
 def test_start_funnel_refuses_a_funnel_past_the_cap_of_a_real_plan(book):
     """The way a branch of PR-14 starts a funnel: with the cap spent -- the
-    two funnels of a plan over it were started by the walk, and one prompt
-    still waits -- the start of the third is refused with a readable 422,
-    before anything is reserved. The walk itself answers the cap like the
-    steps cap."""
+    two funnels of the budget were started by the walk, and one prompt still
+    waits -- the start of a third funnel of the plan is refused with a
+    readable 422, before anything is reserved. The walk itself ends with what
+    it has."""
     funnels = book.funnels("transitions.json")
     book.plan(
         first_funnel(book),
         funnels["kitchen"],
         funnels["street"],
-        active=["f01", "kitchen", "street"],
+        active=["f01", "kitchen"],
+        backlog=["street"],
     )
     keep_two_funnels(book)
     for _ in range(6):
@@ -441,3 +458,50 @@ def test_two_screens_opened_at_the_same_moment_display_one_prompt(spicy):
     assert Interaction.objects.filter(trip=spicy.trip).count() == 1
     assert budget_of(spicy) == (3, 1)
     assert Claim.objects.filter(trip=spicy.trip).count() == 0
+
+
+def test_a_replacement_in_force_starts_no_funnel_when_fewer_than_four_steps_are_left(book):
+    """A plan replaced under the same identity is in force, and the budget of
+    the revision keeps fewer than four steps: no funnel of the replacement is
+    started -- the interview ends with everything that was answered, and
+    nothing is reserved or displayed of the plan that took its place."""
+    trip = book.trip
+    context = book.fixtured("context.json")["funnels"][0]
+    other = visual("f02", book.aliases[STREET], [book.aliases[P02]])
+    # Twelve steps behind the plan that stands: two funnels and the context.
+    book.plan(context, first_funnel(book), other, active=["f01", "f02"])
+    # The revision moves and keeps eight steps: the plan that stood does not
+    # fit any more, and its replacement -- one funnel and the context -- does.
+    was = trip.current_revision
+    with override_settings(MAX_SYSTEM_STEPS=8):
+        assert move_on(trip) == was + 1
+    assert trips.limits_of(trip).max_system_steps == 8
+    versions = l3.Versions.current(L3_MODEL)
+    applied = planning.apply(
+        trip,
+        l3_answer([context, first_funnel(book)], active=["f01"]),
+        model_call_ids=[uuid.uuid4()],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+    )
+    assert applied.reused is False
+    assert planning.in_force(trip) == applied.plan
+
+    # Five steps of the budget are spent: fewer than the four a funnel costs.
+    came_with_spent_steps(book, 5)
+    before = counts(book.trip)
+
+    shown = current(book)
+
+    assert shown is None
+    assert services.interaction(book.trip) is None
+    state = services.state(book.trip)
+    assert (state["finished"], state["stopped"]) == (True, False)
+    assert state["progress"]["remaining"] == 0
+    session = session_of(book)
+    assert (session.plan_id, session.status) == (applied.plan.id, FINISHED)
+    assert (session.steps_reserved, session.steps_displayed) == (0, 5)
+    assert (session.funnels_started, session.position) == (0, 0)
+    assert Interaction.objects.filter(trip=book.trip).count() == 0
+    assert counts(book.trip) == before
