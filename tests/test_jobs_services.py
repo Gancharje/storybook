@@ -488,6 +488,19 @@ def test_a_record_of_a_key_that_is_taken_is_refused_as_a_lookup_error(trip):
     assert Job.objects.count() == 1  # the first record alone stands
 
 
+def test_an_integrity_error_that_is_not_the_key_is_raised_as_it_is(trip):
+    """(the follow-up of G2) Only the taken key is the clean refusal. An
+    integrity error of any other constraint -- here ``jobs_job_input_hash``,
+    the shape the model asks of a hash -- is the database's own answer, and
+    is raised as it is: naming it a taken key would be untrue, for no record
+    of this key stands."""
+    # Sixty-four characters, as the record asks, but no hash: the model's own
+    # check refuses them, and the refusal names its constraint.
+    with pytest.raises(IntegrityError, match="jobs_job_input_hash"):
+        services.record(trip.id, input_hash="z" * 64)
+    assert Job.objects.count() == 0  # nothing was written, and nothing named a key
+
+
 def test_a_deferred_job_is_not_handed_over_before_its_time(trip, broker, frozen, handlers):
     operation = handlers(support.ok)
     job, made = services.enqueue(

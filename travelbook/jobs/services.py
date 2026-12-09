@@ -290,7 +290,8 @@ def record(trip_id, *, input_hash: str) -> Job:
     already holds -- one key, one record (ruling of the live run of
     2026-12-09): the call it stands for was recorded once, and is not
     recorded again; the refusal names it, and is never the database's
-    traceback.
+    traceback. Any other integrity error of the database is raised as it
+    is: it is not a taken key, and must not be named one.
     """
     if not isinstance(input_hash, str) or len(input_hash) != 64:
         raise ValueError("the hash of the input is a text of 64 characters")
@@ -311,15 +312,23 @@ def record(trip_id, *, input_hash: str) -> Job:
                 started_at=now,
                 finished_at=now,
             )
-    except IntegrityError:
-        # The key is taken: a record of this logical call stands for the trip
-        # and its revision already. A record is one call's own row -- the
-        # caller is refused by name (ruling of the live run of 2026-12-09),
-        # never left with the database's traceback to catch.
-        raise LookupError(
-            "A record of this key already exists for the trip and its revision: "
-            "the call was recorded once, and is not recorded again."
-        ) from None
+    except IntegrityError as error:
+        # The key is taken, and the key alone: a record of this logical call
+        # stands for the trip and its revision already. A record is one
+        # call's own row -- the caller is refused by name (ruling of the live
+        # run of 2026-12-09), never left with the database's traceback to
+        # catch. The constraint is read the way the driver exposes it, on the
+        # error the ``django.db`` wrapper carries as its cause: a violation
+        # of any other constraint -- a check, a not-null, a foreign key -- is
+        # the database's own and is raised as it is.
+        cause = error.__cause__
+        constraint = getattr(getattr(cause, "diag", None), "constraint_name", None)
+        if constraint == "jobs_job_key":
+            raise LookupError(
+                "A record of this key already exists for the trip and its revision: "
+                "the call was recorded once, and is not recorded again."
+            ) from None
+        raise
 
 
 def revision_advanced(trip, revision: int) -> int:
