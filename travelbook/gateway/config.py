@@ -479,6 +479,18 @@ def problems(settings: object) -> list[str]:
                 f"{name}: names {model}, which the snapshot lists as {entry.get('kind')!r}, "
                 f"not as {'an' if wanted == 'image' else 'a'} {wanted} model"
             )
+        # What `capability` and `prices` refuse, the start refuses too (M4 of
+        # the seventh review): a price that is not a figure, a verified_live
+        # that is not true or false, a context size that is not a whole
+        # number, a list of modalities that is not one. These broke the first
+        # job instead -- an internal error with its retries, on a process the
+        # start had accepted. The completer reads both for every call, in
+        # every mode, so both are read here for every configured model.
+        for read in (capability, prices):
+            try:
+                read(model)
+            except ConfigError as error:
+                found.append(str(error))
         if llm_mode == "live" and not image_model:
             if (
                 entry.get("input_per_million_usd") is None

@@ -403,6 +403,23 @@ def test_live_refuses_a_model_without_prices_one_without_images_and_a_wrong_kind
     ]
 
 
+def test_a_price_that_is_not_a_figure_is_named_at_start(settings, tmp_path):
+    """(M4 of the seventh review) What ``prices`` refuses -- a price that is
+    not a figure -- the start names too, in every mode. Until now a value
+    like this passed the start and broke the first job, as an internal error
+    with its retries, on a process the start had accepted. The reads of
+    ``prices`` and ``capability`` take the path from the settings themselves,
+    as they do at a start."""
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    entry = document["models"][GEMMA]
+    entry["input_per_million_usd"] = "n/a"
+    broken = write(tmp_path, models={**document["models"], GEMMA: entry})
+    settings.MODEL_CONFIG_PATH = broken
+    expected = [f"MODEL_CONFIG_PATH: input_per_million_usd of {GEMMA} is not a price"]
+    assert config.problems(namespace(MODEL_CONFIG_PATH=broken)) == expected
+    assert config.problems(namespace(MODEL_CONFIG_PATH=broken, **LIVE)) == expected
+
+
 def test_a_base_address_other_than_the_snapshot_s_is_refused(tmp_path):
     problems = config.problems(namespace(RUNWARE_BASE_URL="https://elsewhere.invalid/v1"))
     assert problems == ["RUNWARE_BASE_URL: differs from the api_base of the model snapshot"]
