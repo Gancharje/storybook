@@ -797,10 +797,11 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
     """exclude holds the row of the trip and then the row of the request;
     making a text held them the other way round once, and PostgreSQL killed
     one side with a deadlock. The interleaving that deadlocks is forced: the
-    making is held after it has taken the trip's row, the exclusion runs
-    until it waits on that same row, and only then is the making released.
-    One order everywhere, so the two take turns instead of ending each
-    other."""
+    making is held BEFORE it takes the trip's row -- under the request-first
+    order it holds the request's row already, so the exclusion takes the
+    trip's row and waits on it, and released, each side holds what the other
+    waits for. The exclusion's end is asserted. One order everywhere, so the
+    two take turns instead of ending each other."""
     handoff.context(world, trip)
     real_revision = trips_services.revision_in_force
 
@@ -808,19 +809,20 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
         spec = text_spec(world, trip)
         lifecycle.approve(trip, spec)
         outcome: dict[str, object] = {}
-        trip_held = threading.Event()
+        held = threading.Event()
         rest = threading.Event()
 
         def held_then_wait(
-            this_trip, *args, this_name="maker", this_held=trip_held, this_rest=rest, **kwargs
+            this_trip, *args, this_name="maker", this_held=held, this_rest=rest, **kwargs
         ):
-            """Hold the trip's row for the making alone: the real read runs,
-            then this thread waits until the exclusion is waiting behind it."""
-            revision = real_revision(this_trip, *args, **kwargs)
+            """Hold the making before the trip's row is taken: under the
+            request-first order the request's row is held here already, and
+            the exclusion runs into it; released, each side wants the row
+            the other holds."""
             if threading.current_thread().name == this_name:
                 this_held.set()
                 this_rest.wait(timeout=30)
-            return revision
+            return real_revision(this_trip, *args, **kwargs)
 
         monkeypatch.setattr(
             trips_services,
@@ -853,12 +855,15 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
         maker = threading.Thread(target=write, name="maker")
         first = threading.Thread(target=hide)
         maker.start()
-        assert trip_held.wait(timeout=30), outcome  # the making holds the trip's row
+        assert held.wait(timeout=30), outcome  # the making is held before its first row
         first.start()
-        # The exclusion now runs until it waits on the held row: poll the
-        # database for an ungranted lock, then release the making.
+        # The exclusion now runs until it waits on a row the making holds --
+        # or ends, which the release below leaves to the making. The poll is
+        # bounded by the exclusion's end, and the end itself is asserted
+        # under the joins: a deadlock would have killed one side with a
+        # database error instead of an end.
         until = time.monotonic() + 30
-        while time.monotonic() < until:
+        while time.monotonic() < until and first.is_alive():
             with connection.cursor() as cur:
                 cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
                 if cur.fetchone()[0]:
@@ -869,10 +874,9 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
         first.join(60)
 
         assert not maker.is_alive() and not first.is_alive(), outcome
-        # exclude always went through; the text went through or arrived too
-        # late. A deadlock would have killed one side with a database error
-        # instead of an answer.
-        assert outcome["exclude"] == "excluded", outcome
+        assert outcome["exclude"] == "excluded", outcome  # the exclusion ends
+        # The text went through or arrived too late; the exclusion went
+        # through whatever the interleaving was.
         assert outcome["text"] in ("Текст", 409), outcome
         assert ComponentRequest.objects.get(pk=spec.pk).status == "excluded"
         assert Component.objects.filter(request_id=spec.pk).count() <= 1
@@ -882,10 +886,11 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeyp
 def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, trip, monkeypatch):
     """The same race with a file on the other side (PR-20): a person's
     exclusion and a job's registration of one request, with the interleaving
-    that deadlocks forced -- the registration is held after it has taken the
-    trip's row, the exclusion runs until it waits on that same row, and only
-    then is the registration released. Repeated; the database ends neither
-    (no SQLSTATE 40P01)."""
+    that deadlocks forced -- the registration is held BEFORE it takes the
+    trip's row (under the request-first order it holds the request's row
+    already), the exclusion takes the trip's row and waits on it, and only
+    then is the registration released. The exclusion's end is asserted.
+    Repeated; the database ends neither (no SQLSTATE 40P01)."""
     handoff.context(world, trip)
     real_revision = trips_services.revision_in_force
 
@@ -895,20 +900,20 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
         artwork.schedule(trip, photo)
         key = stored_file(trip, png(), "png")
         outcome: dict[str, object] = {}
-        trip_held = threading.Event()
+        held = threading.Event()
         rest = threading.Event()
 
         def held_then_wait(
-            this_trip, *args, this_name="registrar", this_held=trip_held, this_rest=rest, **kwargs
+            this_trip, *args, this_name="registrar", this_held=held, this_rest=rest, **kwargs
         ):
-            """Hold the trip's row for the registration alone: the real read
-            runs, then this thread waits until the exclusion is waiting
-            behind it."""
-            revision = real_revision(this_trip, *args, **kwargs)
+            """Hold the registration before the trip's row is taken: under
+            the request-first order the request's row is held here already,
+            and the exclusion runs into it; released, each side wants the
+            row the other holds."""
             if threading.current_thread().name == this_name:
                 this_held.set()
                 this_rest.wait(timeout=30)
-            return revision
+            return real_revision(this_trip, *args, **kwargs)
 
         monkeypatch.setattr(
             trips_services,
@@ -947,10 +952,10 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
         registrar = threading.Thread(target=register, name="registrar")
         first = threading.Thread(target=hide)
         registrar.start()
-        assert trip_held.wait(timeout=30), outcome  # the registration holds the trip's row
+        assert held.wait(timeout=30), outcome  # the registration is held before its first row
         first.start()
         until = time.monotonic() + 30
-        while time.monotonic() < until:
+        while time.monotonic() < until and first.is_alive():
             with connection.cursor() as cur:
                 cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
                 if cur.fetchone()[0]:
@@ -961,10 +966,10 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
         first.join(60)
 
         assert not registrar.is_alive() and not first.is_alive(), outcome
+        assert outcome["exclude"] == "excluded", outcome  # the exclusion ends
         # Either the exclusion won and the registration was refused, or the
         # file was registered and the exclusion moved the ready request to
         # excluded. A deadlock would have killed one side instead.
-        assert outcome["exclude"] == "excluded", outcome
         made = Component.objects.filter(request_id=photo.pk).first()
         assert outcome["file"] in (409, None if made is None else str(made.pk)), outcome
         assert ComponentRequest.objects.get(pk=photo.pk).status == "excluded"
