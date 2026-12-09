@@ -359,7 +359,10 @@ def test_every_choice_spans_its_page_without_a_blank_band():
     slots of every choice of every new page begin at or above the stated
     top (21mm; the header strip of A08 reaches 14) and run to at least the
     stated bottom (214mm), and no horizontal band of more than the stated
-    20mm inside that span is left without a slot."""
+    20mm inside that span is left without a slot. It measures the slot
+    rectangles of the library -- the authored geometry --, not rendered
+    content; the printed page is the production renderer's proof (PR-28,
+    the fourth round's D5)."""
     TOP, BOTTOM, LARGEST_BAND = 21.0, 214.0, 20.0
     for template, variant_id in choices():
         if template.id not in NEW_IDS:
@@ -776,11 +779,13 @@ def test_a_full_topic_of_hero_impression_details_and_captions_is_reachable_by_ro
 
 @pytest.mark.parametrize("template_id", NEW_IDS)
 def test_a_text_slot_holds_its_role_contract_minimum_measured(template_id):
-    """M3: the floor is the role's contract minimum, parsed from the
-    catalogue's ``format_geometry`` of the types the slot accepts, and the
-    lines are measured per script through PR-23's estimate. The most
-    demanding accepted type's full range is sampled where it matters, in
-    the test below."""
+    """M3: the floor is read per slot for the slot's own type -- the most
+    demanding contract minimum among the types the slot accepts, parsed
+    from the catalogue's ``format_geometry`` -- and the lines are measured
+    per script through PR-23's estimate. The fourth round's D3: the ``min``
+    this test took before left the floor at one line for every slot that
+    accepts a one-line type. The most demanding accepted type's full range
+    is sampled where it matters, in the test below."""
     for slot in library.template(template_id).page().slots:
         if not slot.is_text:
             continue
@@ -789,7 +794,7 @@ def test_a_text_slot_holds_its_role_contract_minimum_measured(template_id):
         if not minimums:
             continue  # budget types only: the pins below carry the numbers
         found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
-        assert found.lines >= min(minimums), (template_id, slot.id, found, min(minimums))
+        assert found.lines >= max(minimums), (template_id, slot.id, found, max(minimums))
 
 
 def test_the_narrowest_caption_slot_holds_its_full_contract_range():
@@ -801,7 +806,23 @@ def test_the_narrowest_caption_slot_holds_its_full_contract_range():
     assert slot.pairs == (("T03", "caption"), ("T04", "caption"), ("T05", "caption"))
     found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
     assert found.lines >= 3  # T04: 1–3 строки
-    assert found.characters >= 65  # three lines of the Cyrillic estimate
+    # the origin of 65 (the fourth round's D3): the Cyrillic estimate gives
+    # 20 characters a line at this 48 mm and the pinned caption size -- the
+    # slot measures 100 over the five lines it holds -- so T04's three lines
+    # are 60, and the pin keeps a margin above them
+    assert found.characters >= 65
+
+
+def test_v02s_caption_bands_hold_two_lines_against_t04s_three():
+    """D3, the named shortfall, asserted: T04's contract range runs to three
+    lines, and V02's caption bands (12 mm) hold exactly two. The A04 sample
+    above holds the full range; V02's bands do not, and the deficit is
+    pinned here and recorded in ADR-0053, not papered over."""
+    for slot_id in ("p1w_cap", "p2w_cap", "p1_cap", "p2_cap", "p3w_cap", "p3_cap", "p4_cap"):
+        slot = library.template("V02").slot(slot_id)
+        assert slot.rect.h == 12.0, (slot_id, slot.rect)
+        found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
+        assert found.lines == 2, (slot_id, found)
 
 
 @pytest.mark.parametrize(
