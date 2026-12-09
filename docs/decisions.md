@@ -1714,7 +1714,11 @@ boundary happens.
    paid, the runner queues the job again and the attempt is not consumed
    (`job_deferred`, the named outcome of `jobs.interface`); when the
    deferred job runs, its pending set is read again, so the answers both
-   boundaries named are paid for once. The answer of
+   boundaries named are paid for once. The outcome is raised by a handler
+   that has seen another attempt of the same work running -- a handler that
+   raised it always would loop without spending: the runner queues the job
+   again, the reconciler hands it over, and nothing caps the loop (pinned
+   by the tests, recorded here, not changed). The answer of
    a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
    applied: a worker that dies between the call and the write is followed by a
    redelivery that reads the checkpoint and pays nothing again. The lease
