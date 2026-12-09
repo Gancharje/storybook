@@ -101,10 +101,10 @@ PR24_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P
 # P01-P05 (opening, closing, service, padding, facing-page panorama).
 PR25_IDS = ("S07", "S08", "I02P", "I03P", "M01", "D01P", "P01", "P02", "P03", "P04", "P05")
 # The must-carry list of ALL THIRTY-ONE documents the packaged library
-# holds: a file missing from it stops the start (L-k of the third review; D1
-# of the fourth and N1 of the fifth -- the refusal covered the golden ten
-# only at first, then the golden and PR-24's twenty, so without S08.json the
-# application started and ``template("S08")`` was None).
+# holds: a file missing from it stops the start (PR-25's reviews: L-k of
+# the third, D1 of the fourth, N1 of the fifth -- the refusal covered the
+# golden ten only at first, then the golden and PR-24's twenty, so without
+# S08.json the application started and ``template("S08")`` was None).
 MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS + PR25_IDS
 STYLES_VERSION = "1"
 PAGE_SIDES = ("left", "right", "either", "spread")

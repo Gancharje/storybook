@@ -1858,7 +1858,9 @@ architecture table forbids is the other way.
    `library.cover_shares` since K3 of the fourth round). `windows` shows
    the source 332x108 mm (implied aspect 3.07:1) and needs originals of
    at least 3921x1276 px at 300 ppi; `whole` shows 304x108 mm (implied
-   aspect 2.81:1) and needs at least 3590x1276 px. At the ends of V07's
+   aspect 2.81:1) and needs at least 3590x1276 px -- the exact minima are
+   3921.26 and 3590.55 px wide at 300 ppi, the integers rounded (the
+   sixth round's P8). At the ends of V07's
    contract range `cover` keeps, of each page's window, the full width
    and 65.1% of its height at a 2:1 source (29.8% of the whole source
    per page) and 76.9% of its width at 4:1 (35.2%); for `whole` the

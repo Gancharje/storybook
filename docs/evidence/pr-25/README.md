@@ -35,7 +35,8 @@ with the merge of PR-24) and N1–N10 (the fourth).
     source with the centre in the fold (`whole`), for assets with no
     protected subject near the centre — the matcher of PR-26 chooses
     (integration); originals of at least 3921×1276 px for `windows` and
-    3590×1276 px for `whole`, both at 300 ppi, are PR-28's.
+    3590×1276 px for `whole` — the exact minima are 3921.26 and 3590.55 px
+    wide at 300 ppi, the integers rounded — are PR-28's.
 - Schema v2 gains, for a slot, `source_window` (fractions 0..1) and
   `same_asset_as`, and for a decoration `decor_type` (D01..D08). The
   loader refuses a window outside the source, overlapping windows of one
