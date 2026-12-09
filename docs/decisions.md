@@ -1420,15 +1420,20 @@ parallel; L4 and the adaptive branches come later.
     -- The stages a funnel passes over before its first prompt are charged
     nothing from the reservation on, and `remaining` counts what can still
     be shown.
-    -- The cap of initial funnels of the revision: a plan may hold more
-    active funnels than the budget admits (the validation of L3 counts steps
-    only), so the walk answers the cap the way it answers the steps cap --
-    the interview finishes, with everything it answered --, and
-    `start_funnel` refuses a start past the cap with a readable 422
-    `invalid_contract` (`{"reason": "funnel_limit"}`), the way a branch of
-    PR-14 starts a funnel. The validation of L3 (PR-10) must not accept a
-    plan with more active funnels than the cap; that is PR-10's change, not
-    here.
+    -- The cap of initial funnels of the revision: the walk answers the cap
+    the way it answers the steps cap -- the interview finishes, with
+    everything it answered --, and `start_funnel` refuses a start past the
+    cap with a readable 422 `invalid_contract` (`{"reason": "funnel_limit"}`),
+    the way a branch of PR-14 starts a funnel. The validation of L3 (PR-10)
+    accepts no plan with more active funnels than the cap: true on this
+    head, `interview/l3.py` adds a `too_many_funnels` problem for an active
+    order past the budget's funnels, and `planning._over_the_cap` takes a
+    plan made under a richer revision out of force -- so the walk's own cap
+    is reached only when funnels beyond the plan's own count are started, a
+    branch of PR-14 (proved on rows written by hand, item 17). (The clause
+    this replaces -- "the validation of L3 counts steps only; that is
+    PR-10's change, not here" -- was true when the item was written; the
+    fix round after the integration review corrected it, item 17.)
 14. Not here, and owed by the integration: the rows of a plan -- its
     variants, its stages, its funnels -- are not write-once yet (migration
     `0005` of knowledge covers the plan row alone); they become write-once
@@ -1520,7 +1525,13 @@ parallel; L4 and the adaptive branches come later.
     base (migration `0002_plan_tables_written_once`): the debt of item 14
     is settled there, and the models of the app live in one module --
     `Stamped` under every record, one `_AppendOnly` under the plan's rows
-    and the answers alike.
+    and the answers alike. The numbers of the records written before the
+    integration are left as they were written: item 15's migration `0007`
+    (the one-photo constraint) and its migration `0005` (the key column),
+    sections 4-5 of `docs/evidence/pr-11/README.md` and the PR-11 rows of
+    `PROGRESS.md` before the integration name the pre-integration
+    numbering -- each is true for the tree it was written on, and since the
+    integration the interview's own migrations are `0005`-`0011`.
     -- The scope rule is one rule on both sides: the session applies
     `planning.subject_in_scope` (a revision number) instead of a rule of
     its own; the trip-context funnel keeps its own rule, and a memory
@@ -1546,6 +1557,62 @@ parallel; L4 and the adaptive branches come later.
     before any plan stands, and the explicit check against the phase of the
     trip is PR-12's entry points to bind; the one-record idempotency of the
     project (item 14) stays an integration item of the runner.
+17. The fix after the integration review (2026-12-09), on the rulings of
+    the Lead, binding. The review found no behavioural defect; what it
+    asked for are proofs that prove, records true for the head, and two
+    refusals that were not named:
+    -- The barrier refuses the answer as it refuses the display, and the
+    proofs say so: at the plan that stood on a memory gone, `answer` on the
+    prompt that waits is refused `plan_stale` with the cause named, nothing
+    is stored, and the prompt still waits, unanswered; the same at each of
+    the three barriers of a photo added under way (the analysis of L1, the
+    grouping of L2, the plan). A refusal's counts are compared with what
+    stood before it, not with themselves.
+    -- The walk's own cap of funnels is proved on rows written by hand: a
+    plan whose next funnel would pass the cap starts no funnel -- the
+    interview ends with everything the funnels before it showed, and
+    nothing is reserved or displayed of the one past the cap. Such a plan
+    cannot stand (`apply` refuses it, the barrier takes it out of force),
+    so the branch is reached on this head only when funnels beyond the
+    plan's own count are started -- a branch of PR-14; the test drives the
+    walk as the services drive it and says so.
+    -- `resume_allowed` is the very room test `resume` refuses by: one
+    function (`_resumable`) answers it for both, so the state never offers
+    a resume the walk would refuse with 409 -- the budget that leaves the
+    next funnel no room refuses it before a button promises it.
+    -- A funnel beside the active order -- the way a branch of PR-14 starts
+    one -- is 409 `funnel_not_active`, naming the funnel, where a bare
+    `ValueError` was raised; the start is one transaction, and what it
+    reserved before the refusal goes with it. The key one past the cap is
+    129 characters (the cap of the project is 128; the test carried a key
+    of 201 from the longer cap before the integration). Both photos in one
+    answer are refused by the `interview_answer_one_photo` constraint
+    itself, on insertion -- an update of a stored answer is refused by the
+    written-once trigger first, and no longer passes for the constraint's
+    proof.
+    -- A refusal of a draft says where and why: the memory funnel's output
+    refusal asserts the path and the "lies outside the scope" of its
+    message; a hand-written memory funnel with a chip about another memory
+    refuses the answer at the session, the cause in the message; and the
+    wrapper that turns a `knowledge.services` refusal into 422
+    `invalid_contract` naming the option is reached by a test -- a rating
+    whose number is not the value of the claim of the same option.
+    -- Migration `0005_initial` carries no `initial = True`: it is the
+    app's fifth migration, and under `--fake-initial` its constraints and
+    triggers would be skipped. Only the app's first migration is initial.
+    -- Recorded, no code: "fewer than four steps left gives no replan" is
+    built as "the replacement starts no funnel", so a replan of such a walk
+    would be paid for and start nothing -- the integration item of PR-14
+    (the PR that enqueues replans), with a test that the gateway stand-in
+    is not called (item 16).
+    -- Records true for this head: item 13's stale clause is corrected in
+    place; item 15's migration numbers and the sections of the evidence
+    README before the integration carry the pre-integration numbering (the
+    note stands in item 16); the lane's `tests/test_l3_*.py` are EIGHT --
+    `test_l3_scale.py` was in neither command of the integration, and ran
+    on this head (14 passed).
+    Left open: the replan payment of PR-14 above; the phase check of a
+    resume and the one-record idempotency (item 16).
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge
