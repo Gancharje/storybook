@@ -984,6 +984,40 @@ def test_known_claims_carry_every_claim_in_force(world):
     assert "quiet_evening" in predicates
 
 
+def test_the_claims_of_the_memories_are_read_in_one_query(world):
+    """The claims of the memories in force are read in one query (N12): one
+    read for the lot, whatever how many memories the trip holds."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tests.test_interview_kit import PROVENANCE
+
+    run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
+    memory = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
+    [claim] = Claim.objects.filter(trip=world.trip, predicate="led_to_quiet")
+    told = services.story(world.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    kept = knowledge.record_memory(
+        world.trip,
+        summary="Ещё одна память",
+        answer_refs=[f"answer:{told['answer_id']}"],
+        claims=[],
+        topic_refs=[world.aliases["topic:food"]],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    kept.claims.add(claim)
+    with CaptureQueriesContext(connection) as found:
+        read = mine.pending_of(world)
+    joins = [row["sql"] for row in found.captured_queries if "knowledge_memory_claims" in row["sql"]]
+    assert len(joins) == 1, joins
+    claims_of = {memory_row["id"]: memory_row["claims"] for memory_row in read.context()["memories"]}
+    assert claims_of[str(refs.memory_ref(memory))][0]["predicate"] == "led_to_quiet"
+    assert claims_of[str(refs.memory_ref(kept))][0]["predicate"] == "led_to_quiet"
+
+
 # --- The row of a run is written once (A18 of the review) ----------------------------
 
 

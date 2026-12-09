@@ -611,6 +611,45 @@ def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
     assert asked["n"] == 1
 
 
+def test_the_newest_job_of_the_state_is_read_once(book):
+    """The newest job that ``extraction_state`` reads is one row read once
+    (N12): its fields and its payload in one query."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    mine.walked(book)
+    with CaptureQueriesContext(connection) as found:
+        l4.extraction_state(book.trip)
+    reads = [row["sql"] for row in found.captured_queries if "jobs_job" in row["sql"]]
+    assert len(reads) == 1, reads
+
+
+def test_the_state_when_the_newest_job_went_stale(book):
+    """A job of a revision the trip left never runs again (A13, N12): the
+    answers it named wait behind the failure that stands, and no retry is on
+    the clock for it."""
+    mine.walked(book)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    move_on(book.trip)
+    # The runner ends a running job of a revision the trip left when it
+    # finishes; its row is written so here.
+    Job.objects.filter(trip=book.trip, operation="l4").update(
+        status=Status.STALE,
+        lease_owner="",
+        lease_expires_at=None,
+        retry_after=None,
+        retryable=False,
+        error="",
+        error_code="",
+        finished_at=timezone.now(),
+    )
+    state = l4.extraction_state(book.trip)
+    assert (state["job"]["status"], state["job"]["retry_after"]) == ("stale", None)
+    assert (state["pending"], state["failed"]) == (5, 5)
+
+
 # --- The runner: what a refused call and a second delivery mean ----------------------
 
 

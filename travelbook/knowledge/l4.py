@@ -79,6 +79,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
+from django.db.models import F
 
 from travelbook.catalog import registry
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, local_ids, members
@@ -453,16 +454,28 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
 
     memories = []
     memory_refs: set[str] = set()
-    for memory in Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"):
-        linked = [_claim_data(claim) for claim in memory.claims.all()]
-        claim_refs.update(found["id"] for found in linked)
+    held = list(Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"))
+    # The claims of the memories, read in one query -- a row per (memory,
+    # claim) of the links -- and grouped here in the order the memories were
+    # made.
+    linked = (
+        Claim.objects.filter(memories__in=[memory.pk for memory in held])
+        .annotate(memory_pk=F("memories"))
+        .order_by("memory_pk", "created_at", "pk")
+    )
+    by_memory: dict[Any, list[dict]] = {}
+    for claim in linked:
+        by_memory.setdefault(claim.memory_pk, []).append(_claim_data(claim))
+    for memory in held:
+        claims_of = by_memory.get(memory.pk, [])
+        claim_refs.update(found["id"] for found in claims_of)
         memory_refs.add(str(refs.memory_ref(memory)))
         memories.append(
             {
                 "id": str(refs.memory_ref(memory)),
                 "summary": memory.summary,
                 "priority": memory.priority,
-                "claims": linked,
+                "claims": claims_of,
                 "topic_refs": list(memory.topic_refs),
                 "event_asset_ids": list(memory.event_asset_ids),
                 "context_asset_ids": list(memory.context_asset_ids),
@@ -1489,8 +1502,10 @@ def extraction_state(trip) -> dict[str, Any]:
         Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at")
     )
     covered = {ref for row in applied for ref in row.answer_refs}
-    newest = jobs.latest_of(trip, OPERATION)
-    named = jobs.payload_of_latest(trip, OPERATION).get("answers")
+    # The newest job: one row read once, for what the page shows and for what
+    # the boundary named.
+    newest, payload = jobs.latest_with_payload(trip, OPERATION)
+    named = payload.get("answers")
     named_refs = [
         item["ref"]
         for item in (named if isinstance(named, list) else [])
