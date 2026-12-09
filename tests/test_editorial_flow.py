@@ -1110,6 +1110,79 @@ def test_a_retry_of_a_job_is_answered_anew_even_when_a_run_stored_an_answer():
     assert model.asked == [("l5_write", "global"), ("l5_write", "global")]
 
 
+# --- The stand-in, pinned to the runner of main -------------------------------------------------
+
+
+def test_the_stand_in_carries_the_statuses_of_main():
+    """The lane holds no ``travelbook.jobs.services`` to import, so the
+    stand-in is pinned by literals copied from main (PR-05): the values of
+    ``Status`` in their order, what a person or the gateway can act on, and
+    what its retry may make to run again."""
+    assert jobs_standin.STATUSES == (
+        "queued",
+        "running",
+        "succeeded",
+        "failed",
+        "paused",
+        "canceled",
+        "stale",
+    )
+    assert jobs_standin.OPEN == ("queued", "running", "failed", "paused")
+    assert jobs_standin.TO_RETRY == ("failed", "canceled", "stale")
+
+
+def test_the_report_of_a_job_has_the_fields_of_main(world, trip, stands):
+    """``travelbook.jobs.services.FIELDS`` of main, in its order: what the
+    API and the page read of one job, and nothing of a payload or of what a
+    paid call kept."""
+    job = stands.queue.enqueue(trip, operation="analyze", revision=1)[0]
+    assert tuple(job.report()) == (
+        "id",
+        "operation",
+        "revision",
+        "status",
+        "attempts",
+        "max_attempts",
+        "retryable",
+        "retry_after",
+        "run_after",
+        "error",
+        "error_code",
+        "reason",
+        "created_at",
+        "started_at",
+        "finished_at",
+    )
+
+
+def test_the_retry_of_the_stand_in_answers_per_status(world, trip, stands):
+    """``retry`` of main makes exactly a failed, a cancelled and a stale job
+    run again; a paused one waits for its resume, and the rest are 409."""
+    job = stands.queue.enqueue(trip, operation="analyze", revision=1)[0]
+    for status in jobs_standin.STATUSES:
+        job.status = status
+        if status in ("failed", "canceled", "stale"):
+            assert stands.queue.retry(trip, job.id).status == "queued"
+            job.status = status  # as it was, for the next round
+        else:
+            with pytest.raises(ApiError) as caught:
+                stands.queue.retry(trip, job.id)
+            assert caught.value.status == 409
+    assert stands.queue.retried == [job.id, job.id, job.id]
+
+
+def test_the_enqueue_of_the_stand_in_answers_the_same_job_in_every_status(world, trip, stands):
+    """One logical key is one job: the enqueue answers the job there is --
+    ``made`` false -- whatever state it is in, and only its retry makes it
+    run again, as the runner of main answers."""
+    first, made = stands.queue.enqueue(trip, operation="analyze", revision=1)
+    assert made is True
+    for status in jobs_standin.STATUSES:
+        first.status = status
+        again, made = stands.queue.enqueue(trip, operation="analyze", revision=1)
+        assert (again is first, made) == (True, False)
+
+
 def test_two_overlapping_first_writes_still_ask_for_the_review(runner):
     """Two workers, the first writes: the worker of the second unit decides
     the round's end on the rows as they stand after its own write -- the
