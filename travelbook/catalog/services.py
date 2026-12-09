@@ -17,6 +17,7 @@ through ``trips.services.get_trip(user, trip_id)``, a job through its trip.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from typing import Any
 
 from django.db import transaction
@@ -35,6 +36,7 @@ from travelbook.contracts.loader import VERSION, payload_problems, request_item_
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
+from travelbook.core.clock import utc_now
 from travelbook.core.refs import KINDS, LocalIds, Ref, valid_id
 from travelbook.trips import services as trips
 
@@ -297,6 +299,41 @@ def text_problems(text: object) -> list[str]:
     return found
 
 
+# --- What the book holds, and what it stops holding (SN8) --------------------------
+
+
+def requests_of(trip) -> list[ComponentRequest]:
+    """Every request of the trip, in the order it holds them (oldest first):
+    what a snapshot names whole, chosen or not."""
+    return list(
+        ComponentRequest.objects.filter(trip_id=trip.pk).order_by("created_at", "pk")
+    )
+
+
+def selectable(trip) -> list[ComponentRequest]:
+    """The requests of the trip that can still be chosen -- a candidate or an
+    approved one --, oldest first: what a snapshot of L5 carries, and what a
+    command of the person reads before it takes anything out of the book."""
+    return list(
+        ComponentRequest.objects.filter(trip_id=trip.pk)
+        .filter(status__in=SELECTABLE)
+        .order_by("created_at", "pk")
+    )
+
+
+def exclude(trip, requests: Iterable[ComponentRequest]) -> int:
+    """Take ``requests`` of this trip out of the book (PR-15): the status a
+    command of the person leaves behind, written here, where the statuses of
+    the request live. A row that can no longer be chosen stays as it is, and
+    so does a row of another trip; answer how many were written."""
+    wanted = [row.pk for row in requests]
+    if not wanted:
+        return 0
+    return ComponentRequest.objects.filter(trip_id=trip.pk).filter(
+        pk__in=wanted, status__in=SELECTABLE
+    ).update(status=EXCLUDED, updated_at=utc_now())
+
+
 def hash_text(text: str) -> str:
     """SHA-256 of the UTF-8 bytes of a text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -337,7 +374,10 @@ __all__ = [
     "add_text",
     "create_checked_request",
     "create_request",
+    "exclude",
     "hash_text",
     "request_problems",
+    "requests_of",
+    "selectable",
     "text_problems",
 ]

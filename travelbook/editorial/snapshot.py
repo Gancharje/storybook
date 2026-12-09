@@ -205,7 +205,7 @@ def build(trip, *, revision: int | None = None) -> Built:
     memories = [_memory_row(memory, state, placed) for memory in memory_rows if memory.active]
 
     requests: list[dict[str, Any]] = []
-    for asked in trip.component_requests.order_by("created_at", "pk"):
+    for asked in catalog.requests_of(trip):
         if asked.status in catalog.SELECTABLE:
             requests.append(_request_row(asked, placed))
         else:

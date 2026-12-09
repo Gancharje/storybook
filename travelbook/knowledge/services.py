@@ -32,7 +32,6 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
-from django.db.models import Q
 
 from travelbook.catalog import services as catalog
 from travelbook.catalog.refs import request_ref
@@ -904,20 +903,23 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
 
     # What cites what left force: the requests that named the record, or that
     # hold a memory taken out of force as their subject or among their
-    # sources, can no longer be chosen.
-    wanted = Q(source_refs__contains=[named_ref]) | Q(subject_ref=named_ref) | Q(scope_ref=named_ref)
-    for memory in ordered:
-        memory_named = str(refs.memory_ref(memory))
-        wanted |= Q(source_refs__contains=[memory_named]) | Q(subject_ref=memory_named)
-    for asked in (
-        trip.component_requests.filter(trip_id=trip.id)
-        .filter(wanted)
-        .filter(status__in=catalog.SELECTABLE)
-        .order_by("created_at", "pk")
-    ):
-        asked.status = catalog.EXCLUDED
-        asked.save(update_fields=["status", "updated_at"])
-        taken["requests"].append(str(ref_of(asked)))
+    # sources, can no longer be chosen. Read through the catalog, and written
+    # by it (SN8).
+    def cited(asked, ref: str) -> bool:
+        return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
+
+    def reaches(asked, ref: str) -> bool:
+        return ref in asked.source_refs or asked.subject_ref == ref
+
+    gone = [str(refs.memory_ref(memory)) for memory in ordered]
+    stopped = [
+        asked
+        for asked in catalog.selectable(trip)
+        if cited(asked, named_ref)
+        or any(reaches(asked, memory_named) for memory_named in gone)
+    ]
+    catalog.exclude(trip, stopped)
+    taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
     taken["plans"] = [str(plan.id) for plan in plans_citing(trip, {named_ref, *taken["memories"]})]
     return taken
