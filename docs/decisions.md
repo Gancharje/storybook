@@ -1479,8 +1479,18 @@ boundary happens.
    left out as duplicates, memories created and updated, requests stored),
    the proposed action and its fallbacks, and nothing else. One applied
    extraction per `(trip, input_hash, prompt_version, config_version)`; a
-   failed attempt is a row of its own with a failure safe to show, and a
-   409 (the revision moved on) keeps no row at all.
+   twin that inserts between the check and the insert is not an error: the
+   catch is on the applied extraction's own constraint
+   (`knowledge_extraction_applied`), the row of the trip and the input is
+   read again, and what the twin wrote the run keeps -- any other integrity
+   error goes on as it is, traced and retried by the runner, as a defect
+   should be (the PR-05 traceback item). A failed attempt is a row of its
+   own with a failure safe to show: a refused answer with its problems and
+   the attempt that was refused, a group that fits no call with its code
+   alone; `input_hash` names what was sent with the calls that sent it (the
+   chunk an earlier attempt paid for included), and a group refused before
+   anything was sent carries no call and its own hash as the identity the
+   refusal is found by. A 409 (the revision moved on) keeps no row at all.
 4. The input. What spec/03 names, read from the stores: the language; every
    uncovered answer with its original exactly as stored (`Answer.original()`:
    the words typed, or the labels of the options chosen), its kind and
@@ -1512,7 +1522,13 @@ boundary happens.
    the texts of an action storable -- runs on the answer, inside the
    completer, where a repair can still fix it, and again in `apply` against
    a fresh read, before the commit; a refusal there is 422
-   `invalid_contract`, never asked again. `exact_excerpt` is word for word
+   `invalid_contract`, never asked again. The check of `apply` is made
+   against the chunk as the call was shown it -- the answers the payload
+   names, a twin's run covered included -- and what is applied is still only
+   what is new: an answer the twin stored is skipped, never refused. A
+   retracted claim under `memories[].claims` is refused by the verdict of
+   the resolver (INACTIVE carries no record to read a status from), on the
+   paid answer, where the repair sees it. `exact_excerpt` is word for word
    in one of the answers the claim cites, compared after NFC normalisation
    with every run of whitespace collapsed to one space (`contracts.quotes`);
    the originals are the covered answers -- what the person chose or said --
@@ -1531,7 +1547,11 @@ boundary happens.
    not stored again: its local ID names the claim that is there, and the
    run counts a duplicate; with another source behind it, the stored claim
    is enriched with the evidence of the answers it did not cite yet -- one
-   fact, one claim, more evidence. A claim that contradicts a claim in
+   fact, one claim, more evidence. What is in force is read through
+   `supersedes`: a repeat is counted against, and a correction replaces, the
+   claim that stands -- a correction back to an earlier value corrects the
+   claim in force, and never enriches the claim a correction stands behind.
+   A claim that contradicts a claim in
    force (the same subject, scope and predicate, a different value) does
    not erase it: `record_claim` links it with `supersedes`, and the run
    invents no second road. A memory is created through `record_memory`, or
@@ -1549,22 +1569,40 @@ boundary happens.
 8. The state a page shows. `knowledge.l4.extraction_state(trip)` answers
    `{pending, failed, last}`: how many answers of the newest boundary wait
    for an extraction (what the newest `l4` job named and no applied
-   extraction lists -- read through `jobs.payload_of_latest`, the one new
-   read `jobs/services.py` got), how many wait behind a failed run that is
+   extraction lists -- the newest row read once, through
+   `jobs.latest_with_payload`, the read `jobs/services.py` got for both the
+   fields and the payload), how many wait behind a failed run that is
    still the newest thing that happened, and the state of the last run.
+   A job of a revision the trip left stands `stale` with no retry on the
+   clock: what it named waits behind the failure that stands, and nothing
+   runs for it again. The claims of the memories in force are read in one
+   query, whatever how many memories the trip holds.
    `answer()` returns it as `job_state` at a boundary and None otherwise;
    `story()` always returns it; a replay returns the first story with the
-   state as it stands now -- a reading, not a stored result. PR-11's tests
+   state as it stands now -- a reading, not a stored result, and the two
+   members only, no `next` among them. PR-11's tests
    that asserted the story answered `{"answer_id"}` alone are corrected to
    the two members.
 9. Spending. One logical call per chunk, through the completer the handler
-   was given; nothing here builds a transport or holds a key. The answer of
+   was given; nothing here builds a transport or holds a key. One job of the
+   operation runs for a trip at a time: the younger of two `l4` jobs defers
+   while an older live one runs -- the handler says "not now" before
+   anything is paid, the runner queues the job again and the attempt is not
+   consumed (`job_deferred`, the named outcome of `jobs.interface`); when
+   the deferred job runs, its pending set is read again, so the answers both
+   boundaries named are paid for once. The answer of
    a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
-   applied: a worker that dies between the call and the write is followed by
-   a redelivery that reads the checkpoint and pays nothing again. The lease
-   is honoured before every call and before every write -- lost, the run
-   stops, nothing more is paid, nothing is written by the worker that lost
-   it. A refused call -- the budget, the attempts -- leaves the answers
+   applied: a worker that dies between the call and the write is followed by a
+   redelivery that reads the checkpoint and pays nothing again. The lease
+   is honoured before every call and before every write -- the checkpointed
+   answer, the rows of a refused group, the row of a failure -- lost, the
+   run stops, nothing more is paid, nothing is written by the worker that
+   lost it. What is still paid for twice, told plainly: a death while the
+   call runs, or between its return and the checkpoint, pays the chunk
+   again on the redelivery; the checkpoint is kept with the job, so a chunk
+   a cancelled or terminal job paid for is paid again by the next boundary.
+   Only a provider-side key for the same answers closes this. A refused
+   call -- the budget, the attempts -- leaves the answers
    uncovered and the reason on the row, and the next boundary covers them.
    A group of answers that fits no call is refused `context_exceeded`
    before any call and recorded once, so that it is not asked for again
@@ -1584,3 +1622,18 @@ the boundary that ends its stage. Which claims contradict which is decided
 by code only where code can see it -- the same subject, scope and predicate
 -- and nowhere else. What is PR-14's: the dispatch of the stored actions,
 the branches, and the counters the budget holds for them.
+
+**Recorded for later (the round of the third review).** What this pull
+request leaves to the rounds it waits for, none of it this branch's to
+change: the interface's `Job` carries no `lease_owner` and the jobs services
+read it through `getattr` -- the field joins the jobs sync; a failed or
+paused job keeps the raw validated answer in `jobs_job.result` (PR-05's
+runner clears it on a non-retryable failure), and the real-clock heartbeat
+test of the jobs joins the integration list with it: the jobs sync after
+PR-07 and a small fix pull request from main. The jobs services the
+knowledge app now reads -- `older_running` and `latest_with_payload`, beside
+`checkpoint` and `lease_is_ours` -- join the jobs sync list as well. In
+`jobs/reconcile.py` (`_lost_workers`, the stale branch) a job of a revision
+the trip left is not queued again and not ended failed -- nobody ran it --
+and the few words of the comment there are all that says why; more words are
+the jobs sync's to give.
