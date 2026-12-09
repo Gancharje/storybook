@@ -57,7 +57,7 @@ from travelbook.core.refs import Verdict
 from travelbook.core.storage import InvalidKey, LocalStorage
 from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
-from travelbook.gateway.interface import Image
+from travelbook.gateway.interface import Answer, Image
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.transport import Usage
 from travelbook.jobs import runner
@@ -1234,6 +1234,122 @@ def test_in_live_mode_the_first_resolution_of_a_started_process_raises_nothing(
     assert isinstance(completer.guard, budget.BudgetGuard)
     assert completer.limiter is not None
     assert made and made[0]["api_key"] == LIVE_START["RUNWARE_API_KEY"]
+
+
+class Recording:
+    """A completer that writes down what a handler hands it, and answers as
+    the gateway would (M1): one JSON object, accepted by nothing here -- the
+    validator is the handler's own business."""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
+        self.calls.append(
+            {
+                "trip": trip,
+                "job": job,
+                "schema": schema,
+                "validate": validate,
+                "still_held": still_held,
+            }
+        )
+        # The answer names the photo the job was made for: the writer refuses
+        # an analysis of another photo, as it refuses any other output.
+        output = for_photo(handoff.example("l1"), job.payload["asset_ref"])
+        return Answer(
+            data=output,
+            model_call_id=uuid.uuid4(),
+            usage={"input_tokens": 1000, "output_tokens": 100},
+            cost_usd=None,
+        )
+
+
+@override_settings(
+    LLM_MODE="live", MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b"
+)
+def test_in_live_mode_one_job_runs_through_register_and_the_runner(
+    two_photos, world, trip, photos, private_media, monkeypatch
+):
+    """(M1 of the seventh review) The paid path of live mode, end to end: the
+    start registers the handlers with a lazy completer, the first job resolves
+    ``runtime.default_completer()`` -- stood in for here -- and the handler
+    hands it ``trip``, ``job``, ``schema``, ``validate`` and ``still_held``.
+    A second job resolves nothing new (what resolved is kept); a resolution
+    that raises is not kept, and the next job asks again."""
+    from travelbook.gateway import config, runtime
+    from travelbook.jobs import registry as job_registry
+
+    recording = Recording()
+    resolutions: list[int] = []
+
+    def completer_of_mode():
+        resolutions.append(1)
+        return recording
+
+    monkeypatch.setattr(runtime, "default_completer", completer_of_mode)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+
+    def a_job(asset_ref: str, number: int) -> Job:
+        return Job.objects.create(
+            trip=trip,
+            revision=1,
+            operation="l1",
+            # One logical call a job: the hash names the input, and a test
+            # makes several jobs of one trip -- each names its own.
+            input_hash=f"{number:064x}",
+            payload={"asset_ref": asset_ref},
+            max_attempts=3,
+        )
+
+    first = a_job(P01, 1)
+    assert runner.execute(str(first.pk)) == Status.SUCCEEDED
+
+    [call] = recording.calls
+    assert call["trip"].pk == trip.pk
+    assert call["job"].pk == first.pk and call["job"].attempts == 1
+    assert call["schema"] == l1.SCHEMA
+    assert callable(call["validate"])
+    assert callable(call["still_held"])
+    # The held check the handler handed in is the runner's own read: the
+    # revision of the trip is in force, so it raises nothing.
+    call["still_held"](call["job"])
+
+    # What resolved once is kept: the second job asks for no new completer.
+    second = a_job(P02, 2)
+    assert runner.execute(str(second.pk)) == Status.SUCCEEDED
+    assert [call["job"].pk for call in recording.calls] == [first.pk, second.pk]
+    assert resolutions == [1]
+
+    # A resolution that raises is not kept: the next call of the same lazy
+    # completer resolves again. The completer is kept once it resolved, so
+    # the raising one is met on a fresh registration -- the start a fresh
+    # worker makes.
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+    resolutions.clear()
+    broken = [True]
+
+    def broken_then_fixed():
+        resolutions.append(1)
+        if broken[0]:
+            broken[0] = False
+            raise config.ConfigError("the resolution is broken for the moment")
+        return recording
+
+    monkeypatch.setattr(runtime, "default_completer", broken_then_fixed)
+    # A photo of its own, so that the job cannot be answered by what an
+    # earlier attempt of another job accepted: the resolution is reached.
+    one_photo(world, trip, photos, private_media, "p03")
+    failed = a_job("asset:p03", 3)
+    assert runner.execute(str(failed.pk)) == Status.FAILED
+    assert resolutions == [1]  # the raise was this job's; nothing was kept
+
+    one_photo(world, trip, photos, private_media, "p04")
+    again = a_job("asset:p04", 4)
+    assert runner.execute(str(again.pk)) == Status.SUCCEEDED
+    assert resolutions == [1, 1]  # the next job resolved again, and went through
 
 
 def test_a_proxy_that_cannot_be_read_is_a_failure_of_the_photo(world, trip, photos, private_media):
