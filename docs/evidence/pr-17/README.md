@@ -395,3 +395,94 @@ all exit 0: the thirteen files of section 9 — 722 passed, 1 skipped in
 222.46 s; the eight files of the round — 488 passed in 190.89 s;
 `ruff check .`, `ruff format --check .` and `makemigrations --check
 --dry-run` — each exit 0. full suite: not run locally, for CI.
+
+## 11. The integration round (the lane onto PR-16's head)
+
+The lane was moved onto the final state of PR-16. The new base is `d5e0acb`
+(the head of PR-16's lane: the real job runner with the lease and the
+checkpoint — `jobs.services.lease_is_ours`, `jobs.services.checkpoint` —,
+the registered plan handler, the gateway's guard, standing on `main` at
+`df872d1`). The last foreign commit of the lane's old history was `8a90014`;
+the forty own `PR-17:` commits after it were cherry-picked onto the base in
+their order, one at a time, with the records union driver
+(`core.attributesFile=W/zcode-env/union-attributes.txt` for every pick).
+The two merge commits of the old lane — `2686203` and `18fc022`, the heads
+of PR-16's earlier rounds merged in — were dropped: each brought PR-16 only,
+and the new base is PR-16 final. Every kept commit was applied once; none
+was skipped. `git merge-base --is-ancestor d5e0acb HEAD` exits 0, and
+`git log --oneline d5e0acb..HEAD` names `PR-17:` subjects only. A local
+safety branch `tb/backup-pr-17-pre-c16` holds the old head; it goes when
+the round ends. One repair commit of the round (`a62ca7f`) restores the
+shared rule of the texts that a dedup commit of the old lane took away with
+the base's own copy: on this base the rule stands once, at the top of
+`contracts/checks.py`, where PR-16 put it.
+
+Conflicts, resolved by hand — the base's code wins wherever the file
+belongs to a PR below, and PR-17's own edit is re-applied on it:
+
+| File | The base had | PR-17's commits wanted | Kept |
+|---|---|---|---|
+| `travelbook/api/urls.py`, `tests/test_surface.py` | the routes of PR-04/PR-05 (`jobs`, the assets) and their rows of `THE_TABLE` | the manuscript routes and rows added | both: the base's routes stand, the manuscript's are appended |
+| `travelbook/core/config.py` | the positive caps of PR-05's jobs | `WRITE_UNITS_PER_JOB` in `_POSITIVE_CAPS` | both, the new cap after the jobs' |
+| `travelbook/catalog/services.py` | the shared `unstorable`/`named`, the base's words | (rounds) an inline refusal of the format characters, then the shared rule with other words, then `unstorable_message` | the base's home; the final wording said through `unstorable_message` |
+| `travelbook/contracts/checks.py` | the shared rule at the top | the rule appended, then "one copy" of it again | one copy, the base's own position; `unstorable_message` from the last pick |
+| `travelbook/editorial/models.py` | `job_id` on the plan (PR-16 final) | `text_version` on the plan, then on the write, then the column gone | the base's `job_id` stands; PR-17's last state equals the base |
+| `PROGRESS.md`, `docs/decisions.md` | PR-16's current records (ADR-0045 with its item 12, the catch-up) | the old lane's rows and bullets, a copy of ADR-0045 | the base's sections stand; PR-17's own records (ADR-0046 and its amendments, this file) are applied on them |
+
+The migration `editorial/0002_manuscript` stands after the base's leaf
+(`editorial/0001_initial`), depending on `("catalog", "0001_initial")` and
+`("editorial", "0001_initial")` — nothing to renumber.
+
+The items of the round:
+
+- The fence of a paid job, as the plan handler takes it, holds for the
+  writing now (`manuscript.write_unit`): the lease is ours before the call
+  and before the write, the gateway runs it again before every attempt
+  (`still_held=jobs.lease_is_ours`), and what a call gave is kept with the
+  job (`jobs.checkpoint`, under `unit_answer:<unit ref>` with the input
+  hash) before anything is written — a worker that dies between the call
+  and the write never pays twice; a redelivery asks once. `job` is
+  required: a paid write is a job of the runner. The runner's semantics
+  serve the handler unchanged, and are tested through `tasks.run` (the
+  runner's own entry): a 422 fails once and is not asked again, a 409 ends
+  the job STALE, a refusal of the guard pauses it and is no failure of the
+  unit. Seen red first: without the fence, the five new tests ran 3 passed,
+  2 failed (exit 1) — the crash-and-retry test asked the model for the
+  first unit a second time, and no checkpoint was kept with the job.
+- The tests of the lane take the base as it stands. The queue of a test
+  process is eager on this base (`JOBS_EAGER=True`): the handler tests that
+  claim a job take the `broker` fixture, as the base's own do (thirteen
+  tests of `test_editorial_apply.py`). The stand-in job of the writing
+  tests is a real row of the jobs app — running, leased by the test —
+  because the fence holds against the row (`stand_in_job` of
+  `test_editorial_written.py`; two tests stand a job up twice, so the
+  stand-in operation name is one of a kind). The world of the tests
+  answers the requests of a snapshot on this base through its installed
+  resolvers, and the manual registration of a request resolver is gone.
+- The review lists applied on this base: the write handler stamps the
+  snapshot and the store refuses one unstamped or stamped for another trip
+  or revision; `current_plan` is read outside transactions; the manifest
+  mode is read from `input_mode`, never from `compaction`; a band offered
+  without a word range is refused through one reader
+  (`snapshot.band_range`); `trips.services.revision_in_force` is read
+  before the plan and before every unit is paid. Left to the rounds that
+  own them: the registration and the enqueueing of `l5_write` (PR-18's
+  flow, kept for PR-18 by the reviews v4 and v6), the token bound of the
+  gateway (PR-07), the snapshot builder and its structural keys (PR-15),
+  the ten points of the consistency list for PR-18 (reviews v2 and v6).
+
+Commands of the round, through `lanes/t.sh C`, one pytest process at a
+time, on the final tree: the eight files the round touches
+(`test_editorial_written`, `test_editorial_apply`, `test_contracts`,
+`test_editorial_write`, `test_editorial_write_input`,
+`test_manuscript_preview`, `test_surface`, `test_migrations`) → 447 passed,
+exit 0 (125.27 s). `ruff check .` → exit 0; `ruff format --check .`
+(251 files) → exit 0; `makemigrations --check --dry-run` → no changes,
+exit 0; `tools/test_check_engineering_kit.py` and
+`tools/check_engineering_kit.py .` → PASS. PR-16's and PR-07's own test
+files are byte-identical to the base (`git diff d5e0acb HEAD` over
+`test_editorial_input`, `test_editorial_plan`, `test_core_refs`,
+`test_architecture`, `test_editorial_jobs`, `test_jobs_worker`,
+`test_jobs_services`, `test_settings`, `test_budget_guard`,
+`test_budget_commands`, `test_gateway_config` is empty); they were not run
+here. full suite: not run locally, for CI.

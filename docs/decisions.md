@@ -1844,11 +1844,32 @@ call, and no version of the manuscript as a whole.
     same input is not asked again: a unit written under another version
     counts as another prompt, and a redelivered job pays again; no such
     redelivery exists before release.
+13. The lane stands on PR-16's final head (`d5e0acb`), where the runner, the
+    gateway and the guard of PR-04..07 are real: the forty own commits were
+    cherry-picked onto it in their order (the two merges of the old lane,
+    which carried PR-16's earlier heads only, were dropped), and the
+    migration `editorial/0002_manuscript` stands after the base's leaf
+    (`editorial/0001_initial`) as it was, with its dependencies named
+    truly. The fence of the plan holds for the writing too: the lease is
+    ours before the call and before the write, the gateway runs it again
+    before every attempt of the call, and what a call gave is kept with the
+    job under the ref of its unit before anything is written -- a
+    redelivery after a crash between the call and the write asks once. The
+    runner's own semantics serve the writing unchanged: a 422 fails once
+    and is not asked again, a 409 ends the job STALE, a refusal of the
+    guard pauses it and is no failure of the unit. The shared rule of what
+    a text can keep is one copy, the base's (`contracts.checks`), said
+    through `unstorable_message`; the tests of the lane take the runner as
+    it stands (a claimed row of the jobs app, the broker fixture that keeps
+    a test process from running what it queues) instead of a stand-in job.
 
 **Consequences.** A unit is never paid for and then refused for a reason the
 job could have known: the refusals of the input, of the cap, of the stale
 trip and of a protection that cannot be kept all come before the first call,
 and the refusals of what the model wrote come as the gateway's single repair.
+The writing job keeps the whole fence of the plan job on the final base:
+one paid call per stored effect, a checkpoint that answers a redelivery, a
+lease that outlives the call.
 The tolerance is a decision to revisit with the measured bands of PR-23; the
 handoff's own example story, eight words, passes under the lane's band as it
 is. The guard of the unit tie is not reachable on the paths of today — the
