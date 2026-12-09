@@ -774,25 +774,27 @@ def add_claims(
 # --- What a command of the person closes (SN6) -------------------------------------
 
 
-def _memories_holding(trip, claim_id: str) -> list[Memory]:
-    """The memories of the trip in force that hold the claim ``claim_id``."""
+def _memories_holding(trip, claim_id: str, *, in_force: bool | None) -> list[Memory]:
+    """The memories of the trip that hold the claim ``claim_id`` -- the ones in
+    force when ``in_force`` is true, every row when it is None (Q1: the plans a
+    command names are read from the rows, not from what still stands)."""
     try:
         key = uuid.UUID(claim_id)
     except (ValueError, AttributeError, TypeError):
         return []
-    return list(
-        Memory.objects.filter(trip_id=trip.id, active=True, claims=key).order_by("created_at", "pk")
-    )
+    rows = Memory.objects.filter(trip_id=trip.id, claims=key)
+    if in_force is not None:
+        rows = rows.filter(active=in_force)
+    return list(rows.order_by("created_at", "pk"))
 
 
-def _memories_made_from(trip, ref: str) -> list[Memory]:
-    """The memories of the trip in force that were made from the answer
-    ``ref``."""
-    return list(
-        Memory.objects.filter(
-            trip_id=trip.id, active=True, original_answer_refs__contains=[ref]
-        ).order_by("created_at", "pk")
-    )
+def _memories_made_from(trip, ref: str, *, in_force: bool | None) -> list[Memory]:
+    """The memories of the trip that were made from the answer ``ref`` -- the
+    ones in force when ``in_force`` is true, every row when it is None."""
+    rows = Memory.objects.filter(trip_id=trip.id, original_answer_refs__contains=[ref])
+    if in_force is not None:
+        rows = rows.filter(active=in_force)
+    return list(rows.order_by("created_at", "pk"))
 
 
 def plans_citing(trip, cited: Iterable[str]) -> list[Plan]:
@@ -831,6 +833,31 @@ def plans_citing(trip, cited: Iterable[str]) -> list[Plan]:
     return [plan for plan in plans if plan.id in hits]
 
 
+def named_refs_of(trip, record: Correction) -> set[str]:
+    """What one command of the person names out of force besides the record it
+    names (Q1): the memories made from a corrected or excluded answer, and the
+    memories holding a corrected claim. The one function that decides the set:
+    the receipt of the command (``invalidate``) and the plans
+    ``knowledge.planning`` reads (``corrections.invalidated_plans``) name the
+    plans that cite it."""
+    ref = Ref.parse(record.target_ref)
+    named = {str(ref)}
+    if record.action == Correction.Action.CORRECT and ref.kind == "claim":
+        named.update(
+            str(refs.memory_ref(memory))
+            for memory in _memories_holding(trip, ref.id, in_force=None)
+        )
+    elif ref.kind == "answer" and record.action in (
+        Correction.Action.CORRECT,
+        Correction.Action.EXCLUDE,
+    ):
+        named.update(
+            str(refs.memory_ref(memory))
+            for memory in _memories_made_from(trip, str(ref), in_force=None)
+        )
+    return named
+
+
 def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     """What one command of the person took out of force: the set closed once,
     in the order memories first, then what cites them, and named (SN6).
@@ -863,10 +890,10 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     # from the book, and whose claim the command corrected.
     flipped: dict[int, Memory] = {}
     if changed and ref.kind == "answer":
-        for memory in _memories_made_from(trip, named_ref):
+        for memory in _memories_made_from(trip, named_ref, in_force=True):
             flipped[memory.pk] = memory
     if action == Correction.Action.CORRECT and ref.kind == "claim":
-        for memory in _memories_holding(trip, ref.id):
+        for memory in _memories_holding(trip, ref.id, in_force=True):
             flipped[memory.pk] = memory
     for memory in flipped.values():
         memory.active = False
@@ -890,7 +917,7 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     # The memories holding a claim that lost its confirmation stand for what
     # the person said no more: they leave force with their reason.
     for claim in demoted.values():
-        for memory in _memories_holding(trip, refs.claim_ref(claim).id):
+        for memory in _memories_holding(trip, refs.claim_ref(claim).id, in_force=True):
             if memory.pk not in flipped:
                 flipped[memory.pk] = memory
                 memory.active = False
@@ -923,9 +950,7 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
     if changed:
-        taken["plans"] = [
-            str(plan.id) for plan in plans_citing(trip, {named_ref, *taken["memories"]})
-        ]
+        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, named_refs_of(trip, record))]
     return taken
 
 
@@ -1133,6 +1158,7 @@ __all__ = [
     "create_request",
     "invalidate",
     "merge_memory",
+    "named_refs_of",
     "plans_citing",
     "record_claim",
     "record_memory",

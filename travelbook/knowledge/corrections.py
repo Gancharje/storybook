@@ -255,15 +255,22 @@ def state(trip) -> State:
 
 
 def invalidated_plans(trip) -> list[Plan]:
-    """The accepted plans of the trip that cite a record one of the person's
-    corrections or exclusions named: in force for a corpus that no longer
-    stands. A protection and its withdrawal name nothing out of force."""
-    return plans_using(
-        trip,
+    """The accepted plans of the trip that a command of the person named (Q1):
+    a plan is named when it cites the record a command named, or a memory made
+    from a corrected or excluded answer, or a memory holding a corrected claim.
+    What a command names is the store's one function
+    (``knowledge.services.named_refs_of``): the receipt of the command and
+    ``knowledge.planning`` read the same set. A protection and its withdrawal
+    name nothing out of force."""
+    named: set[str] = set()
+    rows = (
         Correction.objects.filter(trip_id=trip.id)
         .exclude(action__in=(PROTECT, UNPROTECT))
-        .values_list("target_ref", flat=True),
+        .only("id", "action", "target_ref")
     )
+    for row in rows:
+        named |= knowledge_services.named_refs_of(trip, row)
+    return plans_using(trip, named)
 
 
 __all__ = [

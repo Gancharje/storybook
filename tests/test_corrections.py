@@ -575,6 +575,23 @@ def test_a_plan_a_command_named_is_out_of_force(fresh):
     assert caught.value.details["reason"] == "corrected"
 
 
+def test_a_plan_citing_a_memory_of_a_corrected_answer_is_out_of_force(fresh):
+    """The funnel of the plan is about the memory; the answer the memory was
+    made from is corrected: the memory left force with the command, and the
+    plan that cites it stands for a corpus that no longer stands. The receipt
+    names it, and what ``planning`` reads names the same plan (Q1)."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    memory, plan = a_memory_plan(book)
+    answer_ref = memory.original_answer_refs[0]
+    assert planning.in_force(book.trip) == plan
+    receipt = correct(book, answer_ref)
+    assert receipt["invalidated"]["plans"] == [str(plan.id)]
+    assert corrections.invalidated_plans(book.trip) == [plan]
+    assert planning.in_force(book.trip) is None
+
+
 def test_a_plan_a_command_named_is_never_reused(fresh):
     """A second output of L3 for the same input finds no plan to reuse: the
     one that stood was named, and the store allows no second accepted plan for
