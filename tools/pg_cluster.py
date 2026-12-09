@@ -901,7 +901,7 @@ def wait_until_ready(
 
 
 def start_server(tools: PgTools, data_dir: Path, port: int, timeout: int) -> tuple[str, bool]:
-    """Launch the server detached and wait until it is ready; returns what was confirmed."""
+    """Start the server in the background and wait until it is ready; returns what was confirmed."""
     process, since = launch_server(tools, data_dir, port)
     try:
         return wait_until_ready(tools, process, data_dir, port, timeout, since)

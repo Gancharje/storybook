@@ -588,6 +588,12 @@ the architecture review, visible in the same pull request.
 
 *Status: accepted (PR-01); implements ADR-0003*
 
+**Amended (follow-up PR #48, 2026-12-10).** On Windows the server is started
+with `CREATE_NO_WINDOW` instead of `DETACHED_PROCESS`: it has a console whose
+window is never shown, so a connection it starts inherits that console instead
+of opening a window of its own on the desktop. It still inherits none of the
+caller's handles and never hangs a console; on other systems nothing changes.
+
 **Context.** The development machine has PostgreSQL binaries but no
 administrator rights, no Docker and no Redis.
 

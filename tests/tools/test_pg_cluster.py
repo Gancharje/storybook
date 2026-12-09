@@ -509,11 +509,12 @@ class HelperTests(unittest.TestCase):
         self.assertIs(started, process)
         options = popen.call_args.kwargs
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertEqual(options["stdout"].mode, "ab")  # the log file, and nothing else
+        self.assertIs(options["stderr"], subprocess.STDOUT)
         self.assertTrue(options["close_fds"])
         flags = options["creationflags"]
-        self.assertTrue(flags & subprocess.CREATE_NEW_PROCESS_GROUP)
-        self.assertTrue(flags & subprocess.CREATE_NO_WINDOW)
-        self.assertFalse(flags & subprocess.DETACHED_PROCESS)
+        self.assertEqual(flags, subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+        self.assertNotIn("start_new_session", options)
 
     def test_confirm_cluster_reads_version_and_database_names(self):
         # A fresh cluster has no project database yet: the answer is the list of
