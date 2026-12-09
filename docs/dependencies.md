@@ -29,8 +29,8 @@ registry, knowledge records and the reference resolution.
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
 | 13 L4 extraction | base | 11, 07 | 11 | — |
 | 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
-| 15 Snapshot, correction | 13 | 14 | 14 | — |
-| 16 L5 plan | base | 15, 07 | 15 | — |
+| 15 Snapshot, correction | 13, 14 | — | 14 | — |
+| 16 L5 plan | base | 15 (its builder, its structural keys, the owners of answer, topic and funnel), 07 | 15 | — |
 | 17 L5 writing | base, the plan unit of schema `l5_plan` | 16, 07 | 16 | — |
 | 18 L5 review, generation API | 17 | 16, 07 | 17 | — |
 | 19 Component lifecycle | base | 15 (the available requests) | 15 | — |
