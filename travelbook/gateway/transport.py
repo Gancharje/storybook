@@ -8,10 +8,16 @@ for and whether a repair is worth paying for is ``gateway.completer``.
 
 Two transports serve the one protocol:
 
-* ``RunwareTransport`` -- the OpenAI SDK against the provider, with the
-  SDK's retries off, an explicit timeout and no streaming. An image travels
-  as a content part whose ``url`` is a data URI made of the bytes the caller
-  gave: never a public address, never a path, and nothing else is accepted.
+* ``RunwareTransport`` -- the OpenAI SDK against the provider for text and
+  vision, with the SDK's retries off, an explicit timeout and no streaming.
+  An image travels as a content part whose ``url`` is a data URI made of the
+  bytes the caller gave: never a public address, never a path, and nothing
+  else is accepted. The image call of PR-22 (``infer_image``) speaks the
+  provider's native REST protocol with ``urllib.request`` alone: one
+  ``imageInference`` task whose UUID named it from the start, then
+  ``getResponse`` polling until the picture is there or the deadline has
+  passed. The one HTTP step is a callable the caller may replace, so that a
+  test opens no socket.
 * ``FixtureTransport`` -- the offline adapter. It answers from recorded
   fixtures and opens no socket: no HTTP client is made. When nothing fits it
   raises ``no_fixture``. It never invents an answer and never falls back to a
@@ -27,17 +33,24 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
+import io
+import ipaddress
 import json
 import logging
 import math
 import re
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -48,6 +61,7 @@ from openai import APIResponseValidationError as SdkResponseError
 from openai import APIStatusError as SdkStatusError
 from openai import APITimeoutError as SdkTimeoutError
 from openai import DefaultHttpxClient, OpenAI
+from PIL import Image as PillowImage
 
 from travelbook.gateway.config import ConfigError
 from travelbook.gateway.interface import Image
@@ -356,6 +370,9 @@ class Response:
     choices: int = 1
     # The answer asked for a tool instead of replying in text.
     tool_calls: bool = False
+    # The seed an image answer names as the one it used (PR-22); a text
+    # answer names none.
+    seed: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -468,6 +485,440 @@ def _category(status: int) -> str:
     return PROTOCOL
 
 
+# --- The image task of PR-22 ---------------------------------------------------------------
+#
+# The graphic transport (spec/07, the graphic transport): one native POST of
+# one ``imageInference`` task, then ``getResponse`` polling until the picture
+# is there or the deadline has passed. The protocol is the provider's own
+# REST one, spoken with ``urllib.request`` alone: no new dependency, and the
+# HTTP step is a callable a test replaces.
+
+# The two art profiles this build speaks (spec/07, profiles and mapping).
+# No other AIR id is sent, whatever a configuration may name.
+FLUX_AIR = "runware:400@4"
+QWEN_AIR = "alibaba:qwen-image@2.1-turbo"
+IMAGE_AIRS = (FLUX_AIR, QWEN_AIR)
+
+# FLUX.2 Klein 4B: four steps fixed, sides multiples of 16 within 128-2048,
+# at most 4 references.
+FLUX_STEPS = 4
+FLUX_SIDE_MIN = 128
+FLUX_SIDE_MAX = 2048
+FLUX_SIDE_MULTIPLE = 16
+FLUX_MAX_REFERENCES = 4
+
+# Qwen Image 2.1 Turbo: sides within 192-4096, an area of 0.26-4.19
+# megapixels, an aspect between 1:8 and 8:1, at most 10 references, and no
+# ``steps`` -- the field of another model is never sent here.
+QWEN_SIDE_MIN = 192
+QWEN_SIDE_MAX = 4096
+QWEN_MIN_MEGAPIXELS = Decimal("0.26")
+QWEN_MAX_MEGAPIXELS = Decimal("4.19")
+QWEN_ASPECT_LIMIT = Fraction(8)
+QWEN_MAX_REFERENCES = 10
+
+# The seconds of one HTTP step of the image road, and of the whole polling.
+IMAGE_SUBMIT_TIMEOUT_SECONDS = 60.0
+IMAGE_POLL_TIMEOUT_SECONDS = 30.0
+IMAGE_POLL_DEADLINE_SECONDS = 240.0
+IMAGE_POLL_INTERVAL_SECONDS = 2.0
+IMAGE_POLL_INTERVAL_MAX_SECONDS = 8.0
+# Poll requests that fail as requests (never as answers) before the attempt
+# ends: a poll that cannot be sent says nothing about the task.
+IMAGE_POLL_MAX_FAILURES = 3
+# The most a provider answer may weigh: a PNG of the largest file this build
+# keeps, in base64, with the JSON around it.
+IMAGE_RESPONSE_MAX_BYTES = 64 * 1024 * 1024
+
+_BAD_IMAGE_REQUEST = (
+    "The image request does not satisfy the rules of its model profile, so it was not sent."
+)
+
+# The codes of the provider's errors that say the request itself was wrong,
+# before any task existed (the documented error catalog). An authentication
+# refusal is one too; anything else a 2xx body names is read as a task that
+# was accepted and then failed, or as a form this build does not know.
+_BAD_REQUEST_CODES = frozenset(
+    {
+        "missingParameter",
+        "unsupportedParameter",
+        "invalidType",
+        "invalidValue",
+        "conflictParameters",
+        "unreachableMedia",
+        "invalidMedia",
+        "rejectedContent",
+        "rejectedRequest",
+    }
+)
+_AUTH_CODES = frozenset({"invalidApiKey", "forbidden", "unauthorized"})
+_OVERLOAD_CODES = frozenset({"serviceOverloaded"})
+# One base64 payload of a picture: the alphabet, the padding, nothing else.
+_BASE64_DATA = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+
+HttpCall = Callable[[str, Mapping[str, str], bytes, float], tuple[int, bytes]]
+
+
+# The most text a prompt may carry (PR-22, review M5, ruling 8): a bound on
+# the bytes, so that no request grows past what one image call asks for.
+IMAGE_PROMPT_MAX_BYTES = 8192
+# The seed the provider takes: a whole number of a 32-bit field.
+IMAGE_SEED_MAX = 2**32 - 1
+
+
+def image_request_problems(request: ImageRequest) -> list[str]:
+    """What is wrong with an image request against the rules of its model
+    profile -- or an empty list when nothing is. Pure words about the
+    request; nothing is sent and nothing is read while a problem stands. The
+    sides, the seed and the prompt are what they must be before any
+    arithmetic is done on them (review M5, ruling 8), and a reference is a
+    stripped proxy: a picture with no EXIF and no XMP -- nothing of a
+    user's photo travels."""
+    problems: list[str] = []
+    if request.model not in IMAGE_AIRS:
+        problems.append("the model is not one of the two art profiles of this build")
+        return problems
+    if not isinstance(request.positive_prompt, str) or not request.positive_prompt.strip():
+        problems.append("the prompt is empty")
+    elif len(request.positive_prompt.encode("utf-8")) > IMAGE_PROMPT_MAX_BYTES:
+        problems.append(f"the prompt is within {IMAGE_PROMPT_MAX_BYTES} bytes")
+    if request.number_results != 1:
+        problems.append("exactly one result is asked for")
+    seed = request.seed
+    if seed is not None and (
+        isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= IMAGE_SEED_MAX
+    ):
+        problems.append("the seed is a whole number from 0 to 4294967295")
+    for image in request.reference_images:
+        problem = _reference_problem(image)
+        if problem is not None:
+            problems.append(problem)
+            break
+    width, height = request.width, request.height
+    sides = (
+        not isinstance(width, bool)
+        and isinstance(width, int)
+        and width > 0
+        and not isinstance(height, bool)
+        and isinstance(height, int)
+        and height > 0
+    )
+    if not sides:
+        problems.append("the sides are whole numbers of pixels within the bounds of the profile")
+        return problems
+    if request.model == FLUX_AIR:
+        if not FLUX_SIDE_MIN <= width <= FLUX_SIDE_MAX or width % FLUX_SIDE_MULTIPLE:
+            problems.append("the width is a multiple of 16 within 128-2048")
+        if not FLUX_SIDE_MIN <= height <= FLUX_SIDE_MAX or height % FLUX_SIDE_MULTIPLE:
+            problems.append("the height is a multiple of 16 within 128-2048")
+        if len(request.reference_images) > FLUX_MAX_REFERENCES:
+            problems.append("at most 4 references are sent to this model")
+    else:
+        if not QWEN_SIDE_MIN <= width <= QWEN_SIDE_MAX:
+            problems.append("the width is within 192-4096")
+        if not QWEN_SIDE_MIN <= height <= QWEN_SIDE_MAX:
+            problems.append("the height is within 192-4096")
+        area = Decimal(width * height) / Decimal(1_000_000)
+        if not QWEN_MIN_MEGAPIXELS <= area <= QWEN_MAX_MEGAPIXELS:
+            problems.append("the area is within 0.26-4.19 megapixels")
+        aspect = Fraction(width, height)
+        if aspect > QWEN_ASPECT_LIMIT or aspect < 1 / QWEN_ASPECT_LIMIT:
+            problems.append("the aspect is between 1:8 and 8:1")
+        if len(request.reference_images) > QWEN_MAX_REFERENCES:
+            problems.append("at most 10 references are sent to this model")
+    return problems
+
+
+def _reference_problem(image: Image) -> str | None:
+    """What is wrong with one reference, or None: it is a JPEG, a PNG or a
+    WebP of the bytes its type claims, and a stripped proxy -- decoded as a
+    picture, with no EXIF and no XMP in it."""
+    try:
+        data_uri(image)
+    except ValueError:
+        return "a reference is a JPEG, a PNG or a WebP picture with bytes"
+    try:
+        with PillowImage.open(io.BytesIO(image.data)) as opened:
+            opened.load()
+            if opened.getexif():
+                return "a reference is a stripped proxy: it carries EXIF"
+    except (OSError, ValueError):
+        return "a reference is a JPEG, a PNG or a WebP picture with bytes"
+    if b"<x:xmpmeta" in image.data or b"http://ns.adobe.com/xap/1.0/" in image.data:
+        return "a reference is a stripped proxy: it carries XMP"
+    return None
+
+
+def image_task(request: ImageRequest) -> dict[str, Any]:
+    """The task object of one ``imageInference`` call, exactly as it is sent:
+    the fields of the graphic transport (spec/07) and nothing else. ``steps``
+    goes to the FLUX profile alone; the references are data URIs of the
+    stripped proxies the caller holds -- re-encoded pictures without metadata,
+    so no EXIF and no original ever travels."""
+    task: dict[str, Any] = {
+        "taskType": "imageInference",
+        "taskUUID": str(request.task_uuid),
+        "model": request.model,
+        "positivePrompt": request.positive_prompt,
+        "width": request.width,
+        "height": request.height,
+        "numberResults": request.number_results,
+        "includeCost": True,
+        "deliveryMethod": "async",
+        "outputType": "base64Data",
+        "outputFormat": "PNG",
+    }
+    if request.seed is not None:
+        task["seed"] = request.seed
+    if request.model == FLUX_AIR:
+        task["steps"] = FLUX_STEPS
+    if request.reference_images:
+        task["inputs"] = {
+            "referenceImages": [data_uri(image) for image in request.reference_images]
+        }
+    return task
+
+
+# The shared address space of the carrier-grade NAT range: no address of it
+# is a public one the road may post to, though this interpreter's
+# ``is_private`` does not say so of it.
+_SHARED_ADDRESSES = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _endpoint_fault(url: str) -> str | None:
+    """Why the image road may not post to ``url``, or None when it may: only
+    https, and a host that is no localhost, no loopback and no private or
+    reserved address -- validated from the address alone, before any request
+    is built (the rule the process holds wherever it requests a URL). A name
+    that is no address literal is left to the system's own resolver."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme.lower() != "https":
+        return "the image road posts only over https"
+    host = (parts.hostname or "").strip().rstrip(".").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return "the image road posts to no local host"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if (
+        address.is_private
+        or address.is_loopback
+        or address.is_reserved
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_unspecified
+        or address in _SHARED_ADDRESSES
+    ):
+        return "the image road posts to no local, private or reserved address"
+    return None
+
+
+def check_image_endpoint(url: str) -> str:
+    """The address of the image road, when it may be posted to. The
+    configuration cannot serve a call to one it may not: ``ConfigError``."""
+    fault = _endpoint_fault(url)
+    if fault is not None:
+        raise ConfigError(f"RUNWARE_BASE_URL: {fault}")
+    return url
+
+
+def _urllib_post(
+    url: str, headers: Mapping[str, str], body: bytes, timeout: float
+) -> tuple[int, bytes]:
+    """The HTTP step as the process makes it: one ``POST`` of
+    ``urllib.request``, the status and the body of the answer. A status the
+    provider answered with -- any status -- is returned, not raised. The
+    step itself refuses an address the process may not post to, before any
+    request is built."""
+    fault = _endpoint_fault(url)
+    if fault is not None:
+        raise ValueError(fault)
+    request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return int(response.status), response.read(IMAGE_RESPONSE_MAX_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        return int(error.code), error.read(IMAGE_RESPONSE_MAX_BYTES + 1)
+
+
+def _post(
+    call: HttpCall, url: str, headers: Mapping[str, str], body: bytes, timeout: float
+) -> tuple[int, bytes]:
+    """One HTTP step of the transport: the callable, with the faults of the
+    network read as categories. Nothing of what the callable saw -- a header,
+    a body, an address -- is kept in what is raised."""
+    try:
+        return call(url, headers, body, timeout)
+    except TransportError:
+        raise
+    except TimeoutError:
+        # ``socket.timeout`` is ``TimeoutError``: one category for both.
+        raise TransportError(TIMEOUT) from None
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, TimeoutError):
+            raise TransportError(TIMEOUT) from None
+        raise TransportError(CONNECTION) from None
+    except (OSError, http.client.HTTPException):
+        raise TransportError(CONNECTION) from None
+
+
+def _document(status: int, payload: bytes) -> dict[str, Any]:
+    """The provider's answer as an object, when it is one. Anything else --
+    a status that is not 2xx, bytes that are not JSON, a list, a number --
+    is a form the API does not document. A status the provider answered with
+    keeps the wait its body names (its ``retryAfter``), so that the runner
+    may honour it."""
+    if not 200 <= status < 300:
+        raise TransportError(_category(status), retry_after=_body_retry_after(payload))
+    if len(payload) > IMAGE_RESPONSE_MAX_BYTES:
+        raise TransportError(PROTOCOL)
+    try:
+        document = json.loads(payload)
+    except ValueError:
+        raise TransportError(PROTOCOL) from None
+    if not isinstance(document, dict):
+        raise TransportError(PROTOCOL)
+    return document
+
+
+def _body_retry_after(payload: bytes) -> float | None:
+    """The seconds the body of a status answer names: the ``retryAfter`` of
+    the first error of the body, when it is a plain number. A body that is
+    not read as the API's names no wait."""
+    try:
+        document = json.loads(payload)
+    except ValueError:
+        return None
+    errors = document.get("errors") if isinstance(document, dict) else None
+    if not isinstance(errors, list):
+        return None
+    for entry in errors:
+        if isinstance(entry, Mapping):
+            named = _retry_after_of(entry)
+            if named is not None:
+                return named
+    return None
+
+
+def _retry_after_of(entry: Mapping[str, Any]) -> float | None:
+    """The seconds an error of the body names (its ``retryAfter``), when it
+    is a plain number."""
+    value = entry.get("retryAfter")
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return max(0.0, float(value))
+
+
+def _error_of(entry: Mapping[str, Any]) -> tuple[str, float | None]:
+    """``(category, retry_after)`` of one error of the body. The documented
+    catalog is read: an authentication code refuses the credentials, a
+    validation code refuses the request, an overload refuses it for now with
+    the seconds it names. A code the catalog does not name is a form this
+    build does not know."""
+    code = entry.get("code")
+    if not isinstance(code, str):
+        return PROTOCOL, None
+    if code in _AUTH_CODES:
+        return REFUSED, None
+    if code in _OVERLOAD_CODES:
+        return RATE_LIMITED, _retry_after_of(entry)
+    if code in _BAD_REQUEST_CODES:
+        return BAD_REQUEST, None
+    return PROTOCOL, None
+
+
+# Not a category of ``TransportError``: the instruction to the caller that the
+# task exists already, and is answered by polling instead of a new submit.
+CONFLICT_ALREADY = "conflict_already"
+
+
+def _entry_of(document: Mapping[str, Any], task_uuid: str) -> tuple[Mapping[str, Any] | None, str]:
+    """``(the answer of this task, what to do)`` of one provider body. The
+    ``data`` and the ``errors`` are read independently and matched by UUID:
+    an answer about another task is a mismatch and is ignored, an error about
+    another task is not this task's. What to do is ``ok`` when this task's
+    picture is in the body, ``conflict_already`` when the provider says the
+    task exists already (the caller polls the original, never submits it
+    again), an empty string when the task is still on its way, or the
+    category of a failure. A body with neither a ``data`` nor an ``errors``
+    list is not a form the API documents."""
+    data = document.get("data")
+    errors = document.get("errors")
+    if not isinstance(data, list) and not isinstance(errors, list):
+        raise TransportError(PROTOCOL)
+    if isinstance(errors, list):
+        for entry in errors:
+            if not isinstance(entry, Mapping):
+                raise TransportError(PROTOCOL)
+            if entry.get("conflictTaskUUID") == task_uuid or (
+                entry.get("code") == "conflictTaskUUID" and entry.get("taskUUID") == task_uuid
+            ):
+                # The task exists already, named by its field or by the code:
+                # poll the original, never submit again.
+                return None, CONFLICT_ALREADY
+            named = entry.get("taskUUID")
+            if named is not None and named != task_uuid:
+                continue  # an error about another task is not this task's
+            code = entry.get("code")
+            if (
+                named == task_uuid
+                and code not in _AUTH_CODES
+                and code not in _OVERLOAD_CODES
+                and code not in _BAD_REQUEST_CODES
+            ):
+                # The task was accepted and then failed on the provider's side:
+                # whether that work was billed is not known. A code the catalog
+                # names is read as what that code says -- an overload with its
+                # wait, a refusal, a refused request (M1) -- not as this.
+                raise TransportError(SERVER_ERROR)
+            category, retry_after = _error_of(entry)
+            raise TransportError(category, retry_after=retry_after)
+    if isinstance(data, list):
+        for entry in data:
+            if not isinstance(entry, Mapping):
+                raise TransportError(PROTOCOL)
+            if entry.get("taskUUID") != task_uuid:
+                continue  # an answer about another task: a mismatch, ignored
+            if entry.get("status") == "processing":
+                return None, ""  # still working: not a failure, poll again
+            if entry.get("status") == "error":
+                raise TransportError(SERVER_ERROR)
+            payload = entry.get("imageBase64Data")
+            if isinstance(payload, str) and payload and _BASE64_DATA.fullmatch(payload):
+                return entry, "ok"
+            if "imageURL" in entry or "imageDataURI" in entry:
+                # An address instead of the bytes that were asked for is never
+                # followed: no picture is fetched from another host.
+                raise TransportError(PROTOCOL)
+            raise TransportError(PROTOCOL)
+    return None, ""
+
+
+def _image_response(entry: Mapping[str, Any], duration_ms: int) -> Response:
+    """The answer of the image task as a ``Response``: ``content`` is the
+    base64 payload that was asked for (``outputType`` ``base64Data``), the
+    provider's id of the picture is kept as the request id, and the cost it
+    returned (``includeCost``) as the cost -- or None, never a guess. The
+    bytes are decoded by the caller, which owns the validation of what was
+    made."""
+    payload = entry.get("imageBase64Data")
+    if not isinstance(payload, str) or not _BASE64_DATA.fullmatch(payload):
+        raise TransportError(PROTOCOL)
+    seed = entry.get("seed")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        seed = None
+    return Response(
+        content=payload,
+        finish_reason="stop",
+        usage=Usage(),
+        provider_request_id=_request_id(entry.get("imageUUID")),
+        cost_usd=_cost(entry.get("cost")),
+        duration_ms=duration_ms,
+        seed=seed,
+    )
+
+
 class RunwareTransport:
     """The provider through the OpenAI SDK: the client's own retries are off
     (``max_retries=0``), the timeout is explicit, nothing streams, and every
@@ -488,13 +939,25 @@ class RunwareTransport:
         self,
         *,
         client: Any = None,
+        http: HttpCall | None = None,
         text_timeout: float = TEXT_TIMEOUT_SECONDS,
         vision_timeout: float = VISION_TIMEOUT_SECONDS,
+        submit_timeout: float = IMAGE_SUBMIT_TIMEOUT_SECONDS,
+        poll_timeout: float = IMAGE_POLL_TIMEOUT_SECONDS,
+        poll_deadline: float = IMAGE_POLL_DEADLINE_SECONDS,
+        poll_interval: float = IMAGE_POLL_INTERVAL_SECONDS,
     ):
         from django.conf import settings
 
         self.text_timeout = text_timeout
         self.vision_timeout = vision_timeout
+        # The one HTTP step of the image road (PR-22), injectable: a test
+        # passes a callable that answers without a network.
+        self._http: HttpCall = http if http is not None else _urllib_post
+        self.submit_timeout = submit_timeout
+        self.poll_timeout = poll_timeout
+        self.poll_deadline = poll_deadline
+        self.poll_interval = poll_interval
         if client is None:
             if not getattr(settings, "RUNWARE_API_KEY", ""):
                 # Refused before the SDK is asked for a client: a live
@@ -549,8 +1012,119 @@ class RunwareTransport:
             raise TransportError(category) from None
         return _read(completion, int((time.monotonic() - started) * 1000))
 
+    def _bearer(self) -> tuple[Mapping[str, str], str]:
+        """The headers and the address of one image request. The key is read
+        from the settings here, at call time, and goes to this header alone;
+        it is never logged, never put in an exception and never kept on a
+        row. Without a key the attempt is refused before any request is
+        built."""
+        from django.conf import settings
+
+        held = str(getattr(settings, "RUNWARE_API_KEY", "") or "")
+        if not held:
+            raise TransportError(REFUSED)
+        base = str(getattr(settings, "RUNWARE_BASE_URL", "") or "").strip()
+        if not base:
+            raise ConfigError("RUNWARE_BASE_URL is not set: the image road has no address")
+        # The address is what the road posts to: only https, and no host the
+        # process may not post to -- read before any request is built.
+        return (
+            {"Authorization": f"Bearer {held}", "Content-Type": "application/json"},
+            check_image_endpoint(base),
+        )
+
     def infer_image(self, request: ImageRequest) -> Response:
-        raise NotImplementedError("written in PR-22")
+        """One image attempt (spec/07, the graphic transport): one validated
+        task, one submit, and the polling of its UUID until the picture is
+        there or the deadline has passed. A task still processing is not a
+        failure. Raises ``TransportError``; nothing of the provider's body,
+        headers or address leaves this method."""
+        from travelbook.jobs import clock
+
+        problems = image_request_problems(request)
+        if problems:
+            # Refused before anything is built, let alone sent.
+            raise TransportError(BAD_REQUEST, _BAD_IMAGE_REQUEST)
+        headers, url = self._bearer()
+        started = time.monotonic()
+        body = json.dumps([image_task(request)]).encode("utf-8")
+        task_uuid = str(request.task_uuid)
+        status, payload = _post(self._http, url, headers, body, self.submit_timeout)
+        entry, _what = _entry_of(_document(status, payload), task_uuid)
+        if entry is None:
+            # ``deliveryMethod`` is async: the submit answers no picture. The
+            # task is polled under the UUID that named it from the start; a
+            # conflict says it exists already and is polled the same way --
+            # never submitted a second time. The task was accepted: nothing
+            # "not run" escapes the polling now. A poll that cannot finish,
+            # whatever it answers with -- a rate limit, a refusal of the
+            # credentials, a refusal of the request -- leaves the fate of the
+            # task unknown, named by the deadline's category.
+            try:
+                entry = self._poll(url, headers, task_uuid, clock)
+            except TransportError as error:
+                if error.category in NOT_RUN:
+                    raise TransportError(
+                        TIMEOUT, provider_request_id=error.provider_request_id
+                    ) from None
+                raise
+        return _image_response(entry, int((time.monotonic() - started) * 1000))
+
+    def _poll(
+        self, url: str, headers: Mapping[str, str], task_uuid: str, clock: Any
+    ) -> Mapping[str, Any]:
+        """The poll loop: ``getResponse`` under the one UUID, a bounded
+        backoff with jitter between polls, a deadline over all of them. A
+        poll request that fails as a request is retried a few times before
+        the attempt ends; a task that is still processing is not a failure
+        and is polled again until the deadline."""
+        deadline = time.monotonic() + self.poll_deadline
+        delay = self.poll_interval
+        failures = 0
+        while True:
+            # The jitter of a wait comes from the runner's source, so that
+            # two workers do not poll in one rhythm.
+            time.sleep(clock.uniform(delay * 2 / 3, delay * 4 / 3))
+            delay = min(delay * 2, IMAGE_POLL_INTERVAL_MAX_SECONDS)
+            body = json.dumps([{"taskType": "getResponse", "taskUUID": task_uuid}]).encode("utf-8")
+            try:
+                # Only a poll that fails as a request is retried; an answer
+                # of the body -- a task that failed, a form not documented --
+                # is what the task said, and is never retried.
+                status, payload = _post(self._http, url, headers, body, self.poll_timeout)
+                document = _document(status, payload)
+            except TransportError:
+                failures += 1
+                if time.monotonic() >= deadline:
+                    # The failures of the polls do not outlive the deadline of
+                    # the attempt (L4): past it the task is left unknown.
+                    raise TransportError(TIMEOUT) from None
+                if failures >= IMAGE_POLL_MAX_FAILURES:
+                    raise
+                continue  # the poll failed, not the task: ask again
+            failures = 0
+            entry, _what = _entry_of(document, task_uuid)
+            if entry is not None:
+                return entry
+            if time.monotonic() >= deadline:
+                # The deadline has passed with the task unfinished: the fate
+                # of the generation is left unknown, never resubmitted.
+                raise TransportError(TIMEOUT)
+            # Nothing about this task yet, or the conflict of a submit that
+            # was answered: both are answered by the next poll.
+
+    def poll_image(self, task_uuid: UUID | str) -> Response:
+        """The answer of a task that was submitted already, polled under the
+        UUID its row keeps (PR-22, the recovery of a delivery whose worker
+        died between the start and the settle): ``getResponse`` only, never
+        a submit. Raises ``TransportError`` -- of unknown fate -- when the
+        poll cannot settle the task within the deadline."""
+        from travelbook.jobs import clock
+
+        headers, url = self._bearer()
+        started = time.monotonic()
+        entry = self._poll(url, headers, str(task_uuid), clock)
+        return _image_response(entry, int((time.monotonic() - started) * 1000))
 
 
 def _read(completion: Any, duration_ms: int) -> Response:
@@ -715,16 +1289,49 @@ class FixtureTransport:
         return response
 
     def infer_image(self, request: ImageRequest) -> Response:
-        raise NotImplementedError("written in PR-22")
+        """The image call of PR-22, answered from the fixtures: the same
+        selection as ``complete`` -- the request's fingerprint first, then a
+        fixture of the operation taken in order (an ``ImageRequest`` names no
+        selector). When none fits, ``no_fixture``: it never invents an
+        answer, and it opens no socket."""
+        found = self._by_fingerprint.get((request.operation, request.fingerprint))
+        if found is None:
+            queue = self._queued.get(request.operation)
+            if queue:
+                found = queue.popleft()
+        if found is None:
+            raise TransportError(NO_FIXTURE)
+        response = found.response()
+        if not found.provider_request_id and not found.fingerprint:
+            response = replace(
+                response, provider_request_id=FIXTURE_PREFIX + request.fingerprint[:12]
+            )
+        return response
 
 
 __all__ = [
     "CATEGORIES",
+    "CONFLICT_ALREADY",
     "FIXTURE_PREFIX",
+    "FLUX_AIR",
+    "FLUX_MAX_REFERENCES",
+    "FLUX_SIDE_MAX",
+    "FLUX_SIDE_MIN",
+    "FLUX_SIDE_MULTIPLE",
+    "FLUX_STEPS",
+    "IMAGE_AIRS",
+    "IMAGE_RESPONSE_MAX_BYTES",
     "IMAGE_TYPES",
     "MESSAGES",
     "NOT_RUN",
     "OVERLOADED",
+    "QWEN_AIR",
+    "QWEN_ASPECT_LIMIT",
+    "QWEN_MAX_MEGAPIXELS",
+    "QWEN_MAX_REFERENCES",
+    "QWEN_MIN_MEGAPIXELS",
+    "QWEN_SIDE_MAX",
+    "QWEN_SIDE_MIN",
     "RATE_LIMITED",
     "REQUEST_ID_MAX_LENGTH",
     "TEXT_TIMEOUT_SECONDS",
@@ -741,6 +1348,8 @@ __all__ = [
     "data_uri",
     "fingerprint",
     "image_part",
+    "image_request_problems",
+    "image_task",
     "load_fixtures",
     "messages",
 ]

@@ -288,6 +288,16 @@ RUNWARE_ART_SIMPLE_MODEL = env.str("RUNWARE_ART_SIMPLE_MODEL", default="runware:
 RUNWARE_ART_COMPLEX_MODEL = env.str(
     "RUNWARE_ART_COMPLEX_MODEL", default="alibaba:qwen-image@2.1-turbo"
 )
+# (PR-22) The Qwen route is not on the zero-data-retention list the owner
+# verified. A prompt or a reference image of a user takes it only when the
+# operator has verified the route and the consent text names it; until then a
+# Qwen call is refused, and a refusal never switches the model.
+RUNWARE_QWEN_ROUTE_CONFIRMED = env.bool("RUNWARE_QWEN_ROUTE_CONFIRMED", default=False)
+# (PR-22) The document of the ceilings the operator supplied for the models
+# the snapshot bills by compute: per model, USD per image, its source, its
+# date and its approval. Unset, a compute-billed model has no price and a
+# FLUX call is refused live. The document itself lives outside the repository.
+ART_COMPUTE_CEILINGS_PATH = _path("ART_COMPUTE_CEILINGS_PATH", None)
 MODEL_CONFIG_PATH = _path("MODEL_CONFIG_PATH", BASE_DIR / "config" / "runware_models.json")
 
 # Budget ledger: an unset PROJECT_BUDGET_USD blocks live calls. Amounts are

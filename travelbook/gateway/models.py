@@ -131,6 +131,11 @@ class ModelCall(models.Model):
     config_version = models.CharField(max_length=VERSION_MAX_LENGTH)
 
     status = models.CharField(max_length=9, choices=Status.choices, default=Status.PREPARED)
+    # The UUID of the provider task (PR-22, the image road): made and written
+    # here before the first byte of the attempt is sent, and never written
+    # again -- one task per attempt, and a recovery polls this one instead of
+    # submitting another. Null for a call that is not an image task.
+    task_uuid = models.UUIDField(null=True, blank=True)
     # What the provider reported; null when it reported nothing.
     input_tokens = models.PositiveIntegerField(null=True, blank=True)
     # The completion usage as reported: reasoning tokens are counted in it.
@@ -257,6 +262,13 @@ class ModelCall(models.Model):
                 fields=["job", "operation", "request_fingerprint"],
                 condition=models.Q(status=Status.PREPARED),
                 name="gateway_call_one_prepared",
+            ),
+            # One provider task is one attempt's alone: where a task UUID is
+            # written, no other row holds it (PR-22).
+            models.UniqueConstraint(
+                fields=["task_uuid"],
+                condition=models.Q(task_uuid__isnull=False),
+                name="gateway_call_task_uuid",
             ),
         ]
         indexes = [

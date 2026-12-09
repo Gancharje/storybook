@@ -57,7 +57,6 @@ STABLE_NAMES = (
     "RUNWARE_BASE_URL",
     "DEV_TOTAL_BUDGET_USD",
     "DEV_STAGE_BUDGETS_PATH",
-    "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
     "TRAVELBOOK_FONT_ROOT",
 )
@@ -103,7 +102,6 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert settings.MAX_CLARIFICATIONS == 2
     assert settings.MAX_BOOK_PAGES == 80
     assert settings.MAX_LLM_ATTEMPTS == 2
-    assert settings.MAX_ART_ATTEMPTS == 2
     assert (settings.MAX_VISION_CONCURRENCY, settings.MAX_TEXT_CONCURRENCY) == (2, 2)
     assert settings.MAX_ART_CONCURRENCY == 2
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
