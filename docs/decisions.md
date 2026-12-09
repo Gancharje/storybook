@@ -1976,16 +1976,16 @@ pull request did not give them.
    page pull requests decide it (PR-28).
    *Amended (third fix round, 2026-12-08):* the slot minima a template
    must respect -- (f) I07: the row-label column fits the longest label's
-   block at the minimum type; in a 60 mm card that is about fourteen
-   average lowercase characters per line (measured in the pinned Lato),
-   and a label whose block does not fit its row refuses rather than
-   overrun the chart. (g) I08: the step pitch must fit each step's label
-   block at the minimum type -- at a ten-millimetre pitch two lines of a
-   six-letter word fit (measured; the reviewer's probe draws them), and a
-   taller block refuses the drawing. (h) V11: one row pitch of headroom
-   between the rows lets every relation keep to its own edge; tighter
-   slots refuse. PR-27 fits the slots, the renderers refuse what does not
-   fit.
+   block at the minimum type; in a 60 mm card that is eleven average
+   lowercase characters per line, twelve refuse (measured in the pinned
+   Lato; `var/test_pr21_probe8.py`), so the labels wrap and a block
+   taller than its row refuses rather than overrun the chart. (g) I08:
+   the step pitch must fit each step's label block at the minimum type --
+   at the contract's 3:1 shape of 90x30, six-letter words draw on one
+   line each (measured; probe8), and a taller block refuses the drawing.
+   (h) V11: one row pitch of headroom between the rows lets every
+   relation keep to its own edge; tighter slots refuse. PR-27 fits the
+   slots, the renderers refuse what does not fit.
    *Amended (sixth round, 2026-12-08):* there is no step-down any more --
    the style is fixed (spec/04), so a line that does not fit at the
    style's size, or a block taller than its box, refuses at once
@@ -1993,8 +1993,12 @@ pull request did not give them.
    *Amended (seventh round, 2026-12-08):* the minima above are measured
    with the real widths of the pinned font; with them the four-node map
    keeps to its edges at every height of its contract range at 80 mm wide
-   (40 to 53.4 mm tall), and in denser maps the node labels refuse the
-   drawing before any relation is placed.
+   (53.4 mm, the flattest 3:2 shape, to 80 mm at 1:1).
+   *Amended (eighth round, 2026-12-08):* the relations are placed first
+   and the node labels draw last: in denser maps a relation refuses first
+   (`has no free place` -- the third one, the bottom row's, in the
+   ten-node map at 80x53.4), and where the relations place, a node label
+   drawn below the minimum type refuses the finished drawing.
 
 **Consequences.** Renderers refuse more and draw less: a slot too small for
 the minimum type is a refusal the planner sees, not small print. The page

@@ -44,6 +44,9 @@ def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
     noto = ROOT / "noto" / "NotoSerif-Regular.ttf"
     # Snapshot ReportLab's own registries and restore them after: a name
     # registered here must not leak into the samples or the PDF drawing.
+    # The measure's own cache is cleared by the test as well (below and in
+    # the autouse fixture), so the widths are measured anew under the
+    # poisoned registry, not read from a face made earlier.
     fonts_before = dict(pdfmetrics._fonts)
     dyn_before = dict(pdfmetrics._dynFaceNames)
     try:

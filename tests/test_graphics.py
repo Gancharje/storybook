@@ -468,8 +468,9 @@ def test_an_edge_to_itself_is_refused():
 
 def test_the_flattest_contract_shape_without_room_refuses_its_node_labels():
     # A card at the flattest shape the contract gives V11 (3:2) and too
-    # small for anything: the node labels cannot fit their tight boxes and
-    # refuse the map before any relation is placed (probe6 test 1 pins it).
+    # small for anything: the relations are placed first and place here,
+    # the node labels draw last -- and the label of Прага does not fit its
+    # tight box, so the drawing refuses (probe6 test 1 pins it).
     payload = {
         "nodes": [
             {"id": "n0", "label": "Прага", "source_refs": ["claim:n0"]},
@@ -486,9 +487,9 @@ def test_the_flattest_contract_shape_without_room_refuses_its_node_labels():
 
 def test_a_dense_map_outside_the_contract_range_refuses_too_small_type():
     # The slot is 2:1 -- outside V11's contract range of 1:1 to 3:2 -- and
-    # too tight for the node labels: their type would fall below the
-    # minimum of spec/04, and the drawing refuses (the relations are placed
-    # first, but the type refusal is what names the true reason here).
+    # too tight for the node labels: the relations are placed first and
+    # place here, the node labels draw last at 2.5 mm type -- below the
+    # minimum of spec/04 -- and the finished drawing refuses.
     payload = {
         "nodes": [
             {"id": f"n{index}", "label": "Город", "source_refs": [f"claim:n{index}"]}
@@ -507,11 +508,11 @@ def test_a_dense_map_outside_the_contract_range_refuses_too_small_type():
 
 
 def test_a_relation_with_no_free_band_at_a_contract_shape():
-    # Ten nodes in the flattest contract shape (3:2): the node labels fit
-    # their boxes, but the long relation of the top row finds no free band
-    # on either ray -- the crossing edges' lines and halos occupy the bands
-    # beside its boxes, and the walk is occupied past the pitch on the way
-    # down. The relation refuses by its own message.
+    # Ten nodes in the flattest contract shape (3:2): the relations are
+    # placed first and the first two place, but the THIRD relation -- the
+    # bottom row's машина -- finds no free band on either ray (measured),
+    # and refuses the drawing by its own message; the node labels would
+    # draw last.
     names = ["Город"] * 10
     payload = {
         "nodes": [
@@ -534,6 +535,7 @@ def test_a_relation_with_no_free_band_at_a_contract_shape():
         render(req("V11", payload), Slot(80.0, 53.4))
     assert raised.value.code == "does_not_fit"
     assert "has no free place" in raised.value.message
+    assert "машина" in raised.value.message
 
 
 @pytest.mark.parametrize("height", [40.0, 49.0, 54.0])
