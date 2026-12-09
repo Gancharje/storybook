@@ -1873,6 +1873,12 @@ pull request did not give them.
    by default, so the two agree by construction; if PR-28 ever draws with
    kerning, it must measure with the same pairs. fonttools stays in the
    development group.
+   *Amended (eighth round, 2026-12-08):* the measure builds its own
+   ``TTFont`` objects of the pinned files and measures through them, not
+   through the registry functions of ``pdfmetrics``: whatever stole the
+   names ``Lato-Regular`` or ``Lato-Bold`` in ReportLab's process-wide
+   registry cannot change a measured width. The font root resolves
+   absolute (a drive-relative value in the environment included).
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
    request and slot give byte-identical SVG, for the pinned font files of
    ADR-0004 -- a changed font set changes the measured widths and the
