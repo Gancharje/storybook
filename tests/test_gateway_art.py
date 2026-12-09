@@ -692,6 +692,9 @@ def test_the_submit_carries_the_row_s_uuid_and_never_resubmits(
 
 
 def test_a_picture_that_is_not_a_png_is_refused_and_stored_nowhere(settings, tmp_path, trip, guard):
+    """Ruling 6: a picture the build refuses locally is a failed attempt of
+    an invalid output, at the cost the provider reported -- never a
+    succeeded call, and never the standing result of the logical call."""
     configure(settings, tmp_path)
     jpeg = io.BytesIO()
     PillowImage.new("RGB", FLUX_SIZE).save(jpeg, "JPEG")
@@ -703,10 +706,33 @@ def test_a_picture_that_is_not_a_png_is_refused_and_stored_nowhere(settings, tmp
     assert error.code == art.INVALID_OUTPUT and error.status == UNPROCESSABLE
     assert error.retryable is False
     (call,) = ModelCall.objects.all()
-    assert call.status == Status.SUCCEEDED  # made and billed, refused here
-    assert D(call.actual_cost_usd) == D("0.00400000")
+    assert (call.status, call.error_category) == (Status.FAILED, "invalid_output")
+    assert D(call.actual_cost_usd) == D("0.00400000")  # made and billed all the same
+    assert budget.accepted("art_edit", digest_of(), job_id=None) is None
+    assert budget.unended() == []  # the cost is known; no person must end it
     stored = [item for item in Path(settings.MEDIA_ROOT_PRIVATE).rglob("*") if item.is_file()]
     assert stored == []  # the refused picture is stored nowhere
+
+
+def test_a_refused_picture_without_a_reported_cost_holds_the_estimate(
+    settings, tmp_path, trip, guard
+):
+    """Ruling 6: the provider named no cost for the picture it made and the
+    build refused -- the row is failed at no known cost, and the estimate
+    stays held until a person ends the call."""
+    configure(settings, tmp_path)
+    jpeg = io.BytesIO()
+    PillowImage.new("RGB", FLUX_SIZE).save(jpeg, "JPEG")
+    scripted = ScriptedImages(answer(jpeg.getvalue(), cost=None))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert raised.value.code == art.INVALID_OUTPUT
+    (call,) = ModelCall.objects.all()
+    assert (call.status, call.error_category) == (Status.FAILED, "invalid_output")
+    assert call.actual_cost_usd is None
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.unknown_usd == budget.reserved_amount(FLUX_CEILING) and ledger.spent_usd == 0
+    assert [str(row.id) for row in budget.unended()] == [str(call.id)]
 
 
 def test_a_picture_of_another_size_is_refused(settings, tmp_path, trip, guard):
