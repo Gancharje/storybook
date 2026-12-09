@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cache
@@ -734,19 +735,72 @@ def apply_review(
         return _again(earlier, trip, source)
 
 
+def _jobs():
+    """The services of the job runner (PR-05), read where they are used and
+    not when this module is imported: a test puts the stand-in in their
+    place (``flow.jobs`` says why)."""
+    from travelbook.jobs import services
+
+    return services
+
+
 def review_manuscript(
     trip,
     source: ReviewInput,
     complete: Completer,
     *,
-    job=None,
+    job,
     expected_revision: int | None = None,
 ) -> Review:
     """Ask the model for the review of the text in force and store what came
     back. The completer is the gateway's: it returns only an answer that
     satisfied the schema and the validator of the review, after at most one
-    repair, and raises otherwise."""
-    answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
+    repair, and raises otherwise.
+
+    The job is the runner's (PR-05), and the fence of a paid call holds here
+    as it holds in the writing (PR-17): the lease is ours before the call
+    and before the store, and the gateway runs it again before every
+    attempt of the call, the repair included (``still_held``). What the call
+    gave is kept with the job before anything is stored: a worker that dies
+    between the call and the store never pays twice -- a redelivery reads
+    the checkpoint and asks once."""
+    kept = _kept_review(job, source)
+    if kept is not None:
+        # A call this job already paid for: applied, never asked again.
+        _jobs().lease_is_ours(job)
+        return apply_review(
+            trip,
+            kept["data"],
+            source=source,
+            model_call_id=uuid.UUID(kept["model_call_id"]),
+            expected_revision=expected_revision,
+        )
+    _jobs().lease_is_ours(job)
+    answer = complete(
+        source.prompt(),
+        trip=trip,
+        job=job,
+        schema=SCHEMA,
+        validate=source.problems,
+        still_held=_jobs().lease_is_ours,
+    )
+    # What the call gave is kept with the job before it is stored: a worker
+    # that stops here is answered from the checkpoint, and a redelivery asks
+    # once.
+    _jobs().checkpoint(
+        job,
+        {
+            REVIEW_KEPT: {
+                "data": answer.data,
+                "model_call_id": str(answer.model_call_id),
+                "input_hash": source.input_hash,
+            }
+        },
+    )
+    # The lease once more before the store: the checkpoint would already
+    # have refused a lost one, and a worker that loses the job between the
+    # two stops here instead of storing over the next worker.
+    _jobs().lease_is_ours(job)
     return apply_review(
         trip,
         answer.data,
@@ -754,6 +808,25 @@ def review_manuscript(
         model_call_id=answer.model_call_id,
         expected_revision=expected_revision,
     )
+
+
+REVIEW_KEPT = "review_answer"
+
+
+def _kept_review(job, source: ReviewInput) -> Mapping[str, Any] | None:
+    """What an earlier attempt of this job kept of the paid call, when it
+    was made for this input. A kept answer of another input is not applied:
+    the job is refused, for a checkpoint that cannot be trusted is a bug."""
+    kept = (job.result or {}).get(REVIEW_KEPT)
+    if kept is None:
+        return None
+    if not isinstance(kept, Mapping) or kept.get("input_hash") != source.input_hash:
+        raise unprocessable(
+            "invalid_input",
+            "The call this job kept was made for another input; nothing is applied.",
+            {"plan": str(source.plan.id)},
+        )
+    return kept
 
 
 def latest_review(plan: EditorialPlan | None) -> Review | None:

@@ -28,6 +28,8 @@ from travelbook.editorial.models import Approval, Manuscript, Review
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.write_validation import write_problems
+from travelbook.jobs import services as jobs_services
+from travelbook.jobs.models import Job, Status
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -107,6 +109,72 @@ def hand_said(where, text: str, *, unit: str = "u02", block: int = 1) -> None:
 
 def a_review(answer: dict):
     return stands.Scripted({("l5_review", "global"): [answer]})
+
+
+# --- The fence of a paid review ----------------------------------------------------------------
+
+
+def test_a_review_call_is_kept_with_the_job_before_anything_is_stored(world, trip):
+    """The fence of a paid call holds here as it holds in the writing
+    (PR-17): what the call gave is kept with the job before anything is
+    stored, and the gateway is handed the runner's own read (``still_held``)
+    to run before every attempt of the call."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    job = written.stand_in_job(book.trip)
+    model = a_review(CLEAN)
+    reviewing.review_manuscript(book.trip, source, model, job=job)
+    kept = Job.objects.get(pk=job.pk).result["review_answer"]
+    assert kept["input_hash"] == source.input_hash
+    assert str(Review.objects.get().model_call_id) == kept["model_call_id"]
+    assert model.still_held == [jobs_services.lease_is_ours]
+
+
+def test_a_redelivered_review_reads_the_checkpoint_and_asks_once(world, trip, monkeypatch):
+    """A worker that dies between the call and the store never pays twice:
+    the redelivery applies what the checkpoint kept and stores it, and the
+    model is asked once."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    job = written.stand_in_job(book.trip)
+    model = a_review(CLEAN)
+
+    def the_worker_died(*_args, **_kwargs):
+        raise RuntimeError("the worker stopped here")
+
+    with monkeypatch.context() as context:
+        context.setattr(reviewing, "apply_review", the_worker_died)
+        with pytest.raises(RuntimeError):
+            reviewing.review_manuscript(book.trip, source, model, job=job)
+    assert Review.objects.count() == 0
+    kept = Job.objects.get(pk=job.pk).result["review_answer"]
+    found = reviewing.review_manuscript(book.trip, source, model, job=job)
+    assert Review.objects.count() == 1
+    assert found.model_call_id == uuid.UUID(kept["model_call_id"])
+    assert len(model.asked) == 1  # the redelivery asked once: the checkpoint answered
+
+
+def test_a_review_whose_lease_was_lost_is_refused_before_the_model_is_asked(world, trip):
+    """The lease is ours before the call: a job the runner took back --
+    paused or canceled -- refuses here, before anything is paid, and nothing
+    is stored."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    job = written.stand_in_job(book.trip)
+    Job.objects.filter(pk=job.pk).update(
+        status=Status.CANCELED,
+        finished_at=timezone.now(),
+        lease_owner="",
+        lease_expires_at=None,
+    )
+    model = a_review(CLEAN)
+    with pytest.raises(ApiError) as caught:
+        reviewing.review_manuscript(book.trip, source, model, job=job)
+    assert (caught.value.status, caught.value.code) == (409, "conflict")
+    assert model.asked == [] and Review.objects.count() == 0
 
 
 # --- The input of the review ---------------------------------------------------------------
@@ -206,7 +274,9 @@ def test_a_clean_review_is_stored_as_the_model_gave_it_and_proves_nothing(world,
     write_the(book)
     source = reviewing.build_review_input(book.plan, book.snapshot)
     model = a_review(CLEAN)
-    found = reviewing.review_manuscript(book.trip, source, model)
+    found = reviewing.review_manuscript(
+        book.trip, source, model, job=written.stand_in_job(book.trip)
+    )
     assert Review.objects.count() == 1
     assert (found.number, found.issues, found.missing) == (1, [], [])
     assert found.summary == CLEAN["summary"]
@@ -228,7 +298,9 @@ def test_each_issue_is_stored_with_its_code_severity_unit_evidence_and_suggestio
         issue("generic_filler", unit="u01", spec="note", severity="major", sources=["answer:a05"]),
         issue("voice", unit="u01", spec=None, severity="minor"),
     )
-    found = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, said)))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(for_the(book, said)), job=written.stand_in_job(book.trip)
+    )
     first, second, third = found.issues
     assert [
         (row["code"], row["severity"], row["proven"], row["proof"]) for row in found.issues
@@ -268,7 +340,9 @@ def test_a_review_naming_what_does_not_exist_is_refused_and_nothing_is_stored(
     said = for_the(book, review(issue("unsupported_fact")))
     change(said)
     with pytest.raises(ApiError) as caught:
-        reviewing.review_manuscript(book.trip, source, a_review(said))
+        reviewing.review_manuscript(
+            book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+        )
     error = caught.value
     assert (error.code, error.status) == ("invalid_contract", 422)
     assert code in {problem["code"] for problem in error.details["problems"]}
@@ -289,7 +363,9 @@ def test_a_unit_of_another_plan_of_the_trip_is_not_a_unit_of_the_plan_in_force(w
     assert later.number == 2 and book.plan.superseded_by.exists()
     source = reviewing.build_review_input(book.plan, book.snapshot)
     with pytest.raises(ApiError) as caught:
-        reviewing.review_manuscript(trip, source, a_review(for_the(book, review())))
+        reviewing.review_manuscript(
+            trip, source, a_review(for_the(book, review())), job=written.stand_in_job(trip)
+        )
     assert (caught.value.status, caught.value.details) == (409, {"plan_id": str(book.plan.id)})
     assert Review.objects.count() == 0
     # The unit of the replaced plan is a reference the plan in force does not know.
@@ -324,7 +400,9 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
     source = reviewing.build_review_input(book.plan, book.snapshot)
     said = for_the(book, review(issue("repetition", explanation="Этого нет \x00 в рассказе.")))
     with pytest.raises(ApiError) as caught:
-        reviewing.review_manuscript(book.trip, source, a_review(said))
+        reviewing.review_manuscript(
+            book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+        )
     error = caught.value
     assert (error.code, error.status) == ("invalid_contract", 422)
     assert [(problem["path"], problem["code"]) for problem in error.details["problems"]] == [
@@ -335,7 +413,9 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
     # A bidi control would reorder what a person reads.
     said = for_the(book, review(summary="Проверка всей \u202e рукописи."))
     with pytest.raises(ApiError) as caught:
-        reviewing.review_manuscript(book.trip, source, a_review(said))
+        reviewing.review_manuscript(
+            book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+        )
     assert [(problem["path"], problem["code"]) for problem in caught.value.details["problems"]] == [
         ("$.summary", "text")
     ]
@@ -355,7 +435,9 @@ def test_a_review_holding_a_control_character_or_a_bidi_control_is_refused(world
             )
         ),
     )
-    found = reviewing.review_manuscript(book.trip, source, a_review(kept))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(kept), job=written.stand_in_job(book.trip)
+    )
     [only] = found.issues
     assert only["explanation"] == said
     assert only["suggestion"] == "Убери это место\u00ad, или замени его тем, что рассказано."
@@ -382,7 +464,9 @@ def test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original(
     source = reviewing.build_review_input(book.plan, book.snapshot)
     assert source.originals[A05] == ORIGINAL
     said = for_the(book, review(issue("invented_quote", sources=["answer:a05"])))
-    found = reviewing.review_manuscript(book.trip, source, a_review(said))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+    )
     [model_found] = [row for row in found.issues if row["origin"] == "model"]
     assert (model_found["proven"], model_found["proof"]) == (
         proven,
@@ -428,7 +512,9 @@ def test_a_quote_of_an_answer_another_unit_cites_is_no_invention(world, trip):
     source = reviewing.build_review_input(book.plan, book.snapshot)
     assert A05 in source.originals  # the manuscript cites it, by the first unit
     said = for_the(book, review(issue("invented_quote")))
-    found = reviewing.review_manuscript(book.trip, source, a_review(said))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+    )
     [model_found] = [row for row in found.issues if row["origin"] == "model"]
     assert (model_found["proven"], model_found["proof"]) == (False, None)
     # The code says so on its own: the words are in an answer it compares with.
@@ -443,7 +529,9 @@ def test_an_invented_quote_nobody_can_compare_is_the_reviewers_remark(world, tri
     write_the(book)
     source = reviewing.build_review_input(book.plan, book.snapshot)
     said = for_the(book, review(issue("invented_quote", unit="u01", spec="note")))
-    [only] = reviewing.review_manuscript(book.trip, source, a_review(said)).issues
+    [only] = reviewing.review_manuscript(
+        book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+    ).issues
     assert (only["proven"], only["proof"]) == (False, None)
 
 
@@ -470,6 +558,7 @@ def test_missing_protected_is_proven_when_a_protected_source_is_cited_by_no_text
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
         a_review(for_the(book, CLEAN)),
+        job=written.stand_in_job(book.trip),
     )
     [only] = found.issues
     assert (only["origin"], only["code"], only["proven"], only["proof"]) == (
@@ -497,7 +586,9 @@ def test_missing_protected_is_only_a_remark_when_the_source_is_cited(world, trip
     source = reviewing.build_review_input(book.plan, book.snapshot)
     assert source.uncited == () and reviewing.code_issues(source) == []
     said = for_the(book, review(issue("missing_protected", sources=["answer:a04"])))
-    found = reviewing.review_manuscript(book.trip, source, a_review(said))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(said), job=written.stand_in_job(book.trip)
+    )
     [only] = found.issues
     assert (only["origin"], only["proven"], found.missing) == ("model", False, [])
 
@@ -521,6 +612,7 @@ def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
         a_review(for_the(book, CLEAN)),
+        job=written.stand_in_job(book.trip),
     )
     assert [row for row in found.issues if row["code"] == "invented_quote"] == []
     assert found.issues == []
@@ -538,6 +630,7 @@ def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
         a_review(for_the(book, CLEAN)),
+        job=written.stand_in_job(book.trip),
     )
     quoted = [row for row in named.issues if row["code"] == "invented_quote"]
     assert quoted, "the writer stored a title in quotation marks and no issue names it"
@@ -558,6 +651,7 @@ def test_a_quotation_compared_with_the_answers_of_its_unit(world, trip):
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
         a_review(for_the(book, CLEAN)),
+        job=written.stand_in_job(book.trip),
     )
     [only] = found.issues
     assert (only["origin"], only["code"], only["proven"]) == ("code", "invented_quote", True)
@@ -618,7 +712,9 @@ def test_a_review_is_written_once(world, trip):
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
     write_the(book)
     source = reviewing.build_review_input(book.plan, book.snapshot)
-    found = reviewing.review_manuscript(book.trip, source, a_review(CLEAN))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(CLEAN), job=written.stand_in_job(book.trip)
+    )
     with pytest.raises(RuntimeError):
         Review.objects.update(summary="changed")
     with pytest.raises(RuntimeError):
@@ -659,7 +755,9 @@ def test_a_review_is_keyed_on_the_words_and_the_citations_never_on_the_rows(worl
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
     write_the(book)
     source = reviewing.build_review_input(book.plan, book.snapshot)
-    found = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    found = reviewing.review_manuscript(
+        book.trip, source, a_review(for_the(book, CLEAN)), job=written.stand_in_job(book.trip)
+    )
     # The same words, written again from another input (a repair's): new rows.
     said = issue("repetition", severity="minor", suggestion="Ещё раз то же самое другими словами")
     brief = manuscript.brief_of(book.plan, book.unit("u02"), units=book.units)
@@ -680,7 +778,9 @@ def test_a_review_is_keyed_on_the_words_and_the_citations_never_on_the_rows(worl
     )
     now = reviewing.manuscripts_in_force(book.plan)
     assert {row.pk for row in now.values()} != {row.pk for row in source.manuscripts}
-    again = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    again = reviewing.review_manuscript(
+        book.trip, source, a_review(for_the(book, CLEAN)), job=written.stand_in_job(book.trip)
+    )
     assert again.pk == found.pk  # the kept review, asked for nothing a second time
     assert Review.objects.count() == 1
 
@@ -693,6 +793,7 @@ def test_the_rows_of_a_review_and_an_approval_leave_with_a_deleted_trip(world, t
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
         a_review(for_the(book, CLEAN)),
+        job=written.stand_in_job(book.trip),
     )
     approval = Approval.objects.create(
         trip=trip,

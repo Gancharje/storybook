@@ -15,10 +15,11 @@ from types import SimpleNamespace
 import pytest
 
 from tests import test_jobs_support as support
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import ApiError, unprocessable
 from travelbook.editorial import flow
-from travelbook.jobs import registry
+from travelbook.jobs import registry, tasks
 from travelbook.jobs import services as job_services
+from travelbook.jobs.models import Status
 
 # The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
 # in the namespace of this module.
@@ -63,3 +64,55 @@ def test_a_paused_step_is_the_flow_s_state_on_the_real_runner(trip, broker):
     answer = flow.resume_paused(trip)
     assert answer["job_id"] == str(job.id)
     assert support.fresh(job).status == "queued"
+
+
+def test_the_person_s_retry_of_a_refused_output_is_never_the_runner_s_flag(trip, broker, handlers):
+    """A refused output ends the job failed, and the runner's row says
+    ``retryable: False`` -- its own asking stops there (E3, recorded as
+    cb04bea). The person's retry is not taken from that flag: the gate is
+    what the refusal said, and the retry of the runner makes a new run, so
+    the asking again pays a new call. The handler of the step is this
+    test's: it is registered in the place the flow's own stood."""
+    from travelbook.jobs import registry as jobs_registry
+
+    def refused_output(_job):
+        raise unprocessable("invalid_contract", "The output does not satisfy the contract.")
+
+    jobs_registry._handlers.pop(flow.REVIEW, None)
+    handlers(refused_output, name=flow.REVIEW)
+    job = support.queued(trip, flow.REVIEW, revision=trip.current_revision)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    assert (row.status, row.retryable, row.error_code) == (
+        Status.FAILED,
+        False,
+        "invalid_contract",
+    )
+    answer = flow.retry_failed(trip)
+    assert answer["job_id"] == str(job.id)
+    assert support.fresh(job).status == Status.QUEUED
+
+
+def test_a_refusal_that_says_what_the_input_was_is_not_the_person_s_to_ask_again(
+    trip, broker, handlers
+):
+    """The one refusal no retry can cure is the one that says what the input
+    was: with the input unchanged it would be refused again, so the flow
+    offers nothing (409, the reason named) -- on the real runner as the
+    stand-in pinned it."""
+    from travelbook.jobs import registry as jobs_registry
+
+    def refused_input(_job):
+        raise unprocessable("invalid_input", "The input makes no plan.")
+
+    jobs_registry._handlers.pop(flow.PLAN, None)
+    handlers(refused_input, name=flow.PLAN)
+    job = support.queued(trip, flow.PLAN, revision=trip.current_revision)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    assert support.fresh(job).error_code == "invalid_input"
+    with pytest.raises(ApiError) as caught:
+        flow.retry_failed(trip)
+    assert (caught.value.status, caught.value.details.get("reason")) == (
+        409,
+        "nothing_to_retry",
+    )

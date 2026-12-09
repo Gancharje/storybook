@@ -195,6 +195,14 @@ class Queue:
     def checkpoint(self, job, data) -> None:
         self._find(job).result = data
 
+    def lease_is_ours(self, job) -> None:
+        """409 when this worker no longer holds the job (main's fence read):
+        a handler runs it before the work that cannot be taken back -- a
+        paid call, a write."""
+        found = self._find(job)
+        if found.status != RUNNING:
+            raise errors.conflict("The job is no longer held by this worker.")
+
     def progress(self, trip) -> dict:
         """Where the jobs of the revision in force are, as the runner of main
         reports it: how many are in each status, the ones running, the ones
@@ -468,12 +476,14 @@ class Scripted:
         self.calls: dict[tuple, object] = {}
         self.on_call = None  # a test may set it: called with (prompt, job) before the answer
         self.refused: list = []
+        self.still_held: list = []  # what the gateway was handed as the runner's fence read
 
     def feed(self, operation: str, selector: str, *outputs: dict) -> None:
         """Stand in the next answers of one kind of call."""
         self.answers.setdefault((operation, selector), []).extend(outputs)
 
     def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
+        self.still_held.append(still_held)
         # The replay is per run: the attempts of a logical call are numbered
         # per run (PR-06), so a second run of the same job is a second call.
         key = (
@@ -517,6 +527,7 @@ def install(monkeypatch) -> SimpleNamespace:
     for name in (
         "enqueue",
         "checkpoint",
+        "lease_is_ours",
         "progress",
         "jobs_of",
         "retry",
