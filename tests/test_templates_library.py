@@ -45,6 +45,7 @@ def golden_templates():
     the ten breaks none of them (L-c, Z1)."""
     return [library.template(template_id) for template_id in GOLDEN_IDS]
 
+
 # The v0.3 rectangles, millimetres, top-left origin, (x, y, width, height).
 GOLDEN_RECTS = {
     ("V00", "title"): (14, 23, 152, 29),
@@ -1548,7 +1549,9 @@ def test_golden_pairs_name_the_accepted_pairs_of_every_slot():
         for template in golden_templates()
         for slot in template.page().slots
     }
-    assert golden_found == {key: pairs for key, pairs in GOLDEN_PAIRS.items() if key[0] in GOLDEN_IDS}
+    assert golden_found == {
+        key: pairs for key, pairs in GOLDEN_PAIRS.items() if key[0] in GOLDEN_IDS
+    }
     found = {
         (template.id, slot.id): slot.pairs
         for template in library.templates().values()
@@ -1578,7 +1581,9 @@ def test_golden_bindings_name_the_target_of_every_binding():
                     slot.same_memory_as,
                     slot.same_scope_as,
                 )
-    assert golden_found == {key: binding for key, binding in GOLDEN_BINDINGS.items() if key[0] in GOLDEN_IDS}
+    assert golden_found == {
+        key: binding for key, binding in GOLDEN_BINDINGS.items() if key[0] in GOLDEN_IDS
+    }
     found = {}
     for template in library.templates().values():
         for slot in template.page().slots:

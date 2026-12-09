@@ -1,4 +1,6 @@
-"""The fixed template library: ten measured pages, and what refuses a bad one.
+"""The fixed template library: measured pages, each a record that carries its
+id, its measured geometry, the accepted (type, role) pairs of its slots, its
+variants and its own decorations, and what refuses a bad one.
 
 ``templates/`` holds the production library: one JSON document per template,
 written to the v0.3 geometries of the handoff's ``contracts/templates.json``
