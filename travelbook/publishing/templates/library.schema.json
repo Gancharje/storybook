@@ -215,6 +215,16 @@
           "items": {"type": "number"},
           "minItems": 4,
           "maxItems": 4
+        },
+        "word": {
+          "description": "The word of the stamp (D05), owned by the template, per language -- the stamp draws it verbatim and draws nothing without one (missing_inscription); a stamp is never dated, so a word with a digit is refused. Both languages are required; no other decoration carries a word (decor_word_refused).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ru", "en"],
+          "properties": {
+            "ru": {"type": "string", "minLength": 1},
+            "en": {"type": "string", "minLength": 1}
+          }
         }
       }
     },

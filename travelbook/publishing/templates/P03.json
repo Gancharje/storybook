@@ -69,7 +69,11 @@
             158,
             88
           ],
-          "decor_type": "D05"
+          "decor_type": "D05",
+          "word": {
+            "ru": "Путешествие",
+            "en": "Journey"
+          }
         }
       ]
     }

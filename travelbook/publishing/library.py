@@ -333,7 +333,10 @@ class Decoration:
     for (D01..D08) when the page authors one: the matcher of PR-26 fills it
     deterministically, never from the person's content, and the layer is the
     catalogue's fixed z-order -- an authored z on a typed decor slot is
-    refused. A plain rule names no type and keeps its authored z.
+    refused. A plain rule names no type and keeps its authored z. ``word``
+    is the stamp's own word (D05), per language, owned by the template: the
+    stamp draws it verbatim and draws nothing without one, so the loader
+    demands it there and refuses it anywhere else.
     """
 
     id: str
@@ -344,6 +347,7 @@ class Decoration:
     decor_type: str | None = None
     z_authored: bool = False
     z_missing: bool = False
+    word: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,6 +692,9 @@ def _document(document: dict, path: Path) -> TemplateRecord:
                     decor_type=decor.get("decor_type"),
                     z_authored="z_index" in decor and decor.get("decor_type") is not None,
                     z_missing=decor.get("decor_type") is None and "z_index" not in decor,
+                    word=(
+                        MappingProxyType(dict(decor["word"])) if "word" in decor else None
+                    ),
                 )
                 for decor in page.get("decorations", ())
             ),
@@ -1321,6 +1328,36 @@ def _template_problems(
                     "bad_decor_type",
                     f"{at}.decor_type",
                     f"{decoration.decor_type!r} is no decoration type of the catalogue",
+                )
+            # The stamp's word is the template's own (PR-21's final catalogue):
+            # the stamp draws it verbatim, draws nothing without one, and is
+            # never dated -- so the loader demands it on a stamp, refuses it on
+            # any other decoration, and refuses a dated word before the
+            # matcher ever asks the package to draw.
+            if decoration.decor_type == "D05":
+                if not decoration.word:
+                    refuse(
+                        "stamp_without_word",
+                        at,
+                        f"the stamp {decoration.id!r} carries no word: the stamp draws "
+                        "its template's word, per language, or nothing at all",
+                    )
+                elif any(
+                    any(character.isdigit() for character in words)
+                    for words in decoration.word.values()
+                ):
+                    refuse(
+                        "stamp_dated",
+                        at,
+                        f"the word of the stamp {decoration.id!r} holds a digit: "
+                        "a stamp is never dated",
+                    )
+            elif decoration.word is not None:
+                refuse(
+                    "decor_word_refused",
+                    at,
+                    f"the decoration {decoration.id!r} carries a word, but no stamp "
+                    "(D05) draws one",
                 )
             # the kind and the type name one drawing together (K7 5): a kind
             # that disagrees with the type is a lie the matcher would draw

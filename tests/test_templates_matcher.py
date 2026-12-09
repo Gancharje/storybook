@@ -56,7 +56,7 @@ from reportlab.pdfbase import pdfmetrics
 from tests.test_templates_library import ALL_IDS, BOOK_IDS, NEW_IDS
 from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.decor.library import DECORS
-from travelbook.artwork.graphics.base import Slot
+from travelbook.artwork.graphics.base import Refusal, Slot
 from travelbook.artwork.graphics.renderers import render_family
 from travelbook.catalog import registry
 from travelbook.publishing import capacity, library, matcher
@@ -211,34 +211,44 @@ def test_the_pinned_face_is_measured_without_the_name_registry(monkeypatch):
 
 
 def test_the_callout_budget_is_the_fact_the_reviews_recorded():
-    """I05 at 100 x 24 takes two lines, 44 characters -- the renderer's own
-    estimate, which the matcher mirrors."""
+    """I05 at 100 x 24 takes two lines; the characters a line holds are the
+    measured advance of the pinned Lato in the renderer's box -- 23 since
+    PR-21's final rounds moved its own estimate onto the measured width (the
+    earlier rounds recorded 22 against the per-character bound)."""
     slot = library.template("I03P").find_slot("callout")
     assert (slot.rect.w, slot.rect.h) == (100.0, 24.0)
-    assert matcher.callout_text_budget(slot) == (22, 2)
-    assert matcher.callout_fits(slot, "a" * 44) is True
-    assert matcher.callout_fits(slot, "a" * 45) is False
+    assert matcher.callout_text_budget(slot) == (23, 2)
+    assert matcher.callout_fits(slot, "a" * 23 + " " + "a" * 23) is True
+    assert matcher.callout_fits(slot, "a" * 23 + " " + "a" * 24) is False
 
 
 def test_the_callout_budget_is_pinned_against_the_renderer_itself():
     """The mirror is compared with PR-21's callout at the authored size: what
-    the renderer lays in two lines the matcher accepts; what it lays in three
-    -- its own gate checks the slot, not the box -- the matcher refuses."""
+    the renderer lays in two lines the matcher accepts, and a text past the
+    budget the renderer refuses -- PR-21's fix rounds moved its own gate onto
+    the measured width and the box (the recorded defect, that the renderer
+    drew three lines over the box edge, is cured there), so the matcher and
+    the renderer now refuse the same text, each by its own estimate."""
+    two_lines = "a" * 23 + " " + "a" * 23
     request = SimpleNamespace(
-        payload={"subject_ref": "asset:a1", "text": "a" * 44, "claim_ref": "claim:c1"},
+        payload={"subject_ref": "asset:a1", "text": two_lines, "claim_ref": "claim:c1"},
         subject_ref="asset:a1",
     )
     drawn = render_family("I05", request, Slot(100.0, 24.0, "asset:a1"), None)
     assert len(drawn.texts) == 2
     slot = library.template("I03P").find_slot("callout")
-    assert matcher.callout_fits(slot, "a" * 44) is True
+    assert matcher.callout_fits(slot, two_lines) is True
     long_request = SimpleNamespace(
-        payload={"subject_ref": "asset:a1", "text": "a" * 45, "claim_ref": "claim:c1"},
+        payload={
+            "subject_ref": "asset:a1",
+            "text": "a" * 23 + " " + "a" * 24,
+            "claim_ref": "claim:c1",
+        },
         subject_ref="asset:a1",
     )
-    laid_out = render_family("I05", long_request, Slot(100.0, 24.0, "asset:a1"), None)
-    assert len(laid_out.texts) == 3  # the renderer draws it; the box holds two lines
-    assert matcher.callout_fits(slot, "a" * 45) is False
+    with pytest.raises(Refusal):
+        render_family("I05", long_request, Slot(100.0, 24.0, "asset:a1"), None)
+    assert matcher.callout_fits(slot, "a" * 23 + " " + "a" * 24) is False
 
 
 def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():
@@ -247,11 +257,21 @@ def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():
     profile = matcher.current_profile()
     slot = template.find_slot("callout")
     too_long = matcher.Candidate(
-        id="call", type="I05", role="callout", ready=True, text="a" * 45, subject="asset:a1"
+        id="call",
+        type="I05",
+        role="callout",
+        ready=True,
+        text="a" * 23 + " " + "a" * 24,
+        subject="asset:a1",
     )
     assert not matcher._feasible(slot, too_long, unit=unit, profile=profile)
     within = matcher.Candidate(
-        id="call", type="I05", role="callout", ready=True, text="a" * 44, subject="asset:a1"
+        id="call",
+        type="I05",
+        role="callout",
+        ready=True,
+        text="a" * 23 + " " + "a" * 23,
+        subject="asset:a1",
     )
     assert matcher._feasible(slot, within, unit=unit, profile=profile)
     pool = (

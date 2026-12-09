@@ -98,8 +98,10 @@ from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.capabilities import current as current_profile
 from travelbook.artwork.decor import library as decor_library
 from travelbook.artwork.decor.placement import placement as decor_placement
-from travelbook.artwork.graphics.base import LETTER, Refusal
+from travelbook.artwork.graphics import measure as graphics_measure
+from travelbook.artwork.graphics.base import LETTER_MAX, Refusal
 from travelbook.artwork.graphics.base import Slot as ArtSlot
+from travelbook.artwork.graphics.renderers import _wrap as renderer_wrap
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity, library
@@ -414,59 +416,52 @@ def text_fits(slot: library.Slot, token: str, text: str) -> tuple[bool, str | No
 
 # The callout renderer of PR-21 lays its text in a box on the right of its
 # slot; the shares and the cap below are that renderer's own numbers, mirrored
-# here so a ready callout is judged before it is scheduled: the renderer
-# checks its slot, not its box, and three drawn lines at the authored
-# 100 x 24 size run outside the box without a refusal (K7 6 of the third
-# review of PR-25). The matcher's tests pin the mirror against the renderer
-# itself.
+# here so a ready callout is judged before it is scheduled. The width is the
+# renderer's own: PR-21's final rounds moved its fit check onto the measured
+# advance of the pinned Lato (``artwork.graphics.measure``) and made its wrap
+# stand a word longer than a line alone instead of cutting it -- so this
+# mirror measures with the very functions the renderer draws with, and the
+# character budget of the estimate is computed from the measured advance of
+# the probe character. At the authored 100 x 24 size: 23 characters, two
+# lines.
 _CALLOUT_BOX_W = 0.54  # the share of the slot's width the text box takes
 _CALLOUT_BOX_H = 0.64  # the share of the slot's height the text box takes
 _CALLOUT_MARGIN = 2.0  # millimetres between the box and the slot's edge
 _CALLOUT_PAD = 3.0  # millimetres of padding the wrap keeps inside the box
 _CALLOUT_SIZE_CAP_MM = 4.2  # the largest type the callout sets
+_CALLOUT_LEADING = 1.3  # the leading the callout sets between its lines
 _CALLOUT_TYPE = "I05"
 
 
 def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
     """The characters per line and the lines the callout holds in ``slot``:
-    the renderer's own estimate (``LETTER``), so a text the matcher accepts
-    is a text the renderer lays inside its box. At the authored 100 x 24
-    size: 22 characters, two lines."""
+    the renderer's own estimate, so a text the matcher accepts is a text the
+    renderer lays inside its box. At the authored 100 x 24 size: 23
+    characters, two lines."""
     box_w = slot.rect.w * _CALLOUT_BOX_W - _CALLOUT_MARGIN
     box_h = slot.rect.h * _CALLOUT_BOX_H
     size = min(box_h / 3.5, _CALLOUT_SIZE_CAP_MM)
-    per_line = max(1, int((box_w - _CALLOUT_PAD) / (size * LETTER)))
-    return per_line, int(box_h // (size * 1.3))
-
-
-def _callout_lines(text: str, per_line: int) -> int:
-    """The lines the renderer's wrap makes for ``text``: its own discipline --
-    whole words counted in characters, a word longer than a line cut hard,
-    every paragraph at least one line."""
-    lines = 0
-    for paragraph in text.split("\n"):
-        current = ""
-        for word in paragraph.split(" "):
-            candidate = f"{current} {word}" if current else word
-            if len(candidate) <= per_line:
-                current = candidate
-                continue
-            if current:
-                lines += 1
-            while len(word) > per_line:
-                lines += 1
-                word = word[per_line:]
-            current = word
-        lines += 1
-    return lines
+    probe = graphics_measure.string_width("a", size)
+    per_char = probe if probe is not None else LETTER_MAX * size
+    per_line = max(1, int((box_w - _CALLOUT_PAD) / per_char))
+    return per_line, int(box_h // (size * _CALLOUT_LEADING))
 
 
 def callout_fits(slot: library.Slot, text: str) -> bool:
-    """Whether a ready callout's text lays inside the renderer's box: two
-    lines of 22 characters at the authored 100 x 24 size -- the bound the
-    review recorded for this module."""
-    per_line, max_lines = callout_text_budget(slot)
-    return _callout_lines(text, per_line) <= max_lines
+    """Whether a ready callout's text lays inside the renderer's box: the
+    renderer's own wrap and its own width -- the measured advance of the
+    pinned Lato -- against the box's width and height, the check
+    ``_fit_lines`` makes when the renderer draws. A word the box cannot hold
+    stands alone and refuses here exactly as it refuses there."""
+    box_w = slot.rect.w * _CALLOUT_BOX_W - _CALLOUT_MARGIN
+    box_h = slot.rect.h * _CALLOUT_BOX_H
+    size = min(box_h / 3.5, _CALLOUT_SIZE_CAP_MM)
+    width = box_w - _CALLOUT_PAD
+    lines = renderer_wrap(text, width, size)
+    widest = max((graphics_measure.text_width(line, size) for line in lines), default=0.0)
+    if widest > width:
+        return False
+    return len(lines) * size * _CALLOUT_LEADING <= box_h
 
 
 # ---------------------------------------------------------------------------
@@ -893,12 +888,28 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
                 resolved = decor_library.decor(decoration.decor_type)
                 placed = True
                 if decoration.rect.w > _TOL and decoration.rect.h > _TOL:
-                    decor_placement(
-                        resolved,
-                        ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
-                        decoration.z_index,
-                        None,
-                    )
+                    # The stamp draws its template's word (D05): every language
+                    # the template authored must place in the box -- the fill is
+                    # proven for the book in either language. The words are the
+                    # template's own; the loader already refused a stamp without
+                    # one, a word elsewhere, and a dated word.
+                    words = sorted(decoration.word) if decoration.word else ()
+                    if words:
+                        for language in words:
+                            decor_placement(
+                                resolved,
+                                ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
+                                decoration.z_index,
+                                None,
+                                inscription=decoration.word[language],
+                            )
+                    else:
+                        decor_placement(
+                            resolved,
+                            ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
+                            decoration.z_index,
+                            None,
+                        )
                 else:
                     placed = False
             except (Refusal, ValueError) as error:
