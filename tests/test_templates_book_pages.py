@@ -1642,23 +1642,43 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
                 with pytest.raises(Refusal):
                     placement(decoration.decor_type, slot, z + 1, None)
                 placed += 1
-    assert placed >= 12  # every typed decor slot of the pages PR-25 authors
+    # every typed decor slot of the pages PR-25 authors, each at its
+    # catalogue z (K6: the loose `placed >= 12` bound is gone)
+    expected = sum(
+        1
+        for template_id in BOOK_IDS
+        for page in library.template(template_id).pages
+        for decoration in page.decorations
+        if decoration.decor_type is not None
+    )
+    assert placed == expected, (placed, expected)
 
 
-def _ink_of(element):
+def _ink_of(element, inherited_stroke=None):
     """The ink one drawn element carries, in the canvas's millimetres: the
     border edges of stroked rectangles, the regions of filled shapes, the
-    points of a path, the edges of a line."""
+    points of a path, the edges of a line, and -- read since the fourth
+    review (K6, they were a blind spot: the seal, the ribbon folds, the
+    arrow head and the divider's diamond are polygons) -- the closed edges
+    of a polygon and the open edges of a polyline. Every edge is a centre
+    line; the stroke width is judged by ``_edges_cross_slot``, and may
+    live on a parent group, so it is inherited. The strict reader expands
+    namespaces, so the attributes are read under their local names. A tag
+    the reader does not know RAISES: an unread tag is unread ink, never
+    silence."""
     import re
 
     tag = element.tag.split("}", 1)[-1]
-    attrs = dict(element.attrib)
+    attrs = {key.rsplit("}", 1)[-1]: value for key, value in element.attrib.items()}
     edges: list[tuple[float, float, float, float]] = []
     regions: list[tuple[float, float, float, float]] = []
     points: list[tuple[float, float]] = []
 
     def number(name, default=0.0):
         return float(attrs[name]) if name in attrs else default
+
+    stroke_attr = attrs.get("stroke-width", inherited_stroke)
+    stroke = float(stroke_attr) if stroke_attr is not None else 0.0
 
     if tag == "rect":
         x, y, rw, rh = number("x"), number("y"), number("width"), number("height")
@@ -1688,30 +1708,61 @@ def _ink_of(element):
             regions.append((cx - r, cy - r, 2 * r, 2 * r))
     elif tag == "line":
         edges.append((number("x1"), number("y1"), number("x2"), number("y2")))
+    elif tag in ("polygon", "polyline"):
+        nums = [float(part) for part in re.findall(r"-?\d+\.?\d*", attrs.get("points", ""))]
+        corners = list(zip(nums[0::2], nums[1::2], strict=False))
+        if len(corners) < 2:
+            return edges, regions, points, stroke
+        for (x1, y1), (x2, y2) in zip(corners, corners[1:], strict=False):
+            edges.append((x1, y1, x2, y2))
+        if tag == "polygon":  # a polygon is closed; a polyline is not
+            edges.append((corners[-1][0], corners[-1][1], corners[0][0], corners[0][1]))
+        if attrs.get("fill", "none") != "none":
+            # the region a filled polygon covers, bounded by its hull
+            xs = [point[0] for point in corners]
+            ys = [point[1] for point in corners]
+            regions.append((min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
     elif tag == "path":
         nums = [float(part) for part in re.findall(r"-?\d+\.?\d*", attrs.get("d", ""))]
         points.extend(zip(nums[0::2], nums[1::2], strict=False))
     elif tag == "image":
         regions.append((number("x"), number("y"), number("width"), number("height")))
-    return edges, regions, points
+    else:
+        raise AssertionError(f"the ink reader does not know the tag {tag!r}")
+    return edges, regions, points, stroke
 
 
-def _edges_cross_slot(edge, slot):
-    """Whether one ink edge passes strictly through the slot's area."""
+def _edges_cross_slot(edge, slot, stroke=0.0):
+    """Whether one ink edge -- carrying half its stroke width on each side
+    -- passes strictly through the slot's area. Horizontal and vertical
+    edges are judged as before; a DIAGONAL edge (K6: they were judged by
+    nothing) is clipped to the slot's box (Liang-Barsky), and the slot's
+    box is grown by half the stroke width on every side, so a stroke that
+    reaches into the slot is a crossing even when its centre line is not."""
     x1, y1, x2, y2 = edge
-    if abs(y1 - y2) < 1e-9:  # horizontal
-        low, high = sorted((x1, x2))
-        return (
-            slot.rect.y < y1 < slot.rect.bottom
-            and min(high, slot.rect.right) - max(low, slot.rect.x) > 1e-9
-        )
-    if abs(x1 - x2) < 1e-9:  # vertical
-        low, high = sorted((y1, y2))
-        return (
-            slot.rect.x < x1 < slot.rect.right
-            and min(high, slot.rect.bottom) - max(low, slot.rect.y) > 1e-9
-        )
-    return False
+    half = stroke / 2.0
+    rect = slot.rect
+    low_x, high_x = rect.x - half, rect.right + half
+    low_y, high_y = rect.y - half, rect.bottom + half
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for direction, distance in ((-dx, x1 - low_x), (dx, high_x - x1), (-dy, y1 - low_y), (dy, high_y - y1)):
+        if abs(direction) < 1e-9:
+            if distance <= 0.0:
+                return False  # parallel and outside the open slab
+            continue
+        boundary = distance / direction
+        if direction < 0:
+            if boundary > t1:
+                return False
+            if boundary > t0:
+                t0 = boundary
+        else:
+            if boundary < t0:
+                return False
+            if boundary < t1:
+                t1 = boundary
+    return t1 - t0 > 1e-9
 
 
 def _region_enters_slot(region, slot):
@@ -1746,30 +1797,45 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                 document = Document(w, h)
                 found.draw(document, w, h)
                 root = parse_svg(document.finish(decor=found.id, z=decoration.z_index).svg)
-                ink_edges: list[tuple[float, float, float, float]] = []
+                ink_edges: list[tuple[tuple[float, float, float, float], float]] = []
                 ink_regions: list[tuple[float, float, float, float]] = []
                 ink_points: list[tuple[float, float]] = []
-                for element in root.iter():
-                    if element.tag.split("}", 1)[-1] == "svg":
-                        continue
-                    edges, regions, points = _ink_of(element)
+
+                def walk(element, stroke):
+                    """Collect the ink of the drawn tree, carrying a group's
+                    stroke width down to the shapes it draws."""
+                    tag = element.tag.split("}", 1)[-1]
+                    if tag in ("svg", "g"):
+                        own = element.attrib.get("stroke-width")
+                        here = float(own) if own is not None else stroke
+                        for child in element:
+                            walk(child, here)
+                        return
+                    edges, regions, points, resolved = _ink_of(element, stroke)
                     ink_edges.extend(
                         (
-                            zone.x + x1,
-                            zone.y + y1,
-                            zone.x + x2,
-                            zone.y + y2,
+                            (
+                                zone.x + x1,
+                                zone.y + y1,
+                                zone.x + x2,
+                                zone.y + y2,
+                            ),
+                            resolved,
                         )
                         for x1, y1, x2, y2 in edges
                     )
-                    ink_regions.extend((zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions)
+                    ink_regions.extend(
+                        (zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions
+                    )
                     ink_points.extend((zone.x + px, zone.y + py) for px, py in points)
+
+                walk(root, None)
                 for variant_id in choice_ids(template):
                     for slot in template.variant_slots(variant_id, page=page.index):
                         if decoration.decor_type == "D07":
                             continue  # the named exception: the texture backs
-                        for edge in ink_edges:
-                            assert not _edges_cross_slot(edge, slot), (
+                        for edge, stroke in ink_edges:
+                            assert not _edges_cross_slot(edge, slot, stroke), (
                                 template_id,
                                 page.index,
                                 decoration.id,
