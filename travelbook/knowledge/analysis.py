@@ -474,15 +474,20 @@ def barrier(trip, versions: l1.Versions) -> Coverage:
     return found
 
 
-def accepted_in_force(trip, versions: l1.Versions) -> dict[str, PhotoAnalysis]:
+def accepted_in_force(
+    trip, versions: l1.Versions, *, assets: list | None = None
+) -> dict[str, PhotoAnalysis]:
     """``{photo reference: accepted analysis}`` of the active photos that have
     one under the versions in force, whichever revision made it: what L2, the
-    later roles and the overlay read."""
+    later roles and the overlay read. The photos may be handed over
+    (``assets``) by a caller that read them already -- a snapshot of the corpus
+    reads them once for the kind (SN13); they are read here when they are
+    not."""
     analyses = {
         (kept.asset_ref, kept.content_hash): kept for kept in _under(trip, versions, ACCEPTED)
     }
     found = {}
-    for asset in active_assets(trip):
+    for asset in active_assets(trip) if assets is None else assets:
         key = (asset_ref_of(asset), content_hash_of(asset))
         if key in analyses:
             found[key[0]] = analyses[key]

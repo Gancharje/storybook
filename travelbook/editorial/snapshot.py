@@ -179,9 +179,11 @@ def build(trip, *, revision: int | None = None) -> Built:
         )
     placed = _Placed([])
 
-    assets = trips.assets_ready(trip)
+    assets = list(trips.assets_ready(trip))
     asset_refs = [analysis.asset_ref_of(asset) for asset in assets]
-    held = analysis.accepted_in_force(trip, analysis.versions_in_force())
+    # The photos are read once for the kind: the analyses of the same rows,
+    # handed the rows that were read (SN13).
+    held = analysis.accepted_in_force(trip, analysis.versions_in_force(), assets=assets)
     observations = reading.observations_of(trip, held.values())
     objects = reading.objects_of(trip, held.values())
 
@@ -195,7 +197,7 @@ def build(trip, *, revision: int | None = None) -> Built:
     state = corrections.state(trip)
     context: list[dict[str, Any]] = []
     raw: list[dict[str, Any]] = []
-    heroes: list[str] = []
+    heroes: list[tuple[str, int]] = []
     answer_refs: list[str] = []
     for record in answers:
         ref = str(interview_refs.answer_ref(record))
@@ -204,7 +206,9 @@ def build(trip, *, revision: int | None = None) -> Built:
         scope = record.interaction.funnel.scope_ref if record.interaction_id else None
         (context if scope == str(TRIP_CONTEXT) else raw).append(row)
         if record.hero_ref:
-            heroes.append(record.hero_ref)
+            # The choosing, with the revision it was made in: the person's
+            # later word wins over a withdrawal before it (SN12, SN13).
+            heroes.append((record.hero_ref, record.revision.number))
 
     claims: list[dict[str, Any]] = []
     claim_refs: list[str] = []
@@ -239,6 +243,11 @@ def build(trip, *, revision: int | None = None) -> Built:
     in_force = (
         frozenset(asset_refs) | frozenset(answer_refs) | frozenset(claim_refs) | held_memories
     )
+    # A record the person corrected that no longer stands is named: a claim
+    # retracted after its correction stands in no section, and every id of the
+    # corpus is in the document or named by one (SN13).
+    for ref in sorted({ref for ref in state.corrected if ref.startswith("claim:")} - in_force):
+        placed.items.append({"code": "not_active", "ref": ref, "detail": "corrected"})
     protected, excluded = _person_refs(state, heroes, in_force, placed)
 
     document: dict[str, Any] = {
@@ -405,14 +414,23 @@ def _correction_of(state: corrections.State, ref: str) -> dict[str, str] | None:
 
 
 def _person_refs(
-    state: corrections.State, heroes: list[str], in_force: frozenset[str], placed: _Placed
+    state: corrections.State, heroes: list[tuple[str, int]], in_force: frozenset[str], placed: _Placed
 ) -> tuple[list[str], list[str]]:
     """What the person protects and what the person excluded, in force only:
     a protection of a record a later change took out of force names nothing
     here, and is named among the diagnostics instead. A hero the person chose
-    is protected unless the person withdrew it (AC13); an exclusion stands over
-    both."""
-    wanted = (state.protected | set(heroes)) - state.withdrawn - state.excluded
+    is protected unless the person withdrew it after the choosing (AC13) -- a
+    hero chosen after a withdrawal stands protected, for the later word wins
+    (SN12, SN13); an exclusion stands over both."""
+    chosen_at: dict[str, int] = {}
+    for ref, at in heroes:
+        chosen_at[ref] = max(chosen_at.get(ref, 0), at)
+    protected = set(state.protected)
+    for ref, at in chosen_at.items():
+        left = state.withdrawn_at.get(ref)
+        if left is None or left <= at:
+            protected.add(ref)
+    wanted = protected - state.excluded
     known = {ref for ref in wanted if ref in in_force}
     for ref in sorted(wanted - known):
         placed.items.append({"code": "not_active", "ref": ref, "detail": "protected"})

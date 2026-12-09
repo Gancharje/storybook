@@ -99,14 +99,19 @@ NOT_IN_FORCE = "The record is no longer in force."
 @dataclass(frozen=True, slots=True)
 class State:
     """What the commands of the person say now, folded. ``corrected`` maps a
-    reference to the newest correction of it. What is in force besides -- an
-    excluded record that a later change took out of force, a hero whose photo
-    was removed -- is the reader's to intersect (``editorial.snapshot``)."""
+    reference to the newest correction of it. ``withdrawn_at`` names, for a
+    reference whose protection stands withdrawn, the number of the revision
+    the withdrawal was made in: a hero chosen after it wins over it, for the
+    person's later word is the one that stands (SN12, SN13). What is in force
+    besides -- an excluded record that a later change took out of force, a
+    hero whose photo was removed -- is the reader's to intersect
+    (``editorial.snapshot``)."""
 
     protected: frozenset[str]
     withdrawn: frozenset[str]
     excluded: frozenset[str]
     corrected: dict[str, Correction]
+    withdrawn_at: dict[str, int]
 
 
 def _ref(text: object) -> Ref:
@@ -222,20 +227,29 @@ def state(trip) -> State:
     withdrawn: set[str] = set()
     excluded: set[str] = set()
     corrected: dict[str, Correction] = {}
-    rows = Correction.objects.filter(trip_id=trip.id).order_by("revision__number", "pk")
+    withdrawn_at: dict[str, int] = {}
+    rows = (
+        Correction.objects.filter(trip_id=trip.id)
+        .select_related("revision")
+        .order_by("revision__number", "pk")
+    )
     for row in rows:
         ref = row.target_ref
         if row.action == PROTECT:
             protected.add(ref)
             withdrawn.discard(ref)
+            withdrawn_at.pop(ref, None)
         elif row.action == UNPROTECT:
             protected.discard(ref)
             withdrawn.add(ref)
+            withdrawn_at[ref] = row.revision.number
         elif row.action == EXCLUDE:
             excluded.add(ref)
         else:
             corrected[ref] = row
-    return State(frozenset(protected), frozenset(withdrawn), frozenset(excluded), corrected)
+    return State(
+        frozenset(protected), frozenset(withdrawn), frozenset(excluded), corrected, withdrawn_at
+    )
 
 
 def invalidated_plans(trip) -> list[Plan]:

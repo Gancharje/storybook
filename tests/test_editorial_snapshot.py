@@ -140,6 +140,17 @@ def raw_row(built, ref: str) -> dict:
 
 def test_the_corpus_of_a_walked_trip_is_whole(walked):
     book = walked
+    memory = Memory.objects.get(trip=book.trip)
+    knowledge.merge_memory(  # the photos of the episode: one event, one context (SN13)
+        book.trip,
+        memory,
+        answer_refs=memory.original_answer_refs,
+        claims=[],
+        topic_refs=list(memory.topic_refs),
+        event_asset_ids=[book.uploads[0]],
+        context_asset_ids=[book.uploads[1]],
+        provenance_value=PROVENANCE,
+    )
     built = snapshot.build(book.trip)
     document = built.document
     assert document["trip_id"] == str(book.trip.id)
@@ -173,7 +184,9 @@ def test_the_corpus_of_a_walked_trip_is_whole(walked):
     row = document["memories"][0]
     assert row["id"] == str(knowledge_refs.memory_ref(memory))
     assert row["summary"] == "Дорога домой"
-    assert row["event_asset_refs"] == [] and row["context_asset_refs"] == []
+    # The photos of the episode, as the memory keeps them (SN13).
+    assert row["event_asset_refs"] == [book.uploads[0]]
+    assert row["context_asset_refs"] == [book.uploads[1]]
     assert row["original_answer_refs"] == memory.original_answer_refs  # the store's index (SN10)
     assert row["original_answer_refs"]
 
@@ -292,6 +305,23 @@ def test_a_hero_is_protected_until_the_person_withdraws_it(walked):
     assert ref in document["excluded_refs"]
     assert ref not in document["protected_refs"]  # an exclusion stands over a protection
     assert ref in {row["id"] for row in document["memories"]}  # excluded, not erased
+
+
+def test_a_hero_chosen_after_the_withdrawal_of_it_stands_protected(book):
+    """The person's later word wins (SN12, SN13): a photo whose protection was
+    withdrawn is a hero again when the person chooses it after the withdrawal
+    (AC13)."""
+    corrections.create(
+        book.trip,
+        action="unprotect",
+        target_ref=book.uploads[0],
+        idempotency_key=new_key(),
+        request_hash=KEY,
+    )
+    mine.walk(book)  # the choosing comes after the withdrawal
+    hero = next(row.hero_ref for row in Answer.objects.filter(trip=book.trip) if row.hero_ref)
+    assert hero == book.uploads[0]  # the funnel shows the first photo first
+    assert hero in snapshot.build(book.trip).document["protected_refs"]
 
 
 def test_what_a_command_took_out_of_force_is_named(walked):
@@ -650,16 +680,82 @@ def test_answers_of_the_trip_context_stand_apart(walked):
     assert "Дорога была тихой" not in [row["text"] for row in document["raw_answers"]]
 
 
+def test_a_corrected_claim_that_later_left_force_is_named(book):
+    """A claim the person corrected that later left the corpus stands in no
+    section, and is named among the diagnostics: every id of the corpus is in
+    the document or named by one (SN13)."""
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    ref = str(knowledge_refs.claim_ref(claim))
+    correct(book, ref, text="Не кислое, а горькое")
+    claim.status = "retracted"  # the claim leaves force after the correction
+    claim.save()
+    document = snapshot.build(book.trip).document
+    assert ref not in {row["id"] for row in document["claims"]}
+    assert {"code": "not_active", "ref": ref, "detail": "corrected"} in document["coverage"][
+        "diagnostics"
+    ]
+
+
 # --- What it costs -------------------------------------------------------------------
 
 
 def test_the_queries_do_not_grow_with_the_photos(trip):
     """The corpus of two hundred photos is read per kind, once for the kind:
-    the count of queries is bounded, whatever the photos number."""
+    the count of queries is bounded, whatever the photos number. Every kind
+    the corpus holds is grown here, photos included (SN13)."""
     book = Book(trip).begin()
     answer_ref = story_of(book)
     memory_of(book, answer_ref)
     mine.remember(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[other_ref],
+        provenance_value=PROVENANCE,
+    )
+    memory_of(
+        book,
+        other_ref,
+        summary="Уличные обеды",
+        event_asset_ids=[book.uploads[0]],
+        context_asset_ids=[book.uploads[1]],
+    )
+    request_of(
+        book.trip,
+        subject_ref=book.uploads[0],
+        scope_ref=book.aliases["topic:food"],
+        source_refs=[other_ref],
+        status=RequestStatus.CANDIDATE,
+    )
+    request_of(
+        book.trip,
+        subject_ref=book.uploads[1],
+        scope_ref=book.aliases["topic:street"],
+        source_refs=[book.uploads[1]],
+        status=RequestStatus.QUEUED,
+    )
+    corrections.create(  # a command of the person among the corpus
+        book.trip,
+        action="protect",
+        target_ref=book.uploads[0],
+        idempotency_key=new_key(),
+        request_hash=KEY,
+    )
     versions = analysis.versions_in_force()
     revision = book.trip.revisions.get(number=book.trip.current_revision)
     more = []
@@ -702,11 +798,12 @@ def test_the_queries_do_not_grow_with_the_photos(trip):
     with CaptureQueriesContext(connection) as found:
         snapshot.build(book.trip)
     assert len(made) == 198
-    # Measured: 13 — one per kind (the photos, the analyses, the observations,
-    # the objects, the topics with their members, the answers, the claims, the
-    # memories with their claims, the requests, the commands), whatever the
-    # photos number. One more is allowed before this fails.
-    assert len(found.captured_queries) <= 14, [q["sql"][:60] for q in found.captured_queries]
+    # Measured: 14 — one per kind (the row of the trip read again (SN7), the
+    # photos, the analyses, the observations, the objects, the topics with
+    # their members, the answers, the claims, the memories with their claims,
+    # the requests, the commands), whatever the photos number. One more is
+    # allowed before this fails.
+    assert len(found.captured_queries) <= 15, [q["sql"][:60] for q in found.captured_queries]
 
 
 # --- What L5 may ask for ---------------------------------------------------------------
