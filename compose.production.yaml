@@ -233,11 +233,17 @@ services:
     # ``-B``: the periodic reconciler of the jobs runs inside the worker; this
     # stack has no service of its own for it, so one worker is also the one
     # beat (ADR-0034; after a restore it is what delivers the queued jobs
-    # again). ``-S celery.beat.Scheduler`` keeps the beat in memory: the
-    # scheduler the flag would otherwise pick writes its schedule into the
-    # working directory, and the root of this container is read-only (found
-    # by the second review).
-    command: ["celery", "-A", "travelbook", "worker", "-B", "-S", "celery.beat.Scheduler", "-l", "INFO"]
+    # again). ``--scheduler celery.beat.Scheduler`` keeps that beat in
+    # memory: the class the flag names writes no schedule file, and the root
+    # of this container is read-only. It must be ``--scheduler`` -- in
+    # ``celery worker`` the ``-S`` flag is ``--statedb`` (celery/bin/worker.py
+    # of Celery 5.7), so the ``-S`` of the fourth round silently switched the
+    # worker's persistent state database on, and that shelve file in the
+    # working directory is what killed the worker of the fifth smoke run.
+    # The state database stays off on purpose (ruling N1, ADR-0054): it keeps
+    # only revoked task ids between restarts, and nothing of this stack
+    # revokes across one.
+    command: ["celery", "-A", "travelbook", "worker", "-B", "--scheduler", "celery.beat.Scheduler", "-l", "INFO"]
     environment:
       <<: *app-environment
       DATABASE_URL: postgresql://travelbook_app:${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in the environment file}@postgres:5432/travelbook

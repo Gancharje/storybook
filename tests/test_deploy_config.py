@@ -263,15 +263,81 @@ def test_the_worker_is_its_own_beat_without_a_file_scheduler(production):
     writes its schedule into the working directory, and the root of the
     container is read-only -- the worker crashed at start (S5). The beat runs
     in memory, in this one worker; no other service of the stack carries a
-    beat (ruling K4)."""
+    beat (ruling K4). The fifth run of the smoke died anyway: in ``celery
+    worker`` the ``-S`` flag is ``--statedb`` (celery/bin/worker.py of the
+    installed Celery 5.7), so the ``-S celery.beat.Scheduler`` of the fourth
+    round silently switched the worker's persistent state database on -- a
+    shelve file in the read-only working directory (N1). The scheduler class
+    of the embedded beat is named by ``--scheduler``; the state database
+    stays off: it keeps only revoked task ids between restarts, and nothing
+    of this stack revokes across one."""
     command = production["services"]["worker"]["command"]
     assert command[:4] == ["celery", "-A", "travelbook", "worker"]
-    assert command[command.index("-B") + 1] == "-S"
-    assert command[command.index("-S") + 1] == "celery.beat.Scheduler"
+    assert command[command.index("-B") + 1] == "--scheduler"
+    assert command[command.index("--scheduler") + 1] == "celery.beat.Scheduler"
     assert command[command.index("-l") + 1] == "INFO"
+    # No flag of the command names a file: the state database, the schedule
+    # file, a pid or a log file would all land on the read-only root (N1).
+    for flag in (
+        "-S",
+        "--statedb",
+        "-s",
+        "--schedule",
+        "--schedule-filename",
+        "--pidfile",
+        "--logfile",
+    ):
+        assert flag not in command
     for name, service in production["services"].items():
         if name != "worker":
             assert "-B" not in service.get("command", []), name
+
+
+def strings_of(node):
+    """Every string of a structure of maps and lists, keys included."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from strings_of(key)
+            yield from strings_of(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from strings_of(item)
+
+
+def test_every_place_the_worker_could_write_lies_on_a_mount_it_names(production):
+    """Ruling N1 (the red ``production-smoke`` job): the worker died writing
+    its state database into the image's read-only root. The configuration of
+    the worker pins its writable map: no element of the command and no
+    setting of the environment names a file to write, so nothing is written
+    on the image's root and nothing in the home of the application user --
+    what is left is scratch on the tmpfs and the private files on their
+    named volume."""
+    service = production["services"]["worker"]
+    # The command is pinned whole, not scanned: the state database the fourth
+    # round switched on was a RELATIVE name -- ``shelve`` opened it in the
+    # working directory of the image -- and no scan for path separators
+    # catches that.
+    assert service["command"] == [
+        "celery",
+        "-A",
+        "travelbook",
+        "worker",
+        "-B",
+        "--scheduler",
+        "celery.beat.Scheduler",
+        "-l",
+        "INFO",
+    ]
+    for text in strings_of(service):
+        # The home of the application user holds no path of this service:
+        # gunicorn's default socket there is what the fifth run of the smoke
+        # died on in web, and the worker must never learn the same place.
+        assert not text.startswith("/home/"), text
+    # The only writable places the configuration names are the two mounts.
+    assert service["tmpfs"] == ["/tmp"]
+    assert "private-media:/app/private-media" in service["volumes"]
 
 
 def test_health_decides_what_starts_and_what_is_restarted(production):
