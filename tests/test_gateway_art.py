@@ -9,6 +9,7 @@ blocked in this environment (no key, no authorized session)."""
 
 import base64
 import hashlib
+import importlib
 import io
 import json
 import struct
@@ -854,3 +855,174 @@ def test_the_runner_retries_a_rate_limit_after_the_named_wait():
     verdict = verdict_of(error)
     assert verdict["status"] == "failed" and verdict["retryable"] is True
     assert verdict["retry_after"] is not None  # the named wait, not the runner's backoff
+
+
+# --- What the road raises for every transport category -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "category,code,retryable",
+    [
+        ("rate_limited", "rate_limited", True),
+        ("overloaded", "provider_overloaded", True),
+        ("server_error", "outcome_unknown", False),
+        ("protocol", "outcome_unknown", False),
+        ("timeout", "outcome_unknown", False),
+        ("connection", "outcome_unknown", False),
+        ("refused", "provider_refused", False),
+        ("bad_request", "provider_refused", False),
+        ("no_fixture", "no_fixture", False),
+    ],
+)
+def test_the_road_s_driving_to_the_runner_for_every_transport_category(
+    settings, tmp_path, trip, guard, category, code, retryable
+):
+    """H1: the road is driven to its ApiError for every category of the
+    transport, and the runner's verdict reads what it means. Every fate the
+    road cannot know -- a 5xx and a form not documented among them -- is
+    ``outcome_unknown``, never retryable: no paid task is resubmitted on its
+    own."""
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused(category))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert (error.code, error.retryable) == (code, retryable)
+    (call,) = ModelCall.objects.all()
+    if code == "outcome_unknown":
+        assert call.status == Status.UNKNOWN and call.actual_cost_usd is None
+    else:
+        assert call.status == Status.FAILED
+    verdict = verdict_of(error)
+    assert verdict["retryable"] is retryable, category
+    if not retryable:
+        assert verdict["status"] == "failed" and verdict["finished_at"] is not None
+
+
+# --- The gate ------------------------------------------------------------------------------
+
+
+class StubRoad:
+    """A road stand-in for the gate: one scripted outcome per smoke, the
+    arguments recorded. The road itself is tested above."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    def __call__(self, **kwargs):
+        self.calls.append(kwargs)
+        step = self.outcomes.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def an_artwork(**changes):
+    """One accepted artwork as the gate reads it: the record of a call that
+    succeeded."""
+    values = {
+        "model_call_id": uuid.uuid4(),
+        "task_uuid": uuid.uuid4(),
+        "model": FLUX,
+        "attempt": 1,
+        "mode": art.TEXT_TO_IMAGE,
+        "label": art.LABEL,
+        "key": f"{uuid.uuid4()}/art/{uuid.uuid4()}.png",
+        "content_hash": "b" * 64,
+        "width": 1024,
+        "height": 1024,
+        "alpha_channel": False,
+        "transparent_pixels": False,
+        "seed": 5,
+        "cost_usd": D("0.00600000"),
+        "input_hash": "c" * 64,
+        "reference_hashes": (),
+        "prompt_version": "d" * 64,
+        "config_version": "e" * 64,
+        "provenance": {"producer": "runware"},
+        "generator": {"model_call": str(uuid.uuid4()), "model_id": FLUX},
+    }
+    values.update(changes)
+    return art.Artwork(**values)
+
+
+def gated(settings, tmp_path, monkeypatch, road):
+    """The paid configuration the gate refuses to start without, over the
+    road of the test."""
+    configure(settings, tmp_path)
+    settings.LLM_MODE = "live"
+    settings.ART_PROVIDER = "runware"
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.DEV_STAGE_BUDGETS_PATH = stage_caps(tmp_path / "caps.json", **{"PR-22": "1.00"})
+    settings.RUNWARE_QWEN_ROUTE_CONFIRMED = False
+    monkeypatch.setattr(art, "make_art_caller", lambda *args, **kwargs: road)
+    return importlib.import_module("travelbook.gateway.management.commands.art_probe")
+
+
+def test_the_gate_refuses_to_start_outside_the_paid_mode(settings, tmp_path):
+    configure(settings, tmp_path)  # the local, disabled mode of the tests
+    from django.core.management.base import CommandError
+
+    with pytest.raises(CommandError):
+        importlib.import_module("travelbook.gateway.management.commands.art_probe").run(
+            stage="PR-22"
+        )
+    assert ModelCall.objects.count() == 0
+
+
+def test_the_gate_stops_on_an_unknown_fate(settings, tmp_path, trip, monkeypatch):
+    configure(settings, tmp_path)
+    unknown = ApiError("outcome_unknown", "unknown fate", 504, {"category": "timeout"})
+    road = StubRoad([unknown])
+    art_probe = gated(settings, tmp_path, monkeypatch, road)
+    result = art_probe.run(stage="PR-22")
+    assert result["stopped"] == "outcome_unknown"
+    assert [smoke["smoke"] for smoke in result["smokes"]] == ["flux_text"]
+    assert len(road.calls) == 1  # the next smokes are not made
+
+
+def test_the_gate_stops_on_a_refusal_of_the_credentials(settings, tmp_path, monkeypatch):
+    """M7: an invalid key is refused by the provider itself; the gate stops
+    instead of spending on the next smoke."""
+    configure(settings, tmp_path)
+    refusal = ApiError("provider_refused", "the credentials", 502, {"category": "refused"})
+    road = StubRoad([refusal])
+    art_probe = gated(settings, tmp_path, monkeypatch, road)
+    result = art_probe.run(stage="PR-22")
+    assert result["stopped"] == "provider_refused"
+    assert len(road.calls) == 1
+
+
+def test_the_gate_records_an_overload_and_goes_on(settings, tmp_path, monkeypatch):
+    """A rate limit or an overload ran nothing: the smoke is recorded with
+    its code and the gate goes on to the next one."""
+    configure(settings, tmp_path)
+    overload = ApiError("provider_overloaded", "full", 503, {"category": "overloaded"})
+    road = StubRoad([overload] * 2)
+    art_probe = gated(settings, tmp_path, monkeypatch, road)
+    result = art_probe.run(stage="PR-22")
+    assert result["stopped"] is None
+    observed = [(smoke["smoke"], smoke["observed"]) for smoke in result["smokes"]]
+    assert observed == [
+        ("flux_text", "provider_overloaded"),
+        ("flux_edit", "provider_overloaded"),
+        ("qwen_text", "skipped: route not confirmed"),
+        ("qwen_edit", "skipped: route not confirmed"),
+    ]
+    assert len(road.calls) == 2
+
+
+def test_the_gate_prints_the_facts_of_an_accepted_picture(settings, tmp_path, monkeypatch):
+    configure(settings, tmp_path)
+    road = StubRoad([an_artwork(), an_artwork()])
+    art_probe = gated(settings, tmp_path, monkeypatch, road)
+    result = art_probe.run(stage="PR-22")
+    assert result["stopped"] is None
+    first = result["smokes"][0]
+    assert first["observed"] == "accepted"
+    assert first["stored"] is True and first["model"] == FLUX
+    assert first["cost_usd"] == budget.text(D("0.00600000"))
+    line = json.dumps(first)
+    assert "ink" not in line and "Synthetic" not in line  # no prompt text is printed
+    assert SENTINEL not in line  # and nothing of the key

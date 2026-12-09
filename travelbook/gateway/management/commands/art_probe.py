@@ -69,9 +69,14 @@ SMOKES = (
 # The model each operation is configured with (``gateway.config``).
 MODEL_SETTINGS = {"art_scene": "RUNWARE_ART_COMPLEX_MODEL", "art_edit": "RUNWARE_ART_SIMPLE_MODEL"}
 
-# What ends the gate: a refusal of the budget, a call of unknown fate, a
-# road that is disabled here.
-STOP = frozenset({budget.EXHAUSTED, budget.FROZEN, "outcome_unknown", art.ART_DISABLED})
+# What ends the gate: a refusal of the budget, a call of unknown fate (a 5xx
+# and an undocumented answer among them -- ruling 2), the provider refusing
+# the credentials (an invalid key would refuse every smoke that follows), and
+# a road that is disabled here. An overload or a rate limit ran nothing: its
+# smoke is recorded and the gate goes on.
+STOP = frozenset(
+    {budget.EXHAUSTED, budget.FROZEN, "outcome_unknown", "provider_refused", art.ART_DISABLED}
+)
 
 
 def _png(size: int = 16) -> bytes:
