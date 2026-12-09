@@ -228,7 +228,6 @@ CYRILLIC_SAMPLES = (
     ),
     ("P03", "edition", "small", "Первое издание: осень 2024, напечатано в одном экземпляре"),
     ("P04", "note", "small", "Между главами"),
-    ("P05", "place", "small", "Байкал, 12 августа 2024"),
     (
         "P05",
         "pan_cap",
@@ -330,7 +329,8 @@ def test_a_book_page_loads_in_the_whole_library(template_id):
     assert template is not None
     assert template.version == library.VERSION
     assert template.style_version == "1"
-    assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
+    if template.family not in library.SERVICE_FAMILIES:
+        assert template.kinds and set(template.kinds) <= set(library.UNIT_KINDS)
     wanted_pages = 2 if template_id in SPREAD_IDS else 1
     assert template.page_side == ("spread" if template_id in SPREAD_IDS else "either")
     assert template.page_count == wanted_pages == len(template.pages)
@@ -345,6 +345,20 @@ def test_a_book_page_says_whether_the_plan_scopes_it(template_id):
         assert template.section.style in library.styles()
     else:
         assert template.section is None  # the book's own pages carry no scope
+
+
+@pytest.mark.parametrize("template_id", BOOK_IDS)
+def test_a_book_page_declares_the_kinds_the_loader_accepts(template_id):
+    """G6: the service and padding families declare no unit kind -- the
+    book's own pages are counted separately from the narrative units
+    (spec/04 line 39) -- and every other page declares at least one; the
+    panorama takes a topic unit too, for V07 activates at L1-2."""
+    template = library.template(template_id)
+    if template.family in library.SERVICE_FAMILIES:
+        assert template.kinds == (), template_id
+    else:
+        assert template.kinds, template_id
+        assert set(template.kinds) <= set(library.UNIT_KINDS)
 
 
 @pytest.mark.parametrize("template_id", BOOK_IDS)
@@ -496,7 +510,7 @@ def test_the_optional_art_and_map_types_carry_their_named_gates():
     gate has a sibling choice without the gated slot."""
     gated = {
         "V05": ("S07", "with_character", "plain"),
-        "V11": ("M01", "with_map", "no_map"),
+        "V11": ("M01", "with_notes", "places_only"),
         "V12": ("D01P", "with_artifact", "photos_only"),
         "I06": ("I03P", "palette", "callout"),
     }
@@ -638,21 +652,54 @@ def test_the_facing_pages_of_a_spread_hold_nothing_in_the_fold():
         assert min(slot.rect.x for slot in recto.slots) >= 14 - 1e-9
 
 
-def test_the_panorama_halves_are_one_image_and_safe_in_the_gutter():
-    """P05: the two halves bind to one subject (the planner keeps a single
-    asset across the fold), the combined band stays inside the 2:1-4:1 the
-    V07 contract gives, and the verso meta line is a gated variant, not a
-    hole."""
+def test_the_panorama_is_one_asset_through_two_disjoint_windows():
+    """G1: the facing-page panorama is ONE component seen through TWO
+    authored windows. The windows are derived from the geometry: the
+    source spans both content widths plus the two inner margins that the
+    binding eats -- 152 + 14 + 14 + 152 = 332 mm -- so each page's window
+    is 152/332 of the source wide, and the 28/332 strip in the middle is
+    shown nowhere: gutter-safe by construction. The implied whole-source
+    aspect, 332/108, sits inside the 2:1-4:1 the V07 contract gives. The
+    windows are disjoint and bound to one asset; the loader refuses a
+    windowed slot outside these rules with no exemption by id."""
     template = library.template("P05")
     left = template.slot("pan_left", page=0)
     right = template.slot("pan_right", page=1)
-    assert (left.rect.y, left.rect.h) == (right.rect.y, right.rect.h)
-    assert right.same_subject_as == "pan_left"
-    whole = left.rect.w + right.rect.w
-    assert 2.0 <= whole / left.rect.h <= 4.0
+    assert right.same_asset_as == "pan_left"
+    left_window, right_window = left.source_window, right.source_window
+    assert left_window == (0.0, 0.0, 0.457831, 1.0)
+    assert right_window == (0.542169, 0.0, 0.457831, 1.0)
+    # the authored numbers are 152/332 and 1 - 152/332, to six decimals
+    assert left_window[2] == pytest.approx(152 / 332, abs=1e-5)
+    assert right_window[0] == pytest.approx(1 - 152 / 332, abs=1e-5)
+    assert left_window[0] + left_window[2] < right_window[0]  # disjoint: the fold shows nowhere
+    assert abs((right_window[0] - (left_window[0] + left_window[2])) - 28 / 332) < 1e-5
+    implied = (left.rect.w / left.rect.h) * (left_window[3] / left_window[2])
+    low, high = library.aspect_ranges()["V07"]
+    assert low <= implied <= high
+
+
+def test_the_whole_choice_shows_the_whole_source_and_says_so():
+    """G1: the second variant takes the whole source -- two windows that
+    cover it completely, the centre line landing in the fold, which is why
+    the matcher of PR-26 may choose it only for an asset with no protected
+    subject near the centre (an integration item of PR-26)."""
+    template = library.template("P05")
+    left = template.slot("pan_left_full", page=0)
+    right = template.slot("pan_right_full", page=1)
+    assert right.same_asset_as == "pan_left_full"
+    assert left.source_window == (0.0, 0.0, 0.5, 1.0)
+    assert right.source_window == (0.5, 0.0, 0.5, 1.0)
+    implied = (left.rect.w / left.rect.h) * (left.source_window[3] / left.source_window[2])
+    low, high = library.aspect_ranges()["V07"]
+    assert low <= implied <= high
     for variant_id in choice_ids(template):
-        verso = template.variant_slots(variant_id, page=0)
-        assert {slot.id for slot in verso} in ({"pan_left", "place"}, {"pan_left"})
+        verso = {slot.id for slot in template.variant_slots(variant_id, page=0)}
+        recto = {slot.id for slot in template.variant_slots(variant_id, page=1)}
+        if variant_id == "windows":
+            assert verso == {"pan_left"} and recto == {"pan_right", "pan_cap"}
+        else:
+            assert verso == {"pan_left_full", "whole_cap"} and recto == {"pan_right_full"}
 
 
 def test_the_padding_choice_of_p04_selects_nothing():
@@ -774,19 +821,29 @@ def test_every_choice_of_the_tiled_pages_spans_its_page_without_a_blank_band():
                 assert merged[0][1] >= BOTTOM, (template_id, variant_id, page, merged[0][1])
 
 
-def test_no_decoration_of_the_book_pages_runs_through_a_slot():
+def test_no_decoration_of_the_book_pages_runs_over_a_slot():
     """The rules of the authored pages sit between slots, never across one:
-    a line through set text would print through it. (The loader refuses a
-    decoration above a slot's z-order; this pins the stronger design rule
-    the golden pages follow.)"""
+    a line through set text would print through it. The one authored
+    exception (review G5) is a decor slot that surrounds or backs a slot
+    by design -- the frame of S08 around its story -- drawn beneath the
+    slot's own z-order, the way the loader allows; it covers nothing set
+    over it."""
+    from travelbook.publishing.library import _crosses
+
     for template_id in BOOK_IDS:
         template = library.template(template_id)
-        from travelbook.publishing.library import _crosses
-
         for page in template.pages:
             for decoration in page.decorations:
                 for slot in page.slots:
-                    assert not _crosses(decoration.rect, slot.rect), (
+                    if not _crosses(decoration.rect, slot.rect):
+                        continue
+                    assert decoration.kind in ("frame", "medallion", "texture"), (
+                        template_id,
+                        page.index,
+                        decoration.id,
+                        slot.id,
+                    )
+                    assert decoration.z_index < slot.z_index, (
                         template_id,
                         page.index,
                         decoration.id,
@@ -795,12 +852,13 @@ def test_no_decoration_of_the_book_pages_runs_through_a_slot():
 
 
 def test_the_cover_slots_of_the_book_pages_accept_only_honest_crops():
-    """The rule PR-24 pins for its pages holds here: a cover slot crops what
-    it is given, so it accepts only the original photo and, on a band
-    inside 2:1-4:1, the wide photo producer. The generated scene of S08
-    sits on a contain slot, as the golden S03 keeps its scene. The one
-    exception is authored: the panorama halves of P05 are one image bound
-    across a spread, and the band is measured as the whole of them."""
+    """The rule PR-24 pins for its pages holds here, with NO exemption by
+    id (review G1): a plain cover slot crops what it is given, so it
+    accepts only the original photo and, on a band inside 2:1-4:1, the
+    wide photo producer. A windowed cover slot is judged by the aspect its
+    window implies for the whole source -- the loader refuses a ranged type
+    whose implied aspect leaves the contract range, and this test asserts
+    the same number positively, beside the loader's refusal fixture."""
     for template, variant_id in choices():
         if template.id not in BOOK_IDS:
             continue
@@ -810,9 +868,13 @@ def test_the_cover_slots_of_the_book_pages_accept_only_honest_crops():
                     continue
                 types = {pair_type for pair_type, _ in slot.pairs}
                 assert types <= {"V01", "V07"}, (template.id, slot.id, sorted(types))
-                if "V07" in types and slot.id in ("pan_left", "pan_right"):
-                    left, right = template.slot("pan_left", 0), template.slot("pan_right", 1)
-                    assert 2.0 <= (left.rect.w + right.rect.w) / left.rect.h <= 4.0
+                if slot.source_window is not None:
+                    window_x, _window_y, window_w, window_h = slot.source_window
+                    implied = (slot.rect.w / slot.rect.h) * (window_h / window_w)
+                    for pair_type in types:
+                        low, high = library.aspect_ranges()[pair_type]
+                        assert low <= implied <= high, (template.id, slot.id, pair_type)
+                    assert window_x + window_w <= 1.0 + 1e-9
                     continue
                 aspect = slot.rect.w / slot.rect.h
                 if "V07" in types:
@@ -856,17 +918,389 @@ def test_the_book_page_pairs_reach_the_registry_and_the_roles_exist():
 
 def test_the_spread_slots_are_pinned_in_the_library_tables():
     """The second page of each spread is pinned in the library-wide tables
-    like every other slot: the panorama halves, their caption and the scene
-    labels of S08."""
+    like every other slot: the panorama windows and their captions, and
+    the scene labels of S08."""
     panorama = library.template("P05")
-    assert [slot.id for slot in panorama.variant_slots("plain", page=1)] == ["pan_right", "pan_cap"]
-    assert [slot.id for slot in panorama.variant_slots("with_meta", page=0)] == [
-        "pan_left",
-        "place",
+    assert [slot.id for slot in panorama.variant_slots("windows", page=0)] == ["pan_left"]
+    assert [slot.id for slot in panorama.variant_slots("windows", page=1)] == [
+        "pan_right",
+        "pan_cap",
     ]
+    assert [slot.id for slot in panorama.variant_slots("whole", page=0)] == [
+        "pan_left_full",
+        "whole_cap",
+    ]
+    assert [slot.id for slot in panorama.variant_slots("whole", page=1)] == ["pan_right_full"]
     story = library.template("S08")
     assert [slot.id for slot in story.variant_slots("scene", page=1)] == ["scene", "scene_label"]
     assert [slot.id for slot in story.variant_slots("context_photo", page=1)] == [
         "context",
         "context_label",
     ]
+
+
+# -- the second review's rulings ---------------------------------------------
+
+
+def test_every_map_and_artifact_slot_belongs_to_a_choice_without_a_note():
+    """G4: a book without interview answers still carries its map and its
+    artifact -- every slot holding V11 or V12 belongs to a choice that is
+    fillable without T05 (no slot of the choice accepts T05 alone), and
+    the note slots accept T02 as PR-24's lede slots do."""
+    for component_type in ("V11", "V12"):
+        for template in library.templates().values():
+            free = []
+            for variant_id in choice_ids(template):
+                slots = [
+                    slot
+                    for page in range(template.page_count)
+                    for slot in template.variant_slots(variant_id, page=page)
+                ]
+                t05_only = [
+                    slot for slot in slots if all(pair_type == "T05" for pair_type, _ in slot.pairs)
+                ]
+                if any(slot.takes_type(component_type) for slot in slots) and not t05_only:
+                    free.append(variant_id)
+            for slot in (s for p in template.pages for s in p.slots):
+                if slot.takes_type(component_type):
+                    assert free, (component_type, template.id, slot.id)
+    for slot_id, template_id in (
+        ("notes", "M01"),
+        ("note", "D01P"),
+        ("note", "I02P"),
+        ("palette_note", "I03P"),
+        ("proc_note", "I03P"),
+    ):
+        slot = library.template(template_id).slot(slot_id)
+        assert slot.takes_type("T02"), (template_id, slot_id)
+
+
+def test_every_decoration_type_has_an_authored_decor_slot():
+    """G5: all eight decoration types carry an authored decor slot -- a
+    drawing the template owns, named by its catalogue type -- in at least
+    one page; D03 and D04 sit on fixed or standard pages, since they are
+    not optional. The matcher of PR-26 fills each decor slot
+    deterministically from ``artwork.decor``, never from the person's
+    content (an integration item of PR-26)."""
+    for component_type in library.DECOR_TYPES:
+        placed = [
+            (template.id, page.index, decoration.id)
+            for template in library.templates().values()
+            for page in template.pages
+            for decoration in page.decorations
+            if decoration.decor_type == component_type
+        ]
+        assert placed, component_type
+    # the two required decorations sit where every variant of their page
+    # shows them: the frame of S08 on the verso both variants share, the
+    # medallion of P02 in the band both its variants leave free
+    frame_template = library.template("S08")
+    verso_slots = {
+        frozenset(slot.id for slot in frame_template.variant_slots(v, page=0))
+        for v in choice_ids(frame_template)
+    }
+    assert verso_slots == {frozenset({"title", "story"})}
+    medallion_template = library.template("P02")
+    bands = [
+        (slot.rect.y, slot.rect.bottom)
+        for page in medallion_template.pages
+        for slot in page.slots
+    ]
+    assert all(low >= 60 for low, _high in bands), bands
+
+
+def test_an_optional_decoration_sits_on_a_page_the_plan_may_skip():
+    """The gate of an optional decoration is the page it lives on: the
+    book's own service, padding and panorama pages are plan-optional, so a
+    book may go without the stamp, the ribbon, the arrow, the dotted line
+    or the texture; no optional decoration is forced onto a content page
+    whose every choice must print it."""
+    for component_type in ("D01", "D02", "D05", "D06", "D07"):
+        for template in library.templates().values():
+            for page in template.pages:
+                for decoration in page.decorations:
+                    if decoration.decor_type == component_type:
+                        assert template.family in (
+                            "service",
+                            "padding",
+                            "panorama",
+                            "opening",
+                            "closing",
+                            "story",
+                        ), (component_type, template.id)
+
+
+def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
+    """G2, the mutation: the subset rule compares coverage per page. A
+    third variant of P05 that drops the caption from the recto alone is a
+    subset of `windows` on that page whose omitted band nothing covers,
+    and the rule names it."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "P05.json").read_bytes())
+    document["id"] = "F90"
+    document["description"] = "SYNTHETIC TEST ONLY: P05 with a recto-hole variant."
+    document["variants"].append({"id": "windows_bare", "slots": ["pan_left", "pan_right"]})
+    path = tmp_path / "mutated_p05.json"
+    try:
+        path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+        assert library.problems([path]) == ()  # the loader alone would take it
+        from tests.test_templates_topics import distinctness_problems
+
+        found = distinctness_problems(library.load([path]).templates.values())
+        assert found and found[0][0] == "F90" and "windows_bare" in found[0], found
+    finally:
+        path.unlink()
+
+
+def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
+    """G8: every graphics slot the pages add is rendered by PR-21's
+    renderers at the slot's own size -- the chart band of I02P at 124x124
+    for I04, I07 and I09, the palette band at 152x28, the callout at
+    100x24 riding its photo, the process column at 72x144, and the map of
+    M01 at 120x92."""
+    from tests.test_graphics import _png_bytes, req
+    from travelbook.artwork.graphics import Slot, render
+
+    claim = "claim:c1"
+    wanted = (
+        ("I02P", "chart", "I04", {
+            "claim_ref": claim,
+            "label": "Поезда",
+            "value": 8,
+            "unit": "раз",
+        }),
+        ("I02P", "chart", "I07", {
+            "unit": "км",
+            "period": "август 2024",
+            "items": [
+                {"label": "Туда", "value": 931, "claim_ref": claim},
+                {"label": "Обратно", "value": 931, "claim_ref": claim},
+            ],
+        }),
+        ("I02P", "chart", "I09", {
+            "basis": "поезд против самолёта",
+            "unit": "часов",
+            "items": [
+                {"label": "Поезд", "value": 11, "claim_ref": claim},
+                {"label": "Самолёт", "value": 3, "claim_ref": claim},
+            ],
+        }),
+        ("I03P", "palette", "I06", {
+            "asset_ids": ["asset:album"],
+            "count": 5,
+            "_sources": {"asset:album": "png"},
+        }),
+        ("I03P", "callout", "I05", {
+            "subject_ref": "asset:album",
+            "claim_ref": claim,
+            "text": "Здесь вода была холоднее всякого воображения.",
+        }),
+        ("I03P", "process", "I08", {
+            "steps": [
+                {"label": "Паром в шесть утра", "claim_ref": claim},
+                {"label": "Рынок у пристани", "claim_ref": claim},
+            ]
+        }),
+        ("M01", "map", "V11", {
+            "nodes": [{"id": "a", "label": "Пристань", "source_refs": ["answer:a1"]}],
+            "edges": [],
+            "schematic": True,
+        }),
+    )
+    sizes = {
+        ("I02P", "chart"): (124.0, 124.0),
+        ("I03P", "palette"): (152.0, 28.0),
+        ("I03P", "callout"): (100.0, 24.0),
+        ("I03P", "process"): (72.0, 144.0),
+        ("M01", "map"): (120.0, 92.0),
+    }
+    for template_id, slot_id, component_type, payload in wanted:
+        slot = library.template(template_id).slot(slot_id)
+        assert (slot.rect.w, slot.rect.h) == sizes[(template_id, slot_id)]
+        sources = payload.pop("_sources", None) or {}
+        subject = payload.get("subject_ref", claim)
+        request = req(
+            component_type,
+            payload,
+            producer="L1" if sources else "L3",
+            subject=subject,
+        )
+        graphic = render(
+            request,
+            Slot(slot.rect.w, slot.rect.h, subject),
+            sources={asset: _png_bytes() for asset in sources},
+        )
+        assert graphic.svg and "viewBox" in graphic.svg, (template_id, slot_id, component_type)
+
+
+def test_every_template_text_is_storable():
+    """L5: the words the templates own -- each description and each
+    template-owned label, both languages -- hold no character that fails
+    on the way to the database. The rule is the contracts'; publishing
+    imports nothing of them, so the test applies it here, reading every
+    template file."""
+    import json
+
+    from travelbook.contracts.checks import unstorable
+
+    for path in sorted(library.TEMPLATES.glob("*.json")):
+        if path.name in ("library.schema.json", "styles.schema.json", "styles.json"):
+            continue
+        document = json.loads(path.read_bytes())
+        assert not unstorable(document["description"]), path.name
+        for page in document["pages"]:
+            for slot in page["slots"]:
+                for _language, words in (slot.get("label") or {}).items():
+                    assert not unstorable(words), (path.name, slot["id"])
+
+
+# -- the fillability tables of the book pages (review G7) --------------------
+
+_TITLE = ("T01", "T10")
+_CAPTION = ("T03", "T04", "T05")
+_LEDE = ("T02", "T05")
+_NOTE = ("T02", "T05")
+_EMPTY: tuple[str, ...] = ()
+
+# What this branch produces per slot of every choice, same derivation as
+# PR-24's tables: the text types and the vector renderers of PR-21.
+_EXPECTED_BOOK_PRODUCED = {
+    "S07": {
+        "plain": {"continuation_plain": ("T07",)},
+        "with_quote": {"continuation_quote": ("T07",), "quote": ("T06",)},
+        "with_speech": {"continuation_speech": ("T07",), "speech": ("T08",)},
+        "with_character": {
+            "continuation_narrow": ("T07",),
+            "character": _EMPTY,
+            "character_cap": _CAPTION,
+        },
+    },
+    "S08": {
+        "context_photo": {
+            "title": _TITLE,
+            "story": ("T07",),
+            "context": _EMPTY,
+            "context_label": _CAPTION,
+        },
+        "scene": {"title": _TITLE, "story": ("T07",), "scene": _EMPTY, "scene_label": ("T04",)},
+    },
+    "I02P": {
+        "chart_note": {
+            "title": _TITLE,
+            "chart": ("I04", "I07", "I09"),
+            "note": ("T02", "T05"),
+        },
+        "chart_meta": {"title": _TITLE, "chart": ("I04", "I07", "I09"), "edition": ("T09",)},
+    },
+    "I03P": {
+        "palette": {
+            "title": _TITLE,
+            "source": _EMPTY,
+            "source_cap": _CAPTION,
+            "palette": ("I06",),
+            "palette_note": _NOTE,
+        },
+        "callout": {
+            "title": _TITLE,
+            "subject": _EMPTY,
+            "subject_cap": _CAPTION,
+            "callout": ("I05",),
+        },
+        "process": {"title": _TITLE, "process": ("I08",), "proc_note": _NOTE},
+    },
+    "M01": {
+        "with_notes": {"title": _TITLE, "map": ("V11",), "map_cap": _CAPTION, "notes": _NOTE},
+        "map_only": {"title": _TITLE, "map": ("V11",), "map_cap": _CAPTION, "edition": ("T09",)},
+        "places_only": {"title": _TITLE, "places": ("T02", "T09")},
+    },
+    "D01P": {
+        "with_artifact": {
+            "title": _TITLE,
+            "artifact": _EMPTY,
+            "artifact_cap": _CAPTION,
+            "photo": _EMPTY,
+            "photo_cap": _CAPTION,
+            "note": ("T02", "T05"),
+        },
+        "artifact_meta": {
+            "title": _TITLE,
+            "artifact": _EMPTY,
+            "artifact_cap": _CAPTION,
+            "photo": _EMPTY,
+            "photo_cap": _CAPTION,
+            "edition": ("T09",),
+        },
+        "photos_only": {
+            "title": _TITLE,
+            "photo1": _EMPTY,
+            "photo1_cap": _CAPTION,
+            "photo2": _EMPTY,
+            "photo2_cap": _CAPTION,
+            "note": ("T02", "T05"),
+        },
+        "photos_meta": {
+            "title": _TITLE,
+            "photo1": _EMPTY,
+            "photo1_cap": _CAPTION,
+            "photo2": _EMPTY,
+            "photo2_cap": _CAPTION,
+            "edition": ("T09",),
+        },
+    },
+    "P01": {
+        "full": {"title_big": _TITLE, "subtitle": ("T02",), "meta": ("T09",)},
+        "simple": {"title_center": _TITLE},
+    },
+    "P02": {
+        "with_quote": {"phrase": ("T10",), "final_quote": ("T06",)},
+        "phrase_only": {"phrase_center": ("T10",)},
+    },
+    "P03": {"colophon": {"credits": ("T05",)}, "imprint": {"edition": ("T09",)}},
+    "P04": {"padding": {}, "note": {"note": ("T05",)}},
+    "P05": {
+        "windows": {"pan_left": _EMPTY, "pan_right": _EMPTY, "pan_cap": _CAPTION},
+        "whole": {
+            "pan_left_full": _EMPTY,
+            "pan_right_full": _EMPTY,
+            "whole_cap": _CAPTION,
+        },
+    },
+}
+
+# The waiting rows: the slots whose producers wait, per template (derived
+# from the code, as PR-24's tables are).
+_WAITING_PHOTOS = ("V01", "V02", "V03", "V04", "V10")
+_EXPECTED_BOOK_WAITING = {
+    "S07": {"character": ("V05",)},
+    "S08": {"context": ("V01",), "scene": ("V08",)},
+    "I02P": {},
+    "I03P": {"source": ("V01",), "subject": ("V01",)},
+    "M01": {},
+    "D01P": {
+        "artifact": ("V12",),
+        "photo": _WAITING_PHOTOS,
+        "photo1": _WAITING_PHOTOS,
+        "photo2": _WAITING_PHOTOS,
+    },
+    "P01": {},
+    "P02": {},
+    "P03": {},
+    "P04": {},
+    "P05": {
+        "pan_left": ("V07",),
+        "pan_left_full": ("V07",),
+        "pan_right": ("V07",),
+        "pan_right_full": ("V07",),
+    },
+}
+
+
+def test_the_book_fillability_tables_name_the_producers_of_every_slot():
+    """G7: the fillability tables cover the book pages too -- what this
+    branch produces and what waits, derived from the code, per choice."""
+    from tests.test_templates_topics import produced_table, waiting_table
+
+    assert produced_table(BOOK_IDS) == _EXPECTED_BOOK_PRODUCED
+    assert waiting_table(BOOK_IDS) == _EXPECTED_BOOK_WAITING
+

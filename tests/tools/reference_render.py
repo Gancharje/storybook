@@ -52,60 +52,64 @@ FOLD_BAND_MM = 8.0  # the paper between the facing pages of a spread panel
 # Sample words per role and script: generic placeholders, measured nowhere,
 # wrapped by the real measurer with the real fonts.
 SAMPLES: dict[tuple[str, str], str] = {
-    ("title", "cyrillic"): "Заглавие раздела книги: дорога и вода",
-    ("title", "latin"): "A Chapter Title of the Book: Road and Water",
-    ("intro", "cyrillic"): "Вводный текст страницы: несколько строк о том, что здесь происходит.",
-    ("intro", "latin"): "An introductory text: a few lines about what this page holds.",
-    ("caption", "cyrillic"): "Подпись к изображению на этой странице",
-    ("caption", "latin"): "A caption of the picture on this page",
-    (
-        "impression",
-        "cyrillic",
-    ): "Личный комментарий к теме страницы: тихо, высоко, до воды рукой подать.",
-    ("impression", "latin"): "A personal comment on the page: quiet, high, the water within reach.",
-    ("sensory", "cyrillic"): "Заметка о том, как это было на вкус и на ощупь.",
-    ("sensory", "latin"): "A note of how it tasted and felt.",
+    ("title", "cyrillic"): "Образец заглавия: сколько строк берёт страница",
+    ("title", "latin"): "A sample title: how many lines the page takes",
+    ("intro", "cyrillic"): (
+        "Образец вводного текста: несколько строк, показывающих размер кегля и перенос "
+        "целых слов на ширину этой страницы."
+    ),
+    ("intro", "latin"): (
+        "A sample introduction: a few lines showing the size of the type and the wrapping "
+        "of whole words on this page."
+    ),
+    ("caption", "cyrillic"): "Образец подписи к изображению на этой странице",
+    ("caption", "latin"): "A sample caption for a picture on this page",
+    ("impression", "cyrillic"): (
+        "Образец личного комментария: строка о наборе, ничего не утверждает о путешествии."
+    ),
+    ("impression", "latin"): (
+        "A sample comment: a line about the setting, claiming nothing about any journey."
+    ),
+    ("sensory", "cyrillic"): "Образец заметки: слова-заполнители, ничего личного.",
+    ("sensory", "latin"): "A sample sensory note: filler words, nothing personal.",
     ("quote", "cyrillic"): (
-        "Мы шли молча, и каждый шаг отдавался в памяти как первый: здесь мы свернули не туда, "
-        "здесь кончился асфальт, здесь мы впервые увидели море."
+        "«Образец цитаты: дословная фраза из ответов стоит здесь, если она там есть.»"
     ),
     ("quote", "latin"): (
-        "We walked in silence, and every step came back like the first: here we took the wrong "
-        "turn, here the asphalt ended, here we first saw the sea."
+        '"A sample quotation: a verbatim phrase from the answers stands here, if there is one."'
     ),
     ("story", "cyrillic"): (
-        "Дорога вела вниз длинными петлями, и с каждым поворотом долина открывалась шире: сначала "
-        "просто зелёной полосой между двумя хребтами, потом целой страной с рекой, дорогами и "
-        "крошечными домами, за которыми уже угадывалось море. Мы остановились у родника на "
-        "последнем изгибе, где вода была холоднее всякого воображения, и пили долго, по очереди, "
-        "молча, как пьют люди, которые знают, что впереди ещё много часов и никто не торопит. "
-        "Потом ветер сменился, и запах сухой земли стал запахом соли; внизу показался первый, "
-        "похожий на игрушку автобус, и мы пошли дальше, уже не оглядываясь на перевал. К вечеру "
-        "дорога выровнялась, и последние километры мы прошли почти бегом: за поворотом уже "
-        "слышался шум прибоя."
+        "Эти строки — образец набора: они показывают размер кегля, интерлиньяж и перенос "
+        "целых слов на ширину этой страницы, и ничего не рассказывают. Ниже — ещё один "
+        "абзац того же образца: пустых полос на странице быть не должно, а текст идёт до "
+        "нижнего поля и обрывается там, где кончается площадь, отведённая этой странице. "
+        "Если образец длиннее, чем страница, следующие строки переносятся на неё же, и "
+        "набор продолжается без потерь и без сокращений, сколько бы строк ни потребовалось. "
+        "Так читатель видит не придуманную историю, а саму страницу: её поля, её полосы и "
+        "то, как ложатся слова."
     ),
     ("story", "latin"): (
-        "The road wound down in long loops, and with every turn the valley opened wider: first a "
-        "green strip between two ridges, then a whole country with a river, roads and tiny houses "
-        "beyond which the sea was already guessed. We stopped at a spring on the last bend, where "
-        "the water was colder than anything we had imagined, and drank for a long time, in turn, "
-        "silently, the way people drink when many hours are still ahead and nobody hurries them. "
-        "Then the wind changed, and the smell of dry earth became the smell of salt; below, a "
-        "first, toy-like bus appeared, and we walked on, no longer looking back at the pass. By "
-        "evening the road levelled out, and the last kilometres we almost ran."
+        "These lines are a sample of the setting: they show the size of the type, the "
+        "leading and the wrapping of whole words across the width of this page, and they "
+        "tell no story at all. Below runs another paragraph of the same sample: no blank "
+        "band should appear on the page, and the text runs to the bottom margin and stops "
+        "where the area given to this page ends. If the sample runs longer than the page, "
+        "the following lines wrap onto it, and the setting continues without loss and "
+        "without cuts, however many lines it takes. So the reader sees not an invented "
+        "story but the page itself: its margins, its bands and the way the words sit."
     ),
-    (
-        "speech",
-        "cyrillic",
-    ): "— Постойте, — сказал он, догоняя нас у самой кассы, — вы же прямо сейчас успеете.",
-    (
-        "speech",
-        "latin",
-    ): '"Wait," he said, catching up with us at the window, "you can still make it."',
-    ("meta", "cyrillic"): "Байкал, 12 августа 2024",
-    ("meta", "latin"): "Baikal, 12 August 2024",
-    ("pull", "cyrillic"): "Дорога была длинной, но каждый километр её мы выбрали сами.",
-    ("pull", "latin"): "The road was long, but we chose every kilometre of it ourselves.",
+    ("speech", "cyrillic"): (
+        "— Образец реплики: дословные слова стоят здесь, если они известны."
+    ),
+    ("speech", "latin"): (
+        '"A sample line of speech: the verbatim words stand here, if they are known."'
+    ),
+    ("meta", "cyrillic"): (
+        "Место и дата: образец строки, значения приходят из данных поездки"
+    ),
+    ("meta", "latin"): "Place and date: a sample line; the values come from the trip's data",
+    ("pull", "cyrillic"): "Образец крупной фразы: строка редактора, не цитата.",
+    ("pull", "latin"): "A sample pull phrase: an editor's line, not a quotation.",
 }
 
 ROLE_OF_PAIR = {
@@ -178,8 +182,11 @@ def _draw_sample_text(draw, slot, style, origin, scale: int, script: str) -> int
         draw.text((x, y), line, fill=color, font=font)
         y += _mm(entry.leading * MM_PER_PT, scale)
     if len(lines) > holds:
+        # beside the last fitting line, never over it (review L7)
+        last_y = y - _mm(entry.leading * MM_PER_PT, scale)
+        last_x = x + font.getlength(lines[holds - 1] if holds else "") + 4 * scale
         draw.text(
-            (x, y - _mm(entry.leading * MM_PER_PT, scale)),
+            (last_x, last_y),
             f"+{len(lines) - holds} lines overflow",
             fill=(170, 60, 40),
             font=_font("small", scale),
@@ -257,16 +264,36 @@ def _draw_page(
     page = template.page(page_index)
     for decoration in page.decorations:
         rect = decoration.rect
-        draw.line(
-            [
-                left + _mm(rect.x, scale),
-                top + _mm(rect.y, scale),
-                left + _mm(rect.right, scale),
-                top + _mm(rect.bottom, scale),
-            ],
-            fill=RULE,
-            width=max(1, round(scale * 0.6)),
-        )
+        if decoration.decor_type is not None:
+            # a decor slot: the zone a catalogue decoration stands for
+            # (review G5); the matcher of PR-26 fills it, never content
+            draw.rectangle(
+                [
+                    left + _mm(rect.x, scale),
+                    top + _mm(rect.y, scale),
+                    left + _mm(rect.right, scale),
+                    top + _mm(rect.bottom, scale),
+                ],
+                outline=RULE,
+                width=max(1, round(scale * 0.6)),
+            )
+            draw.text(
+                (left + _mm(rect.x, scale) + 2 * scale, top + _mm(rect.y, scale) + scale),
+                decoration.decor_type,
+                fill=RULE,
+                font=_font("small", scale),
+            )
+        else:
+            draw.line(
+                [
+                    left + _mm(rect.x, scale),
+                    top + _mm(rect.y, scale),
+                    left + _mm(rect.right, scale),
+                    top + _mm(rect.bottom, scale),
+                ],
+                fill=RULE,
+                width=max(1, round(scale * 0.6)),
+            )
     chosen = template.variant_slots(variant_id, page_index)
     for slot in page.slots:
         if variant_id != library.DEFAULT_VARIANT and slot not in chosen:
@@ -349,7 +376,8 @@ def draw_sheets(out_dir: Path, script: str = "cyrillic", scale: int = 2) -> dict
         width = max(
             sum(panel_size(template, scale)[0] + 10.0 for template, _variant in row) for row in rows
         )
-        height = 14.0 + sum(
+        header_px = 10 * scale  # the header band, clear of the first panel (review L7)
+        height = header_px + sum(
             max(panel_size(template, scale)[1] for template, _variant in row) + 10.0 for row in rows
         )
         sheet = Image.new("RGB", (int(width), int(height)), (255, 255, 255))
@@ -361,7 +389,7 @@ def draw_sheets(out_dir: Path, script: str = "cyrillic", scale: int = 2) -> dict
             fill=INK,
             font=_font("small", scale * 2),
         )
-        y = 14.0
+        y = float(header_px)
         for row in rows:
             x = 10.0
             tallest = 0.0

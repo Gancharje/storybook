@@ -100,11 +100,26 @@ def _draw_panel(draw, template, variant_id, origin):
             rect = decoration.rect
             ax, ay = rect.x * SCALE, rect.y * SCALE
             bx, by = rect.right * SCALE, rect.bottom * SCALE
-            draw.line(
-                [page_left + ax, page_top + ay, page_left + bx, page_top + by],
-                fill=_RULE_COLOR,
-                width=2,
-            )
+            if decoration.decor_type is None:
+                draw.line(
+                    [page_left + ax, page_top + ay, page_left + bx, page_top + by],
+                    fill=_RULE_COLOR,
+                    width=2,
+                )
+            else:
+                # a decor slot: the zone a catalogue decoration stands for
+                # (review G5); the matcher of PR-26 fills it, never content
+                draw.rectangle(
+                    [page_left + ax, page_top + ay, page_left + bx, page_top + by],
+                    outline=_RULE_COLOR,
+                    width=1,
+                )
+                draw.text(
+                    (page_left + ax + 2, page_top + ay + 1),
+                    decoration.decor_type,
+                    fill=_RULE_COLOR,
+                    font=_font(9),
+                )
         for slot in page.slots:
             if variant_id != library.DEFAULT_VARIANT and slot not in chosen:
                 continue
