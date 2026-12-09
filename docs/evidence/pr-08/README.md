@@ -54,31 +54,57 @@ the second (FIX FIRST — 0 high, 4 medium, 11 low; rulings T1–T8), the third
 before the rebase) and the sixth (FIX FIRST — one medium, the CI failure: no
 process could start in `LLM_MODE=live`; the rest low, of the rebased lane
 `045fda2`), fixed by the round on `045fda2`. Each finding has its regression
-test or the change it names.
+test or the change it names. After the sixth round the lane was synced onto
+PR-07's final head `09a557b` — the 35 own commits rebased over the last
+foreign commit `4cd4636` (five conflicts, all in the records; no code
+conflict) — and the integration items were committed one per item: a
+refusal the runner pauses on (`budget_exhausted`, `budget_frozen`,
+`result_accepted`) is no failure of the photo — the job ends PAUSED with
+the gateway's sentence, nothing paid, no failed row, no second call (item
+(e), closed); K6 closed by the start's own refusals (a started process
+resolves its completer without a `ConfigError`); a wait of the gateway
+(`busy`, `attempt_underway`) is no failure either and costs the job no
+attempt (V7); V5 needed no change. ADR-0037 records the amendment.
 
 ## Commands (development machine, lane database `lane_b8`)
 
-The sixth round, on the files the sixth review's rulings name:
+The sync round, at its final head — PR-08's thirteen test files:
 
-    bash ../../lanes/t.sh B8 tests/test_gateway_config.py tests/test_l1_pipeline.py \
-      tests/test_jobs_worker.py tests/test_celery.py tests/test_settings.py \
-      tests/test_core.py tests/test_l1_barrier.py tests/test_l1_overlay.py \
-      tests/test_architecture.py -q
-    → 424 passed, 1 skipped, exit 0
+    bash ../../lanes/t.sh B8 tests/test_l1_pipeline.py tests/test_l1_validate.py \
+      tests/test_l1_prompt.py tests/test_l1_barrier.py tests/test_l1_progress.py \
+      tests/test_l1_overlay.py tests/test_storage.py tests/test_core.py \
+      tests/test_contracts.py tests/test_knowledge.py tests/test_surface.py \
+      tests/test_settings.py tests/test_architecture.py -q -p no:cacheprovider
+    → 715 passed, 5 skipped, exit 0
+
+PR-07's named files, byte-identical to the base, green:
+
+    bash ../../lanes/t.sh B8 tests/test_budget_guard.py tests/test_budget_commands.py \
+      tests/test_limiter.py tests/test_gateway_completer.py tests/test_gateway_config.py \
+      tests/test_jobs_worker.py tests/test_jobs_services.py tests/test_migrations.py \
+      -q -p no:cacheprovider
+    → 385 passed, 1 failed, exit 1 — the failure is
+    `test_the_heartbeat_keeps_the_lease_while_the_handler_runs`, real threads
+    and real clock: it passed alone once, failed alone on the next run with
+    the code identical (the file is byte-identical to the base; the same
+    false failure PR-07's third round recorded). Environmental, not changed.
+
     ruff check . → "All checks passed!"
-    ruff format --check . → "226 files already formatted"
+    ruff format --check . → "243 files already formatted"
     DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_b8 \
     DJANGO_SETTINGS_MODULE=travelbook.settings.test \
     python manage.py makemigrations --check --dry-run → "No changes detected"
+    python -I tools/test_check_engineering_kit.py → OK
+    python -I tools/check_engineering_kit.py . → "engineering kit: PASS"
 
-The worker's heartbeat test, timed with the real clock (0.3 s lease, 0.6 s
-handler), failed twice in the first runs of this batch under the machine's
-load and passes alone; no commit of the round touches the jobs code. CI
-decides the batch and the full suite, on the head the Lead pushes.
-
-The fifth round's batch (twelve files → 515 passed, 5 skipped, exit 0 on
-the rebased lane), the kit checks and that round's lint are on the earlier
-records.
+The first version of the sync's start test mixed `override_settings` with
+`monkeypatch` on the same settings keys and leaked `MODEL_CONFIG_PATH` into
+the process — seen as the failure of `test_a_relative_path_is_taken_from_the_project_root`
+in the first batch run; the live configuration is set with `monkeypatch`
+alone since (`bbebcb0`), and the batch is green at the final head. The
+sixth round's batch (nine files → 424 passed, 1 skipped, exit 0) and its
+lint are on the earlier records. CI decides the batch and the full suite,
+on the head the Lead pushes.
 
 ## The overlay artifact
 

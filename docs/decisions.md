@@ -1540,7 +1540,10 @@ reservation is what the caps count and what the freeze compares against. The
 lane's item: recorded here, not changed here.
 ## ADR-0037 — PR-08: what L1 stores of a photo, one generation in force, the paid call outside any transaction
 
-*Status: accepted (PR-08)*
+*Status: accepted (PR-08); amended in the sync onto PR-07's final head — a
+refusal the runner pauses on, and a wait of the gateway, are no failure of
+the photo; K6 closed: a started process resolves its completer without a
+`ConfigError`*
 
 **Context.** L1 analyses each accepted photo (spec/03): a description,
 observations with their certainty, object candidates with a box or none, and
@@ -1646,17 +1649,39 @@ call. `trips.services.assets_active` counts every photo that is not
 removed, whatever its readiness, so the barrier refuses while a photo of
 the trip is not ready yet; what the analysis may open stays
 `trips.services.assets_ready`, and PR-05 brings the statuses between.
-Two facts as the rebase onto main left them, recorded for the syncs. Until
-PR-07 stands a budget refusal does not exist as a state of its own — the
-guard is not there — and when one comes, today's wiring keeps it as a
-failure of the photo (every `ApiError` that is not a 409 is kept by
-`l1_job._keep_failure`), while the runner of PR-05 pauses the job whose
-error code names the budget (`jobs/runner.py:60`, `jobs/runner.py:280-291`);
-what a budget refusal becomes for the photo and for the job is PR-07's sync
-to decide. And in an offline deployment the registration builds the
-completer of the mode at the start, so an `l1` job now runs and ends FAILED
-`no_fixture` — one `ModelCall` row and one failed analysis per run — where,
-before the rebase brought the gateway, it ended `not_registered`.
+
+*Amended in the sync onto PR-07's final head (`09a557b`), one commit per
+item.* Item (e) of the sixth round is closed as the base made it: a refusal
+the runner pauses on — `budget_exhausted`, `budget_frozen`,
+`result_accepted` — is no longer kept as a failure of the photo. The guard
+refuses the reservation before the transport is asked, at the known cost of
+0; the error goes on to the runner, which pauses the job with the gateway's
+sentence for the person; no failed analysis row is kept for a call that
+never ran, and the runner asks a paused job again only when a person
+resumes it — so the refusal costs no second call. The handler reads the
+runner's one definition of the set (`jobs.runner.PAUSE_CODES`, held to the
+codes the gateway refuses with by one test of PR-07's lane); a refusal that
+is not of the budget still fails the photo exactly as it did. The same
+check took in the waits (V7): `busy` and `attempt_underway` reach the
+handler for the first time on this base, and they are no failure either —
+nothing was written and nothing was asked, the wait costs the job no
+attempt, and a row here would pile one failure on the photo for every wait
+(`jobs.runner.WAIT_CODES`, the same one definition). V5 needed no change:
+the calls cap admits by the counter's own predicate inside the guard, which
+the handler never touches. K6 is closed by reading the base's wiring, case
+(a): everything the first resolution of a live completer reads — the mode
+and the credential (`core.config.validate_settings`, raised by
+`travelbook.apps` before any app's `ready`), the snapshot and its models
+(`config.verify`), the caps the guard is made with
+(`budget.read_caps` in a paid mode) — the start validates first, so a
+started process resolves without a `ConfigError`; two tests hold it, the
+start refusing at its gates before any handler is registered, and the first
+resolution of a started process raising nothing. The laziness itself stays:
+only a process that runs a live job makes the live client, the guard and
+the limiter. And in an offline deployment the registration still builds the
+completer of the mode at the start, so an `l1` job runs and ends FAILED
+`no_fixture` — one `ModelCall` row and one failed analysis per run; what
+the rebase onto main brought stands as it was.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the

@@ -22,7 +22,7 @@ registry, knowledge records and the reference resolution.
 | 05 Jobs | base | — | 04 | — |
 | 06 Gateway | base, 05 | — | 05 | key for a live check (07, 32) |
 | 07 Budget | 06 | — | 06 | live gate ≤ $0.25 |
-| 08 L1 analysis | base | 04, 05, 07 | 07 | — |
+| 08 L1 analysis | base, 07 | 04, 05 | 07 | — |
 | 09 L2 grouping | base | 08 | 08 | — |
 | 10 L3 funnels, planner | base | 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
