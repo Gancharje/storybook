@@ -887,8 +887,40 @@ def test_the_round_s_ask_tolerates_a_retry_another_step_won(runner, monkeypatch)
 
 def test_a_same_words_second_repair_does_not_stall_the_round(runner, settings):
     """With two repairs allowed for a unit, the second repair of one may
-    write the very words its review had read: the round ends on that review,
-    decided again from the rows, and the flow comes to its end."""
+    write the very words its review had read: that unit's write answers the
+    review, so the review decides no second repair of it -- the job that
+    would carry one exists already, and nothing would run. The round ends on
+    that review, decided again from the rows, and the flow comes to its end."""
+    settings.L5_MAX_REPAIRS_PER_UNIT = 2
+    run = runner
+    run.to_the_review()
+    run.review(
+        review(
+            issue("repetition", unit="u01", spec="note", severity="major"),
+            issue("repetition", severity="major"),
+        )
+    )
+    run.run(run.reviews()[0])  # review 1: a major issue on each unit
+    run.write("u01", written.the_first())  # each repair writes the very words
+    run.write("u02", written.the_second())  # its review had read
+    run.drain()  # the round's own ask ends on review 1: the same words, no second review
+    assert [job.status for job in run.repairs()] == [DONE, DONE]
+    assert [job.status for job in run.reviews()] == [DONE, DONE]
+    assert Review.objects.count() == 1
+    assert run.asked("l5_review") == ["global"]
+    state = run.state()
+    assert (state["status"], state["ready"]) == ("ready", True)
+    assert state["review"]["number"] == 1
+    assert state["rounds"]["repairs"] == {
+        "limit": 2,
+        "units": {run.ref("u01"): 1, run.ref("u02"): 1},
+    }
+
+
+def test_a_repair_that_moves_the_words_brings_the_round_its_own_review(runner, settings):
+    """A round whose repair changes the words asks for the review of those
+    words -- paid once -- and the same-words repair that answers it ends the
+    round on that review."""
     settings.L5_MAX_REPAIRS_PER_UNIT = 2
     run = runner
     run.to_the_review()
