@@ -39,7 +39,14 @@ from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref, valid_id
 from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
-from travelbook.gateway.interface import Answer, Completer, Image, Prompt, Validator
+from travelbook.gateway.interface import (
+    Answer,
+    Completer,
+    Image,
+    Prompt,
+    Validator,
+    response_format,
+)
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
 from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
@@ -58,6 +65,15 @@ ASSET_KEY = "asset_ref"
 IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 # How many problems of a refused output a kept failure names.
 MAX_KEPT_PROBLEMS = 20
+
+# The output format the logical call of L1 is asked in (the live probe of
+# 2026-12-09, ruling L1): without it the provider answers inside a Markdown
+# fence, which the parser refuses -- paid attempts spent for nothing. Framed
+# through the gateway's own context, it reaches every attempt of the call,
+# the repair included, and it is part of what the logical call is: it feeds
+# the fingerprint. The parser stays strict; the format only makes the model
+# answer bare JSON.
+JSON_OUTPUT = {"type": "json_object"}
 
 
 # --- What the gateway is given ----------------------------------------------
@@ -262,6 +278,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     of the worker, before any job, since a failed attempt could not honestly
     name a model that was never configured. An explicitly blank id given here
     is refused too, whatever the setting says: a blank is no model.
+
+    The logical call is asked inside the gateway's ``response_format`` frame
+    for bare JSON (``JSON_OUTPUT``; the live probe of 2026-12-09): the
+    provider answers fenced Markdown without it, and the parser refuses what
+    it cannot read.
     """
     if model_id is not None and not str(model_id).strip():
         raise ValueError("the model id of the analysis is blank")
@@ -315,14 +336,17 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 # job whose revision moved on while it waited asks nothing.
                 trips.revision_in_force(trip, expected_revision=job.revision)
 
-            answer = completer(
-                prompt,
-                trip=trip,
-                job=job,
-                schema=l1.SCHEMA,
-                validate=make_validator(trip, revision.number, asset_ref),
-                still_held=still_held,
-            )
+            # The gateway's own frame for the output format: every attempt of
+            # this logical call -- the repair included -- asks for bare JSON.
+            with response_format(JSON_OUTPUT):
+                answer = completer(
+                    prompt,
+                    trip=trip,
+                    job=job,
+                    schema=l1.SCHEMA,
+                    validate=make_validator(trip, revision.number, asset_ref),
+                    still_held=still_held,
+                )
             applied = analysis.accept(
                 trip,
                 answer.data,
@@ -452,6 +476,7 @@ def register() -> None:
 __all__ = [
     "ASSET_KEY",
     "BARRIER_OPERATION",
+    "JSON_OUTPUT",
     "OPERATION",
     "dimensions",
     "failure_of",

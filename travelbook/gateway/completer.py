@@ -87,9 +87,8 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -104,7 +103,15 @@ from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
 from travelbook.gateway import budget, config
-from travelbook.gateway.interface import Answer, Completer, Guard, Prompt, Validator
+from travelbook.gateway.interface import (
+    Answer,
+    Completer,
+    Guard,
+    Prompt,
+    Validator,
+    asked_response_format,
+    response_format,
+)
 from travelbook.gateway.models import (
     UNKNOWN_FATE,
     ErrorCategory,
@@ -351,24 +358,15 @@ def attempts_allowed() -> int:
 
 # --- The parameter of the probe (PR-07) ----------------------------------------------------
 
-# The response format one logical call is asked with, for the block: the
-# probe of PR-07 uses it to find out whether a model honours JSON mode. No
-# layer names a format -- the snapshot documents none for a model -- and the
-# answer of such a call is judged by the same local validation as any other.
-# The format is part of what the logical call is: it feeds the fingerprint.
-_RESPONSE_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
-    "travelbook_gateway_response_format", default=None
-)
-
-
-@contextmanager
-def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
-    """Ask the logical calls of the block with this ``response_format``."""
-    token = _RESPONSE_FORMAT.set(value)
-    try:
-        yield
-    finally:
-        _RESPONSE_FORMAT.reset(token)
+# The response format one logical call is asked with, for the block, is the
+# gateway's own frame (``gateway.interface.response_format`` -- the probe of
+# PR-07 uses it to find out whether a model honours JSON mode, and the L1
+# handler asks every call of its role inside it, the live probe of 2026-12-09
+# having shown the provider answers bare JSON only under it). No layer names
+# a format unframed -- the snapshot documents none for a model -- and the
+# answer of a framed call is judged by the same local validation as any
+# other. The format is part of what the logical call is: it feeds the
+# fingerprint. It is read here, once a call.
 
 
 def ended(category: str) -> tuple[str, Decimal | None]:
@@ -632,7 +630,7 @@ class _Completer:
         # The format the calls of this block are asked with, read once: it is
         # part of what the logical call is, so it feeds both the fingerprint
         # and the request (PR-07).
-        asked_format = _RESPONSE_FORMAT.get()
+        asked_format = asked_response_format()
         digest = logical_key(
             prompt, schema=schema, model=model, bound=bound, response_format=asked_format
         )

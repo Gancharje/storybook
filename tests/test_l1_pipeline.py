@@ -43,7 +43,7 @@ from tests.l1 import (
     outside,
     png,
 )
-from tests.test_gateway_completer import L1_TEXT, SNAPSHOT
+from tests.test_gateway_completer import L1_TEXT, NOT_JSON, SNAPSHOT
 from tests.test_gateway_transport import Scripted, answer
 from tests.tools import make_photos
 from travelbook.catalog.models import ComponentRequest, Producer
@@ -733,6 +733,34 @@ class MovesRevision(Scripted):
     def complete(self, request):
         move_on(self._trip)
         return super().complete(request)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
+def test_the_l1_call_is_asked_in_the_json_output_format_on_every_attempt(two_photos, trip):
+    """(ruling L1 of the live probe of 2026-12-09) The provider answers bare
+    JSON only when the request carries the JSON output format; without it the
+    answer comes back inside a Markdown fence, the parser refuses it, and
+    every paid attempt is spent for nothing. The handler asks the logical call
+    inside the gateway's own frame, so the first attempt AND the repair carry
+    the format -- it is part of what the logical call is."""
+    script = Scripted(answer(NOT_JSON), answer(L1_TEXT, usage=Usage(2270, 500)))
+    handler = l1_job.make_handler(make_completer(transport=script))
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P01},
+        max_attempts=3,
+    )
+    result = handler(job)
+
+    assert result["reused"] is False
+    assert len(script.requests) == 2  # the call and its one repair
+    asked = {"type": "json_object"}
+    assert script.requests[0].response_format == asked
+    assert script.requests[1].response_format == asked
+    assert PhotoAnalysis.objects.get(trip=trip).status == ACCEPTED
 
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
