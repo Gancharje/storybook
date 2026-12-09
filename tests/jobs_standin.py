@@ -205,14 +205,19 @@ class Queue:
                 "attempts": row["attempts"],
                 "started_at": row["started_at"],
             }
-            for row in rows
-            if row["status"] == RUNNING
+            # ``started_at``, ``pk`` (main's ``progress``).
+            for row in sorted(
+                (row for row in rows if row["status"] == RUNNING),
+                key=lambda row: (row["started_at"] or "", row["id"]),
+            )
         ]
+        # ``-finished_at``, ``pk`` (main's ``progress``): newest finished
+        # first, and rows that ended together in the order of their ids.
         failed = sorted(
             (row for row in rows if row["status"] == FAILED),
-            key=lambda row: (row["finished_at"] or "", row["id"]),
-            reverse=True,
+            key=lambda row: row["id"],
         )
+        failed.sort(key=lambda row: row["finished_at"] or "", reverse=True)
         latest = {}
         for row in sorted(rows, key=lambda row: (row["created_at"], row["id"])):
             latest[row["operation"]] = row
@@ -242,13 +247,18 @@ class Queue:
     def retry(self, trip, job_id) -> Job:
         """Make the failed job run again -- a failed one, a cancelled one and
         a stale one of the revision in force, as the runner allows; the
-        attempts are kept, and nothing else is restarted."""
-        found = self._find(job_id)
+        attempts are kept, and nothing else is restarted. A job that is not
+        the trip's, or is no job, is 404 (main's ``_locked``); a paused one is
+        409 (it is resumed), one that cannot be retried or was made for a
+        revision the trip left is 409 too."""
+        found = next((job for job in self.jobs if str(job.id) == str(job_id)), None)
+        if found is None or found.trip_id != trip.id:
+            raise errors.not_found()
         if found.status == PAUSED:
             raise errors.conflict("The job is paused; resume it instead.")
         if found.status not in TO_RETRY:
             raise errors.conflict("This job cannot be retried now.")
-        if found.trip_id != trip.id or found.revision != trip.current_revision:
+        if found.revision != trip.current_revision:
             raise errors.conflict("The job was made for another revision of the trip.")
         found.status, found.error, found.error_code = QUEUED, None, ""
         found.retryable, found.finished_at = False, None
@@ -268,18 +278,14 @@ class Queue:
 
     def revision_advanced(self, trip, revision: int) -> None:
         """The trip moved to ``revision``: what was still to run for an earlier
-        one is stale from now on."""
+        one is stale from now on -- a job queued or paused, and a failed one
+        that waited to be asked again. A job that is running is not touched
+        (main's ``revision_advanced``): it ends stale when it finishes, by the
+        fence of the runner."""
         for job in self.jobs:
-            if (
-                job.trip_id == trip.id
-                and job.revision < revision
-                and job.status
-                in (
-                    QUEUED,
-                    RUNNING,
-                    PAUSED,
-                )
-            ):
+            if job.trip_id != trip.id or job.revision >= revision:
+                continue
+            if job.status in (QUEUED, PAUSED) or (job.status == FAILED and job.retryable):
                 job.status = STALE
                 job.finished_at = iso(timezone.now())
 
@@ -287,11 +293,14 @@ class Queue:
 
     def run(self, job) -> Job:
         """Run one job as the runner does: the trip is read again, the handler
-        is called, and what it answers is kept unless the revision moved or
-        the handler said 409 -- then the job is stale and keeps nothing. A
-        refusal of the handler fails the job with what it said: a refused
-        output (422) and an error that says so are not asked again on their
-        own, and everything else waits for another attempt."""
+        is called, and what it answers is kept by the fence of the runner --
+        the trip is read again at the end, and a job whose trip moved on, was
+        deleted, or is no longer the running row (cancel), writes nothing: it
+        ends stale, or is left as it is. The handler's 409 ends the job stale
+        and keeps nothing. A refusal of the handler fails the job with what it
+        said: a refused output (422) and an error that says so are not asked
+        again on their own, and everything else waits for another attempt --
+        the runner's own (``drain``) while the attempts last."""
         found = self._find(job)
         found.attempts += 1
         found.status = RUNNING
@@ -299,20 +308,26 @@ class Queue:
         found.finished_at = None
         found.trip = type(found.trip).objects.get(pk=found.trip_id)
         now = iso(timezone.now())
+        refused = None
         try:
             result = self.handlers[found.operation](found)
         except errors.ApiError as error:
-            if error.status == errors.CONFLICT:
+            result, refused = None, error
+        if found.status != RUNNING:  # fenced: it is no longer the running row
+            return found
+        fresh = type(found.trip).objects.get(pk=found.trip_id)
+        if not fresh.active or fresh.current_revision != found.revision:
+            found.status, found.result, found.error, found.error_code = STALE, None, "", ""
+            found.retryable, found.finished_at = False, now
+            return found
+        if refused is not None:
+            if refused.status == errors.CONFLICT:
                 found.status, found.result, found.error, found.error_code = STALE, None, "", ""
             else:
                 found.status = FAILED
-                found.error = error.payload()
-                found.error_code = error.code
-                found.retryable = error.status != errors.UNPROCESSABLE and error.retryable
-            found.finished_at = now
-            return found
-        if found.status == STALE:  # the revision moved while it ran
-            found.result = None
+                found.error = refused.payload()
+                found.error_code = refused.code
+                found.retryable = refused.status != errors.UNPROCESSABLE and refused.retryable
             found.finished_at = now
             return found
         found.result, found.status = dict(result), SUCCEEDED
@@ -320,10 +335,23 @@ class Queue:
         return found
 
     def drain(self, limit: int = 200) -> int:
-        """Run every queued job, in the order they were made, until none is
-        left: returns how many ran."""
+        """Run every queued job, in the order they were made, and ask every
+        failed attempt again that the runner asks on its own -- a retryable
+        failure whose attempts are not used up -- until none is left: returns
+        how many ran. A refused output is not asked again on its own; it is
+        the person's to retry."""
         ran = 0
-        while (job := next((job for job in self.jobs if job.status == QUEUED), None)) is not None:
+        while (
+            job := next(
+                (
+                    job
+                    for job in self.jobs
+                    if job.status == QUEUED
+                    or (job.status == FAILED and job.retryable and job.attempts < job.max_attempts)
+                ),
+                None,
+            )
+        ) is not None:
             assert ran < limit, "the flow does not come to an end"
             self.run(job)
             ran += 1
