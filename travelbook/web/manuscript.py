@@ -25,6 +25,7 @@ no status of a job is shown. The words are those of the language of the trip.
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -162,6 +163,10 @@ TEXT: dict[str, dict[str, Any]] = {
             ),
             "not_ready": "The text is not ready to be approved yet.",
             "already_approved": "This text is approved already.",
+            "nothing_to_retry": (
+                "There is no failed step to try again: the work stands as it "
+                "is, and this page offers what it offers."
+            ),
             "blocked": (
                 "A rule of the book is broken, and the check proved it: this "
                 "text cannot be approved. Make a correction (a new revision) "
@@ -286,6 +291,10 @@ TEXT: dict[str, dict[str, Any]] = {
             ),
             "not_ready": "Текст ещё не готов к утверждению.",
             "already_approved": "Этот текст уже утверждён.",
+            "nothing_to_retry": (
+                "Неудавшегося шага нет: работа такова, какова она, и страница "
+                "предлагает то, что предлагает."
+            ),
             "blocked": (
                 "Правило книги нарушено, и проверка это доказала: этот текст "
                 "нельзя утвердить. Внесите исправление (появится новая "
@@ -326,8 +335,15 @@ class ManuscriptForm(forms.Form):
         cleaned = super().clean()
         if cleaned.get("action") == GENERATE and not cleaned.get("consent"):
             self.add_error("consent", self.text["consent_required"])
+        # The places of the remarks, as the page itself wrote them: whole
+        # numbers, nothing that only looks like one.
         raw = cleaned.get("acknowledge_issues") or ""
-        cleaned["issue_ids"] = [int(part) for part in raw.split(",") if part.strip().isdigit()]
+        ids = []
+        for part in raw.split(","):
+            part = part.strip()
+            if part and re.fullmatch(r"[0-9]{1,9}", part):
+                ids.append(int(part))
+        cleaned["issue_ids"] = ids
         return cleaned
 
 
@@ -338,7 +354,10 @@ def _missing(error: ApiError) -> Exception:
 
 def _words(error: ApiError, text: dict) -> str:
     """Why the service refused, in the words of the language of the trip. What
-    has no words here is said as the service said it."""
+    has no words here is said as the service said it. A conflict carries its
+    reason: nothing to retry is not the trip having changed."""
+    if error.details and error.details.get("reason") == "nothing_to_retry":
+        return text["refused"]["nothing_to_retry"]
     if error.code in text["refused"]:
         return text["refused"][error.code]
     return text["said"].format(message=error.message)
@@ -529,7 +548,10 @@ def manuscript_page(request, trip_id) -> HttpResponse:
         except ApiError as error:
             refused = error
             form.add_error(
-                None, text["changed"] if error.code == "conflict" else _words(error, text)
+                None,
+                text["changed"]
+                if error.code == "conflict" and not error.details.get("reason")
+                else _words(error, text),
             )
         if refused is None:
             # The answer is the page as it stands now: a reload does not post again.

@@ -689,7 +689,9 @@ def test_a_job_of_an_earlier_revision_is_stale_before_the_model_is_asked(materia
     assert (job.status, run.model.asked) == (STALE, [])
 
 
-def test_one_repair_that_fails_does_not_block_the_others_and_the_review_waits_for_it(runner):
+def test_one_repair_that_fails_does_not_block_the_others_and_the_round_asks_for_its_review(
+    runner,
+):
     run = runner
     run.to_the_review()
     first = run.ref("u01")
@@ -1184,7 +1186,7 @@ def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_only_when_they_a
     )
     approval = Approval.objects.get()
     assert approval.acknowledged_review == review_in_force
-    assert approval.acknowledged_issues == [0]
+    assert approval.acknowledged_issues == ["0"]
     assert (
         services.approve(
             trip,

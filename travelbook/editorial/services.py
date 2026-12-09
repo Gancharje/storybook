@@ -20,6 +20,7 @@ gate. A review of the model is never that approval.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -381,17 +382,21 @@ def _acknowledged_review(value) -> str | None:
 
 
 def _acknowledged_issues(value) -> list[int]:
-    """The ids of the issues the caller names, as their places in the review."""
+    """The ids of the issues the caller names, as their places in the review:
+    a whole number of one digit or more, nothing else -- no sign, no decimal
+    point, no other shape a number might wear."""
     if value is None:
         return []
     if isinstance(value, (str, int)):
         value = [value]
     ids = []
     for item in value:
-        try:
-            ids.append(int(item))
-        except (TypeError, ValueError):
+        if isinstance(item, bool) or not isinstance(item, (int, str)):
             raise invalid(ACK_MESSAGE, {"acknowledge_issues": [ACK_MESSAGE]}) from None
+        text = str(item)
+        if not re.fullmatch(r"[0-9]{1,9}", text):
+            raise invalid(ACK_MESSAGE, {"acknowledge_issues": [ACK_MESSAGE]}) from None
+        ids.append(int(text))
     return sorted(set(ids))
 
 
@@ -524,7 +529,11 @@ def manuscript_state(trip) -> dict[str, Any]:
         "approval": None,
     }
     state["flow"] = reported = flow.flow_status(trip)
-    approval = Approval.objects.filter(trip_id=trip.pk, revision__number=state["revision"]).first()
+    approval = (
+        Approval.objects.filter(trip_id=trip.pk, revision__number=state["revision"])
+        .order_by("-approved_at")
+        .first()
+    )
     if plan is not None:
         units = loaded["units"]
         in_force = loaded["in_force"]
@@ -782,7 +791,9 @@ def approve(
                 user=user,
                 review=review,
                 acknowledged_review=review if open_ids else None,
-                acknowledged_issues=ack_issues if open_ids else [],
+                # The records keep the places as they are written elsewhere:
+                # texts.
+                acknowledged_issues=[str(place) for place in ack_issues] if open_ids else [],
                 input_hash=review.manuscript_hash,
             )
             answer = {

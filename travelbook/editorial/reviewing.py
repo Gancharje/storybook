@@ -579,7 +579,22 @@ def code_issues(source: ReviewInput) -> list[Issue]:
         answers = [ref for ref in text.sources if ref in source.originals]
         originals = [source.originals[ref] for ref in answers]
         if not originals:
-            continue  # nothing the quotation could be compared with
+            # The block names no answer of its own: the words are still
+            # compared with the answers the unit cites, and what the code
+            # finds there is marked for the human gate to weigh.
+            answers = sorted(
+                {
+                    ref
+                    for (other, _spec), other_text in source.texts.items()
+                    if other == unit
+                    for ref in other_text.sources
+                    if ref in source.originals
+                },
+                key=str,
+            )
+            originals = [source.originals[ref] for ref in answers]
+            if not originals:
+                continue  # nothing the quotation could be compared with
         for run in quoted_runs(text.text):
             if holding(run, originals) is None:
                 issues.append(

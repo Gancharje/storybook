@@ -9,22 +9,25 @@ payload of its job, asks the model through the completer and stores through
 the services of this module, with the revision in force.
 
 * ``l5_plan`` makes the plan in force for the revision of the job and enqueues
-  one ``l5_write`` for every unit that has a text.
-* ``l5_write`` writes one unit. When every unit of the plan has its text, it
-  enqueues ``l5_review``.
+  one ``l5_write`` for every unit that has a text and no write yet.
+* ``l5_write`` writes one unit. The step that ends a round -- the write that
+  completes the manuscript, or the last repair of it -- asks for the review;
+  a delivery of the review before its round is over ends stale, and the step
+  that ends the waiting asks again through the runner's retry.
 * ``l5_review`` runs the review (``reviewing``) and follows it:
 
-  - a unit with an issue a rewrite can cure, and repairs left, is written
-    again: one repair job for it, whose payload carries the issues. The writer
-    gets them as facts to observe (``writing``), never as text to repeat.
-    Then the review runs again.
+  - a unit with a critical or a major issue and repairs left is written
+    again: one repair job for it, whose payload carries the issues. The
+    writer gets them as facts to observe (``writing``), never as text to
+    repeat. A minor issue stays what it is, a warning for the human gate.
   - a protected source that no unit can cite with a repair is cured only by a
     new plan: with replans left, a new ``l5_plan`` is enqueued for the same
     revision, and its plan supersedes the earlier one.
   - otherwise, when a critical issue remains that no bounded step can cure,
-    or protected content still is missing, the job fails (422) with the issues
-    named: the user sees them. An issue that is not critical remains what it
-    is, a warning for the human gate.
+    the text stands blocked -- on a fault the code proved, or on the remarks
+    of the model alone, which the owner acknowledges to approve -- and the
+    job ends done, never failed: a blocked text is a state, not a broken
+    step.
 
 The bounds are the settings ``L5_MAX_REPAIRS_PER_UNIT`` and ``L5_MAX_REPLANS``
 (spec/01: at most one repair round per unit and one global replan per
@@ -39,8 +42,8 @@ is one job. A job is also done when its effect is there: a unit that has its
 text is not asked for again, whatever the text of the units before it is now.
 
 One unit whose repair fails does not block the others: each repair is a job
-of its own, and the next review waits until each repair of the round has its
-text. A missing text or protected content does block.
+of its own, and the round's review is asked for when every repair of the
+round has its text. A missing text or protected content does block.
 """
 
 from __future__ import annotations
@@ -453,7 +456,7 @@ def _plan_already_made(job: Job, source: PlanInput) -> EditorialPlan | None:
     named = _payload(job).get("replan_of")
     if named is None:
         return EditorialPlan.objects.filter(
-            trip_id=job.trip_id,
+            trip_id=job.trip.pk,
             revision__number=job.revision,
             input_hash=source.input_hash,
             supersedes__isnull=True,
@@ -649,7 +652,7 @@ def review_flow_handler(
         # asked for again.
         reviewed = (
             Review.objects.filter(plan=plan, manuscript_hash=source.manuscript_hash)
-            .order_by("-number")
+            .order_by("-created_at", "-number")
             .first()
         )
         if reviewed is not None:

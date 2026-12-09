@@ -444,6 +444,26 @@ def test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue(world
     assert found.issues == []
 
 
+def test_a_quotation_compared_with_the_answers_of_its_unit(world, trip):
+    """A block that names no answer of its own is compared all the same, with
+    the answers its unit cites -- and what the code finds there is marked for
+    the human gate: proven, where it is."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    story = written.the_second()
+    # The story cites a05 (with an original); the title names none -- its own
+    # run is weighed against the answers of its unit, a05 included.
+    story["blocks"][0]["text"] = "«Приготовьте блинчик сами!» — так и было."
+    write_the(book, u02=story)
+    found = reviewing.review_manuscript(
+        book.trip,
+        reviewing.build_review_input(book.plan, book.snapshot),
+        a_review(for_the(book, CLEAN)),
+    )
+    [only] = found.issues
+    assert (only["origin"], only["code"], only["proven"]) == ("code", "invented_quote", True)
+    assert (only["unit_ref"], only["text_spec_local_id"]) == (book.units_as["u02"], "title2")
+
+
 def test_quoted_runs_are_what_a_text_sets_in_quotation_marks():
     runs = reviewing.quoted_runs
     assert runs('Он сказал: «Приготовьте сами». Книга «Мастер». "two words here"') == [
