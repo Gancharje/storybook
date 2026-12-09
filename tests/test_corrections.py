@@ -1098,6 +1098,36 @@ def test_a_claim_whose_other_source_stands_keeps_its_confirmation(fresh):
     assert claim.status == "user_confirmed"
 
 
+def test_a_claim_confirmed_on_two_answers_is_demoted_when_the_second_follows(fresh):
+    """A claim the person confirmed on two answers stands when one of them is
+    corrected alone -- its other source stands --, and loses the confirmation
+    when the other is corrected as well (L3): the demotion compares with every
+    reference out of force in the trip, not with one command's reach alone."""
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref, other_ref],
+        provenance_value=PROVENANCE,
+    )
+    correct(book, answer_ref)
+    claim.refresh_from_db()
+    assert claim.status == "user_confirmed"  # the other source stands
+    correct(book, other_ref)
+    claim.refresh_from_db()
+    assert claim.status == "uncertain"
+    assert corrections.state(book.trip).corrected == {
+        answer_ref: Correction.objects.get(trip=book.trip, target_ref=answer_ref),
+        other_ref: Correction.objects.get(trip=book.trip, target_ref=other_ref),
+    }
+
+
 def test_the_closure_runs_down_the_whole_chain(fresh):
     """A corrected answer deactivates the memory made from it; the claim that
     quoted the answer alone loses its confirmation; the memory holding that

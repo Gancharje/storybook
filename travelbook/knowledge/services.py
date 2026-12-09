@@ -880,6 +880,23 @@ def memories_out_of_force(trip) -> list[Memory]:
     return list(Memory.objects.filter(trip_id=trip.id, active=False).order_by("created_at", "pk"))
 
 
+def _out_of_force_refs(trip) -> set[str]:
+    """Every reference of the trip that a command of the person took out of
+    force: what its correct and exclude commands name, and the memories their
+    closures deactivated (``memories_out_of_force``). One query for the
+    commands, one for the memories. The demotion of the closure compares with
+    all of it (L3): a claim confirmed on two answers stands when one of them
+    is corrected and loses the confirmation when the other follows -- each
+    command kept it alive until the trip held nothing it stood on."""
+    named = set(
+        Correction.objects.filter(trip_id=trip.id)
+        .exclude(action__in=(Correction.Action.PROTECT, Correction.Action.UNPROTECT))
+        .values_list("target_ref", flat=True)
+    )
+    named.update(str(refs.memory_ref(memory)) for memory in memories_out_of_force(trip))
+    return named
+
+
 def named_refs_of_trip(trip) -> set[str]:
     """What the commands of the person name out of force in the trip, read
     once for the trip (Q1, W3): the references its correct and exclude
@@ -971,14 +988,17 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
         memory.save(update_fields=["active", "inactive_reason", "updated_at"])
 
     # A claim the person confirmed can claim that confirmation no more when
-    # everything it was confirmed on left force with this command.
-    left = {named_ref, *(str(refs.memory_ref(memory)) for memory in flipped.values())}
+    # everything it was confirmed on is out of force in the trip (L3): what
+    # its commands named, and the memories their closures deactivated -- this
+    # command's reach alone does not decide it, for a claim confirmed on two
+    # answers stands when one of them is corrected and loses the confirmation
+    # when the other follows.
     demoted: dict[int, Claim] = {}
     if changed:
         for claim in Claim.objects.filter(
             trip_id=trip.id,
             status=Claim.Status.USER_CONFIRMED,
-            source_refs__contained_by=sorted(left),
+            source_refs__contained_by=sorted(_out_of_force_refs(trip)),
         ).order_by("created_at", "pk"):
             claim.status = Claim.Status.UNCERTAIN
             claim.save(update_fields=["status", "updated_at"])
