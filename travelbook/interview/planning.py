@@ -537,6 +537,9 @@ def apply(
             held = find_accepted(trip, **again)
             if held is None or stale_cause(trip, held) is not None:
                 raise
+            # The plan that stands answers here too: the trip leaves
+            # planning_interview on this reuse path as on the others.
+            complete(trip)
             return Applied(held, True)
 
 
