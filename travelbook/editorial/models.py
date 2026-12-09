@@ -161,7 +161,9 @@ class EditorialPlan(_PlanRecord):
     # ``[{"ref": "asset:…", "reason": "…"}]``, as the plan wrote it.
     exclusions = models.JSONField()
     input_mode = models.CharField(max_length=8, choices=InputMode.choices)
-    # What the compact input cut; None when the snapshot was sent complete.
+    # In manifest mode, what the compact input cut; the records the owners
+    # refused and the snapshot left out, in either mode; None when the
+    # snapshot was sent complete and nothing was omitted.
     compaction = models.JSONField(null=True)
     input_hash = models.CharField(max_length=HASH_LENGTH)
     prompt_version = models.CharField(max_length=PROMPT_VERSION_MAX_LENGTH)

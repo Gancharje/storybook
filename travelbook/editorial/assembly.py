@@ -191,7 +191,9 @@ class PlanInput:
     # SHA-256 of the user message: of what was sent as data.
     input_hash: str
     input_mode: str
-    # What the compact input cut; None when the snapshot was sent complete.
+    # In manifest mode, what the compact input cut; the records the owners
+    # refused and the snapshot left out, in either mode; None when the
+    # snapshot was sent complete and nothing was omitted.
     compaction: dict | None
 
     def prompt(self) -> Prompt:
