@@ -22,6 +22,7 @@ import hashlib
 import io
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -791,33 +792,49 @@ def test_the_lock_of_a_move_names_one_table(world, trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
+def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeypatch):
     """exclude holds the row of the trip and then the row of the request;
     making a text held them the other way round once, and PostgreSQL killed
-    one side with a deadlock. One order everywhere -- the trip first, the
-    request second -- so the same two moves, at the same moment, take turns.
-    Repeated, and nothing dies and nothing is made twice."""
+    one side with a deadlock. The interleaving that deadlocks is forced: the
+    making is held after it has taken the trip's row, the exclusion runs
+    until it waits on that same row, and only then is the making released.
+    One order everywhere, so the two take turns instead of ending each
+    other."""
     handoff.context(world, trip)
+    real_revision = trips_services.revision_in_force
+
     for _round in range(4):
         spec = text_spec(world, trip)
         lifecycle.approve(trip, spec)
         outcome: dict[str, object] = {}
-        both_here = threading.Barrier(2)
+        trip_held = threading.Event()
+        rest = threading.Event()
+        maker = threading.Thread()
 
-        def hide(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
+        def held_then_wait(this_trip, *args, **kwargs):
+            """Hold the trip's row for the making alone: the real read runs,
+            then this thread waits until the exclusion is waiting behind it."""
+            revision = real_revision(this_trip, *args, **kwargs)
+            if threading.current_thread() is maker:
+                trip_held.set()
+                rest.wait(timeout=30)
+            return revision
+
+        monkeypatch.setattr(trips_services, "revision_in_force", held_then_wait)
+
+        def hide(this_spec=spec, this_outcome=outcome):
             try:
-                this_barrier.wait(timeout=30)
                 lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_spec.pk))
                 this_outcome["exclude"] = "excluded"
             except ApiError as error:
                 this_outcome["exclude"] = error.status
             finally:
+                rest.set()
                 # Each thread has its own connection; the test's teardown needs them closed.
                 connection.close()
 
-        def write(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
+        def write(this_spec=spec, this_outcome=outcome):
             try:
-                this_barrier.wait(timeout=30)
                 held = ComponentRequest.objects.get(pk=this_spec.pk)
                 this_outcome["text"] = services.add_text(
                     trip, held, "Текст", provenance_value=HOST
@@ -827,14 +844,25 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
             finally:
                 connection.close()
 
+        maker = threading.Thread(target=write)
         first = threading.Thread(target=hide)
-        second = threading.Thread(target=write)
+        maker.start()
+        assert trip_held.wait(timeout=30), outcome  # the making holds the trip's row
         first.start()
-        second.start()
+        # The exclusion now runs until it waits on the held row: poll the
+        # database for an ungranted lock, then release the making.
+        until = time.monotonic() + 30
+        while time.monotonic() < until:
+            with connection.cursor() as cur:
+                cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
+                if cur.fetchone()[0]:
+                    break
+            time.sleep(0.05)
+        rest.set()
+        maker.join(60)
         first.join(60)
-        second.join(60)
 
-        assert not first.is_alive() and not second.is_alive(), outcome
+        assert not maker.is_alive() and not first.is_alive(), outcome
         # exclude always went through; the text went through or arrived too
         # late. A deadlock would have killed one side with a database error
         # instead of an answer.
@@ -845,34 +873,50 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, trip):
+def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, trip, monkeypatch):
     """The same race with a file on the other side (PR-20): a person's
-    exclusion and a job's registration of one request, at the same moment,
-    repeated -- the trip's row first, the request's second, and the database
-    ends neither (no SQLSTATE 40P01)."""
+    exclusion and a job's registration of one request, with the interleaving
+    that deadlocks forced -- the registration is held after it has taken the
+    trip's row, the exclusion runs until it waits on that same row, and only
+    then is the registration released. Repeated; the database ends neither
+    (no SQLSTATE 40P01)."""
     handoff.context(world, trip)
+    real_revision = trips_services.revision_in_force
+
     for _round in range(4):
         photo = services.create_request(trip, item(), producer="host")
         lifecycle.approve(trip, photo)
         artwork.schedule(trip, photo)
         key = stored_file(trip, png(), "png")
         outcome: dict[str, object] = {}
-        both_here = threading.Barrier(2)
+        trip_held = threading.Event()
+        rest = threading.Event()
+        registrar = threading.Thread()
 
-        def hide(this_photo=photo, this_outcome=outcome, this_barrier=both_here):
+        def held_then_wait(this_trip, *args, **kwargs):
+            """Hold the trip's row for the registration alone: the real read
+            runs, then this thread waits until the exclusion is waiting
+            behind it."""
+            revision = real_revision(this_trip, *args, **kwargs)
+            if threading.current_thread() is registrar:
+                trip_held.set()
+                rest.wait(timeout=30)
+            return revision
+
+        monkeypatch.setattr(trips_services, "revision_in_force", held_then_wait)
+
+        def hide(this_photo=photo, this_outcome=outcome):
             try:
-                this_barrier.wait(timeout=30)
                 lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_photo.pk))
                 this_outcome["exclude"] = "excluded"
             except ApiError as error:
                 this_outcome["exclude"] = error.status
             finally:
-                # Each thread has its own connection; the test's teardown needs them closed.
+                rest.set()
                 connection.close()
 
-        def register(this_photo=photo, this_key=key, this_outcome=outcome, this_barrier=both_here):
+        def register(this_photo=photo, this_key=key, this_outcome=outcome):
             try:
-                this_barrier.wait(timeout=30)
                 held = ComponentRequest.objects.get(pk=this_photo.pk)
                 made = lifecycle.register_file(
                     trip,
@@ -889,14 +933,23 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
             finally:
                 connection.close()
 
+        registrar = threading.Thread(target=register)
         first = threading.Thread(target=hide)
-        second = threading.Thread(target=register)
+        registrar.start()
+        assert trip_held.wait(timeout=30), outcome  # the registration holds the trip's row
         first.start()
-        second.start()
+        until = time.monotonic() + 30
+        while time.monotonic() < until:
+            with connection.cursor() as cur:
+                cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
+                if cur.fetchone()[0]:
+                    break
+            time.sleep(0.05)
+        rest.set()
+        registrar.join(60)
         first.join(60)
-        second.join(60)
 
-        assert not first.is_alive() and not second.is_alive(), outcome
+        assert not registrar.is_alive() and not first.is_alive(), outcome
         # Either the exclusion won and the registration was refused, or the
         # file was registered and the exclusion moved the ready request to
         # excluded. A deadlock would have killed one side instead.
