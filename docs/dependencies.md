@@ -12,6 +12,10 @@ requests, their branches, their reviews and their squash commits are unchanged.
 | **Merge after** | The order on `main` that keeps every squash commit complete and green | The order of the index |
 | **External** | Something the owner or the outside world provides | Named as a blocker |
 
+PR-21 adds no runtime dependency: its renderers measure their text with
+ReportLab, already a runtime dependency; fonttools stays a development
+tool. (Recorded 2026-12-08, the seventh round of PR-21.)
+
 The index order is kept as the order of merging: it is consistent with every
 dependency below. "—" means none. "Base" is PR-03: schemas, prompts, examples,
 registry, knowledge records and the reference resolution.
@@ -30,13 +34,13 @@ registry, knowledge records and the reference resolution.
 | 13 L4 extraction | base | 11, 07 | 11 | — |
 | 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
-| 16 L5 plan | base | 15, 07 | 15 | — |
+| 16 L5 plan | base | 15 (its builder, its structural keys, the owners of answer, topic and funnel; 06 and 07 are integrated since the catch-up onto `df872d1` of 2026-12-09 — the runner, the gateway, the budget guard and the limiter run the plan job) | 15 | — |
 | 17 L5 writing | base, the plan unit of schema `l5_plan` | 16, 07 | 16 | — |
 | 18 L5 review, generation API | 17 | 16, 07 | 17 | — |
 | 19 Component lifecycle | base | 15 (the available requests) | 15 | — |
 | 20 Photos, crops, headers | 04, 19 | — | 19 | — |
 | 21 Infographics, decor | base, 19 | — | 20 | — |
-| 22 Art provider | 06, 20 | 07 | 20 | live art gate ≤ $0.50 |
+| 22 Art provider | 06, 20, 21 | 07 | 21 | live art gate ≤ $0.50 |
 | 23 Template library | the template files of the handoff | — | 19 | — |
 | 24 Themes, collections | 23 | 20, 21 | 23 | — |
 | 25 Stories, book pages | 23, 21 | 20, 24 | 21, 24 | — |
@@ -57,3 +61,10 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+Integration items PR-19 left recorded (ADR-0048): the fields for a unit, a
+period and a scale arrive with PR-13 and PR-23 — until then I04, I07 and I09
+fall back to their text; PR-22 binds `generator.model_call` to a real
+model-call record and owns retry's attempt cap and budget hook; PR-17
+selects its own text requests into the lifecycle; PR-25 gives
+`reachability_report` the library and the profile.

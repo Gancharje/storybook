@@ -4,29 +4,49 @@ A handler is what the job runner (PR-05) calls: ``handle(job)`` reads the
 trip, the revision and the payload of the job, asks the model through the
 completer and commits the result through the services of this module. The
 runner owns the lease, the attempts, the pause and the compare-and-set of
-the commit; the registration of the handler is made where the registry of
-the jobs exists.
+the commit; the registration of the handler is the work of ``l5_job``
+(called from the ``ready`` of the app).
+
+One job makes one plan, and one paid call serves it on every delivery:
+
+* a job that already stored its plan is answered from the database;
+* a paid call an earlier attempt made and kept (``jobs.services.checkpoint``)
+  is applied without a second call -- a worker that died between the call
+  and the write never pays twice;
+* the trip's revision is checked before anything is built or asked, and the
+  lease is checked before the call and before the write (``lease_is_ours``);
+  what the gateway answers is kept with the job before it is written, so
+  that the write is the only step that can be redone for free.
 
 The snapshot of a revision is built by ``knowledge.snapshots.build``
 (PR-15). It does not exist yet, so the handler takes its builder as an
-argument: a callable ``(trip, revision) -> snapshot``. Until the runner
-exists a test calls the handler with a stand-in job.
+argument: a callable ``(trip, revision) -> snapshot``. ``l5_job.register``
+binds it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Any
+from uuid import UUID
 
+from travelbook.core.errors import unprocessable
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
-from travelbook.editorial.services import make_plan, plan_for_job, plan_result
+from travelbook.editorial.services import apply_plan, plan_for_job, plan_result
 from travelbook.editorial.snapshot import Snapshot
+from travelbook.editorial.validation import SCHEMA
 from travelbook.gateway.interface import Completer
+from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import Handler, Job
 from travelbook.trips import services as trips
 
 # ``(trip, revision) -> snapshot``: what PR-15 provides for a revision.
 SnapshotSource = Callable[[Any, int], Mapping]
+
+# What a kept paid call is stored under in ``job.result`` (the checkpoint of
+# the plan): the answer as the gateway accepted it, the id of the call, and
+# the input it was made for.
+KEPT = "plan_answer"
 
 
 def plan_handler(
@@ -59,10 +79,72 @@ def plan_handler(
             revision=job.revision,
         )
         source = build_input(view, budget=input_budget)
-        plan = make_plan(job.trip, source, complete, job=job, expected_revision=job.revision)
-        return plan_result(plan)
+        kept = _kept_answer(job, source)
+        if kept is not None:
+            # A call this job already paid for: applied, never asked again.
+            jobs.lease_is_ours(job)
+            return _store(job, source, kept["data"], UUID(kept["model_call_id"]))
+        # The lease is ours before the call; the gateway runs it again before
+        # every attempt of the call, the repair included.
+        jobs.lease_is_ours(job)
+        answer = complete(
+            source.prompt(),
+            trip=job.trip,
+            job=job,
+            schema=SCHEMA,
+            validate=source.problems,
+            still_held=jobs.lease_is_ours,
+        )
+        # What the call gave is kept with the job before it is written: a
+        # worker that stops here is answered from the checkpoint, and a
+        # redelivery asks once.
+        jobs.checkpoint(
+            job,
+            {
+                KEPT: {
+                    "data": answer.data,
+                    "model_call_id": str(answer.model_call_id),
+                    "input_hash": source.input_hash,
+                }
+            },
+        )
+        # The lease once more before the write: the checkpoint would already
+        # have refused a lost one, and a worker that loses the job between
+        # the two stops here instead of writing over the next worker.
+        jobs.lease_is_ours(job)
+        return _store(job, source, answer.data, answer.model_call_id)
 
     return handle
 
 
-__all__ = ["SnapshotSource", "plan_handler"]
+def _kept_answer(job: Job, source) -> Mapping[str, Any] | None:
+    """What an earlier attempt of this job kept of its paid call, when it was
+    made for this input. A kept answer of another input is not applied: the
+    job is refused, for a checkpoint that cannot be trusted is a bug."""
+    kept = (job.result or {}).get(KEPT)
+    if kept is None:
+        return None
+    if not isinstance(kept, Mapping) or kept.get("input_hash") != source.input_hash:
+        raise unprocessable(
+            "invalid_input",
+            "The call this job kept was made for another input; nothing is applied.",
+            {"job_id": str(job.id)},
+        )
+    return kept
+
+
+def _store(job: Job, source, data: Mapping, model_call_id: UUID) -> Mapping[str, Any]:
+    """The write of the plan: one transaction of the service, the revision
+    checked again under the lock."""
+    plan = apply_plan(
+        job.trip,
+        data,
+        source=source,
+        model_call_id=model_call_id,
+        expected_revision=job.revision,
+        job_id=job.id,
+    )
+    return plan_result(plan)
+
+
+__all__ = ["KEPT", "SnapshotSource", "plan_handler"]

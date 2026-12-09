@@ -216,11 +216,14 @@ jobs:
         run: test "$(docker run --rm travelbook:ci id -u)" = "10001"
       - name: The image holds only what the allowlist names (.dockerignore)
         run: |
-          EXPECTED="$(printf '%s\n' .venv deploy manage.py private-media pyproject.toml staticfiles tools travelbook uv.lock)"
+          # ``config`` is the dated model snapshot alone: the application
+          # reads it at start-up (travelbook/gateway/config.py).
+          EXPECTED="$(printf '%s\n' .venv config deploy manage.py private-media pyproject.toml staticfiles tools travelbook uv.lock)"
           ACTUAL="$(docker run --rm travelbook:ci ls -A /app | LC_ALL=C sort)"
           printf 'image /app:\n%s\n' "$ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
           test "$(docker run --rm travelbook:ci ls -A /app/tools)" = "fetch_fonts.py"
+          test "$(docker run --rm travelbook:ci ls -A /app/config)" = "runware_models.json"
           # Nothing of the development tree, no configuration with values.
           docker run --rm travelbook:ci sh -ec 'test ! -e /app/tests && test ! -e /app/docs && test ! -e /app/.env && test ! -e /app/.git'
           # A page needs more than Python: the allowlist takes that in as well.

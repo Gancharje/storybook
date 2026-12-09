@@ -39,9 +39,11 @@ OPERATION = "l5_plan"
 COMMON = "common"
 # The one request of the plan is about the whole trip.
 SELECTOR = "global"
-# Characters of the user message a plan is sent within, at most. The gateway
-# holds the true bound in tokens once the context of the model is verified
-# (PR-07); until then this one keeps a runaway input from being sent.
+# Characters of the user message a plan is sent within, at most. The model
+# the dated snapshot prices for ``l5_plan`` documents a context this bound
+# fits in, with the gateway's estimate (one token per UTF-8 byte, the output
+# bound reserved) beside it -- tests/test_editorial_input.py holds the bound
+# against the snapshot. It keeps a runaway input from being sent.
 INPUT_CHAR_BUDGET = 300_000
 # A text this short is never cut: identifiers, statuses and labels stay.
 KEEP_CHARS = 48

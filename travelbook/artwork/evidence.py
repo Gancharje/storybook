@@ -12,9 +12,11 @@ the way the reference convention meant: it asks the owner of the kind
 module is imported here; what is read is a few named attributes of the record
 its owner returned.
 
-A kind whose model does not exist in a build -- a photo, an answer, a topic,
-until their pull requests land -- cannot be read: its reference is an
-identity and nothing more, and nothing is invented in its place.
+A kind whose model does not exist in a build -- an answer, a topic, until
+their pull requests land -- cannot be read: its reference is an identity and
+nothing more, and nothing is invented in its place. A photo has a model
+since PR-04, and what a request reads of it is its size, its pixels and its
+format.
 """
 
 from __future__ import annotations
@@ -22,6 +24,9 @@ from __future__ import annotations
 from travelbook.core.refs import RESERVED, Ref, resolve
 
 _CLAIM = ("subject_ref", "scope_ref", "predicate", "value", "status")
+# What a photo (trips.Asset) says of itself: its pixels, its size and the
+# format it was decoded as when it was stored.
+_ASSET = ("width", "height", "byte_size", "format")
 _OBJECT = ("asset_ref", "label", "certainty")
 _BOX = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
 _MEMORY = ("event_asset_ids", "context_asset_ids", "visual_constraints", "priority")
@@ -48,7 +53,9 @@ def _box(record: object) -> list[float] | None:
 
 
 def _claims(record: object) -> list[dict] | None:
-    """The claims linked to a memory, as references with their status."""
+    """The claims linked to a memory, as references with their status, in
+    one order -- by reference, never the order the database returned: the
+    order goes into the key material of a request (``artwork.materialize``)."""
     linked = getattr(record, "claims", None)
     if not hasattr(linked, "all"):
         return None
@@ -58,7 +65,7 @@ def _claims(record: object) -> list[dict] | None:
         if facts is None or not hasattr(claim, "pk"):
             return None
         found.append({"ref": f"claim:{claim.pk}", **facts})
-    return found
+    return sorted(found, key=lambda claim: claim["ref"])
 
 
 def facts(ref: Ref, record: object) -> dict | None:
@@ -68,6 +75,8 @@ def facts(ref: Ref, record: object) -> dict | None:
     never a prompt and never an original text."""
     if ref.kind == "claim":
         return _fields(record, _CLAIM)
+    if ref.kind == "asset":
+        return _fields(record, _ASSET)
     if ref.kind == "object":
         found = _fields(record, _OBJECT)
         return None if found is None else found | {"bbox_xyxy": _box(record)}

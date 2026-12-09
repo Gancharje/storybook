@@ -57,7 +57,19 @@ def test_an_entity_the_document_never_declares_is_a_parser_error():
         svg.parse(document)
 
 
-def test_a_prefix_that_is_not_declared_is_an_error_not_a_tag():
+def test_a_prefix_that_is_not_declared_is_a_parse_error_not_a_tag():
     document = "<svg><xlink:href/></svg>"
-    with pytest.raises(ValueError):
+    with pytest.raises(expat.ExpatError):
+        svg.parse(document)
+
+
+def test_a_doctype_is_refused_before_any_of_it_is_read():
+    # A DTD full of entity declarations never gets as far as the entities:
+    # the document type declaration itself is refused.
+    document = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<!DOCTYPE svg [<!ENTITY a short><!ENTITY b &a;&a;><!ENTITY c &b;&b;>]>"
+        '<svg xmlns="http://www.w3.org/2000/svg"><text>&c;</text></svg>'
+    )
+    with pytest.raises(svg.Refused):
         svg.parse(document)

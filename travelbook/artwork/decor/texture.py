@@ -14,9 +14,13 @@ from io import BytesIO
 
 from PIL import Image
 
-# The tile is small on purpose: it is stretched over the slot by the drawing,
-# and its grain must stay fine in print.
+# The tile is small on purpose, and it is never stretched over a slot: it
+# covers a fixed piece of paper at the print scale the contract names for D07
+# (``масштаб печати``, 300 pixels to the inch), and the drawing tiles it. The
+# grain therefore keeps its size on paper whatever the slot is.
 _SIDE = 96
+PPI = 300
+TILE_MM = _SIDE * 25.4 / PPI
 # LCG constants of a classic textbook generator; the seed is part of the look.
 _A, _C, _M, _SEED = 1_103_515_245, 12_345, 2**31, 20_260_107
 _DARK = 0.22  # share of pixels that become grain
@@ -51,4 +55,4 @@ def grain_data_uri() -> str:
     return f"data:image/png;base64,{encoded}"
 
 
-__all__ = ["grain_data_uri", "grain_png_bytes"]
+__all__ = ["PPI", "TILE_MM", "grain_data_uri", "grain_png_bytes"]
