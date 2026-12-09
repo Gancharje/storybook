@@ -124,8 +124,10 @@ def counts(trip) -> tuple[int, ...]:
 
 
 class Photos:
-    """The active photos of the trips of a test: what ``trips.services.assets_ready``
-    returns for a trip (active, normalised, oldest first)."""
+    """A stand-in for ``trips.services.assets_ready``: it holds the photos of
+    a trip as dicts in memory, so that a test of the planner can run without
+    real ``Asset`` rows. The rows of ``trips.Asset`` are what production
+    serves; a test on real rows creates them directly."""
 
     def __init__(self):
         self.by_trip: dict = {}
@@ -159,8 +161,10 @@ class Photos:
         self.by_trip[trip.id].remove(asset)
 
     def install(self, monkeypatch) -> None:
-        """Answer for ``trips.services.assets_ready`` -- that one function. It
-        does not exist on this lane yet (PR-04), so it is raised into being."""
+        """Answer for ``trips.services.assets_ready`` -- that one function,
+        which exists and reads ``Asset`` rows. A test that stands it in for
+        dicts runs its planner without real ``Asset`` rows; a test on real
+        rows does not install this stand-in at all."""
         monkeypatch.setattr(trips_services, "assets_ready", self.ready, raising=False)
 
 

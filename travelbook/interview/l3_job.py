@@ -42,7 +42,7 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Completer, Validator
 from travelbook.interview import l3, planning
 from travelbook.jobs.interface import Handler, Job
-from travelbook.knowledge import grouping
+from travelbook.knowledge import analysis, grouping
 from travelbook.trips import services as trips
 
 # The operations as the runner knows them: the plan of the whole trip, and the
@@ -51,8 +51,9 @@ OPERATION = "l3"
 TARGETED_OPERATION = "l3_targeted"
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
-# How many problems the one repair is handed: the rest waits for the second
-# refusal, whose problems are kept whole for the trip (ADR-0039).
+# How many problems the one repair is handed: a repair that fixes everything
+# it was given has done its work, and the problems of the second refusal are
+# kept for the trip up to ``MAX_KEPT_PROBLEMS`` (ADR-0039).
 MAX_REPAIR_PROBLEMS = 20
 
 
@@ -204,37 +205,44 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     def plan(job: Job) -> Mapping[str, Any]:
         trip = job.trip
         versions = planning.versions_in_force(model_id)
+        # The payload is validated before anything is written: a refused
+        # payload is the caller's mistake, and no failure row is kept for it.
+        # Its message carries none of the payload's text; the names travel in
+        # the details.
+        steps, heroes = _payload_of(job)
+        # A deleted or moved-on trip is refused before the payload is judged
+        # against it: nothing of this refusal is written either.
+        revision = trips.revision_in_force(trip, expected_revision=job.revision)
+        limits = trips.limits_of(trip)
+        if steps > limits.max_system_steps:
+            raise ApiError(
+                "invalid_input",
+                "spent_steps is within the budget of the trip "
+                f"({limits.max_system_steps} steps).",
+                errors.UNPROCESSABLE,
+                {"spent_steps": steps},
+            )
+        ready = {
+            analysis.asset_ref_of(asset) for asset in analysis.active_assets(trip)
+        }  # the same read the snapshot makes
+        unknown = [hero for hero in heroes if hero not in ready]
+        if unknown:
+            raise ApiError(
+                "invalid_input",
+                "selected_heroes names photos of this trip; the ones that are not "
+                "travel in the details.",
+                errors.UNPROCESSABLE,
+                {"selected_heroes": unknown},
+            )
         identity, calls = None, []
         try:
-            steps, heroes = _payload_of(job)
-            # Nothing is paid for a result that could not be written any more.
-            revision = trips.revision_in_force(trip, expected_revision=job.revision)
-            # The payload is validated against the trip: the steps must be
-            # within the budget its revision keeps, and every hero a photo of
-            # the trip -- or 422 and no call.
-            limits = trips.limits_of(trip)
-            if steps > limits.max_system_steps:
-                raise ApiError(
-                    "invalid_input",
-                    "spent_steps is within the budget of the trip "
-                    f"({limits.max_system_steps} steps).",
-                    errors.UNPROCESSABLE,
-                    {"spent_steps": steps},
-                )
-            ready = {f"asset:{asset['id']}" for asset in trips.assets_ready(trip)}
-            unknown = [hero for hero in heroes if hero not in ready]
-            if unknown:
-                raise ApiError(
-                    "invalid_input",
-                    "selected_heroes names photos of this trip; "
-                    + ", ".join(unknown)
-                    + " is not one.",
-                    errors.UNPROCESSABLE,
-                    {"selected_heroes": unknown},
-                )
-            # The barriers of L1 and L2: every active photo analysed, and the
-            # photos grouped as they are now -- or 409 and no call.
             with transaction.atomic():
+                # The reuse block begins with the row lock of the revision: a
+                # trip that was deleted or moved on while this job waited is
+                # refused here, before any reuse or call.
+                revision = trips.revision_in_force(trip, expected_revision=job.revision)
+                # The barriers of L1 and L2: every active photo analysed, and
+                # the photos grouped as they are now -- or 409 and no call.
                 found = planning.snapshot(
                     trip, grouping.versions_in_force(), spent_steps=steps, selected_heroes=heroes
                 )
@@ -244,9 +252,12 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     prompt_version=versions.prompt_version,
                     config_version=versions.config_version,
                 )
-                if again is not None:
-                    # The plan that stands moves the trip out of
-                    # planning_interview on the reuse path too.
+                if again is not None and planning.stale_cause(trip, again) is None:
+                    # The plan that stands is in force: the trip leaves
+                    # planning_interview on the reuse path too. A plan that is
+                    # out of force is replaced, never reused -- the run goes
+                    # on to the call below, and the writer computes the
+                    # replacement under its lock.
                     planning.complete(trip)
                     return _result(again, True)
             call = found.call()
