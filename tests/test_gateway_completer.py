@@ -1501,13 +1501,45 @@ def test_a_row_settled_between_the_reserve_and_the_request_is_not_asked(snapshot
             )
 
     script = Scripted(answer(GOOD))
+    guard = Settling()
     with pytest.raises(ApiError) as caught:
-        asking(script, Settling())(review(), trip=trip, schema="l5_review", job=job)
+        asking(script, guard)(review(), trip=trip, schema="l5_review", job=job)
 
-    assert caught.value.code == "outcome_unknown"
+    error = caught.value
+    # The verdict of a row not ours to ask: of unknown fate, 504, and the
+    # runner does not ask the job again on its own (PR-06).
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
     assert script.requests == []  # no request was sent on a row not ours
     (row,) = rows()
     assert row.status == "failed"  # it keeps the settlement the other settler wrote
+    assert row.started_at is None  # and the start write wrote nothing
+    assert guard.outcomes == []  # nothing was settled twice, and the guard told once
+
+
+@pytest.mark.django_db
+def test_a_fault_that_is_not_the_validator_s_is_not_a_validator_fault(snapshot, trip, monkeypatch):
+    """(PR-06) The label of the fault names its cause: a fault of the
+    attempt that is not the validator's is settled unknown and raised as
+    ``outcome_unknown`` -- never ``validator_fault`` -- and the caller's
+    error is chained to it: the fault keeps its own cause."""
+    job = a_job(trip)
+    fault = RuntimeError("the reading of the answer blew up")
+
+    def broken(response, schema):
+        raise fault
+
+    monkeypatch.setattr(completer, "judge", broken)
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script, Guard())(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
+    assert error.__cause__ is fault  # chained: the fault keeps its own cause
+    assert error.details["model_call_id"] == str(rows()[-1].id)
+    (row,) = rows()
+    assert (row.status, row.error_category) == ("unknown", "internal")
+    assert row.actual_cost_usd is None  # the answer cost nothing that is known
 
 
 # --- The guard of PR-07 --------------------------------------------------------------------
