@@ -651,9 +651,10 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
     whether it is still about the photos the trip has now, the budget, the
     two orders and the funnels by their local IDs, and the last failure if it
     is newer than the plan. A plan that a command of the person named is out
-    of force with the cause ``corrected`` (Q9). Reads only; a trip that is not
-    grouped as it is now has a plan in no force, and says so under
-    ``grouping``."""
+    of force with the cause ``corrected`` (Q9), and the overview answers that
+    plan's own fields (L7) -- the plan the person's command took out of force,
+    not the newest one. Reads only; a trip that is not grouped as it is now
+    has a plan in no force, and says so under ``grouping``."""
     held = _matching(trip, versions)
     newest = latest(trip)
     payload: dict[str, Any] = {
@@ -679,7 +680,7 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
     plan = held[1] if held is not None else None
     named = plan is not None and plan.id in named_plans(trip)
     in_force_now = plan is not None and not named
-    if not in_force_now:
+    if not in_force_now and not named:
         plan = newest
     funnels = list(plan.funnels.order_by("position"))
     payload.update(

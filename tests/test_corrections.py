@@ -651,6 +651,35 @@ def test_a_plan_citing_a_memory_of_a_corrected_answer_is_out_of_force(fresh):
     assert planning.in_force(book.trip) is None
 
 
+def test_the_overview_of_a_named_plan_names_the_named_plan(fresh):
+    """A named plan that is not the newest accepted one is described by its
+    own fields (L7): the plan_id, the revision it was made in and the scopes
+    are the named plan's, with the cause ``corrected`` -- not the newest's."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    memory, plan = a_memory_plan(book)
+    versions = planning.versions_in_force()
+    revision = book.trip.revisions.get(number=book.trip.current_revision)
+    Plan.objects.create(
+        trip=book.trip,
+        revision=revision,
+        status="accepted",
+        input_hash="f" * 64,
+        model_call_ids=[str(uuid.uuid4())],
+        model_id="test-model",
+        prompt_version="a" * 64,
+        config_version="b" * 64,
+    )
+    correct(book, memory_ref(memory))
+    said = planning.overview(book.trip, versions)
+    assert said["state"] == "stale"
+    assert said["cause"] == "corrected"
+    assert said["plan_id"] == str(plan.id)
+    assert said["made_in_revision"] == plan.revision.number
+    assert "m01" in {scope["local_id"] for scope in said["scopes"]}
+
+
 def test_a_plan_a_command_named_is_never_reused(fresh):
     """A second output of L3 for the same input finds no plan to reuse: the
     one that stood was named, and the store allows no second accepted plan for
