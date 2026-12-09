@@ -60,9 +60,14 @@ CONTENT_TYPES = frozenset(registry.entries()) - {
     "D07",
     "D08",
 }
-OPTIONAL_TYPES = frozenset(
-    component_type for component_type, rule in catalog_rules.rules().items() if rule.optional
-)
+# The types a book may go without: the note and meta texts (T02, T09) and
+# the art- and data-gated V05, V06, V11, V12, I06. The catalogue named them
+# ``optional`` once; PR-19's final rules name no type optional of its own
+# ("no type is required or optional of its own", ADR-0048) -- whether a book
+# may go without a type is the chosen variant's business, so the set is
+# pinned here. The assertions below still run against the live library: a
+# lost choice or a changed slot fails them.
+OPTIONAL_TYPES = frozenset({"T02", "T09", "V05", "V06", "V11", "V12", "I06"})
 DETERMINISTIC_TYPES = frozenset(RENDERERS) | frozenset(
     component_type
     for component_type, rule in catalog_rules.rules().items()
@@ -1389,7 +1394,11 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
             {
                 "subject_ref": "asset:album",
                 "claim_ref": claim,
-                "text": "Здесь вода была холоднее всякого воображения.",
+                # The final renderer of PR-21 lays the callout out with the
+                # box's own budget and refuses a label that does not fit it;
+                # at 100x24 two lines fit (the bound the matcher of PR-26
+                # owns), so the sample note is the two-line one.
+                "text": "Вода была холоднее всякого воображения.",
             },
         ),
         (
@@ -1670,10 +1679,14 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
                     f"decor:{template_id}.{decoration.id}",
                 )
                 z = DECORS[decoration.decor_type].z_order
-                graphic = placement(decoration.decor_type, slot, z, None)
+                # The stamp draws its template's word, per language -- the
+                # producer that reads the template record hands it (PR-28);
+                # the test stands in for it, as PR-21's own tests do.
+                inscription = "Прага" if decoration.decor_type == "D05" else None
+                graphic = placement(decoration.decor_type, slot, z, None, inscription=inscription)
                 assert graphic.svg, (template_id, decoration.id)
                 with pytest.raises(Refusal):
-                    placement(decoration.decor_type, slot, z + 1, None)
+                    placement(decoration.decor_type, slot, z + 1, None, inscription=inscription)
                 placed[(template_id, decoration.id)] = z
     # what is measured, per slot (the fifth round's N9): the placed keys
     # against the library's typed decor slots, each with the catalogue's z
@@ -1695,7 +1708,9 @@ def _ink_of(element, inherited_stroke=None):
     points of a path, the edges of a line, and -- read since the fourth
     review (K6, they were a blind spot: the seal, the ribbon folds, the
     arrow head and the divider's diamond are polygons) -- the closed edges
-    of a polygon and the open edges of a polyline. Every edge is a centre
+    of a polygon and the open edges of a polyline; since the catch-up onto
+    the merged PR-21, the glyph box of a ``text`` element (the stamp's
+    word, the box the drawing itself measures). Every edge is a centre
     line; the stroke width is judged by ``_edges_cross_slot``, and may
     live on a parent group, so it is inherited. The strict reader expands
     namespaces, so the attributes are read under their local names. A tag
@@ -1762,6 +1777,21 @@ def _ink_of(element, inherited_stroke=None):
         points.extend(zip(nums[0::2], nums[1::2], strict=False))
     elif tag == "image":
         regions.append((number("x"), number("y"), number("width"), number("height")))
+    elif tag == "text":
+        # The stamp's word (the final D05 draws it): real ink, judged by the
+        # box the drawing itself measures -- the advance of the string in
+        # the pinned font, eight tenths of a size above the baseline to two
+        # tenths below it.
+        from travelbook.artwork.graphics.measure import text_width
+
+        size = number("font-size")
+        content = "".join(element.itertext())
+        width = text_width(content, size, bold=attrs.get("font-weight") == "bold")
+        left = (
+            number("x")
+            - {"start": 0.0, "middle": width / 2, "end": width}[attrs.get("text-anchor", "start")]
+        )
+        regions.append((left, number("y") - size * 0.8, width, size))
     else:
         raise AssertionError(f"the ink reader does not know the tag {tag!r}")
     return edges, regions, points, stroke
@@ -1872,7 +1902,9 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                 found = DECORS[decoration.decor_type]
                 w, h = zone.w, zone.h
                 document = Document(w, h)
-                found.draw(document, w, h)
+                # the stamp draws its word; the test stands in for it (the
+                # producer that reads the template record hands the real one)
+                found.draw(document, w, h, "Прага" if decoration.decor_type == "D05" else None)
                 root = parse_svg(document.finish(decor=found.id, z=decoration.z_index).svg)
                 ink_edges, ink_regions, ink_points = _document_ink(root, zone)
                 for variant_id in choice_ids(template):
