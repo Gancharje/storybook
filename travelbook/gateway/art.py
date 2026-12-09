@@ -522,14 +522,16 @@ class _ArtRoad:
                     response.content, width=draft.width, height=draft.height
                 )
             except _Refused as refused:
-                # The picture was made and billed; it is refused here and
-                # stored nowhere. The call stays what it was: succeeded,
-                # at the cost the provider reported.
+                # The picture was made and billed; it is refused here, stored
+                # nowhere, and it is never the standing result of the call
+                # (ruling 6): failed, of an output this build cannot accept,
+                # at the cost the provider reported -- or, when the provider
+                # named none, of no known cost, its estimate held.
                 self._end(
                     call,
                     started,
-                    Status.SUCCEEDED,
-                    "",
+                    Status.FAILED,
+                    ErrorCategory.INVALID_OUTPUT,
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
@@ -753,14 +755,16 @@ class _ArtRoad:
         try:
             picture, facts = read_output(response.content, width=width, height=height)
         except _Refused as refused:
-            # The picture was made and billed; it is refused here and stored
-            # nowhere. The attempt keeps what it was: succeeded, at the cost
-            # the provider reported.
+            # The picture was made and billed; it is refused here, stored
+            # nowhere, and it is never the standing result of the call
+            # (ruling 6): failed, of an output this build cannot accept, at
+            # the cost the provider reported -- or, when the provider named
+            # none, of no known cost, its estimate held.
             self._end(
                 row,
                 started,
-                Status.SUCCEEDED,
-                "",
+                Status.FAILED,
+                ErrorCategory.INVALID_OUTPUT,
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
