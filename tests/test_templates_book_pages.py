@@ -1078,11 +1078,13 @@ def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
             found = []
             for template in records:
                 flat = {
-                    variant_id: geometry_signature([
-                        slot
-                        for page in range(template.page_count)
-                        for slot in template.variant_slots(variant_id, page=page)
-                    ])
+                    variant_id: geometry_signature(
+                        [
+                            slot
+                            for page in range(template.page_count)
+                            for slot in template.variant_slots(variant_id, page=page)
+                        ]
+                    )
                     for variant_id in choice_ids(template)
                 }
                 names = sorted(flat)
@@ -1464,7 +1466,7 @@ def _typed_decor_groups(template, page):
             lines.setdefault((decoration.decor_type, decoration.kind), []).append(decoration)
             continue
         groups.append((decoration, decoration.rect))
-    for (decor_type, _kind), members in lines.items():
+    for (_decor_type, _kind), members in lines.items():
         xs = [v for d in members for v in (d.rect.x, d.rect.right)]
         ys = [v for d in members for v in (d.rect.y, d.rect.bottom)]
         zone = Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
@@ -1522,30 +1524,34 @@ def _ink_of(element):
     if tag == "rect":
         x, y, rw, rh = number("x"), number("y"), number("width"), number("height")
         if attrs.get("fill") == "none":
-            edges.extend([
-                (x, y, x + rw, y),
-                (x, y + rh, x + rw, y + rh),
-                (x, y, x, y + rh),
-                (x + rw, y, x + rw, y + rh),
-            ])
+            edges.extend(
+                [
+                    (x, y, x + rw, y),
+                    (x, y + rh, x + rw, y + rh),
+                    (x, y, x, y + rh),
+                    (x + rw, y, x + rw, y + rh),
+                ]
+            )
         else:
             regions.append((x, y, rw, rh))
     elif tag == "circle":
         cx, cy, r = number("cx"), number("cy"), number("r")
         if attrs.get("fill") == "none":
-            edges.extend([
-                (cx - r, cy - r, cx + r, cy - r),
-                (cx - r, cy + r, cx + r, cy + r),
-                (cx - r, cy - r, cx - r, cy + r),
-                (cx + r, cy - r, cx + r, cy + r),
-            ])
+            edges.extend(
+                [
+                    (cx - r, cy - r, cx + r, cy - r),
+                    (cx - r, cy + r, cx + r, cy + r),
+                    (cx - r, cy - r, cx - r, cy + r),
+                    (cx + r, cy - r, cx + r, cy + r),
+                ]
+            )
         else:
             regions.append((cx - r, cy - r, 2 * r, 2 * r))
     elif tag == "line":
         edges.append((number("x1"), number("y1"), number("x2"), number("y2")))
     elif tag == "path":
         nums = [float(part) for part in re.findall(r"-?\d+\.?\d*", attrs.get("d", ""))]
-        points.extend(zip(nums[0::2], nums[1::2]))
+        points.extend(zip(nums[0::2], nums[1::2], strict=False))
     elif tag == "image":
         regions.append((number("x"), number("y"), number("width"), number("height")))
     return edges, regions, points
@@ -1612,9 +1618,7 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                         )
                         for x1, y1, x2, y2 in edges
                     )
-                    ink_regions.extend(
-                        (zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions
-                    )
+                    ink_regions.extend((zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions)
                     ink_points.extend((zone.x + px, zone.y + py) for px, py in points)
                 for variant_id in choice_ids(template):
                     for slot in template.variant_slots(variant_id, page=page.index):
@@ -1641,5 +1645,3 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                                 slot.rect.x < point[0] < slot.rect.right
                                 and slot.rect.y < point[1] < slot.rect.bottom
                             ), (template_id, page.index, decoration.id, slot.id, point)
-
-

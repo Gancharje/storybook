@@ -992,8 +992,7 @@ def _template_problems(
                         refuse(
                             "same_asset_needs_window",
                             f"{at}.same_asset_as",
-                            f"same_asset_as names {target!r}, which carries no "
-                            "source_window",
+                            f"same_asset_as names {target!r}, which carries no source_window",
                         )
             if slot.takes_role("caption"):
                 if slot.same_subject_as is None:
@@ -1048,8 +1047,7 @@ def _template_problems(
                 refuse(
                     "decor_z_missing",
                     f"{at}.z_index",
-                    f"the rule {decoration.id!r} names no decoration type and authors "
-                    "no z_index",
+                    f"the rule {decoration.id!r} names no decoration type and authors no z_index",
                 )
             if decoration.decor_type is not None and decoration.decor_type not in DECOR_TYPES:
                 refuse(

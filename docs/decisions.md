@@ -1589,9 +1589,11 @@ where it disagrees with the card.
    caption) -- each with its own continuation slot, the V01/A08 precedent
    of two whole layouts. S08 is the second spread of the library: verso
    title and story, recto a full-height context photo (`context_photo`,
-   the label riding the lower edge with permit and z 11, the golden S03
-   pattern) or a labeled generated scene (`scene`); the spread counts two
-   pages. I02P takes I04, I07 and I09 in one 124x124 band at 1:1, inside
+   its caption on paper below it, as the golden S02 keeps) or a labeled
+   generated scene (`scene`, the template's label riding the lower edge
+   with permit, the golden S03 pattern); the spread counts two pages.
+   (The third round moved the context caption off the photo; the first
+   text here named the riding-caption reading -- superseded.) I02P takes I04, I07 and I09 in one 124x124 band at 1:1, inside
    all three contracts at once. I03P declares three whole variants:
    `palette` (source photo, measured palette band of 5.43:1 inside
    4:1-6:1, the sensory note), `callout` (subject, caption, callout bound
@@ -1605,14 +1607,15 @@ where it disagrees with the card.
    pull phrase; `with_quote` adds a final quote band), P03 service
    (colophon or imprint line), P04 padding (the empty `padding` choice the
    schema names a padding page, beside a `note` choice), P05 panorama: one
-   V07 scene bound across the fold as two same-subject halves, each page
-   stopping at the shared margin (nothing printed within 14 mm of the
-   fold), the combined band 304x108 inside the 2:1-4:1 of the V07
-   contract, the verso meta line gated in `with_meta`.
-2. Coverage is derived, not claimed. The report tool
-   (`tests/tools/coverage_report.py`) prints one line per type -- the
-   slots that take it and the variants that omit it -- from the library at
-   run time; its output is committed evidence. All 31 content types reach
+   V07 scene through two authored windows (rewritten in the third
+   round, superseding the same-subject-halves reading of this
+   paragraph; the amendment below carries the windows and the crop
+   record).
+2. Coverage is derived, not claimed. The report tool (since the third
+   round `tests/tools/slot_coverage.py`, printing the lines of the
+   production module `travelbook/publishing/slot_coverage`) prints one
+   line per type -- the slots that take it and the variants that omit
+   it -- from the library at run time; its output is committed evidence. All 31 content types reach
    a slot; the eight D01-D08 decorations are template-owned drawings (the
    loader refuses them as accepted pairs) and their kind vocabulary and
    placements are authored in PR-26. Art-gating is structural: a choice
@@ -1746,3 +1749,53 @@ records commit).** The review's rulings G1-G9 bind this record.
    contract's type for a confirmed place, with T02 recorded as the spec's
    fallback; M01 and D01P carry three-line title bands while I02P and
    I03P keep two lines, recorded here.
+
+**Amendment (the third round, after the second independent review).**
+Rulings J1-J8 of `zcode-env/reviews/pr-25-review-v2.md` bind this record;
+the correction of the Lead: `publishing` MAY import `artwork` -- what the
+architecture table forbids is the other way.
+
+1. Who owns the layer of a decoration: THE CATALOGUE. PR-21's rule stands
+   ("the z-orders are fixed and unique"), so a typed decor slot authors no
+   `z_index` -- the loader refuses an authored one (`decor_z_authored`)
+   and reads the layer from `travelbook.artwork.decor`
+   (D01 30, D02 31, D03 40, D04 45, D05 20, D06 50, D07 10, D08 35); an
+   untyped rule must still author its z (`decor_z_missing`). The templates
+   are made true under the catalogue's z: the frame of S08 is its ruled
+   rectangle [18.8, 62.8, 161.2, 217.2], authored as the four border
+   lines, 3.2 mm clear of the story it surrounds (the drawn inner
+   hairline of PR-21 stays 0.6 mm outside the story column); the slots of
+   P01 sit above its D07 texture at z 12; the dividers, the dashes, the
+   stamp, the ribbon, the arrow and the medallion cross no slot, and the
+   drawn INK of every typed decor slot, through PR-21's own drawing
+   functions, is proved outside every slot of every variant -- the
+   texture excepted, named: it is the one decoration the catalogue puts
+   beneath the slots it backs.
+2. The panorama's crop record (J4). `windows` shows the source 332x108 mm
+   (implied aspect 3.07:1) and needs originals of at least 3921x1276 px
+   at 300 ppi; `whole` shows 304x108 mm (implied aspect 2.81:1) and needs
+   at least 3590x1276 px. At the ends of V07's contract range `cover`
+   keeps 70.4% of each window's width at a 2:1 source and 35.2% at 4:1 --
+   for `windows` that is 32.2% and 16.1% of the whole source; at the
+   implied aspect there is no crop. By authoring, only the 28 mm fold
+   strip (8.4% of the `windows` source) is shown on no page; `whole`
+   shows the complete source with the centre line in the fold. The loader
+   keeps checking the implied aspect against the type's range and never
+   the asset; the real crop and each protected subject inside its window
+   (spec/04 line 38) is the matcher's of PR-26, with a 2:1 test.
+3. The truth about the decoration gates (J8 2): D05 on the service page
+   and D07 on the opening page print in EVERY book (spec/04 line 39:
+   opening, closing and service appear exactly once) -- the catalogue's
+   optional flag makes them optional types, not optional placements. The
+   genuinely optional placements are the ribbon of the padding page
+   (parity may need it) and the dotted line of the panorama (only when a
+   V07 exists). The test fails when an optional decoration moves onto a
+   page every book holds.
+4. A binding is two windows on one asset: `same_asset_as` names only a
+   slot that carries a `source_window`, and a bound slot carries one --
+   refused otherwise (`same_asset_needs_window`, two fixtures).
+5. The `places_only` choice of M01 (one T09 line, about 140 mm blank
+   beneath the title) is recorded for PR-26's fill bound; I05's contract
+   names no aspect ("геометрия слота"), so its 100x24 slot on I03P has no
+   contract minimum to miss, and the two-shape contract of I08 ("3:1 или
+   1:2") is met by the slot's exact 1:2.

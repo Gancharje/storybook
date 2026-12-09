@@ -113,19 +113,39 @@ claim, no bleed or printer profile).
 ## The cover slots and their worst-case crops
 
 The share of a source a subject-safe cover crop may cut, worst case per
-slot (a 3:2 landscape and a 3:4 portrait source):
+slot (a 3:2 landscape and a 3:4 portrait source). The `contain` slots cut
+nothing: D01P's photo cells (72×90 and 74×100) and every collection and
+map cell are `contain`.
 
 | Slot | Aspect | 3:2 cut | 3:4 cut |
 |---|---|---|---|
 | S08 `context` 132×142 | 0.93 | 38.0% | 19.3% |
 | I03P `source` 152×84 | 1.81 | 17.1% | 58.5% |
 | I03P `subject` 152×126 | 1.21 | 19.6% | 37.8% |
-| D01P `photo` 72×90 | 0.80 | 46.7% | 6.3% |
-| D01P `photo1`/`photo2` 74×100 | 0.74 | 50.7% | 1.3% |
-| P05 `pan_left`/`pan_right` (windows) | 1.41 window; implied source 3.07 | 54.2% by authoring: the other page's half and the fold strip are shown on no page | — |
-| P05 `pan_left_full`/`pan_right_full` (whole) | 1.41 window; implied source 2.81 | 0%: the whole source is shown, the binding overlays the centre | — |
 
-## Commands and results (the second round)
+## The panorama's crop record (review v2, J4)
+
+Both P05 choices are `cover` inside an authored window of one source:
+
+- `windows`: the source spans 332×108 mm — implied aspect **3.07:1**;
+  originals of at least **3921×1276 px** at 300 ppi. By authoring, only
+  the 28 mm fold strip — **8.4 %** of the source — is shown on no page;
+  each window shows 45.8 % of it.
+- `whole`: the source spans 304×108 mm — implied aspect **2.81:1**;
+  originals of at least **3590×1276 px** at 300 ppi. The complete source
+  is shown; the centre line lands in the fold, so the matcher of PR-26
+  chooses `whole` only for an asset with no protected subject near the
+  centre.
+
+At the ends of V07's contract range (`travelbook/catalog`, read by the
+loader) `cover` keeps, of each window's width, 70.4 % at a 2:1 source and
+35.2 % at 4:1 — for `windows` that is 32.2 % and 16.1 % of the whole
+source, for `whole` 70.4 % and 35.2 % of it. At the implied aspects there
+is no crop. The loader checks the implied aspect against the type's range
+and never the asset (it knows none); the real crop and each protected
+subject inside its window (spec/04 line 38) is the matcher's of PR-26.
+
+## Commands and results (the third round)
 
 From the working copy, fonts at `lanes/W25/.fonts`, one pytest process at
 a time:
@@ -136,13 +156,16 @@ a time:
   tests/test_templates_contact_sheet.py
   tests/test_templates_reference_render.py tests/test_artwork.py
   tests/test_architecture.py tests/test_contracts.py -q` — 619 passed,
-  exit 0 (the review's own command).
+  exit 0 (the review's own command; the third round ends with the same
+  battery green on its own head).
 - `python -m ruff check .` — exit 0; `python -m ruff format --check .` —
   exit 0.
 - `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
   --dry-run` — "No changes detected", exit 0.
 - `python -I tools/test_check_engineering_kit.py` — OK, exit 0;
   `python -I tools/check_engineering_kit.py .` — PASS.
+- `python -m tests.tools.slot_coverage | diff -
+  docs/evidence/pr-25/coverage-report.txt` — no difference.
 - Full suite: not run locally, for CI (the rule change of 2026-12-08
   22:10).
 
