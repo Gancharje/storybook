@@ -112,6 +112,9 @@ case "$mode" in
         ;;
     backup)
         [ -n "$image_before" ] || die "web is not running: there is nothing here to back up"
+        # A refusal the code can foresee comes before the stop (ruling Y1): a
+        # run with no target off the host and no --no-copy stops nothing.
+        if [ "$copy" = yes ]; then refuse_without_target; fi
         # The application counts as stopped from here: the stop of the worker
         # waits for its running job, and an interruption in that wait must
         # still end in the EXIT trap starting it again (found by the review).

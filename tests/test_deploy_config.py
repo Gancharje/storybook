@@ -1694,6 +1694,55 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
     assert "could not be copied" in refused_copy.stderr
 
 
+def test_a_backup_never_reuses_a_name_and_refuses_before_it_stops(tmp_path):
+    """Ruling Y1 (the red ``test`` job of CI): two backups in one second made
+    two sets under one name, and the second failed at the pack -- after it had
+    stopped web and worker. A name is never reused: a set whose name is taken
+    packs under the next free one, and a refusal the code can foresee (no
+    target off the host, copy not waived) comes before the stop. The stamp of
+    the capture is fixed by a stand-in for ``date``, so the collision is
+    forced and not raced against the clock."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    backups = tmp_path / "backups"
+    backups.mkdir(exist_ok=True)
+    prepared = backups / "travelbook-20261209T121958Z.tar.enc"
+    prepared.write_bytes(os.urandom(256))
+    date_stand_in = f"""
+if [ "$*" = "-u +%Y%m%dT%H%M%SZ" ]; then printf '%s\\n' "${{FAKE_STAMP:-20261209T121958Z}}"; exit 0; fi
+exec "{shutil.which("date") or "/usr/bin/date"}" "$@"
+"""
+    environment = stand_in_path(
+        tmp_path, {"date": date_stand_in}, {**environment, "REAL_DATE": shutil.which("date")}
+    )
+
+    refused = run_bash("deploy/backup.sh", environment=environment, timeout=420)
+    assert refused.returncode == 1, refused.stderr
+    assert "TRAVELBOOK_BACKUP_TARGET is not set" in refused.stderr
+    # The refusal came before the stop: the code could see that this run could
+    # never copy anywhere, and no web or worker was stopped for it.
+    calls = docker_calls(Path(environment["CALL_LOG"]))
+    assert not [line for line in calls if " stop " in line], calls
+
+    sealed = run_bash("deploy/backup.sh", "--no-copy", environment=environment, timeout=420)
+    assert sealed.returncode == 0, sealed.stderr
+    # The path the script prints takes the form of the shell; the files are
+    # asked of the directory of the test.
+    printed = sealed.stdout.strip().splitlines()[-1]
+    assert printed.endswith("/backups/travelbook-20261209T121958Z-2.tar.enc"), printed
+    archive = backups / "travelbook-20261209T121958Z-2.tar.enc"
+    assert archive.is_file() and archive.with_name(archive.name + ".sha256").is_file()
+    assert prepared.is_file()
+    # Both sets got their own name, and the set was sealed and removed.
+    names = sorted(path.name for path in backups.glob("*.tar.enc"))
+    assert names == [
+        "travelbook-20261209T121958Z-2.tar.enc",
+        "travelbook-20261209T121958Z.tar.enc",
+    ], names
+    assert not list(backups.glob(".set-*")), "the sealed set stayed behind"
+    calls = docker_calls(Path(environment["CALL_LOG"]))
+    assert [line for line in calls if " stop " in line], calls
+
+
 def test_the_operator_settings_are_read_but_do_not_override_the_caller(tmp_path):
     """Found by the review: a manual backup ignored operator.env and stayed on
     the host without anybody deciding so. The file is read by a manual run the

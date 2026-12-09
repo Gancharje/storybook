@@ -575,6 +575,29 @@ backup_directory() {
 # backups, named so that only these scripts remove it.
 new_set_directory() { mktemp -d "$TRAVELBOOK_BACKUP_DIR/.set-XXXXXXXX"; }
 
+# The archive of a set never takes a name that is on the disk already (ruling
+# Y1: two backups in one second made two sets under one name, and the second
+# failed at the pack): the first free of the plain name and the numbered
+# suffixes. One rule, asked by the capture (so the name is known before the
+# application is stopped) and by the pack (so nothing is ever overwritten).
+next_free_archive_name() { # $1 = the name the set would take
+    local candidate="$1" stem="${1%.tar.enc}" n=2
+    while [ -e "$TRAVELBOOK_BACKUP_DIR/$candidate" ]; do
+        candidate="$stem-$n.tar.enc"
+        n=$((n + 1))
+    done
+    printf '%s\n' "$candidate"
+}
+
+# The guard of a run that would copy: without a target off the host and
+# without --no-copy, the backup would stay here and be lost with the host.
+# backup_copy refuses as well; this one is asked BEFORE the application is
+# stopped, so a run the code can see is impossible stops nothing (ruling Y1).
+refuse_without_target() {
+    [ -n "$TRAVELBOOK_BACKUP_TARGET" ] ||
+        die "TRAVELBOOK_BACKUP_TARGET is not set: this backup is refused because it would stay on this host and be lost with it. Set the target in $TRAVELBOOK_OPERATOR_FILE (docs/runbook.md, step 8), or run deploy/backup.sh --no-copy on purpose"
+}
+
 # ---- Backups ------------------------------------------------------------------
 #
 # A backup set is a directory that holds:
@@ -664,10 +687,13 @@ remove_set_directory() {
 # Reads the database and the private files into $1, an empty directory, with
 # the image $2 for the files. Web and worker must be stopped: nothing is
 # written between the two reads. The set is complete when ``seal_backup`` has
-# written its sums.
+# written its sums. Everything the code can know before the stop is known
+# before it (ruling Y1): the stamp, the free name of the archive, and the
+# directory of the set -- the caller asked the target off the host already.
 backup_capture() {
-    local work="$1" image="$2" stamp
+    local work="$1" image="$2" stamp archive_name
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    archive_name="$(next_free_archive_name "travelbook-$stamp.tar.enc")"
     say "reading the database"
     compose exec -T postgres pg_dump --username "$DATABASE_USER" --dbname "$DATABASE" --format=custom \
         >"$work/database.dump" || die "the database could not be read: is the stack running?"
@@ -676,7 +702,8 @@ backup_capture() {
         -cf - . >"$work/media.tar"
     applied_migrations >"$work/migrations.txt"
     row_counts "$DATABASE" >"$work/tables.txt"
-    printf 'created=%s\nimage=%s\n' "$stamp" "$(state_read current IMAGE)" >"$work/manifest.txt"
+    printf 'created=%s\nimage=%s\narchive=%s\n' "$stamp" "$(state_read current IMAGE)" \
+        "$archive_name" >"$work/manifest.txt"
     say "captured at $stamp (web and worker were stopped for the reading)"
 }
 
@@ -739,12 +766,17 @@ backup_verify() {
 # Packs a verified set into an authenticated encrypted archive and removes the
 # set. Prints the path of the archive. $1 = the directory.
 backup_pack() {
-    local work="$1" created archive iv digest digest_file
+    local work="$1" created archive_name archive iv digest digest_file
     check_set_directory "$work"
     created="$(sed -n 's/^created=//p' "$work/manifest.txt")"
     [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
-    archive="$TRAVELBOOK_BACKUP_DIR/travelbook-$created.tar.enc"
-    [ ! -e "$archive" ] || die "$archive exists already"
+    # The name the capture chose (before it stopped the application); a set
+    # from before that change carries no name and takes the plain one. The
+    # next free name is asked once more: nothing is ever overwritten (Y1).
+    archive_name="$(sed -n 's/^archive=//p' "$work/manifest.txt")"
+    [ -n "$archive_name" ] || archive_name="travelbook-$created.tar.enc"
+    archive_name="$(next_free_archive_name "$archive_name")"
+    archive="$TRAVELBOOK_BACKUP_DIR/$archive_name"
     encryption_options
     partial_archive="$archive.tmp"
     # The archive is streamed: tar into the cipher into ``.tmp`` -- the
@@ -788,7 +820,7 @@ backup_pack() {
         { rm -f -- "$partial_archive"; die "the archive could not be authenticated"; }
     mv -f -- "$partial_archive" "$archive"
     partial_archive=""
-    (cd "$TRAVELBOOK_BACKUP_DIR" && sha256sum "travelbook-$created.tar.enc" >"$archive.sha256")
+    (cd "$TRAVELBOOK_BACKUP_DIR" && sha256sum "$archive_name" >"$archive.sha256")
     remove_set_directory "$work"
     printf '%s\n' "$archive"
 }
@@ -827,9 +859,7 @@ backup_copy() {
         say "not copied off the host on this run"
         return 0
     fi
-    if [ -z "$TRAVELBOOK_BACKUP_TARGET" ]; then
-        die "TRAVELBOOK_BACKUP_TARGET is not set: this backup is refused because it would stay on this host and be lost with it. Set the target in $TRAVELBOOK_OPERATOR_FILE (docs/runbook.md, step 8), or run deploy/backup.sh --no-copy on purpose"
-    fi
+    refuse_without_target
     require_programs rsync
     target="${TRAVELBOOK_BACKUP_TARGET%/}/"
     local -a rsync_options=(--archive --checksum)
