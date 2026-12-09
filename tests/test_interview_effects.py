@@ -16,6 +16,7 @@ from functools import partial
 import pytest
 from django.contrib.auth import get_user_model
 
+from tests.l3 import MODEL as L3_MODEL
 from tests.l3 import PROVENANCE, visual
 from tests.l3 import option as drafting
 from tests.test_interview_kit import (
@@ -38,9 +39,11 @@ from tests.test_interview_kit import (
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
-from travelbook.interview import rules
+from travelbook.core.refs import Ref
+from travelbook.interview import l3, planning, rules
 from travelbook.interview import services as interview
-from travelbook.interview.models import Answer
+from travelbook.interview.models import Answer, Funnel, Plan, QuestionVariant, Stage
+from travelbook.knowledge import grouping
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import (
@@ -76,6 +79,65 @@ def staged(book, funnel: dict, *options) -> None:
     ``options`` and only them."""
     funnel["steps"][0]["variants"][0]["options"] = list(options)
     book.plan(funnel, active=[funnel["local_id"]])
+
+
+def hand_written(book, funnel: dict, *options) -> Plan:
+    """The rows of one funnel written as the trip's plan by hand, with the
+    input and the versions in force, so that the barrier takes the plan: the
+    state the session's own scope gate exists for, since a plan row is never
+    assumed to be what the validation of an output would have written."""
+    versions = l3.Versions.current(L3_MODEL)
+    found = planning.snapshot(book.trip, grouping.versions_in_force())
+    plan = Plan.objects.create(
+        trip=book.trip,
+        revision=trips.revision_in_force(book.trip),
+        status="accepted",
+        input_hash=found.input_hash(),
+        model_call_ids=[str(uuid.uuid4())],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+        active_order=[funnel["local_id"]],
+        backlog_order=[],
+    )
+    row = Funnel.objects.create(
+        trip=book.trip,
+        revision=plan.revision,
+        plan=plan,
+        local_id=funnel["local_id"],
+        scope_kind=funnel["scope_kind"],
+        scope_ref=str(Ref.parse(funnel["scope_ref"])),
+        title=funnel["title"],
+        information_goal=funnel["information_goal"],
+        position=0,
+    )
+    for step in funnel["steps"]:
+        stage = Stage.objects.create(
+            trip=book.trip,
+            revision=plan.revision,
+            funnel=row,
+            stage=step["stage"],
+            question=step["variants"][0]["question"] or "",
+        )
+        for place, variant in enumerate(step["variants"]):
+            if step["stage"] == 1 and place == 0 and options:
+                variant = {**variant, "options": list(options)}
+            QuestionVariant.objects.create(
+                trip=book.trip,
+                revision=plan.revision,
+                funnel=row,
+                stage=stage,
+                position=place,
+                local_id=variant["id"],
+                guard_option_ids=list(variant["guard_option_ids"]),
+                kind=variant["kind"],
+                question=variant["question"] or "",
+                options=list(variant["options"]),
+                photo_ids=list(variant["photo_ids"]),
+                photo_context_only=variant["photo_context_only"],
+                next_stage=variant["next_stage"],
+            )
+    return plan
 
 
 def food(book) -> dict:
@@ -238,26 +300,35 @@ def test_a_context_only_frame_is_marked_and_makes_no_hero(book):
 
 
 def test_options_of_a_photo_variant_cannot_be_chosen(book):
-    """N11: the plan may carry options on a variant that shows photos (the
-    refusal of the plan itself is PR-10's), and the interview stores nothing
-    for one chosen -- the photo is the whole answer to that stage, and the
-    photo alone is taken as it was."""
+    """N11: the photo is the whole answer to a stage that shows photos. The
+    output that carries a chip of options on it is refused before a plan is
+    written, and a plan row that carries one makes nothing of the choice:
+    choosing the chip is refused, and the photo alone is taken as it was."""
     scope = book.aliases[TOPIC]
-    funnel = food(book)
-    funnel["steps"][2]["variants"][0]["options"] = [
-        {
-            "id": "chip",
-            "label": "chip",
-            "status": "answered",
-            "claim_drafts": [
-                {"subject_ref": scope, "scope_ref": scope, "predicate": "chip", "value": 1}
-            ],
-            "request_drafts": [],
-        }
-    ]
-    staged(book, funnel, drafting("n_one", "Один", scope=scope))
+    chip = {
+        "id": "chip",
+        "label": "chip",
+        "status": "answered",
+        "claim_drafts": [
+            {"subject_ref": scope, "scope_ref": scope, "predicate": "chip", "value": 1}
+        ],
+        "request_drafts": [],
+    }
 
-    option(book, "n_one")
+    # The plan gate: the output with the chip on the hero stage is refused.
+    funnel = food(book)
+    funnel["steps"][2]["variants"][0]["options"] = [chip]
+    before = counts(book.trip)
+    error = refused(lambda: book.plan(funnel, active=["n"]), "invalid_contract", 422)
+    assert error.details["problems"][0]["path"] == (
+        "$.funnels[0].steps[2].variants[0].options[0].claim_drafts"
+    )
+    assert counts(book.trip) == before
+
+    # The session gate: rows written by hand carry the chip; the walk reaches
+    # the hero stage, the chip is shown, and cannot be chosen.
+    hand_written(book, funnel)
+    option(book, "n_yes")
     skip(book)
     shown = current(book)
     assert (shown["stage"], shown["kind"]) == (3, "hero")
@@ -543,34 +614,31 @@ def test_what_the_prompt_does_not_offer_is_refused_and_nothing_is_stored(spicy):
 
 
 def test_a_draft_scoped_to_the_whole_trip_inside_a_topic_funnel_refuses_the_answer(book):
-    """L3 may write the reserved trip scope inside a topic funnel (the plan
-    accepts it); the interview does not make it a claim: a claim of a topic
-    funnel never becomes a claim about the whole trip."""
+    """A claim of a topic funnel never becomes a claim about the whole trip:
+    the output is refused before a plan is written (one rule judges the scope
+    on both sides), and a plan row that carries a request scoped to the whole
+    trip makes nothing of it -- the answer that chose it is refused, and the
+    claim of the option is not made either."""
     funnel = book.fixtured("pe-07.json")["funnels"][0]
     taste = funnel["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0]
     taste.update(subject_ref=WHOLE_TRIP, scope_ref=WHOLE_TRIP)
-    funnel["steps"][1]["variants"][0]["options"][0]["request_drafts"][0]["scope_ref"] = WHOLE_TRIP
-    book.plan(funnel, active=["f01"])
-    assert current(book)["stage"] == 1
 
     before = counts(book.trip)
-    error = refused(lambda: option(book, "s1_taste"), "invalid_contract", 422)
-    assert error.details == {
-        "option_id": "s1_taste",
-        "problems": [
-            {
-                "path": "$.options[0].claim_drafts[0].scope_ref",
-                "code": "scope",
-                "message": error.details["problems"][0]["message"],
-            }
-        ],
-    }
-    # The message names the cause: it is the whole trip the draft is about.
-    assert "the whole trip" in error.details["problems"][0]["message"]
+    error = refused(lambda: book.plan(funnel, active=["f01"]), "invalid_contract", 422)
+    assert error.details["problems"][0]["path"] == (
+        "$.funnels[0].steps[0].variants[0].options[0].claim_drafts[0].subject_ref"
+    )
+    assert "lies outside the scope" in error.details["problems"][0]["message"]
     assert counts(book.trip) == before
+    assert not Claim.objects.filter(trip=book.trip).exists()
 
-    # The claim of the second stage is about the topic, but its request is
-    # not: the whole answer is refused, and the claim is not made either.
+    # The claims of the stages are about the topic, and the plan stands -- a
+    # row written by hand, for a request the validation would refuse to
+    # write; its scope is the whole trip.
+    funnel = book.fixtured("pe-07.json")["funnels"][0]
+    funnel["steps"][1]["variants"][0]["options"][0]["request_drafts"][0]["scope_ref"] = WHOLE_TRIP
+    hand_written(book, funnel)
+    assert current(book)["stage"] == 1
     option(book, "s1_prices")
     before = counts(book.trip)
     error = refused(lambda: option(book, "s2_spicy"), "invalid_contract", 422)
@@ -580,11 +648,12 @@ def test_a_draft_scoped_to_the_whole_trip_inside_a_topic_funnel_refuses_the_answ
 
 
 def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
-    """The scope rule covers the subject: the plan may write a subject that
-    names the reserved trip scope, another topic or a memory outside the
-    funnel (it is accepted for the plan), and the interview does not make it a
-    claim or a request -- a claim of a topic funnel is never about anything
-    beyond the funnel. Nothing is stored for the option chosen."""
+    """The scope rule covers the subject: the session does not make a claim
+    about the reserved trip scope, about another topic or about a memory
+    outside the funnel, whatever a plan row says -- the rows here are written
+    by hand, since the validation of an output refuses such a draft before a
+    plan exists. Nothing is stored for the option chosen, and the refusal
+    names what was wrong."""
     scope = book.aliases[TOPIC]
     book.remember()
     # A memory of the trip that is not about this topic: it lies outside the
@@ -603,73 +672,24 @@ def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
         provenance_value=PROVENANCE,
     )
     outside_memory = str(known.memory_ref(street_memory))
-    funnel = food(book)
-    staged(
+
+    def chip(ident: str, subject: str) -> dict:
+        return {
+            "id": ident,
+            "label": ident,
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": subject, "scope_ref": scope, "predicate": ident, "value": 1}
+            ],
+            "request_drafts": [],
+        }
+
+    hand_written(
         book,
-        funnel,
-        {
-            "id": "out_there",
-            "label": "О всей поездке",
-            "status": "answered",
-            "claim_drafts": [
-                {
-                    "subject_ref": WHOLE_TRIP,
-                    "scope_ref": scope,
-                    "predicate": "company",
-                    "value": "alone",
-                }
-            ],
-            "request_drafts": [],
-        },
-        {
-            "id": "out_other_topic",
-            "label": "О другой теме",
-            "status": "answered",
-            "claim_drafts": [
-                {
-                    "subject_ref": book.aliases[STREET],
-                    "scope_ref": scope,
-                    "predicate": "x",
-                    "value": 1,
-                }
-            ],
-            "request_drafts": [],
-        },
-        {
-            "id": "out_memory",
-            "label": "О другой памяти",
-            "status": "answered",
-            "claim_drafts": [
-                {
-                    "subject_ref": outside_memory,
-                    "scope_ref": scope,
-                    "predicate": "x",
-                    "value": 1,
-                }
-            ],
-            "request_drafts": [],
-        },
-        {
-            "id": "out_request",
-            "label": "О поездке в просьбе",
-            "status": "answered",
-            "claim_drafts": [
-                {"subject_ref": scope, "scope_ref": scope, "predicate": "fine", "value": True}
-            ],
-            "request_drafts": [
-                {
-                    "local_id": "whole",
-                    "type": "I02",
-                    "role": "sensory",
-                    "subject_ref": WHOLE_TRIP,
-                    "scope_ref": scope,
-                    "description": "Пиктограмма о всей поездке",
-                    "visual_constraints": [],
-                    "priority": "normal",
-                    "payload": {"claim_ref": "claim:option0", "icon_key": "x", "label": "x"},
-                }
-            ],
-        },
+        food(book),
+        chip("out_there", WHOLE_TRIP),
+        chip("out_other_topic", book.aliases[STREET]),
+        chip("out_memory", outside_memory),
     )
     assert current(book)["stage"] == 1
 
@@ -677,7 +697,6 @@ def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
         ("out_there", "$.options[0].claim_drafts[0].subject_ref", "the whole trip"),
         ("out_other_topic", "$.options[1].claim_drafts[0].subject_ref", "another topic"),
         ("out_memory", "$.options[2].claim_drafts[0].subject_ref", "another memory"),
-        ("out_request", "$.options[3].request_drafts[0].subject_ref", "the whole trip"),
     ):
         before = counts(book.trip)
         error = refused(lambda ident=ident: option(book, ident), "invalid_contract", 422)
@@ -740,12 +759,15 @@ def test_a_subject_that_lies_inside_a_topic_funnel_is_made(book):
 
 
 def test_a_memory_funnel_admits_what_it_stands_on(book):
-    """For a memory funnel the memory itself, the photos it stands on, the
-    objects that lie in them and the observations made on them are inside;
-    another memory of the trip is not, and the refusal names it."""
+    """For a memory funnel the memory itself, the photos it stands on -- its
+    own, and the member photos of the topic it stands on -- with the objects
+    that lie in them and the observations made on them are inside. Another
+    memory of the trip is not: the output that drafts it is refused before a
+    plan is written."""
     scope = book.aliases[TOPIC]
     book.remember()  # a memory that is about the topic, not this funnel's
     photo = book.uploads[0]
+    member = book.uploads[1]
     told = interview.story(book.trip, text="Улица и жаровня.", idempotency_key=new_key())
     stood = knowledge.record_memory(
         book.trip,
@@ -762,6 +784,9 @@ def test_a_memory_funnel_admits_what_it_stands_on(book):
     stood_ref = str(known.memory_ref(stood))
     candidate = ObjectCandidate.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
     seen = Observation.objects.filter(trip=book.trip, active=True, asset_ref=photo).first()
+    on_member = ObjectCandidate.objects.filter(
+        trip=book.trip, active=True, asset_ref=member
+    ).first()
 
     def chip(ident: str, subject: str) -> dict:
         return {
@@ -777,6 +802,18 @@ def test_a_memory_funnel_admits_what_it_stands_on(book):
     funnel = visual("m", stood_ref, [photo])
     funnel["steps"][0]["variants"][0]["kind"] = "multiple"
     funnel["steps"][1]["variants"][0]["options"] = [chip("out_memory", book.aliases[MEMORY])]
+
+    # A chip about another memory lies outside: the output is refused before
+    # a plan is written, and nothing is stored.
+    before = counts(book.trip)
+    refused(lambda: book.plan(funnel, active=["m"]), "invalid_contract", 422)
+    assert counts(book.trip) == before
+
+    # The funnel that stands on the memory is written: the memory itself, the
+    # photos it stands on -- its own, and the member photos of the topic it
+    # stands on -- with the objects that lie in them and the observations made
+    # on them.
+    funnel["steps"][1]["variants"][0]["options"] = []
     staged(
         book,
         funnel,
@@ -784,31 +821,40 @@ def test_a_memory_funnel_admits_what_it_stands_on(book):
         chip("in_photo", photo),
         chip("in_object", str(known.object_ref(candidate))),
         chip("in_observation", str(known.observation_ref(seen))),
+        chip("in_object_member", str(known.object_ref(on_member))),
     )
     assert current(book)["stage"] == 1
-    say(book, option_ids=["in_itself", "in_photo", "in_object", "in_observation"])
+    say(
+        book,
+        option_ids=[
+            "in_itself",
+            "in_photo",
+            "in_object",
+            "in_observation",
+            "in_object_member",
+        ],
+    )
 
     made = {claim.predicate: claim for claim in claims_of(book)}
-    assert set(made) == {"in_itself", "in_photo", "in_object", "in_observation"}
+    assert set(made) == {
+        "in_itself",
+        "in_photo",
+        "in_object",
+        "in_observation",
+        "in_object_member",
+    }
     assert all(claim.scope_ref == stood_ref for claim in made.values())
-
-    # The second stage offers the chip about the other memory: refused, and
-    # nothing is stored.
-    assert current(book)["stage"] == 2
-    before = counts(book.trip)
-    error = refused(lambda: option(book, "out_memory"), "invalid_contract", 422)
-    assert "another memory" in error.details["problems"][0]["message"]
-    assert counts(book.trip) == before
 
 
 def excluding(book, memory) -> None:
-    """Take the memory out of force, as a person may exclude one: the plan
-    made while it existed is still the plan in force (a plan is known by the
-    topics of the trip, not by its memories)."""
+    """Take the memory out of force, as a person may exclude one."""
     Memory.objects.filter(pk=memory.pk).update(active=False)
 
 
-def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
+def test_a_memory_a_draft_names_gone_takes_the_plan_out_of_force(book):
+    """A memory a draft of the plan names goes out of force: the plan stands
+    on it, and the interview is refused as a whole -- nothing is answered,
+    and the refusal says why (``plan_stale``, cause ``memory``)."""
     memory = book.remember()
     scope = book.aliases[TOPIC]
     gone = book.aliases[MEMORY]
@@ -825,29 +871,29 @@ def test_a_draft_that_no_longer_names_a_record_refuses_the_whole_answer(book):
             "request_drafts": [],
         },
     )
-    # The plan was made while the memory existed; it goes out of force after.
-    excluding(book, memory)
     assert current(book) is not None
+    excluding(book, memory)
     before = counts(book.trip)
 
-    error = refused(lambda: option(book, "m_about"), "invalid_contract", 422)
-    assert error.details["option_id"] == "m_about"
-    # The scope rule of the interview reads the subject first now: a subject
-    # that no longer names a record is outside the funnel, and the refusal
-    # names the draft where the plan wrote it.
-    assert error.details["problems"][0]["path"] == "$.options[0].claim_drafts[0].subject_ref"
+    error = refused(lambda: current(book), "plan_stale")
+    assert error.details == {"reason": "stale", "cause": "memory"}
     assert counts(book.trip) == before
+    assert not Claim.objects.filter(trip=book.trip).exists()
 
 
 def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(book):
-    memory = book.remember()
+    """A draft that cannot be stored refuses the answer as a whole: the claim
+    an earlier draft of the same option made goes with the refusal, and
+    nothing is stored. The rows here are written by hand, with a request that
+    cites a claim draft the option does not have -- the state the session's
+    own gate exists for, since a plan row is never assumed to be one the
+    validation of an output would have written."""
     scope = book.aliases[TOPIC]
-    gone = book.aliases[MEMORY]
-    staged(
+    hand_written(
         book,
         food(book),
         {
-            "id": "m_both",
+            "id": "o_both",
             "label": "И то и другое",
             "status": "answered",
             "claim_drafts": [
@@ -858,22 +904,21 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
                     "local_id": "gone",
                     "type": "I02",
                     "role": "sensory",
-                    "subject_ref": gone,
+                    "subject_ref": scope,
                     "scope_ref": scope,
                     "description": "Пиктограмма о том, чего больше нет",
                     "visual_constraints": [],
                     "priority": "normal",
-                    "payload": {"claim_ref": "claim:option0", "icon_key": "x", "label": "x"},
+                    "payload": {"claim_ref": "claim:option9", "icon_key": "x", "label": "x"},
                 }
             ],
         },
     )
-    excluding(book, memory)
-    assert current(book) is not None
+    assert current(book)["stage"] == 1
     before = counts(book.trip)
 
-    error = refused(lambda: option(book, "m_both"), "invalid_contract", 422)
-    assert error.details["problems"][0]["path"] == "$.options[0].request_drafts[0].subject_ref"
+    error = refused(lambda: option(book, "o_both"), "invalid_contract", 422)
+    assert error.details["problems"][0] == {"path": "$", "code": "placeholder"}
     # The claim was made first and went with the refusal: nothing is stored.
     assert counts(book.trip) == before
     assert not Claim.objects.filter(trip=book.trip).exists()

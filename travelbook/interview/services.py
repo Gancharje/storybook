@@ -54,7 +54,7 @@ from travelbook.contracts.problems import Problems
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
 from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unprocessable
-from travelbook.core.refs import Ref, resolve
+from travelbook.core.refs import Ref
 from travelbook.interview import l3, planning, refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
@@ -764,56 +764,6 @@ def _choice(shown: dict, options: list[dict], command: dict, limits) -> _Choice:
     )
 
 
-def _record(trip, revision, ref: Ref):
-    """The record a reference of this trip names, in force and made no later
-    than the revision; None for any other."""
-    found = resolve(trip.id, ref, revision=revision.number)
-    return found.record if found.ok else None
-
-
-def _inside(trip, revision, funnel, scope_ref: str) -> bool:
-    """Whether a draft of ``funnel`` may name ``scope_ref`` -- as its scope,
-    or as its subject. The whole trip takes anything; a topic takes itself,
-    its member photos, the objects that lie in them and the observations made
-    on them, and the memories that are about it; a memory takes itself, the
-    photos it stands on with the objects and observations on them, and the
-    topics it is about. Never the whole trip, another topic or another
-    memory. The references are compared as the references they write, not as
-    the strings: the same scope in another spelling of its UUID is the same
-    scope."""
-    scope, own = Ref.parse(scope_ref), Ref.parse(funnel.scope_ref)
-    if funnel.scope_kind == "trip" or scope == own:
-        return True
-    held = _record(trip, revision, own)
-    if held is None:
-        return False
-    # What the funnel's scope stands on: the member photos of a topic, the
-    # photos a memory was made of.
-    if funnel.scope_kind == "topic":
-        photos = {Ref.parse(member.asset_ref) for member in held.memberships.all()}
-    else:
-        photos = {Ref.parse(text) for text in (*held.event_asset_ids, *held.context_asset_ids)}
-    if scope.kind == "asset":
-        return scope in photos
-    if scope.kind in ("object", "observation"):
-        # An object that lies in a photo the funnel stands on; an observation
-        # made on one.
-        found = _record(trip, revision, scope)
-        return found is not None and Ref.parse(found.asset_ref) in photos
-    if scope.kind == "memory":
-        memory = _record(trip, revision, scope)
-        return (
-            funnel.scope_kind == "topic"
-            and memory is not None
-            and own in {Ref.parse(text) for text in memory.topic_refs}
-        )
-    if scope.kind == "topic":
-        return funnel.scope_kind == "memory" and scope in {
-            Ref.parse(text) for text in held.topic_refs
-        }
-    return False
-
-
 def _option_problem(option_id: str, problems: list[dict]) -> ApiError:
     """422 ``invalid_contract``: the option chosen cannot be stored as the plan
     wrote it, naming the option and what is wrong with it."""
@@ -888,7 +838,12 @@ def _effects(trip, revision, current: Interaction, answer: Answer) -> None:
                 about = draft[member]
                 if member == "subject_ref" and Ref.parse(about).placeholder_index is not None:
                     continue
-                if not _inside(trip, revision, funnel, about):
+                # One rule judges the scope on both sides -- the validation of
+                # a plan applied it before anything was stored, and the
+                # session applies it here, at the choice of a person.
+                if not planning.subject_in_scope(
+                    trip, revision.number, funnel.scope_kind, funnel.scope_ref, about
+                ):
                     raise _scope_problem(option["id"], where, member, draft, funnel)
         made: dict[int, str] = {}
         try:
