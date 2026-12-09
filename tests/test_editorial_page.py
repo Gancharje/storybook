@@ -18,6 +18,7 @@ from django.test import Client
 from tests import jobs_standin
 from tests import test_editorial_flow as flow_tests
 from tests import test_editorial_review as review_tests
+from tests import test_editorial_written as written
 from tests.test_editorial_review import CLEAN, issue, review
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
@@ -246,16 +247,44 @@ def test_a_text_blocked_on_a_proven_fault_names_the_rule_and_the_way_out(run):
     assert "Цитата, которой вы не говорили" in content  # the fault, in words
     assert "Найдено самой проверкой" in content  # proven by the code
     assert "часть 2 (Эпизод) · критично" in content
+    # The check's own words, as plain text: the passage it compared, named.
+    assert "The passage" in content  # the words of the check, as they are
+    assert "Приготовьте блинчик сами" in content
+    assert "Что сделать:" in content  # and what the check suggests
     # The invariant is named, and the way out is a correction, not a button:
     # nothing here approves the text away, and no confirmation is offered.
     assert "Правило книги нарушено" in content
     assert "напишите текст заново" in content
     assert "Я прочитал(а) критичные замечания" not in content
     assert 'name="confirm"' not in content
+    assert "Теперь оно в тексте" not in content  # nothing was cured here
+    assert "будет написана заново" not in content  # the hint is for the missing source alone
     for other in ("retry", "generate", "approve"):
         assert f'value="{other}"' not in content
     for internal in TECHNICAL:
         assert internal not in content, internal
+
+
+def test_a_missing_protected_source_is_shown_with_its_hint(world, trip, stands):
+    """The code-origin remark for a source the user protected and no text
+    carries shows what it means and where to look: the hint of the round.
+    The repair that carries it cures the remark, and what was cured stays on
+    the page, labelled."""
+    run = flow_tests.protected_by_both(world, trip, stands)
+    Trip.objects.filter(pk=run.trip.pk).update(phase="interview_closed")
+    run.to_the_review()
+    run.review(CLEAN)
+    run.write("u01", flow_tests.citing_the_protected(written.the_first()))
+    run.drain()
+    assert run.state()["ready"] is True
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    assert "История или факт, которые вы просили сохранить, отсутствуют" in content
+    assert "Найдено самой проверкой" in content
+    assert "Теперь оно в тексте: повторное написание это исправило." in content
+    # Cured: the label says so, and the hint of the round is said no more.
+    assert "будет написана заново" not in content
+    # The text is ready, and the approval answers for it.
+    assert 'value="approve"' in content and 'value="retry"' not in content
 
 
 def test_trying_the_failed_step_again_goes_through_the_runner_and_never_restarts(run):

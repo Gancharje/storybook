@@ -128,6 +128,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "proven": "Checked against your original words",
         "unproven": "The reviewer's remark: not checked by the program",
         "by_code": "Found by the check itself",
+        "cured": "Carried by the text now: a repair has cured it.",
         "suggestion": "What to do: {suggestion}",
         "missing_hint": (
             "It is in no part of the text. The part that should carry it will "
@@ -252,6 +253,7 @@ TEXT: dict[str, dict[str, Any]] = {
         "proven": "Проверено по вашим исходным словам",
         "unproven": "Замечание редактора: программой не проверено",
         "by_code": "Найдено самой проверкой",
+        "cured": "Теперь оно в тексте: повторное написание это исправило.",
         "suggestion": "Что сделать: {suggestion}",
         "missing_hint": (
             "Этого нет ни в одной части текста. Часть, которая должна это нести, "
@@ -368,11 +370,17 @@ def _issues(state: dict, text: dict) -> list[dict]:
                 else (text["proven"] if issue.get("proven") else text["unproven"]),
                 "proven": bool(issue.get("proven")),
                 "critical": issue.get("severity") == "critical",
-                "explanation": None if by_code else issue.get("explanation"),
-                "suggestion": None
-                if by_code
-                else text["suggestion"].format(suggestion=issue.get("suggestion", "")),
-                "hint": text["missing_hint"] if by_code else None,
+                # What the check found, its own words included; the hint of
+                # the round is for the missing source alone. What a repair
+                # has cured stays on the page, labelled.
+                "explanation": issue.get("explanation"),
+                "suggestion": text["suggestion"].format(suggestion=issue.get("suggestion", "")),
+                "hint": (
+                    text["missing_hint"]
+                    if by_code and issue["code"] == "missing_protected" and not issue.get("cured")
+                    else None
+                ),
+                "cured": text["cured"] if issue.get("cured") else "",
             }
         )
     return rows

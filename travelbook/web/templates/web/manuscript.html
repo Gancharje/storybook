@@ -85,6 +85,7 @@ shown here.
         <span class="meta">{{ issue.where }} · {{ issue.severity }}</span></p>
       {% if issue.hint %}<p>{{ issue.hint }}</p>{% endif %}
       {% if issue.suggestion %}<p>{{ issue.suggestion }}</p>{% endif %}
+      {% if issue.cured %}<p class="meta">{{ issue.cured }}</p>{% endif %}
       <p class="badge {% if issue.proven %}badge-checked{% else %}badge-remark{% endif %}">{{ issue.checked }}</p>
     </li>
     {% endfor %}
