@@ -111,8 +111,10 @@ BLOCKED = "review_blocked"
 # A review delivered before its round is over ends stale: a delivery whose
 # hour has not come. The step that ends the waiting -- the write that
 # completes the manuscript, the repair that ends the round -- asks for the
-# review again under the same key, and the fresh job runs then. Nothing is
-# asked of the model before its time.
+# review again: under the same key while the words are still the ones the
+# review read, under the key of the round's own review once a repair has
+# moved them (a repair that changes what the text cites is one of those).
+# Nothing is asked of the model before its time.
 WAITING_MESSAGE = (
     "The review waits for the text of its round to be complete; the step that "
     "completes it asks for the review again."
@@ -623,11 +625,13 @@ def review_flow_handler(
 
     The review runs only when every unit has its text and every repair of the
     previous round has its text; until then the delivery ends stale and asks
-    nothing -- the step that ends the waiting asks for the review again under
-    the same key, and the fresh job runs then. A text that was reviewed
-    already is not reviewed again: the decision is made again from that
-    review, with its repairs made. When no bounded step can cure what the
-    review found, the job fails with 422 and the issues named.
+    nothing -- the step that ends the waiting asks for the review again:
+    under the same key while the words are the ones the review read, under
+    the key of the round's own review when a repair has moved them, and the
+    fresh job runs then. A text that was reviewed already is not reviewed
+    again: the decision is made again from that review, with its repairs
+    made. When no bounded step can cure what the review found, the job fails
+    with 422 and the issues named.
     """
 
     def handle(job: Job) -> Mapping[str, Any]:

@@ -2091,21 +2091,30 @@ stand-ins of `tests/`.
 
 **Hooks shaped for the stand-ins (replaced at the rebase).**
 `services._close_interview` and `flow.jobs()` (the lazy import of the job
-services), the payload and the result in what the runner's `progress`
-reports, and the idempotency record of `editorial.idempotency` standing for
-the request record of the trips. Main's jobs services replace them; the
-review's integration list is the Lead's work at the rebase, item by item
-(here, as the review numbers them): 1. delete `editorial/idempotency.py` for
-`trips.idempotency_key`, `trips.request_fingerprint` and
-`trips.answer_request`; 2. rewrite `flow._jobs_of` and `flow_status` against
-main's `progress` shape (`{revision, counts, running, failed, latest}`);
-3. map the status names (`succeeded`, `canceled`, `paused`); 4. map the
-error shape (text `error`, `error_code` and `retryable` separate); 5. call
-the retry as `retry(trip, job_id)`; 6. the enqueue semantics (main returns
-an existing job as it is); 7. register the handlers at start-up; 8. read
-`retryable` from the runner; 9. use `checkpoint` and `job.result`, and
-rewrite the redelivery tests against the real runner; 10. decide the phase
-moves against main's `trips.move_phase` table.
+services), and the idempotency record of `editorial.idempotency` standing
+for the request record of the trips. The payload and the result of a job
+are no hook any more: what a decision needs is read from the rows and from
+the report of the runner in the shape main gives -- `flow_status` reads the
+queue through the runner's `jobs_of(trip)`, filters `running`, `failed`,
+`latest` and every count by this layer's `OPERATIONS` (another operation's
+job is not the manuscript's state), and the counts of the state come from
+those rows, not from a `counts` of a payload. Main's jobs services replace
+the hooks that are left; the review's integration list is the Lead's work
+at the rebase, item by item (here, as the review numbers them): 1. delete
+`editorial/idempotency.py` for `trips.idempotency_key`,
+`trips.request_fingerprint` and `trips.answer_request`; 2. done on this
+lane: `flow_status` reads `jobs_of(trip)` of the runner and nothing of a
+payload or a result -- at the rebase, against main's `progress` and
+`jobs_of`, only the names are to be confirmed; 3. map the status names
+(`succeeded`, `canceled`, `paused`); 4. map the error shape (text `error`,
+`error_code` and `retryable` separate); 5. call the retry as
+`retry(trip, job_id)`, and the ask of a round tolerates a 409 of a retry
+another step won (it re-reads the job from the runner); 6. the enqueue
+semantics (main returns an existing job as it is); 7. register the handlers
+at start-up; 8. read `retryable` from the runner (`UNRETRYABLE` of this
+lane stands until then); 9. use `checkpoint` and `job.result`, and rewrite
+the redelivery tests against the real runner; 10. decide the phase moves
+against main's `trips.move_phase` table.
 
 **Consequences.** The model can stop a text but cannot fail it: what the
 model alone says waits for the owner, and what the code proved blocks
