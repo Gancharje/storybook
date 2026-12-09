@@ -39,7 +39,7 @@ for: this module imports no record of it.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from django.db import transaction
@@ -390,12 +390,26 @@ def register(registry, completer: Completer, *, model_id: str | None = None) -> 
     """Make the handler of L4 the one the runner runs for ``l4``.
 
     The seam of PR-05 and PR-06: the registry of the runner is given, never
-    imported -- a layer is written before the runner exists. The interview
-    app calls this from its ``ready`` with ``jobs.registry`` and
-    ``gateway.complete`` once both are in its base, and until then a test
-    passes a stand-in for either.
+    imported -- a layer is written before the runner exists. A test passes a
+    stand-in for either side.
     """
     registry.register(OPERATION, make_handler(completer, model_id=model_id))
+
+
+def register_maker(registry, make_completer: Callable[[], Completer], *, model_id=None) -> None:
+    """What the interview app calls from its ``ready``: the registry is given
+    a maker, and the completer is built once, lazily, where it is first
+    needed -- at the first job, in a worker. Nothing of the gateway is built
+    in a web process, and in live mode no client of the provider exists
+    before a job asks for one."""
+    holder: dict[str, Handler] = {}
+
+    def handler(job: Job) -> Mapping[str, Any]:
+        if "handler" not in holder:
+            holder["handler"] = make_handler(make_completer(), model_id=model_id)
+        return holder["handler"](job)
+
+    registry.register(OPERATION, handler)
 
 
 __all__ = [
@@ -407,4 +421,5 @@ __all__ = [
     "make_handler",
     "make_validator",
     "register",
+    "register_maker",
 ]

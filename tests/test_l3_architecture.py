@@ -60,6 +60,26 @@ def test_the_module_of_l3_reaches_the_model_only_through_the_interfaces():
         assert not [base for base in bases if "celery" in base.lower()], module
 
 
+def test_the_modules_of_l4_keep_the_same_seam():
+    """``interview.l4`` and ``interview.l4_job`` stand to the runner and the
+    gateway as the plan's modules do: no service of the gateway and no
+    service of the runner -- the completer is an argument
+    (``register_maker`` builds it where the first job needs it), a registry
+    is an argument, and a job is what ``jobs.interface`` hands over. The
+    generic map permits ``interview`` the runner and the gateway wholesale,
+    so the seam is said here."""
+    for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
+        imported = imports_of(source_of(module), module)
+        bases = {base for base, _name in imported}
+        assert not [
+            base
+            for base in bases
+            if base.startswith("travelbook.gateway") and base != "travelbook.gateway.interface"
+        ], module
+        assert not bases & {"travelbook.jobs.services", "travelbook.jobs.registry"}, module
+        assert not [base for base in bases if "celery" in base.lower()], module
+
+
 def test_knowledge_never_reaches_the_interview():
     """The plan moved into the interview (the agreed layout): no module of
     ``knowledge`` imports it. What the plan is given of the claims, the
