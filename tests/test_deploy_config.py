@@ -416,6 +416,9 @@ def test_the_role_of_the_application_is_made_with_the_least_privilege():
     # only when the role is not there yet (\gexec runs what the SELECT prints).
     assert "WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app')" in script
     assert "\\gexec" in script
+    # psql runs as the owner the database container names, never as the user
+    # of the process (ruling L6).
+    assert '--username "$POSTGRES_USER"' in script
     assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public" in script
     assert "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public" in script
     # The default privileges belong to the role psql runs as; a FOR ROLE line
@@ -2819,6 +2822,13 @@ def test_a_restore_hands_the_role_of_the_application_its_grants_back(tmp_path):
     # The role is asked for, not assumed: a cluster from before the role gets
     # no grants, and no failure.
     assert "WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app')" in sql
+    # What is true about the default privileges (ruling L6): they are NOT
+    # fabricated here. They belong to the init script of the owner, and a dump
+    # made after it ran carries them (pg_dump writes the default privileges of
+    # the database) -- so the tables that migrations add after the restore are
+    # covered. A cluster from before the role gets the grants on the tables
+    # and sequences of the moment, and nothing more.
+    assert "ALTER DEFAULT PRIVILEGES" not in sql
     # After the restore of the dump, before the counts are compared again.
     log = docker_calls(calls)
     restored_at = next(
