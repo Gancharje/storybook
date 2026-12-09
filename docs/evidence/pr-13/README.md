@@ -35,7 +35,7 @@ bash lanes/t.sh B13 tests/test_l4_job.py tests/test_l4_validate.py tests/test_l4
 84 passed in 139.57s                                  exit 0
 ```
 
-(`test_l4_job.py` 22, `test_l4_validate.py` 21, `test_l4_records.py` 41.)
+(`test_l4_job.py` 29, `test_l4_validate.py` 21, `test_l4_records.py` 34.)
 
 What they prove (the acceptance of the card, and the review's A1–A19 with
 the third review's N1–N14): the input built from real records and the hash
@@ -108,7 +108,7 @@ bash lanes/t.sh B13 tests/test_interview_contract.py tests/test_settings.py \
      tests/test_architecture.py tests/test_migrations.py -q
 368 passed, 1 skipped in 77.87s                       exit 0
 bash lanes/t.sh B13 tests/test_jobs_services.py tests/test_jobs_worker.py -q
-131 passed, 1 failed in 173.22s                       exit 0
+131 passed, 1 failed in 173.22s                       exit 1
 ```
 
 The one failure of the jobs files is

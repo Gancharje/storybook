@@ -1706,13 +1706,16 @@ boundary happens.
    that asserted the story answered `{"answer_id"}` alone are corrected to
    the two members.
 9. Spending. One logical call per chunk, through the completer the handler
-   was given; nothing here builds a transport or holds a key. One job of the
-   operation runs for a trip at a time: the younger of two `l4` jobs defers
-   while an older live one runs -- the handler says "not now" before
-   anything is paid, the runner queues the job again and the attempt is not
-   consumed (`job_deferred`, the named outcome of `jobs.interface`); when
-   the deferred job runs, its pending set is read again, so the answers both
-   boundaries named are paid for once. The answer of
+   was given; nothing here builds a transport or holds a key. The jobs of
+   the operation defer to one another by the order in which they were made:
+   the younger of two `l4` jobs says "not now" while an older live one runs
+   -- the handler asks before anything is paid, the runner queues the job
+   again and the attempt is not consumed (`job_deferred`, the named outcome
+   of `jobs.interface`); when the deferred job runs, its pending set is read
+   again, so the answers both boundaries named are paid for once. The
+   deferral is a reading, not a lock: a job that was made first and is
+   delivered again while a younger one is mid-call does not defer, and the
+   windows below are what is still paid for twice, told plainly. The answer of
    a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
    applied: a worker that dies between the call and the write is followed by a
    redelivery that reads the checkpoint and pays nothing again. The lease
@@ -1736,7 +1739,9 @@ boundary happens.
 
 **Consequences.** The answers of a stage are extracted once, whatever asked
 for them; nothing said is lost to a failed call or a stopped interview, and
-nothing is paid for twice. The plan in force is read (`planning.in_force`)
+the only chunks paid for twice are the ones the spending item tells: a death
+while the call runs or between its return and the checkpoint, and a chunk a
+cancelled or terminal job paid for. The plan in force is read (`planning.in_force`)
 and the answers are read through the reference registry, so this module
 imports no record of the interview; the pending count therefore counts what
 the newest boundary named, and an answer given after it is not counted until
