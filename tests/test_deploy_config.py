@@ -2844,14 +2844,27 @@ def test_both_ci_jobs_assert_the_entry_point_is_alone_in_the_image():
 
 def test_the_smoke_job_checks_the_deployment_strictly():
     """Found by the review: the ``docker`` job ran the deployment checklist
-    with ``|| true`` and the smoke job never ran it at all. The checklist runs
-    strictly in the running production container; the one warning that stays
-    (W021, the HSTS preload list) is justified by name in ADR-0054."""
+    with ``|| true`` and the smoke job never ran it at all. The checklist
+    runs strictly in the running production container: at the default level
+    it must succeed, and the complete set of the ids over ALL namespaces must
+    be exactly W021 (found by the second review: the grep of the ids saw the
+    security namespace only, so a warning of any other namespace would have
+    slipped through); the one warning that stays (W021, the HSTS preload
+    list) is justified by name in ADR-0054."""
     whole = text_of(CI)
     assert "check --deploy || true" not in whole
-    job = yaml.safe_dump(read_yaml(CI)["jobs"]["production-smoke"])
-    assert "check --deploy --fail-level WARNING" in job
-    assert "security.W021" in job
+    step = next(
+        step
+        for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]
+        if "check --deploy" in step.get("run", "")
+    )
+    run = step["run"]
+    # The first run is at the default level: it must exit 0, or the step fails.
+    assert "python manage.py check --deploy 2>&1" in run
+    assert "--fail-level" not in run
+    # The ids are read over every namespace, and exactly W021 may remain.
+    assert "grep -oE '[a-zA-Z_]+\\.[EWF][0-9]{3}'" in run
+    assert 'test "$ids" = "security.W021"' in run
     docker_job = yaml.safe_dump(read_yaml(CI)["jobs"]["docker"])
     assert "check --deploy" not in docker_job
 

@@ -554,17 +554,19 @@ jobs:
       - name: The deployment checklist is strict in the running stack
         # Found by the review: the checklist ran with ``|| true`` and never in
         # the production container. One warning stays on purpose: W021, the
-        # HSTS preload list, is the owner's step (ADR-0054).
+        # HSTS preload list, is the owner's step (ADR-0054). At the default
+        # level the run must succeed (an error ends it, a warning does not);
+        # then the complete set of the ids over ALL namespaces must be exactly
+        # W021 (found by the second review: the grep of the ids saw the
+        # security namespace only, and a warning of any other namespace would
+        # have slipped through).
         run: |
           set -euo pipefail
           compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
-          if TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web \
-              python manage.py check --deploy --fail-level WARNING; then
-            exit 0
-          fi
-          ids="$(TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web \
-            python manage.py check --deploy 2>&1 \
-            | grep -oE 'security\.[EW][0-9]{3}' | LC_ALL=C sort -u | paste -sd , -)"
+          TRAVELBOOK_IMAGE="$NEW" "${compose[@]}" exec -T web \
+            python manage.py check --deploy 2>&1 | tee "$RUNNER_TEMP/check-deploy"
+          ids="$(grep -oE '[a-zA-Z_]+\.[EWF][0-9]{3}' "$RUNNER_TEMP/check-deploy" |
+            LC_ALL=C sort -u | paste -sd , -)"
           test "$ids" = "security.W021" || {
             echo "the deployment checklist reported: ${ids:-nothing}"; exit 1; }
       - name: The proxy configuration is valid for Caddy itself
