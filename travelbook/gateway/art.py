@@ -949,7 +949,13 @@ def make_art_caller(
     every paid attempt and ``limiter_`` holding a place around it. Without a
     transport it is the live road: the disabled mode is refused here, before
     any transport object exists, and the live transport is made only with a
-    key. A test passes the offline adapter and, if it wants one, a guard."""
+    key, under the budget guard of the process. A test passes the offline
+    adapter and, if it wants one, a guard.
+
+    A transport that can pay is never wrapped without a guard (ruling D, as
+    ``make_completer`` refuses it): the guard is the one place that can
+    refuse before anything is asked, so the wrapping itself is refused --
+    ``ConfigError``, before any call is made."""
     if transport is None:
         if disabled_reason() is not None:
             raise _refuse(ART_DISABLED, DISABLED_MESSAGE, details=disabled_reason())
@@ -957,6 +963,11 @@ def make_art_caller(
         from travelbook.gateway.transport import RunwareTransport
 
         transport = RunwareTransport()
+    if guard is None and getattr(transport, "PAID", False):
+        raise config.ConfigError(
+            "a transport that can pay is not wrapped without a budget guard "
+            "(gateway.interface.Guard): no picture can be asked for"
+        )
     if limiter_ is None:
         limiter_ = limiter.default()
     return _ArtRoad(transport=transport, guard=guard, limiter=limiter_)

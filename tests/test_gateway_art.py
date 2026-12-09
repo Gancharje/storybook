@@ -1232,3 +1232,49 @@ def test_the_gate_stores_what_it_accepted_and_prints_its_facts(settings, tmp_pat
     line = json.dumps(first)
     assert "ink" not in line and "Synthetic" not in line  # no prompt text is printed
     assert SENTINEL not in line  # and nothing of the key
+
+
+# --- What the core guarantees the road stands under ----------------------------------------
+
+
+def test_a_transport_that_can_pay_is_never_wrapped_without_a_guard(settings, tmp_path):
+    """H6, ruling 7: the road of a transport that can pay is not made
+    without a budget guard. The wrapping itself is refused, before any call
+    -- as ``make_completer`` refuses it (ruling D)."""
+    configure(settings, tmp_path)
+    transport = RunwareTransport(client=object())  # it reaches a provider that bills
+    with pytest.raises(config.ConfigError) as raised:
+        art.make_art_caller(transport=transport, guard=None)
+    assert "budget guard" in str(raised.value)
+
+
+def test_a_person_ends_a_succeeded_call_of_no_known_cost_once(settings, tmp_path, trip, guard):
+    """H5, ruling 7: a succeeded attempt whose cost the provider never named
+    is ended by a person at their figure -- the figure is written on the
+    row, the hold becomes spent, and a second resolve of the same call is
+    refused and moves nothing. The figure here is under the estimate, so
+    nothing freezes."""
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.SUCCEEDED and call.actual_cost_usd is None
+    decision, ledger = budget.resolve(
+        call.id,
+        actual_usd=D("0.004"),
+        reason="the provider named the charge later",
+        actor="a tester of the road",
+    )
+    call.refresh_from_db()
+    assert D(call.actual_cost_usd) == D("0.004")
+    assert decision.command == "resolved_at_figure"
+    assert ledger.spent_usd == D("0.004") and ledger.unknown_usd == 0
+    assert budget.unended() == []
+    with pytest.raises(LookupError):
+        budget.resolve(
+            call.id, actual_usd=D("0.004"), reason="a second time", actor="a tester of the road"
+        )
+    call.refresh_from_db()
+    assert D(call.actual_cost_usd) == D("0.004")  # the figure stands, nothing moved again
+    assert BudgetLedger.objects.get(singleton=1).spent_usd == D("0.004")
+    assert artwork.cost_usd is None  # the record of the call keeps what the provider said
