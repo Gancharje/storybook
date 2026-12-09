@@ -12,6 +12,7 @@ lane: ``tests.l1`` stands in for them. No model is called.
 """
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.test import override_settings
@@ -566,6 +567,40 @@ def test_an_object_the_compaction_dropped_is_refused_through_the_storage(world, 
     problems = caught.value.details["problems"]
     assert any(problem["code"] == "ref" and dropped in problem["message"] for problem in problems)
     assert counts(trip)[:2] == (0, 1)
+
+
+def test_an_object_the_compaction_dropped_is_refused_through_the_storage_of_apply(
+    world, trip, photos
+):
+    """The grounding of the storage is the sent context on the writer's path
+    too: ``apply`` reads the rungs and the ``shown`` of its own input again,
+    so the same citing answer handed straight to ``planning.apply`` under the
+    same budget is refused -- the text bound holds through ``apply`` -- and
+    nothing is written."""
+    shaped(world, trip, photos)
+    context = planning.request_input(trip, grouping.versions_in_force())
+    dropped = context["topics"][0]["photos"][0]["objects"][0]["id"]
+
+    with override_settings(L3_INPUT_BYTES=120_000):
+        carried = l3.within_budget(context)
+        response = about(SimpleNamespace(user=l3.serialize(carried.context)))
+        funnel = response["funnels"][1]
+        option = funnel["steps"][0]["variants"][0]["options"][0]
+        option["claim_drafts"][0]["subject_ref"] = dropped
+        versions = planning.versions_in_force()
+        with pytest.raises(ApiError) as caught:
+            planning.apply(
+                trip,
+                response,
+                model_call_ids=[uuid.uuid4()],
+                model_id=versions.model_id,
+                prompt_version=versions.prompt_version,
+                config_version=versions.config_version,
+            )
+
+    problems = caught.value.details["problems"]
+    assert any(problem["code"] == "ref" and dropped in problem["message"] for problem in problems)
+    assert counts(trip)[:2] == (0, 0)
 
 
 def test_one_larger_than_the_last_rung_is_refused_before_the_call(world, trip, photos):

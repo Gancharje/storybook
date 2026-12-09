@@ -935,6 +935,42 @@ def test_a_plan_over_the_cap_of_the_revision_in_force_is_out_of_force(book):
     assert planning.in_force(trip) == plan
 
 
+def test_only_the_trip_contexts_four_steps_take_a_plan_out_of_force(book):
+    """The cap counts the trip context the way the write counted it: nine
+    active funnels plus the context -- forty steps, the nine admitted by a
+    cap of nine -- stand while the revision keeps forty steps, and go out of
+    force when it keeps thirty-six: the nine funnels of thirty-six steps
+    still fit, so only the context's four take the plan out of force
+    (``cap``)."""
+    trip, versions = book.trip, book.versions()
+    context = book.fixtured("context.json")["funnels"][0]
+    response = answer(
+        [
+            context,
+            *(
+                visual(f"f{number}", book.aliases[TOPIC], [book.aliases[P01]])
+                for number in range(1, 10)
+            ),
+        ],
+        active=[f"f{number}" for number in range(1, 10)],
+        backlog=[],
+    )
+
+    with override_settings(MAX_SYSTEM_STEPS=40, MAX_INITIAL_FUNNELS=9):
+        assert move_on(trip) == 2  # written under forty steps and a cap that admits the nine
+        plan = applied(book, response).plan
+        assert planning.in_force(trip) == plan
+
+    with override_settings(MAX_SYSTEM_STEPS=36, MAX_INITIAL_FUNNELS=9):
+        assert move_on(trip) == 3  # the funnels alone still fit; the context tips it over
+
+    assert planning.in_force(trip) is None
+    with pytest.raises(planning.PlanningBlocked) as caught:
+        planning.barrier(trip, versions)
+    assert caught.value.details == {"reason": "stale", "cause": "cap"}
+    assert Plan.objects.get(pk=plan.pk).status == ACCEPTED  # the rows stay as they were written
+
+
 def test_the_persisted_plan_moves_the_trip_into_the_interview(book):
     """``planning.complete`` is the authority of the phase move (the
     architecture review, section 4): the trip that was waiting for its plan

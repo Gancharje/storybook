@@ -412,6 +412,29 @@ def test_a_request_draft_for_a_type_the_call_may_not_draft_for_is_refused():
     assert changed(other_type)[:1] == [(f"{SPICY}.type", "type")]
 
 
+def test_a_long_type_is_named_bounded_in_the_problem():
+    """The name of a model-written type is bounded in a problem message: a
+    500-character ``type`` gives at most 80 characters of it, then the
+    length -- a problem message is kept for the trip, and nothing of the
+    model's is unbounded there."""
+    named = repr("X" * 500)
+
+    def long_type(response):
+        spicy(response)["type"] = "X" * 500
+
+    problems = problems_of(mutated(long_type, pe07()))
+    # The contract refuses the length of the value as such; the rule's
+    # problem is the one that names the type, and its message is the bounded
+    # one.
+    [found] = [item for item in problems if (item.path, item.code) == (f"{SPICY}.type", "type")]
+    # The name the problem carries: the first 80 characters of it, then the
+    # length -- never the 500 whole.
+    assert "X" * 500 not in found.message
+    assert found.message.split(" is not a component type", 1)[0] == (
+        f"{named[:80]}… ({len(named)} characters)"
+    )
+
+
 def test_a_request_draft_under_a_role_its_type_does_not_have_is_refused():
     def other_role(response):
         spicy(response)["role"] = "hero"
