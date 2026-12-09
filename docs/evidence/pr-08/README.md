@@ -213,6 +213,8 @@ and the first accepted analyses:
 | 3 | photo 2 | **accepted** at the first attempt | 1 | 0.00036100 |
 | 4 | photo 1, re-encoded copy A | failed `invalid_contract` | 2 | 0.00036576 + 0.00022326 |
 | 5 | photo 1, re-encoded copy B | **accepted** by the repair | 2 | 0.00021805 + 0.00036882 |
+| A | photo 1, fresh re-encoded copy, on the pushed head `1fc8c86` | **accepted** by the repair | 2 | 0.00021980 + 0.00039596 |
+| B | photo 1, second fresh re-encoded copy, on `1fc8c86` | refused `invalid_contract` | 2 | 0.00021999 + 0.00044189 |
 
 The three findings, and what the ninth round changed because of them:
 
@@ -259,25 +261,42 @@ What the accepted answers show: `asset_id` kept, `local_id` of the form
 language, boxes in [0,1] — the form is right on this head; run 3 was
 accepted at the first attempt (485 output tokens, under the old bound of
 500), run 5 by the one repair, the first proof the repair brings an answer
-back. After the round the Lead runs the gate again on fresh copies of
-photo 1: an accepted analysis that would have been cut off at 500 is N1's
-proof.
+back.
+
+**N1 is proven on the pushed head `1fc8c86`.** The Lead ran the paid gate
+again on 2026-12-10 (01:07–01:08) on two fresh re-encoded copies of the
+photo that was cut off (runs A and B above; both `asked_in_this_run` true;
+every output scanned for the key — none). Run A: the first answer was `{}`
+(2 output tokens) and the one repair answered a complete object with SIX
+objects in 579 output tokens — more than the old bound of 500 — and it was
+ACCEPTED: an analysis that would have been cut off at 500 is accepted at
+2000. Run B: the first answer was `{}` (3 output tokens); the one repair
+answered six objects in 734 output tokens but wrote its first key as
+`)asset_id` — a stray leading character on the first key of an object, the
+same class as the `-asset_id` of run 1 — and the job was refused
+`invalid_contract`, nothing stored, the cost recorded. The refusal of run B
+carried two problems, each distinct once — the ninth round's N2 behaving
+live.
 
 Open items for PR-32's calibration, with this evidence: the empty object
-`{}` — 3 of the 11 recorded answers of the live runs, one brought back by
-the repair (run 5), one not (run 4); the dash-prefixed keys of run 1
-(`-asset_id`, `-local_id`, the first element of `observations` and of
-`objects` not an object — the raw text was not kept: the gate keeps nothing
-of an answer); calibration on real photographs (G2), none of this drawn set
-being one.
+`{}` — 5 of the 15 recorded answers of the live runs, brought back by the
+repair twice (runs 5 and A), not brought back twice (run 4; run B's repair
+failed on the stray key); the stray leading character on the first key of
+an object — 2 of the 15 recorded answers carry it, as `-asset_id` (run 1 on
+`70354c6`; the first element of `observations` and of `objects` was not an
+object either, and the raw text was not kept: the gate keeps nothing of an
+answer) and as `)asset_id` (run B on `1fc8c86`); calibration on real
+photographs (G2), none of this drawn set being one.
 
-The money of the ninth round: seven settled calls, 0.00205148 USD — stage
-`PR-08`, cap 0.10, in `docs/budget-ledger.json` (entries `L-0013` …
-`L-0019`; run 2 made no call and has no entry).
+The money of the ninth round and its follow-up: eleven settled calls —
+0.00205148 USD on `70354c6` (entries `L-0013` … `L-0019`; run 2 made no
+call and has no entry) and 0.00127764 USD on `1fc8c86` (entries `L-0020` …
+`L-0023`) — stage `PR-08`, cap 0.10, in `docs/budget-ledger.json`.
 
 ## Not run
 
-The live gate of this round (`l1_probe --live`) is the Lead's re-run after
-the round — the probe runs of 2026-12-09 above were the Lead's, through the
-wrapper; nothing in the repository calls a provider on its own. G1's proof
-for findings 1 and 2 is the Lead's accepted analysis.
+The live gate of this round (`l1_probe --live`) is the Lead's — it ran on
+the eighth round's head `70354c6` (runs 1–5 above) and again on the pushed
+final head `1fc8c86` (runs A and B); nothing in the repository calls a
+provider on its own. G1's proof for findings 1 and 2 is the Lead's accepted
+analyses (runs 3, 5 and A); N1's proof is run A.

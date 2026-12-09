@@ -1808,6 +1808,25 @@ photo and its analysis (the run-by-run table and the evidence:
     from `main`). After the round the Lead runs the gate again on fresh
     copies of photo 1: an accepted analysis that would have been cut off
     at 500 is N1's proof.
+11. **N1 proven on the pushed head, and the stray leading character
+    named** (2026-12-10, the Lead's follow-up gate on `1fc8c86` — runs A
+    and B, both `asked_in_this_run` true, four paid calls, 0.00127764 USD,
+    entries `L-0020` … `L-0023`). Run A: the first answer was `{}` (2
+    output tokens); the one repair answered a complete object with SIX
+    objects in 579 output tokens — more than the old bound of 500 — and
+    was ACCEPTED: N1's proof, an analysis that would have been cut off at
+    500 accepted at 2000. Run B: the first answer was `{}` (3 output
+    tokens); the one repair answered six objects in 734 output tokens but
+    wrote its first key as `)asset_id` — a stray leading character on the
+    first key of an object, the same class as run 1's `-asset_id` — and
+    the job was refused `invalid_contract`, nothing stored, the cost
+    recorded; its refusal carried two problems, each distinct once (N2
+    behaving live). The open items of item 10 stand trued: the empty
+    object is 5 of the 15 recorded answers of the live runs (brought back
+    twice, runs 5 and A; not twice — run 4, and run B's repair failed on
+    the stray key); the stray leading character is 2 of the 15, as
+    `-asset_id` and as `)asset_id`; calibration on real photographs
+    (G2) waits for the owner's set.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the
