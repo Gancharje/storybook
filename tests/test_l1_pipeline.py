@@ -791,13 +791,20 @@ def test_a_blank_model_id_is_refused_when_the_maker_is_made(trip):
     assert PhotoAnalysis.objects.count() == 0
 
 
+@override_settings(LLM_MODE="offline")
 def test_the_handlers_are_registered_at_the_worker_start(monkeypatch):
     """The worker's start registers both makers: with the setting configured,
     both operations have their handler; a blank setting ends the START with
-    the ValueError — never a per-job retry of a start-up mistake."""
+    the ValueError — never a per-job retry of a start-up mistake. This is the
+    offline half: the mode is pinned and asserted, and the completer exists
+    when the start ends (the live half is resolved at the first job -- the
+    tests below)."""
     from django.conf import settings as real_settings
 
+    from travelbook.gateway import runtime
     from travelbook.jobs import registry as job_registry
+
+    assert runtime.mode() == "offline"
 
     # The start that ran when the application was set up.
     assert job_registry.handler_for("l1") is not None
@@ -810,12 +817,99 @@ def test_the_handlers_are_registered_at_the_worker_start(monkeypatch):
 
     monkeypatch.setattr(real_settings, "RUNWARE_MODEL_L1", "")
     monkeypatch.setattr(job_registry, "_handlers", {})
-    try:
-        with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
-            l1_job.register()
-        assert job_registry.registered() == ()
-    finally:
-        monkeypatch.undo()
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+        l1_job.register()
+    assert job_registry.registered() == ()
+
+
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_the_start_registers_both_without_asking_for_the_completer(
+    monkeypatch,
+):
+    """Live, the completer of the mode does not exist before PR-07's budget
+    guard: ``register`` hands the handlers one that is resolved when the
+    first job asks for it. The start itself asks nothing of the gateway, and
+    both operations are registered."""
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("default_completer was called while registering")
+
+    monkeypatch.setattr(runtime, "default_completer", refuse)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+    assert sorted(job_registry.registered()) == ["l1", "l1_barrier"]
+
+
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_a_job_before_the_budget_guard_ends_with_the_named_503(
+    two_photos, trip, monkeypatch
+):
+    """Until PR-07's guard stands, a live ``l1`` job resolves the completer
+    when it runs and ends with the 503 the gateway names: nothing is paid --
+    no call row exists -- and the reason is kept for the photo (a budget
+    refusal is a failure of the photo today; the sync of PR-07 decides what
+    it becomes for the job). The refusal is not kept by the completer: the
+    next job asks again."""
+    from travelbook.gateway import runtime
+    from travelbook.gateway.models import ModelCall
+    from travelbook.jobs import registry as job_registry
+
+    asked = []
+
+    def no_guard(*args, **kwargs):
+        asked.append(True)
+        raise ApiError(
+            "budget_guard_missing",
+            "Live model calls wait for the budget guard (PR-07). None was "
+            "given, so no call was made.",
+            503,
+            {"mode": "live"},
+            retryable=False,
+        )
+
+    monkeypatch.setattr(runtime, "default_completer", no_guard)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    l1_job.register()
+    handler = job_registry.handler_for("l1")
+
+    with pytest.raises(ApiError) as caught:
+        handler(Task(trip, P01))
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "budget_guard_missing",
+        503,
+        False,
+    )
+    assert ModelCall.objects.count() == 0 and asked == [True]
+    [kept] = PhotoAnalysis.objects.filter(trip=trip, status=FAILED)
+    assert kept.failure["code"] == "budget_guard_missing"
+
+    # The refusal was not kept: the next job resolves again, and is refused
+    # again, still at nothing paid.
+    with pytest.raises(ApiError) as second:
+        handler(Task(trip, P02))
+    assert second.value.code == "budget_guard_missing"
+    assert ModelCall.objects.count() == 0 and asked == [True, True]
+    assert PhotoAnalysis.objects.filter(trip=trip, status=FAILED).count() == 2
+
+
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_a_blank_setting_ends_the_start_with_nothing_registered(
+    monkeypatch,
+):
+    """A blank ``RUNWARE_MODEL_L1`` ends the start in live mode too: the
+    barrier handler is made first and its maker refuses, so no operation is
+    left registered."""
+    from django.conf import settings as real_settings
+
+    from travelbook.jobs import registry as job_registry
+
+    monkeypatch.setattr(real_settings, "RUNWARE_MODEL_L1", "")
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L1"):
+        l1_job.register()
+    assert job_registry.registered() == ()
 
 
 def test_a_proxy_that_cannot_be_read_is_a_failure_of_the_photo(world, trip, photos, private_media):

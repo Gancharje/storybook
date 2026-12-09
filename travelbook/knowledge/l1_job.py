@@ -19,8 +19,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import connection
@@ -33,11 +33,14 @@ from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref, valid_id
 from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
-from travelbook.gateway.interface import Completer, Image, Validator
+from travelbook.gateway.interface import Answer, Completer, Image, Prompt, Validator
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, l1, services
 from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from travelbook.trips.models import Trip
 
 # The operations as the runner knows them: "L1 per asset" and "barrier L1".
 OPERATION = "l1"
@@ -352,18 +355,75 @@ def make_barrier_handler(*, model_id: str | None = None) -> Handler:
     return count
 
 
+class _LazyCompleter:
+    """The completer of live mode, resolved when the first job asks for it.
+
+    A completer by shape (``gateway.interface.Completer``): the first call
+    resolves ``runtime.default_completer()`` and keeps what resolved -- one
+    transport, one HTTP client, for the life of the process. What the
+    resolution raises is never kept: the next job asks again, and the runner
+    keeps what the attempt meant.
+    """
+
+    def __init__(self) -> None:
+        self._completer: Completer | None = None
+
+    def __call__(
+        self,
+        prompt: Prompt,
+        *,
+        trip: Trip,
+        job: Any = None,
+        schema: str,
+        validate: Validator | None = None,
+        still_held: Callable[[Any], None] | None = None,
+    ) -> Answer:
+        if self._completer is None:
+            # Resolved here, not at the start: in live mode the completer of
+            # the mode does not exist before the budget guard of PR-07, and
+            # asking for one now would end the start of every process.
+            from travelbook.gateway import runtime
+
+            self._completer = runtime.default_completer()
+        return self._completer(
+            prompt,
+            trip=trip,
+            job=job,
+            schema=schema,
+            validate=validate,
+            still_held=still_held,
+        )
+
+
 def register() -> None:
     """Make the two handlers the ones that run ``l1`` and ``l1_barrier``.
 
     Both makers are called here, when the application starts: a blank
     ``RUNWARE_MODEL_L1`` or a blank model id is refused now, and the worker's
     start ends with the error -- never a per-job retry of a start-up
-    mistake."""
+    mistake. Both operations are registered only after both makers returned,
+    so a refusal can never leave one registered alone.
+
+    Offline, the completer is built here, exactly as before. Live, the
+    handlers get ``_LazyCompleter``: the completer of the mode is resolved
+    when the first job asks for it -- before PR-07 there is no budget guard,
+    and a completer asked for at the start would end the start of every
+    process, web included, with the named 503. The key itself is no new
+    check here: ``core.config.validate_settings`` already ends a live start
+    without it, before any app's ``ready``. Until the guard stands, a live
+    ``l1`` job ends with the 503 ``budget_guard_missing`` and nothing is
+    paid.
+    """
     from travelbook.gateway import runtime
 
-    completer = runtime.default_completer()
-    registry.register(OPERATION, make_handler(completer))
-    registry.register(BARRIER_OPERATION, make_barrier_handler())
+    barrier = make_barrier_handler()
+    if runtime.mode() == "offline":
+        completer: Completer = runtime.default_completer()
+        handler = make_handler(completer)
+    else:
+        handler = make_handler(_LazyCompleter())
+    registry.register(OPERATION, handler)
+    registry.register(BARRIER_OPERATION, barrier)
 
 
 __all__ = [
