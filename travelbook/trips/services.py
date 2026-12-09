@@ -31,7 +31,7 @@ from typing import BinaryIO
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 
@@ -241,6 +241,44 @@ def revision_in_force(trip: Trip, *, expected_revision: int | None = None) -> Re
             return Revision.objects.get(trip_id=trip.pk, number=current.current_revision)
         except Revision.DoesNotExist:
             raise conflict("The trip has no revision to write into.") from None
+
+
+def row_in_force(trip: Trip) -> Trip:
+    """The row of the trip, read again and locked: an instance a caller holds
+    may be stale, and a builder of the corpus trusts no instance it is given
+    (SN7). 409 when the trip moved on from the instance given, or is gone; the
+    instance given is brought up to date.
+
+    Inside the caller's transaction the lock is its: the row is read FOR
+    UPDATE and held until the caller commits. Outside one, the check is made
+    in a transaction of its own, and no lock is held past it -- as
+    ``revision_in_force`` does for a write.
+    """
+    if connection.in_atomic_block:
+        return _row_in_force(trip)
+    with transaction.atomic():
+        return _row_in_force(trip)
+
+
+def _row_in_force(trip: Trip) -> Trip:
+    try:
+        current = Trip.objects.select_for_update().only("active", "current_revision").get(
+            pk=trip.pk
+        )
+    except (ValidationError, ValueError, TypeError):
+        raise conflict("The trip could not be found.") from None
+    except Trip.DoesNotExist:
+        raise conflict("The trip was deleted.") from None
+    if not current.active:
+        raise conflict("The trip was deleted.")
+    if current.current_revision != trip.current_revision:
+        raise conflict(
+            "The trip changed since this instance was read.",
+            {"revision": current.current_revision, "expected_revision": trip.current_revision},
+        )
+    trip.active = current.active
+    trip.current_revision = current.current_revision
+    return current
 
 
 def open_private_file(user, trip_id, key: str) -> PrivateFile:
@@ -889,6 +927,7 @@ __all__ = [
     "remove_asset",
     "request_fingerprint",
     "revision_in_force",
+    "row_in_force",
     "trip_detail",
     "trip_payload",
     "trips_of",

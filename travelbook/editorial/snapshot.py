@@ -152,14 +152,18 @@ def _texts_of_plan() -> dict[str, Any]:
 
 def build(trip, *, revision: int | None = None) -> Built:
     """The snapshot of the trip, for the revision it stands in now. The caller
-    holds the row of the trip; the builder reads only, and the document it
-    hands over carries the revision and the hash it was made for."""
+    holds the row of the trip; the builder trusts no instance it is given: the
+    row is read again through the trips service, under the caller's lock, and
+    a trip that moved on, or that is gone, is 409 (SN7). The builder reads
+    only, and the document it hands over carries the revision and the hash it
+    was made for."""
+    held = trips.row_in_force(trip)
     if revision is None:
-        revision = trip.current_revision
-    if revision != trip.current_revision:
+        revision = held.current_revision
+    if revision != held.current_revision:
         raise conflict(
             "The snapshot is built for the revision the trip stands in now.",
-            {"revision": trip.current_revision, "expected_revision": revision},
+            {"revision": held.current_revision, "expected_revision": revision},
         )
     placed = _Placed([])
 

@@ -198,6 +198,37 @@ def test_a_snapshot_is_built_for_the_revision_the_trip_stands_in(book):
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
 
 
+def test_a_stale_instance_of_the_trip_builds_nothing(book):
+    """The builder trusts no instance it is given: one that the store left
+    behind is 409, so that no stamp of an old revision rides on a corpus of a
+    newer one (SN7)."""
+    from travelbook.trips.models import Trip
+
+    held = Trip.objects.get(pk=book.trip.pk)
+    corrections.create(  # the store moves on: the trip's next revision
+        book.trip,
+        action="protect",
+        target_ref=book.uploads[0],
+        idempotency_key=new_key(),
+        request_hash=KEY,
+    )
+    with pytest.raises(ApiError) as caught:
+        snapshot.build(held)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+
+
+def test_a_deleted_trip_builds_nothing(book):
+    """A trip that is gone is 409, like one that moved on (SN7)."""
+    from django.utils import timezone as django_timezone
+
+    from travelbook.trips.models import Trip
+
+    Trip.objects.filter(pk=book.trip.pk).update(active=False, deleted_at=django_timezone.now())
+    with pytest.raises(ApiError) as caught:
+        snapshot.build(book.trip)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+
+
 # --- What the person's commands change ----------------------------------------------
 
 
