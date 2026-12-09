@@ -11,12 +11,15 @@ the Django settings (``TRAVELBOOK_FONT_ROOT``).
 from pathlib import Path
 
 import pytest
+from django.conf import settings
 from django.test import override_settings
 
 from travelbook.artwork.graphics import measure
 from travelbook.artwork.graphics.base import LETTER_MAX, Refusal
 
-ROOT = Path(__file__).resolve().parents[1] / ".fonts"
+# The font root is the settings' own ``TRAVELBOOK_FONT_ROOT`` (the default
+# is the repository's ``.fonts``); the tests never derive it a second time.
+ROOT = Path(settings.TRAVELBOOK_FONT_ROOT)
 _FONTS_FETCHED = (ROOT / "lato" / "Lato-Regular.ttf").exists() and (
     ROOT / "lato" / "Lato-Bold.ttf"
 ).exists()

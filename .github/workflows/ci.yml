@@ -151,11 +151,6 @@ jobs:
         with:
           version: "${{ env.UV_VERSION }}"
           enable-cache: true
-      - name: Fetch the pinned fonts
-        # The renderers measure their text in these files (ADR-0004); the
-        # script is standard library only, so it runs before any dependency
-        # is installed.
-        run: python3 tools/fetch_fonts.py
       - run: uv sync --locked
       - name: The pinned fonts
         # Tests that measure text read the font files the image uses

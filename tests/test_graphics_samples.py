@@ -13,10 +13,10 @@ under a pinned style's name. The SVG itself always carries the family
 names as text and never embeds or fetches a font.
 """
 
-import os
 from pathlib import Path
 
 import pytest
+from django.conf import settings
 
 from tests.test_graphics import req
 from travelbook.artwork.decor import decor, placement
@@ -43,9 +43,9 @@ def _register_raster_font() -> str | None:
     from reportlab.pdfbase.ttfonts import TTFont
     from svglib.svglib import register_font
 
-    pinned = os.environ.get("TRAVELBOOK_FONT_ROOT") or str(
-        Path(__file__).resolve().parents[1] / ".fonts"
-    )
+    # The root is the settings' ``TRAVELBOOK_FONT_ROOT`` -- what the measure
+    # reads, the environment included -- never a second derivation here.
+    pinned = str(settings.TRAVELBOOK_FONT_ROOT)
     registered = 0
     for family, (regular, bold) in PINNED_FONTS.items():
         regular_path = Path(pinned) / regular
