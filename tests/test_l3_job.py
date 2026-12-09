@@ -356,7 +356,10 @@ def test_the_reuse_block_rechecks_the_trip_under_the_row_lock(book, monkeypatch)
     with pytest.raises(ApiError) as caught:
         run(trip, Gateway())
 
-    assert caught.value.status == CONFLICT
+    # The 409 of the re-read itself, not of a barrier later on: without the
+    # re-read the run goes on to the grouping and the refusal there is
+    # ``grouping_stale``, not ``conflict``.
+    assert (caught.value.code, caught.value.status) == ("conflict", CONFLICT)
     trip.refresh_from_db()
     assert trip.phase == "planning_interview"  # no phase moved
     assert trip.active is False  # the tombstone stands
