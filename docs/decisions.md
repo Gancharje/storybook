@@ -1496,6 +1496,56 @@ parallel; L4 and the adaptive branches come later.
     None when the steps of the budget do not admit the funnel -- the caller
     ends the interview with what it has --, and 422 `invalid_contract`
     `{"reason": "funnel_limit"}` when the cap of initial funnels is reached.
+16. The integration onto PR-10's final head (2026-12-09), on the reviewer's
+    list for the rebase, binding:
+    -- The planner's home is the `interview` app: `interview.l3`,
+    `interview.planning` and `interview.l3_job` are PR-10's, and the copies
+    the lane carried in `knowledge` are gone. The session imports the
+    planner where it lives, and `interview.services.planning.complete` is
+    how the state machine names the phase move of the plan. The map of the
+    modules keeps `gateway` and `jobs` reachable for the app -- the plan's
+    modules are the job --, and the session modules (`services`, `models`,
+    `refs`, `rules`) reach neither gateway nor runner (the test of this
+    record holds that on the four of them).
+    -- The migrations of this record are renumbered: what items 1-14 name
+    `0001`-`0007` is `0005`-`0011` since the integration, after PR-10's
+    `0001_plan_funnels` ... `0004_plan_replacement`. `0005_initial` and
+    `0007_prompt_answered_at` depend on `("interview",
+    "0004_plan_replacement")`; the trigger of the answers names the function
+    of `knowledge.0002_evidence_written_once` and says so in an explicit
+    dependency. The session's rows reference the plan's rows in the app --
+    `interview.plan`, `interview.funnel`, `interview.stage`,
+    `interview.questionvariant` --, the one model of a variant having been
+    `QuestionVariant` all along. The plan's tables are write-once in the
+    base (migration `0002_plan_tables_written_once`): the debt of item 14
+    is settled there, and the models of the app live in one module --
+    `Stamped` under every record, one `_AppendOnly` under the plan's rows
+    and the answers alike.
+    -- The scope rule is one rule on both sides: the session applies
+    `planning.subject_in_scope` (a revision number) instead of a rule of
+    its own; the trip-context funnel keeps its own rule, and a memory
+    funnel's photos include the member photos of the topics it stands on.
+    The scope and the subject of a claim draft are judged when the plan is
+    validated (PR-10) and again at the choice of a person: the rows the
+    session's own gate judges are rows no validation would write (the tests
+    write them by hand), and a record a draft names that leaves force takes
+    the grouping or the plan out of force first -- the interview is refused
+    at the barrier (`grouping_stale`, or `plan_stale` with the cause named)
+    and nothing is stored.
+    -- `PlanningBlocked` carries a cause, and the session passes it on: a
+    plan out of force by the cap of the revision or by a memory gone is
+    `plan_stale` with `cause` `cap` or `memory` at the screen, not
+    retryable. A plan replaced under the same identity -- the grouping did
+    not change -- takes the session over: the prompt that waited is stale
+    for good, the session follows the replacement from its first funnel,
+    the write of the replacement is not a reuse (`reused` False), and
+    fewer than four steps of the budget left starts no funnel of it -- the
+    interview finishes with everything that was answered.
+    -- Left open, and owed past this integration: the phase check of a
+    resume (item 14) -- the plan-in-force requirement refuses a resume
+    before any plan stands, and the explicit check against the phase of the
+    trip is PR-12's entry points to bind; the one-record idempotency of the
+    project (item 14) stays an integration item of the runner.
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge

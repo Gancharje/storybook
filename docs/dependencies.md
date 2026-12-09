@@ -58,13 +58,19 @@ What this changes in practice: a lane starts a pull request as soon as its
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
 
-PR-11 (interview session), fix rounds of 2026-12-08: no new runtime dependency.
-The interview reads the idempotency-key rule of the trips service
-(`travelbook/trips/rules.py`, one key of the whole project) and, as before, the
-limits of the revision (`trips.services.limits_of`) and the plan of knowledge;
-the table above is unchanged. What PR-11 still waits for from other pull
-requests is in ADR-0040 item 14 (write-once plan rows from PR-10, the phase
-check of `resume` at the rebase against `trips.move_phase`, the one-record
-idempotency at integration); the budget check of `resume` is in as of item 15,
-and the refusal of a `photo` variant that carries options waits for PR-10's
-validation.
+PR-11 (interview session), fix rounds of 2026-12-08 and the integration onto
+PR-10 of 2026-12-09: no new runtime dependency. The interview reads the
+idempotency-key rule of the trips service (`travelbook/trips/rules.py`, one key
+of the whole project) and, as before, the limits of the revision
+(`trips.services.limits_of`). PR-10 is a write dependency, in the app since the
+integration: the session runs on the planner of `travelbook/interview`
+(`l3`, `planning`, `l3_job`, models `Plan`, `Funnel`, `Stage`,
+`QuestionVariant`, migrations `0001_plan_funnels` … `0004_plan_replacement`,
+under which the interview's own migrations are `0005`–`0011`), and what a
+person chose is stored through `knowledge.services` as before. Settled by the
+integration: the write-once plan rows (PR-10's `0002_plan_tables_written_once`)
+and the refusal of a `photo` variant that carries options (PR-10's validation).
+What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
+phase check of `resume` against `trips.move_phase` at the entry points of
+PR-12, and the one-record idempotency of the project at the integration of the
+runner.

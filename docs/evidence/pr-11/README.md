@@ -1,19 +1,23 @@
-# PR-11 evidence — the interview session, fix round after the first review
+# PR-11 evidence — the interview session, the fix rounds and the integration
 
-Commands run on the development machine (Windows x64) on 2026-12-08, from the
-working copy of lane B3 against its own database (`lanes/t.sh B3`), unless
-marked otherwise. Nothing here contains secrets, server addresses or personal
-paths. The independent review is `zcode-env/reviews/pr-11-review-v1.md`
-(outside the repository); its verdict and the rulings of the Lead are
-summarised in ADR-0040, items 13 and 14.
+Commands run on the development machine (Windows x64) on 2026-12-08 and, for
+the integration, 2026-12-09, from the working copy of lane B3 against its own
+database (`lanes/t.sh B3`), unless marked otherwise. Nothing here contains
+secrets, server addresses or personal paths. The independent review is
+`zcode-env/reviews/pr-11-review-v1.md` (outside the repository); its verdict
+and the rulings of the Lead are summarised in ADR-0040, items 13 and 14. The
+integration onto PR-10's approved head is item 16.
 
 ## 1. Environment
 
 No dependency changed. Three migrations of the interview were added in the
-round: `0004` (the `none` status of an answer), `0005` (the idempotency key of
-the project, 128 characters), `0006` (`Answer.context_ref`, the context
-choice). `python manage.py makemigrations --check --dry-run` → no changes,
-exit 0.
+rounds — the `none` status of an answer, the idempotency key of the project
+(128 characters), `Answer.context_ref` — and are numbered `0008`, `0009` and
+`0010` since the integration: the interview's own migrations are `0005`–`0011`,
+after PR-10's `0001_plan_funnels` … `0004_plan_replacement`. The session's rows
+reference the plan's rows in the app (`interview.plan`, `interview.funnel`,
+`interview.stage`, `interview.questionvariant`). `python manage.py
+makemigrations --check --dry-run` → no changes, exit 0, on the final head.
 
 ## 2. The commands of the review, on the final state of the branch
 
@@ -137,13 +141,67 @@ final state: 248 passed, exit 0 (234 before the round).
 
 - The threaded tests run green under the load of the machine; the heartbeat
   and cluster tests of other lanes were not this round's to run alone.
-- The plan rows are not write-once, and the phase check of a resume: ADR-0040
-  item 14 records both for the integration. The validation of the plan (a
-  `photo` variant carrying options) is refused at activation here; at the
-  plan itself it is PR-10's, queued for its round.
+- The plan rows are write-once as of the integration (PR-10's
+  `0002_plan_tables_written_once`); the phase check of a resume stays open
+  (ADR-0040 item 16). The refusal of a `photo` variant that carries options
+  stands at the plan too: PR-10's validation refuses the output before a plan
+  is written, and the session refuses the choice on rows written by hand.
 - PR-12 (lane E) reads the six names of `travelbook/interview/services.py`
   with the keyword names it calls; the additions of the rounds — the
   `context_only` member of a prompt, the `replayed` marker, the `none`
   status — are additive. W8 (the duplicated sentence of the context-only
   screen, the shared `unstorable()`, the truthful refusal sentences of stop
   and resume) is PR-12's, queued for its rebase round.
+
+## 7. The integration onto PR-10 (2026-12-09)
+
+The lane's 31 own commits were rebased `--onto fa24277`, the approved head of
+`tb/pr-10-l3-planner` (last foreign commit `2f5b606`); the planner came with
+the base, the lane's copies in `knowledge` are gone, and the interview's own
+migrations are `0005`–`0011` after the plan's `0001`–`0004`. The reviewer's
+seven items (ADR-0040 item 16) went in one commit each: the imports point at
+the planner where it lives; PR-10's seven `tests/test_l3_*.py` win unchanged;
+the migrations renumbered with the dependencies the item names; the foreign
+keys in-app; `_inside` replaced by `planning.subject_in_scope`; a plan
+replaced under the same identity takes the session over; `PlanningBlocked`
+carries a cause, the write of a replacement is not a reuse, and fewer than
+four steps of the budget left starts no funnel of the replacement. Four tests
+that staged plans the validation of PR-10 refuses to write were rewritten onto
+the states that exist (the refusal at the plan, the session's own gate on rows
+written by hand, a memory gone taking the plan out of force); nothing was
+weakened — each asserts the guarantee under the final division of the two
+gates. The module map keeps `gateway` and `jobs` reachable for the app (the
+plan's modules are the job); the session modules reach neither.
+
+On the final code, from the working copy, one pytest process at a time:
+
+```
+bash lanes/t.sh B3 tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py \
+  tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py \
+  tests/test_l3_architecture.py -q
+257 passed in 58.01s                                  exit 0
+```
+The seven files are byte-identical to `fa24277` (hashes compared, unchanged).
+
+```
+bash lanes/t.sh B3 tests/test_interview_kit.py tests/test_interview_records.py \
+  tests/test_interview_session.py tests/test_interview_stop.py \
+  tests/test_interview_transitions.py tests/test_interview_effects.py \
+  tests/test_interview_budget.py tests/test_interview_contract.py \
+  tests/test_core_refs.py tests/test_contracts.py tests/test_architecture.py \
+  tests/test_migrations.py tests/test_settings.py -q
+533 passed, 1 skipped in 255.49s                      exit 0
+python -m ruff check .
+All checks passed!                                    exit 0
+python -m ruff format --check .
+245 files already formatted                           exit 0
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py
+Ran 35 tests ... OK                                   exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS                                 exit 0
+```
+
+Full suite: not run locally, for CI (the rule of 2026-12-08 22:10; the six CI
+jobs run on the merge).
