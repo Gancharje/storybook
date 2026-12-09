@@ -32,7 +32,7 @@ V04 | generated | conditional | A01.d1 A01.d2 A02.d1 A02.d2 A03.d1 A03.d2 A03.d3
 V05 | generated | conditional | S07.character | S07 omits in plain,with_quote,with_speech | -
 V06 | montage | conditional | A01.header A02.header A08.header | A08 omits in no_header | no gate on A01, A02: they take the type in every choice
 V07 | photo | conditional | A06.hero P05.pan_left P05.pan_left_full P05.pan_right P05.pan_right_full V00.hero | - | no variant gate: every choice that asks for the type asks for it
-V08 | generated | conditional | S03.scene S08.scene | S08 omits in context_photo | no gate on S03: they take the type in every choice
+V08 | generated | conditional | S03.scene S08.scene | S08 omits in context_photo | no gate on S03: it takes the type in every choice
 V09 | generated | conditional | S05.panel1 S05.panel2 S05.panel3 | - | no variant gate: the contract's fallbacks are V08, T07
 V10 | photo | conditional | A01.d1 A01.d2 A02.d1 A02.d2 A03.d1 A03.d2 A03.d3 A04.d1 A06.d1 A06.d2 C01.i1 C01.i2 C02.i1 C02.i2 C02.i3 C02.i4 D01P.photo D01P.photo1 D01P.photo2 S01.detail V02.p1w V02.p2w V02.p1 V02.p2 V02.p3_wide V02.p3 V02.p4 | - | no variant gate: every choice that asks for the type asks for it
 V11 | vector | supported | M01.map | M01 omits in places_only | -

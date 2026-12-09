@@ -150,6 +150,10 @@ def _fallback_note(component_type: str, slots: list[str], gates: list[str]) -> s
     if gates:
         ungated = sorted(_unconditional_holders(component_type))
         if ungated:
+            if len(ungated) == 1:
+                # the singular form (the fifth round's N10): one template
+                # holding the type unconditionally is no "they"
+                return f"no gate on {ungated[0]}: it takes the type in every choice"
             return f"no gate on {', '.join(ungated)}: they take the type in every choice"
         return ""
     rule = catalog_rules.rules()[component_type]
