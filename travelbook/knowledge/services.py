@@ -670,11 +670,14 @@ def merge_memory(
                 "a photo is not both an event photo and a context photo",
             )
         _check_claims(trip, claims, problems, "$.claims")
-        if summary is not None:
+        # The newest word replaces what stood -- and only when there is a
+        # word: an empty one, or a field left out, keeps what the memory
+        # holds.
+        if summary:
             _text(summary, "$.summary", "summary", MEMORY_SUMMARY_MAX_LENGTH, problems)
-        if priority is not None and priority not in Priority.values:
+        if priority and priority not in Priority.values:
             problems.add("$.priority", "value", "priority is one of: " + ", ".join(Priority.values))
-        if visual_constraints is not None:
+        if visual_constraints:
             _texts(
                 visual_constraints,
                 "$.visual_constraints",
