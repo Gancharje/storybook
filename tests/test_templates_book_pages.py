@@ -1006,25 +1006,33 @@ def test_every_decoration_type_has_an_authored_decor_slot():
     assert all(low >= 60 for low, _high in bands), bands
 
 
-def test_an_optional_decoration_sits_on_a_page_the_plan_may_skip():
-    """The gate of an optional decoration is the page it lives on: the
-    book's own service, padding and panorama pages are plan-optional, so a
-    book may go without the stamp, the ribbon, the arrow, the dotted line
-    or the texture; no optional decoration is forced onto a content page
-    whose every choice must print it."""
-    for component_type in ("D01", "D02", "D05", "D06", "D07"):
-        for template in library.templates().values():
-            for page in template.pages:
-                for decoration in page.decorations:
-                    if decoration.decor_type == component_type:
-                        assert template.family in (
-                            "service",
-                            "padding",
-                            "panorama",
-                            "opening",
-                            "closing",
-                            "story",
-                        ), (component_type, template.id)
+def test_the_optional_decorations_live_on_pages_a_book_may_skip():
+    """J7 and J8 (2): the test asserts the placements first, so it fails on
+    a tree that carries no decor_type, and it states the truth about the
+    gates. D05 on the service page and D07 on the opening page print in
+    EVERY book (spec/04 line 39: opening, closing and service appear
+    exactly once) -- the catalogue's optional flag makes them optional
+    types, not optional placements. The genuinely optional decorations are
+    the ribbon of the padding page (parity may need it or not) and the
+    dotted line of the panorama (only when a V07 exists): moving either of
+    those onto a page every book holds fails this test."""
+    placements: dict[str, set[str]] = {decor_type: set() for decor_type in library.DECOR_TYPES}
+    for template in library.templates().values():
+        for page in template.pages:
+            for decoration in page.decorations:
+                if decoration.decor_type is not None:
+                    placements[decoration.decor_type].add(template.family)
+    for decor_type in library.DECOR_TYPES:
+        assert placements[decor_type], decor_type  # placed: red on a tree without decor_type
+    every_book = {"opening", "closing", "service"}
+    assert placements["D05"] and placements["D05"] <= every_book
+    assert placements["D07"] and placements["D07"] <= every_book
+    for decor_type in ("D01", "D02", "D06"):
+        assert placements[decor_type], decor_type
+        assert not placements[decor_type] & every_book, (
+            decor_type,
+            sorted(placements[decor_type]),
+        )
 
 
 def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
