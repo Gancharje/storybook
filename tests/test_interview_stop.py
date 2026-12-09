@@ -471,9 +471,13 @@ def test_a_cue_is_no_longer_than_the_revision_of_the_trip_keeps(spicy):
 def test_a_cue_that_cannot_be_stored_is_refused(spicy):
     shown = to_the_cue(spicy)
     before = counts(spicy.trip)
-    for bad in ("\ud800", "a\x00b", "a\u202eb"):
+    for bad, code_point in (
+        ("\ud800", "U+D800"),
+        ("a\x00b", "U+0000"),
+        ("a\u202eb", "U+202E"),
+    ):
         error = refused(say, "invalid_input", 422, spicy, shown, text=bad)
-        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
+        assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} ({code_point})"]}
     error = refused(say, "invalid_input", 422, spicy, shown, text=chr(0x200B))
     assert error.details == {"text": [services.EMPTY_TEXT]}
     assert counts(spicy.trip) == before
