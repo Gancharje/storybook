@@ -363,11 +363,13 @@ state_init() {
 # Opens the lock file; the state directory is made when it is missing, so the
 # first run of a script needs no other preparation. A host without flock is
 # refused: a run that cannot be ordered is not started. ``flock`` lives in
-# util-linux on the server (docs/runbook.md, prerequisites).
+# util-linux on the server (docs/runbook.md, prerequisites). Appending, never
+# truncating (ruling L1): the holder's pid in the file is what a refused run
+# names, and a watchdog that only tries the lock must not erase it.
 open_lock() {
     require_programs flock
     state_init
-    exec 9>"$TRAVELBOOK_STATE_DIR/travelbook.lock"
+    exec 9>>"$TRAVELBOOK_STATE_DIR/travelbook.lock"
 }
 
 # Holds the lock for this process, or refuses at once with the pid of the
@@ -384,7 +386,9 @@ acquire_lock() {
     if ! flock --nonblock 9; then
         die "another run of deploy/ holds the lock in $TRAVELBOOK_STATE_DIR (its pid is ${holder:-unknown}): nothing was changed; run again when it is done"
     fi
-    printf '%s\n' "$$" >&9
+    # The holder is alone now: the file carries its pid alone, and the
+    # pids of the runs before it are not kept (ruling L1).
+    printf '%s\n' "$$" >"$TRAVELBOOK_STATE_DIR/travelbook.lock"
 }
 
 # Only tries: the watchdog stays out of the way of a run and comes back with
@@ -392,7 +396,7 @@ acquire_lock() {
 try_lock() {
     open_lock
     if flock --nonblock 9; then
-        printf '%s\n' "$$" >&9
+        printf '%s\n' "$$" >"$TRAVELBOOK_STATE_DIR/travelbook.lock"
         return 0
     fi
     return 1
