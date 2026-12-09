@@ -76,9 +76,15 @@ CONTENT_BOX_MM = (14.0, 14.0, 166.0, 222.0)
 EPS = 1e-6
 
 VERSION = "2"
-# The ten golden documents the packaged library must carry: a file missing
-# from it stops the start (L-k of the third review).
+# The ten golden documents of PR-23.
 GOLDEN_IDS = ("A01", "A02", "A03", "S01", "S02", "S03", "S04", "S05", "S06", "V00")
+# The ten pages PR-24 adds around them (PR-24.md; spec/04 line 32).
+PR24_IDS = ("V01", "V02", "A04", "A05", "A06", "A07", "A08", "C01", "C02", "I01P")
+# The must-carry list of ALL TWENTY documents the packaged library holds: a
+# file missing from it stops the start (L-k of the third review; D1 of the
+# fourth -- the refusal covered the golden ten only, so without A04.json the
+# application started and ``template("A04")`` was None).
+MUST_CARRY_IDS = GOLDEN_IDS + PR24_IDS
 STYLES_VERSION = "1"
 PAGE_SIDES = ("left", "right", "either", "spread")
 DENSITIES = ("low", "medium", "high")
@@ -1258,20 +1264,22 @@ def _collect(
         collected.extend(_template_problems(template, path, table))
     if paths is None:
         # the packaged library is the whole book's palette: a file that fell
-        # away stops the start, not a page that plans without it (L-k). A
-        # file that is there but was refused is named by its own refusal;
-        # a file whose stem names one golden id while the document inside
-        # carries another is a missing file with a false name on it (Z3).
+        # away stops the start, not a page that plans without it (L-k) --
+        # the must-carry list is all twenty documents, not the golden ten
+        # only (D1). A file that is there but was refused is named by its
+        # own refusal; a file whose stem names one must-carry id while the
+        # document inside carries another is a missing file with a false
+        # name on it (Z3).
         seen_files = {path.stem for path in _template_paths(paths)}
-        for golden_id in GOLDEN_IDS:
-            if golden_id in seen_ids:
+        for template_id in MUST_CARRY_IDS:
+            if template_id in seen_ids:
                 continue
-            if golden_id not in seen_files:
-                sentence = f"the packaged library carries no file for {golden_id!r}"
-            elif id_of_stem.get(golden_id) not in (None, golden_id):
+            if template_id not in seen_files:
+                sentence = f"the packaged library carries no file for {template_id!r}"
+            elif id_of_stem.get(template_id) not in (None, template_id):
                 sentence = (
-                    f"the file {golden_id}.json of the packaged library carries "
-                    f"{id_of_stem[golden_id]!r}, not {golden_id!r}"
+                    f"the file {template_id}.json of the packaged library carries "
+                    f"{id_of_stem[template_id]!r}, not {template_id!r}"
                 )
             else:
                 continue
@@ -1347,6 +1355,7 @@ __all__ = [
     "DIALECT",
     "FITS",
     "GOLDEN_IDS",
+    "MUST_CARRY_IDS",
     "PAGE_MM",
     "PAGE_SIDES",
     "SCHEMA",

@@ -293,7 +293,7 @@ def test_a_broken_packaged_library_stops_the_start(tmp_path, monkeypatch):
     broken library raises there and then."""
     from django.apps import apps
 
-    for template_id in library.GOLDEN_IDS:
+    for template_id in library.MUST_CARRY_IDS:
         shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
     (tmp_path / "V00.json").write_bytes(b"{ not json")
     monkeypatch.setattr(library, "TEMPLATES", tmp_path)
@@ -315,15 +315,23 @@ def test_the_library_holds_the_ten_golden_and_the_pr24_templates():
     assert library.template(3) is None
 
 
-def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatch):
-    """L-k: the packaged library is the whole palette. A file that fell away
-    is a refusal at load with its own code, so the start stops."""
-    for template_id in library.GOLDEN_IDS[:-1]:
-        shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
+@pytest.mark.parametrize("template_id", library.MUST_CARRY_IDS)
+def test_a_library_that_lacks_any_must_carry_file_stops_the_start(
+    tmp_path, monkeypatch, template_id
+):
+    """L-k, and the fourth round's D1: the packaged library is the whole
+    palette, so the must-carry list is all twenty documents -- the golden
+    ten and the pages of PR-24 alike. A file that fell away, A04.json among
+    them (the refusal covered the golden ten only, so a package without
+    A04.json started and ``template("A04")`` was None), is a refusal at load
+    with its own code, and the start stops."""
+    for must_id in library.MUST_CARRY_IDS:
+        shutil.copy(TEMPLATES_DIR / f"{must_id}.json", tmp_path / f"{must_id}.json")
+    (tmp_path / f"{template_id}.json").unlink()
     monkeypatch.setattr(library, "TEMPLATES", tmp_path)
     found = library.problems()
     assert {problem.code for problem in found} == {"missing_template_file"}
-    assert found[-1].message.endswith(repr(library.GOLDEN_IDS[-1]))
+    assert found[-1].message.endswith(repr(template_id))
     library._packaged.cache_clear()
     try:
         with pytest.raises(LibraryError):
@@ -333,10 +341,10 @@ def test_a_library_that_lacks_a_golden_file_stops_the_start(tmp_path, monkeypatc
 
 
 def test_a_file_that_holds_another_id_than_its_name_is_refused(tmp_path, monkeypatch):
-    """Z3: the file of a golden id holds that id. A document renamed inside
-    its file leaves the golden id without a file under a false name, and
+    """Z3: the file of a must-carry id holds that id. A document renamed
+    inside its file leaves that id without a file under a false name, and
     the packaged library is refused for it."""
-    for template_id in library.GOLDEN_IDS:
+    for template_id in library.MUST_CARRY_IDS:
         shutil.copy(TEMPLATES_DIR / f"{template_id}.json", tmp_path / f"{template_id}.json")
     renamed = json.loads((TEMPLATES_DIR / "V00.json").read_bytes())
     renamed["id"] = "V99"
