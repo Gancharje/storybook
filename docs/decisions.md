@@ -1874,7 +1874,9 @@ pull request did not give them.
    kerning, it must measure with the same pairs. fonttools stays in the
    development group.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
-   request and slot give byte-identical SVG. The ids of a document are
+   request and slot give byte-identical SVG, for the pinned font files of
+   ADR-0004 -- a changed font set changes the measured widths and the
+   bytes. The ids of a document are
    handed out by a counter under the id prefix the caller gave the
    document, so a repeated placement makes the same bytes, and the page
    that inlines several graphics names each one its own prefix.
@@ -1973,22 +1975,26 @@ pull request did not give them.
    and is passed to PR-10's review. (e) `Slot` carries no style token; the
    page pull requests decide it (PR-28).
    *Amended (third fix round, 2026-12-08):* the slot minima a template
-   must respect, measured at the fit bound of the style -- (f) I07: the
-   row-label column fits the longest label; in a 60 mm card the column
-   takes about eight characters per line at the minimum type, and longer
-   labels refuse rather than overrun the chart. (g) I08: the step pitch
-   must fit each step's label block at the minimum type -- a pitch of ten
-   millimetres takes a block of about two and a half lines, and a longer
-   label refuses the drawing. (h) V11: one row pitch of headroom between
-   the rows lets every relation keep to its own edge (the four-node sample
-   draws from 55 mm up); tighter slots refuse. PR-27 fits the slots, the
-   renderers refuse what does not fit.
+   must respect -- (f) I07: the row-label column fits the longest label's
+   block at the minimum type; in a 60 mm card that is about fourteen
+   average lowercase characters per line (measured in the pinned Lato),
+   and a label whose block does not fit its row refuses rather than
+   overrun the chart. (g) I08: the step pitch must fit each step's label
+   block at the minimum type -- at a ten-millimetre pitch two lines of a
+   six-letter word fit (measured; the reviewer's probe draws them), and a
+   taller block refuses the drawing. (h) V11: one row pitch of headroom
+   between the rows lets every relation keep to its own edge; tighter
+   slots refuse. PR-27 fits the slots, the renderers refuse what does not
+   fit.
    *Amended (sixth round, 2026-12-08):* there is no step-down any more --
    the style is fixed (spec/04), so a line that does not fit at the
    style's size, or a block taller than its box, refuses at once
-   (`does_not_fit`); the minima above are measured with the real widths of
-   the pinned font, and with them the four-node map keeps to its edges
-   from the contract floor (1:1) up.
+   (`does_not_fit`).
+   *Amended (seventh round, 2026-12-08):* the minima above are measured
+   with the real widths of the pinned font; with them the four-node map
+   keeps to its edges at every height of its contract range at 80 mm wide
+   (40 to 53.4 mm tall), and in denser maps the node labels refuse the
+   drawing before any relation is placed.
 
 **Consequences.** Renderers refuse more and draw less: a slot too small for
 the minimum type is a refusal the planner sees, not small print. The page

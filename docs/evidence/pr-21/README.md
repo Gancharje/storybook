@@ -1,6 +1,6 @@
 # PR-21 — Information graphics I01–I09 and decor D01–D08: evidence
 
-Branch `tb/pr-21-info-graphics` (lane U), base `d9098a5`. Implemented, six
+Branch `tb/pr-21-info-graphics` (lane U), base `d9098a5`. Implemented, seven
 independent review rounds, every finding fixed with regression tests. The
 branch is pushed after this report; the pull request, CI and the squash merge
 follow.
@@ -41,8 +41,10 @@ Third round (review v4): `4d242ff`, `003a7ba`, `f194852`, `f6f27c3`,
 W1–W7): `acd0ea8` (the widths measured as the PDF draws them; the CI test
 job fetches the fonts), `cd133a4` (uncovered characters refused by name),
 `9541d67` (the map refusal tests name their own reasons), `85a0513` (the
-stamp's word steps down inside the outline), and the records commit at the
-head.
+stamp's word steps down inside the outline), `16af93e` (records). Seventh
+review, eighth round (rulings H1–H6): `643dba5` (the measure holds its own
+fonts; the stamp draws by the bound without them), and the records commit
+at the head.
 
 ## Commands and results (development machine, Windows, Git Bash)
 
@@ -58,7 +60,11 @@ Local runs at the records head, one pytest process at a time:
 - `bash lanes/t.sh U tests/test_measure.py tests/test_graphics.py
   tests/test_decor.py tests/test_graphics_samples.py
   tests/test_svg_reader.py tests/test_artwork.py
-  tests/test_architecture.py -q` — 264 passed, exit 0.
+  tests/test_architecture.py -q` — 273 passed, exit 0. The PNG claim
+  below holds with the pinned fonts: set
+  `TRAVELBOOK_FONT_ROOT=<repo>/.fonts` (the settings' default is the
+  repository's `.fonts`, where this lane's fonts live), or the text
+  renders by the fallback bound and the samples skip.
 - The reviewers' probes: `var/test_pr21_probe.py` — 5 passed, exit 0;
   `var/test_pr21_probe5.py` — 3 passed, exit 0; `var/test_pr21_probe6.py`
   — 5 passed, exit 0 (scratch files, git-ignored, never committed;
