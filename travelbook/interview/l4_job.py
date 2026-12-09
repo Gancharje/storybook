@@ -5,13 +5,13 @@ does -- and the boundary itself is not this module's either. The interview
 calls ``boundary`` in the transaction that stored an answer that ended a
 stage, ended the interview, or gave a voluntary story; ``boundary`` lists the
 answers the trip holds -- references and, for each, the funnel and stage it
-was asked in, nothing else -- and asks the runner for one job of the
-operation ``l4``, whose message leaves at the commit, as PR-05 does. A
-structured click alone never starts an extraction.
+was asked in, nothing else (``entries_of``) -- and, when the runner of PR-05
+is in this base, asks it for one job of the operation ``l4``, whose message
+leaves at the commit. A structured click alone never starts an extraction.
 
 ``make_handler`` is what the runner registers for that job. Under the trip's
 lock, in a short transaction, it reads the answers of the boundary that no
-applied extraction covers yet and builds the input (``knowledge.l4.pending``);
+applied extraction covers yet and builds the input (``interview.l4.pending``);
 when an applied extraction for the same answers and the same versions exists,
 it is reused and nothing is asked. Otherwise the answers are sent whole when
 they fit one call, in chunks by funnel when they do not, and each chunk is
@@ -21,16 +21,17 @@ transaction. What a chunk answered is applied in one transaction under the
 trip's lock, with the revision compared: a revision that moved on is 409 and
 nothing is kept. When the call cannot be made -- the budget refuses it, the
 attempts end -- the answers stay uncovered and the next boundary covers them:
-nothing is lost, and ``knowledge.l4.extraction_state`` says so.
+nothing is lost, and ``interview.l4.extraction_state`` says so.
 
-Nothing here imports a module of the runner or of the gateway, or Celery:
+Nothing here imports a service of the runner or of the gateway, or Celery:
 registration, the ends of attempts and the transports are theirs, and the
-layer tests its handler with a stand-in of either side. What it asks of the
-jobs is their public services (``travelbook.jobs.services``): the boundary
-asks for the one job, a paid call is checkpointed with it, and the lease and
-the order of two jobs are asked before anything is paid or written. What a
-failure means for a job is theirs; what the layer keeps is the reason, for
-the person to see. The answers are read
+layer tests its handler with a stand-in of either side. What it will ask of
+the jobs once they are in this base is their public services
+(``travelbook.jobs.services``): the boundary asks for the one job, a paid
+call is checkpointed with it, and the lease and the order of two jobs are
+asked before anything is paid or written -- that wiring is the jobs sync's,
+with the runner. What a failure means for a job is theirs; what the layer
+keeps is the reason, for the person to see. The answers are read
 through the reference registry (``core.refs``), which the interview answers
 for: this module imports no record of it.
 """
@@ -38,9 +39,8 @@ for: this module imports no record of it.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
-from uuid import UUID
 
 from django.db import transaction
 
@@ -48,9 +48,9 @@ from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Answer, Completer, Validator
-from travelbook.jobs import services as jobs
-from travelbook.jobs.interface import DEFERRED_CODE, DEFERRED_MESSAGE, Handler, Job
-from travelbook.knowledge import l4
+from travelbook.interview import l4
+from travelbook.interview.models import Session
+from travelbook.jobs.interface import Handler, Job
 from travelbook.trips import services as trips
 
 # The operation as the runner knows it: the extraction of a boundary.
@@ -58,13 +58,34 @@ OPERATION = l4.OPERATION
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
 
-# The statuses a session of the interview can stand in (PR-11). Their words
-# are read from the session the boundary hands over; this module imports no
-# record of the interview, so they stand here as the words they are.
+# The statuses a session of the interview can stand in. Their words are read
+# from the session the boundary hands over.
 STOPPED, FINISHED = "stopped", "finished"
 
 
 # --- The boundary ----------------------------------------------------------------
+
+
+def entries_of(session: Session) -> list[dict[str, Any]]:
+    """What a boundary of the interview names: every answer the session
+    holds, its reference and the funnel and stage it was asked in, never its
+    text. This is the payload a job of the operation ``l4`` carries; the
+    boundary hands it to the runner's enqueue (``jobs.enqueue``, the jobs
+    sync) when the runner is in this base, and a test builds the payload of a
+    stand-in job with it."""
+    entries = []
+    for answer in session.answers.select_related(
+        "interaction__stage", "interaction__funnel"
+    ).order_by("created_at", "id"):
+        interaction = answer.interaction
+        entries.append(
+            {
+                "ref": f"answer:{answer.id}",
+                "funnel": interaction.funnel.local_id if interaction else None,
+                "stage": interaction.stage.stage if interaction else None,
+            }
+        )
+    return entries
 
 
 def boundary(trip, session) -> dict[str, Any]:
@@ -80,36 +101,18 @@ def boundary(trip, session) -> dict[str, Any]:
     Nothing here raises: the answer this transaction stored stands whatever
     the configuration says. Without a model configured for L4 no job is made,
     and the state answers why -- the raw answer is kept, and the boundary is
-    extracted when the configuration is put right."""
-    entries = []
-    for answer in session.answers.select_related(
-        "interaction__stage", "interaction__funnel"
-    ).order_by("created_at", "id"):
-        interaction = answer.interaction
-        entries.append(
-            {
-                "ref": f"answer:{answer.id}",
-                "funnel": interaction.funnel.local_id if interaction else None,
-                "stage": interaction.stage.stage if interaction else None,
-            }
-        )
+    extracted when the configuration is put right. Until the runner of PR-05
+    and the gateway of PR-06 are in this base no job can be asked for: the
+    answers of the boundary are named when a run is asked for, and the state
+    alone is answered here."""
     try:
-        versions = l4.Versions.current()
+        l4.Versions.current()
     except ValueError as error:
         return {**l4.extraction_state(trip), "reason": str(error)}
-    jobs.enqueue(
-        trip,
-        operation=OPERATION,
-        payload={
-            "answers": entries,
-            "spent_steps": session.steps_displayed,
-            "stopped": session.status == STOPPED,
-            "finished": session.status == FINISHED,
-        },
-        revision=trip.current_revision,
-        prompt_version=versions.prompt_version,
-        config_version=versions.config_version,
-    )
+    # The one job of the operation is asked for here when the runner is in
+    # this base, with ``entries_of(session)`` for its payload and the
+    # session's budget and stop state beside it; the message leaves at the
+    # commit, and a boundary that names the same answers twice is one job.
     return l4.extraction_state(trip)
 
 
@@ -171,8 +174,8 @@ def _kept(item: object) -> dict[str, str] | None:
 
 
 def failure_of(error: BaseException) -> dict[str, Any]:
-    """Why an attempt failed, in a shape that is safe to show: a stable code,
-    a sentence, and the problems of a refused answer. Never the text of an
+    """Why an attempt failed, in a shape that is safe to show: a stable code, a
+    sentence, and the problems of a refused answer. Never the text of an
     unexpected error: it may hold a path, an address or a key -- only the name
     of its class, for whoever looks after the deployment."""
     problems: list[dict[str, str]] = []
@@ -201,7 +204,6 @@ def _keep_failure(
     versions: l4.Versions,
     error: BaseException,
     *,
-    job: Job,
     input_hash,
     model_call_ids,
     expected_revision,
@@ -210,18 +212,14 @@ def _keep_failure(
     """Keep why an attempt failed, for the trip and under the versions.
 
     A conflict is not a failure of the extraction: the revision moved on or
-    the trip went, and nothing is kept for it. A worker that lost its lease
-    writes nothing: the failure row is a write like any other, and the
-    runner's own end of the attempt stands. When the reason itself cannot be
-    kept -- the database is gone, the revision moved on during the call --
+    the trip went, and nothing is kept for it. When the reason itself cannot
+    be kept -- the database is gone, the revision moved on during the call --
     the error still goes to the runner, which keeps its own. The attempt is
     named when the caller knows it: the call of a refused answer stands in
     the gateway's own ledger of calls, and the attempt names which one. A
     refusal of the gateway carries the id of the call it refused in its
     details; the row names it, as it names a call that was answered."""
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
-        return
-    if not jobs.lease_is_ours(job):
         return
     failure = failure_of(error)
     if attempt is not None:
@@ -257,39 +255,16 @@ def _entry_of(extraction, *, reused: bool) -> dict[str, Any]:
     }
 
 
-def _result(applied: list[dict], *, asked: bool, stopped: str | None = None) -> dict[str, Any]:
+def _result(applied: list[dict], *, asked: bool) -> dict[str, Any]:
     """What the job keeps: which extraction answered for which answers, and
-    what was counted. No text of an answer, no excerpt, no action. ``stopped``
-    says why the run went no further: the lease was lost, and the rest waits
-    for the delivery that comes after."""
-    kept = {
+    what was counted. No text of an answer, no excerpt, no action."""
+    return {
         "operation": OPERATION,
         "asked": asked,
         "covered": sum(entry["covered"] for entry in applied),
         "claims_duplicate": sum(entry["counts"].get("claims_duplicate", 0) for entry in applied),
         "extractions": applied,
     }
-    if stopped is not None:
-        kept["stopped"] = stopped
-    return kept
-
-
-# The answers of one chunk, as a job keeps them between the call and the
-# write: keyed by the hash of the chunk's answers, so that a redelivery finds
-# exactly what was paid for -- the answer and the id of the call that
-# produced it, which the applied row names.
-CHECKPOINT = "answers"
-
-
-def _checkpointed(job: Job, hash_: str) -> tuple[dict, Any] | None:
-    """What an earlier attempt of this job was answered for the chunk: the
-    answer and the call that produced it; None when nothing was kept."""
-    kept = (job.result or {}).get(CHECKPOINT)
-    found = kept.get(hash_) if isinstance(kept, Mapping) else None
-    if not isinstance(found, Mapping) or not isinstance(found.get("answer"), Mapping):
-        return None
-    call = found.get("call")
-    return dict(found["answer"]), UUID(call) if isinstance(call, str) else None
 
 
 def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
@@ -297,17 +272,15 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
 
     The job names the answers of its boundary in its payload and the revision
     it was made for in ``job.revision``. Nothing is asked of the model when an
-    applied extraction already covers the answers -- a job delivered after a
-    dead worker reuses it -- or when nothing of the boundary is left to cover.
-    The paid calls are made outside any transaction, one per chunk; what a
-    chunk answered is checkpointed with the job before it is applied, so that
-    a redelivery pays nothing for it again, and applied with the revision in
-    force, or discarded with 409 when the revision moved on. The lease is
-    honoured before every call and before every write: lost, the run stops
-    and the rest waits for the delivery that comes after. A group of answers
-    that fits no call is refused before any call and recorded once. When the
-    attempt fails, the reason is kept for the trip and the error goes on to
-    the runner.
+    applied extraction already covers the answers, or when nothing of the
+    boundary is left to cover. The paid calls are made outside any
+    transaction, one per chunk, and what a chunk answered is applied with the
+    revision in force, or discarded with 409 when the revision moved on. A
+    group of answers that fits no call is refused before any call and recorded
+    once. When the attempt fails, the reason is kept for the trip and the
+    error goes on to the runner. The lease of the job and the checkpoint of a
+    paid call are the runner's (the jobs sync): they join this handler when
+    the runner of PR-05 is in this base.
     """
 
     def extract(job: Job) -> Mapping[str, Any]:
@@ -320,23 +293,10 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             found = l4.pending(trip, job.payload, revision.number)
         if not found.entries:
             return _result([], asked=False)
-        if jobs.older_running(job, operation=OPERATION):
-            # Another attempt of the same work holds the road: this one says
-            # "not now" before anything is paid, and what the running one
-            # applies this one reads again when it comes back -- its pending
-            # set is recomputed then. The named outcome is one the runner
-            # queues without consuming an attempt, so the deferral costs
-            # nothing.
-            raise ApiError(DEFERRED_CODE, DEFERRED_MESSAGE, errors.CONFLICT, job_id=str(job.id))
         versions = l4.Versions.current(model_id)
         applied: list[dict] = []
         calls: list = []
         sent = None
-        if not jobs.lease_is_ours(job):
-            # The lease was lost before anything was sent: this worker pays
-            # nothing and writes nothing -- not even the refusal of a group
-            # that fits no call.
-            return _result([], asked=False, stopped="lease_lost")
         try:
             # One split of the answers: the groups that fit no call are
             # refused before any call, and once -- their answers are not
@@ -382,46 +342,19 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 if again is not None:
                     applied.append(_entry_of(again, reused=True))
                     continue
-                answered = _checkpointed(job, hash_)
-                call_id = None
-                if answered is not None:
-                    # An earlier attempt paid for this chunk and died before
-                    # it was written: its answer is kept with the job, and no
-                    # call is made again. What was sent then -- the chunk and
-                    # the call that produced it -- is what a failure of this
-                    # attempt names.
-                    answered, call_id = answered
-                    sent = hash_
-                    if call_id is not None:
-                        calls.append(call_id)
-                else:
-                    if not jobs.lease_is_ours(job):
-                        # The lease was lost: nothing more is paid and
-                        # nothing is written by this worker.
-                        return _result(applied, asked=True, stopped="lease_lost")
-                    sent = hash_
-                    answer = _ask(
-                        completer,
-                        found,
-                        chunk,
-                        number=number,
-                        total=len(plan),
-                        trip=trip,
-                        job=job,
-                        revision=job.revision,
-                        calls=calls,
-                    )
-                    answered, call_id = dict(answer.data), answer.model_call_id
-                    # Kept with the job before the write, and the write is
-                    # made only by the worker the lease still holds.
-                    jobs.checkpoint(
-                        job, {CHECKPOINT: {hash_: {"answer": answered, "call": str(call_id)}}}
-                    )
-                if not jobs.lease_is_ours(job):
-                    # The lease was lost between the call and the write -- or
-                    # while a checkpointed answer waited: the write is made by
-                    # the worker the lease still holds.
-                    return _result(applied, asked=True, stopped="lease_lost")
+                sent = hash_
+                answer = _ask(
+                    completer,
+                    found,
+                    chunk,
+                    number=number,
+                    total=len(plan),
+                    trip=trip,
+                    job=job,
+                    revision=job.revision,
+                    calls=calls,
+                )
+                answered, call_id = dict(answer.data), answer.model_call_id
                 written = l4.apply(
                     trip,
                     job.payload,
@@ -443,7 +376,6 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 trip,
                 versions,
                 error,
-                job=job,
                 input_hash=sent,
                 model_call_ids=calls,
                 expected_revision=job.revision,
@@ -458,35 +390,21 @@ def register(registry, completer: Completer, *, model_id: str | None = None) -> 
     """Make the handler of L4 the one the runner runs for ``l4``.
 
     The seam of PR-05 and PR-06: the registry of the runner is given, never
-    imported -- a layer is written before the runner exists. A test passes a
-    stand-in for either side.
+    imported -- a layer is written before the runner exists. The interview
+    app calls this from its ``ready`` with ``jobs.registry`` and
+    ``gateway.complete`` once both are in its base, and until then a test
+    passes a stand-in for either.
     """
     registry.register(OPERATION, make_handler(completer, model_id=model_id))
-
-
-def register_maker(registry, make_completer: Callable[[], Completer], *, model_id=None) -> None:
-    """What the knowledge app calls from its ``ready``: the registry is given
-    a maker, and the completer is built once, lazily, where it is first
-    needed -- at the first job, in a worker. Nothing of the gateway is built
-    in a web process, and in live mode no client of the provider exists
-    before a job asks for one."""
-    holder: dict[str, Handler] = {}
-
-    def handler(job: Job) -> Mapping[str, Any]:
-        if "handler" not in holder:
-            holder["handler"] = make_handler(make_completer(), model_id=model_id)
-        return holder["handler"](job)
-
-    registry.register(OPERATION, handler)
 
 
 __all__ = [
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
     "boundary",
+    "entries_of",
     "failure_of",
     "make_handler",
     "make_validator",
     "register",
-    "register_maker",
 ]

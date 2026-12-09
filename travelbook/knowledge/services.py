@@ -24,6 +24,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import F
 
 from travelbook.catalog import services as catalog
 from travelbook.catalog.refs import request_ref
@@ -1037,15 +1038,76 @@ def object_inputs(trip, analyses) -> dict[str, list[dict]]:
     return found
 
 
+# The reads an extraction (PR-13) is given: the claims and the memories that
+# stand, with the links between them, and the objects of one photo. The rows
+# come ordered as they were made; what they mean is decided by the caller.
+
+
+def claims_standing(trip) -> list[Claim]:
+    """The claims of the trip that still stand, oldest first: every claim the
+    run may cite or count a repeat against, whatever its scope."""
+    return list(
+        Claim.objects.filter(trip_id=trip.id)
+        .exclude(status=Claim.Status.RETRACTED)
+        .order_by("created_at", "pk")
+    )
+
+
+def claims_of_subject(trip, *, subject_ref: str, scope_ref: str, predicate: str) -> list[Claim]:
+    """The claims that still stand for one subject under one scope and one
+    predicate, oldest first: what a run of L4 counts a repeat against, and
+    what its correction supersedes."""
+    return list(
+        Claim.objects.filter(
+            trip_id=trip.id,
+            subject_ref=subject_ref,
+            scope_ref=scope_ref,
+            predicate=predicate,
+        )
+        .exclude(status=Claim.Status.RETRACTED)
+        .order_by("created_at", "id")
+    )
+
+
+def memories_standing(trip) -> list[tuple[Memory, list[Claim]]]:
+    """The active memories of the trip, oldest first, each with the claims
+    linked to it, oldest first -- the links read in one query, a row per
+    (memory, claim) of the through table."""
+    held = list(Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"))
+    linked = (
+        Claim.objects.filter(memories__in=[memory.pk for memory in held])
+        .annotate(memory_pk=F("memories"))
+        .order_by("memory_pk", "created_at", "pk")
+    )
+    by_memory: dict[Any, list[Claim]] = {}
+    for claim in linked:
+        by_memory.setdefault(claim.memory_pk, []).append(claim)
+    return [(memory, by_memory.get(memory.pk, [])) for memory in held]
+
+
+def photo_objects(trip, asset_ref: str) -> list[ObjectCandidate]:
+    """The active object candidates of one photo, oldest first: what L1
+    located in it, as the context of an extraction carries it."""
+    return list(
+        ObjectCandidate.objects.filter(trip_id=trip.id, asset_ref=asset_ref, active=True).order_by(
+            "created_at", "pk"
+        )
+    )
+
+
 __all__ = [
     "add_claims",
     "append_evidence",
     "claim_inputs",
+    "claims_of_subject",
+    "claims_standing",
     "create_request",
+    "memories_standing",
     "memory_refs",
     "merge_memory",
     "object_inputs",
     "observation_inputs",
+    "photo_objects",
     "record_claim",
     "record_memory",
     "record_object",

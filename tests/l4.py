@@ -7,6 +7,10 @@ extraction reads was written the way the person writes them. The gateway is
 stood in for by ``tests.l1.Gateway``, which runs the validators the layer gave
 it -- the extraction is validated exactly as ``gateway.complete`` would. No
 model is called.
+
+The runner of PR-05 is not in this base: a job is what ``jobs.interface`` hands
+over, and the tests build the payload a boundary names with the same function
+the boundary hands the runner's enqueue (``l4_job.entries_of``).
 """
 
 from __future__ import annotations
@@ -14,10 +18,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Any
-
-from django.utils import timezone
 
 from tests.test_interview_kit import (
     P01,
@@ -36,11 +37,10 @@ from tests.test_interview_kit import (
 from tests.test_interview_kit import (
     services as interview,
 )
-from travelbook.jobs import models as job_models
-from travelbook.jobs import services as jobs
-from travelbook.knowledge import l4, l4_job
+from travelbook.interview import l4, l4_job
+from travelbook.interview.models import Extraction
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory
+from travelbook.knowledge.models import Claim, Evidence, Memory
 
 # The model the tests say L4 runs under; no model is called.
 MODEL = "fixture:l4"
@@ -52,9 +52,8 @@ STORY_TEXT = "Мы сидели у воды, пока не стемнело, и 
 @dataclass
 class Job:
     """A job as its handler sees it (``jobs.interface.Job``): the answers of
-    its boundary in the payload, the revision it was made for, the attempt,
-    and the lease the worker holds -- the handler asks for it before it pays,
-    and keeps its checkpoints with the job."""
+    its boundary in the payload, the revision it was made for, and the
+    attempt."""
 
     trip: object
     payload: Mapping = field(default_factory=dict)
@@ -62,95 +61,35 @@ class Job:
     attempts: int = 1
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     result: Mapping = field(default_factory=dict)
-    lease_owner: str = ""
-
-    @property
-    def pk(self):
-        """What the services read off the row the runner claimed."""
-        return self.id
-
-    def backed(self, row) -> Job:
-        """The job as the worker that claimed ``row`` holds it."""
-        self.id = row.id
-        self.lease_owner = row.lease_owner
-        self.result = dict(row.result or {})
-        return self
 
 
-def run(trip, payload, gateway, *, revision=None, created_at=None, **job) -> dict:
+def payload_of(book, session=None) -> dict:
+    """What a boundary of this trip names: the answers of the session,
+    references only, with the session's budget and stop state -- the payload a
+    job of the operation ``l4`` carries."""
+    held = session if session is not None else session_of(book)
+    return {
+        "answers": l4_job.entries_of(held),
+        "spent_steps": held.steps_displayed,
+        "stopped": held.status == "stopped",
+        "finished": held.status == "finished",
+    }
+
+
+def run(trip, payload, gateway, *, revision=None, **job) -> dict:
     """The handler of L4 on a job of these answers, against a stand-in of the
     gateway. The job is made for the revision in force, unless the test names
-    another one. The stand-in stands in a real row of the jobs table --
-    running, with this lane's lease and the attempt's start, as a claimed row
-    carries them -- because the handler honours the lease before it pays and
-    keeps its checkpoints with the job. ``created_at`` backdates the row: the
-    order of two jobs of a trip is the order of the boundaries that made
-    them, and the attempt starts then too."""
+    another one."""
     made_for = trip.current_revision if revision is None else revision
-    versions = l4.Versions.current(MODEL)
     attempts = job.pop("attempts", 1)
-    began = created_at if created_at is not None else timezone.now()
-    held_until = timezone.now() + timedelta(seconds=3600)
-    row, _ = job_models.Job.objects.update_or_create(
-        trip=trip,
-        revision=made_for,
-        operation=l4.OPERATION,
-        input_hash=jobs.input_hash(payload),
-        prompt_version=versions.prompt_version,
-        config_version=versions.config_version,
-        defaults={
-            "payload": dict(payload),
-            "status": "running",
-            "lease_owner": "lane-test",
-            "lease_expires_at": held_until,
-            "started_at": began,
-            "attempts": attempts,
-            "max_attempts": 4,
-            "retryable": False,
-            "error": "",
-            "error_code": "",
-            "reason": "",
-            "retry_after": None,
-            "finished_at": None,
-        },
+    return l4_job.make_handler(gateway, model_id=MODEL)(
+        Job(trip=trip, payload=payload, revision=made_for, attempts=attempts, **job)
     )
-    if created_at is not None:
-        job_models.Job.objects.filter(pk=row.pk).update(created_at=created_at)
-    outcome = l4_job.make_handler(gateway, model_id=MODEL)(
-        Job(
-            trip=trip,
-            payload=payload,
-            revision=made_for,
-            attempts=attempts,
-            id=row.id,
-            result=dict(row.result or {}),
-            lease_owner=row.lease_owner,
-            **job,
-        )
-    )
-    # The runner writes the end of an attempt that comes back; the stand-in
-    # does the same, so that a finished run does not stand running -- an older
-    # job that stands running with a live lease is one a younger defers
-    # behind, and only a worker that has it in its hands holds one.
-    job_models.Job.objects.filter(pk=row.pk).update(
-        status="succeeded",
-        finished_at=timezone.now(),
-        lease_owner="",
-        lease_expires_at=None,
-    )
-    return outcome
 
 
 def boundary(book) -> dict:
-    """The boundary the interview itself asks for: the state its answer sees,
-    with one job enqueued for the answers the trip holds."""
+    """The boundary the interview itself asks for: the state its answer sees."""
     return l4_job.boundary(book.trip, session_of(book))
-
-
-def payload_of(book) -> dict:
-    """What the newest boundary named: the answers of the trip, references
-    only."""
-    return jobs.payload_of_latest(book.trip, l4.OPERATION)
 
 
 def pending_of(book):

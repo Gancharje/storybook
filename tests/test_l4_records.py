@@ -25,10 +25,11 @@ from tests.l2 import Model
 from tests.test_interview_kit import Book, new_key
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.core.errors import UNPROCESSABLE, ApiError
-from travelbook.interview import services
-from travelbook.knowledge import l2, l4, refs
+from travelbook.interview import l4, services
+from travelbook.interview.models import Extraction
+from travelbook.knowledge import l2, refs
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Claim, Evidence, Extraction, Memory, ObjectCandidate
+from travelbook.knowledge.models import Claim, Evidence, Memory, ObjectCandidate
 from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db

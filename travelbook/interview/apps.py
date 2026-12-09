@@ -13,9 +13,10 @@ class InterviewConfig(AppConfig):
         from travelbook.interview import refs
 
         refs.register_resolvers()
-        # The handler of the job of the plan (``l3_job``) is registered here
-        # once the runner of PR-05 and the gateway of PR-06 are in this base:
-        # ``l3_job.register(jobs.registry, gateway.complete)`` is the call
-        # for it, under the operation ``l3``; nothing is imported for it
-        # until then.
+        # The handlers of the jobs of this module are registered here once the
+        # runner of PR-05 and the gateway of PR-06 are in this base:
+        # ``l3_job.register(jobs.registry, gateway.complete)`` is the call for
+        # the plan, under the operation ``l3``, and ``l4_job.register`` the
+        # one for the extraction of a boundary (PR-13), under ``l4``; nothing
+        # is imported for either until then.
         return None

@@ -40,7 +40,7 @@ model: what L4 makes of an answer is PR-13.
 # The import block below is kept un-sorted once: the names of the plan move
 # to ``travelbook.interview`` with PR-10, and they stand on one line of their
 # own so that the rebase is one edit.
-from __future__ import annotations  # noqa: I001
+from __future__ import annotations
 
 import copy
 import hashlib
@@ -59,9 +59,9 @@ from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
 from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unprocessable
 from travelbook.core.refs import Ref
-from travelbook.interview import l3, planning, refs, rules
+from travelbook.interview import l3, l4, l4_job, planning, refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
-from travelbook.knowledge import analysis, l4, l4_job
+from travelbook.knowledge import analysis
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
 from travelbook.trips import services as trips

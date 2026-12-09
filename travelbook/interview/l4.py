@@ -2,7 +2,7 @@
 input it is given, what its answer must satisfy, and what is written from it.
 
 One run of L4 covers every answer of the trip that no applied extraction
-lists (``knowledge.l4_job`` enqueues one job per boundary; the answers of the
+lists (``interview.l4_job`` asks for one job per boundary; the answers of the
 boundary are named in the payload of the job, and the run reads them back
 from the store). ``pending`` reads the uncovered answers and the context the
 specification names (spec/03): the language; every uncovered answer with its
@@ -66,6 +66,12 @@ How a memory is extended and a contradicting claim is linked is the work of
 scope, predicate, value and source -- is not stored again and is counted as a
 duplicate; a claim that contradicts a claim in force does not erase it, it is
 linked to it as its correcting claim. Nothing here invents a second road.
+
+What the trip knows is read through ``knowledge.services`` (the module map:
+the records of another module are reached through its services), and the plan
+is read where it lives, in this app. The job of a boundary is asked for when
+the runner of PR-05 and the gateway of PR-06 are in this base; until then the
+handler is tested with a stand-in of either side.
 """
 
 from __future__ import annotations
@@ -75,11 +81,10 @@ import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
-from django.db.models import F
 
 from travelbook.catalog import registry
 from travelbook.contracts.checks import REF_KEYS, envelope_problems, local_ids, members
@@ -88,11 +93,14 @@ from travelbook.contracts.parsing import parse_output
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import excerpt_problem
 from travelbook.core.refs import LocalIds, Ref, resolve
-from travelbook.gateway.config import output_bound
 from travelbook.gateway.interface import Prompt
-from travelbook.knowledge import analysis, grouping, l1, l2, planning, refs, services
-from travelbook.knowledge.models import Claim, Extraction, Memory, ObjectCandidate
+from travelbook.interview import planning
+from travelbook.interview.models import Answer, Extraction
+from travelbook.knowledge import analysis, grouping, l1, l2, refs, services
 from travelbook.trips import services as trips
+
+if TYPE_CHECKING:
+    from travelbook.knowledge.models import Claim, Memory
 
 OPERATION = "l4"
 SCHEMA = "l4"
@@ -208,12 +216,19 @@ class Versions:
         return cls(model, PROMPT_VERSION, config_version(model))
 
 
+# The output of one call of L4 and of its one repair, in estimated tokens:
+# the bound the gateway configures for the operation (``gateway.config``,
+# PR-06: 8000 for ``l4``). Until the gateway is in this base the bound stands
+# here as a constant, and the setting is re-tuned at the gateway's
+# integration. The provider reads input and output out of one context window.
+OUTPUT_RESERVE = 8000
+
+
 def output_reserve() -> int:
     """The part of ``L4_INPUT_TOKENS`` that is not the data message: the
     system message as it is deployed, and the output of one call and of its
-    one repair, at the bound the gateway configures (``gateway.config``). The
-    provider reads input and output out of one context window."""
-    return l2.estimate_tokens(system_prompt()) + 2 * output_bound(OPERATION)
+    one repair (``OUTPUT_RESERVE``)."""
+    return l2.estimate_tokens(system_prompt()) + 2 * OUTPUT_RESERVE
 
 
 def context_budget() -> int:
@@ -440,11 +455,7 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
 
     claims: list[dict] = []
     claim_refs: set[str] = set()
-    for claim in (
-        Claim.objects.filter(trip_id=trip.id)
-        .exclude(status=Claim.Status.RETRACTED)
-        .order_by("created_at", "pk")
-    ):
+    for claim in services.claims_standing(trip):
         # Every claim in force is in the context: one scoped to a memory, a
         # photo or a funnel is as much what the person said as one scoped to
         # a topic, and the answer may cite it.
@@ -454,20 +465,11 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
 
     memories = []
     memory_refs: set[str] = set()
-    held = list(Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"))
-    # The claims of the memories, read in one query -- a row per (memory,
-    # claim) of the links -- and grouped here in the order the memories were
-    # made.
-    linked = (
-        Claim.objects.filter(memories__in=[memory.pk for memory in held])
-        .annotate(memory_pk=F("memories"))
-        .order_by("memory_pk", "created_at", "pk")
-    )
-    by_memory: dict[Any, list[dict]] = {}
-    for claim in linked:
-        by_memory.setdefault(claim.memory_pk, []).append(_claim_data(claim))
-    for memory in held:
-        claims_of = by_memory.get(memory.pk, [])
+    # The memories in force with their claims, read through the services of
+    # the knowledge app: the claims of each memory come in one query, in the
+    # order the memories were made.
+    for memory, linked in services.memories_standing(trip):
+        claims_of = [_claim_data(claim) for claim in linked]
         claim_refs.update(found["id"] for found in claims_of)
         memory_refs.add(str(refs.memory_ref(memory)))
         memories.append(
@@ -527,13 +529,13 @@ def _photo(trip, asset_ref: str, kept: Mapping[str, Any]) -> dict:
     accepted analysis gave it, and the objects L1 located in it. Compact: no
     bounding box, no attributes."""
     held = kept.get(asset_ref)
-    found = ObjectCandidate.objects.filter(
-        trip_id=trip.id, asset_ref=asset_ref, active=True
-    ).order_by("created_at", "pk")
     return {
         "asset_id": asset_ref,
         "description": held.description if held is not None else "",
-        "objects": [{"id": str(refs.object_ref(row)), "label": row.label} for row in found],
+        "objects": [
+            {"id": str(refs.object_ref(row)), "label": row.label}
+            for row in services.photo_objects(trip, asset_ref)
+        ],
     }
 
 
@@ -1291,14 +1293,11 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
     subject = writer.canonical(item["subject_ref"])
     scope = writer.canonical(item["scope_ref"])
     sources = [writer.canonical(ref) for ref in item["source_refs"]]
-    held = Claim.objects.filter(
-        trip_id=trip.id,
-        subject_ref=subject,
-        scope_ref=scope,
-        predicate=item["predicate"],
-    ).exclude(status=Claim.Status.RETRACTED)
-    superseded = set(held.exclude(supersedes=None).values_list("supersedes_id", flat=True))
-    in_force = [claim for claim in held.order_by("created_at", "id") if claim.pk not in superseded]
+    held = services.claims_of_subject(
+        trip, subject_ref=subject, scope_ref=scope, predicate=item["predicate"]
+    )
+    superseded = {claim.supersedes_id for claim in held if claim.supersedes_id is not None}
+    in_force = [claim for claim in held if claim.pk not in superseded]
     same = next(
         (claim for claim in in_force if services._same_value(item["value"], claim.value)),
         None,
@@ -1490,41 +1489,31 @@ def record_failure(
 
 def extraction_state(trip) -> dict[str, Any]:
     """Where the extractions of the trip stand, read from the store alone:
-    how many answers of the last boundary wait for an extraction, how many
-    wait after a failed one, the state of the last run, and the newest job of
-    the operation -- ended or waiting, with what the person can do about it.
+    how many answers wait for an extraction, how many wait behind a failed
+    one, and the state of the last run.
 
-    What waits is what the newest boundary named and no applied extraction
-    lists: an answer given after the last boundary is not counted until the
-    boundary that ends its stage names it. Answers wait behind a failure only
-    while the failed run is the newest thing that happened and no attempt is
-    scheduled: a retry the runner has put on the clock keeps them merely
-    waiting, and a run that applied after the failure leaves nothing waiting
-    behind it."""
-    from travelbook.jobs import services as jobs
-
+    What waits is what no applied extraction lists of the answers the trip
+    holds. The naming of a boundary travels on the job of the runner (PR-05),
+    which is not in this base yet: there the newest job's payload narrows the
+    count to what the last boundary named -- an answer given after it is not
+    counted until the boundary that ends its stage names it --, and the job's
+    own state is answered with it, a retry on the clock keeping the answers
+    merely waiting. The job stands ``None`` here."""
     applied = list(
         Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at")
     )
     covered = {ref for row in applied for ref in row.answer_refs}
-    # The newest job: one row read once, for what the page shows and for what
-    # the boundary named.
-    newest, payload = jobs.latest_with_payload(trip, OPERATION)
-    named = payload.get("answers")
-    named_refs = [
-        item["ref"]
-        for item in (named if isinstance(named, list) else [])
-        if isinstance(item, dict) and isinstance(item.get("ref"), str)
+    named = [
+        f"answer:{answer.id}"
+        for answer in Answer.objects.filter(trip_id=trip.id).order_by("created_at", "id")
     ]
-    waiting = [ref for ref in named_refs if ref not in covered]
+    waiting = [ref for ref in named if ref not in covered]
     last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at").first()
     newest_applied = applied[-1] if applied else None
-    scheduled = newest is not None and newest["retry_after"] is not None
     failed = (
         len(waiting)
         if last is not None
         and last.status == FAILED
-        and not scheduled
         and (newest_applied is None or last.created_at > newest_applied.created_at)
         else 0
     )
@@ -1542,15 +1531,7 @@ def extraction_state(trip) -> dict[str, Any]:
             if last.failure is None
             else {"code": last.failure.get("code"), "message": last.failure.get("message")},
         },
-        "job": None
-        if newest is None
-        else {
-            "id": newest["id"],
-            "status": newest["status"],
-            "retryable": newest["retryable"],
-            "retry_after": newest["retry_after"],
-            "reason": newest["reason"],
-        },
+        "job": None,
     }
 
 
