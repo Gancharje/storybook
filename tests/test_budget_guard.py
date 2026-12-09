@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import CharField, JSONField
 
 from tests.test_gateway_transport import Scripted, answer
@@ -837,6 +837,28 @@ def test_a_call_is_resolved_as_uncharged_by_a_person_only(caps):
         budget.resolve(call.id, actual_usd=D("0.02"), reason="again", actor="tester")
     with pytest.raises(LookupError):
         budget.resolve(uuid.uuid4(), actual_usd=None, reason="none", actor="tester")
+
+
+def test_a_decision_is_append_only_in_the_database(caps):
+    """(M7) A decision of a person is never changed or deleted: a trigger of
+    the database refuses both, so no code can rewrite or forget what a
+    person decided. The refusal is the trigger's own exception."""
+    decision = BudgetDecision.objects.create(
+        command=Decision.UNFROZEN, reason="The provider's figure was checked", actor="tester"
+    )
+
+    with pytest.raises(ProgrammingError), transaction.atomic():
+        BudgetDecision.objects.filter(pk=decision.pk).update(reason="a different reason")
+    with pytest.raises(ProgrammingError), transaction.atomic():
+        BudgetDecision.objects.filter(pk=decision.pk).delete()
+
+    kept = BudgetDecision.objects.get(pk=decision.pk)
+    assert (kept.command, kept.reason, kept.actor) == (
+        Decision.UNFROZEN,
+        "The provider's figure was checked",
+        "tester",
+    )
+    assert BudgetDecision.objects.count() == 1
 
 
 def test_a_succeeded_call_is_resolved_once_and_a_second_resolve_moves_nothing(caps):

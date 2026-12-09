@@ -174,4 +174,21 @@ class Migration(migrations.Migration):
                 name="gateway_ledger_stages",
             ),
         ),
+        # A decision of a person is append-only in the database (ruling M7):
+        # a trigger refuses UPDATE and DELETE, so that no code -- and no
+        # session that only thinks it is code -- can rewrite or forget what a
+        # person decided.
+        migrations.RunSQL(
+            sql=(
+                "CREATE FUNCTION gateway_decision_refuses_change() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                "BEGIN RAISE EXCEPTION 'a budget decision is never changed or deleted'; END $$;",
+                "CREATE TRIGGER gateway_decision_append_only "
+                "BEFORE UPDATE OR DELETE ON gateway_budgetdecision "
+                "FOR EACH ROW EXECUTE FUNCTION gateway_decision_refuses_change();",
+            ),
+            reverse_sql=(
+                "DROP TRIGGER IF EXISTS gateway_decision_append_only ON gateway_budgetdecision;",
+                "DROP FUNCTION IF EXISTS gateway_decision_refuses_change();",
+            ),
+        ),
     ]
