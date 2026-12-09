@@ -753,3 +753,36 @@ def test_no_violation_of_the_module_map():
 
 def test_no_dynamic_import_in_domain_code():
     assert dynamic_imports() == []
+
+
+# The modules of the gateway that are callers of the road, not roads: an
+# operator command stores what it accepted, exactly as an artwork-layer
+# producer does (ruling 5 of the PR-22 review names the gate a caller). The
+# roads themselves -- transport, completer, the art road, the record, the
+# configuration -- store nothing.
+GATEWAY_CALLER_MODULES = ("travelbook.gateway.management",)
+
+
+def gateway_storage_imports() -> list[str]:
+    """The imports of ``travelbook.core.storage`` made at run time by a road
+    module under ``travelbook/gateway/``: the gateway asks the provider,
+    validates what comes back and records what it did -- what is made is
+    stored by the caller. The operator commands under ``management/`` are
+    callers (the gate of PR-22 stores the picture it accepted under the
+    scope of its own), and stand outside this pin."""
+    found = []
+    for module, path, is_package in iter_python_files():
+        top = split(module)[0]
+        if top != "gateway" or module.startswith(GATEWAY_CALLER_MODULES):
+            continue
+        collector = ImportCollector(module, is_package)
+        collector.visit(ast.parse(path.read_text(encoding="utf-8")))
+        for line, base, name, _bound in collector.found:
+            if base == "travelbook.core.storage" or base.startswith("travelbook.core.storage."):
+                found.append(f"{module}:{line} imports travelbook.core.storage ({name})")
+    return found
+
+
+def test_the_gateway_road_imports_no_storage():
+    problems = gateway_storage_imports()
+    assert not problems, "\n".join(problems)
