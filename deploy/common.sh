@@ -783,8 +783,19 @@ backup_verify() {
 # Packs a verified set into an authenticated encrypted archive and removes the
 # set. Prints the path of the archive. $1 = the directory.
 backup_pack() {
-    local work="$1" created archive_name archive iv digest digest_file
+    local work="$1" created archive_name archive iv digest digest_file piece
     check_set_directory "$work"
+    # Pieces of an earlier run that a kill -9 cut short are removed here: this
+    # run holds the lock, so none of them belongs to a live run, and the
+    # message of the watchdog ("removed by the next backup") stays true
+    # (ruling L5). The pieces of THIS run are named below and are removed by
+    # its own cleanup and its EXIT trap.
+    for piece in "$TRAVELBOOK_BACKUP_DIR"/travelbook-*.tmp \
+        "$TRAVELBOOK_BACKUP_DIR"/.plain-* "$TRAVELBOOK_BACKUP_DIR"/.fifo-*; do
+        [ -e "$piece" ] || continue
+        rm -f -- "$piece"
+        say "a piece of an unfinished backup was removed: $piece"
+    done
     created="$(sed -n 's/^created=//p' "$work/manifest.txt")"
     [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
     # The name the capture chose (before it stopped the application); a set
