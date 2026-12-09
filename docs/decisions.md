@@ -1480,12 +1480,20 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
     (`GatewayConfig.ready`, ruling L4): what cannot be read stops the process
     before a transport exists. Offline nothing can be spent, and unreadable
     caps are left to the completer, which refuses when it is asked.
-12. The live gate (`gateway_probe --live --stage PR-07 --model
+12. The live gate (`gateway_probe --live --stage PR-07 --trip <id> --model
     google:gemma@4-31b --model deepseek:v4@flash`) was NOT run: the provider
     key does not exist on this machine, and no live call was made for this
     pull request. Its result, the entry in `docs/budget-ledger.json`, and the
     report and reconciliation after it remain for the Lead's authorized
-    session, with room in the stage's cap.
+    session, with room in the stage's cap. The anchor trip the calls leave
+    with is named by its id (`--trip <id>`), made ONCE by the operator
+    through `trips.services.create_trip(user, *, language, consent=True)` --
+    a user of their own and a trip in its first revision; the command writes
+    no user and no trip of its own, and the records of its calls read the
+    revision through the anchor trip's own row (`jobs.services.trip_state`),
+    never by a label lookup (ruling V11 of the second review; the
+    architecture test refuses `get_model(` in domain code). The rehearsal
+    names an anchor too; its rows are rolled back.
 
 **Consequences.** A deployment alerts by the exit of `budget_report`; a person
 sees what to act on from `budget_reconcile` and from the decisions of the

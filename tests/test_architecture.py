@@ -29,6 +29,7 @@ What this test cannot see, and a review therefore covers:
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -392,6 +393,40 @@ def dynamic_imports() -> list[str]:
     ]
 
 
+# A model looked up by its label (``apps.get_model``) is a way around the
+# module map: the rows of another app are reached through its services and
+# through the relations the models of this app declare, never by a label.
+# The exceptions are named here, in ONE place -- module: fragments of the
+# line that is allowed. Today none is needed in the gateway (ruling of the
+# second review, V11: the anchor of the gate is named by its id, and its
+# revision is read through the foreign key the jobs declare).
+_LABEL_LOOKUPS: dict[str, tuple[str, ...]] = {}
+
+
+def label_lookup_problems(module: str, source: str) -> list[str]:
+    """The models looked up by their label in one module, but for the
+    exceptions named in ``_LABEL_LOOKUPS``."""
+    allowed = _LABEL_LOOKUPS.get(module, ())
+    found = []
+    for number, line in enumerate(source.splitlines(), start=1):
+        if "get_model(" not in line:
+            continue
+        if any(fragment in line for fragment in allowed):
+            continue
+        found.append(f"{module}:{number} looks a model up by its label: {line.strip()}")
+    return found
+
+
+def label_lookups() -> list[str]:
+    """``label_lookup_problems`` for every domain module of the project."""
+    return [
+        problem
+        for module, path, _ in iter_python_files()
+        if split(module)[0] not in PROJECT_FILES
+        for problem in label_lookup_problems(module, path.read_text(encoding="utf-8"))
+    ]
+
+
 def test_the_allowed_table_is_acyclic():
     remaining = {module: set(targets) for module, targets in ALLOWED.items()}
     resolved = []
@@ -658,8 +693,9 @@ def test_a_module_name_assigned_outside_an_app_config_is_a_reference():
 
 
 def test_a_model_named_by_label_and_relation_strings_are_not_imports():
-    # Invisible to this test on purpose, and so left to review: a relation
-    # string is how a lower layer refers to a model without importing it.
+    # A relation string is how a lower layer refers to a model without
+    # importing it; the label lookup beside it is caught by the rule of its
+    # own (``test_no_label_lookup_of_a_model_in_domain_code``), not here.
     source = (
         "from django.apps import apps\n"
         "from django.db import models\n"
@@ -667,6 +703,33 @@ def test_a_model_named_by_label_and_relation_strings_are_not_imports():
         'trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)\n'
     )
     assert dynamic_import_problems("travelbook.catalog.services", source) == []
+
+
+def test_a_label_lookup_in_domain_code_is_found():
+    source = 'from django.apps import apps\nTrip = apps.get_model("trips", "Trip")\n'
+    assert label_lookup_problems("travelbook.gateway.runtime", source) == [
+        "travelbook.gateway.runtime:2 looks a model up by its label: "
+        'Trip = apps.get_model("trips", "Trip")'
+    ]
+
+
+def test_a_label_lookup_exception_is_named_in_one_place(monkeypatch):
+    # The exceptions live in the one table, and hold for the module that
+    # names them alone.
+    source = 'Trip = apps.get_model("trips", "Trip")\n'
+    assert label_lookup_problems("travelbook.trips.services", source) != []
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_LABEL_LOOKUPS",
+        {"travelbook.trips.services": ('get_model("trips"')},
+    )
+    assert label_lookup_problems("travelbook.trips.services", source) == []
+    assert label_lookup_problems("travelbook.gateway.runtime", source) != []
+
+
+def test_no_label_lookup_of_a_model_in_domain_code():
+    problems = label_lookups()
+    assert not problems, "\n".join(problems)
 
 
 def test_every_module_of_the_map_exists():

@@ -253,24 +253,42 @@ def _make(key: dict, payload, run_after, sent_at) -> tuple[Job, bool]:
         return winner, False
 
 
-def record(trip, *, operation: str, input_hash: str) -> Job:
+def trip_state(trip_id) -> tuple[int, bool] | None:
+    """The state of the trip ``trip_id`` -- its revision in force, and
+    whether it is active -- read from the trip's own row, without a lock
+    (``locks.read_trip`` reads it the same way once the trip has a job; its
+    first record has none to read through). The trip is reached through the
+    foreign key the jobs declare: never by a label lookup, and never by a
+    row the caller holds (ruling of the second review, V11). None when there
+    is no such trip."""
+    trips = Job._meta.get_field("trip").remote_field.model
+    row = trips.objects.filter(pk=trip_id).values_list("current_revision", "active").first()
+    return (row[0], row[1]) if row is not None else None
+
+
+def record(trip_id, *, operation: str, input_hash: str) -> Job:
     """A job that is a record, not work: the row a call that is made in this
     very process -- the paid gate of PR-07 -- leaves with, ended at once, so
     that no worker claims it and nothing is delivered to the broker.
 
     One row per call: the caller names what makes one, the operation and the
-    hash of its input (the same words ``enqueue`` keys a job by). The revision
-    is the one the trip carries; the row is its own end -- succeeded, started
-    and finished now, one attempt and none left. The caller that makes a
-    record answers for the work itself.
+    hash of its input (the same words ``enqueue`` keys a job by). The trip is
+    named by its id, and the revision is the one its own row carries, read
+    without a lock (``trip_state``); the row is its own end -- succeeded,
+    started and finished now, one attempt and none left. The caller that
+    makes a record answers for the work itself. ``LookupError`` for a trip
+    that does not exist, or is not active: a record leaves with its trip.
     """
     registry.check_operation(operation)
     if not isinstance(input_hash, str) or len(input_hash) != 64:
         raise ValueError("the hash of the input is a text of 64 characters")
+    state = trip_state(trip_id)
+    if state is None or not state[1]:
+        raise LookupError("The trip the record belongs to does not exist, or is not active.")
     now = clock.now()
     return Job.objects.create(
-        trip=trip,
-        revision=trip.current_revision,
+        trip_id=trip_id,
+        revision=state[0],
         operation=operation,
         input_hash=input_hash,
         max_attempts=1,

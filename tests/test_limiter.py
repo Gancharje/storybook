@@ -425,10 +425,10 @@ def test_the_codes_the_runner_acts_on_are_the_codes_the_gateway_refuses_with():
     accepted-result refusal answer with, and what costs the job no attempt
     is exactly what the gateway names a wait with. Each set is defined once,
     in the runner; this test holds it to the codes the gateway writes."""
-    assert runner.PAUSE_CODES == {budget.EXHAUSTED, budget.FROZEN, completer.RESULT_ACCEPTED}
+    assert {budget.EXHAUSTED, budget.FROZEN, completer.RESULT_ACCEPTED} == runner.PAUSE_CODES
     # ``attempt_underway`` is the code of the reserve's own refusal of a row
     # that another end of the call stands in the place of (gateway.budget).
-    assert runner.WAIT_CODES == {limiter.BUSY, "attempt_underway"}
+    assert {limiter.BUSY, "attempt_underway"} == runner.WAIT_CODES
 
 
 @pytest.mark.parametrize("retry_after", [0.0, 0.4, 7.5, 60.0])

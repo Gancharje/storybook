@@ -17,6 +17,7 @@ from io import StringIO
 from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
@@ -724,7 +725,7 @@ def test_the_offline_rehearsal_needs_fixture_answers(caps, tmp_path):
 
 
 def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
-    caps, tmp_path, monkeypatch
+    caps, tmp_path, monkeypatch, trip
 ):
     no_network(monkeypatch)
     live_settings(caps, tmp_path)
@@ -739,7 +740,17 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
         answer(ANSWERED, usage=Usage(31, 10), provider_request_id="live_5"),
     )
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA, "--model", FLASH_ONLY)
+    result = the_gate(
+        "--live",
+        "--stage",
+        "PR-07",
+        "--trip",
+        str(trip.id),
+        "--model",
+        GEMMA,
+        "--model",
+        FLASH_ONLY,
+    )
 
     assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped", "ledger"}
     assert result["live"] is True and result["stage"] == "PR-07"
@@ -811,7 +822,7 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
     assert STAND_IN not in json.dumps(result)
 
 
-def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeypatch):
+def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeypatch, trip):
     """(e) The gate's paid calls belong to a trip of their own and a job
     each: a transport that can pay is never asked without the record of its
     logical call, and the rows of the run leave with them. The version of a
@@ -826,23 +837,24 @@ def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeyp
         paid=True,
     )
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] is None
     kept = rows()
     assert len(kept) == 3
     assert all(row.job_id is not None and row.job is not None for row in kept)
-    trips = {row.job.trip for row in kept}
-    assert len(trips) == 1
-    (trip,) = trips
-    assert trip.name.startswith("gateway probe")
+    # (ruling of the second review, V11) The calls leave with the anchor
+    # trip named by --trip: the command wrote no trip and no user of its own.
+    assert {row.job.trip_id for row in kept} == {trip.id}
+    assert Trip.objects.count() == 1
+    assert not get_user_model().objects.filter(username="gateway-probe").exists()
     assert all(re.fullmatch(r"[0-9a-f]{64}", row.prompt_version) for row in kept)
     jobs = {row.job for row in kept}
     assert len(jobs) == 3  # one job per call
     assert all(job.status == "succeeded" for job in jobs)  # ended here; no worker claims one
 
 
-def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch):
+def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch, trip):
     """(i) A validator of the probe that raises ends the gate under its own
     code, with the real guard of the settings in front of every call."""
     no_network(monkeypatch)
@@ -854,14 +866,16 @@ def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch):
 
     monkeypatch.setattr(gate, "_asking_for", lambda expected: raising)
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] == "validator_fault"
     (call,) = result["models"][0]["calls"]
     assert call["observed"] == "validator_fault"
 
 
-def test_the_gate_exits_at_one_when_it_stopped_and_prints_the_document(caps, tmp_path, monkeypatch):
+def test_the_gate_exits_at_one_when_it_stopped_and_prints_the_document(
+    caps, tmp_path, monkeypatch, trip
+):
     """(ruling of the second review, V10, finding 14) A gate that stopped
     says so twice: in the document, and in its exit -- 1, where a script can
     alert on it. The document is printed all the same: read ``stopped``,
@@ -875,7 +889,9 @@ def test_the_gate_exits_at_one_when_it_stopped_and_prints_the_document(caps, tmp
 
     monkeypatch.setattr(gate, "_asking_for", lambda expected: raising)
 
-    out, code = the_gate_printed("--live", "--stage", "PR-07", "--model", GEMMA)
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
 
     assert code == 1
     document = json.loads(out)
@@ -883,25 +899,35 @@ def test_the_gate_exits_at_one_when_it_stopped_and_prints_the_document(caps, tmp
     assert document["models"][0]["calls"][0]["observed"] == "validator_fault"
 
 
-def test_the_gate_stops_when_the_provider_says_it_is_overloaded(caps, tmp_path, monkeypatch):
+def test_the_gate_stops_when_the_provider_says_it_is_overloaded(caps, tmp_path, monkeypatch, trip):
     """(L3) The gate stops on a provider that says it is overloaded, and
     says so: the finding of the calls after it would stand on a refusal."""
     no_network(monkeypatch)
     live_settings(caps, tmp_path)
     script = gate_over(monkeypatch, TransportError("overloaded", provider_request_id="live_1"))
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] == "provider_overloaded (overloaded)"
     assert len(script.requests) == 1
 
 
-def test_the_gate_stops_at_the_first_call_the_provider_refuses(caps, tmp_path, monkeypatch):
+def test_the_gate_stops_at_the_first_call_the_provider_refuses(caps, tmp_path, monkeypatch, trip):
     no_network(monkeypatch)
     live_settings(caps, tmp_path)
     script = gate_over(monkeypatch, TransportError("refused", provider_request_id="live_1"))
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA, "--model", FLASH_ONLY)
+    result = the_gate(
+        "--live",
+        "--stage",
+        "PR-07",
+        "--trip",
+        str(trip.id),
+        "--model",
+        GEMMA,
+        "--model",
+        FLASH_ONLY,
+    )
 
     assert result["stopped"] == "provider_refused (refused)"
     (first,) = result["models"]  # the second candidate was not reached
@@ -910,12 +936,12 @@ def test_the_gate_stops_at_the_first_call_the_provider_refuses(caps, tmp_path, m
     assert len(script.requests) == 1
 
 
-def test_the_gate_stops_when_the_budget_refuses(caps, tmp_path, monkeypatch):
+def test_the_gate_stops_when_the_budget_refuses(caps, tmp_path, monkeypatch, trip):
     no_network(monkeypatch)
     live_settings(caps, tmp_path, PROJECT_BUDGET_USD=D("0.00000001"))
     script = gate_over(monkeypatch, answer(ANSWERED))
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] == "budget_exhausted"
     assert result["models"][0]["calls"][0]["observed"] == "budget_exhausted"
@@ -923,12 +949,12 @@ def test_the_gate_stops_when_the_budget_refuses(caps, tmp_path, monkeypatch):
     assert budget.current().paid_attempts == 0
 
 
-def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch):
+def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch, trip):
     no_network(monkeypatch)
     live_settings(caps, tmp_path)
     script = gate_over(monkeypatch, answer(ANSWERED), TransportError("timeout"), answer(ANSWERED))
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] == "outcome_unknown (timeout)"
     assert [call["observed"] for call in result["models"][0]["calls"]] == [
@@ -939,7 +965,7 @@ def test_the_gate_stops_at_an_unknown_fate(caps, tmp_path, monkeypatch):
     assert budget.current().unknown_usd > 0  # held until a person ends it
 
 
-def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch):
+def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch, trip):
     """A parameter the provider refuses is a finding, not an end."""
     no_network(monkeypatch)
     live_settings(caps, tmp_path)
@@ -950,7 +976,7 @@ def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkey
         TransportError("bad_request", provider_request_id="live_3"),
     )
 
-    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+    result = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
 
     assert result["stopped"] is None
     calls = result["models"][0]["calls"]
@@ -963,12 +989,12 @@ def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkey
 # --- gateway_probe: the rehearsal ----------------------------------------------------------
 
 
-def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps):
+def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps, trip):
     caps.PROJECT_BUDGET_USD = None
     caps.LLM_MODE = "offline"
     caps.RUNWARE_API_KEY = ""
 
-    result = the_gate("--offline", "--model", GEMMA)
+    result = the_gate("--offline", "--trip", str(trip.id), "--model", GEMMA)
 
     assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped"}
     assert result["live"] is False and result["stage"] is None
@@ -993,10 +1019,12 @@ def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps):
     assert not BudgetLedger.objects.exists()  # ...and the ledger is not touched
 
 
-def test_a_candidate_the_snapshot_lists_without_prices_is_named_and_not_called(caps):
+def test_a_candidate_the_snapshot_lists_without_prices_is_named_and_not_called(caps, trip):
     caps.PROJECT_BUDGET_USD = None
 
-    result = the_gate("--offline", "--model", UNPRICED, "--model", "not:listed@1")
+    result = the_gate(
+        "--offline", "--trip", str(trip.id), "--model", UNPRICED, "--model", "not:listed@1"
+    )
 
     unpriced, unknown = result["models"]
     assert unpriced["calls"] == [] and "token prices" in unpriced["skipped"]
@@ -1104,7 +1132,7 @@ def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_
         printed("budget_report", "--json"),
         printed("budget_report"),
         run("budget_reconcile"),
-        run("gateway_probe", "--offline", "--model", GEMMA),
+        run("gateway_probe", "--offline", "--trip", str(trip.id), "--model", GEMMA),
     ]
     unknown = budget.unended()[0]
     out.append(run("budget_resolve", str(unknown.id), "--uncharged", "--reason", "No such request"))
