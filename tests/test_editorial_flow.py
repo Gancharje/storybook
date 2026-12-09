@@ -601,6 +601,45 @@ def test_a_source_only_a_new_plan_can_cure_brings_one_replan_and_then_a_ready_te
     assert Review.objects.count() == 2 and EditorialPlan.objects.count() == 2
 
 
+def test_the_protection_removed_the_block_does_not_follow_to_the_next_revision(world, trip, stands):
+    """Revision 1 stands blocked on a protected source; the user removes the
+    protection and the trip moves on. The next revision's state reads its own
+    review: what revision 1 found missing stays in revision 1, and the new
+    text is ready."""
+    run = protected_by_both(world, trip, stands)
+    to_the_replan(run)
+    # The round of the new plan leaves the protected answer out: the state
+    # stands blocked, proven.
+    run.review(
+        review(issue("unsupported_fact", unit="u01", spec="note"), issue("repetition")),
+        CLEAN,
+    )
+    changed = written.the_first()
+    changed["blocks"][0]["text"] = "Другое название"
+    run.write("u01", changed)
+    run.write("u02", a_third_title())
+    run.drain()
+    state = run.state()
+    assert (state["status"], state["blocked"]["proven"]) == ("blocked", True)
+    written.next_revision(run.trip)
+    # The snapshot of the new revision protects nothing beyond the fixture's
+    # own; its plan cites nothing of the answer.
+    fresh = Run(stands, Material(world, trip, written.sparse_plan(), written.a_sparse_snapshot()))
+    fresh.plan(fresh.material.plan)
+    job = fresh.stands.jobs.enqueue(fresh.trip, operation="l5_plan", revision=2)[0]
+    fresh.run(job)
+    fresh.write("u01", written.the_first())
+    fresh.write("u02", written.the_second())
+    for queued in fresh.jobs("l5_write"):
+        if queued.status == QUEUED:
+            fresh.run(queued)
+    fresh.review(CLEAN)
+    fresh.drain()
+    state = fresh.state()
+    assert (state["status"], state["ready"], state["blocked"]) == ("ready", True, None)
+    assert state["revision"] == 2 and state["review"]["missing_protected"] == []
+
+
 def test_the_second_time_only_a_replan_would_cure_it_the_text_stands_blocked(world, trip, stands):
     run = protected_by_both(world, trip, stands)
     to_the_replan(run)

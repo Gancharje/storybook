@@ -34,13 +34,7 @@ from travelbook.core.errors import CONFLICT, ApiError, invalid, not_found, unpro
 from travelbook.core.refs import Ref
 from travelbook.editorial import idempotency
 from travelbook.editorial.assembly import PlanInput
-from travelbook.editorial.models import (
-    Approval,
-    EditorialPlan,
-    NarrativeText,
-    NarrativeUnit,
-    Review,
-)
+from travelbook.editorial.models import Approval, EditorialPlan, NarrativeText, NarrativeUnit
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
@@ -554,26 +548,16 @@ def manuscript_state(trip) -> dict[str, Any]:
         settled = False
         if review is not None:
             # What the user protected and no text cites now, read from the
-            # writes in force. What is protected is what the snapshot says,
-            # and the snapshot is a step's to read; the rows hold what every
-            # review of the trip found missing, and a source a repair has
-            # since dropped -- named by an earlier review, cited when the
-            # review in force ran -- is still missing, whatever that review's
-            # own record says.
+            # writes in force against the review of those words: what a
+            # repair has since cited is cured, and what an earlier revision's
+            # reviews found missing stays in the revision that found it.
             cited = {
                 Ref.parse(ref)
                 for row in in_force.values()
                 for block in row.blocks.all()
                 for ref in block.component.request.source_refs
             }
-            known_missing = {
-                ref
-                for missing in Review.objects.filter(plan__trip_id=trip.pk).values_list(
-                    "missing", flat=True
-                )
-                for ref in missing or ()
-            }
-            still_missing = sorted(ref for ref in known_missing if Ref.parse(ref) not in cited)
+            still_missing = sorted(ref for ref in review.missing if Ref.parse(ref) not in cited)
             # The review as it stands now, in one pass: every issue, with its
             # place in the review and whether a repair has cured it -- what
             # was cured stays visible and labelled -- and, from that one
