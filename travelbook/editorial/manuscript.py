@@ -67,6 +67,7 @@ PROTECTED_MESSAGE = "A source the user protected is cited by no text of the manu
 STAMPED_MESSAGE = (
     "The snapshot this writing was made for is not stamped for this trip and the revision in force."
 )
+UNSTAMPED_MESSAGE = STAMPED_MESSAGE + " This one names no trip or no revision."
 SUPERSEDED_CALL = "This model call wrote a manuscript that a later write has superseded."
 DRIFTED_CALL = (
     "This model call was made for another input of the trip: what the model"
@@ -235,7 +236,9 @@ def manuscript_view(trip) -> dict[str, Any]:
         "complete": False,
         "units": [],
     }
-    plan = current_plan(trip)
+    # The revision the view is of, and that revision's plan, read together:
+    # the view is of one revision, never of two.
+    plan = current_plan(trip, revision=trip.current_revision)
     if plan is None:
         return view
     units = ordered_units(plan)
@@ -430,17 +433,19 @@ def apply_write(
     The writing is checked again here, against the input it was made from:
     nothing is stored that the validators refuse (422 ``invalid_contract``).
     A result made for another revision, for a plan that was replaced, or for
-    a unit of another trip gets 409 and nothing is stored. A snapshot stamped
-    for another trip or revision is refused (422 ``invalid_input``): it is
-    not the input this write was made from. A model call makes one
+    a unit of another trip gets 409 and nothing is stored. A snapshot that
+    names no trip or no revision is refused (422 ``invalid_input``), as the
+    plan's store refuses an unstamped snapshot; a snapshot stamped for
+    another trip or revision is refused (422 ``invalid_input``) as well: it
+    is not the input this write was made from. A model call makes one
     manuscript: called again with the same call, this returns that
     manuscript.
 
     The pure work runs first, under no lock: the writing is read against its
     input, as the plan is read against its snapshot. The transaction holds
     the guard lookups, the check of the revision and the writes, and nothing
-    else; the plan in force is read before the revision, whose row is locked
-    to the end of the transaction.
+    else; the revision in force is read first, and its row is locked to the
+    end of the transaction.
     """
     problems, read = read_write(response, source)
     if problems:
@@ -454,26 +459,33 @@ def apply_write(
             )
             if earlier is not None:
                 return _again(earlier, trip, source)
-            # The plan in force is read first, without a lock of its own: for
-            # the revision the trip's row names. The revision in force is
-            # read after it, and its row stays locked to the end of the
-            # transaction: every write of the trip takes its turn.
-            current_plan(trip, revision=trip.current_revision)
+            # The revision in force is read first, and its row stays locked
+            # to the end of the transaction: every write of the trip takes
+            # its turn. Whether the unit's plan is still the plan in force is
+            # one predicate of the services, read where the unit is
+            # (``_unit_in_force``).
             revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-            # A snapshot stamped for another trip or revision is not the
-            # input this write was made from; nothing of it is read.
+            # A snapshot that names no trip or no revision is not stamped for
+            # anything, and a snapshot stamped for another trip or revision
+            # is not the input this write was made from; nothing of either is
+            # read. The store refuses an unstamped snapshot as the plan's
+            # store refuses one.
             view = source.view
-            if (view.trip_id is not None and view.trip_id != trip.pk) or (
-                view.revision is not None and view.revision != revision.number
-            ):
+            if view.trip_id is None or view.revision is None:
+                raise unprocessable(
+                    "invalid_input",
+                    UNSTAMPED_MESSAGE,
+                    {
+                        "snapshot": {"trip_id": None, "revision": None},
+                        "expected": {"trip_id": str(trip.pk), "revision": revision.number},
+                    },
+                )
+            if view.trip_id != trip.pk or view.revision != revision.number:
                 raise unprocessable(
                     "invalid_input",
                     STAMPED_MESSAGE,
                     {
-                        "snapshot": {
-                            "trip_id": str(view.trip_id) if view.trip_id is not None else None,
-                            "revision": view.revision,
-                        },
+                        "snapshot": {"trip_id": str(view.trip_id), "revision": view.revision},
                         "expected": {"trip_id": str(trip.pk), "revision": revision.number},
                     },
                 )
@@ -536,6 +548,7 @@ __all__ = [
     "SPEC_OF_ANOTHER_UNIT",
     "STAMPED_MESSAGE",
     "SUPERSEDED_CALL",
+    "UNSTAMPED_MESSAGE",
     "apply_write",
     "brief_of",
     "manuscript_of",

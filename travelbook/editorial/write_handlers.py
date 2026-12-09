@@ -139,7 +139,6 @@ def write_handler(
                 budget=budget,
             )
             may_cite |= source.citable
-        view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
         if named is None:
             # The plan's own check of a protected source, repeated here on the
             # snapshot of this job: a source the user protected that no unit
@@ -149,7 +148,7 @@ def write_handler(
             # book is written.
             lost = sorted(
                 str(ref)
-                for ref in view.protected
+                for ref in snapshot.protected
                 if ref.kind in CITED_KINDS and ref not in may_cite
             )
             if lost:

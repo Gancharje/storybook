@@ -684,16 +684,24 @@ def test_a_write_made_for_an_earlier_revision_is_refused_and_stores_nothing(spar
     assert everything_stored(book.trip) == NOTHING
 
 
-def test_a_write_whose_snapshot_is_stamped_for_another_trip_is_refused(sparse_book):
-    """The snapshot of a write is stamped with what it was built for: a view
-    stamped for another trip is refused (422), whatever the writing says.
-    The stamp alone names the foreign trip, so no owner is asked: the source
-    is stamped with the trip and no revision."""
+def test_a_write_whose_snapshot_is_stamped_for_another_trip_or_names_nothing_is_refused(
+    sparse_book,
+):
+    """The snapshot names what it was built for. One made for another trip
+    is refused when it is read: its records are not of this trip. One that
+    names nothing at all is not stamped for anything, and the store refuses
+    it before anything is written, as the plan's store refuses an unstamped
+    snapshot. Nothing is stored in either case."""
     book = sparse_book
     other = another_trip()
+    with pytest.raises(ApiError) as caught:
+        Snapshot(book.snapshot, trip_id=other.pk, revision=book.revision)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["code"] == "ref"
+
     source = build_write_input(
         manuscript.brief_of(book.plan, book.unit("u02"), units=book.units),
-        Snapshot(book.snapshot, trip_id=other.pk),
+        Snapshot(book.snapshot),
     )
     with pytest.raises(ApiError) as caught:
         manuscript.apply_write(
@@ -705,8 +713,8 @@ def test_a_write_whose_snapshot_is_stamped_for_another_trip_is_refused(sparse_bo
         )
     error = caught.value
     assert (error.code, error.status) == ("invalid_input", 422)
-    assert error.message == manuscript.STAMPED_MESSAGE
-    assert error.details["snapshot"] == {"trip_id": str(other.pk), "revision": None}
+    assert error.message == manuscript.UNSTAMPED_MESSAGE
+    assert error.details["snapshot"] == {"trip_id": None, "revision": None}
     assert everything_stored(book.trip) == everything_stored(other) == NOTHING
 
 
@@ -757,39 +765,47 @@ def test_a_write_for_a_plan_that_was_replaced_is_refused(sparse_book):
     written = manuscript.apply_write(
         book.trip,
         output,
-        source=build_write_input(manuscript.brief_of(replan, units[1], units=units), book.snapshot),
+        source=build_write_input(
+            manuscript.brief_of(replan, units[1], units=units),
+            Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.revision),
+        ),
         model_call_id=CALL,
     )
     assert (written.unit, written.number) == (units[1], 1)
 
 
-def test_a_write_for_a_unit_of_another_trip_is_refused(sparse_book):
+def test_a_write_for_a_unit_of_another_trip_is_refused(world, sparse_book):
     """The unit an output names must be a unit of the trip of the store: an
-    input of another trip is 409, and nothing is stored on either side. (A
-    snapshot stamped for another trip is refused earlier still, with 422 --
-    its own test.)"""
+    input that names the unit of another trip's plan is 409, and nothing is
+    stored on either side. (A snapshot stamped for another trip is refused
+    earlier still, when it is read -- its own test.)"""
     book = sparse_book
     other = another_trip()
+    other_book = Book(world, other, sparse_plan(), a_sparse_snapshot())
+    ref = Ref.parse(other_book.units_as["u02"])
     source = build_write_input(
-        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units), book.snapshot
+        replace(manuscript.brief_of(book.plan, book.unit("u02"), units=book.units), ref=ref),
+        Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.revision),
     )
+    output = handoff.substitute(the_second(), book.aliases | {"unit:u02": str(ref)})
     with pytest.raises(ApiError) as caught:
-        manuscript.apply_write(
-            other,
-            book.output(the_second(), "u02"),
-            source=source,
-            model_call_id=CALL,
-        )
+        manuscript.apply_write(book.trip, output, source=source, model_call_id=CALL)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert everything_stored(book.trip) == everything_stored(other) == NOTHING
 
 
-def test_a_write_for_what_is_no_record_of_any_trip_is_refused(trip):
+def test_a_write_for_what_is_no_record_of_any_trip_is_refused(sparse_book):
     """An input built by hand, with the local ID of the plan where a stored
     unit has the reference it received."""
-    source = build_write_input(brief_of_fixture(sparse_plan(), "u02"), a_sparse_snapshot())
+    book = sparse_book
+    brief = manuscript.brief_of(book.plan, book.unit("u02"), units=book.units)
+    source = build_write_input(
+        replace(brief, ref=Ref.parse("unit:u02")),
+        Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.revision),
+    )
+    output = handoff.substitute(the_second(), book.aliases | {"unit:u02": "unit:u02"})
     with pytest.raises(ApiError) as caught:
-        manuscript.apply_write(trip, the_second(), source=source, model_call_id=CALL)
+        manuscript.apply_write(book.trip, output, source=source, model_call_id=CALL)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert Manuscript.objects.count() == Component.objects.count() == 0
 
@@ -904,7 +920,9 @@ def test_an_input_that_was_not_built_from_the_text_specs_of_the_unit_is_refused(
     book = sparse_book
     brief = manuscript.brief_of(book.plan, book.unit("u02"), units=book.units)
     renamed = replace(brief, texts=(replace(brief.texts[0], local_id="heading"), brief.texts[1]))
-    source = build_write_input(renamed, book.snapshot)
+    source = build_write_input(
+        renamed, Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.revision)
+    )
     output = book.output(the_second(), "u02")
     output["blocks"][0]["spec_local_id"] = "heading"
     assert source.problems(output) == []
@@ -961,7 +979,8 @@ def test_a_call_replayed_for_a_moved_input_is_a_conflict(sparse_book):
     book.write(the_second(), "u02", call=CALL)
     moved = mutated(book.snapshot, lambda s: s["raw_answers"][4].update(text="Другое."))
     source = build_write_input(
-        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units), moved
+        manuscript.brief_of(book.plan, book.unit("u02"), units=book.units),
+        Snapshot(moved, trip_id=book.trip.pk, revision=book.revision),
     )
     with pytest.raises(ApiError) as caught:
         manuscript.apply_write(
