@@ -24,8 +24,9 @@ chosen); a record out of force is not sent, and, where the person's own
 commands or a missing analysis are the reason, named among the diagnostics.
 
 Nothing shaped like a key of the private storage (``core.storage``), and
-nothing shaped like an address, is put in front of a model -- in a bare string
-or in an item of a list, whichever field it rode in on. The words of the person
+nothing shaped like an address, is put in front of a model -- in a bare string,
+in an item of a list, or as the key of an object, whichever place it rode in
+on. The words of the person
 are exempt: an answer that carries an address is the person's own words, kept
 as they were typed and quoted as they were given (``text`` of an answer row,
 ``text`` of a correction). Every other text the corpus holds -- a description
@@ -69,20 +70,76 @@ SCHEMA = "l5_plan"
 # the storage may come to hold. A test compares it with the keys the storage
 # itself makes (SN11, SN15).
 _KEY_SHAPE = storage.KEY_SHAPE
-# The forms of a file the storage itself makes: a name that ends in one is a
-# file of the trip, not a host.
-_FILE_FORMS = "|".join(sorted(storage.SUFFIX_TYPES))
+
+# The three shapes nothing that leaves for a model may carry (Q10): a KEY by
+# the grammar above; an ADDRESS; a BARE DOTTED NAME that a host could be. The
+# words of the person are exempt from all three (``_answer_row``).
+#
+# A label of a host: letters and digits of any alphabet, hyphens between them.
+_LABEL = r"[^\W_-]+(?:-[^\W_-]+)*"
 # An address: a scheme with its target -- glued to a word of any language too
-# --, a host named as the web names them, with or without its scheme, and a
-# mailbox (SN11). A bare label of one part is no address: a sentence with dots
-# in it, and the name of a file of the trip, pass.
+# --, a host the web names itself, a mailbox, and a port, a path or a query
+# after a dotted name (SN11, Q10).
 _ADDRESS = re.compile(
     rf"(?i)(?:https?|ftp)://\S+"  # a scheme, wherever it stands
-    rf"|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+"  # a host the web names itself
-    rf"|[\w.+-]+@[\w-]+(?:\.[\w-]+)+"  # a mailbox
-    rf"|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*"  # a bare host, last part letters
-    rf"\.(?!(?:{_FILE_FORMS})(?![a-z0-9]))[a-z]{{2,}}(?![a-z0-9])(?:/\S*)?"
+    rf"|www\.{_LABEL}(?:\.{_LABEL})+"  # a host the web names itself
+    rf"|[\w.+-]+@{_LABEL}(?:\.{_LABEL})+"  # a mailbox
+    rf"|\b{_LABEL}(?:\.{_LABEL})+(?=:\d|[/?])"  # a port, a path, a query after a dotted name
 )
+# A bare dotted name, matched whole; whether the match is emptied is decided
+# on its labels (``_bare_host``).
+_DOTTED_NAME = re.compile(rf"(?<![\w-]){_LABEL}(?:\.{_LABEL})+(?![\w-])")
+# The last label of a file the trip itself may hold: a name that ends in one
+# is a file, not a host.
+_FILE_FORMS = frozenset(
+    (
+        "js",
+        "py",
+        "json",
+        "md",
+        "txt",
+        "jpg",
+        "jpeg",
+        "png",
+        "gif",
+        "pdf",
+        "doc",
+        "docx",
+        "xls",
+        "xlsx",
+        "csv",
+        "html",
+        "css",
+        "zip",
+        "mp3",
+        "mp4",
+    )
+)
+# What a person is called before the dot: Mr.Smith is a name, not a host.
+_TITLES = frozenset(("mr", "mrs", "ms", "dr", "prof", "st"))
+
+
+def _bare_host(text: str) -> bool:
+    """Whether the text carries a bare dotted name that a host could be: every
+    label letters, digits or a hyphen (the letters of any alphabet included),
+    the last label two letters or more, and none of what a host is not -- a
+    file name (``config.py``), a name with a title (``Mr.Smith``), a number
+    (``1.2.3``), a name whose last label begins with the capital."""
+    for found in _DOTTED_NAME.finditer(text):
+        labels = found.group(0).split(".")
+        last = labels[-1]
+        if len(last) < 2 or not last.isalpha():
+            continue  # the last label is not two letters or more
+        if last.lower() in _FILE_FORMS:
+            continue  # a file name
+        if any(label.lower() in _TITLES for label in labels[:-1]):
+            continue  # a name with a title before the dot
+        if all(label.isdigit() for label in labels):
+            continue  # a number
+        if last[0].isupper():
+            continue  # a name that begins with the capital
+        return True
+    return False
 
 
 def _private(text: str) -> str | None:
@@ -90,7 +147,7 @@ def _private(text: str) -> str | None:
     that leaves for a model may carry; None when it carries neither."""
     if _KEY_SHAPE.search(text) is not None:
         return "storage_key"
-    if _ADDRESS.search(text) is not None:
+    if _ADDRESS.search(text) is not None or _bare_host(text):
         return "address"
     return None
 
@@ -107,7 +164,9 @@ class _Placed:
         """The value as the document carries it: a text that carries a private
         shape is emptied and named. Lists and objects keep their shape, item by
         item; numbers and booleans are not texts (SN11: an object is walked,
-        never passed as it is)."""
+        never passed as it is). The KEYS of an object are scanned like values
+        are (Q10): a key that carries a shape is emptied and named, and what
+        stood under it keeps its place."""
         if isinstance(value, str):
             code = _private(value)
             if code is not None:
@@ -117,7 +176,18 @@ class _Placed:
         if isinstance(value, list):
             return [self.scan(item, ref, f"{field}[{index}]") for index, item in enumerate(value)]
         if isinstance(value, dict):
-            return {name: self.scan(item, ref, f"{field}.{name}") for name, item in value.items()}
+            carried = {}
+            for name, item in value.items():
+                if not isinstance(name, str):
+                    carried[name] = item
+                    continue
+                code = _private(name)
+                if code is None:
+                    carried[name] = self.scan(item, ref, f"{field}.{name}")
+                    continue
+                self.items.append({"code": code, "ref": ref, "detail": f"{field}.{name}"})
+                carried[""] = self.scan(item, ref, f"{field}.{name}")
+            return carried
         return value
 
 

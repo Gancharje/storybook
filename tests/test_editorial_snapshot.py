@@ -541,6 +541,52 @@ def test_a_private_shape_inside_an_object_is_walked_item_by_item():
     assert placed.items == [{"code": "storage_key", "ref": "memory:1", "detail": "payload.город"}]
 
 
+def test_an_address_is_emptied_in_every_shape_alone():
+    """Each address shape alone empties the text and is named (Q10): a URL, a
+    host the web names itself, a bare host, a Cyrillic host, a mailbox, a URL
+    glued to a word of the person's language, and a port, a path or a query
+    after a dotted name."""
+    placed = snapshot._Placed([])
+    shapes = (
+        "https://files.example.com/street",
+        "www.example.com",
+        "files.example.com",
+        "пример.рф",
+        "info@example.com",
+        "сайтhttps://files.example.com/photo",
+        "files.example.com:8080",
+        "files.example.com/path?q=1",
+    )
+    for shape in shapes:
+        assert placed.scan(shape, "memory:1", "summary") == "", shape
+    assert placed.items == [
+        {"code": "address", "ref": "memory:1", "detail": "summary"} for _ in shapes
+    ]
+
+
+def test_a_file_a_title_a_number_and_a_name_are_no_address():
+    """A file name, a name with a title before the dot, a number, and a name
+    whose last label begins with the capital are no address (Q10): the text
+    passes as it was written."""
+    placed = snapshot._Placed([])
+    kept = ("config.py", "Node.js", "Mr.Smith", "1.2.3", "и т.д.", "видео.mp4", "St.Gallen")
+    for text in kept:
+        assert placed.scan(text, "memory:1", "summary") == text, text
+    assert placed.items == []
+
+
+def test_a_key_in_a_dict_key_is_emptied():
+    """A key of the private storage that rides as the key of a dict is emptied
+    and named, like a value is (Q10)."""
+    key = storage.new_key(uuid.uuid4(), "original", "jpg")
+    placed = snapshot._Placed([])
+    carried = placed.scan({"город": {key: "тихий"}}, "memory:1", "payload")
+    assert carried == {"город": {"": "тихий"}}
+    assert placed.items == [
+        {"code": "storage_key", "ref": "memory:1", "detail": f"payload.город.{key}"}
+    ]
+
+
 def test_the_key_shape_is_the_storages_own():
     """The scanner's grammar of a key is the storage's own (SN11): every key
     the storage makes, of every category and every form, is found by it."""
