@@ -168,6 +168,34 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
     assert final.story() == "open"
 
 
+def test_a_trip_that_changed_is_the_waiting_screen_and_a_new_plan_takes_its_place(spicy):
+    """The trip changed after the questions were planned — a photo added:
+    the waiting screen says the questions are prepared again, answered 409.
+    Grouped and planned again, the plan of the new grouping is in force and
+    the screen asks its first question: what was displayed stays counted,
+    and the four stages of the new plan are what remains."""
+    client = page_client(spicy.trip.owner)
+    first = screen(spicy.trip, client)
+    assert send(client, spicy.trip, "answer", **first_choice(first)).status_code == 302
+    page = screen(spicy.trip, client)
+    assert page.said("Отвечено 1 · Осталось 3", "p", **{"class": "iv-progress"})
+
+    spicy.extend("blocks.png")
+    response = client.get(page_url(spicy.trip))
+    assert response.status_code == 409
+    waiting = Screen(response.content.decode("utf-8"))
+    assert waiting.said(WORDS["ru"]["waiting"], "h1")
+    assert waiting.notices() == [WORDS["ru"]["regrouping"]]
+    assert not waiting.asking() and not waiting.has("stop")
+
+    spicy.group(spicy.topics_by_default())
+    spicy.plan(spicy.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    page = screen(spicy.trip, client)
+    assert page.asking()
+    assert page.said("Отвечено 2 · Осталось 4", "p", **{"class": "iv-progress"})
+    assert page.fields("answer")["interaction_id"] == current(spicy)["interaction_id"]
+
+
 def test_the_page_stops_and_resumes_in_the_middle_of_a_real_walk(spicy):
     """Stop after the first stage: the stopped screen with what was answered
     counted and the explicit resume; resume brings the current question
