@@ -27,8 +27,8 @@ from django.test import override_settings
 
 from tests import test_jobs_support as support
 from tests.l1 import MODEL as L1_MODEL
-from tests.l1 import Gateway, Photos
-from tests.l2 import MODEL, answering, budget_of
+from tests.l1 import Gateway, Photos, move_on
+from tests.l2 import MODEL, answering, budget_of, paid_calls_outside_a_transaction
 from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from tests.test_l2_grouping import Corpus as Corpus
 from travelbook.core.errors import ApiError
@@ -524,3 +524,67 @@ def test_the_l2_call_is_asked_in_the_json_output_format_on_every_attempt(
     asked = {"type": "json_object"}
     assert script.requests[0].response_format == asked
     assert script.requests[1].response_format == asked
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="google:gemma@4-31b")
+@pytest.mark.usefixtures("paid_calls_outside_a_transaction")
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
+    world, trip, photos
+):
+    """(W2 of the integration review, the twin of the base's test of L1) The
+    ``still_held`` the handler hands the real completer is the same read of
+    the revision in force as the one the call is opened with, run before
+    every paid attempt -- the repair included. The first answer is refused
+    (it covers one photo of two); while the repair is prepared the revision
+    moves on: the repair asks nothing -- one request, one row of the call,
+    409, and no grouping kept."""
+    import json
+
+    from tests.l2 import cover
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+    from travelbook.gateway.transport import Usage
+    from travelbook.knowledge.models import Grouping
+
+    class MovesRevision(Scripted):
+        """A scripted transport that moves the trip on while it serves its
+        answer: the revision the job was made for is no longer in force by
+        the time the call's repair is prepared."""
+
+        def __init__(self, *script, trip):
+            super().__init__(*script)
+            self._trip = trip
+
+        def complete(self, request):
+            move_on(self._trip)
+            return super().complete(request)
+
+    corpus = Corpus(world, trip, photos, 2)
+    transport = MovesRevision(
+        answer(
+            json.dumps(cover([f"asset:{corpus.assets[0]['id']}"])),
+            usage=Usage(100, 20),
+        ),
+        answer(
+            json.dumps(cover([f"asset:{item['id']}" for item in corpus.assets])),
+            usage=Usage(100, 20),
+        ),
+        trip=trip,
+    )
+    handler = l2_job.make_handler(make_completer(transport=transport))
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l2",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        handler(job)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The repair was never asked: the revision moved on before it was paid.
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.count() == 1
+    assert Grouping.objects.filter(trip=trip).count() == 0

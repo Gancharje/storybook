@@ -161,6 +161,14 @@ def _ask(completer: Completer, call: l2.Call, *, trip, job: Job, calls: list) ->
     if job.attempts > job.max_attempts:
         raise AttemptOverCap(job.attempts, job.max_attempts)
     revision = trips.revision_in_force(trip, expected_revision=job.revision)
+
+    def still_held(job: Job) -> None:
+        # Run by the completer before every attempt, the repair included: the
+        # same read the call is opened with, so that a trip edited while a
+        # refused attempt was on its way pays for no repair (W2, as the
+        # base's L1 holds its own).
+        trips.revision_in_force(trip, expected_revision=job.revision)
+
     # The gateway's own frame for the output format, as L1 asks its own:
     # every attempt of this logical call -- the repair included -- asks for
     # bare JSON.
@@ -171,6 +179,7 @@ def _ask(completer: Completer, call: l2.Call, *, trip, job: Job, calls: list) ->
             job=job,
             schema=l2.SCHEMA,
             validate=make_validator(trip, revision.number, call.shown),
+            still_held=still_held,
         )
     calls.append(answer.model_call_id)
     return answer
