@@ -29,8 +29,8 @@ from tests.test_interview_kit import (
     option,
     refused,
     say,
-    walk,
     waiting,
+    walk,
 )
 from tests.test_interview_kit import (
     book as book,
