@@ -699,7 +699,7 @@ def request_problems(
         problems.add(
             f"{path}.description",
             "text",
-            f"description holds {named(character)}, which cannot be stored",
+            f"description holds {named(character)}, a character that cannot be stored",
         )
     constraints = item.get("visual_constraints")
     for index, constraint in enumerate(constraints if isinstance(constraints, list) else []):
@@ -707,7 +707,7 @@ def request_problems(
             problems.add(
                 f"{path}.visual_constraints[{index}]",
                 "text",
-                f"visual constraint holds {named(character)}, which cannot be stored",
+                f"visual constraint holds {named(character)}, a character that cannot be stored",
             )
     payload = item.get("payload")
     if isinstance(payload, dict):
@@ -717,7 +717,7 @@ def request_problems(
                 if character := unstorable(text):
                     place = f"{where}[{number}]" if isinstance(value, list) else where
                     problems.add(
-                        place, "text", f"{key} holds {named(character)}, which cannot be stored"
+                        place, "text", f"{key} holds {named(character)}, a character that cannot be stored"
                     )
     if not isinstance(payload, dict):
         return problems.items

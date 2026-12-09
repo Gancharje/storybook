@@ -691,13 +691,13 @@ def _topics(
             problems.add(
                 f"{where}.title",
                 "text",
-                f"title holds {named(character)}, which cannot be stored",
+                f"title holds {named(character)}, a character that cannot be stored",
             )
         if character := unstorable(item.get("summary")):
             problems.add(
                 f"{where}.summary",
                 "text",
-                f"summary holds {named(character)}, which cannot be stored",
+                f"summary holds {named(character)}, a character that cannot be stored",
             )
         photos = set()
         for number, text in enumerate(item.get("asset_ids") or []):
@@ -773,7 +773,7 @@ def _relations(
             problems.add(
                 f"{where}.description",
                 "text",
-                f"description holds {named(character)}, which cannot be stored",
+                f"description holds {named(character)}, a character that cannot be stored",
             )
         left = _endpoint(item.get("left_ref"), f"{where}.left_ref", declared, problems)
         right = _endpoint(item.get("right_ref"), f"{where}.right_ref", declared, problems)
@@ -832,7 +832,7 @@ def _request_problems(
         problems.add(
             f"{where}.description",
             "text",
-            f"description holds {named(character)}, which cannot be stored",
+            f"description holds {named(character)}, a character that cannot be stored",
         )
     constraints = item.get("visual_constraints")
     for index, constraint in enumerate(constraints if isinstance(constraints, list) else []):
@@ -840,7 +840,7 @@ def _request_problems(
             problems.add(
                 f"{where}.visual_constraints[{index}]",
                 "text",
-                f"visual constraint holds {named(character)}, which cannot be stored",
+                f"visual constraint holds {named(character)}, a character that cannot be stored",
             )
 
     scope = _scope(item.get("scope_ref"), f"{where}.scope_ref", shown, declared, holds, problems)
@@ -864,7 +864,7 @@ def _request_problems(
                 if character := unstorable(text):
                     place = f"{at}[{number}]" if isinstance(value, list) else at
                     problems.add(
-                        place, "text", f"{key} holds {named(character)}, which cannot be stored"
+                        place, "text", f"{key} holds {named(character)}, a character that cannot be stored"
                     )
             if key not in PAYLOAD_REFS or value is None:
                 continue

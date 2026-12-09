@@ -609,7 +609,7 @@ def test_a_text_that_cannot_be_stored_is_named_by_the_validators_of_the_answer(
     problems = problems_of(mutated(change, base=two_topics(handoff.example("l2"))))
     [found] = [problem for problem in problems if problem.path == path]
     assert found.code == "text"
-    assert found.message.endswith(f"holds {code_point}, which cannot be stored")
+    assert found.message.endswith(f"holds {code_point}, a character that cannot be stored")
 
 
 def test_the_line_breaks_a_record_keeps_are_allowed():
@@ -651,21 +651,21 @@ def test_a_request_description_that_cannot_be_stored_is_named_with_its_code_poin
     item = request("V03", "detail", description=f"A picture{character}")
     problems = problems_of(with_request(item))
     assert codes(problems) == [("$.requests[0].description", "text")]
-    assert problems[0].message == f"description holds {code_point}, which cannot be stored"
+    assert problems[0].message == f"description holds {code_point}, a character that cannot be stored"
 
 
 def test_a_payload_text_that_cannot_be_stored_is_named_where_it_is():
     item = request("V06", "header_art", MONTAGE | {"description": "A collage\x00"})
     problems = problems_of(with_request(item))
     assert codes(problems) == [("$.requests[0].payload.description", "text")]
-    assert problems[0].message == "description holds U+0000, which cannot be stored"
+    assert problems[0].message == "description holds U+0000, a character that cannot be stored"
 
 
 def test_a_visual_constraint_that_cannot_be_stored_is_named():
     item = request("V03", "detail", visual_constraints=["sharp\x1f"])
     problems = problems_of(with_request(item))
     assert codes(problems) == [("$.requests[0].visual_constraints[0]", "text")]
-    assert problems[0].message == "visual constraint holds U+001F, which cannot be stored"
+    assert problems[0].message == "visual constraint holds U+001F, a character that cannot be stored"
 
 
 # --- What the contract of L2 has no room for ---------------------------------------

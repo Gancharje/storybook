@@ -151,6 +151,33 @@ def test_a_barrier_that_blocks_the_grouping_is_paused_not_stale(
     assert (row.error, row.error_code, row.finished_at) == ("", "", None)
 
 
+def test_a_photo_that_is_not_ready_yet_is_not_the_corpus(
+    world, trip, photos, monkeypatch, broker, frozen
+):
+    """The corpus of L2 is what ``trips.services.assets_ready`` hands over
+    (the integration with PR-08): a photo that is active but still being
+    normalised is not in it -- the barrier counts it among the waiting and
+    refuses, instead of grouping a corpus that quietly misses it."""
+    from travelbook.knowledge.models import Grouping
+    from travelbook.trips import services as trips_services
+
+    Corpus(world, trip, photos, 3)
+    active = photos.ready(trip)
+    still_normalising = active[-1]
+    monkeypatch.setattr(
+        trips_services,
+        "assets_ready",
+        lambda ready_trip: [asset for asset in active if asset is not still_normalising],
+    )
+
+    job, made = services.enqueue(trip, operation="l2")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.reason) == (Status.PAUSED, BLOCKED)
+    assert Grouping.objects.count() == 0
+
+
 def test_the_runner_enters_the_handler_outside_any_transaction(trip, broker, frozen, handlers):
     """The handler of a job pays, so the runner enters it outside any
     transaction (PR-05): the handler of this test says where it ran."""

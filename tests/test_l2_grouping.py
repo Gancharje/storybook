@@ -1002,7 +1002,7 @@ def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
     assert (refused["code"], refused["message"]) == (problem.code, problem.message)
     assert (refused["code"], refused["message"]) == (
         "text",
-        f"{field} holds U+{ord(character):04X}, which cannot be stored",
+        f"{field} holds U+{ord(character):04X}, a character that cannot be stored",
     )
     assert refused["path"] == where
 
@@ -1276,7 +1276,7 @@ def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the
             {
                 "path": "$.requests[0].description",
                 "code": "text",
-                "message": f"description holds {code_point}, which cannot be stored",
+                "message": f"description holds {code_point}, a character that cannot be stored",
             }
         ]
         with pytest.raises(ApiError) as caught:
