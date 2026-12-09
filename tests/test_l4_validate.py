@@ -345,13 +345,15 @@ def fragment_of(world, text: str) -> dict:
 
 
 def test_a_request_of_a_type_the_call_is_not_allowed_is_refused(world):
-    scene = mine.scene_entry(
-        "r1", world.aliases["topic:food"], "memory:nowhere", [world.entries[CUE].ref]
-    )
-    scene["type"] = "T10"
-    assert problems_of(world, mine.response(requests=[scene])), (
-        "T10 is not a type an extraction may ask for"
-    )
+    """A request of a type the call is not allowed to ask for is refused with
+    the code `type`, and for that alone: a large phrase (T10) is a real type
+    of the catalog that an extraction is not offered, and everything else
+    about the request is what the catalog accepts."""
+    asked = fragment_of(world, "длинный вечер")
+    asked["type"] = "T10"
+    asked["role"] = "title"  # a role of T10, so that the type alone is wrong
+    found = problems_of(world, mine.response(requests=[asked]))
+    assert codes(found) == ["type"]
 
 
 def test_a_request_whose_text_is_not_a_quote_is_refused(world):
