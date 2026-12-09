@@ -33,7 +33,8 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import ApiError
 from travelbook.interview import l4, l4_job, services
-from travelbook.knowledge.models import Claim, Extraction
+from travelbook.interview.models import Extraction
+from travelbook.knowledge.models import Claim
 
 pytestmark = pytest.mark.django_db
 

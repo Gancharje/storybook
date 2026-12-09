@@ -889,7 +889,7 @@ def _merge_problems(trip, revision: int, memory: Mapping, index: int, problems) 
     except ValueError:
         return  # written wrongly: the envelope says so
     outcome = resolve(trip.id, ref, revision=revision)
-    if not outcome.ok or not isinstance(outcome.record, Memory):
+    if not outcome.ok or outcome.ref.kind != "memory":
         return  # refused above already, with the words of the verdict
     held = outcome.record
     events = set(memory.get("event_asset_ids") or ())
@@ -1424,7 +1424,7 @@ def _claim_of(trip, revision, text: str, at: str) -> Claim:
     refuses it -- 422, never asked again -- not raised as a mistake."""
     outcome = resolve(trip.id, Ref.parse(text), revision=revision.number)
     record = outcome.record if outcome.ok else None
-    if not isinstance(record, Claim):
+    if record is None or outcome.ref.kind != "claim":
         raise refusal(
             [
                 Problem(
@@ -1440,7 +1440,7 @@ def _memory_of(trip, revision, text: str, at: str) -> Memory:
     a claim."""
     outcome = resolve(trip.id, Ref.parse(text), revision=revision.number)
     record = outcome.record if outcome.ok else None
-    if not isinstance(record, Memory):
+    if record is None or outcome.ref.kind != "memory":
         raise refusal(
             [
                 Problem(
