@@ -13,6 +13,8 @@ import io
 import json
 import struct
 import urllib.error
+import urllib.request
+import uuid
 import zlib
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
@@ -122,7 +124,6 @@ def configure(settings, tmp_path, **changes) -> None:
     settings.DEV_STAGE_BUDGETS_PATH = None
     settings.MAX_LLM_CALLS = None
     settings.MAX_PROJECT_TOKENS = None
-    settings.MAX_ART_ATTEMPTS = 2
     settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(tmp_path / "ceilings.json")
     settings.RUNWARE_ART_SIMPLE_MODEL = FLUX
     settings.RUNWARE_ART_COMPLEX_MODEL = QWEN
@@ -181,8 +182,12 @@ def road(transport, *, guard=None, limiter_=None):
     return art.make_art_caller(transport=transport, guard=guard, limiter_=limiter_)
 
 
-def ask(made, *, operation="art_edit", references=(b"one-stripped-proxy",), **changes):
-    """One call of the road, with the smallest request the profile admits."""
+def ask(made, *, operation="art_edit", references=None, **changes):
+    """One call of the road, with the smallest request the profile admits.
+    The stand-in reference is a real picture: the transport reads what a
+    reference's bytes claim."""
+    if references is None:
+        references = (png_bytes(8, 8),)
     values = {
         "trip": changes.pop("trip"),
         "operation": operation,
@@ -246,7 +251,9 @@ def test_no_reported_cost_keeps_the_estimate_held(settings, tmp_path, trip, guar
     scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None))
     artwork = ask(road(scripted, guard=guard), trip=trip)
     row = BudgetLedger.objects.get(singleton=1)
-    assert row.unknown_usd == FLUX_CEILING and row.spent_usd == 0
+    # What the ledger holds for a call of no known cost is the estimate with
+    # its margin (the core's reservation), until a person ends the call.
+    assert row.unknown_usd == budget.reserved_amount(FLUX_CEILING) and row.spent_usd == 0
     assert artwork.cost_usd is None
     held = budget.unended()
     assert [str(call.id) for call in held] == [str(artwork.model_call_id)]
@@ -265,38 +272,152 @@ def test_a_refusal_before_the_queue_is_failed_at_no_cost(settings, tmp_path, tri
     assert row.spent_usd == 0 and row.unknown_usd == 0 and row.reserved_usd == 0
 
 
-def test_an_overload_is_retried_within_the_logical_attempts(
-    settings, tmp_path, trip, guard, monkeypatch
-):
-    configure(settings, tmp_path)
-    waits = []
-    monkeypatch.setattr(art, "_pause", lambda seconds: waits.append(seconds))
-    scripted = ScriptedImages(
-        refused("rate_limited", retry_after=4.0), answer(png_bytes(*FLUX_SIZE))
+def a_job(trip, operation="art_edit"):
+    """One job of an art operation: the logical call whose rows the road
+    counts the attempts from."""
+    return Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation=operation,
+        input_hash="0" * 64,
+        max_attempts=3,
     )
-    artwork = ask(road(scripted, guard=guard), trip=trip)
-    assert waits and waits[0] >= 4.0  # the provider's wait, with the jitter on top
-    first, second = ModelCall.objects.order_by("attempt")
-    assert first.attempt == 1 and second.attempt == 2
-    assert first.task_uuid != second.task_uuid
-    assert first.status == Status.FAILED and D(first.actual_cost_usd) == 0
-    assert second.status == Status.SUCCEEDED
-    assert BudgetLedger.objects.get(singleton=1).spent_usd == artwork.cost_usd
 
 
-def test_two_overloads_exhaust_the_attempts(settings, tmp_path, trip, guard, monkeypatch):
+def test_a_rate_limit_before_the_queue_is_a_retryable_refusal(settings, tmp_path, trip, guard):
+    """Ruling 1: one attempt per delivery, and no waiting loop in the road.
+    A rate limit that refused the submit before any task was queued is
+    handed to the runner as a retryable refusal with the wait the provider
+    named; the row holds nothing, and no second task is made here."""
     configure(settings, tmp_path)
-    monkeypatch.setattr(art, "_pause", lambda seconds: None)
-    scripted = ScriptedImages(
-        refused("rate_limited", retry_after=4.0), refused("rate_limited", retry_after=8.0)
-    )
+    scripted = ScriptedImages(refused("rate_limited", retry_after=4.0))
     with pytest.raises(ApiError) as raised:
         ask(road(scripted, guard=guard), trip=trip)
     error = raised.value
     assert error.code == "rate_limited" and error.retryable is True
-    assert error.details["retry_after"] == 8
-    assert ModelCall.objects.count() == 2
+    assert error.details["retry_after"] == 4  # whole seconds, never rounded down
+    assert error.details["retry_after_seconds"] >= 4.0
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.FAILED and D(call.actual_cost_usd) == 0
+    assert len(scripted.requests) == 1  # one attempt; the road asked once
+    verdict = verdict_of(error)
+    assert verdict["retryable"] is True and verdict["retry_after"] is not None
+
+
+def test_an_overload_before_the_queue_is_a_retryable_refusal(settings, tmp_path, trip, guard):
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(refused("overloaded", retry_after=2.0))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    assert raised.value.code == "provider_overloaded" and raised.value.retryable is True
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.FAILED and D(call.actual_cost_usd) == 0
     assert BudgetLedger.objects.get(singleton=1).spent_usd == 0
+
+
+def test_a_delivery_after_a_rate_limit_makes_a_new_attempt_under_a_new_uuid(
+    settings, tmp_path, trip, guard
+):
+    """The runner asks again after the named wait: the new delivery reads the
+    refused row (it never ran) and writes its own row under its own new task
+    UUID -- the provider never saw the first task, so a new task is the same
+    logical call, never a second one."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+    with pytest.raises(ApiError):
+        ask(
+            road(ScriptedImages(refused("rate_limited", retry_after=0.0)), guard=guard),
+            trip=trip,
+            job=job,
+        )
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    artwork = ask(road(scripted, guard=guard), trip=trip, job=job)
+    first, second = ModelCall.objects.order_by("created_at", "attempt")
+    assert first.task_uuid != second.task_uuid
+    assert first.status == Status.FAILED and D(first.actual_cost_usd) == 0
+    assert second.status == Status.SUCCEEDED
+    assert artwork.task_uuid == second.task_uuid
+    assert len(scripted.requests) == 1
+    assert BudgetLedger.objects.get(singleton=1).spent_usd == artwork.cost_usd
+
+
+def test_two_run_attempts_are_the_cap_and_a_third_is_refused(settings, tmp_path, trip, guard):
+    """Ruling 1: the cap of paid attempts is counted from the rows of the
+    logical call, the way the gateway core counts them. Two deliveries whose
+    rows were started are the cap; a third is refused before anything is
+    written or asked."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+    with pytest.raises(ApiError):  # the first attempt ends unknown: it was sent
+        ask(road(ScriptedImages(refused("timeout")), guard=guard), trip=trip, job=job)
+    with pytest.raises(ApiError):  # the second one is sent as well, and ends unknown
+        ask(road(ScriptedImages(refused("timeout")), guard=guard), trip=trip, job=job)
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip, job=job)
+    error = raised.value
+    assert (error.code, error.status, error.retryable) == ("attempts_exhausted", 422, False)
+    assert scripted.requests == [] and ModelCall.objects.count() == 2
+    rows = ModelCall.objects.order_by("created_at", "attempt")
+    assert [row.attempt for row in rows] == [1, 2]
+
+
+def digest_of(
+    *,
+    operation="art_edit",
+    model=FLUX,
+    prompt="a synthetic ink study of the supplied object",
+    width=FLUX_SIZE[0],
+    height=FLUX_SIZE[1],
+    seed=None,
+    references=None,
+):
+    """The fingerprint the road computes for the request ``ask`` makes: the
+    same inputs, read the same way, for the rows a test stands up by hand."""
+    if references is None:
+        references = (png_bytes(8, 8),)
+    version = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    return gateway_transport.fingerprint(
+        operation,
+        model,
+        prompt,
+        "",
+        tuple(Image(data=data, media_type="image/png") for data in references),
+        extra={
+            "width": width,
+            "height": height,
+            "seed": seed,
+            "number_results": 1,
+            "prompt_version": version,
+        },
+    )
+
+
+def test_an_attempt_underway_is_refused_retryable_inside_the_timeout(
+    settings, tmp_path, trip, guard
+):
+    """A prepared row whose worker may still answer blocks the new delivery:
+    the refusal is retryable and names what is left of the attempt's time."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+    standing = ModelCall.objects.create(
+        job=job,
+        operation="art_edit",
+        attempt=1,
+        model=FLUX,
+        request_fingerprint=digest_of(),
+        estimated_cost_usd=FLUX_CEILING,
+        task_uuid=uuid.uuid4(),
+        started_at=timezone.now(),
+    )
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip, job=job)
+    error = raised.value
+    assert error.code == "attempt_underway" and error.retryable is True
+    assert error.details["model_call_id"] == str(standing.id)
+    assert 0 < error.details["retry_after_seconds"] <= 300 + 60
+    assert scripted.requests == [] and ModelCall.objects.count() == 1
 
 
 def test_an_unknown_fate_is_never_resubmitted(settings, tmp_path, trip, guard):
@@ -310,7 +431,7 @@ def test_an_unknown_fate_is_never_resubmitted(settings, tmp_path, trip, guard):
     (call,) = ModelCall.objects.all()
     assert call.status == Status.UNKNOWN and call.actual_cost_usd is None
     row = BudgetLedger.objects.get(singleton=1)
-    assert row.unknown_usd == FLUX_CEILING  # the reservation stays, held
+    assert row.unknown_usd == budget.reserved_amount(FLUX_CEILING)  # the reservation stays, held
 
 
 def test_a_connection_lost_on_the_submission_makes_no_second_uuid(settings, tmp_path, trip, guard):
@@ -430,10 +551,12 @@ def test_a_picture_of_another_size_is_refused(settings, tmp_path, trip, guard):
 
 def test_a_picture_larger_than_the_byte_cap_is_refused(settings, tmp_path, trip, guard):
     configure(settings, tmp_path)
+    # A cap the answer busts and nothing else needs: the call carries no
+    # reference here, so only what the provider made meets the bound.
     settings.MAX_IMAGE_BYTES = 64
     scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
     with pytest.raises(ApiError) as raised:
-        ask(road(scripted, guard=guard), trip=trip)
+        ask(road(scripted, guard=guard), trip=trip, references=())
     assert "larger than this build keeps" in raised.value.message
 
 
@@ -586,7 +709,7 @@ def test_flux_is_reserved_at_the_operator_s_ceiling(settings, tmp_path, trip, gu
         ask(road(scripted, guard=guard), trip=trip)
     (call,) = ModelCall.objects.all()
     assert call.estimated_cost_usd == FLUX_CEILING  # the ceiling is the bound
-    assert BudgetLedger.objects.get(singleton=1).unknown_usd == FLUX_CEILING
+    assert BudgetLedger.objects.get(singleton=1).unknown_usd == budget.reserved_amount(FLUX_CEILING)
 
 
 def test_a_malformed_ceilings_document_authorizes_nothing(settings, tmp_path, trip):
@@ -637,7 +760,7 @@ def test_a_call_under_its_stage_is_counted_on_the_stage(settings, tmp_path, trip
     with budget.stage("PR-22"):
         ask(road(scripted, guard=budget.BudgetGuard()), trip=trip)
     row = BudgetLedger.objects.get(singleton=1)
-    assert row.stages["PR-22"]["unknown_usd"] == budget.text(FLUX_CEILING)
+    assert row.stages["PR-22"]["unknown_usd"] == budget.text(budget.reserved_amount(FLUX_CEILING))
     (call,) = ModelCall.objects.all()
     assert call.stage == "PR-22"
 
@@ -669,7 +792,7 @@ def test_a_busy_limiter_writes_nothing(settings, tmp_path, trip):
     configure(settings, tmp_path)
     places = limiter.Limiter(vision=1, text=1, art=1)
     scripted = ScriptedImages()
-    with places.place("art"), pytest.raises(ApiError) as raised:
+    with places.place("art", seconds=300.0), pytest.raises(ApiError) as raised:
         ask(road(scripted, limiter_=places), trip=trip)
     assert raised.value.code == "busy" and raised.value.retryable is True
     assert ModelCall.objects.count() == 0
