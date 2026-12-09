@@ -86,12 +86,15 @@ def test_the_standin_mirrors_main_where_the_lane_depends_on_it(trip, stranger):
     second, _ = queue.enqueue(trip, operation="l5_write", payload={"unit": "u02"}, revision=1)
     queue.run(first)
     queue.run(second)  # attempt 1 of the failing handler
+    # The moments are the test's, not the clock's: the second ended later.
+    first.finished_at = "2026-12-09T10:00:00.000000Z"
+    second.finished_at = "2026-12-09T10:00:01.000000Z"
     report = queue.progress(trip)
     assert [row["id"] for row in report["failed"]] == [str(second.id), str(first.id)]
     assert report["counts"]["failed"] == 2 and report["failed"][0]["retryable"] is True
 
     # Rows that ended together keep the order of their ids (main's ``pk``).
-    first.finished_at = second.finished_at
+    second.finished_at = first.finished_at
     again = queue.progress(trip)
     assert [row["id"] for row in again["failed"]] == [str(first.id), str(second.id)]
 
