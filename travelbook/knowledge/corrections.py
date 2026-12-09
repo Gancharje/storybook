@@ -26,12 +26,13 @@ first, then what cites them:
   stand ``excluded`` from then on, as far as they could still be chosen (a
   candidate or an approved one). A protection and its withdrawal take nothing
   out of force;
-* the plans of the interview that cite anything the commands have taken out
-  of force -- a funnel about it, or a member of a variant's drafts or photo
-  choices that names it (W1: a memory the closure took out of force through
-  the demotion chain names the plans that cite it all the same) -- are what
-  ``plans_using`` answers and what the answer of the command lists, read once
-  per trip by ``invalidated_plans`` (W3): they are in force for a corpus that
+* the plans of the interview that cite anything out of force -- a funnel
+  about it, or a member of a variant's drafts or photo choices that names it
+  (W1: a memory the closure took out of force through the demotion chain
+  names the plans that cite it all the same) --: the answer of a command
+  lists the plans that cite what THAT command took out of force (F6), and
+  ``invalidated_plans`` reads, once per trip (W3), the plans that cite
+  anything any command has taken out of force: they are in force for a corpus that
   no longer stands (``knowledge.planning`` answers None for them, the barrier
   of the interview names the cause ``corrected``, and nothing reuses them),
   and planning the interview again is the interview's (PR-11).

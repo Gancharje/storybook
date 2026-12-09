@@ -950,8 +950,9 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     requests that named the record the command names, or that have a memory
     taken out of force as their subject or among their sources, stand
     ``excluded`` from then on, as far as they could still be chosen; the plans
-    of the interview that cite anything the commands of the trip have taken
-    out of force are named by the one read the planning makes
+    of the interview that cite what this command took out of force are named,
+    per command (F6), and the plans that cite anything any command of the trip
+    has taken out of force are the one read the planning makes
     (``named_refs_of_trip``, W3; the barrier of the interview answers for the
     cause, ``knowledge.planning``). Nothing of what the command cites is
     erased: a request keeps its row, a plan keeps its rows, a memory keeps its
@@ -1033,8 +1034,13 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
         catalog.exclude(trip, stopped)
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
+    # The receipt names the plans that cite what THIS command took out of
+    # force -- its target, or a memory it deactivated, the demotion chain
+    # included (W1) --, per command (F6): the same three queries whatever the
+    # command rows number. What the whole trip holds out of force is the one
+    # read the planning makes (``named_refs_of_trip``, W3).
     if changed:
-        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, named_refs_of_trip(trip))]
+        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, {named_ref, *gone})]
     return taken
 
 

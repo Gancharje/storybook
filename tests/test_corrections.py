@@ -769,6 +769,45 @@ def test_a_plan_about_a_memory_the_chain_took_out_of_force_is_named(fresh):
     assert planning.in_force(book.trip) is None
 
 
+def test_a_second_command_names_only_its_own_plans(fresh):
+    """The receipt of a command names the plans that cite what THAT command
+    took out of force (F6): a second command names its own plans, not the ones
+    an earlier command named -- what the whole trip holds out of force is the
+    one read the planning makes (W3), and it still names both."""
+    book = fresh
+    memory_first, plan_first = a_memory_plan(book)
+    memory_second = memory_of(
+        book, story_of(book, "Мы ели каждый день на улице."), summary="Уличные обеды"
+    )
+    revision = book.trip.revisions.get(number=book.trip.current_revision)
+    plan_second = Plan.objects.create(
+        trip=book.trip,
+        revision=revision,
+        status="accepted",
+        input_hash="e" * 64,
+        model_call_ids=[str(uuid.uuid4())],
+        model_id="test-model",
+        prompt_version="a" * 64,
+        config_version="b" * 64,
+    )
+    Funnel.objects.create(
+        trip=book.trip,
+        revision=revision,
+        plan=plan_second,
+        local_id="g01",
+        scope_kind="memory",
+        scope_ref=memory_ref(memory_second),
+        title="Уличные обеды",
+        information_goal="Вспомнить, где ели",
+        position=1,
+    )
+    first = correct(book, memory_ref(memory_first))
+    assert first["invalidated"]["plans"] == [str(plan_first.id)]
+    second = exclude(book, memory_ref(memory_second))
+    assert second["invalidated"]["plans"] == [str(plan_second.id)]  # its own alone (F6)
+    assert corrections.invalidated_plans(book.trip) == [plan_first, plan_second]
+
+
 def test_the_overview_of_a_named_plan_names_the_cause(fresh):
     """A plan the command named is out of force with the cause ``corrected``
     (Q9): the overview of the trip does not report it as current."""
@@ -793,7 +832,9 @@ def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
     references (Q14): the count of queries does not grow with them, and the
     filtering is the database's own (L1) -- the statuses an ``IN`` of the
     selectable ones, the sources a containment, not rows loaded and sifted in
-    Python."""
+    Python. A second command row costs what the first cost (F6): the plans of
+    a receipt are read for what the command itself took out of force, so the
+    cost does not grow with the command rows either."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -814,6 +855,21 @@ def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
     ]
     assert reach, "the reach of the command is one query filtered in the database"
     assert "IN (" in reach[0] and "candidate" in reach[0]
+
+    second_memory = memory_of(
+        book, story_of(book, "Мы ели каждый день на улице."), summary="Ели на улице"
+    )
+    # Its own citation, so that the second command takes as much out of force
+    # as the first did: one memory flipped, one request excluded.
+    request_of(
+        book.trip,
+        subject_ref=memory_ref(second_memory),
+        scope_ref=book.aliases["topic:food"],
+        source_refs=[book.uploads[0]],
+    )
+    with CaptureQueriesContext(connection) as again:
+        correct(book, memory_ref(second_memory))
+    assert len(again.captured_queries) == len(first.captured_queries)
 
     other = Book(trips.create_trip(book.trip.owner, language="ru", consent=True)).begin()
     memory = memory_of(other, story_of(other))
