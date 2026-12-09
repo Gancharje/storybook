@@ -972,7 +972,9 @@ def test_the_reachability_report_agrees_with_the_committed_coverage_report():
     from travelbook.publishing import slot_coverage
 
     committed = (
-        Path(__file__).parent.parent / "docs" / "evidence" / "pr-25" / "coverage-report.txt"
-    ).read_text(encoding="utf-8").splitlines()
+        (Path(__file__).parent.parent / "docs" / "evidence" / "pr-25" / "coverage-report.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     report = artwork.reachability_report(slot_coverage.evaluations())
     assert [slot_coverage.line(entry) for entry in report["types"]] == committed

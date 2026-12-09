@@ -98,15 +98,11 @@ SAMPLES: dict[tuple[str, str], str] = {
         "without cuts, however many lines it takes. So the reader sees not an invented "
         "story but the page itself: its margins, its bands and the way the words sit."
     ),
-    ("speech", "cyrillic"): (
-        "— Образец реплики: дословные слова стоят здесь, если они известны."
-    ),
+    ("speech", "cyrillic"): ("— Образец реплики: дословные слова стоят здесь, если они известны."),
     ("speech", "latin"): (
         '"A sample line of speech: the verbatim words stand here, if they are known."'
     ),
-    ("meta", "cyrillic"): (
-        "Место и дата: образец строки, значения приходят из данных поездки"
-    ),
+    ("meta", "cyrillic"): ("Место и дата: образец строки, значения приходят из данных поездки"),
     ("meta", "latin"): "Place and date: a sample line; the values come from the trip's data",
     ("pull", "cyrillic"): "Образец крупной фразы: строка редактора, не цитата.",
     ("pull", "latin"): "A sample pull phrase: an editor's line, not a quotation.",

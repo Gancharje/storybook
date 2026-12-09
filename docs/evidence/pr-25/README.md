@@ -2,129 +2,164 @@
 
 Branch `tb/pr-25-template-coverage` (lane W25), on top of the fixed
 PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
-`docs/decisions.md`.
+`docs/decisions.md`, amended after the first independent review
+(rulings G1–G9).
 
 ## What is here
 
 - Eleven template documents under `travelbook/publishing/templates/`
-  (schema version "2", style version "1", no schema or loader change):
-  S07 (story continuation: `plain`, `with_quote`, `with_speech`,
-  `with_character`), S08 (the two-page story spread: `context_photo`
-  or `scene`), I02P (number/chart/comparison in one 1:1 band), I03P
-  (`palette`, `callout`, `process`), M01 (schematic map with notes;
-  `no_map` carries the textual place names), D01P (artifact and photo;
-  `photos_only`), P01 opening (`full`/`simple`), P02 closing
-  (`with_quote`/`phrase_only`), P03 service (`colophon`/`imprint`),
-  P04 padding (`padding`/`note`) and P05 (the facing-page panorama:
-  `with_meta`/`plain`; one V07 across the fold as two same-subject
-  halves, each page stopping at the shared margin).
-- `tests/test_templates_book_pages.py`: the coverage rule (all 31 content
-  types reach a slot; the eight D-types are template-owned; every
-  optional type gate and slot; a choice whose slot only art can fill has
-  a sibling choice without art), the acceptance cases (long text, portrait
-  photo, no photo, two stories only on S06, spread counts two, the
-  padding choice selects nothing), the measured slots (named texts in
-  Cyrillic and Latin), the four-line title proof, and the page design QA
-  (blank bands, decorations, honest cover crops, contract aspects, the
-  clear fold).
-- `tests/test_templates_library.py` and `tests/test_templates_topics.py`
-  adapted to the larger library, not weakened: the golden pins stay
-  asserted of the ten; the library-wide tables (rectangles, rules, pairs,
-  bindings) learn the new documents, both pages of a spread included; the
-  count is 48 distinct usable layouts (10 + 15 + 23; the empty padding
-  choice of P04 is not a layout); the signature and the subset rule now
-  read every page of a choice.
-- The development-only preview harness `tests/tools/reference_render.py`
-  with the documented command `python -m tests.tools.make_reference_renders
-  <dir> [pixels-per-mm] [script]`, and the coverage report tool
-  `tests/tools/coverage_report.py`
-  (`python -m tests.tools.coverage_report`). The box-level
-  `tests/tools/contact_sheet.py` draws both pages of a spread since this
-  PR.
+  (schema version "2", style version "1"):
+  - S07, the story continuation: `plain`, `with_quote` (a T06 band sized
+    for the contract's full 1–5 lines), `with_speech` (T08),
+    `with_character` (V05; the art gate);
+  - S08, the two-page story spread: verso title and story, recto
+    `context_photo` (V01; its caption sits on paper below it, as S02's
+    does) or `scene` (V08 with the template's own label riding it, the
+    golden S03 pattern);
+  - I02P (I04, I07 and I09 in one 1:1 band): `chart_note` / `chart_meta`;
+  - I03P: `palette` (I06), `callout` (I05 anchored on its photo, beneath
+    no text), `process` (I08 at the contract's 1:2 shape);
+  - M01: `with_notes`, `map_only`, `places_only` — the map prints
+    without notes, and the page without a map carries the textual place
+    names (the contract's fallback for an unknown geography; `places`
+    takes T09, the contract's type for a confirmed place, with T02
+    recorded as the fallback);
+  - D01P: `with_artifact`, `artifact_meta`, `photos_only`, `photos_meta`
+    — the artifact prints without notes;
+  - P01 opening (`full`/`simple`), P02 closing
+    (`with_quote`/`phrase_only`), P03 service (`colophon`/`imprint`),
+    P04 padding (`padding`/`note`) — the service and padding families
+    declare NO unit kind, and the loader refuses one there;
+  - P05, the facing-page panorama: ONE component seen through TWO
+    authored windows (`windows`), and a second choice showing the whole
+    source with the centre in the fold (`whole`), for assets with no
+    protected subject near the centre — the matcher of PR-26 chooses
+    (integration), originals of at least 3590×1276 px at 300 ppi are
+    PR-28's.
+- Schema v2 gains, for a slot, `source_window` (fractions 0..1) and
+  `same_asset_as`, and for a decoration `decor_type` (D01..D08). The
+  loader refuses a window outside the source, overlapping windows of one
+  asset, a dangling `same_asset_as`, and a ranged type on a window whose
+  implied whole-source aspect leaves the contract range — with no
+  exemption by id.
+- The gutter-safe derivation: the source spans both content widths plus
+  the two inner margins the binding eats — 152 + 14 + 14 + 152 = 332 mm —
+  so each page's window is 152/332 of it wide and the 28/332 strip in the
+  middle is shown nowhere.
+- All eight decoration types carry an authored decor slot (a drawing the
+  template owns, named by its catalogue type; PR-26 fills it
+  deterministically, never from the person's content): D01 arrow (S07),
+  D02 dots (P05), D03 frame (S08, around its story, beneath it), D04
+  medallion (P02), D05 stamp (P03), D06 ribbon (P04), D07 texture (P01),
+  D08 the rules of the authored pages.
+- The note slots of M01, D01P, I02P and I03P accept T02 as PR-24's lede
+  slots do, and each of the four templates carries a choice without a
+  note: a book without interview answers still carries its map, its place
+  names and its artifact.
+- The library holds 52 distinct usable layouts (10 golden + 15 of PR-24 +
+  27 of PR-25); six of them are one-slot pages (S07 `plain`, P01
+  `simple`, P02 `phrase_only`, P03 `colophon` and `imprint`, P04 `note`),
+  and the specification's target of 24 holds without them (46).
+- The four-line title (ruling R1): A08 `title_high` and P01 `title_big`
+  hold T10's four lines; the proof is measured in both scripts.
 
 ## Coverage report
 
-`coverage-report.txt` in this directory is the tool's output: one line per
-component type -- the pages and slots that take it, under which gate. All
-31 content types reach a slot. The eight D01-D08 decorations are
-template-owned drawings; the loader refuses them as content pairs, and
-their kind vocabulary and placements are authored in PR-26. Gates are
-declared variants: T02 (M01 `no_map`, P01 `simple`, P03 `imprint`, P04
-`padding`, V01 `no_caption`), T09 (A07 `no_meta`, P01 `simple`, P03
-`colophon`, P05 `plain`), V05 (S07 omits in `plain`, `with_quote`,
-`with_speech`), V06 (A08 `no_header`), V11 (M01 `no_map`), V12 (D01P
-`photos_only`), I06 (I03P omits in `callout`, `process`). The art-gated
-types V02/V03/V04 share the collection and detail cells with the photo
-types (the planner fills them from the photo -- the contract's fallback);
-V08 (S03 golden, and S08 `scene` beside `context_photo`), V09 (S05 golden,
-its text fallback T07 on the story pages) and V05 are gated as above.
+`coverage-report.txt` is the output of the production module
+`travelbook/publishing/slot_coverage` (one line per type: status,
+pages/slots, gates, note); `python -m tests.tools.slot_coverage` prints
+it, and tests compare the production report with this file line by line,
+so neither drifts. All 31 content types reach a slot; the eight D-types
+carry the placements above. Gates are declared variants that omit a type:
+T02 (M01 `map_only`, P01 `simple`, V01 `no_caption`, and the note-free
+choices), T09 (A07 `no_meta`, P01 `simple`, P03 `colophon`, D01P
+`with_artifact`/`photos_only`, I02P `chart_note`, M01 `with_notes`), V05
+(S07 omits in `plain`, `with_quote`, `with_speech`), V06 (A08
+`no_header`), V11 (M01 `places_only`), V12 (D01P `photos_only`,
+`photos_meta`), I06 (I03P omits in `callout`, `process`), V08 (S08
+`context_photo`), T06 (P02 `phrase_only`, S07's other choices), T08
+(S07's other choices). The art-gated cutout and generated cells that
+also take the photo types carry the contract's photo fallback as their
+gate; V09's fallbacks are V08 and T07.
 
 ## Evidence: contact sheets and previews
 
-- The box-level sheets of every family (`<family>.png`): boxes and labels
-  only, as PR-24's; spreads drawn on both pages.
+- The box-level sheets of every family (`<family>.png`): boxes and
+  labels only, as PR-24's; spreads drawn on both pages; decor slots
+  drawn as labelled zones.
 - The reference render previews (`<family>-<script>.png`, Cyrillic and
   Latin): sample words set with the pinned fonts and wrapped by the real
-  measurer; honest empty frames for image and vector slots -- never a
+  measurer; honest empty frames for image and vector slots — never a
   placeholder photo; a slot draws only the lines it holds and marks an
-  overflow; the running head, folio and fold are annotated.
+  overflow beside its last line; the running head, folio and fold are
+  annotated. The samples are about the sheet itself — no first-person
+  narrative, no date or place stated as a fact, no print claim.
 
-Command (from the repository root, fonts at `lanes/W25/.fonts`):
+Commands (from the repository root, fonts at `lanes/W25/.fonts`):
 
     python -m tests.tools.make_contact_sheets docs/evidence/pr-25 2
     python -m tests.tools.make_reference_renders docs/evidence/pr-25 2 both
-    python -m tests.tools.coverage_report > docs/evidence/pr-25/coverage-report.txt
+    python -m tests.tools.slot_coverage > docs/evidence/pr-25/coverage-report.txt
 
-What the page-by-page review of the previews saw: every choice of the
-content families tiles its page with no blank band (S07's continuation
-runs to the bottom margin in all four variants); the S08 spread carries
-title and story on the verso and the labelled image on the recto, the
-label riding the lower edge of the image as the golden S03 does; the P05
-halves face each other across the marked fold with the meta line only in
-`with_meta`; the P-pages are sparse by design (a title page, a closing
-phrase, a colophon, a padding page with its rule). The proofs are
-preview-only: PR-28 repeats every proof through the production renderer,
-and nothing here claims print readiness (no POD claim, no bleed or
-printer profile).
+Made with the pinned font files of ADR-0004 (`lato/Lato-Regular.ttf`,
+`noto/NotoSerif-Regular.ttf`, `noto/NotoSerif-Italic.ttf` — pinned
+upstream commits, checksums in `docs/image-pins.json`) and
+Pillow 13.0.0, the version the lock file pins.
 
-## Dependencies
+The proofs are preview-only: PR-28 repeats every proof through the
+production renderer, and nothing here claims print readiness (no POD
+claim, no bleed or printer profile).
 
-`docs/dependencies.md` already carries the PR-25 row ("25 Stories, book
-pages | 23 | 24 | 24 | -"); nothing was added to it. No new runtime or
-dev dependency: the harness uses Pillow and the settings the
-application already pins.
+## The cover slots and their worst-case crops
 
-## Commands and results
+The share of a source a subject-safe cover crop may cut, worst case per
+slot (a 3:2 landscape and a 3:4 portrait source):
 
-From the working copy, fonts at `lanes/W25/.fonts` (no environment
-override), one pytest process at a time:
+| Slot | Aspect | 3:2 cut | 3:4 cut |
+|---|---|---|---|
+| S08 `context` 132×142 | 0.93 | 38.0% | 19.3% |
+| I03P `source` 152×84 | 1.81 | 17.1% | 58.5% |
+| I03P `subject` 152×126 | 1.21 | 19.6% | 37.8% |
+| D01P `photo` 72×90 | 0.80 | 46.7% | 6.3% |
+| D01P `photo1`/`photo2` 74×100 | 0.74 | 50.7% | 1.3% |
+| P05 `pan_left`/`pan_right` (windows) | 1.41 window; implied source 3.07 | 54.2% by authoring: the other page's half and the fold strip are shown on no page | — |
+| P05 `pan_left_full`/`pan_right_full` (whole) | 1.41 window; implied source 2.81 | 0%: the whole source is shown, the binding overlays the centre | — |
+
+## Commands and results (the second round)
+
+From the working copy, fonts at `lanes/W25/.fonts`, one pytest process at
+a time:
 
 - `bash lanes/t.sh W25 tests/test_templates_library.py
   tests/test_templates_capacity.py tests/test_templates_topics.py
   tests/test_templates_book_pages.py
   tests/test_templates_contact_sheet.py
-  tests/test_templates_reference_render.py -q` — 354 passed, exit 0.
-- `bash lanes/t.sh W25 tests/test_architecture.py tests/test_contracts.py
-  -q` — 170 passed, exit 0.
-- `python -m ruff check .` — exit 0 ("All checks passed!").
-- `python -m ruff format --check .` — exit 0 (236 files already formatted).
+  tests/test_templates_reference_render.py tests/test_artwork.py
+  tests/test_architecture.py tests/test_contracts.py -q` — 619 passed,
+  exit 0 (the review's own command).
+- `python -m ruff check .` — exit 0; `python -m ruff format --check .` —
+  exit 0.
 - `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
   --dry-run` — "No changes detected", exit 0.
-- `python -I tools/test_check_engineering_kit.py` — 35 tests OK, exit 0.
-- `python -I tools/check_engineering_kit.py .` — PASS (366 files
-  hygiene-scanned, with the PNGs and the coverage report of this directory
-  present).
-- The full suite is not run locally: it is the Lead's, in CI, on the head
-  the Lead pushes (the rule change of 2026-12-08 22:10). A full-suite run
-  of this lane started before the amendment was stopped by the lane
-  itself; its partial output is not counted.
+- `python -I tools/test_check_engineering_kit.py` — OK, exit 0;
+  `python -I tools/check_engineering_kit.py .` — PASS.
+- Full suite: not run locally, for CI (the rule change of 2026-12-08
+  22:10).
 
-## Left open (recorded in ADR-0056)
+## Dependencies
 
-The decor pass of PR-26 (the D01-D08 vocabulary and placements); the
-matcher of PR-26/PR-27, which weighs photo count, aspect and providers
-and owns the real reachability decision (including whether a required
-T06 quote must find its slot in every book); the kinds of P03/P04 await
-the plan contract's word (P03 declares `closing`, P04 declares
-`topic`+`episode` until then); every visual proof through the production
-renderer is PR-28.
+`docs/dependencies.md` row 25 names 23 as a write dependency, 20, 21 and
+24 as integrate dependencies (the photo and graphics producers the
+fillability tables wait on, and PR-24's pages), 24 as merge order. No
+new runtime or dev dependency: the harness uses Pillow and the settings
+the application already pins.
+
+## Left open (recorded in ADR-0056 and its amendment)
+
+The matcher of PR-26/PR-27 weighs what a role set cannot (photo count,
+aspect, providers, P05's `whole` choice, the service and padding pages
+counted separately, whether a required T06 quote must land in every
+book); the decor pass of PR-26 fills the decor slots; the mirrored
+margin of a spread's verso is inexpressible in schema v2; the colophon's
+credits are produced by no layer today (PR-27/PR-28 make them from the
+trip's data); every visual proof is PR-28's to repeat.

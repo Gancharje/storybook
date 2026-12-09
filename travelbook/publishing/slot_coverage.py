@@ -82,9 +82,7 @@ def _gates(component_type: str) -> list[str]:
         if not template.variants:
             continue
         if not any(
-            slot.takes_type(component_type)
-            for page in template.pages
-            for slot in page.slots
+            slot.takes_type(component_type) for page in template.pages for slot in page.slots
         ):
             continue
         free = [
@@ -149,13 +147,14 @@ def row(component_type: str) -> Row:
         placements = _decorations_of(component_type)
         status = SUPPORTED if placements else UNSUPPORTED
         note = "" if placements else "no decoration placement authors this type yet"
+        owned_note = "template-owned: the matcher of PR-26 fills it, never the person's content"
         return Row(
             type=component_type,
             production=rule.production,
             status=status,
             slots=" ".join(placements) if placements else "-",
             gates="-",
-            note=note or "template-owned: the matcher of PR-26 fills it, never the person's content",
+            note=note or owned_note,
         )
     gates = _gates(component_type)
     note = ""

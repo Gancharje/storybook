@@ -14,7 +14,6 @@ gates, and the note where the truth needs words.
 """
 
 import os
-import sys
 
 
 def main() -> int:

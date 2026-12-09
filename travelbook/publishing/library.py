@@ -810,7 +810,7 @@ def _template_problems(
         for slot in page.slots:
             if slot.source_window is not None:
                 window_groups.setdefault(asset_root(slot.id), []).append(slot)
-    for root, members in window_groups.items():
+    for _root, members in window_groups.items():
         for position, first in enumerate(members):
             for second in members[position + 1 :]:
                 x_over = min(
@@ -942,7 +942,9 @@ def _template_problems(
                     implied = (slot.rect.w / slot.rect.h) * (window_h / window_w)
                     for pair_type in sorted({kind for kind, _ in slot.pairs}):
                         found_range = aspect_ranges().get(pair_type)
-                        if found_range and not (found_range[0] - EPS <= implied <= found_range[1] + EPS):
+                        if found_range and not (
+                            found_range[0] - EPS <= implied <= found_range[1] + EPS
+                        ):
                             refuse(
                                 "source_window_aspect",
                                 pair_at,

@@ -1681,3 +1681,68 @@ P03/P04 await the plan contract's own word; every proof on the preview
 sheets -- line breaks, fits, the panorama seam -- is preview-only until
 PR-28 renders it through the production renderer, and nothing here claims
 print readiness.
+
+**Amendment (the second round, after the first independent review of the
+records commit).** The review's rulings G1-G9 bind this record.
+
+1. The panorama is ONE component seen through TWO authored windows. A slot
+   carries `source_window`, the part of the source it shows as fractions
+   of it, and `same_asset_as`, the slot whose component it shows; the
+   loader refuses a window outside the source, overlapping windows of one
+   asset, a dangling `same_asset_as`, and a ranged type on a window whose
+   implied whole-source aspect leaves the type's contract range -- with no
+   exemption by id. P05's `windows` choice derives its numbers from the
+   geometry: the source spans both content widths plus the two inner
+   margins the binding eats, 152 + 14 + 14 + 152 = 332 mm, so each page's
+   window is 152/332 of it and the 28/332 strip in the middle is shown
+   nowhere -- gutter-safe by construction. The `whole` choice shows the
+   source completely, the centre line in the fold; the matcher of PR-26
+   may choose it only for an asset with no protected subject near the
+   centre (integration), and originals of at least 3590x1276 px at
+   300 ppi are PR-28's.
+2. The subset rule of distinctness compares coverage PER PAGE of a spread,
+   and a source window is part of a page's geometry. P05 is re-authored
+   as two whole choices (`windows`, `whole`); a mutation that drops a slot
+   from one page of a spread is refused.
+3. The reachability report is PR-25's to own:
+   `travelbook/publishing/slot_coverage` derives the coverage of all 39
+   types from the library (supported / conditional with the gates named /
+   unsupported with the reason), `artwork.reachability` wraps the rows the
+   caller hands it -- the architecture rules let artwork import no
+   publishing module -- and tests compare the production report with the
+   committed coverage file line by line. The tool under `tests/tools` is
+   named slot coverage and prints the production lines.
+4. The note slots of M01, D01P, I02P and I03P accept T02 as PR-24's lede
+   slots do, and each of the four templates carries a choice without a
+   note: a book without interview answers still carries its map, its
+   place names and its artifact. M01 grows `map_only` and `places_only`,
+   D01P `artifact_meta` and `photos_meta`, I02P `chart_meta`.
+5. All eight decoration types carry an authored decor slot -- a drawing
+   named by its catalogue type, template-owned, filled by the matcher of
+   PR-26 deterministically, never from the person's content. D03 (the
+   frame of S08 around its story) and D04 (the medallion of P02) sit
+   beneath their slots' z-order; the optional decorations live on pages
+   the plan may skip (service, padding, panorama, opening, closing).
+6. The service and padding families declare NO unit kind -- the loader
+   refuses a kind there, and refuses a kindless narrative page; P03 and
+   P04 declare none. This is the honest kind ADR-0052, section 11, left
+   to this PR; of that section's three items the empty padding page
+   exists (P04's `padding` choice) and the kind question is answered by
+   declaring none; the mirrored margin of a spread's verso remains
+   INEXPRESSIBLE in schema v2 -- P05 keeps the shared content box, and
+   the question stays open beyond schema v2.
+7. The count of distinct usable layouts is 52 (10 golden + 15 of PR-24 +
+   27 of PR-25), six of them one-slot pages (S07 `plain`, P01 `simple`,
+   P02 `phrase_only`, P03 `colophon` and `imprint`, P04 `note`); the
+   specification's target of 24 holds without them (46).
+8. The graphics slots are wired to PR-21's renderers by test at their own
+   sizes (I04, I07, I09 at 124x124; I06 at 152x28; I05 at 100x24 riding
+   its photo; I08 at 72x144; V11 at 120x92); the cover cuts of the cover
+   slots are recorded in the evidence README, worst case per slot.
+9. The samples the preview draws are about the sheet itself; a T02 is
+   never set in the `small` style (P03's credits and P04's note take T05;
+   the colophon's credits are produced by no layer today -- PR-27/PR-28
+   make them from the trip's data); M01's `places` takes T09, the
+   contract's type for a confirmed place, with T02 recorded as the spec's
+   fallback; M01 and D01P carry three-line title bands while I02P and
+   I03P keep two lines, recorded here.

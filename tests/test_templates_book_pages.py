@@ -1002,9 +1002,7 @@ def test_every_decoration_type_has_an_authored_decor_slot():
     assert verso_slots == {frozenset({"title", "story"})}
     medallion_template = library.template("P02")
     bands = [
-        (slot.rect.y, slot.rect.bottom)
-        for page in medallion_template.pages
-        for slot in page.slots
+        (slot.rect.y, slot.rect.bottom) for page in medallion_template.pages for slot in page.slots
     ]
     assert all(low >= 60 for low, _high in bands), bands
 
@@ -1064,49 +1062,84 @@ def test_the_new_graphics_slots_are_drawn_by_the_real_producers():
 
     claim = "claim:c1"
     wanted = (
-        ("I02P", "chart", "I04", {
-            "claim_ref": claim,
-            "label": "Поезда",
-            "value": 8,
-            "unit": "раз",
-        }),
-        ("I02P", "chart", "I07", {
-            "unit": "км",
-            "period": "август 2024",
-            "items": [
-                {"label": "Туда", "value": 931, "claim_ref": claim},
-                {"label": "Обратно", "value": 931, "claim_ref": claim},
-            ],
-        }),
-        ("I02P", "chart", "I09", {
-            "basis": "поезд против самолёта",
-            "unit": "часов",
-            "items": [
-                {"label": "Поезд", "value": 11, "claim_ref": claim},
-                {"label": "Самолёт", "value": 3, "claim_ref": claim},
-            ],
-        }),
-        ("I03P", "palette", "I06", {
-            "asset_ids": ["asset:album"],
-            "count": 5,
-            "_sources": {"asset:album": "png"},
-        }),
-        ("I03P", "callout", "I05", {
-            "subject_ref": "asset:album",
-            "claim_ref": claim,
-            "text": "Здесь вода была холоднее всякого воображения.",
-        }),
-        ("I03P", "process", "I08", {
-            "steps": [
-                {"label": "Паром в шесть утра", "claim_ref": claim},
-                {"label": "Рынок у пристани", "claim_ref": claim},
-            ]
-        }),
-        ("M01", "map", "V11", {
-            "nodes": [{"id": "a", "label": "Пристань", "source_refs": ["answer:a1"]}],
-            "edges": [],
-            "schematic": True,
-        }),
+        (
+            "I02P",
+            "chart",
+            "I04",
+            {
+                "claim_ref": claim,
+                "label": "Поезда",
+                "value": 8,
+                "unit": "раз",
+            },
+        ),
+        (
+            "I02P",
+            "chart",
+            "I07",
+            {
+                "unit": "км",
+                "period": "август 2024",
+                "items": [
+                    {"label": "Туда", "value": 931, "claim_ref": claim},
+                    {"label": "Обратно", "value": 931, "claim_ref": claim},
+                ],
+            },
+        ),
+        (
+            "I02P",
+            "chart",
+            "I09",
+            {
+                "basis": "поезд против самолёта",
+                "unit": "часов",
+                "items": [
+                    {"label": "Поезд", "value": 11, "claim_ref": claim},
+                    {"label": "Самолёт", "value": 3, "claim_ref": claim},
+                ],
+            },
+        ),
+        (
+            "I03P",
+            "palette",
+            "I06",
+            {
+                "asset_ids": ["asset:album"],
+                "count": 5,
+                "_sources": {"asset:album": "png"},
+            },
+        ),
+        (
+            "I03P",
+            "callout",
+            "I05",
+            {
+                "subject_ref": "asset:album",
+                "claim_ref": claim,
+                "text": "Здесь вода была холоднее всякого воображения.",
+            },
+        ),
+        (
+            "I03P",
+            "process",
+            "I08",
+            {
+                "steps": [
+                    {"label": "Паром в шесть утра", "claim_ref": claim},
+                    {"label": "Рынок у пристани", "claim_ref": claim},
+                ]
+            },
+        ),
+        (
+            "M01",
+            "map",
+            "V11",
+            {
+                "nodes": [{"id": "a", "label": "Пристань", "source_refs": ["answer:a1"]}],
+                "edges": [],
+                "schematic": True,
+            },
+        ),
     )
     sizes = {
         ("I02P", "chart"): (124.0, 124.0),
@@ -1303,4 +1336,3 @@ def test_the_book_fillability_tables_name_the_producers_of_every_slot():
 
     assert produced_table(BOOK_IDS) == _EXPECTED_BOOK_PRODUCED
     assert waiting_table(BOOK_IDS) == _EXPECTED_BOOK_WAITING
-

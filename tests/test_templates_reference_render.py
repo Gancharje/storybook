@@ -14,7 +14,6 @@ PR-28 repeats every proof through it.
 
 from pathlib import Path
 
-import pytest
 from PIL import Image
 
 from tests.test_templates_library import BOOK_IDS
@@ -110,7 +109,7 @@ def test_the_samples_name_no_person_place_or_date():
     for (_role, script), text in reference_render.SAMPLES.items():
         folded = text.casefold()
         assert any(word in folded for word in marked), (script, text)
-        for first_person in ("мы ", "we ", "— сказал", 'said'):
+        for first_person in ("мы ", "we ", "— сказал", "said"):
             assert first_person not in folded, (script, text)
 
 
