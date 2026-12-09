@@ -29,13 +29,22 @@ from django.utils import timezone
 from tests import handoff
 from tests.l1 import Photos, Upload, add_photos, for_photo, move_on
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
-from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, SNAPSHOT, review, rows, vision
+from tests.test_gateway_completer import (
+    GOOD,
+    Guard,
+    L1_TEXT,
+    NOT_JSON,
+    SNAPSHOT,
+    review,
+    rows,
+    vision,
+)
 from tests.test_gateway_runtime import no_network
 from tests.test_gateway_transport import Scripted, answer
 from tests.tools import make_photos
 from travelbook.contracts.loader import schema_problems
 from travelbook.core.errors import ApiError, conflict, not_found
-from travelbook.gateway import budget, transport
+from travelbook.gateway import budget, runtime, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.management.commands import gateway_probe as gate
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
@@ -43,7 +52,7 @@ from travelbook.gateway.transport import TransportError, Usage, load_fixtures
 from travelbook.jobs import services as jobs_services
 from travelbook.jobs.models import Job
 from travelbook.knowledge.models import PhotoAnalysis
-from travelbook.trips.models import Trip
+from travelbook.trips.models import Revision, Trip
 
 pytestmark = pytest.mark.django_db
 
@@ -1608,4 +1617,48 @@ def test_a_second_run_over_an_ended_job_says_this_run_asked_nothing(
     # made, and this run proved no accepted analysis -- the exit is 1.
     assert document["job"]["status"] == "succeeded"
     assert ModelCall.objects.count() == made_calls == 1
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_budget_refusal_over_an_older_accepted_row_exits_at_one(
+    caps, trip, world, private_media, monkeypatch
+):
+    """A call the budget refuses leaves a call row and no analysis row: if
+    the photo's latest analysis row is an OLDER accepted one, under other
+    versions, it is not this run's proof. The job is PAUSED with its reason
+    for the person, ``reused`` is false, and the exit is 1."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    PhotoAnalysis.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        asset_ref="asset:p01",
+        content_hash="0" * 64,
+        status=PhotoAnalysis.Status.ACCEPTED,
+        description="an older generation, under other versions",
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        input_hash="3" * 64,
+        model_call_id=uuid.uuid4(),
+    )
+    script = Scripted(answer(L1_TEXT, usage=Usage(100, 20)))
+    monkeypatch.setattr(
+        runtime,
+        "fixture_completer",
+        lambda directory: make_completer(transport=script, guard=Guard(refuse={1})),
+    )
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        out, code = the_probe_printed(
+            "--offline", "--trip", str(trip.id), "--asset", "asset:p01"
+        )
+
+    document = json.loads(out)
+    assert document["job"]["status"] == "paused"
+    assert document["job"]["reason"]  # the gateway's sentence, kept for the person
+    assert document["analysis"]["status"] == "accepted"  # the older row, not this run's
+    [call] = document["calls"]
+    assert (call["status"], call["error_category"]) == ("failed", "budget")
+    assert document["analysis"]["reused"] is False
     assert code == 1

@@ -19,9 +19,13 @@ run made -- the rows below are that run's, and the exit stays at 1, since no
 analysis was accepted in this run), the analysis row's status and its
 ``failure`` (the problems with their paths), every ModelCall row of the job
 with its status, error category, estimated and actual cost, and their sum --
-and exits 0 only when this run asked the call and the analysis is ACCEPTED
-by THIS run's calls (the call rows of the job are the proof; a photo whose
-analysis was already in force -- the job asked nothing -- exits at 1, and
+and exits 0 only when this run asked the call, the job SUCCEEDED, and the
+analysis is ACCEPTED by THIS run's calls (the job's success is part of the
+proof: a call the budget refuses leaves a call row and no analysis row, so
+an older accepted row of other versions must not read as this run's -- a
+paused, failed or stale job exits at 1 whatever an older row says; a photo
+whose analysis was already in force -- the job succeeded and asked nothing
+-- exits at 1 too, and
 the document says so with ``reused``), 1
 in every other case. A gate that cannot start says why and exits 1, never a
 traceback: the mid-run roads end in a ``CommandError`` too. Nothing of the
@@ -220,12 +224,12 @@ def run(
             "id": None if kept is None else str(kept.id),
             "status": None if kept is None else kept.status,
             "failure": None if kept is None else kept.failure,
-            # True when the analysis was in force before this run: the job
-            # asked nothing (no call row of the job), so nothing was accepted
-            # by THIS run's calls and the exit stays at 1. A kept answer of
-            # this job's own earlier attempt (M6) is not reuse: its call rows
-            # are the job's.
-            "reused": bool(kept is not None and kept.status == "accepted" and not calls["calls"]),
+            # True when this run's job succeeded and asked nothing: the
+            # analysis was already in force, so nothing was accepted by THIS
+            # run's calls and the exit stays at 1. A job that did not succeed
+            # is not reuse, whatever an older accepted row of other versions
+            # says.
+            "reused": bool(row["status"] == "succeeded" and not calls["calls"]),
         },
         "calls": calls["calls"],
         "calls_cost_usd": calls["cost_usd"],
@@ -279,13 +283,17 @@ class Command(BaseCommand):
         self.stdout.write(json.dumps(result, indent=2))
         # A gate that did not prove an accepted analysis in THIS run exits at
         # 1, where a script alerts on it -- an earlier run's accepted row is
-        # its own proof, not this run's. "This run's calls" are the call rows
-        # of the job this run asked: a photo whose analysis was already in
-        # force (the job asked nothing) exits at 1 too, and the document says
-        # so (``reused``). The document is printed all the same: read the
-        # analysis row, never the exit alone.
+        # its own proof, not this run's. The proof is this run's job
+        # succeeding with its paid calls: a call the budget refuses leaves a
+        # call row and no analysis row, so a job that ended paused, failed or
+        # stale proves nothing, whatever older accepted row of other versions
+        # stands for the photo. A photo whose analysis was already in force
+        # (the job succeeded and asked nothing) exits at 1 too, and the
+        # document says so (``reused``). The document is printed all the
+        # same: read the analysis row, never the exit alone.
         if not (
             result["asked_in_this_run"]
+            and result["job"]["status"] == "succeeded"
             and result["analysis"]["status"] == "accepted"
             and result["calls"]
         ):
