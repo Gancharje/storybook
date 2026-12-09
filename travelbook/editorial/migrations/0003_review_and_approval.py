@@ -6,6 +6,8 @@ import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
 
+from travelbook.core import db
+
 
 class Migration(migrations.Migration):
     dependencies = [
@@ -206,18 +208,18 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="approval",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    models.Func(
-                        models.F("acknowledged_issues"),
-                        function="check",
-                        output_field=models.BooleanField(),
-                        template="jsonb_typeof(%(expressions)s) IN ('array')",
-                    ),
-                    models.Q(acknowledged_review__isnull=True, acknowledged_issues=[])
-                    | models.Q(
-                        models.Q(acknowledged_review__isnull=False),
-                        ~models.Q(acknowledged_issues=[]),
-                    ),
+                condition=(
+                    db.json_is("acknowledged_issues", "array")
+                    & (
+                        (
+                            models.Q(acknowledged_review__isnull=True)
+                            & models.Q(acknowledged_issues=[])
+                        )
+                        | (
+                            models.Q(acknowledged_review__isnull=False)
+                            & ~models.Q(acknowledged_issues=[])
+                        )
+                    )
                 ),
                 name="editorial_approval_acknowledgement",
             ),
