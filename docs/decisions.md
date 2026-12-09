@@ -1381,11 +1381,17 @@ code holds; each names the pull request that revisits it.
    malformed one is refused on the way in and discarded on the records —
    harmless either way.
 9. The profile seam. Whether a way of making a type exists here and now is a
-   profile: the productions that have a producer (`artwork.capabilities`).
-   `register_file` takes the profile and refuses, with 409, a file for a
-   production with no producer; "ready" says a producer stands behind the
-   file. A schedule and a retry say the payload and the capability again
-   under the lock: producible is nobody's word but this build's.
+   profile: the productions that have a producer (`artwork.capabilities`),
+   which the catalog takes as its own port (`rules.Capabilities`) and no
+   build's notion is imported. `register_file` takes the profile and
+   refuses, with 409, a file for a production with no producer; "ready"
+   says a producer stands behind the file. A schedule and a retry say the
+   payload and the capability again under the lock: producible is nobody's
+   word but this build's. The one door to a production is the layout's
+   `enqueue`, which calls `schedule` inside its transaction (PR-20 closes
+   it): a request left queued by a caller that stopped after `schedule` is
+   the door's defect, not the lifecycle's — what the lifecycle promises is
+   that `schedule` alone never leaves a request it cannot itself move on.
 10. One lock order. The row of the trip is locked first, the row of the
     request second, everywhere: approve, schedule, retry, the making of a
     text and the registering of a file read the revision in force before
@@ -1405,7 +1411,10 @@ availability, not the row. What the host alone sets cannot leak in through a
 model response, and nothing is born ready. A request of an earlier revision
 is refused before its row is locked, so the deadlock the first review found
 is not reachable from any pair of moves. The reference comparison accepts
-either spelling of a UUID, as the database does.
+either spelling of a UUID, as the database does. A failure of the storage in
+the registering of a file raises as it is and the attempt is asked again;
+the file a failed attempt leaves behind is an orphan, and PR-30 collects
+the orphans.
 
 Integration items, each to the pull request that owns it: the claims and the
 requests carry no field for a unit, a period or a scale — PR-13 and PR-23

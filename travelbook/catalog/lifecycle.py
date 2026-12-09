@@ -685,7 +685,12 @@ def schedule(
     what the records can say: the request is an approved request of this
     revision, with every reference and dependency in force. Scheduling a
     request that is scheduled already changes nothing. Enqueueing the job is
-    the job runner's (PR-05): this moves the record and nothing else.
+    the job runner's (PR-05): this moves the record and nothing else. The
+    one door to a production is the layout's ``enqueue``, which calls this
+    inside its transaction (PR-20 closes it): a request left queued by a
+    caller that stopped after ``schedule`` is the door's defect, not the
+    lifecycle's -- what the lifecycle promises is that ``schedule`` alone
+    never leaves a request it cannot itself move on (ADR-0048).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
