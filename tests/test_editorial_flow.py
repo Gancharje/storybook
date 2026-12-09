@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
@@ -1667,7 +1667,9 @@ def test_the_acknowledgement_records_an_array_of_texts(runner):
         "trip": theirs,
         "revision": trips_services.revision_in_force(theirs),
     }
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError), transaction.atomic():
+        # The failing insert gets its own atomic block: the refusal is the
+        # constraint's, and the test's transaction stays usable after it.
         Approval.objects.create(acknowledged_review=review, acknowledged_issues=[0, 2], **other)
 
 
