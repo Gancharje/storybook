@@ -571,7 +571,6 @@ def test_the_golden_rules_are_the_v03_lines_of_the_template():
             assert decoration.owner == template.owner
 
 
-
 def test_the_rules_are_the_pinned_lines_of_their_templates():
     found = {
         (template.id, decoration.id): (

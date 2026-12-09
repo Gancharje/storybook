@@ -21,6 +21,8 @@ development-only reference harness under ``tests/tools`` draws them, and
 PR-28 repeats every proof through the production renderer.
 """
 
+from itertools import pairwise
+
 import pytest
 
 from tests.test_templates_library import BOOK_IDS, codes_of
@@ -974,20 +976,36 @@ def test_the_panorama_crop_shares_are_computed_and_pinned():
     whole_w = 152.0 / 304.0  # half of the 304 mm source
 
     def percents(width_share, height_share, source_share):
-        return (round(width_share * 100, 1), round(height_share * 100, 1), round(source_share * 100, 1))
+        return (
+            round(width_share * 100, 1),
+            round(height_share * 100, 1),
+            round(source_share * 100, 1),
+        )
 
     # `windows`: implied whole-source aspect 332/108; the fold strip is
     # shown nowhere, so each page keeps 152/332 of the source uncropped
-    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 2.0)) == (100.0, 65.1, 29.8)
-    assert percents(
-        *library.cover_shares(windows_w, 1.0, slot_w, slot_h, 332.0 / 108.0)
-    ) == (100.0, 100.0, 45.8)
-    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 4.0)) == (76.9, 100.0, 35.2)
+    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 2.0)) == (
+        100.0,
+        65.1,
+        29.8,
+    )
+    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 332.0 / 108.0)) == (
+        100.0,
+        100.0,
+        45.8,
+    )
+    assert percents(*library.cover_shares(windows_w, 1.0, slot_w, slot_h, 4.0)) == (
+        76.9,
+        100.0,
+        35.2,
+    )
     # `whole`: each page shows half the source, the centre in the fold
     assert percents(*library.cover_shares(whole_w, 1.0, slot_w, slot_h, 2.0)) == (100.0, 71.1, 35.5)
-    assert percents(
-        *library.cover_shares(whole_w, 1.0, slot_w, slot_h, 304.0 / 108.0)
-    ) == (100.0, 100.0, 50.0)
+    assert percents(*library.cover_shares(whole_w, 1.0, slot_w, slot_h, 304.0 / 108.0)) == (
+        100.0,
+        100.0,
+        50.0,
+    )
     assert percents(*library.cover_shares(whole_w, 1.0, slot_w, slot_h, 4.0)) == (70.4, 100.0, 35.2)
 
 
@@ -1718,7 +1736,7 @@ def _ink_of(element, inherited_stroke=None):
         corners = list(zip(nums[0::2], nums[1::2], strict=False))
         if len(corners) < 2:
             return edges, regions, points, stroke
-        for (x1, y1), (x2, y2) in zip(corners, corners[1:], strict=False):
+        for (x1, y1), (x2, y2) in pairwise(corners):
             edges.append((x1, y1, x2, y2))
         if tag == "polygon":  # a polygon is closed; a polyline is not
             edges.append((corners[-1][0], corners[-1][1], corners[0][0], corners[0][1]))
@@ -1751,7 +1769,8 @@ def _edges_cross_slot(edge, slot, stroke=0.0):
     low_y, high_y = rect.y - half, rect.bottom + half
     dx, dy = x2 - x1, y2 - y1
     t0, t1 = 0.0, 1.0
-    for direction, distance in ((-dx, x1 - low_x), (dx, high_x - x1), (-dy, y1 - low_y), (dy, high_y - y1)):
+    boundaries = ((-dx, x1 - low_x), (dx, high_x - x1), (-dy, y1 - low_y), (dy, high_y - y1))
+    for direction, distance in boundaries:
         if abs(direction) < 1e-9:
             if distance <= 0.0:
                 return False  # parallel and outside the open slab
@@ -1806,9 +1825,17 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                 ink_regions: list[tuple[float, float, float, float]] = []
                 ink_points: list[tuple[float, float]] = []
 
-                def walk(element, stroke):
+                def walk(
+                    element,
+                    stroke,
+                    _zone=zone,
+                    _edges=ink_edges,
+                    _regions=ink_regions,
+                    _points=ink_points,
+                ):
                     """Collect the ink of the drawn tree, carrying a group's
-                    stroke width down to the shapes it draws."""
+                    stroke width down to the shapes it draws. The
+                    accumulators are bound here, per decoration."""
                     tag = element.tag.split("}", 1)[-1]
                     if tag in ("svg", "g"):
                         own = element.attrib.get("stroke-width")
@@ -1817,22 +1844,20 @@ def test_the_typed_decor_ink_lies_outside_every_slot():
                             walk(child, here)
                         return
                     edges, regions, points, resolved = _ink_of(element, stroke)
-                    ink_edges.extend(
+                    _edges.extend(
                         (
                             (
-                                zone.x + x1,
-                                zone.y + y1,
-                                zone.x + x2,
-                                zone.y + y2,
+                                _zone.x + x1,
+                                _zone.y + y1,
+                                _zone.x + x2,
+                                _zone.y + y2,
                             ),
                             resolved,
                         )
                         for x1, y1, x2, y2 in edges
                     )
-                    ink_regions.extend(
-                        (zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions
-                    )
-                    ink_points.extend((zone.x + px, zone.y + py) for px, py in points)
+                    _regions.extend((_zone.x + x, _zone.y + y, rw, rh) for x, y, rw, rh in regions)
+                    _points.extend((_zone.x + px, _zone.y + py) for px, py in points)
 
                 walk(root, None)
                 for variant_id in choice_ids(template):

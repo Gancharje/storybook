@@ -1681,9 +1681,12 @@ where it disagrees with the card.
    round, superseding the same-subject-halves reading of this
    paragraph; the amendment below carries the windows and the crop
    record).
-2. Coverage is derived, not claimed. The report tool (since the third
-   round `tests/tools/slot_coverage.py`, printing the lines of the
-   production module `travelbook/publishing/slot_coverage`) prints one
+2. Coverage is derived, not claimed. The report tool (derived from the
+   library since the first round, as `tests/tools/coverage_report.py`;
+   the production module `travelbook/publishing/slot_coverage` and the
+   tool's present name, `tests/tools/slot_coverage.py`, are the third
+   round's, which also handed the rows to `artwork.reachability`)
+   prints one
    line per type -- the slots that take it and the variants that omit
    it -- from the library at run time; its output is committed evidence. All 31 content types reach
    a slot; the eight D01-D08 decorations are template-owned drawings (the
@@ -1702,18 +1705,21 @@ where it disagrees with the card.
    the contract's longest title wraps to exactly four lines at the title
    style, fits the high bands, and is refused `too_many_lines` on the
    two-line and three-line bands -- overflow is named, never absorbed.
-4. Distinctness and the count. A layout's signature is its rectangles and
+4. Distinctness and the count. (Superseded by amendment 7, which pins the
+   count at 52, and by the merge of PR-24, whose amended subset rule
+   bounds a pure-subset choice's uncovered area at 1,200 mm2; this item's
+   "48" and its unbounded subset rule are the first round's reading.) A
+   layout's signature is its rectangles and
    roles over every page of the choice (the count now reads both pages of
    a spread; before, it judged a spread by its first page alone). The
-   library holds 48 distinct usable layouts: ten golden, fifteen of PR-24,
-   twenty-three of PR-25. The empty padding choice of P04 is not a layout:
+   empty padding choice of P04 is not a layout:
    it covers nothing, collides with no geometry and pads no count, so the
-   count and the subset rule skip it -- the subset rule itself is
-   unchanged and still refuses a pure removal that leaves the omitted band
-   uncovered.
-5. The kinds of the book pages are approximations the plan contract has
-   not named yet: P03 declares `closing` (the colophon closes the book)
-   and P04 declares `topic` and `episode` (parity between content pages);
+   count and the subset rule skip it.
+5. (Superseded by amendment 6: the service and padding families declare
+   NO unit kind, and the loader refuses a kind on them.) The kinds of the
+   book pages were approximations the plan contract had
+   not named yet: the first round declared `closing` on P03 and
+   `topic` and `episode` on P04 (parity between content pages);
    the planner of PR-27 must treat the `service` and `padding` families
    specially, by family, not by kind. P01-P04 carry no `section`: they are
    the book's own pages, not scoped to a topic or an episode -- the
@@ -1741,16 +1747,19 @@ where it disagrees with the card.
    the ranged vector slots hold the aspects their contracts name; the fold
    zone of both spreads holds no content.
 
-**Consequences.** The library reaches all 31 content types and counts 48
-distinct usable layouts; a story can continue without loss, run as a
+**Consequences.** The library reaches all 31 content types and counts 52
+distinct usable layouts (amendment 7; the merge of PR-24 keeps the count
+at 52 with its amended subset rule); a story can continue without loss, run as a
 two-page spread, be quoted, be given a replica or a drawn character, be
 mapped, keep its ticket, and open, close and pad the book. Left open: the
-decor pass of PR-26 (the D01-D08 vocabulary, the placement of each
+decor pass of PR-26 (the D01-D08 placements at the catalogue's z, the
+placement of each
 decoration, S05's beats beside its panels); the matcher of PR-26/PR-27
 weighs what a role set cannot (photo count, aspect, providers) and owns
 the real reachability decision, including whether a required T06 quote
 must find its slot in every book or be bounded by the plan; the kinds of
-P03/P04 await the plan contract's own word; every proof on the preview
+P03/P04 await the plan contract's own word (amendment 6 declares none
+today); every proof on the preview
 sheets -- line breaks, fits, the panorama seam -- is preview-only until
 PR-28 renders it through the production renderer, and nothing here claims
 print readiness.
@@ -1878,6 +1887,56 @@ architecture table forbids is the other way.
    names no aspect ("геометрия слота"), so its 100x24 slot on I03P has no
    contract minimum to miss, and the two-shape contract of I08 ("3:1 или
    1:2") is met by the slot's exact 1:2.
+
+**Amendment (the fourth round, after the third independent review and
+the merge of PR-24).** Rulings K1-K7 of `zcode-env/reviews/pr-25-review-v3.md`
+bind this record, and the merge rulings MG1-MG3 decide the two collisions
+the merge stopped at.
+
+1. A decoration is an AUTHORED BOX (K1, the high finding). PR-21's
+   renderer draws every decoration inside a box whose size feeds the
+   drawing, and a placement needs both extents above zero -- a rule is
+   therefore no decor slot. Every typed decor slot names a box: the nine
+   D08 rules and the panorama's D02 dots keep their centre line and are
+   4 mm high; S08's four D03 border lines are ONE D03 slot with the box
+   [18.8, 62.8, 161.2, 217.2]. Nothing derives a box. The loader refuses
+   a typed decor slot with a zero extent (`decor_needs_box`); an UNTYPED
+   rule, the furniture of a page, may still be a line. The frame is the
+   one decoration drawn AROUND content: a slot wholly inside its box
+   keeps at least 3.2 mm from every edge (`frame_too_tight` below that),
+   a slot that crosses the edge is refused as any decoration is, a slot
+   wholly outside is free -- no other type gets the exception. The schema
+   says a typed decoration's rect_mm is a box; the harnesses draw it as
+   its box. WHY: the drawing is drawn IN the box the template authors,
+   so the box must be authored, never derived from lines.
+2. The merge rulings. An empty variant is the padding family's alone
+   (MG1): the loader names the family in one constant (`PADDING_FAMILY`),
+   P04's `padding` choice loads and selects nothing, and the same
+   declared-empty variant on a content template is refused
+   (`empty_variant`, PR-24's rule unchanged). The label rule holds per
+   variant (MG2): a labelled slot's hosts and strangers are the slots of
+   the variants that carry it, never all the slots of the page -- a slot
+   that is only an alternate on the page (S08's `context` against
+   `scene`) is no stranger; S08's `scene_label` is re-encoded to the
+   label shape the schema requires, exactly as PR-24 re-encoded the
+   golden S03 slot, and its rect does not move. One distinctness rule
+   (MG3): per page, the source window in the signature, the amended D2's
+   uncovered-area bound of 1,200 mm2 and the band containment, whichever
+   is stricter.
+3. The crop shares are computed, not typed (K3): `library.cover_shares`
+   answers the width, height and per-page source shares of a cover
+   window; the reviewer's figures (65.1 % of the height at 2:1 for
+   `windows`, 71.1 % for `whole`; 76.9 % and 70.4 % of the width at 4:1)
+   are its pinned answers.
+4. Recorded for PR-26 (K7 6): at 100x24 the matcher bounds an I05 text
+   to two lines -- three and four lines draw outside the box because
+   PR-21's `_finish` checks the slot, not the box
+   (`renderers.py:430-450`); the fact is PR-21's lane to fix, and the
+   slot is not enlarged here.
+5. The kinds/decor_type pairing has ONE home, the loader's
+   (`KIND_DECOR_TYPES`, K7 5): a kind that disagrees with its
+   `decor_type` is refused at load (`bad_decor_kind`).
+
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
 *Status: accepted (PR-16, fix round)*

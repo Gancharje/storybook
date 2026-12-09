@@ -1700,12 +1700,12 @@ def text_spec(slot: Slot, token: str, *, alignment: str = "left") -> capacity.Te
 __all__ = [
     "CONTENT_BOX_MM",
     "DECOR_TYPES",
-    "KIND_DECOR_TYPES",
     "DEFAULT_VARIANT",
     "DENSITIES",
     "DIALECT",
     "FITS",
     "GOLDEN_IDS",
+    "KIND_DECOR_TYPES",
     "MUST_CARRY_IDS",
     "PAGE_MM",
     "PAGE_SIDES",

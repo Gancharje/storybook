@@ -49,9 +49,12 @@ PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
 - All eight decoration types carry an authored decor slot (a drawing the
   template owns, named by its catalogue type; PR-26 fills it
   deterministically, never from the person's content): D01 arrow (S07),
-  D02 dots (P05), D03 frame (S08, around its story, beneath it), D04
+  D02 dots (P05), D03 frame (S08 — the ONE decoration drawn AROUND
+  content: ONE slot with the box [18.8, 62.8, 161.2, 217.2], the story
+  keeping 3.2 mm from every edge), D04
   medallion (P02), D05 stamp (P03), D06 ribbon (P04), D07 texture (P01),
-  D08 the rules of the authored pages. A decoration prints where its
+  D08 the rules of the authored pages (boxes of 4 mm, centred on their
+  centre lines, since the fourth round's K1). A decoration prints where its
   template prints (the contract rates every decoration "шаблон"), so the
   stamp (D05), the texture (D07) and the rules of the closing (P02) and
   service (P03) pages print in EVERY book; the genuinely optional
@@ -155,19 +158,25 @@ against the type's range and never the asset (it knows none); the real
 crop and each protected subject inside its window (spec/04 line 38) is
 the matcher's of PR-26.
 
-## Commands and results (the third round)
+## Commands and results (the fourth round, on the merge of PR-24)
 
-From the working copy, fonts at `lanes/W25/.fonts`, one pytest process at
-a time:
+The rounds and their commits: the first round to `2c694ad`, the second
+to `88866d0`, the third to `2ab6791`; the fourth round merges PR-24's
+head `3b9d69f` (merge base `d6201cf`) and applies the merge rulings
+MG1-MG3 and the review rulings K1-K7. From the working copy, fonts at
+`lanes/W25/.fonts`, one pytest process at a time:
 
+- `git merge --no-ff 3b9d69f`, resolved by MG3 — merge commit `f93bb58`;
+  MG1 `79c4054`; MG2 `9e5c240`; the regenerated report `21a7a20`.
 - `bash lanes/t.sh W25 tests/test_templates_library.py
   tests/test_templates_capacity.py tests/test_templates_topics.py
   tests/test_templates_book_pages.py
   tests/test_templates_contact_sheet.py
   tests/test_templates_reference_render.py tests/test_artwork.py
-  tests/test_architecture.py tests/test_contracts.py -q` — 619 passed,
-  exit 0 (the review's own command; the third round ends with the same
-  battery green on its own head).
+  tests/test_architecture.py tests/test_contracts.py
+  tests/test_core_refs.py tests/test_migrations.py
+  tests/test_editorial_apply.py -q` — 802 passed, exit 0 (the review's
+  nine files plus PR-24's own files on the merged tree).
 - `python -m ruff check .` — exit 0; `python -m ruff format --check .` —
   exit 0.
 - `DATABASE_URL=…lane_w25 python manage.py makemigrations --check
