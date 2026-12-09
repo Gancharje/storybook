@@ -9,8 +9,9 @@ it -- the extraction is validated exactly as ``gateway.complete`` would. No
 model is called.
 
 The runner of PR-05 is not in this base: a job is what ``jobs.interface`` hands
-over, and the tests build the payload a boundary names with the same function
-the boundary hands the runner's enqueue (``l4_job.entries_of``).
+over, and the tests build the payload a boundary names with the production
+function itself (``l4_job.payload_of``), the one the boundary hands the
+runner's enqueue.
 """
 
 from __future__ import annotations
@@ -66,14 +67,8 @@ class Job:
 def payload_of(book, session=None) -> dict:
     """What a boundary of this trip names: the answers of the session,
     references only, with the session's budget and stop state -- the payload a
-    job of the operation ``l4`` carries."""
-    held = session if session is not None else session_of(book)
-    return {
-        "answers": l4_job.entries_of(held),
-        "spent_steps": held.steps_displayed,
-        "stopped": held.status == "stopped",
-        "finished": held.status == "finished",
-    }
+    job of the operation ``l4`` carries, as the production function builds it."""
+    return l4_job.payload_of(session if session is not None else session_of(book))
 
 
 def run(trip, payload, gateway, *, revision=None, **job) -> dict:

@@ -88,6 +88,19 @@ def entries_of(session: Session) -> list[dict[str, Any]]:
     return entries
 
 
+def payload_of(session: Session) -> dict[str, Any]:
+    """The payload a job of the operation ``l4`` carries: the answers of the
+    session the boundary names, references only, with the session's budget
+    and stop state. This is what the boundary hands the runner's enqueue (the
+    jobs sync), and what a test builds a stand-in job with."""
+    return {
+        "answers": entries_of(session),
+        "spent_steps": session.steps_displayed,
+        "stopped": session.status == "stopped",
+        "finished": session.status == "finished",
+    }
+
+
 def boundary(trip, session) -> dict[str, Any]:
     """One boundary of the interview: called inside the transaction that
     stored an answer that ended a stage or the interview, or a voluntary
@@ -420,6 +433,7 @@ __all__ = [
     "failure_of",
     "make_handler",
     "make_validator",
+    "payload_of",
     "register",
     "register_maker",
 ]

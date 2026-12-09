@@ -171,7 +171,7 @@ def test_a_story_is_a_boundary_while_the_interview_stands_stopped(book):
     kept = services.story(book.trip, text=STORY, idempotency_key=new_key())
     assert kept["job_state"]["pending"] == 1
     assert session_of(book).status == "stopped"
-    payload = mine.payload_of(book)
+    payload = l4_job.payload_of(session_of(book))
     assert payload["stopped"] is True
     assert payload["finished"] is False
 
