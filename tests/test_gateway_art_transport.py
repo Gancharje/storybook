@@ -433,6 +433,20 @@ def test_an_overload_of_the_body_names_its_wait(live_settings):
     assert ended.value.retry_after == 12.0
 
 
+def test_a_wait_that_is_no_number_of_seconds_names_none(live_settings):
+    """L2, as a pin: a body that names an endless wait -- ``1e400`` -- names
+    no wait. The transport keeps a wait only as a finite number of seconds
+    (``_seconds``), and the road of this PR makes no wait of its own any
+    more: the wait of a pre-queue refusal is the runner's, bounded there."""
+    http = FakeHttp(
+        ok({"errors": [{"code": "serviceOverloaded", "message": "full", "retryAfter": 1e400}]})
+    )
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "rate_limited"
+    assert ended.value.retry_after is None
+
+
 def test_a_connection_lost_on_the_submit_ends_the_attempt(live_settings):
     http = FakeHttp(urllib.error.URLError("connection reset"))
     with pytest.raises(TransportError) as ended:
