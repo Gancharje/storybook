@@ -901,14 +901,15 @@ def test_no_decoration_of_the_book_pages_runs_over_a_slot():
                     )
 
 
-def _frame_document(template_id, slot_rect):
-    """One D03 frame box and one text slot at the given rect: the four
-    shapes the frame rule tells apart."""
+def _frame_document(template_id, slot_rect, decor=("frame", "D03")):
+    """One typed decoration box (the frame D03 unless said otherwise) and
+    one text slot at the given rect: the shapes the frame rule tells
+    apart."""
     return {
         "version": "2",
         "id": template_id,
         "family": "test_case",
-        "description": "SYNTHETIC TEST ONLY: one D03 frame box and one text slot.",
+        "description": "SYNTHETIC TEST ONLY: one typed decoration box and one text slot.",
         "kinds": ["topic"],
         "page_side": "either",
         "page_count": 1,
@@ -928,10 +929,10 @@ def _frame_document(template_id, slot_rect):
                 ],
                 "decorations": [
                     {
-                        "id": "frame",
-                        "kind": "frame",
+                        "id": decor[1].lower(),
+                        "kind": decor[0],
                         "rect_mm": [20, 60, 160, 216],
-                        "decor_type": "D03",
+                        "decor_type": decor[1],
                     }
                 ],
             }
@@ -944,19 +945,24 @@ def test_the_frame_is_judged_by_its_box(tmp_path):
     other type gets the exception. A slot wholly inside its box keeps at
     least 3.2 mm from every edge -- less is refused `frame_too_tight`; a
     slot that crosses the box's edge is refused as any decoration is; a
-    slot wholly outside it is free."""
+    slot wholly outside it is free. The fifth round's N9: the exception is
+    the frame's ALONE -- the same box drawn as a rule (D08) is judged by
+    the ordinary rule, and the slot 2 mm inside it is refused
+    `decor_over_text`, never `frame_too_tight`."""
     import json
 
     cases = [
-        # (template id, the slot's rect, expected: None when it passes)
-        ("F98", (23.2, 63.2, 133.6, 149.6), None),  # 3.2 mm from every edge
-        ("F99", (22.0, 62.0, 136.0, 152.0), "frame_too_tight"),  # 2 mm
-        ("F93", (40.0, 50.0, 80.0, 50.0), "decor_over_text"),  # straddles the top edge
-        ("F94", (30.0, 20.0, 60.0, 20.0), None),  # wholly outside
+        # (template id, the slot's rect, expected: None when it passes, the decor)
+        ("F98", (23.2, 63.2, 133.6, 149.6), None, ("frame", "D03")),  # 3.2 mm from every edge
+        ("F99", (22.0, 62.0, 136.0, 152.0), "frame_too_tight", ("frame", "D03")),  # 2 mm
+        ("F93", (40.0, 50.0, 80.0, 50.0), "decor_over_text", ("frame", "D03")),  # straddles
+        ("F94", (30.0, 20.0, 60.0, 20.0), None, ("frame", "D03")),  # wholly outside
+        # the same position under a rule: the ordinary rule, not the frame's
+        ("F95", (22.0, 62.0, 136.0, 152.0), "decor_over_text", ("rule", "D08")),
     ]
-    for template_id, slot_rect, expected in cases:
+    for template_id, slot_rect, expected, decor in cases:
         path = tmp_path / f"{template_id.lower()}_frame.json"
-        path.write_bytes(json.dumps(_frame_document(template_id, slot_rect)).encode("utf-8"))
+        path.write_bytes(json.dumps(_frame_document(template_id, slot_rect, decor)).encode("utf-8"))
         if expected is None:
             assert library.problems([path]) == (), (template_id, library.problems([path]))
         else:
@@ -1643,12 +1649,15 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
     every AUTHORED typed decor slot of the library, ungrouped -- a
     decoration is an authored box (K1), nothing derives one -- at the
     catalogue's fixed z for its type, and refuses any other layer, so no
-    template can raise a frame over a photo by authoring a number."""
+    template can raise a frame over a photo by authoring a number. The
+    fifth round's N9: what is asserted is what is measured, PER SLOT --
+    placed against the library's typed decor slots, z against the
+    catalogue's."""
     from travelbook.artwork.decor.library import DECORS
     from travelbook.artwork.decor.placement import placement
     from travelbook.artwork.graphics.base import Refusal, Slot
 
-    placed = 0
+    placed: dict[tuple[str, str], int] = {}
     for template_id in BOOK_IDS:
         template = library.template(template_id)
         for page in template.pages:
@@ -1665,17 +1674,19 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
                 assert graphic.svg, (template_id, decoration.id)
                 with pytest.raises(Refusal):
                     placement(decoration.decor_type, slot, z + 1, None)
-                placed += 1
-    # every typed decor slot of the pages PR-25 authors, each at its
-    # catalogue z (K6: the loose `placed >= 12` bound is gone)
-    expected = sum(
-        1
+                placed[(template_id, decoration.id)] = z
+    # what is measured, per slot (the fifth round's N9): the placed keys
+    # against the library's typed decor slots, each with the catalogue's z
+    # for its type. A slot the loop skips fails the key set; a slot placed
+    # at another z fails the value -- a counted sum could hide both.
+    expected = {
+        (template_id, decoration.id): DECORS[decoration.decor_type].z_order
         for template_id in BOOK_IDS
         for page in library.template(template_id).pages
         for decoration in page.decorations
         if decoration.decor_type is not None
-    )
-    assert placed == expected, (placed, expected)
+    }
+    assert placed == expected, sorted(set(placed.items()) ^ set(expected.items()))
 
 
 def _ink_of(element, inherited_stroke=None):
