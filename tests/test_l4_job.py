@@ -225,6 +225,29 @@ def test_a_claim_naming_an_excluded_record_stands_out_of_the_context(book):
     assert claim_ref not in {row["id"] for row in kept["claims"]}
 
 
+def test_the_context_reads_the_claims_of_every_memory_once(book):
+    """The claims of the standing memories are read in one query, whatever
+    their number (L7): the count of queries ``pending`` makes is the same for
+    one memory that holds a claim and for three."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    mine.walked(book)
+    claim = mine.the_claim(book.trip)
+    one = mine.remember(book)
+    one.claims.add(claim)
+    payload = mine.payload_of(book)
+    with CaptureQueriesContext(connection) as first:
+        l4.pending(book.trip, payload, book.trip.current_revision)
+    second = mine.remember(book)
+    third = mine.remember(book)
+    second.claims.add(claim)
+    third.claims.add(claim)
+    with CaptureQueriesContext(connection) as three:
+        l4.pending(book.trip, payload, book.trip.current_revision)
+    assert len(three.captured_queries) == len(first.captured_queries)
+
+
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)

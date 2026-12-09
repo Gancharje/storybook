@@ -490,7 +490,13 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
 
     memories = []
     memory_refs: set[str] = set()
-    for memory in Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"):
+    # The claims of the standing memories are one read for them all (L7), as
+    # the memories are: not one query per memory.
+    for memory in (
+        Memory.objects.filter(trip_id=trip.id, active=True)
+        .order_by("created_at", "pk")
+        .prefetch_related("claims")
+    ):
         if str(refs.memory_ref(memory)) in barred:
             continue
         linked = [_claim_data(claim) for claim in memory.claims.all() if _usable(claim, barred)]
