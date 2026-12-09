@@ -45,7 +45,11 @@ clean refusal (`record` raises `LookupError` naming the key a record already
 holds; the gate answers with a document that says `record_refused`, exits 1,
 and asks the transport nothing for the rest of the run); G3 — the vision
 instruction names every field of the expected object, `asset_id` included,
-and one test holds the two together.
+and one test holds the two together. Amended on 2026-12-09 by the follow-up
+fix on the branch `fix/jobs-heartbeat-clock`: the clean refusal of G2 is the
+taken key alone — an integrity error whose constraint is `jobs_job_key`,
+read on the driver error the `django.db` wrapper carries as its cause — and
+any other integrity error is raised as it is, never named a taken key.
 
 The Lead ran the gate again on the FINAL head of the fourth round
 (`3c72ce6`), on 2026-12-09, against the same anchor trip — the second run
@@ -136,7 +140,14 @@ recorded (the lease never extended under load), at a head before this round
 as well; it passed alone twice in this session and failed alone three times
 afterwards, with the code identical. No file it exercises was changed by this
 round's code in a way that reaches it (`runner.asked_wait` only reads the
-code of an error). Recorded for the Lead; not changed by this lane.
+code of an error). Recorded for the Lead; not changed by this lane. Closed
+on 2026-12-09 by the follow-up fix on the branch `fix/jobs-heartbeat-clock`:
+the same guarantee — the heartbeat extends the lease while the handler runs,
+so the reconciler takes nothing back — proven on the clock of the jobs, the
+beats moving the clock themselves, red first on this machine (`AssertionError:
+fenced`, with the extension removed by a temporary local edit and reverted)
+and green three times in a row; the commands and exit codes stand in
+`PROGRESS.md`, the section "Fix on the jobs carried out of PR-07".
 
 ```
 python -m ruff check .                    All checks passed!            exit 0

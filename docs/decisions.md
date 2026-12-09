@@ -1530,7 +1530,13 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
     `record` raises `LookupError` naming the key a record already holds (one
     key, one record), and the gate answers a refused record with a document
     that says `record_refused` and the exit 1, before the next paid call of
-    that run.*
+    that run. Amended again (the follow-up fix of 2026-12-09 on the branch
+    `fix/jobs-heartbeat-clock`): the clean refusal is the taken key alone --
+    an `IntegrityError` whose constraint is `jobs_job_key`, read the way the
+    driver (psycopg 3) exposes it, on the error the `django.db` wrapper
+    carries as its cause. Any other integrity error of the database -- a
+    check, a not-null, a foreign key -- is raised as it is: it is not a
+    taken key, and is not named one.*
 
 **Consequences.** A deployment alerts by the exit of `budget_report`; a person
 sees what to act on from `budget_reconcile` and from the decisions of the
