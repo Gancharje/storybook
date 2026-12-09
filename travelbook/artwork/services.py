@@ -1,6 +1,6 @@
 """The lifecycle of a request where it needs the evidence and the capabilities.
 
-``lifecycle.services`` moves a request and guards the move with what the records
+``catalog.lifecycle`` moves a request and guards the move with what the records
 of the trip can say; it reads no knowledge record and knows no capability.
 This module adds the two, in the order the planner uses them:
 
@@ -264,8 +264,8 @@ def schedule(
     but this build's."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
-        trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = lifecycle.locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request, revision)
         if current.status == lifecycle.QUEUED:
             return current
         said = availability(trip, current, profile=found)
@@ -292,8 +292,8 @@ def retry(
     the lock as ``schedule`` says it."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
-        trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = lifecycle.locked(trip, request)
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        current = lifecycle.locked(trip, request, revision)
         if current.status == lifecycle.QUEUED:
             return current
         said = availability(trip, current, profile=found)

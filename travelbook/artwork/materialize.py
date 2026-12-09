@@ -144,6 +144,23 @@ def _period_grounded(claims: list[dict]) -> bool:
     return False
 
 
+def _ungrounded_members(payload: dict, records: dict) -> list[str]:
+    """The numeric members that are present but not grounded. A member is
+    grounded only where a cited record carries the same value: a claim that
+    says EUR does not ground a request that says USD, and a claim that says
+    an evening does not ground a request that says the whole day. ``None``
+    means "not given"; no record of this build carries one of the members at
+    all -- the fields arrive with PR-13 and PR-23 (ADR-0048)."""
+    found = []
+    for name in NUMERIC_MEMBERS:
+        value = payload.get(name)
+        if value is None:
+            continue
+        if not any(said.get(name) == value for said in records.values()):
+            found.append(name)
+    return found
+
+
 def _compare(
     request: ComponentRequest, payload: dict, resolved: dict, records: dict, reported: set[str]
 ) -> list[Problem]:
@@ -186,20 +203,11 @@ def _compare(
                 where, "period", "the period of the numbers is not grounded in the claims they cite"
             )
 
-    def carried(name: str) -> bool:
-        """Whether a cited record says ``name``. No record of this build
-        carries a unit, a period or a scale bound -- the claims and the
-        requests have no field for them yet -- so a present member is not
-        grounded until PR-13 and PR-23 give the fields (ADR-0048)."""
-        return any(said.get(name) is not None for said in records.values())
-
     def ungrounded(payload: dict, base: str) -> None:
-        """A unit, a period or a scale bound that is present (``None`` means
-        "not given") and that no cited record carries is invented. The type
-        takes its fallback; a member grounded where a record says it is."""
-        for name in NUMERIC_MEMBERS:
-            if payload.get(name) is None or carried(name):
-                continue
+        """A unit, a period or a scale bound that is present but that no cited
+        record carries at the same value is invented. The type takes its
+        fallback; a member grounded where a record says it is."""
+        for name in _ungrounded_members(payload, records):
             problems.add(f"{base}.{name}", "ungrounded", "is on no record the request cites")
 
     def once(named: object, seen: dict[str, int], index: int, at: str, what: str) -> bool:

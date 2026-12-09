@@ -31,9 +31,10 @@ request (editorial, knowledge, interview, the pages). ``schedule``, ``fail``
 and ``retry`` are called through ``artwork.services``, which alone knows
 whether a way of making the type exists. ``add_text`` and ``register_file``
 are where a component comes into being, and they end in ``made``. The
-database repeats the table for every other path (migration ``0002``): an
-``UPDATE`` to a status that does not follow from the last one is refused, and
-so is ``ready`` for a request that has no component.
+database repeats the table for every other path (migration ``0003``): a
+request is born a candidate, an ``UPDATE`` to a status that does not follow
+from the last one is refused, and so is ``ready`` for a request that has no
+component.
 """
 
 from __future__ import annotations
@@ -66,7 +67,6 @@ from travelbook.core.refs import KINDS, Ref, resolve
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
-    from travelbook.artwork.capabilities import Profile
     from travelbook.contracts.checks import Expected
     from travelbook.trips.models import Trip
 
@@ -146,18 +146,21 @@ def in_force_problems(trip_id, revision: int, request: ComponentRequest) -> list
 def source_links(request: ComponentRequest) -> list[str]:
     """The references a request is made from: its sources, what its payload
     names and what it depends on, of the kinds a person may correct or
-    exclude -- each once, in the order the request names them. What a request
-    is about (its subject and its scope) is not a source: it is kept apart,
-    as ``subject_ref``."""
+    exclude -- each once, in the order the request names them, compared as
+    they are written canonically: one record is one reference, however its
+    UUID is spelled. What a request is about (its subject and its scope) is
+    not a source: it is kept apart, as ``subject_ref``."""
     found: list[str] = []
 
     def take(value) -> None:
-        if (
-            isinstance(value, str)
-            and value.partition(":")[0] in SOURCE_KINDS
-            and value not in found
-        ):
-            found.append(value)
+        if not isinstance(value, str) or value.partition(":")[0] not in SOURCE_KINDS:
+            return
+        try:
+            written = str(Ref.parse(value))
+        except ValueError:
+            written = value
+        if written not in found:
+            found.append(written)
 
     for value in request.source_refs:
         take(value)
@@ -285,7 +288,7 @@ def text_target(
     makes the component and calls ``made``.
     """
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-    current = locked(trip, request)
+    current = locked(trip, request, revision)
     if not current.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     if current.producer in services.LAYER_PRODUCERS and text != current.payload.get("text"):
@@ -312,6 +315,7 @@ def text_target(
     _made_for(current, revision)
     problems = [
         *in_force_problems(trip.id, revision.number, current),
+        *dependency_problems(trip.id, revision.number, current.dependencies),
         *waiting_problems(current),
     ]
     if problems:
@@ -385,7 +389,7 @@ def register_file(
     geometry: dict | None = None,
     generator: dict | None = None,
     expected_revision: int | None = None,
-    profile: Profile,
+    profile: rules.Capabilities,
 ) -> Component:
     """The file component made for a request of ``trip``, and the request is
     then ready.
@@ -402,7 +406,7 @@ def register_file(
     must have real transparency with something in front of it.
 
     ``profile`` is the ways of making a component that have a producer in
-    this build and configuration (``artwork.capabilities``): ready means a
+    this build and configuration (``rules.Capabilities``): ready means a
     producer stands behind the file, and a file for a production with none is
     refused, whatever the producer that made it says (ADR-0048). The type,
     the origin and the producer are said again, under the lock, about the row
@@ -485,7 +489,7 @@ def register_file(
 
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
         # The row as the database holds it is what counts: the type, the
         # origin and the producer are said again about it.
         locked_rule = rules.rule(current.type)
@@ -508,6 +512,7 @@ def register_file(
         _made_for(current, revision)
         found = [
             *in_force_problems(trip.id, revision.number, current),
+            *dependency_problems(trip.id, revision.number, current.dependencies),
             *waiting_problems(current),
         ]
         if found:
@@ -542,14 +547,17 @@ def may_move(from_status: object, to_status: object) -> bool:
     return from_status != to_status and to_status in TRANSITIONS.get(from_status, ())
 
 
-def locked(trip: Trip, request: ComponentRequest) -> ComponentRequest:
+def locked(trip: Trip, request: ComponentRequest, revision) -> ComponentRequest:
     """The request as the database holds it now, locked for the transaction.
-    A request of another trip, or none, is a mistake of the caller. The row
-    of the trip is locked first (``trips.services.revision_in_force``), this
-    row second: one order everywhere."""
+    ``revision`` is the one ``trips.services.revision_in_force`` returned:
+    the row of the trip is locked before the row of the request, by
+    construction -- there is no lock of a request without it. The lock is of
+    the request's row alone, so a revision written meanwhile waits its turn
+    instead of the two rows holding each other. A request of another trip,
+    or none, is a mistake of the caller."""
     try:
         return (
-            ComponentRequest.objects.select_for_update()
+            ComponentRequest.objects.select_for_update(of=("self",))
             .select_related("revision")
             .get(pk=request.pk, trip_id=trip.id)
         )
@@ -626,7 +634,7 @@ def approve(trip: Trip, request: ComponentRequest, *, expected_revision: int | N
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
         if current.status == APPROVED:
             return current
         if current.status != CANDIDATE:
@@ -649,8 +657,8 @@ def exclude(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     in the same transaction: what was excluded is not rendered. An excluded
     request is not brought back; a new revision asks again."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status == EXCLUDED:
             return current
         _move(current, EXCLUDED)
@@ -679,12 +687,12 @@ def schedule(
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != APPROVED:
             raise _status_conflict(current)
-        _made_for(current, revision)
         _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
@@ -696,8 +704,8 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     or was excluded meanwhile, is left as it is -- a late report of a job
     finds nothing to change. A request that is ready does not fail."""
     with transaction.atomic():
-        trips.revision_in_force(trip)
-        current = locked(trip, request)
+        revision = trips.revision_in_force(trip)
+        current = locked(trip, request, revision)
         if current.status in (FAILED, EXCLUDED):
             return current
         if current.status != QUEUED:
@@ -718,12 +726,12 @@ def retry(
     says under this lock."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-        current = locked(trip, request)
+        current = locked(trip, request, revision)
+        _made_for(current, revision)
         if current.status == QUEUED:
             return current
         if current.status != FAILED:
             raise _status_conflict(current)
-        _made_for(current, revision)
         _may_be_made(trip, current, revision)
         _move(current, QUEUED)
         request.status = current.status
@@ -748,9 +756,18 @@ def component_in_force(request: ComponentRequest) -> bool:
 
 def components_from(trip: Trip, ref: Ref | str) -> QuerySet[Component]:
     """The components of a trip that were made from ``ref``: the answer to
-    "what did this evidence produce", for a correction or an exclusion."""
+    "what did this evidence produce", for a correction or an exclusion. The
+    reference is compared as it is written canonically: a record is one
+    reference, however its UUID is spelled."""
+    if isinstance(ref, Ref):
+        written = str(ref)
+    else:
+        try:
+            written = str(Ref.parse(ref))
+        except ValueError:
+            written = ref
     return Component.objects.filter(
-        request__trip_id=trip.id, source_refs__contains=[str(ref)]
+        request__trip_id=trip.id, source_refs__contains=[written]
     ).select_related("request")
 
 

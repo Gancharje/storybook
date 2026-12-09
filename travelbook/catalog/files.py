@@ -4,12 +4,15 @@ formats, decodable, measured.
 Nothing a producer says of the file it made is taken as fact. When a file is
 registered for a request (``catalog.lifecycle.register_file``) it is opened
 under its key -- a key the storage made, in the namespace of the trip -- its
-bytes are hashed here, an image is decoded and measured here, and what is
-absent, is of another format than the type takes, or does not decode is
-refused. A cutout (V02) must have real transparency with something in front
-of it: a PNG alone is not alpha. A document (a map, a chart) is a real PDF:
-it starts and ends as one. A file is taken only within the caps the photos
-are taken within, and the format an image decodes as is the one its key
+size is read first, and the caps a photo is taken within are checked before
+a byte is hashed; an image's pixel cap is read from its header before its
+pixels are decoded. Its bytes are hashed here, an image is decoded and
+measured here, and what is absent, is of another format than the type takes,
+or does not decode is refused. A cutout (V02) must have real transparency
+with something in front of it: a PNG alone is not alpha. A document (a map,
+a chart) is a real PDF: it starts and ends as one and carries a page and a
+cross-reference -- a sanity check taken with the bytes, NOT a parser (PR-28
+is the first one), and the format an image decodes as is the one its key
 names.
 
 A file is read where a producer registers it, in a job -- never in the
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass
 
 from django.conf import settings
@@ -42,9 +46,11 @@ NOT_AS_NAMED = "the file is not the format its name says"
 
 _CHUNK = 1 << 16
 # A PDF ends with ``%%EOF``, with trailing whitespace allowed; the tail that
-# must hold it, and the mark it must start with.
+# must hold it, and the mark it must start with. A page of its own is
+# ``/Type /Page``, not the ``/Type /Pages`` tree beside it.
 _PDF_HEAD = b"%PDF-"
 _PDF_TAIL = 64
+_PAGE = re.compile(rb"/Type /Page(?![A-Za-z])")
 
 
 class Refused(Exception):
@@ -87,24 +93,31 @@ def _alpha(image: Image.Image) -> bool:
 
 def _pdf(handle) -> None:
     """A document is a real PDF: it starts with ``%PDF-`` and ends with
-    ``%%EOF``, trailing whitespace allowed. Its bytes are not decoded here;
-    what the producer made of the pages is said by its type's own checks."""
+    ``%%EOF``, trailing whitespace allowed; it carries at least one page --
+    a ``/Type /Page`` of its own, not the pages tree alone -- and a
+    cross-reference table or stream. A sanity check taken with the bytes,
+    and NOT a parser: PR-28 is the first one that reads a PDF's structure
+    for what it says."""
     handle.seek(0)
-    head = handle.read(len(_PDF_HEAD))
-    handle.seek(0, os.SEEK_END)
-    end = handle.tell()
-    handle.seek(max(0, end - _PDF_TAIL))
-    tail = handle.read().rstrip()
-    if head != _PDF_HEAD or not tail.endswith(b"%%EOF"):
+    body = handle.read()
+    head, tail = body[: len(_PDF_HEAD)], body[-_PDF_TAIL:].rstrip()
+    if (
+        head != _PDF_HEAD
+        or not tail.endswith(b"%%EOF")
+        or not _PAGE.search(body)
+        or b"startxref" not in body
+        or not (b"xref" in body or b"/XRef" in body)
+    ):
         raise Refused(NOT_A_PDF)
 
 
 def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
-    """Open, hash and measure the stored file ``key`` for a trip.
-
-    ``formats`` are the formats the component's type takes (the registry).
-    ``Refused`` names what is wrong; nothing of the storage -- no path, no
-    directory -- is in the message.
+    """Open, hash and measure the stored file ``key`` for a trip. The caps a
+    photo is taken within (settings) are checked first: a file is refused
+    before it is hashed, and an image is refused on its header, before its
+    pixels are decoded. ``formats`` are the formats the component's type
+    takes (the registry). ``Refused`` names what is wrong; nothing of the
+    storage -- no path, no directory -- is in the message.
     """
     try:
         _trip, category, _stem, suffix = parse_key(key)
@@ -118,22 +131,32 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
         raise Refused("a file of this type is one of: " + ", ".join(formats))
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     try:
+        # The size is read from the file's end before a byte is hashed.
         with storage.open(key) as handle:
-            content_hash, size = _hashed(handle)
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
     except InvalidKey as error:
         raise Refused(str(error)) from None
     except OSError:
         raise Refused("the file is not in the private storage") from None
-    # The caps a photo is taken within (settings): a component of the book
-    # is no bigger.
     if size > settings.MAX_IMAGE_BYTES:
         raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_BYTES} bytes")
     if suffix == "pdf":
         with storage.open(key) as handle:
             _pdf(handle)
+        content_hash = _digest(storage, key)
         return Stored(key, suffix, content_hash, size)
     if suffix not in IMAGE_SUFFIXES:
-        return Stored(key, suffix, content_hash, size)
+        return Stored(key, suffix, content_hash=_digest(storage, key), size=size)
+    # The pixel cap is read from the header, before the pixels are decoded.
+    try:
+        with storage.open(key) as handle:
+            header = Image.open(handle)
+            width, height = header.size
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        raise Refused("the file does not decode as an image") from None
+    if width * height > settings.MAX_IMAGE_PIXELS:
+        raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
     try:
         with storage.open(key) as handle:
             image = Image.open(handle)
@@ -142,9 +165,15 @@ def measure(trip_id, key: str, formats: tuple[str, ...]) -> Stored:
         raise Refused("the file does not decode as an image") from None
     if image.format != DECODED_AS[suffix]:
         raise Refused(NOT_AS_NAMED)
-    if image.width * image.height > settings.MAX_IMAGE_PIXELS:
-        raise Refused(f"a component of the book is at most {settings.MAX_IMAGE_PIXELS} pixels")
-    return Stored(key, suffix, content_hash, size, image.width, image.height, _alpha(image))
+    return Stored(key, suffix, _digest(storage, key), size, width, height, _alpha(image))
+
+
+def _digest(storage: LocalStorage, key: str) -> str:
+    """The SHA-256 of the stored file, hashed after the caps were found to
+    hold."""
+    with storage.open(key) as handle:
+        content_hash, _size = _hashed(handle)
+    return content_hash
 
 
 __all__ = [

@@ -30,6 +30,7 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from PIL import Image, ImageDraw
 
 from tests import handoff
@@ -288,6 +289,19 @@ def png(mode="RGB", size=(8, 6), transparent=None) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+# A minimal real PDF: a page of its own, a cross-reference table, the start
+# and the end of the document -- what the sanity check of ``files.measure``
+# asks of a document, and no more than that (it is not a parser).
+REAL_PDF = (
+    b"%PDF-1.4\n"
+    b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    b"3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n"
+    b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n"
+    b"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n9\n%%EOF\n"
+)
 
 
 def jpeg(size=(8, 6)) -> bytes:
@@ -764,6 +778,18 @@ def test_one_component_is_made_when_two_texts_arrive_at_the_same_moment(world, t
     assert ComponentRequest.objects.get(pk=spec.pk).status == "ready"
 
 
+def test_the_lock_of_a_move_names_one_table(world, trip):
+    """The lock of a move is of the request's row alone: a revision written
+    meanwhile waits its turn instead of the two rows holding each other."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+    with CaptureQueriesContext(connection) as captured:
+        lifecycle.approve(trip, spec)
+    for_update = [q["sql"] for q in captured.captured_queries if "FOR UPDATE" in q["sql"]]
+    assert any('FOR UPDATE OF "catalog_componentrequest"' in sql for sql in for_update)
+    assert all('FOR UPDATE OF "trips_revision"' not in sql for sql in for_update)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
     """exclude holds the row of the trip and then the row of the request;
@@ -1005,7 +1031,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     }
     spec = services.create_request(trip, item("V11", "map", schematic), producer="host")
     lifecycle.approve(trip, spec)
-    data = b"%PDF-1.4\n%%EOF"
+    data = REAL_PDF
     made = lifecycle.register_file(
         trip,
         spec,
@@ -1050,14 +1076,27 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
             profile=VECTORS,
         )
 
-    # Junk bytes are not a map, and a head alone is not a PDF either.
+    # Junk bytes are not a map; a head and a tail alone are not a PDF either
+    # (no body: no page, no cross-reference), and neither is a pages tree
+    # without a page of its own.
     assert refused_map(stored_file(trip, b"junk that is no pdf", "pdf")) == [
         {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
     ]
     assert refused_map(stored_file(trip, b"%PDF-1.4\nno end here", "pdf")) == [
         {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
     ]
-    real = b"%PDF-1.4\n%%EOF\n\n "
+    no_body = b"%PDF-1.4\n%%EOF\n\n "
+    assert refused_map(stored_file(trip, no_body, "pdf")) == [
+        {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
+    ]
+    pages_only = (
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 0 >>\nendobj\n"
+        b"xref\n0 1\ntrailer\n<< /Size 1 >>\nstartxref\n9\n%%EOF\n"
+    )
+    assert refused_map(stored_file(trip, pages_only, "pdf")) == [
+        {"path": "$.file", "code": "file", "message": files.NOT_A_PDF}
+    ]
+    real = REAL_PDF + b"\n "
     spec = approved_map()
     made = lifecycle.register_file(
         trip,
@@ -1073,9 +1112,10 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
     stored = files.measure(trip.id, made.file_key, ("pdf",))
     assert stored.size == len(real) and stored.suffix == "pdf"
 
-    # The caps a photo is taken within hold for a document, and for an image.
+    # The caps a photo is taken within hold for a document, and for an image:
+    # the byte cap refuses before anything is hashed.
     monkeypatch.setattr(settings, "MAX_IMAGE_BYTES", 32)
-    assert refused_map(stored_file(trip, b"%PDF-1.4\n%%EOF" + b" " * 40, "pdf")) == [
+    assert refused_map(stored_file(trip, REAL_PDF, "pdf")) == [
         {
             "path": "$.file",
             "code": "file",
@@ -1101,6 +1141,37 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
             "message": "a component of the book is at most 4 pixels",
         }
     ]
+    # The pixel cap is read from the header: a truncated image whose header
+    # opens (the size is in it) is refused for its pixels, not for its body
+    # -- with the cap lifted, the same bytes are refused for the body alone.
+    truncated = png()[:41]
+    assert refused(
+        lifecycle.register_file,
+        trip,
+        lifecycle.approve(trip, services.create_request(trip, item(), producer="host")),
+        stored_file(trip, truncated, "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    ) == [
+        {
+            "path": "$.file",
+            "code": "file",
+            "message": "a component of the book is at most 4 pixels",
+        }
+    ]
+    monkeypatch.setattr(settings, "MAX_IMAGE_PIXELS", 50000000)
+    assert refused(
+        lifecycle.register_file,
+        trip,
+        lifecycle.approve(trip, services.create_request(trip, item(), producer="host")),
+        stored_file(trip, truncated, "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    ) == [{"path": "$.file", "code": "file", "message": "the file does not decode as an image"}]
 
 
 def test_the_origin_must_be_one_the_type_may_have(world, trip):
@@ -1516,7 +1587,8 @@ def test_what_a_request_depends_on_must_be_made_and_active(world, trip):
     ]
     Component.objects.filter(request=made).update(active=False)
     assert problems(picture) == off
-    Component.objects.filter(request=made).update(active=True, review_status="rejected")
+    Component.objects.filter(request=made).update(active=True)
+    services.review(trip, Component.objects.get(request=made), "rejected")
     assert problems(picture) == off
 
 
@@ -1563,28 +1635,136 @@ def test_nothing_is_scheduled_for_an_earlier_revision_or_on_a_dependency_out_of_
     assert ComponentRequest.objects.get(pk=earlier.pk).status == "approved"
 
 
-def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):
+def test_a_move_answers_for_an_earlier_revision_even_where_it_would_change_nothing(world, trip):
+    """A request of a revision the trip left answers 409 as every other
+    status does -- also where the move would have changed nothing, as a
+    second schedule or retry would not (ADR-0048)."""
     handoff.context(world, trip)
     spec = text_spec(world, trip)
     lifecycle.approve(trip, spec)
-    component = services.add_text(trip, spec, "Текст", provenance_value=L5)
-    # The written-once trigger is what stands in front of these updates; the
-    # shape constraints behind it refuse them too when the value is bent.
-    for change in (
-        {"cache_key": "abc"},
-        {"cache_key": "g" * 64},
-        {"production_version": "1"},
-        {"production_version": "text"},
-        {"source_refs": {}},
-        {"origin": "fake"},
-    ):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            Component.objects.filter(pk=component.pk).update(**change)
+    lifecycle.schedule(trip, spec)
+    number = next_revision(trip)
+    error = conflict(lifecycle.schedule, trip, spec)
+    assert error.message == "The request was made for an earlier revision."
+    assert error.details == {"revision": number, "request_revision": 1}
+    assert ComponentRequest.objects.get(pk=spec.pk).status == "queued"
+
+    again = text_spec(world, trip)
+    lifecycle.approve(trip, again)
+    lifecycle.schedule(trip, again)
+    next_revision(trip)
+    conflict(lifecycle.retry, trip, again)
+    assert ComponentRequest.objects.get(pk=again.pk).status == "queued"
+
+
+def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_and_make(world, trip):
+    """What a request depends on is said again when it is made, under the
+    lock: a dependency excluded after the production was scheduled leaves
+    nothing to make, for a text and for a file alike (ADR-0048)."""
+    handoff.context(world, trip)
+    base = text_spec(world, trip)
+    lifecycle.approve(trip, base)
+    services.add_text(trip, base, "Текст", provenance_value=HOST)
+    dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
+    lifecycle.approve(trip, dependent)
+    artwork.schedule(trip, dependent)
+    assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
+    lifecycle.exclude(trip, base)
+
+    problem = refused(services.add_text, trip, dependent, "Текст", provenance_value=HOST)[0]
+    assert (problem["path"], problem["code"]) == ("$.dependencies[0]", "ref")
+    assert Component.objects.count() == 1  # only the base's own
+    assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
+
+    other = text_spec(world, trip)
+    lifecycle.approve(trip, other)
+    services.add_text(trip, other, "Текст", provenance_value=HOST)
+    photo = services.create_request(
+        trip, item(), producer="host", dependencies=(f"request:{other.pk}",)
+    )
+    lifecycle.approve(trip, photo)
+    artwork.schedule(trip, photo, profile=PHOTOS)
+    lifecycle.exclude(trip, other)
+    problem = refused(
+        lifecycle.register_file,
+        trip,
+        photo,
+        stored_file(trip, png(), "png"),
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )[0]
+    assert (problem["path"], problem["code"]) == ("$.dependencies[0]", "ref")
+    assert Component.objects.count() == 2  # the two dependencies' own
+    assert ComponentRequest.objects.get(pk=photo.pk).status == "queued"
+
+
+def test_the_database_refuses_a_key_a_version_or_sources_that_are_not_shaped(world, trip):
+    """The shape constraints of a row are reached where nothing older
+    contradicts it -- on the insert of a fresh row, which the written-once
+    trigger does not look at -- and the error names the constraint that
+    fired. On an update of a row that exists the trigger refuses first
+    (``test_a_component_is_written_once``); the request's key is written by
+    ``remember_inputs``, and nothing else."""
+    handoff.context(world, trip)
+    spec = text_spec(world, trip)
+
+    def inserted(**bent) -> str:
+        made = text_spec(world, trip)
+        fields = {
+            "request": made,
+            "type": "T07",
+            "role": "story",
+            "subject_ref": made.subject_ref,
+            "origin": Origin.TEXT,
+            "text": "Другой текст",
+            "content_hash": services.hash_text("Другой текст"),
+            "provenance": {},
+            "production_version": "text@1",
+            "review_status": "pending",
+        }
+        with pytest.raises(IntegrityError) as caught, transaction.atomic():
+            Component.objects.create(**(fields | bent))
+        return str(caught.value)
+
+    assert "catalog_component_cache_key" in inserted(cache_key="abc")
+    assert "catalog_component_cache_key" in inserted(cache_key="g" * 64)
+    assert "catalog_component_production" in inserted(production_version="1")
+    assert "catalog_component_production" in inserted(production_version="text")
+    assert "catalog_component_sources" in inserted(source_refs={})
+    # A bent origin on a fresh row is refused too, but never alone: the
+    # content constraint enumerates the origins it holds, so it fires first
+    # for any value outside them. The refusal is the point; the named
+    # constraint is the one that stands in front.
+    assert "catalog_component_content" in inserted(origin="fake", file_key="f/ake")
+
+    revision = spec.revision
     for value in ("abc", "z" * 64):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            ComponentRequest.objects.filter(pk=spec.pk).update(cache_key=value)
-    held = Component.objects.get(pk=component.pk)
-    assert (held.cache_key, held.production_version, held.source_refs) == (
+        with pytest.raises(IntegrityError) as caught, transaction.atomic():
+            ComponentRequest.objects.create(
+                trip=trip,
+                revision=revision,
+                producer="L5",
+                type="T07",
+                role="story",
+                subject_ref="asset:p01",
+                scope_ref="asset:p01",
+                source_refs=["answer:a05"],
+                payload={"source_refs": ["answer:a05"], "text": "x"},
+                description="A photo of the example.",
+                visual_constraints=[],
+                priority="normal",
+                dependencies=[],
+                status=RequestStatus.CANDIDATE,
+                spec_version=VERSION,
+                cache_key=value,
+            )
+        assert "catalog_request_cache_key" in str(caught.value)
+
+    lifecycle.approve(trip, spec)
+    component = services.add_text(trip, spec, "Текст", provenance_value=L5)
+    assert (component.cache_key, component.production_version, component.source_refs) == (
         "",
         "text@1",
         ["answer:a05"],
@@ -1688,6 +1868,38 @@ def test_source_links_say_what_a_component_was_made_from(world, trip):
     assert [c.pk for c in lifecycle.components_from(trip, "answer:a05")] == [made.pk]
     assert list(lifecycle.components_from(trip, "answer:a01")) == []
     assert list(lifecycle.components_from(another_trip(), "answer:a05")) == []
+
+
+def test_sources_and_components_compare_canonical_references(world, trip):
+    """One record is one reference, however its UUID is spelled: a source
+    named twice in two spellings is named once, and what was made from a
+    reference is found by either spelling of it."""
+    handoff.context(world, trip)
+    canonical = str(knowledge_refs.object_ref(cup(world, trip)))
+    upper = "object:" + str(Ref.parse(canonical).id).upper()
+    payload = {"asset_id": "asset:p01", "object_ref": upper}
+    cutout = knowledge.create_request(
+        trip,
+        item("V02", "detail", payload, source_refs=["asset:p01"]),
+        producer="L1",
+    )
+    assert lifecycle.source_links(cutout) == ["asset:p01", canonical]
+
+    lifecycle.approve(trip, cutout)
+    made = lifecycle.register_file(
+        trip,
+        cutout,
+        stored_file(trip, png("RGBA", transparent=(2, 1, 5, 4)), "png"),
+        origin="photo_crop",
+        made_by="cutout@1",
+        provenance_value=HOST,
+        profile=CUTOUTS,
+    )
+    assert made.source_refs == ["asset:p01", canonical]
+    assert [c.pk for c in lifecycle.components_from(trip, upper)] == [made.pk]
+    assert [c.pk for c in lifecycle.components_from(trip, canonical)] == [made.pk]
+    # And the reference itself, not its spelling, is what is asked for.
+    assert [c.pk for c in lifecycle.components_from(trip, Ref.parse(canonical))] == [made.pk]
 
 
 def test_a_caller_of_another_trip_or_without_a_request_is_a_mistake(world, trip):

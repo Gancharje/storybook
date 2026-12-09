@@ -1398,8 +1398,9 @@ code holds; each names the pull request that revisits it.
     `in_force_problems` re-runs the contract as it is now: `spec_version` is
     not compared, for contract versioning is not in this pull request.
 
-**Consequences.** A component whose content would have to change is remade
-instead, under the same request or a new one; a reviewer's refusal moves the
+**Consequences.** A component whose content would have to change is not
+changed: the database holds one component per request, so the record is left
+behind and a new request asks again; a reviewer's refusal moves the
 availability, not the row. What the host alone sets cannot leak in through a
 model response, and nothing is born ready. A request of an earlier revision
 is refused before its row is locked, so the deadlock the first review found

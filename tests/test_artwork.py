@@ -617,6 +617,31 @@ def test_a_unit_and_a_period_that_no_record_carries_are_not_available(world, tri
     assert found.inputs_ok is False
 
 
+def test_a_unit_is_grounded_only_where_the_claim_carries_the_same_one():
+    """Grounding compares by value, per cited record: a claim that says EUR
+    does not ground a request that says USD, and a claim of an evening does
+    not ground one that says the whole day. (The fields arrive with PR-13
+    and PR-23; the comparison already holds when they do. ADR-0048.)"""
+    assert reading._ungrounded_members({"unit": "USD"}, {"claim:x": {"unit": "EUR"}}) == ["unit"]
+    assert reading._ungrounded_members({"unit": "EUR"}, {"claim:x": {"unit": "EUR"}}) == []
+    assert reading._ungrounded_members(
+        {"period": "весь день"}, {"claim:x": {"period": "вечер"}}
+    ) == ["period"]
+    assert (
+        reading._ungrounded_members(
+            {"period": "вечер"}, {"claim:x": {"period": "вечер"}, "claim:y": {"unit": "EUR"}}
+        )
+        == []
+    )
+    assert reading._ungrounded_members({"scale_min": 1, "scale_max": 5}, {}) == [
+        "scale_min",
+        "scale_max",
+    ]
+    assert reading._ungrounded_members({"scale_min": 1}, {"claim:x": {"scale_min": 1}}) == []
+    # Nothing is asked of a member that says "not given".
+    assert reading._ungrounded_members({"unit": None, "period": None}, {}) == []
+
+
 def test_a_scale_bound_that_no_record_carries_is_not_available(world, trip, r):
     found = artwork.materialize(
         trip, wrong(trip, r, "I01", payloads(r)["I01"] | {"scale_min": 1, "scale_max": 5})
@@ -723,8 +748,10 @@ def test_a_reference_in_another_spelling_is_the_same_reference(world, trip, r):
     found = artwork.materialize(trip, wrong(trip, r, "I07", chart))
     assert ("$.payload.items[1].claim_ref", "duplicate") in codes(found.payload)
 
-    # A photo, an answer and a topic have no model in this build: their
-    # references are identities, and nothing is invented in their place.
+    # An answer and a topic have no model in this build: their references are
+    # identities, and nothing is invented in their place. A readable id of a
+    # photo is an identity here too: the test supplies it, and the record a
+    # real photo is is read by its own test.
     scene = artwork.materialize(trip, ask(trip, r, "V08"))
     assert scene.resolved["memory_ref"]["claims"] == [
         {
@@ -820,12 +847,15 @@ def test_the_cache_key_is_a_hash_of_the_resolved_inputs(world, trip, r):
     ).cache_key
     assert four == four_dot_zero
 
-    # A request of an earlier revision keeps the key it had.
-    ComponentRequest.objects.filter(pk=first.pk).update(cache_key="")
+    # A request of an earlier revision keeps the key it had: one that was
+    # never resolved yet keeps "not resolved" too -- an unmade state is left
+    # as it is, and nothing is written beside the services' write.
+    unresolved = wrong(trip, r, "I07", chart)
+    assert ComponentRequest.objects.get(pk=unresolved.pk).cache_key == ""
     next_revision(trip)
-    stale = artwork.materialize(trip, first)
+    stale = artwork.materialize(trip, unresolved)
     assert stale.stale is True and stale.inputs_ok is False
-    assert ComponentRequest.objects.get(pk=first.pk).cache_key == ""
+    assert ComponentRequest.objects.get(pk=unresolved.pk).cache_key == ""
 
 
 def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip):
@@ -844,10 +874,11 @@ def test_a_dependency_that_is_unmade_or_refused_moves_the_cache_key(world, trip)
     Component.objects.filter(request=base).update(active=False)
     off = artwork.materialize(trip, dependent).cache_key
     assert off != made
-    Component.objects.filter(request=base).update(active=True, review_status="rejected")
+    Component.objects.filter(request=base).update(active=True)
+    services.review(trip, Component.objects.get(request=base), "rejected")
     review = artwork.materialize(trip, dependent).cache_key
     assert review not in (made, off)
-    Component.objects.filter(request=base).update(review_status="pending")
+    services.review(trip, Component.objects.get(request=base), "pending")
     assert artwork.materialize(trip, dependent).cache_key == made
 
 
@@ -996,25 +1027,26 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
 
     second = text_spec(world, trip)
     lifecycle.approve(trip, second)
+    services.add_text(trip, second, "Текст", provenance_value=HOST)
     another = text_spec(world, trip, "T04", "caption", "x", dependencies=(f"request:{second.pk}",))
     lifecycle.approve(trip, another)
     services.add_text(trip, another, "Ещё подпись", provenance_value=HOST)
-    # The caption was written before what it belongs to was made: it waits.
+    # A caption is written only for what its dependency already is: make time
+    # says its dependencies again, so what it waits for exists (ADR-0048).
     waiting = artwork.availability(trip, another)
-    assert (waiting.ready, waiting.component, waiting.dependencies) == (False, True, False)
-    services.add_text(trip, second, "Текст", provenance_value=HOST)
-    assert artwork.availability(trip, another).ready is True
+    assert (waiting.ready, waiting.component, waiting.dependencies) == (True, True, True)
 
     # Switched off, or refused by the review: what it depends on is not in force.
     Component.objects.filter(request=second).update(active=False)
     assert codes(artwork.availability(trip, another).problems) == [
         ("$.dependencies[0]", "dependency")
     ]
-    Component.objects.filter(request=second).update(active=True, review_status="rejected")
+    Component.objects.filter(request=second).update(active=True)
+    services.review(trip, Component.objects.get(request=second), "rejected")
     assert artwork.availability(trip, another).ready is False
     # Its own component refused by the review is not ready either.
-    Component.objects.filter(request=second).update(review_status="accepted")
-    Component.objects.filter(request=another).update(review_status="rejected")
+    services.review(trip, Component.objects.get(request=second), "accepted")
+    services.review(trip, Component.objects.get(request=another), "rejected")
     found = artwork.availability(trip, another)
     assert (found.ready, found.component, found.dependencies) == (False, False, True)
 
@@ -1159,6 +1191,33 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     assert Component.objects.count() == 0
     assert lifecycle.component_of(scene) is None and lifecycle.component_of(photo) is None
     assert (scene.status, photo.status) == ("approved", "approved")
+    assert artwork.availability(trip, scene).ready is False
+
+
+def test_nothing_is_stored_ready_where_the_profile_has_no_producer(world, trip, r):
+    """Ready follows the capability, not the caller's word: a generated
+    component whose profile says it cannot be made is not stored, and its
+    request is not ready -- whatever the producer that made the file says
+    (ADR-0048)."""
+    scene = ask(trip, r, "V03")
+    lifecycle.approve(trip, scene)
+    key = stored_file(trip, png("RGBA", transparent=(1, 1, 6, 5)), "png")
+
+    error = conflict(
+        lifecycle.register_file,
+        trip,
+        scene,
+        key,
+        origin="generated",
+        made_by="art@1",
+        provenance_value=HOST,
+        generator=GEN,
+        profile=capabilities.current(),
+    )
+    assert error.details == {"type": "V03", "production": "generated"}
+    assert Component.objects.count() == 0
+    assert lifecycle.component_of(scene) is None
+    assert ComponentRequest.objects.get(pk=scene.pk).status == "approved"
     assert artwork.availability(trip, scene).ready is False
 
 

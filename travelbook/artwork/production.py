@@ -571,7 +571,7 @@ def enqueue(
                 "The request was made for another revision than the one in force.",
                 {"revision": revision.number, "request_revision": request.revision.number},
             )
-        current = lifecycle.locked(trip, request)
+        current = lifecycle.locked(trip, request, revision)
         if current.status != lifecycle.QUEUED:
             raise conflict(
                 "The production of a request is asked for when it is queued.",
