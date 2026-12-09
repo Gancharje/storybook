@@ -628,6 +628,26 @@ def test_a_plan_a_command_named_is_never_reused(fresh):
     )
 
 
+def test_the_job_of_l3_does_not_return_a_named_plan_as_reused(fresh):
+    """The job of L3 asks the same gate before it hands back a plan as reused:
+    a plan a command named is in force no more, and no call is made for it
+    (Q4; PR-10's gate replaces this at the integration)."""
+    from tests.l1 import Gateway
+    from tests.l3 import MODEL
+    from travelbook.knowledge import l3_job
+
+    book = fresh
+    memory, _plan = a_memory_plan(book)
+    correct(book, memory_ref(memory))
+    gateway = Gateway()  # no answer left: a call would fail the test
+    handler = l3_job.make_handler(gateway, model_id=MODEL)
+    job = type(
+        "Job", (), {"trip": book.trip, "revision": book.trip.current_revision, "payload": {}}
+    )()
+    refused(lambda: handler(job), "plan_stale", 409)
+    assert gateway.calls == 0  # the gate stands in front of the paid call
+
+
 # --- A command names the jobs it took stale (SN3) ----------------------------------
 
 

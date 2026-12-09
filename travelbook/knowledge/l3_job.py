@@ -179,6 +179,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             config_version=versions.config_version,
         )
         if again is not None:
+            if again.id in planning.named_plans(trip):
+                # The same gate ``planning.apply`` asks (Q4): a plan a command
+                # of the person named is in force no more -- it is never
+                # handed back as reused, and no call is made for it.
+                raise planning.PlanningBlocked("corrected")
             return _result(again, True)
         sent, calls = None, []
         try:

@@ -419,7 +419,7 @@ def apply(
             "prompt_version": prompt_version,
             "config_version": config_version,
         }
-        named = _named_plans(trip)
+        named = named_plans(trip)
         try:
             # One lock and one savepoint: the database refuses a second
             # accepted plan for the same input and versions, and everything of
@@ -555,9 +555,11 @@ def latest(trip) -> Plan | None:
     return Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at").first()
 
 
-def _named_plans(trip) -> frozenset:
+def named_plans(trip) -> frozenset:
     """The accepted plans that a command of the person named (SN2): each one
-    stands for a corpus the person corrected, and is in force no more."""
+    stands for a corpus the person corrected, and is in force no more. What
+    the store's one function decides (``knowledge.corrections``, Q1); the job
+    of L3 asks it before it hands a plan back as reused (Q4)."""
     return frozenset(plan.id for plan in corrections.invalidated_plans(trip))
 
 
@@ -588,7 +590,7 @@ def in_force(trip, *, expected_revision: int | None = None) -> Plan | None:
     if held is None:
         return None
     plan = held[1]
-    if plan is not None and plan.id in _named_plans(trip):
+    if plan is not None and plan.id in named_plans(trip):
         return None
     return plan
 
@@ -629,7 +631,7 @@ def barrier(trip, versions: l3.Versions) -> Plan:
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
-    if plan is not None and plan.id in _named_plans(trip):
+    if plan is not None and plan.id in named_plans(trip):
         raise PlanningBlocked("corrected")
     if plan is None:
         raise PlanningBlocked("missing" if latest(trip) is None else "stale")
@@ -775,6 +777,7 @@ __all__ = [
     "find_accepted",
     "in_force",
     "latest",
+    "named_plans",
     "output_problems",
     "overview",
     "record_failure",
