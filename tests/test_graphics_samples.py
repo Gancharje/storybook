@@ -39,6 +39,8 @@ def _register_raster_font() -> str | None:
     names. A system font is never registered under a pinned style's name:
     without the pinned files the samples skip, so a stranger's shapes can
     never pass for the style's type."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
     from svglib.svglib import register_font
 
     pinned = os.environ.get("TRAVELBOOK_FONT_ROOT") or str(
@@ -51,6 +53,18 @@ def _register_raster_font() -> str | None:
         if regular_path.exists() and bold_path.exists():
             register_font(family, str(regular_path), weight="normal")
             register_font(family, str(bold_path), weight="bold")
+            # The face behind each style name is the pinned file: a fresh
+            # TTFont of the pinned file carries the same internal name --
+            # svglib's find_font never guesses a name that another
+            # registration took.
+            for face_name, file in (
+                (family, regular_path),
+                (family + "-Bold", bold_path),
+            ):
+                fresh = TTFont("probe-" + face_name, str(file))
+                assert pdfmetrics.getFont(face_name).face.name == fresh.face.name, (
+                    f"the face behind {face_name!r} is not the pinned file {file}"
+                )
             registered += 1
     if registered:
         return pinned

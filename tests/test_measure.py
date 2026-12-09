@@ -42,9 +42,24 @@ def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
     from reportlab.pdfbase.ttfonts import TTFont
 
     noto = ROOT / "noto" / "NotoSerif-Regular.ttf"
-    pdfmetrics.registerFont(TTFont("Lato-Regular", str(noto)))
-    pdfmetrics.registerFont(TTFont("Lato-Bold", str(noto)))
-    measure._FONTS.clear()
+    # Snapshot ReportLab's own registries and restore them after: a name
+    # registered here must not leak into the samples or the PDF drawing.
+    fonts_before = dict(pdfmetrics._fonts)
+    dyn_before = dict(pdfmetrics._dynFaceNames)
+    try:
+        pdfmetrics.registerFont(TTFont("Lato-Regular", str(noto)))
+        pdfmetrics.registerFont(TTFont("Lato-Bold", str(noto)))
+        measure._FONTS.clear()
+
+        fresh = TTFont("Lato-Regular-fresh", str(ROOT / "lato" / "Lato-Regular.ttf"))
+        made = measure.string_width("Шли лесом", 10.0)
+        assert made == pytest.approx(fresh.stringWidth("Шли лесом", 10.0) * 1.02)
+        assert made > 0
+    finally:
+        pdfmetrics._fonts.clear()
+        pdfmetrics._fonts.update(fonts_before)
+        pdfmetrics._dynFaceNames.clear()
+        pdfmetrics._dynFaceNames.update(dyn_before)
 
     fresh = TTFont("Lato-Regular-fresh", str(ROOT / "lato" / "Lato-Regular.ttf"))
     made = measure.string_width("Шли лесом", 10.0)
