@@ -92,6 +92,28 @@ def the_spending_is_frozen(job):
     )
 
 
+def the_budget_refuses_with_its_numbers(job):
+    """A refusal of the guard as the real one carries them (PR-07): its
+    details hold the numbers of the cap, for the operator's report. The row
+    of the job holds the sentence only (ruling L8)."""
+    raise ApiError(
+        "budget_exhausted",
+        "The budget has no room for this model call, so it was not made.",
+        429,
+        {
+            "pause": True,
+            "cap": "PROJECT_BUDGET_USD",
+            "cause": "no_room",
+            "limit": "1.00000000",
+            "spent": "0.90000000",
+            "reserved": "0.12500000",
+            "unknown": "0.00000000",
+            "remaining": "0.00000000",
+        },
+        retryable=False,
+    )
+
+
 def the_fate_of_the_call_is_unknown(job):
     """A handler whose paid call may have been billed (504): not asked again."""
     raise ApiError("outcome_unknown", "The provider did not answer in time.", 504, retryable=False)
@@ -959,6 +981,23 @@ def test_a_job_the_budget_refuses_is_paused_until_a_person_resumes_it(
     # A person resumes it: then, and only then, it is asked again.
     services.resume(trip, job.pk)
     assert broker.count(str(job.pk)) == 2
+
+
+def test_a_paused_jobs_row_holds_the_sentence_and_none_of_the_figures(
+    trip, broker, frozen, handlers
+):
+    """(ruling L8) The guard's details reach the operator's report only: the
+    row of a paused job carries the sentence a person reads, never the numbers
+    of the cap -- those belong to the budget report and the log, not to a row
+    the product shows."""
+    job = support.queued(trip, handlers(the_budget_refuses_with_its_numbers))
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = support.fresh(job)
+    assert row.reason == "The budget has no room for this model call, so it was not made."
+    assert (row.error, row.error_code) == ("", "")
+    for figure in ("PROJECT_BUDGET_USD", "no_room", "1.00000000", "0.9", "0.125", "remaining"):
+        assert figure not in row.reason
+        assert figure not in row.error
 
 
 def test_a_refusal_that_may_not_be_retried_fails_the_job_once(trip, broker, frozen, handlers):
