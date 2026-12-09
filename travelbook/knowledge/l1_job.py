@@ -11,7 +11,9 @@ refuses and says which are not.
 
 Nothing here imports a service of the runner, or Celery: enqueueing, leases,
 pauses and retries stay the runner's, and so does what a failure means for a
-job; what the layer keeps is the reason, per photo, for the person to see.
+job -- the handler reads the runner's set of the codes it pauses on, to keep
+no failure of a photo for them; what the layer keeps is the reason, per
+photo, for the person to see.
 The gateway is asked through the ``Completer`` a handler is handed
 (``gateway.interface``, types only). ``register``, called at the
 application's start, makes the two handlers and registers them: offline it
@@ -40,6 +42,7 @@ from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, pa
 from travelbook.gateway.interface import Answer, Completer, Image, Prompt, Validator
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
+from travelbook.jobs.runner import PAUSE_CODES
 from travelbook.knowledge import analysis, l1, services
 from travelbook.trips import services as trips
 
@@ -184,11 +187,19 @@ def _keep_failure(
     """Keep why an attempt failed, for the photo and under the versions.
 
     A conflict is not a failure of the analysis: the revision moved on or the
-    trip went, and nothing is kept for it. When the reason itself cannot be
-    kept -- the database is gone, the revision moved on during the call -- the
-    error still goes to the runner, which keeps its own.
+    trip went, and nothing is kept for it. Neither is a refusal the runner
+    pauses on (``PAUSE_CODES`` -- the budget has no room, spending is frozen,
+    or the call was accepted already; the one definition is the runner's, and
+    one test holds the sets together): the call was refused before it ran and
+    nothing was paid, the job carries the gateway's sentence for the person,
+    and a failed row here would name a failure of the photo that never
+    happened. When the reason itself cannot be kept -- the database is gone,
+    the revision moved on during the call -- the error still goes to the
+    runner, which keeps its own.
     """
-    if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+    if isinstance(error, ApiError) and (
+        error.status == errors.CONFLICT or error.code in PAUSE_CODES
+    ):
         return
     with contextlib.suppress(Exception):
         analysis.record_failure(
@@ -410,13 +421,13 @@ def register() -> None:
 
     Offline, the completer is built here, exactly as before. Live, the
     handlers get ``_LazyCompleter``: the completer of the mode is resolved
-    when the first job asks for it -- before PR-07 there is no budget guard,
-    and a completer asked for at the start would end the start of every
-    process, web included, with the named 503. The key itself is no new
-    check here: ``core.config.validate_settings`` already ends a live start
-    without it, before any app's ``ready``. Until the guard stands, a live
-    ``l1`` job ends with the 503 ``budget_guard_missing`` and nothing is
-    paid.
+    when the first job asks for it. The key itself is no new check here:
+    ``core.config.validate_settings`` already ends a live start without it,
+    before any app's ``ready``. The completer the resolution makes carries
+    the budget guard of PR-07 -- ``make_completer`` refuses to wrap a
+    transport that can pay without one -- so a live call is always guarded,
+    and a refusal of the budget pauses the job: it is kept neither as a
+    failure of the photo nor as a second call.
     """
     from travelbook.gateway import runtime
 

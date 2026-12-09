@@ -52,11 +52,13 @@ from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
 from travelbook.core.storage import InvalidKey, LocalStorage
+from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.transport import Usage
-from travelbook.jobs.models import Job
+from travelbook.jobs import runner
+from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import analysis, l1, l1_job, overlay
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
@@ -889,56 +891,97 @@ def test_in_live_mode_the_start_registers_both_without_asking_for_the_completer(
     assert sorted(job_registry.registered()) == ["l1", "l1_barrier"]
 
 
-@override_settings(LLM_MODE="live")
-def test_in_live_mode_a_job_before_the_budget_guard_ends_with_the_named_503(
+@override_settings(
+    LLM_MODE="live", MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b"
+)
+def test_a_call_the_budget_refuses_pauses_the_job_and_is_no_failure_of_the_photo(
     two_photos, trip, monkeypatch
 ):
-    """Until PR-07's guard stands, a live ``l1`` job resolves the completer
-    when it runs and ends with the 503 the gateway names: nothing is paid --
-    no call row exists -- and the reason is kept for the photo (a budget
-    refusal is a failure of the photo today; the sync of PR-07 decides what
-    it becomes for the job). The refusal is not kept by the completer: the
-    next job asks again."""
-    from travelbook.gateway import runtime
-    from travelbook.gateway.models import ModelCall
+    """(item e of ADR-0037, closed on PR-07's final base) A call the budget
+    guard refuses was never made: the guard refuses the reservation before
+    the transport is asked, at the known cost of 0. The error goes on to the
+    runner, which pauses the job and keeps the gateway's sentence for the
+    person -- and the photo keeps no failed analysis row for a call that
+    never ran. The runner asks a paused job again only when a person resumes
+    it, so the refusal costs no second call."""
     from travelbook.jobs import registry as job_registry
 
-    asked = []
-
-    def no_guard(*args, **kwargs):
-        asked.append(True)
-        raise ApiError(
-            "budget_guard_missing",
-            "Live model calls wait for the budget guard (PR-07). None was "
-            "given, so no call was made.",
-            503,
-            {"mode": "live"},
-            retryable=False,
+    never_asked = Scripted()  # asked, it would fail loudly: the guard refuses first
+    handler = l1_job.make_handler(
+        make_completer(
+            transport=never_asked,
+            guard=budget.BudgetGuard(
+                caps=budget.Caps(
+                    project_usd=None,  # start-up refuses a live process without one
+                    development_usd=None,
+                    max_calls=None,
+                    max_tokens=None,
+                    stage_usd=None,
+                )
+            ),
         )
-
-    monkeypatch.setattr(runtime, "default_completer", no_guard)
-    monkeypatch.setattr(job_registry, "_handlers", {})
-    l1_job.register()
-    handler = job_registry.handler_for("l1")
-
-    with pytest.raises(ApiError) as caught:
-        handler(Task(trip, P01))
-    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
-        "budget_guard_missing",
-        503,
-        False,
     )
-    assert ModelCall.objects.count() == 0 and asked == [True]
-    [kept] = PhotoAnalysis.objects.filter(trip=trip, status=FAILED)
-    assert kept.failure["code"] == "budget_guard_missing"
+    monkeypatch.setattr(job_registry, "_handlers", {"l1": handler})
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P01},
+        max_attempts=3,
+    )
+    assert runner.execute(str(job.pk)) == Status.PAUSED
 
-    # The refusal was not kept: the next job resolves again, and is refused
-    # again, still at nothing paid.
-    with pytest.raises(ApiError) as second:
-        handler(Task(trip, P02))
-    assert second.value.code == "budget_guard_missing"
-    assert ModelCall.objects.count() == 0 and asked == [True, True]
-    assert PhotoAnalysis.objects.filter(trip=trip, status=FAILED).count() == 2
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.retryable, row.attempts) == (Status.PAUSED, False, 1)
+    assert (row.error, row.error_code, row.finished_at) == ("", "", None)
+    assert row.reason == (
+        "Live model calls are blocked: no project budget is configured, so the call "
+        "was not made."
+    )
+    # No failed analysis row: the refusal is not a failure of the photo.
+    assert PhotoAnalysis.objects.filter(trip=trip).count() == 0
+    # The refused call is a record, not an attempt: one row, never started,
+    # at the known cost of 0 -- and the transport holds no request.
+    [call] = ModelCall.objects.all()
+    assert (call.status, call.error_category, call.started_at) == ("failed", "budget", None)
+    assert call.actual_cost_usd == 0
+    assert never_asked.requests == []
+    # Nothing asks a paused job again on its own.
+    assert runner.execute(str(job.pk)) is None
+    assert ModelCall.objects.count() == 1
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
+def test_a_refusal_that_is_not_a_budget_refusal_still_fails_the_photo(
+    two_photos, trip, monkeypatch
+):
+    """Every other refusal of the gateway is kept as it was: the failed row
+    of the photo says why -- the offline adapter without a recorded answer
+    here -- and the runner fails the job once, not to be asked again on its
+    own."""
+    from travelbook.jobs import registry as job_registry
+
+    handler = l1_job.make_handler(make_completer())  # the offline adapter, no fixtures
+    monkeypatch.setattr(job_registry, "_handlers", {"l1": handler})
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P01},
+        max_attempts=3,
+    )
+    assert runner.execute(str(job.pk)) == Status.FAILED
+
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.retryable, row.attempts) == (Status.FAILED, False, 1)
+    assert row.error_code == "no_fixture"
+    [kept] = PhotoAnalysis.objects.filter(trip=trip, status=FAILED)
+    assert kept.failure["code"] == "no_fixture"
+    [call] = ModelCall.objects.all()
+    assert (call.status, call.error_category) == ("failed", "no_fixture")
+    assert runner.execute(str(job.pk)) is None  # failed once; nothing asks it again
 
 
 @override_settings(LLM_MODE="live")
