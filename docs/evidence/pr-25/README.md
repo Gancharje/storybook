@@ -51,7 +51,12 @@ PR-23 and PR-24 (base `d6201cf`). The decision record is ADR-0056 in
   deterministically, never from the person's content): D01 arrow (S07),
   D02 dots (P05), D03 frame (S08, around its story, beneath it), D04
   medallion (P02), D05 stamp (P03), D06 ribbon (P04), D07 texture (P01),
-  D08 the rules of the authored pages.
+  D08 the rules of the authored pages. A decoration prints where its
+  template prints (the contract rates every decoration "шаблон"), so the
+  stamp (D05), the texture (D07) and the rules of the closing (P02) and
+  service (P03) pages print in EVERY book; the genuinely optional
+  placements are the ribbon of the padding page and the panorama's
+  dotted line.
 - The note slots of M01, D01P, I02P and I03P accept T02 as PR-24's lede
   slots do, and each of the four templates carries a choice without a
   note: a book without interview answers still carries its map, its place

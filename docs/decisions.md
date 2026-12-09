@@ -1857,14 +1857,19 @@ architecture table forbids is the other way.
    aspect against the type's range and never the asset; the real crop
    and each protected subject inside its window (spec/04 line 38) is the
    matcher's of PR-26, with a 2:1 test.
-3. The truth about the decoration gates (J8 2): D05 on the service page
-   and D07 on the opening page print in EVERY book (spec/04 line 39:
-   opening, closing and service appear exactly once) -- the catalogue's
-   optional flag makes them optional types, not optional placements. The
-   genuinely optional placements are the ribbon of the padding page
-   (parity may need it) and the dotted line of the panorama (only when a
-   V07 exists). The test fails when an optional decoration moves onto a
-   page every book holds.
+3. The truth about the decoration gates (J8 2, completed by K5 of the
+   fourth round): every decoration's activation is the template's own --
+   the contract rates each decoration "шаблон" -- so a decoration prints
+   where its template prints. D05 on the service page, D07 on the opening
+   page and D08 on the closing AND the service pages print in EVERY book
+   (spec/04 line 39: opening, closing and service appear exactly once) --
+   the catalogue's optional flag makes them optional types, not optional
+   placements. The gate test asserts the EXACT set of typed decorations
+   on the three book pages and fails when one is added, moved or
+   removed. The genuinely optional placements are the ribbon of the
+   padding page (parity may need it) and the dotted line of the panorama
+   (only when a V07 exists); the test fails when an optional decoration
+   moves onto a page every book holds.
 4. A binding is two windows on one asset: `same_asset_as` names only a
    slot that carries a `source_window`, and a bound slot carries one --
    refused otherwise (`same_asset_needs_window`, two fixtures).

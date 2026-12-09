@@ -1143,15 +1143,36 @@ def test_every_decoration_type_has_an_authored_decor_slot():
 
 
 def test_the_optional_decorations_live_on_pages_a_book_may_skip():
-    """J7 and J8 (2): the test asserts the placements first, so it fails on
-    a tree that carries no decor_type, and it states the truth about the
-    gates. D05 on the service page and D07 on the opening page print in
+    """J7 and J8 (2), completed by K5: the test asserts the placements
+    first, so it fails on a tree that carries no decor_type, and it states
+    the truth about the gates. A decoration's activation is the template's
+    own (the contract rates every decoration "шаблон"), so a decoration
+    prints where its template prints: D07 on the opening page, D05 on the
+    service page and D08 on the closing AND the service pages print in
     EVERY book (spec/04 line 39: opening, closing and service appear
     exactly once) -- the catalogue's optional flag makes them optional
-    types, not optional placements. The genuinely optional decorations are
-    the ribbon of the padding page (parity may need it or not) and the
-    dotted line of the panorama (only when a V07 exists): moving either of
-    those onto a page every book holds fails this test."""
+    types, not optional placements. The gate asserts the EXACT set of
+    typed decorations on the three book pages and fails when one is
+    added, moved or removed. The genuinely optional decorations are the
+    ribbon of the padding page (parity may need it or not) and the dotted
+    line of the panorama (only when a V07 exists): moving either of those
+    onto a page every book holds fails this test."""
+    exact = {
+        "P01": {"texture": "D07"},
+        "P02": {"rule_1": "D08", "medallion": "D04"},
+        "P03": {"rule_1": "D08", "stamp": "D05"},
+    }
+    found = {
+        template.id: {
+            decoration.id: decoration.decor_type
+            for page in template.pages
+            for decoration in page.decorations
+            if decoration.decor_type is not None
+        }
+        for template in library.templates().values()
+        if template.id in exact
+    }
+    assert found == exact, found
     placements: dict[str, set[str]] = {decor_type: set() for decor_type in library.DECOR_TYPES}
     for template in library.templates().values():
         for page in template.pages:
@@ -1160,12 +1181,9 @@ def test_the_optional_decorations_live_on_pages_a_book_may_skip():
                     placements[decoration.decor_type].add(template.family)
     for decor_type in library.DECOR_TYPES:
         assert placements[decor_type], decor_type  # placed: red on a tree without decor_type
-    every_book = {"opening", "closing", "service"}
-    assert placements["D05"] and placements["D05"] <= every_book
-    assert placements["D07"] and placements["D07"] <= every_book
     for decor_type in ("D01", "D02", "D06"):
         assert placements[decor_type], decor_type
-        assert not placements[decor_type] & every_book, (
+        assert not placements[decor_type] & {"opening", "closing", "service"}, (
             decor_type,
             sorted(placements[decor_type]),
         )
