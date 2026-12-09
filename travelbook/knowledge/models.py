@@ -1125,8 +1125,9 @@ class Extraction(Stamped):
 # --- What the person corrected, excluded, protected ------------------------------
 
 CORRECTION_ACTION_MAX_LENGTH = 9
-# The kinds a command of the person may name (spec/02: a referenced fact,
-# answer or memory; a photo for an exclusion or a protection).
+# The kinds a command of the person may name (spec/02: a referenced fact -- a
+# claim --, an answer or a memory; the photo of an exclusion, a protection or
+# a withdrawal is the card's own addition, not the spec's).
 CORRECTION_TARGET_KINDS = ("asset", "answer", "claim", "memory")
 
 

@@ -70,13 +70,14 @@ from travelbook.knowledge.models import Correction, Plan
 from travelbook.knowledge.upstream import named, unstorable
 from travelbook.trips import services as trips
 
-# What each command may name (spec/02: a referenced fact, answer or memory; a
-# photo for an exclusion or a protection; a story is an answer or a memory).
+# What each command may name (spec/02: a referenced fact -- a claim --, an
+# answer or a memory; the photo of an exclusion, a protection or a withdrawal
+# is the card's own addition, not the spec's).
 ACTIONS: dict[str, tuple[str, ...]] = {
     Correction.Action.CORRECT: ("answer", "claim", "memory"),
     Correction.Action.EXCLUDE: ("asset", "answer", "claim", "memory"),
-    Correction.Action.PROTECT: ("asset", "answer", "memory"),
-    Correction.Action.UNPROTECT: ("asset", "answer", "memory"),
+    Correction.Action.PROTECT: ("asset", "answer", "claim", "memory"),
+    Correction.Action.UNPROTECT: ("asset", "answer", "claim", "memory"),
 }
 
 ACTION_LIST = ", ".join(ACTIONS)

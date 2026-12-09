@@ -198,27 +198,6 @@ def test_a_correction_carries_words_and_the_other_commands_say_nothing(book):
 
 def test_a_command_of_no_kind_is_refused(book):
     answer_ref = story_of(book)
-    claim = knowledge.record_claim(
-        book.trip,
-        subject_ref=book.aliases["topic:food"],
-        scope_ref=book.aliases["topic:food"],
-        predicate="taste",
-        value="кислое",
-        certainty="stated",
-        source_refs=[answer_ref],
-        provenance_value=PROVENANCE,
-    )
-    refused(
-        lambda: corrections.create(
-            book.trip,
-            action="protect",
-            target_ref=str(knowledge_refs.claim_ref(claim)),
-            idempotency_key=new_key(),
-            request_hash="a" * 64,
-        ),
-        "invalid",
-        400,
-    )
     refused(
         lambda: correct(book, book.uploads[0]),  # a photo: nothing to correct in it
         "invalid",
@@ -246,6 +225,49 @@ def test_a_command_of_no_kind_is_refused(book):
         "invalid",
         400,
     )
+
+
+def test_a_claim_may_be_protected_and_the_protection_withdrawn(fresh):
+    """The spec admits a referenced fact as a protection (spec/02, SN14): the
+    person keeps a fact of the trip in the book by naming it, and withdraws
+    the protection by naming it again."""
+    book = fresh
+    answer_ref = story_of(book)
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref],
+        provenance_value=PROVENANCE,
+    )
+    ref = str(knowledge_refs.claim_ref(claim))
+    kept = corrections.create(
+        book.trip,
+        action="protect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    assert kept["invalidated"] == {
+        "requests": [],
+        "memories": [],
+        "plans": [],
+        "claims": [],
+    }  # a protection takes nothing out of force
+    assert ref in corrections.state(book.trip).protected
+    corrections.create(
+        book.trip,
+        action="unprotect",
+        target_ref=ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    state = corrections.state(book.trip)
+    assert ref in state.withdrawn
+    assert ref not in state.protected
 
 
 def test_the_words_must_be_storable_and_short_enough(book):

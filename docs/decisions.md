@@ -1616,7 +1616,10 @@ snapshot needs nothing of their code, and every use the card names for them
    row keeps `idempotency_key` and `request_hash` as its receipt. What a
    command may name is the matrix of `knowledge.corrections`: a correction
    of an answer, a claim or a memory; an exclusion of those or of a photo; a
-   protection and its withdrawal of a photo, an answer or a memory.
+   protection and its withdrawal of a claim (the spec's "referenced fact"),
+   an answer, a memory or a photo. The spec names the photo for no command:
+   the photo of an exclusion, a protection or a withdrawal is this card's own
+   addition, kept because the person speaks of photos, not of rows.
    Migration `0007`.
 2. The revision. A command brings the trip to its next revision first
    (spec/01: a change of the source is a new revision), through the new public
