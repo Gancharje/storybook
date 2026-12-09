@@ -1739,6 +1739,37 @@ def test_a_failed_release_names_the_real_next_step(tmp_path):
     assert not [line for line in result.stderr.splitlines() if "restore.sh <archive>" in line]
 
 
+def test_a_failed_release_names_the_service_that_died_and_its_last_lines(tmp_path):
+    """Ruling N3 (the fifth run of the smoke): web came up healthy and the
+    worker died on the read-only root, ``compose up --wait`` failed, and the
+    verdict was only "there is no previous release to return to ... to see
+    why" -- an operator had to guess between "web is fine" and "the worker
+    crashed". The verdict names the service that did not stay up, and its
+    last lines are printed under its name."""
+    environment, _calls = deploy_environment(
+        tmp_path,
+        COUNTS_FILE=(tmp_path / "counts.txt").as_posix(),
+        UP_RC="1",
+        NOT_UP="worker",
+    )
+    (tmp_path / "counts.txt").write_text(BACKUP_COUNTS, encoding="utf-8", newline="\n")
+    # The first release of a host: no previous one to return to -- the state
+    # the smoke job was in when the worker died.
+    (tmp_path / "state" / "current").write_text("", encoding="utf-8", newline="\n")
+    result = run_bash(
+        "deploy/deploy.sh", "sha256:" + "d" * 64, "--skip-https-check", environment=environment
+    )
+    assert result.returncode == 1, result.stderr
+    assert "no previous release to return to: worker did not stay up" in result.stderr
+    assert "the worker service did not stay up; its last lines:" in result.stderr
+    # The services that stayed up are not named: the operator must not have
+    # to check web when it is web that answers.
+    assert "web did not stay up" not in result.stderr
+    assert "migrate did not stay up" not in result.stderr
+    calls = docker_calls(Path(environment["CALL_LOG"]))
+    assert [line for line in calls if " logs " in line and line.rstrip().endswith(" worker")], calls
+
+
 # ---- The records of the releases and the rollback -------------------------------
 
 RELEASE_A = "sha256:" + "a" * 64
@@ -2232,7 +2263,8 @@ def test_the_watchdog_reports_an_unset_target_and_a_lost_digest(tmp_path):
 # MIGRATE_CHECK_RC the exit statuses of single commands; COUNTS_FILE the row
 # counts the database answers; COUNTS_AFTER the counts after the migrations of
 # the image (the third ask); UP_KILL_ONCE an interruption of deploy.sh in the
-# middle of starting the stack.
+# middle of starting the stack; NOT_UP the services whose containers did not
+# stay up, asked by the report of a failed release (ruling N3).
 
 
 def msys_path(path: Path) -> str:
@@ -2302,7 +2334,42 @@ case "$1" in
         esac
         ;;
     image) printf '%s\n' "$STANDIN_IMAGE_ID" ;;
-    inspect) printf '%s\n' "$STANDIN_WEB_IMAGE" ;;
+    ps)
+        # The containers of one service, by the labels of Compose, whatever
+        # their state: the report of a failed release asks for them (ruling
+        # N3), as the smoke job asks for the live web container.
+        service=""
+        for a in "$@"; do
+            case "$a" in
+                *com.docker.compose.service=*) service="${a##*com.docker.compose.service=}" ;;
+            esac
+        done
+        printf 'c-%s\n' "$service" ;;
+    inspect)
+        # The state of one container, asked by the report of a failed release
+        # (ruling N3): NOT_UP names the services that did not stay up, and
+        # the one-shot migrate is the one service that always ends. ``$1``
+        # is ``inspect`` itself; the format and the container follow it.
+        service="${4#c-}"
+        in_not_up=false
+        case " ${NOT_UP:-} " in *" $service "*) in_not_up=true ;; esac
+        case "$2 $3" in
+            "--format {{.State.Status}}"*)
+                if [ "$service" = migrate ] || [ "$in_not_up" = true ]; then
+                    printf 'exited\n'
+                else
+                    printf 'running\n'
+                fi ;;
+            "--format {{.State.ExitCode}}"*)
+                if [ "$in_not_up" = true ]; then printf '1\n'; else printf '0\n'; fi ;;
+            "--format {{if .State.Health}}"*)
+                if [ "$in_not_up" = true ]; then
+                    printf 'unhealthy\n'
+                else
+                    printf 'healthy\n'
+                fi ;;
+            *) printf '%s\n' "$STANDIN_WEB_IMAGE" ;;
+        esac ;;
     volume)
         # The trap of a restore asks whether the volume of the private files
         # exists before it cleans it; the stack of the test has it.

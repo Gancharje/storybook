@@ -140,8 +140,25 @@ seal_previous_backup() {
 release_failed() {
     stack_down=no
     stack_state
+    # Which service of the new release did not stay up: named in the verdict,
+    # its last lines printed under its name (ruling N3 -- the fifth smoke run
+    # died with the worker and the verdict let the operator guess). The
+    # report runs in a context where a failure of its own must change
+    # nothing: every step of services_not_up guards itself.
+    local down down_names service
+    down="$(services_not_up)" || true
+    down_names="$(printf '%s' "$down" | tr '\n' ' ')"
+    down_names="${down_names% }"
+    for service in $down; do
+        say "the $service service did not stay up; its last lines:"
+        compose logs --no-color --tail 20 "$service" || true
+    done
     if [ -z "$previous_image" ]; then
-        say "ERROR: the release failed and there is no previous release to return to. The stack is left as it is, to see why."
+        if [ -n "$down_names" ]; then
+            say "ERROR: the release failed and there is no previous release to return to: $down_names did not stay up. The stack is left as it is, to see why."
+        else
+            say "ERROR: the release failed and there is no previous release to return to. The stack is left as it is, to see why."
+        fi
         exit 1
     fi
     say "putting the stack back on the previous release"

@@ -346,6 +346,38 @@ stack_state() {
     compose logs --no-color --tail 80 migrate web worker caddy || true
 }
 
+# The services of a release whose container did not stay up, one name per
+# line: a long-running one that is not running any more or not healthy yet,
+# the one-shot migrate that did not end with 0. The containers are found by
+# the labels of Compose, as the smoke job finds them; a service that never
+# got a container is not named -- it never ran, and ``stack_state`` above
+# shows the empty list. Every fallible step is guarded: this runs in the
+# failure report, which must never make things worse (ruling N3).
+services_not_up() {
+    local service container state code health
+    for service in migrate web worker caddy; do
+        container="$(docker ps -a --quiet \
+            --filter "label=com.docker.compose.project=$PROJECT" \
+            --filter "label=com.docker.compose.service=$service" 2>/dev/null | head -n 1)" || true
+        [ -n "$container" ] || continue
+        state="$(docker inspect --format '{{.State.Status}}' "$container" 2>/dev/null)" || state=unknown
+        if [ "$service" = migrate ]; then
+            # The one-shot is meant to end: only a code other than 0 is an outage.
+            [ "$state" = exited ] || { printf '%s\n' "$service"; continue; }
+            code="$(docker inspect --format '{{.State.ExitCode}}' "$container" 2>/dev/null)" || code=1
+            [ "$code" = 0 ] || printf '%s\n' "$service"
+            continue
+        fi
+        [ "$state" = running ] || { printf '%s\n' "$service"; continue; }
+        health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+            "$container" 2>/dev/null)" || health=unknown
+        case "$health" in
+            healthy | none) ;;
+            *) printf '%s\n' "$service" ;; # the wait ended on one still starting, or sick
+        esac
+    done
+}
+
 # ---- Releases: what runs now and what ran before ------------------------------
 #
 # Two files in the state directory, ``current`` and ``previous``, with lines
