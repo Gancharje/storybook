@@ -14,14 +14,15 @@ One job makes one plan, and one paid call serves it on every delivery:
   is applied without a second call -- a worker that died between the call
   and the write never pays twice;
 * the trip's revision is checked before anything is built or asked, and the
-  lease is checked before the call and before the write (``lease_is_ours``);
-  what the gateway answers is kept with the job before it is written, so
-  that the write is the only step that can be redone for free.
+  lease is checked before the call and before the write (``_held``, on the
+  ``jobs.services.lease_is_ours`` the base keeps -- a read that answers,
+  and the handler that raises); what the gateway answers is kept with the
+  job before it is written, so that the write is the only step that can be
+  redone for free.
 
-The snapshot of a revision is built by ``knowledge.snapshots.build``
-(PR-15). It does not exist yet, so the handler takes its builder as an
-argument: a callable ``(trip, revision) -> snapshot``. ``l5_job.register``
-binds it.
+The snapshot of a revision is built by ``editorial.snapshot.build`` (PR-15).
+The handler takes its builder as an argument: a callable
+``(trip, revision) -> snapshot``. ``l5_job.register`` binds it.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import UUID
 
-from travelbook.core.errors import unprocessable
+from travelbook.core.errors import conflict, unprocessable
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
 from travelbook.editorial.services import apply_plan, plan_for_job, plan_result
 from travelbook.editorial.snapshot import Snapshot
@@ -47,6 +48,15 @@ SnapshotSource = Callable[[Any, int], Mapping]
 # the plan): the answer as the gateway accepted it, the id of the call, and
 # the input it was made for.
 KEPT = "plan_answer"
+
+
+def _held(job: Job) -> None:
+    """409 when this worker no longer holds the job: the jobs services answer
+    whether the lease is ours, and a handler refuses before the money, not
+    only after the write. The words are the fence's own (``LOST_MESSAGE``);
+    the read goes through the job's row, never through the instance."""
+    if not jobs.lease_is_ours(job):
+        raise conflict(jobs.LOST_MESSAGE, {"job_id": str(job.id)})
 
 
 def plan_handler(
@@ -82,18 +92,19 @@ def plan_handler(
         kept = _kept_answer(job, source)
         if kept is not None:
             # A call this job already paid for: applied, never asked again.
-            jobs.lease_is_ours(job)
+            _held(job)
             return _store(job, source, kept["data"], UUID(kept["model_call_id"]))
-        # The lease is ours before the call; the gateway runs it again before
-        # every attempt of the call, the repair included.
-        jobs.lease_is_ours(job)
+        # The lease is ours before the call; ``still_held`` is what the
+        # completer runs before every attempt of the call, the repair
+        # included, when it takes one.
+        _held(job)
         answer = complete(
             source.prompt(),
             trip=job.trip,
             job=job,
             schema=SCHEMA,
             validate=source.problems,
-            still_held=jobs.lease_is_ours,
+            still_held=_held,
         )
         # What the call gave is kept with the job before it is written: a
         # worker that stops here is answered from the checkpoint, and a
@@ -111,7 +122,7 @@ def plan_handler(
         # The lease once more before the write: the checkpoint would already
         # have refused a lost one, and a worker that loses the job between
         # the two stops here instead of writing over the next worker.
-        jobs.lease_is_ours(job)
+        _held(job)
         return _store(job, source, answer.data, answer.model_call_id)
 
     return handle

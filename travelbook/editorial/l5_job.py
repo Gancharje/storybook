@@ -53,7 +53,12 @@ class LazyCompleter:
     """The completer of a live process: ``runtime.default_completer()``
     resolved on the first call, and kept -- one transport, one HTTP client
     for the life of the process. What the resolution raises is raised, and
-    never kept: the next call resolves again."""
+    never kept: the next call resolves again.
+
+    ``still_held`` is accepted and not forwarded: the gateway this base
+    carries takes no such argument, and the handler checks the lease itself
+    before the call and before the write. A gateway that runs the check
+    between the attempts gets it from the handler again."""
 
     def __init__(self) -> None:
         self._resolved: Callable[..., Any] | None = None
@@ -76,7 +81,6 @@ class LazyCompleter:
             job=job,
             schema=schema,
             validate=validate,
-            still_held=still_held,
         )
 
 
