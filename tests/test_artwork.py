@@ -1160,11 +1160,11 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
         generator=GEN,
         profile=ART,
     )
-    # A file that is not there makes nothing ready either.
+    # A file that is not there is no content to refuse: it raises, the
+    # attempt is asked again, and nothing is made of it.
     photo = lifecycle.approve(trip, ask(trip, r, "V01"))
-    assert codes(
-        refused(
-            lifecycle.register_file,
+    with pytest.raises(OSError):
+        lifecycle.register_file(
             trip,
             photo,
             new_key(trip.id, "art", "png"),
@@ -1173,7 +1173,6 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
             provenance_value=HOST,
             profile=PHOTOS,
         )
-    ) == [("$.file", "file")]
     assert Component.objects.count() == 0
     assert lifecycle.component_of(scene) is None and lifecycle.component_of(photo) is None
     assert (scene.status, photo.status) == ("approved", "approved")
