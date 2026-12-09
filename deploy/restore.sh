@@ -179,6 +179,22 @@ rmdir "$incoming"'
 # the caller starts nothing (found by the review: under ``if !`` neither
 # ``set -e`` nor the ERR trap fire, a failed DROP hid the displaced database,
 # and the failure still ended in starting web and worker on it).
+
+# The grants of the role of the application, handed again in the database the
+# dump brought: they ride in the dump only when the backup was made after the
+# role existed, and the application must be able to read whatever comes back
+# (ruling S14). The role lives in the cluster, not in the database, so the
+# guard asks for it there; a cluster from before the role gets no grants and
+# no failure.
+reapply_app_grants() { # $1 = the database
+    sql "$1" >/dev/null <<'SQL'
+SELECT 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO travelbook_app'
+    WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app') \gexec
+SELECT 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO travelbook_app'
+    WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app') \gexec
+SQL
+}
+
 swap_database() { # $1 = the dump
     # The statements report what they did on their output; it is not wanted here.
     sql postgres --command "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DATABASE' AND pid <> pg_backend_pid();" >/dev/null
@@ -208,6 +224,9 @@ swap_database() { # $1 = the dump
         fi
         displaced_kept=no
         return 1
+    fi
+    if ! reapply_app_grants "$DATABASE"; then
+        say "WARNING: the grants of travelbook_app could not be handed again: web cannot read the tables of the restored database (docs/runbook.md, Restore)"
     fi
 }
 

@@ -376,21 +376,63 @@ def test_the_data_services_cannot_gain_a_privilege_and_keep_their_least_caps(pro
 
 
 def test_the_role_of_the_application_is_made_with_the_least_privilege():
-    """Ruling K6: web and worker connect as a role that can change rows and
-    nothing else; the owner keeps the schema. The password of the role comes
-    from the environment of the database container, through the standard
-    input of psql, never through a command line; the default privileges hand
-    the same grants to every table a later migration adds."""
+    """Ruling K6 and the second review (S14): web and worker connect as a role
+    that can change rows and nothing else; the owner keeps the schema. The
+    password of the role reaches psql through a QUOTED heredoc and a psql
+    variable -- the expansion of the shell broke on a value with a quote or a
+    dollar -- and the script can run again on a data directory that has the
+    role. The default privileges hand the same grants to every table a later
+    migration adds."""
     script = (ROOT / "deploy/postgres/init/01-app-role.sh").read_text(encoding="utf-8")
     assert "\r" not in script
-    assert "CREATE ROLE travelbook_app LOGIN PASSWORD '$POSTGRES_APP_PASSWORD';" in script
+    # The quoted heredoc: the shell hands the SQL over untouched, and psql
+    # reads the password out of its own environment (\getenv, psql 17).
+    assert "<<-'EOSQL'" in script
+    assert "\\getenv app_password POSTGRES_APP_PASSWORD" in script
+    assert "quote_literal(:'app_password')" in script
+    assert "'$POSTGRES_APP_PASSWORD'" not in script
+    # A second run on an initialised data directory: the CREATE is emitted
+    # only when the role is not there yet (\gexec runs what the SELECT prints).
+    assert "WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app')" in script
+    assert "\\gexec" in script
     assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public" in script
     assert "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public" in script
-    assert "ALTER DEFAULT PRIVILEGES FOR ROLE $POSTGRES_USER IN SCHEMA public" in script
+    # The default privileges belong to the role psql runs as; a FOR ROLE line
+    # through the shell would stay unexpanded inside a quoted heredoc.
+    assert "ALTER DEFAULT PRIVILEGES IN SCHEMA public" in script
+    assert "FOR ROLE" not in script
     assert "NOSUPERUSER" not in script and "CREATEDB" not in script
     assert "set -eu" in script and "ON_ERROR_STOP=1" in script
     # No secret of anybody is in the file: the password is a variable.
     assert findings("deploy/postgres/init/01-app-role.sh", script) == []
+
+
+def test_the_role_script_hands_the_password_to_psql_untouched_by_the_shell(tmp_path):
+    """Ruling S14: with the expansion of the shell, a password holding a
+    quote or a dollar reached psql as broken SQL (and the heredoc was the
+    place that did it). The quoted heredoc hands the statements over
+    untouched; psql reads the value out of its own environment. A stand-in
+    for psql records what arrives on its standard input."""
+    captured = tmp_path / "stdin.sql"
+    odd_value = "tw'o $dollar"
+    psql = f'tee "{captured.as_posix()}" > /dev/null\n'
+    environment = stand_in_path(
+        tmp_path,
+        {"psql": psql},
+        {
+            **os.environ,
+            "POSTGRES_USER": "travelbook",
+            "POSTGRES_DB": "travelbook",
+            "POSTGRES_APP_PASSWORD": odd_value,
+        },
+    )
+    result = run_bash("deploy/postgres/init/01-app-role.sh", environment=environment)
+    assert result.returncode == 0, result.stderr
+    sql = captured.read_text(encoding="utf-8")
+    assert "\\getenv app_password POSTGRES_APP_PASSWORD" in sql
+    assert "quote_literal(:'app_password')" in sql
+    # The value itself never travels through the script.
+    assert odd_value not in sql
 
 
 def test_the_application_command_admits_one_maximum_upload():
@@ -1875,6 +1917,14 @@ case "$1" in
             *" stop "*) exit "${STOP_RC:-0}" ;;
             *" exec "*python*) ;;
             *" exec "*celery*) printf -- '-> celery@one: OK\n pong\n' ;;
+            *" exec "*psql*)
+                # The grants of the application role, handed again after the
+                # restore of the dump: their SQL arrives on the standard
+                # input, and is recorded for the test that asserts it (S14).
+                if [ -n "${GRANTS_LOG:-}" ] && ! printf '%s' "$*" | grep -q -- --command; then
+                    tee "$GRANTS_LOG" >/dev/null
+                    printf 'grants-captured\n' >> "$CALL_LOG"
+                fi ;;
             *" run "*--entrypoint*)
                 if [ -n "${UNKNOWN_MIGRATION:-}" ]; then printf '%s\n' "$UNKNOWN_MIGRATION"; fi ;;
             *" run "*migrate*" migrate --check"*) exit "${MIGRATE_CHECK_RC:-0}" ;;
@@ -2492,6 +2542,47 @@ def test_a_restore_with_its_safety_backup_runs_to_the_end_under_the_lock(tmp_pat
     )
     assert result.returncode == 0, result.stderr
     assert "restore done" in result.stderr
+
+
+def test_a_restore_hands_the_role_of_the_application_its_grants_back(tmp_path):
+    """Ruling S14: pg_restore brings the tables back as the owner's, and the
+    grants to travelbook_app ride in the dump only when the backup was made
+    after the role existed. After the restore of the dump, the owner hands
+    the grants again -- so a backup from before the role restores into a
+    database the application can read. The stand-in for docker records the
+    SQL of the one psql call that arrives on the standard input."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, calls, _volume = script_environment(tmp_path, COUNTS_FILE=counts.as_posix())
+    grants_log = tmp_path / "grants.sql"
+    environment["GRANTS_LOG"] = grants_log.as_posix()
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode == 0, result.stderr
+    sql = grants_log.read_text(encoding="utf-8")
+    assert (
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO travelbook_app"
+        in sql
+    )
+    assert "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO travelbook_app" in sql
+    # The role is asked for, not assumed: a cluster from before the role gets
+    # no grants, and no failure.
+    assert "WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = 'travelbook_app')" in sql
+    # After the restore of the dump, before the counts are compared again.
+    log = docker_calls(calls)
+    restored_at = next(
+        i for i, line in enumerate(log) if "pg_restore" in line and "--exit-on-error" in line
+    )
+    grants_at = log.index("grants-captured")
+    counted_at = next(
+        i for i, line in enumerate(log) if "SELECT table_name" in line and i > grants_at
+    )
+    assert restored_at < grants_at < counted_at
 
 
 def test_the_tls_check_reads_a_long_page_without_a_broken_pipe(tmp_path):
