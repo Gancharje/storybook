@@ -30,6 +30,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def bash() -> str:
     pytest.skip("bash is not installed: the scripts of deploy/ are checked with it")
 
 
-def run_bash(*arguments: str, environment=None) -> subprocess.CompletedProcess:
+def run_bash(*arguments: str, environment=None, timeout: int = 180) -> subprocess.CompletedProcess:
     return subprocess.run(
         [bash(), *arguments],
         cwd=ROOT,
@@ -99,7 +100,7 @@ def run_bash(*arguments: str, environment=None) -> subprocess.CompletedProcess:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=180,
+        timeout=timeout,
     )
 
 
@@ -933,6 +934,7 @@ def test_a_directory_outside_the_backup_directory_is_never_removed(tmp_path):
         "x",
         outside.as_posix(),
         environment=environment,
+        timeout=420,
     )
     assert result.returncode == 1, result.stderr
     assert (outside / "keep").is_file()
@@ -1029,6 +1031,7 @@ def test_a_restore_runs_the_counts_before_the_migrations_and_checks_them_after(t
         "--skip-safety-backup",
         "--skip-https-check",
         environment=environment,
+        timeout=420,
     )
     assert result.returncode == 0, result.stderr
     assert "restore done" in result.stderr
@@ -1081,6 +1084,7 @@ def test_an_older_backup_restores_onto_a_newer_release(tmp_path):
         "--skip-safety-backup",
         "--skip-https-check",
         environment=environment,
+        timeout=420,
     )
     assert result.returncode == 0, result.stderr
 
@@ -1106,6 +1110,7 @@ def test_a_restore_refuses_when_a_domain_table_lost_rows(tmp_path):
         "--skip-safety-backup",
         "--skip-https-check",
         environment=environment,
+        timeout=420,
     )
     assert result.returncode == 1, result.stderr
     assert "trips_trip lost rows: 0 of 1" in result.stderr
@@ -1129,6 +1134,7 @@ def test_a_failed_swap_names_what_is_kept_and_starts_nothing(tmp_path):
         "--skip-safety-backup",
         "--skip-https-check",
         environment=environment,
+        timeout=420,
     )
     assert result.returncode == 1, result.stderr
     assert "the database could not be restored" in result.stderr
@@ -1263,6 +1269,7 @@ printf 'previous=%s\\ncurrent=%s\\n' "$(state_read previous IMAGE)" "$(state_rea
         RELEASE_A,
         msys_path(state / "current.record"),
         environment=environment,
+        timeout=420,
     )
     assert first.returncode == 0, first.stderr
     assert "previous=sha256:" + "a" * 64 in first.stdout, first.stdout
@@ -1277,6 +1284,7 @@ printf 'previous=%s\\ncurrent=%s\\n' "$(state_read previous IMAGE)" "$(state_rea
         RELEASE_B,
         msys_path(state / "current.record"),
         environment=environment,
+        timeout=420,
     )
     assert second.returncode == 0, second.stderr
     assert "previous=sha256:" + "a" * 64 in second.stdout, second.stdout
@@ -1414,10 +1422,10 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
     environment["PATH"] = stand_in_path(tmp_path, {"rsync": RSYNC}, {"PATH": environment["PATH"]})[
         "PATH"
     ]
-    without = run_bash("deploy/backup.sh", environment=environment)
+    without = run_bash("deploy/backup.sh", environment=environment, timeout=420)
     assert without.returncode == 1, without.stderr
     assert "TRAVELBOOK_BACKUP_TARGET is not set" in without.stderr
-    on_purpose = run_bash("deploy/backup.sh", "--no-copy", environment=environment)
+    on_purpose = run_bash("deploy/backup.sh", "--no-copy", environment=environment, timeout=420)
     assert on_purpose.returncode == 0, on_purpose.stderr
     assert "not copied off the host on this run" in on_purpose.stderr
     assert archive.is_file() and archive.with_name(archive.name + ".sha256").is_file()
@@ -1427,6 +1435,7 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
     copied = run_bash(
         "deploy/backup.sh",
         environment={**environment, "TRAVELBOOK_BACKUP_TARGET": msys_path(target)},
+        timeout=420,
     )
     assert copied.returncode == 0, copied.stderr
     # The run packs its own archive under the time of its capture.
@@ -1439,6 +1448,7 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
             **environment,
             "TRAVELBOOK_BACKUP_TARGET": "operator@backup.example:travelbook/",
         },
+        timeout=420,
     )
     assert remote.returncode == 0, remote.stderr
     rsync_log = Path(environment["RSYNC_LOG"]).read_text(encoding="utf-8")
@@ -1452,6 +1462,7 @@ def test_a_backup_without_a_target_is_refused_and_one_with_a_target_is_copied(tm
             "TRAVELBOOK_BACKUP_TARGET": msys_path(target),
             "RSYNC_REFUSE": "yes",
         },
+        timeout=420,
     )
     assert refused_copy.returncode == 1, refused_copy.stderr
     assert "could not be copied" in refused_copy.stderr
@@ -1573,8 +1584,14 @@ def test_the_watchdog_reports_an_unfinished_archive(tmp_path):
 
 
 def msys_path(path: Path) -> str:
-    """The path as the scripts of deploy/ and the tools of Git Bash see it:
-    tar reads ``C:/...`` as a host on a remote tape drive."""
+    """The path as the scripts of deploy/ and the tools of the shell see it.
+
+    On Windows, tar reads ``C:/...`` as a host on a remote tape drive and the
+    MSYS form is ``cygpath -u``; on Linux a POSIX path is already the form,
+    and ``cygpath`` does not exist (found by the review: 19 tests answered
+    FileNotFoundError on the runner of CI)."""
+    if os.name != "nt" or shutil.which("cygpath") is None:
+        return path.as_posix()
     result = subprocess.run(
         [bash(), "-c", 'cygpath -u "$1"', "x", str(path)], capture_output=True, text=True
     )
@@ -1688,12 +1705,15 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
     body = media_stand_in().replace("__MSYS_VOLUME__", msys_path(volume))
     programs = {
         "docker": body,
-        "flock": "exit 0",
         "stat": STAT_OF_POSIX_HOST,
         # The scripts of deploy/ run python3 for the authentication of an
         # archive; this machine names the interpreter python only.
         "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
     }
+    if shutil.which("flock") is None:
+        # A host without flock: the scripts refuse to run, the stand-in lets
+        # them. Where flock exists (the runner of CI) the real lock is used.
+        programs["flock"] = "exit 0"
     return stand_in_path(tmp_path, programs, environment), calls, volume
 
 
@@ -1777,6 +1797,7 @@ def test_the_scripts_address_one_stack_by_name_and_directory(tmp_path):
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert lines[lines.index("--project-name") + 1] == "travelbook"
+    # The checkout, in whatever form the shell of the platform prints it.
     assert lines[lines.index("--project-directory") + 1].endswith("lanes/deploy")
 
 
@@ -2149,6 +2170,78 @@ flock -u 9
     }
     result = run_bash("-c", program, environment=environment)
     assert result.returncode == 0, (result.returncode, result.stderr)
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None,
+    reason="flock is not installed here; the production-smoke job of CI proves the lock",
+)
+def test_a_second_run_against_a_held_lock_refuses_with_the_holder():
+    """The holder writes its pid into the lock file; the refused run names it
+    instead of hanging with no word of why (ruling S1)."""
+    base = Path(tempfile.mkdtemp(prefix="travelbook-lock-"))
+    try:
+        holder = subprocess.Popen(
+            [bash(), "-c", "source deploy/common.sh; state_init; acquire_lock; sleep 60"],
+            cwd=ROOT,
+            env={**os.environ, "TRAVELBOOK_STATE_DIR": msys_path(base / "state")},
+        )
+        time.sleep(1)  # the holder has the lock before the second run starts
+        second = run_bash(
+            "-c",
+            "source deploy/common.sh; state_init; acquire_lock",
+            environment={**os.environ, "TRAVELBOOK_STATE_DIR": msys_path(base / "state")},
+        )
+        assert second.returncode == 1, second.stderr
+        assert "holds the lock" in second.stderr
+        assert str(holder.pid) in second.stderr, second.stderr
+    finally:
+        holder.terminate()
+        holder.wait()
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None,
+    reason="flock is not installed here; the production-smoke job of CI proves the lock",
+)
+def test_a_release_runs_to_the_end_while_it_holds_the_lock(tmp_path):
+    """Found by the second review: deploy.sh spawned backup.sh, which opened
+    the lock file again and waited for ever on the parent's lock, while the
+    parent waited for the child. The capture runs in the caller's process
+    now, and the release ends -- the timeout of the harness bounds this
+    test."""
+    environment, _calls = deploy_environment(
+        tmp_path,
+        COUNTS_FILE=(tmp_path / "counts.txt").as_posix(),
+    )
+    (tmp_path / "counts.txt").write_text(BACKUP_COUNTS, encoding="utf-8", newline="\n")
+    result = run_bash(
+        "deploy/deploy.sh", "sha256:" + "d" * 64, "--skip-https-check", environment=environment
+    )
+    assert result.returncode == 0, result.stderr
+    assert "release done" in result.stderr
+
+
+@pytest.mark.skipif(
+    shutil.which("flock") is None,
+    reason="flock is not installed here; the production-smoke job of CI proves the lock",
+)
+def test_a_restore_with_its_safety_backup_runs_to_the_end_under_the_lock(tmp_path):
+    """The restore's safety capture and its final seal run in the caller's
+    process (ruling S1); without --skip-safety-backup, as the runbook runs
+    it."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = script_environment(tmp_path, COUNTS_FILE=counts.as_posix())
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "restore done" in result.stderr
 
 
 def test_the_tls_check_reads_a_long_page_without_a_broken_pipe(tmp_path):

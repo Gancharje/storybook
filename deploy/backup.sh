@@ -106,31 +106,23 @@ if [ -z "$image" ]; then image="$(state_read current IMAGE_ID)"; fi
 
 case "$mode" in
     capture)
-        work="$(new_set_directory)"
-        on_disk="$work"
-        say "stopping web and worker (a running job may finish first)"
-        stop_application
-        backup_capture "$work" "$image"
+        on_disk="$(capture_backup)"
         complete=yes
-        printf '%s\n' "$work"
+        printf '%s\n' "$on_disk"
         ;;
     backup)
         [ -n "$image_before" ] || die "web is not running: there is nothing here to back up"
-        work="$(new_set_directory)"
         # The application counts as stopped from here: the stop of the worker
         # waits for its running job, and an interruption in that wait must
         # still end in the EXIT trap starting it again (found by the review).
         application_stopped=yes
-        say "stopping web and worker (a running job may finish first)"
-        stop_application
-        on_disk="$work"
-        backup_capture "$work" "$image"
+        on_disk="$(capture_backup)"
         complete=yes
         say "starting web and worker again"
         start_stack "$image_before"
         application_stopped=no
         smoke_internal
-        backup_finalize "$work" "$copy" "$image"
+        backup_finalize "$on_disk" "$copy" "$image"
         on_disk=""
         ;;
     finalize)

@@ -101,7 +101,11 @@ trap 'exit 143' TERM
 # ---- 1. a backup of what is there, before anything changes --------------------
 if [ -n "$image_before" ]; then stack_down=yes; fi
 if is_running postgres; then
-    if ! set_on_disk="$(bash "$REPO_ROOT/deploy/backup.sh" --capture-only)"; then
+    # In this process, under the lock it holds: a child that opened the lock
+    # file again would wait for ever on it (found by the review). The
+    # substitution inherits the lock's descriptor, and a failure of the
+    # capture ends the substitution, not the release.
+    if ! set_on_disk="$(capture_backup)"; then
         die "the state could not be backed up: the release stops here and nothing was changed"
     fi
 fi
@@ -120,10 +124,11 @@ migrations_applied() {
 
 # Seals the backup of before the release, when there is one: restored into the
 # scratch database, compared, encrypted. Sets ``archive`` to it, or to none.
+# Runs in this process under the lock (see the capture above).
 seal_previous_backup() {
     archive="none"
     [ -n "$set_on_disk" ] || return 0
-    if archive="$(bash "$REPO_ROOT/deploy/backup.sh" --finalize "$set_on_disk" --no-copy)"; then
+    if archive="$(backup_finalize "$set_on_disk" no)"; then
         set_on_disk=""
         return 0
     fi

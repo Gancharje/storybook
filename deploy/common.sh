@@ -338,18 +338,32 @@ open_lock() {
     exec 9>"$TRAVELBOOK_STATE_DIR/travelbook.lock"
 }
 
-# Waits for the lock: the run of deploy.sh, rollback.sh, backup.sh or
-# restore.sh holds it from here to the end of the process.
+# Holds the lock for this process, or refuses at once with the pid of the
+# holder (every holder writes its pid into the file). Waiting would make a
+# second operator command hang with no word of why; the scripts of deploy/
+# are short, and the next timer tick is never far.
 acquire_lock() {
+    local holder=""
+    state_init
+    if [ -s "$TRAVELBOOK_STATE_DIR/travelbook.lock" ]; then
+        holder="$(tail -n 1 "$TRAVELBOOK_STATE_DIR/travelbook.lock")"
+    fi
     open_lock
-    flock 9 || die "another script of deploy/ holds the lock in $TRAVELBOOK_STATE_DIR: nothing was changed; run again when it is done"
+    if ! flock --nonblock 9; then
+        die "another run of deploy/ holds the lock in $TRAVELBOOK_STATE_DIR (its pid is ${holder:-unknown}): nothing was changed; run again when it is done"
+    fi
+    printf '%s\n' "$$" >&9
 }
 
 # Only tries: the watchdog stays out of the way of a run and comes back with
 # its next timer tick. Returns 1 when a run holds the lock.
 try_lock() {
     open_lock
-    flock --nonblock 9
+    if flock --nonblock 9; then
+        printf '%s\n' "$$" >&9
+        return 0
+    fi
+    return 1
 }
 
 state_read() { # $1 = current|previous, $2 = name; nothing when there is neither
@@ -782,6 +796,31 @@ backup_copy() {
     say "copied off the host and read back"
     backup_prune_target
 }
+
+# The capture-only run of backup.sh, in the process of the caller: deploy.sh
+# and restore.sh hold the lock themselves, and a child that opened the lock
+# file again would wait for ever on it (found by the review: the parent
+# waited for the child, the child for the parent's lock). Runs in its own
+# subshell -- the lock travels in the inherited descriptor -- and removes the
+# set it began when the capture fails. Prints the directory of the set.
+# Standalone backup.sh runs this through its own acquire_lock.
+capture_backup() (
+    local work image
+    image="$(running_image_id web)"
+    if [ -z "$image" ]; then image="$(state_read current IMAGE_ID)"; fi
+    [ -n "$image" ] ||
+        die "no release image is known on this host: start the stack with deploy/deploy.sh first"
+    work="$(new_set_directory)"
+    remove_incomplete() {
+        check_set_directory "$work" && rm -rf -- "$work"
+    }
+    trap remove_incomplete EXIT
+    say "stopping web and worker (a running job may finish first)"
+    stop_application
+    backup_capture "$work" "$image"
+    trap - EXIT
+    printf '%s\n' "$work"
+)
 
 # Seals, verifies, packs and removes a captured set. $1 = the directory,
 # $2 = yes|no, $3 = an application image ID (default: of the current release).

@@ -244,7 +244,9 @@ stopped=yes
 if [ "$safety" = yes ]; then
     is_running postgres || die "the stack is not running: start it (deploy/deploy.sh) so that the current state can be backed up, or pass --skip-safety-backup"
     say "backing up the state that is about to be replaced"
-    if ! set_on_disk="$(bash "$REPO_ROOT/deploy/backup.sh" --capture-only)"; then
+    # In this process, under the lock it holds (see capture_backup): a child
+    # that opened the lock file again would wait for ever on it.
+    if ! set_on_disk="$(capture_backup)"; then
         die "the state that was to be replaced could not be backed up: the restore stops here and nothing was replaced"
     fi
 else
@@ -311,7 +313,8 @@ remove_set_directory "$work"
 safety_archive="none"
 safety_problem=no
 if [ -n "$set_on_disk" ]; then
-    if safety_archive="$(bash "$REPO_ROOT/deploy/backup.sh" --finalize "$set_on_disk" --no-copy)"; then
+    # In this process, under the lock it holds (see the capture above).
+    if safety_archive="$(backup_finalize "$set_on_disk" no)"; then
         set_on_disk=""
     else
         safety_problem=yes
