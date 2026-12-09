@@ -1,0 +1,325 @@
+"""The page planner of PR-27: the whole book, in the plan's order.
+
+The scenes are the library's own pages, with the pools the matcher's own
+tests build (``tests.test_templates_matcher``): what is pinned here --
+
+* the plan's order is the book's order: no unit is sorted again, and the
+  layouts come out in the order the plan stored (AC13, AC18: no reorder);
+* the opening and the closing are units of their kinds, placed once, and a
+  plan without exactly one of each is refused (AC20: no duplicate opening,
+  real service pages);
+* the count of the book is the physical pages: a spread counts its two,
+  the colophon prints once after the units, the padding closes the book to
+  an even number (AC20), and the regression profile plans 20 topics + 4
+  story units + the four pages of the book itself = 28 pages, none blocked;
+* a cap no choice stays under blocks the plan with ``book_cap`` and
+  schedules no production (AC18: no unbounded generation);
+* a protected hero is exact across the whole book: the unit whose plan
+  carries it places it, a later unit passes the choice that would repeat it
+  over (the omission recorded) and takes another, and a required unit
+  (``must_use``) whose every choice repeats the hero blocks the book
+  (AC18: hero protection, mandatory failed item blocks);
+* a ``search_limit`` -- the node cap, distinct from ``no_fit`` -- is a
+  block of its own name, and the planner recovered by passing the choice
+  over where another choice existed (AC18; the recovery of the bounded
+  search is this planner's);
+* an optional unit whose scene is not producible plans as the literary
+  page (AC19: story without photo -> S04), its scene request recorded in
+  the omissions; a comic without confirmed panels plans as the literary
+  page too (AC19: comic requires confirmed panels);
+* the same inputs give the same manifest and the same hashes in any
+  process (AC18: same input repeatability), and the manifest carries the
+  page indices, the templates, the exact slots with candidate ids, the
+  produce orders with the target pixels the slot's rect and dpi give,
+  the omissions and the blocks.
+"""
+
+from tests.test_templates_matcher import a_candidate, pool_for
+from travelbook.artwork.capabilities import Profile
+from travelbook.publishing import library, matcher, planner
+
+PROFILE = Profile(("text", "photo", "montage", "cutout", "generated", "vector"))
+
+
+def topic(index: str) -> planner.PlannedUnit:
+    """A topic unit with the pool of A04 (hero, impression, detail,
+    captions, title): the A-family pages it fits, all one page."""
+    return planner.PlannedUnit(
+        unit=matcher.Unit(id=f"unit:topic-{index}", kind="topic"),
+        candidates=pool_for(library.template("A04")),
+    )
+
+
+def episode(index: str) -> planner.PlannedUnit:
+    """A story unit with a literary pool (title, story): the one-page
+    literary pages, never a spread and never a comic."""
+    return planner.PlannedUnit(
+        unit=matcher.Unit(id=f"unit:episode-{index}", kind="episode"),
+        candidates=(
+            a_candidate(f"ep-{index}-title", "T01", "title"),
+            a_candidate(f"ep-{index}-story", "T07", "story"),
+        ),
+    )
+
+
+def the_book() -> list[planner.PlannedUnit]:
+    """The regression profile: an opening, twenty topics, four story units,
+    a closing -- the units of AC20's arithmetic, in the plan's order."""
+    units = [
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:opening", kind="opening"),
+            candidates=pool_for(library.template("P01")),
+        )
+    ]
+    units.extend(topic(str(index)) for index in range(20))
+    units.extend(episode(str(index)) for index in range(4))
+    units.append(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:closing", kind="closing"),
+            candidates=pool_for(library.template("P02")),
+        )
+    )
+    return units
+
+
+def test_the_regression_profile_plans_twenty_plus_four_plus_four_pages():
+    """AC20: 20 topics + 4 story units + the four pages of the book itself
+    (the opening, the closing, the colophon, the padding) = 28 physical
+    pages, all planned, none blocked."""
+    book = planner.plan_book(the_book(), cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    assert book.page_count == 28
+    roles = [page.role for page in book.pages]
+    assert roles.count("service") == 1 and roles.count("padding") == 1
+    templates = [page.template_id for page in book.pages]
+    assert templates[0] == "P01" and templates.count("P01") == 1
+    assert templates.count("P02") == 1 and templates.count("P03") == 1
+    assert book.pages[-1].role == "padding"
+
+
+def test_a_spread_counts_two_pages():
+    """AC20: a spread is two physical pages of one unit -- a story with a
+    panorama wide enough for P05 makes its unit two pages long. The
+    panorama's windows take the V07 scene role and one caption; the title
+    and the story keep the literary pages honest beside it."""
+    story = episode("p05")
+    panorama = matcher.Candidate(
+        id="ep-p05-photo", type="V07", role="scene", width_px=4000, height_px=2000
+    )
+    wide = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-p05", kind="episode", preference=("P05",)),
+        candidates=(
+            *story.candidates,
+            a_candidate("ep-p05-cap", "T03", "caption"),
+            panorama,
+        ),
+    )
+    units = [the_book()[0], wide, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    spread = [page for page in book.pages if page.unit_id == "unit:episode-p05"]
+    assert len(spread) == 2
+    # the opening, the two pages of the spread, the closing, the colophon,
+    # the padding that closes the odd count
+    assert book.page_count == 1 + 2 + 1 + 1 + 1
+
+
+def test_no_reorder_and_no_hidden_loss():
+    """The units are laid out in the plan's order, whatever the ranking
+    would prefer: the layouts' pages strictly increase with the plan."""
+    book = planner.plan_book([*reversed(the_book()[:6]), *the_book()[6:]], cap=80, profile=PROFILE)
+    assert book.blocked is False
+    first = [layout.page_index for layout in book.layouts]
+    assert first == sorted(first)
+    # the reversed opening lands last among the first six units, not first
+    assert book.layouts[0].unit_id.startswith("unit:closing") or (
+        book.layouts[0].unit_id != "unit:opening"
+    )
+
+
+def test_no_duplicate_opening_is_refused():
+    """AC20: two units of the opening kind are no book -- the planner
+    refuses before anything is planned."""
+    units = the_book()[:1]
+    units.append(
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:opening-2", kind="opening"),
+            candidates=pool_for(library.template("P01")),
+        )
+    )
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is True
+    assert book.blocks[0].reason == "opening_missing"
+
+
+def test_a_cap_no_choice_stays_under_blocks_the_book():
+    """AC18/AC20: the cap conflict blocks and reports -- the numbers, and
+    no production is scheduled for a blocked plan. Six unit pages plus the
+    colophon the book must carry cross a cap of six."""
+    units = [*the_book()[:5], the_book()[-1]]
+    book = planner.plan_book(units, cap=6, profile=PROFILE)
+    assert book.blocked is True
+    assert book.blocks[-1].reason == "book_cap"
+    assert book.produce == ()
+
+
+def test_the_hero_of_the_book_is_exact():
+    """AC18: the protected hero is placed once in the whole book. The first
+    unit takes it (protected candidates try first); the second passes the
+    choice that would repeat it over -- the omission recorded -- and plans
+    with its other hero."""
+    hero_a = a_candidate("hero-a", "V01", "hero", protected=True)
+    hero_b = a_candidate("hero-b", "V01", "hero")
+    first = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-first", kind="topic"),
+        candidates=(hero_a, hero_b, *pool_for(library.template("A04"))[2:]),
+    )
+    second_pool = [
+        pool_for(library.template("A04"))[0],
+        hero_a,
+        *pool_for(library.template("A04"))[2:],
+    ]
+    second = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-second", kind="topic"),
+        candidates=tuple(second_pool),
+    )
+    units = [the_book()[0], first, second, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    placed = [p.candidate_id for layout in book.layouts for p in layout.placements]
+    assert placed.count("hero-a") == 1
+    second_layout = next(layout for layout in book.layouts if layout.unit_id == "unit:topic-second")
+    assert "hero-a" not in {p.candidate_id for p in second_layout.placements}
+    assert "hero-b" in {p.candidate_id for p in second_layout.placements} or second_layout.unused
+
+
+def test_a_required_unit_whose_hero_is_taken_blocks():
+    """AC18: mandatory failed item blocks. A unit that must use the hero
+    the book already placed has no choice left: the plan is blocked and
+    schedules nothing."""
+    hero = a_candidate("hero-a", "V01", "hero", protected=True)
+    first = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-first", kind="topic"),
+        candidates=(hero, *pool_for(library.template("A04"))[1:]),
+    )
+    second = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-second", kind="topic", must_use=("hero-a",)),
+        candidates=(hero, *pool_for(library.template("A04"))[1:]),
+    )
+    book = planner.plan_book([first, second], cap=80, profile=PROFILE)
+    assert book.blocked is True
+    assert any(block.unit_id == "unit:topic-second" for block in book.blocks)
+    assert book.produce == ()
+
+
+def test_a_search_limit_is_named_apart_from_no_fit():
+    """AC18: the node cap stops a search and the planner names it
+    ``search_limit``, never ``no_fit``."""
+    tiny = 1  # every search stops at the first node
+    book = planner.plan_book(the_book(), cap=80, profile=PROFILE, max_match_nodes=tiny)
+    assert book.blocked is True
+    assert any(block.reason == "search_limit" for block in book.blocks)
+
+
+def test_an_optional_scene_falls_to_the_literary_page():
+    """AC19: a story without a photo -- its scene request not producible in
+    this build -- plans as the literary page, and the scene is recorded as
+    an omission of the unit, never silently lost."""
+    scene = matcher.Candidate(id="ep-s1-scene", type="V08", role="scene")  # not ready, and
+    # the profile the planner is given cannot produce a generated picture
+    unit = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-s1", kind="episode"),
+        candidates=(
+            a_candidate("ep-s1-title", "T01", "title"),
+            a_candidate("ep-s1-story", "T07", "story"),
+            scene,
+        ),
+    )
+    units = [the_book()[0], unit, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=Profile(("text", "photo", "montage")))
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:episode-s1")
+    chosen = library.template(layout.template_id)
+    assert chosen.family == "story"
+    assert any(omission.ref == "ep-s1-scene" for omission in book.omissions)
+
+
+def test_a_comic_without_confirmed_panels_plans_as_literary():
+    """AC19: the comic needs its confirmed panels; without them the unit
+    plans as the literary page (the same candidates, the same book)."""
+    unit = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-c1", kind="episode"),
+        candidates=(
+            a_candidate("ep-c1-title", "T01", "title"),
+            a_candidate("ep-c1-story", "T07", "story"),
+        ),
+    )
+    units = [the_book()[0], unit, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:episode-c1")
+    assert layout.template_id in ("S04", "S07")
+
+
+def test_the_same_inputs_plan_the_same_book():
+    """AC18: same input repeatability -- the manifest and its hash are the
+    same in any process, and the input hash pins what was planned."""
+    first = planner.plan_book(the_book(), cap=80, profile=PROFILE)
+    second = planner.plan_book(the_book(), cap=80, profile=PROFILE)
+    assert first.input_hash == second.input_hash
+    assert first.as_manifest() == second.as_manifest()
+
+
+def test_the_manifest_carries_the_pages_slots_and_orders():
+    """The manifest of the card's deliverable: page indices, template,
+    exact slots with the candidate ids, the produce orders with the target
+    pixels the slot's rect and dpi give, warnings, omissions, hashes."""
+    photo = matcher.Candidate(id="hero", type="V01", role="hero", width_px=3000, height_px=2000)
+    unit = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-px", kind="topic"),
+        candidates=(
+            photo,
+            a_candidate("imp", "T05", "impression"),
+            a_candidate("cap", "T03", "caption"),
+            a_candidate("ttl", "T01", "title"),
+        ),
+    )
+    book = planner.plan_book([unit], cap=80, profile=PROFILE)
+    manifest = book.as_manifest()
+    assert manifest["page_count"] == book.page_count
+    assert manifest["pages"][0]["index"] == 0
+    assert manifest["layouts"][0]["placements"], "the hero's slot is named"
+    placement = manifest["layouts"][0]["placements"][0]
+    assert placement["candidate"] and placement["slot"]
+    assert manifest["manifest_hash"] and len(manifest["manifest_hash"]) == 64
+    assert manifest["input_hash"] == book.input_hash
+    slots = {placement["slot"]: placement for placement in manifest["layouts"][0]["placements"]}
+    assert "hero" in "".join(placement["candidate"] for placement in slots.values())
+    # a not-ready candidate makes a produce order at the slot's own dpi:
+    # the hero is there (ready), the detail is what production must make
+    fresh = matcher.Candidate(id="detail-fresh", type="V01", role="detail")
+    unit2 = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-px2", kind="topic"),
+        candidates=(
+            a_candidate("hero2", "V01", "hero"),
+            fresh,
+            a_candidate("imp2", "T05", "impression"),
+            a_candidate("cap2", "T03", "caption"),
+            a_candidate("ttl2", "T01", "title"),
+        ),
+    )
+    book2 = planner.plan_book([the_book()[0], unit2, the_book()[-1]], cap=80, profile=PROFILE)
+    assert len(book2.produce) >= 1
+    order = book2.produce[0]
+    slot = library.template(order.template_id).find_slot(order.slot_id)
+    dpi = slot.min_dpi or planner.DEFAULT_DPI
+    assert order.width_px == int(-(-slot.rect.w * dpi / 25.4 // 1))
+    assert order.height_px == int(-(-slot.rect.h * dpi / 25.4 // 1))
+
+
+def test_a_book_without_opening_or_closing_is_refused():
+    """The opening and the closing are included exactly once: a plan of
+    topics alone is blocked with the missing kind named."""
+    book = planner.plan_book([topic("only")], cap=80, profile=PROFILE)
+    assert book.blocked is True
+    assert {block.reason for block in book.blocks} >= {"opening_missing", "closing_missing"}

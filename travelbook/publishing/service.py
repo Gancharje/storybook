@@ -1,0 +1,289 @@
+"""The layout service: the plan in force becomes the book's layout, once.
+
+``prepare_layout`` reads the editorial plan in force, assembles the planner's
+units from the records that exist -- the visual requests of the catalog
+(``catalog.ComponentRequest`` rows of this revision), the written texts of
+the manuscript (ready components), the protected references of the plan --
+runs the pure planner (``travelbook.publishing.planner``) and stores the
+manifest (``publishing.BookPlan``). One editorial plan is laid out once: a
+redelivered job, or a second ask, is answered from the stored row without
+planning again.
+
+What is produced is decided here and only here: for every placement the
+chosen layout asks for and no component fills, the production of the
+component is scheduled through the artwork's own door
+(``artwork.production.schedule``), at the target pixels the slot's rect and
+its ``min_dpi`` give. A blocked plan schedules nothing: a layout no output
+can satisfy is a fact before a paid call, not after (check first, pay
+second). A blocked plan is what a bounded L5 replan repairs -- and the
+budget of the replans is enforced here: the specification allows one global
+replan per revision (``settings.L5_MAX_REPLANS``), so a plan numbered past
+the first plus the replans is refused the layout, with the conflict named,
+not silently replanned again.
+
+The unit's candidates that the layout leaves out are recorded in the
+manifest's omissions -- an omitted optional item is a recorded fact, never
+a silent loss (spec/01: "record omissions + reasons").
+
+The script of the book (``latin`` or ``cyrillic``, the calibration
+``capacity`` measures with) travels in the job's payload: the caller that
+knows the language of the trip names it; the default is ``latin``. The
+language plumbing of the flow is the integration round's to wire.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from django.conf import settings
+from django.db import transaction
+
+from travelbook.artwork import capabilities
+from travelbook.catalog.models import Component, ComponentRequest
+from travelbook.core import refs as core_refs
+from travelbook.core.errors import ApiError, conflict
+from travelbook.core.refs import Ref
+from travelbook.editorial import services as editorial
+from travelbook.editorial.models import Manuscript
+from travelbook.jobs.interface import Job
+from travelbook.publishing import matcher, planner
+from travelbook.publishing.models import BookPlan
+
+OPERATION = "prepare_layout"
+
+# The priority of a request, as the matcher sorts it (higher first).
+_PRIORITY = {"high": 2, "normal": 1, "low": 0}
+
+
+def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, ...]:
+    """The planner's units of one editorial plan, in the plan's own order.
+
+    The candidates of a unit are the visual requests its plan names (the
+    catalog's rows of this revision; a request the catalog does not have is
+    simply no candidate -- its absence is a fact of the records, and the
+    unit plans from what exists) and the written texts of the manuscript
+    (ready components). A candidate the plan protects is marked protected:
+    tried first everywhere it fits, exact across the book.
+    """
+    ordered = editorial.ordered_units(plan)
+    requests = {
+        str(row.id): row
+        for row in ComponentRequest.objects.filter(trip_id=plan.trip_id, revision=plan.revision)
+    }
+    components = {
+        row.request_id: row
+        for row in Component.objects.filter(
+            request__trip_id=plan.trip_id, request__revision=plan.revision
+        )
+    }
+    written = _written_blocks(plan)
+    planned: list[planner.PlannedUnit] = []
+    for unit in ordered:
+        story = unit.scope_ref if unit.scope_ref.startswith("memory:") else None
+        candidates = []
+        for ref_text in unit.visual_request_refs:
+            row = requests.get(_ident_of(ref_text))
+            if row is None:
+                continue
+            component = components.get(row.id)
+            ready = component is not None
+            width = height = None
+            if ready and _is_raster(row.type):
+                width, height = _pixel_size(row)
+                if width is None or height is None:
+                    # A raster whose source size nothing can say is planned
+                    # as producible, never as ready with a guessed size.
+                    ready = False
+                    component = None
+            candidates.append(
+                matcher.Candidate(
+                    id=ref_text,
+                    type=row.type,
+                    role=row.role,
+                    subject=row.subject_ref,
+                    scope=row.scope_ref,
+                    story=story,
+                    ready=ready,
+                    priority=_PRIORITY.get(row.priority, 1),
+                    protected=ref_text in unit.protected_refs,
+                    width_px=width,
+                    height_px=height,
+                )
+            )
+        for component, request in written.get(str(unit.id), ()):
+            candidates.append(
+                matcher.Candidate(
+                    id=f"component:{component.id}",
+                    type=component.type,
+                    role=component.role,
+                    subject=request.subject_ref,
+                    scope=request.scope_ref,
+                    story=story,
+                    ready=True,
+                    text=component.text,
+                    protected=f"component:{component.id}" in unit.protected_refs,
+                )
+            )
+        must_use = tuple(candidate.id for candidate in candidates if candidate.protected)
+        planned.append(
+            planner.PlannedUnit(
+                unit=matcher.Unit(
+                    id=f"unit:{unit.id}",
+                    kind=unit.kind,
+                    script=script,
+                    must_use=must_use,
+                ),
+                candidates=tuple(candidates),
+                exact=frozenset(must_use),
+            )
+        )
+    return tuple(planned)
+
+
+def _written_blocks(plan) -> dict[str, list]:
+    """The written texts of a plan, by the unit's id: the newest manuscript
+    of each unit and the components its blocks were made into."""
+    found: dict[str, list] = {}
+    newest = Manuscript.objects.filter(unit__plan=plan, superseded_by__isnull=True).select_related(
+        "unit"
+    )
+    for manuscript in newest:
+        rows = []
+        for block in manuscript.blocks.select_related("component", "component__request").order_by(
+            "order"
+        ):
+            component = block.component
+            if component is not None and component.text:
+                rows.append((component, component.request))
+        found[str(manuscript.unit_id)] = rows
+    return found
+
+
+def _ident_of(ref_text: str) -> str:
+    try:
+        return Ref.parse(ref_text).id
+    except ValueError:
+        return ref_text.partition(":")[2]
+
+
+def _is_raster(component_type: str) -> bool:
+    from travelbook.publishing import library
+
+    return library.slot_kind(component_type) == "raster"
+
+
+def _pixel_size(request: ComponentRequest) -> tuple[int | None, int | None]:
+    """The pixels a ready raster's source has: the oriented proxy of the
+    photo the request names (``asset`` records carry width and height)."""
+    for value in (request.subject_ref, *request.payload.get("asset_ids", ())):
+        try:
+            ref = Ref.parse(value)
+        except ValueError:
+            continue
+        if ref.kind != "asset":
+            continue
+        outcome = core_refs.resolve(request.trip_id, ref)
+        record = outcome.record if outcome.ok else None
+        width, height = getattr(record, "width", None), getattr(record, "height", None)
+        if type(width) is int and type(height) is int and min(width, height) >= 1:
+            return width, height
+    return (None, None)
+
+
+def replan_budget_used(plan_number: int) -> bool:
+    """Whether a plan numbered ``plan_number`` is past the revision's
+    replan budget: the first plan plus ``settings.L5_MAX_REPLANS`` (spec/01,
+    "Editorial and production": one global replan per revision)."""
+    return plan_number > settings.L5_MAX_REPLANS + 1
+
+
+@transaction.atomic
+def prepare_layout(
+    trip,
+    *,
+    script: str = "latin",
+    cap: int | None = None,
+    even_pages: bool = True,
+    job_id=None,
+) -> BookPlan:
+    """The layout of the plan in force, stored once. The row is made before
+    any production is scheduled: the manifest is the record of what was
+    chosen, and the jobs go out at its commit."""
+    plan = editorial.current_plan(trip)
+    if plan is None:
+        raise ApiError(
+            "invalid_input",
+            "The trip has no literary plan in force; the layout cannot be planned.",
+            422,
+            retryable=False,
+        )
+    revision_number = trip.current_revision
+    if plan.revision.number != revision_number:
+        raise conflict(
+            "The plan in force was made for another revision than the one in force.",
+            {"revision": revision_number, "plan_revision": plan.revision.number},
+        )
+    if replan_budget_used(plan.number):
+        # One global replan per revision (spec/01, "Editorial and
+        # production"); the budget of the flow is enforced here, where a
+        # replan would otherwise be silent.
+        raise conflict(
+            "The replan budget of the revision is used up; the layout is not planned again.",
+            {"plan_number": plan.number, "max_replans": settings.L5_MAX_REPLANS},
+        )
+    earlier = BookPlan.objects.filter(plan=plan).first()
+    if earlier is not None:
+        return earlier
+    units = planned_units(plan, script=script)
+    book = planner.plan_book(
+        units,
+        cap=cap if cap is not None else settings.MAX_BOOK_PAGES,
+        profile=capabilities.current(),
+        even_pages=even_pages,
+    )
+    manifest = book.as_manifest()
+    row = BookPlan.objects.create(
+        trip=trip,
+        revision=plan.revision,
+        plan=plan,
+        job_id=job_id,
+        page_count=book.page_count,
+        blocked=book.blocked,
+        input_hash=book.input_hash,
+        manifest_hash=manifest["manifest_hash"],
+        manifest=manifest,
+    )
+    if not book.blocked:
+        _schedule_produce(trip, plan, book)
+    return row
+
+
+def _schedule_produce(trip, plan, book: planner.BookPlan) -> None:
+    """The production of every not-ready placement, through the artwork's
+    own door. The requests are read again by id: the manifest names what
+    was chosen, the catalog holds the rows."""
+    from travelbook.artwork import production
+
+    rows = {
+        str(row.id): row
+        for row in ComponentRequest.objects.filter(trip_id=trip.pk, revision=plan.revision)
+    }
+    for order in book.produce:
+        row = rows.get(_ident_of(order.candidate_id))
+        if row is None:
+            continue
+        production.schedule(trip, row, (order.width_px, order.height_px))
+
+
+def handle(job: Job) -> dict[str, Any]:
+    """The handler of the ``prepare_layout`` operation: one job lays out one
+    plan. A job delivered twice is answered from the stored row (its
+    manifest), without planning again."""
+    payload = job.payload if isinstance(job.payload, Mapping) else {}
+    script = payload.get("script") or "latin"
+    row = prepare_layout(job.trip, script=script, job_id=job.id)
+    return row.manifest
+
+
+__all__ = ["OPERATION", "handle", "planned_units", "prepare_layout", "replan_budget_used"]

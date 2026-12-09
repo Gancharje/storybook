@@ -17,3 +17,9 @@ class PublishingConfig(AppConfig):
         from travelbook.publishing import library
 
         library.templates()
+        # The layout of the plan in force is one operation of the job runner
+        # (``travelbook.jobs.registry``): the worker asks here for the
+        # handler when it claims a job of the operation.
+        from travelbook.publishing import jobs
+
+        jobs.register()
