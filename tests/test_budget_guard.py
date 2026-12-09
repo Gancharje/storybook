@@ -434,15 +434,14 @@ def test_a_figure_that_is_not_finite_or_is_negative_is_unreadable(caps):
         call = row()
         guard.reserve(call)
         ModelCall.objects.filter(pk=call.pk).delete()  # the mapping is all the guard reads
+        held_before = budget.current().unknown_usd
 
         guard.settle(call, {"status": "succeeded", "cost_known": True, "actual_cost_usd": figure})
 
         ledger = budget.current()
-        assert (ledger.reserved_usd, ledger.unknown_usd, ledger.spent_usd) == (
-            0,
-            D("0.125"),
-            0,
-        )
+        assert (ledger.reserved_usd, ledger.spent_usd) == (0, 0)
+        # What it held stays charged, as unknown: one more hold of 0.125.
+        assert ledger.unknown_usd == held_before + D("0.125")
         assert ledger.frozen is False
 
 
