@@ -27,6 +27,7 @@ import contextlib
 import io
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from django.conf import settings
 from django.db import connection
@@ -48,6 +49,7 @@ from travelbook.gateway.interface import (
     response_format,
 )
 from travelbook.jobs import registry
+from travelbook.jobs import services as jobs_services
 from travelbook.jobs.interface import Handler, Job
 from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.knowledge import analysis, l1, services
@@ -61,6 +63,9 @@ OPERATION = "l1"
 BARRIER_OPERATION = "l1_barrier"
 # Where the payload of a job names its photo: ``{"asset_ref": "asset:<id>"}``.
 ASSET_KEY = "asset_ref"
+# Where the answer the model gave is kept with the job (``jobs.services.
+# checkpoint``) until the handler commits it: the key under ``job.result``.
+ANSWER_KEY = "l1_answer"
 
 IMAGE_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 # How many problems of a refused output a kept failure names.
@@ -260,6 +265,34 @@ def _result(asset_ref: str, applied: analysis.Applied) -> dict[str, Any]:
     }
 
 
+def _checkpointed_answer(
+    job: Job, asset_ref: str, sent: str, versions: l1.Versions
+) -> tuple[dict[str, Any], str] | None:
+    """What an earlier attempt of this job kept before it stopped
+    (``ANSWER_KEY`` under ``job.result``): the answer the model gave for this
+    same input, under these same versions -- the photo, the hash of what was
+    sent, the model, the prompt and the configuration. ``None`` when nothing
+    was kept, or what was kept is of another input or other versions: a new
+    prompt or model analyses the photo again."""
+    kept = job.result or {}
+    recorded = kept.get(ANSWER_KEY) if isinstance(kept, Mapping) else None
+    if not isinstance(recorded, Mapping):
+        return None
+    for key, expected in (
+        ("asset_ref", asset_ref),
+        ("input_hash", sent),
+        ("model_id", versions.model_id),
+        ("prompt_version", versions.prompt_version),
+        ("config_version", versions.config_version),
+    ):
+        if recorded.get(key) != expected:
+            return None
+    answer, call = recorded.get("answer"), recorded.get("model_call_id")
+    if not isinstance(answer, Mapping) or not isinstance(call, str):
+        return None
+    return dict(answer), call
+
+
 def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
     """The handler of the job that analyses one photo.
 
@@ -282,7 +315,10 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     The logical call is asked inside the gateway's ``response_format`` frame
     for bare JSON (``JSON_OUTPUT``; the live probe of 2026-12-09): the
     provider answers fenced Markdown without it, and the parser refuses what
-    it cannot read.
+    it cannot read. The answer the model gave is checkpointed with the job
+    (``jobs.services.checkpoint``) before it is committed, so that a
+    redelivery after a crash between the call and the commit asks the model
+    nothing again -- it commits the kept answer (M6).
     """
     if model_id is not None and not str(model_id).strip():
         raise ValueError("the model id of the analysis is blank")
@@ -330,6 +366,31 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             )
             sent = l1.input_hash(prompt)
 
+            # What an earlier attempt of this job kept before it stopped: the
+            # answer the model gave for this same input. It is committed here,
+            # and the model is not asked again for it -- the call was paid
+            # once, and the answer must not be lost to a crash (M6 of the live
+            # probe of 2026-12-09). The validator runs first, read-only, as it
+            # would have before the call.
+            kept = _checkpointed_answer(job, asset_ref, sent, versions)
+            if kept is not None:
+                data, call = kept
+                if not make_validator(trip, revision.number, asset_ref)(data):
+                    applied = analysis.accept(
+                        trip,
+                        data,
+                        asset_ref=asset_ref,
+                        content_hash=content_hash,
+                        model_call_id=UUID(call),
+                        model_id=versions.model_id,
+                        prompt_version=versions.prompt_version,
+                        config_version=versions.config_version,
+                        input_hash=sent,
+                        attempt=job.attempts,
+                        expected_revision=job.revision,
+                    )
+                    return _result(asset_ref, applied)
+
             def still_held(job: Job) -> None:
                 # Run by the completer before every attempt, the repair
                 # included: the same read the handler opened with, so that a
@@ -346,6 +407,27 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     schema=l1.SCHEMA,
                     validate=make_validator(trip, revision.number, asset_ref),
                     still_held=still_held,
+                )
+            if job.lease_owner:
+                # The answer is paid for; keep it with the job before anything
+                # is committed, fenced by the lease the claim gave this
+                # worker: a redelivery after a crash between here and the
+                # commit finds it and commits it -- no second call, and no
+                # accepted key left waiting for a person (M6). A job nobody
+                # claimed has no fence to write under.
+                jobs_services.checkpoint(
+                    job,
+                    {
+                        ANSWER_KEY: {
+                            "asset_ref": asset_ref,
+                            "input_hash": sent,
+                            "model_call_id": str(answer.model_call_id),
+                            "model_id": versions.model_id,
+                            "prompt_version": versions.prompt_version,
+                            "config_version": versions.config_version,
+                            "answer": answer.data,
+                        }
+                    },
                 )
             applied = analysis.accept(
                 trip,
@@ -474,6 +556,7 @@ def register() -> None:
 
 
 __all__ = [
+    "ANSWER_KEY",
     "ASSET_KEY",
     "BARRIER_OPERATION",
     "JSON_OUTPUT",

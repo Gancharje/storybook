@@ -14,10 +14,12 @@ import copy
 import json
 import threading
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from django.conf import settings
 from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
@@ -761,6 +763,56 @@ def test_the_l1_call_is_asked_in_the_json_output_format_on_every_attempt(two_pho
     asked = {"type": "json_object"}
     assert script.requests[0].response_format == asked
     assert script.requests[1].response_format == asked
+    assert PhotoAnalysis.objects.get(trip=trip).status == ACCEPTED
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1="google:gemma@4-31b")
+def test_a_redelivery_after_a_crash_between_the_call_and_the_commit_asks_once(
+    two_photos, trip, monkeypatch
+):
+    """(M6 of the live probe of 2026-12-09) The handler checkpoints the
+    completer's accepted answer before it commits it. A worker that dies in
+    between -- here the writer is made to raise once, past the checkpoint --
+    leaves the job running on a lease that runs out; the reconciler queues it
+    again and the message reaches a worker: the redelivery commits the kept
+    answer. The transport is asked once and only once, and no accepted key is
+    left for a person to free with budget_accept."""
+    from travelbook.jobs import reconcile
+    from travelbook.jobs import registry as job_registry
+
+    script = Scripted(answer(L1_TEXT, usage=Usage(2270, 500)))
+    monkeypatch.setattr(
+        job_registry, "_handlers", {"l1": l1_job.make_handler(make_completer(transport=script))}
+    )
+    job = Job.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l1",
+        input_hash="0" * 64,
+        payload={"asset_ref": P01},
+        max_attempts=3,
+    )
+
+    real_accept = analysis.accept
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt  # the worker died between the call and the commit
+
+    monkeypatch.setattr(analysis, "accept", crash)
+    with pytest.raises(KeyboardInterrupt):
+        runner.execute(str(job.pk))
+    assert len(script.requests) == 1
+    assert PhotoAnalysis.objects.count() == 0
+
+    # The lease ran out; the reconciler gives the job to a worker again. Here
+    # the message is delivered eagerly, in this process.
+    monkeypatch.setattr(analysis, "accept", real_accept)
+    moment = timezone.now() + timedelta(seconds=settings.JOBS_LEASE_SECONDS + 1)
+    assert reconcile.reconcile(now=moment)["requeued"] == 1
+
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.attempts) == (Status.SUCCEEDED, 2)
+    assert len(script.requests) == 1  # the model was asked once, and only once
     assert PhotoAnalysis.objects.get(trip=trip).status == ACCEPTED
 
 

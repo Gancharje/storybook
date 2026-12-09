@@ -255,6 +255,12 @@ class Task:
     revision: int = 1
     attempts: int = 1
     id: uuid.UUID = field(default_factory=uuid.uuid4)
+    # The rest of the interface: what an earlier attempt kept (nothing here --
+    # a redelivery is tested against a real row), and the lease of the worker
+    # that holds the job (no worker holds a stand-in, so nothing of it is
+    # checkpointed).
+    result: dict = field(default_factory=dict)
+    lease_owner: str = ""
 
     @property
     def payload(self) -> dict:
