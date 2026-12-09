@@ -509,8 +509,9 @@ class HelperTests(unittest.TestCase):
         self.assertIs(started, process)
         options = popen.call_args.kwargs
         self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertEqual(Path(options["stdout"].name), data_dir / pg_cluster.LOG_NAME)
         self.assertEqual(options["stdout"].mode, "ab")  # the log file, and nothing else
-        self.assertIs(options["stderr"], subprocess.STDOUT)
+        self.assertEqual(options["stderr"], subprocess.STDOUT)
         self.assertTrue(options["close_fds"])
         flags = options["creationflags"]
         self.assertEqual(flags, subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
