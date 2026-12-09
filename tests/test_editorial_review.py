@@ -86,14 +86,20 @@ def write_the(book, *, one_by_one=False, **others: dict) -> None:
         write_handler(completer, build)(written.stand_in_job(book.trip, {"unit_ref": ref}))
 
 
-def hand_said(book, text: str, *, unit: str = "u02", block: int = 1) -> None:
+def hand_said(where, text: str, *, unit: str = "u02", block: int = 1) -> None:
     """One block's words, put into the stored row by hand: the writer refuses
     an invented quotation at the write (its check of the quoted passages), and
     the review must still see one when a stored row holds it. The unit is
     written as the handoff wrote it, and then the words of the block are
     replaced; nothing else of the row moves -- the sources it cites stay the
-    ones it stored."""
-    stored = Manuscript.objects.get(unit=book.unit(unit), superseded_by__isnull=True)
+    ones it stored. ``where`` is the book of the fixtures or what a flow holds
+    (its ``trip`` and its plan in force)."""
+    if hasattr(where, "unit"):
+        unit_row, trip = where.unit(unit), where.trip
+    else:
+        trip = where.trip
+        unit_row = services.ordered_units(services.current_plan(trip))[int(unit[1:]) - 1]
+    stored = Manuscript.objects.get(unit=unit_row, superseded_by__isnull=True)
     row = stored.blocks.get(order=block)
     row.component.text = text
     row.component.save(update_fields=["text"])
