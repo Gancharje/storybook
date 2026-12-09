@@ -21,6 +21,7 @@ PR-20) and the generated types of PR-22 (V02, V03, V04 among them).
 """
 
 import re
+from itertools import pairwise
 
 import pytest
 
@@ -361,7 +362,10 @@ def test_every_choice_spans_its_page_without_a_blank_band():
     slots of every choice of every new page begin at or above the stated
     top (21mm; the header strip of A08 reaches 14) and run to at least the
     stated bottom (214mm), and no horizontal band of more than the stated
-    20mm inside that span is left without a slot."""
+    20mm inside that span is left without a slot. It measures the slot
+    rectangles of the library -- the authored geometry --, not rendered
+    content; the printed page is the production renderer's proof (PR-28,
+    the fourth round's D5)."""
     TOP, BOTTOM, LARGEST_BAND = 21.0, 214.0, 20.0
     for template, variant_id in choices():
         if template.id not in NEW_IDS:
@@ -778,11 +782,13 @@ def test_a_full_topic_of_hero_impression_details_and_captions_is_reachable_by_ro
 
 @pytest.mark.parametrize("template_id", NEW_IDS)
 def test_a_text_slot_holds_its_role_contract_minimum_measured(template_id):
-    """M3: the floor is the role's contract minimum, parsed from the
-    catalogue's ``format_geometry`` of the types the slot accepts, and the
-    lines are measured per script through PR-23's estimate. The most
-    demanding accepted type's full range is sampled where it matters, in
-    the test below."""
+    """M3: the floor is read per slot for the slot's own type -- the most
+    demanding contract minimum among the types the slot accepts, parsed
+    from the catalogue's ``format_geometry`` -- and the lines are measured
+    per script through PR-23's estimate. The fourth round's D3: the ``min``
+    this test took before left the floor at one line for every slot that
+    accepts a one-line type. The most demanding accepted type's full range
+    is sampled where it matters, in the test below."""
     for slot in library.template(template_id).page().slots:
         if not slot.is_text:
             continue
@@ -791,7 +797,7 @@ def test_a_text_slot_holds_its_role_contract_minimum_measured(template_id):
         if not minimums:
             continue  # budget types only: the pins below carry the numbers
         found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
-        assert found.lines >= min(minimums), (template_id, slot.id, found, min(minimums))
+        assert found.lines >= max(minimums), (template_id, slot.id, found, max(minimums))
 
 
 def test_the_narrowest_caption_slot_holds_its_full_contract_range():
@@ -803,7 +809,23 @@ def test_the_narrowest_caption_slot_holds_its_full_contract_range():
     assert slot.pairs == (("T03", "caption"), ("T04", "caption"), ("T05", "caption"))
     found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
     assert found.lines >= 3  # T04: 1–3 строки
-    assert found.characters >= 65  # three lines of the Cyrillic estimate
+    # the origin of 65 (the fourth round's D3): the Cyrillic estimate gives
+    # 20 characters a line at this 48 mm and the pinned caption size -- the
+    # slot measures 100 over the five lines it holds -- so T04's three lines
+    # are 60, and the pin keeps a margin above them
+    assert found.characters >= 65
+
+
+def test_v02s_caption_bands_hold_two_lines_against_t04s_three():
+    """D3, the named shortfall, asserted: T04's contract range runs to three
+    lines, and V02's caption bands (12 mm) hold exactly two. The A04 sample
+    above holds the full range; V02's bands do not, and the deficit is
+    pinned here and recorded in ADR-0053, not papered over."""
+    for slot_id in ("p1w_cap", "p2w_cap", "p1_cap", "p2_cap", "p3w_cap", "p3_cap", "p4_cap"):
+        slot = library.template("V02").slot(slot_id)
+        assert slot.rect.h == 12.0, (slot_id, slot.rect)
+        found = capacity.capacity(library.text_spec(slot, slot.style), script="cyrillic")
+        assert found.lines == 2, (slot_id, found)
 
 
 @pytest.mark.parametrize(
@@ -852,16 +874,54 @@ def choice_signature(template, variant_id):
     )
 
 
+# The bound of the amended D2, square millimetres: a pure-subset choice
+# stays a distinct usable layout while the area it leaves uncovered is at
+# most this. Its origin: the largest block a template of this library omits
+# by design is A07's meta block in `no_meta` -- 52 x 20 mm = 1,040 mm2 --
+# and the bound is that block rounded up to a 60 x 20 one.
+UNCOVERED_AREA_BOUND_MM2 = 1200.0
+
+
+def uncovered_area(larger_slots, smaller_slots):
+    """The 2D area the larger choice's slots cover and the smaller choice's
+    do not: the union of the other variant's slots minus this variant's
+    slots, in square millimetres (the amended D2). Exact: the cells between
+    the larger choice's slot edges are counted whole, and a cell centre can
+    only sit strictly inside or strictly outside a rectangle."""
+    big = [slot.rect for slot in larger_slots]
+    small = [slot.rect for slot in smaller_slots]
+    xs = sorted({value for rect in big for value in (rect.x, rect.right)})
+    ys = sorted({value for rect in big for value in (rect.y, rect.bottom)})
+    found = 0.0
+    for x0, x1 in pairwise(xs):
+        for y0, y1 in pairwise(ys):
+            middle_x, middle_y = (x0 + x1) / 2, (y0 + y1) / 2
+            in_big = any(
+                rect.x <= middle_x <= rect.right and rect.y <= middle_y <= rect.bottom
+                for rect in big
+            )
+            in_small = any(
+                rect.x <= middle_x <= rect.right and rect.y <= middle_y <= rect.bottom
+                for rect in small
+            )
+            if in_big and not in_small:
+                found += (x1 - x0) * (y1 - y0)
+    return found
+
+
 def distinctness_problems(records):
     """The distinctness rule of PR-24 over the given records, per page since
     the review's second round (G2): no two choices of one record share the
     geometry of every page, and where one choice is a subset of another ON
     A PAGE, the slots it omits there must be covered by the bands of the
     slots it keeps on that page (a subset that leaves the omitted band
-    uncovered pads the count and is refused). Since PR-25 a choice with no
-    slots is a padding page (the schema names ``slots: []`` a padding
-    choice): it is skipped here -- it covers nothing, so it can neither
-    collide with a geometry nor pad the count."""
+    uncovered pads the count and is refused), and the area the removal
+    leaves uncovered on that page must stay at most the bound (the amended
+    D2, measured in 2D -- the union of the other choice's slots minus this
+    choice's; the message names the variant, that area and the bound).
+    Since PR-25 a choice with no slots is a padding page (the schema names
+    ``slots: []`` a padding choice): it is skipped here -- it covers
+    nothing, so it can neither collide with a geometry nor pad the count."""
     found = []
     for template in records:
         page_sets: dict[str, dict[int, set]] = {}
@@ -895,7 +955,9 @@ def distinctness_problems(records):
                         continue
                     # a pure removal on this page: the omitted slots must be
                     # covered by the bands of the slots the smaller choice
-                    # keeps on the same page
+                    # keeps on the same page (G2), and what the removal
+                    # leaves uncovered there must stay at most the bound
+                    # (the amended D2, in 2D)
                     smaller_slots = page_slots[smaller][page]
                     larger_slots = page_slots[larger][page]
                     smaller_tuples = page_sets[smaller][page]
@@ -905,6 +967,11 @@ def distinctness_problems(records):
                         for slot in larger_slots
                         if geometry_signature([slot]) not in smaller_tuples
                     ]
+                    uncovered = uncovered_area(larger_slots, smaller_slots)
+                    if uncovered > UNCOVERED_AREA_BOUND_MM2:
+                        found.append(
+                            (template.id, smaller, larger, uncovered, UNCOVERED_AREA_BOUND_MM2)
+                        )
                     for slot in removed:
                         rect = slot.rect
                         if not any(low <= rect.y and rect.bottom <= high for low, high in covered):
@@ -957,3 +1024,86 @@ def test_a_subset_variant_of_a05_is_rejected_by_the_distinctness_rule(tmp_path):
     assert library.problems([path]) == ()  # the loader alone would take it
     found = distinctness_problems(library.load([path]).templates.values())
     assert found and found[0][0] == "F81" and "bare" in found[0], found
+
+
+def test_a_variant_that_leaves_a_blank_column_is_not_a_distinct_layout(tmp_path):
+    """D2, the mutation: a variant whose slots leave a blank column is not a
+    distinct usable layout. A04 `bare` -- title, impression and hero --
+    leaves the column beside the hero that d1 and d1_caption fill in `full`;
+    the union of `full`'s slots minus `bare`'s is 4,512 mm2, over the bound,
+    and the rule's message names the variant, that area and the bound."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "A04.json").read_bytes())
+    document["id"] = "F87"
+    document["description"] = "SYNTHETIC TEST ONLY: A04 with a blank-column variant."
+    for slot in document["pages"][0]["slots"]:
+        slot["required"] = False  # the loader refuses a variant of required slots
+    document["variants"] = [
+        {"id": "bare", "slots": ["title", "impression", "hero"]},
+        {"id": "full", "slots": ["title", "impression", "hero", "d1", "d1_caption"]},
+    ]
+    path = tmp_path / "blank_column_a04.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()  # the loader alone would take it
+    found = distinctness_problems(library.load([path]).templates.values())
+    assert found and found[0][0] == "F87" and "bare" in found[0], found
+    assert found[0][3] == 4512.0 and found[0][4] == UNCOVERED_AREA_BOUND_MM2, found
+
+
+def test_no_meta_leaves_the_block_at_most_and_stays_a_distinct_layout():
+    """D2, the bound's own case: A07's `no_meta` omits the meta block,
+    52 x 20 mm = 1,040 mm2 of the `with_meta` area -- at most the bound, a
+    block the library omits by design -- so it stays a distinct usable
+    layout, and the rule finds nothing over the real library."""
+    template = library.template("A07")
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1040.0
+    )
+    assert UNCOVERED_AREA_BOUND_MM2 >= 1040.0  # the block is at most the bound
+    assert distinctness_problems([template]) == []
+
+
+def _a07_with_meta_rect(tmp_path, template_id, rect):
+    """A copy of A07 whose meta slot carries the given rect; the variants
+    stay `with_meta`/`no_meta`, so the copy is a pure-subset pair whose
+    uncovered area is exactly the meta block's own."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "A07.json").read_bytes())
+    document["id"] = template_id
+    document["description"] = "SYNTHETIC TEST ONLY: A07 with a resized meta block."
+    for slot in document["pages"][0]["slots"]:
+        if slot["id"] == "meta":
+            slot["rect_mm"] = list(rect)
+    path = tmp_path / f"{template_id.lower()}_meta.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()  # the loader alone would take it
+    return library.load([path]).templates[template_id]
+
+
+def test_a_block_just_under_the_bound_stays_a_distinct_layout(tmp_path):
+    """D2, under the bound: a meta block of 52 x 23 mm = 1,196 mm2 -- just
+    under the 1,200 mm2, clear of the note above and the hero beside it --
+    is at most the bound, so the choice stays."""
+    template = _a07_with_meta_rect(tmp_path, "F88", (114, 179, 52, 23))
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1196.0
+    )
+    assert distinctness_problems([template]) == []
+
+
+def test_a_block_just_over_the_bound_is_not_a_distinct_layout(tmp_path):
+    """D2, over the bound: a meta block of 52 x 24 mm = 1,248 mm2 -- just
+    over the 1,200 mm2 -- is not a distinct usable layout, and the rule's
+    message names the variant, that area and the bound."""
+    template = _a07_with_meta_rect(tmp_path, "F89", (114, 178, 52, 24))
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1248.0
+    )
+    found = distinctness_problems([template])
+    assert found and found[0][0] == "F89" and "no_meta" in found[0], found
+    assert found[0][3] == 1248.0 and found[0][4] == UNCOVERED_AREA_BOUND_MM2, found

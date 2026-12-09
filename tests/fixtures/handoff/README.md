@@ -35,3 +35,24 @@ ones marked PR-03 are run there.
 
 Never add a file to this directory that is not listed in that test. Never put
 a real person's text or a real photo here.
+
+## The `editorial/` folder — synthetic snapshots and plans of L5 (PR-16)
+
+`editorial/` holds the input and output fixtures of the L5 global literary
+plan, hand-written for the tests of PR-16 (`tests/test_editorial_plan.py`,
+`tests/test_editorial_input.py`, `tests/test_editorial_apply.py`). They are
+**synthetic test data** in the same sense as the examples above: not the
+output of a live model, and not anybody's memories, text or photos. Each
+snapshot says so itself, under the key `label`: `SYNTHETIC TEST ONLY`.
+
+- `sparse_snapshot.json` is the context of the handoff's own `l5_plan`
+  example read as the input of L5, so the handoff's example plan must be
+  accepted against it; `rich_snapshot.json` and `rich_plan.json` are a
+  second pair written for the richer cases (PE-13: two themes, a protected
+  hero, a protected story without a photo).
+- These files are **not** handoff copies: they are not listed in
+  `docs/handoff-baseline.sha256` and the baseline test does not scan this
+  folder. They may be edited as the tests evolve; a change to the handoff's
+  own examples above is not.
+
+Never put a real person's text or a real photo here either.

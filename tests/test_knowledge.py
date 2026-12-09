@@ -1075,10 +1075,7 @@ def test_only_a_text_request_takes_a_text(world, trip):
     assert add("x" * (catalog.TEXT_MAX_LENGTH + 1)) == (
         f"text: the text is longer than {catalog.TEXT_MAX_LENGTH} characters"
     )
-    assert (
-        add("текст\x00")
-        == "text: the text holds a control character or a character that cannot be stored"
-    )
+    assert add("текст\x00") == "text: the text holds U+0000, which cannot be kept as it was typed"
     assert add("text", {"producer": "L5", "prompt": "You are …"}) == (
         "provenance.'prompt' is not part of a provenance"
     )
