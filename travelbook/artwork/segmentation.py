@@ -309,12 +309,15 @@ def license_named(text: str) -> str | None:
         return "Apache-2.0"
     if lines[0].startswith("redistribution and use in source and binary forms"):
         # The clauses are looked for in the file with its whitespace
-        # collapsed: a license is wrapped however the writer wrapped it. The
-        # endorsement clause is the third's own; what marks the four-clause
-        # license is its advertising clause, and that is refused below -- it
-        # is not one this build may use.
+        # collapsed: a license is wrapped however the writer wrapped it. What
+        # marks the four-clause license is its advertising clause -- "all
+        # advertising materials mentioning", a phrase no clause of the
+        # three-clause license carries. The neither-the-name clause of the
+        # three-clause license ends with "without specific prior written
+        # permission" too, so that phrase names nothing. The advertising
+        # clause is refused below: it is not one this build may use.
         body = " ".join(" ".join(lines).split())
-        if "without specific prior written permission" in body:
+        if "all advertising materials mentioning" in body:
             return "BSD-4-Clause"
         if "neither the name of" in body:
             return "BSD-3-Clause"

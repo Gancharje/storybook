@@ -284,18 +284,32 @@ def test_a_license_is_read_from_what_its_file_says():
 
 
 def test_a_four_clause_license_is_read_as_what_it_is_and_refused():
-    """The advertising clause is the fourth clause: a file that carries it
+    """The advertising clause is the fourth's own: a file that carries it
     names BSD-4-Clause, and that is not a license this build may use. The
     clause is found whatever the wrapping: on one line, or wrapped in the
     middle of the sentence."""
-    four = P.BSD_3 + "without specific prior written permission.\n"
-    named = segmentation.license_named(four)
+    named = segmentation.license_named(P.BSD_4)
     assert named == "BSD-4-Clause" and named not in segmentation.ALLOWED_LICENSES
-    wrapped = P.BSD_3.replace(
-        "this software.",
-        "this software without\nspecific prior\nwritten permission.\n",
+    one_line = " ".join(P.BSD_4.split())
+    assert segmentation.license_named(one_line) == "BSD-4-Clause"
+    wrapped = P.BSD_4.replace(
+        "All advertising materials mentioning",
+        "All advertising\nmaterials\nmentioning",
     )
     assert segmentation.license_named(wrapped) == "BSD-4-Clause"
+
+
+def test_the_spdx_texts_of_the_two_licences_are_named_right():
+    """The text the SPDX list publishes, wrapped as a license file wraps it.
+    The neither-the-name clause of the three-clause license ends with the
+    phrase its four-clause sibling was looked for by, and is still BSD-3;
+    the four-clause one names BSD-4-Clause and is refused. What no license
+    names stays refused (fail-closed)."""
+    assert segmentation.license_named(P.BSD_3) == "BSD-3-Clause"
+    assert segmentation.license_named(P.BSD_3) in segmentation.ALLOWED_LICENSES
+    named = segmentation.license_named(P.BSD_4)
+    assert named == "BSD-4-Clause" and named not in segmentation.ALLOWED_LICENSES
+    assert segmentation.license_named(P.RESEARCH_ONLY) is None
 
 
 def test_a_wrapped_clause_of_a_three_clause_license_is_still_found():
