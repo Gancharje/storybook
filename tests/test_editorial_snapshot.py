@@ -285,12 +285,14 @@ def test_a_write_that_takes_the_trips_row_waits_for_the_build(monkeypatch):
     try:
         assert inside.wait(30), "the build never reached its reads"
         # A write that takes the row of the trip waits: the build holds the
-        # lock while it reads.
-        with connection.cursor() as cursor:
-            cursor.execute("SET lock_timeout TO '300ms'")
+        # lock while it reads. The timeout stands for this transaction alone
+        # (SET LOCAL): the connection of the session keeps none for the tests
+        # that run after this one (L4).
         waited = False
         try:
             with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout TO '300ms'")
                 Trip.objects.select_for_update().get(pk=trip.pk)
         except OperationalError:
             waited = True
