@@ -137,9 +137,12 @@ def test_what_the_person_excluded_stands_out_of_the_context(book):
     extraction is given (W2): the memory stands out of the memories, the claim
     out of the claims -- the claims a memory holds included, a memory that
     stands too (F5) --, and the photo out of the photos of every topic, so
-    that no call is paid on an excluded input."""
+    that no call is paid on an excluded input. The photo a standing memory
+    keeps among its own event photos is named no more either (L3): the row
+    keeps its photos whole, and the store reads the row for what it proves."""
     from travelbook.knowledge import corrections
     from travelbook.knowledge import refs as knowledge_refs
+    from travelbook.knowledge import services as knowledge
 
     mine.walked(book)
     memory = mine.remember(book)
@@ -151,6 +154,18 @@ def test_what_the_person_excluded_stands_out_of_the_context(book):
         "claim": str(knowledge_refs.claim_ref(mine.the_claim(book.trip))),
         "photo": book.uploads[0],
     }
+    # The standing memory keeps the photo among its own event photos, as a
+    # run left it -- the row stays whole.
+    knowledge.merge_memory(
+        book.trip,
+        standing,
+        answer_refs=[],
+        claims=[],
+        topic_refs=[],
+        event_asset_ids=[excluded["photo"]],
+        context_asset_ids=[],
+        provenance_value=mine.PROVENANCE,
+    )
     for target in (
         excluded["memory"],
         excluded["claim"],
@@ -176,9 +191,13 @@ def test_what_the_person_excluded_stands_out_of_the_context(book):
         excluded["photo"] not in [photo["asset_id"] for photo in topic["photos"]]
         for topic in context["relevant_topics"]
     )
+    [carried] = context["memories"]
+    assert excluded["photo"] not in carried["event_asset_ids"]  # named no more (L3)
     assert excluded["memory"] not in found.shown.memories
     assert excluded["claim"] not in found.shown.claims
     assert excluded["photo"] not in found.shown.assets
+    standing.refresh_from_db()
+    assert excluded["photo"] in standing.event_asset_ids  # the row keeps its photos
 
 
 def test_a_claim_naming_an_excluded_record_stands_out_of_the_context(book):

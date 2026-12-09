@@ -443,9 +443,11 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     force with the descriptions their accepted analyses gave -- the photo the
     person excluded stands out of the lists --, the claims in force the input
     carries (the excluded ones stand out), the memories in force with their
-    claims (the excluded ones stand out), and the funnels of the plan in
-    force. No barrier is raised: a trip whose photos are not grouped as they
-    are now is still extracted from what it holds."""
+    claims (the excluded ones stand out, as does the excluded photo a memory
+    keeps among its own event and context photos, L3 -- the store reads the
+    row, which keeps its photos whole), and the funnels of the plan in force.
+    No barrier is raised: a trip whose photos are not grouped as they are now
+    is still extracted from what it holds."""
     barred = corrections.state(trip).excluded
     kept = analysis.accepted_in_force(trip, analysis.versions_in_force())
     topics: list[dict] = []
@@ -509,8 +511,11 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
                 "priority": memory.priority,
                 "claims": linked,
                 "topic_refs": list(memory.topic_refs),
-                "event_asset_ids": list(memory.event_asset_ids),
-                "context_asset_ids": list(memory.context_asset_ids),
+                # The excluded photo is named no more (L3): the model reads the
+                # photos the book may use; the row keeps its own, and the
+                # store reads the row where it proves what it proves.
+                "event_asset_ids": [ref for ref in memory.event_asset_ids if ref not in barred],
+                "context_asset_ids": [ref for ref in memory.context_asset_ids if ref not in barred],
                 "visual_constraints": list(memory.visual_constraints),
             }
         )
