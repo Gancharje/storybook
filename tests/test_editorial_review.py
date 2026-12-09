@@ -8,6 +8,7 @@ model and nobody's memories. The review answers are the handoff's own
 """
 
 import json
+import re
 import uuid
 
 import pytest
@@ -17,6 +18,7 @@ from django.utils import timezone
 from tests import handoff
 from tests import jobs_standin as stands
 from tests import test_editorial_written as written
+from travelbook.contracts import loader
 from travelbook.contracts.loader import prompt
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref
@@ -136,6 +138,21 @@ def test_the_review_input_holds_the_originals_the_text_cites(world, trip):
     assert "unsupported_fact" in asked.system and "critical" in asked.system
     assert asked.system.endswith(f"Prompt version: {asked.prompt_version}")
     assert "You are" not in asked.user
+
+
+def test_the_writer_next_version_never_reaches_the_review():
+    """The next version of the writing (``l5_write.v2.md``, ``prompt_next``)
+    is the writer's: the review is asked under the copied prompts alone, and
+    its version stays two SHA-256 hashes joined by a ``+`` -- the shape the
+    CHECK of the record demands (``editorial.models``)."""
+    version = reviewing.prompt_version()
+    assert re.fullmatch(r"[0-9a-f]{64}\+[0-9a-f]{64}", version)
+    assert version == f"{prompt('common')[1]}+{prompt('l5_review')[1]}"
+    following = loader.prompt_next("l5_write")
+    assert following is not None  # the lane carries the writer's next version
+    system = reviewing.system_text()
+    assert following[0] not in system and following[1] not in system
+    assert "-----" not in system  # the writer's separator never appears here
 
 
 def test_an_input_that_does_not_fit_the_bound_is_refused_whole(world, trip):
