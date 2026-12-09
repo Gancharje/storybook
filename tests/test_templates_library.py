@@ -269,11 +269,15 @@ GOLDEN_DECOR = {
     ("I01P", "rule_1"): (14, 52, 166, 52),
     # The authored rules and decor slots of PR-25's pages (G5): a decor slot
     # names the catalogue's decoration type it stands for; the frame of S08
-    # surrounds its story, drawn beneath it.
+    # is its ruled rectangle [18.8, 62.8, 161.2, 217.2], authored as the four
+    # border lines, 3.2 mm clear of the story they surround (review v2, J3).
     ("S07", "rule_1"): (14, 52, 166, 52),
     ("S07", "arrow"): (128, 28, 160, 44),
     ("S08", "rule_1"): (14, 61, 166, 61),
-    ("S08", "story_frame"): (20, 64, 160, 216),
+    ("S08", "frame_left"): (18.8, 62.8, 18.8, 217.2),
+    ("S08", "frame_top"): (18.8, 62.8, 161.2, 62.8),
+    ("S08", "frame_right"): (161.2, 62.8, 161.2, 217.2),
+    ("S08", "frame_bottom"): (18.8, 217.2, 161.2, 217.2),
     ("I02P", "rule_1"): (14, 52, 166, 52),
     ("I03P", "rule_1"): (14, 52, 166, 52),
     ("M01", "rule_1"): (14, 61, 166, 61),
@@ -435,10 +439,10 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
     assert found == GOLDEN_DECOR
     for template in library.templates().values():
         for decoration in template.page().decorations:
-            assert decoration.z_index == (4 if decoration.kind == "texture" else 5)
             assert decoration.owner == template.owner
             if template.id in ALL_IDS:
                 assert decoration.kind == "rule" and decoration.decor_type is None
+                assert decoration.z_index == 5
             elif decoration.kind == "rule":
                 # the plain rules of PR-24's pages name no type; the pages
                 # of PR-25 name D08
@@ -448,6 +452,12 @@ def test_the_rules_are_the_pinned_lines_of_their_templates():
                     template.id,
                     decoration.id,
                 )
+            # the layer (review v2, J2): a typed decor slot sits on the
+            # catalogue's fixed z; an untyped rule keeps its authored one
+            if decoration.decor_type is not None:
+                from travelbook.artwork.decor.library import DECORS
+
+                assert decoration.z_index == DECORS[decoration.decor_type].z_order
 
 
 def test_every_golden_slot_is_required_at_z_ten_and_raster_slots_carry_dpi():
@@ -741,6 +751,8 @@ REFUSED_CASES = (
     ("service_kind", "service_kind_refused"),
     ("kinds_missing", "kinds_missing"),
     ("bad_decor_type", "bad_decor_type"),
+    ("decor_z_authored", "decor_z_authored"),
+    ("decor_z_missing", "decor_z_missing"),
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.

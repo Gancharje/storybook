@@ -400,16 +400,23 @@ def test_a_book_page_slot_carries_the_discipline_of_its_kind(template_id):
     """The rules PR-24 pins for its pages hold here too: a text slot is set
     in a style of the shared table and asks for no dpi; a raster slot crops
     or contains and carries the 300 ppi print target; a vector slot asks for
-    neither; a slot that rides over a permitted image sits above it."""
+    neither; a slot that rides over a permitted image sits above it; and a
+    slot of a page a typed decoration backs sits above that decoration's
+    catalogue layer (P01 above its D07 texture at z 10, review v2 J2)."""
     template = library.template(template_id)
     for page in template.pages:
+        # the one decoration meant to lie BENEATH slots is the texture
+        # (D07, under everything by the catalogue's design): the slots of
+        # its page sit above it (P01's slots are raised to 12, review v2 J2)
+        page_backed = any(d.decor_type == "D07" for d in page.decorations)
         for slot in page.slots:
             rides_over = any(
                 slot.rect.overlaps(other.rect) and slot.id in other.permits
                 for other in page.slots
                 if other.id != slot.id
             )
-            assert slot.z_index == (11 if rides_over else 10), (template_id, slot.id)
+            expected = 11 if rides_over else (12 if page_backed else 10)
+            assert slot.z_index == expected, (template_id, slot.id)
             if slot.is_text:
                 assert slot.min_dpi is None
                 assert slot.style in library.styles(), (template_id, slot.id)
@@ -823,11 +830,11 @@ def test_every_choice_of_the_tiled_pages_spans_its_page_without_a_blank_band():
 
 def test_no_decoration_of_the_book_pages_runs_over_a_slot():
     """The rules of the authored pages sit between slots, never across one:
-    a line through set text would print through it. The one authored
-    exception (review G5) is a decor slot that surrounds or backs a slot
-    by design -- the frame of S08 around its story -- drawn beneath the
-    slot's own z-order, the way the loader allows; it covers nothing set
-    over it."""
+    a line through set text would print through it. Under the catalogue's
+    layers (review v2, J2) no typed decor slot may hide beneath its z any
+    more, and the pages are authored so that nothing crosses: the frame of
+    S08 is its ruled rectangle's four border lines, 3.2 mm clear of the
+    story, the texture of P01 ends 6 mm above its title."""
     from travelbook.publishing.library import _crosses
 
     for template_id in BOOK_IDS:
@@ -835,15 +842,7 @@ def test_no_decoration_of_the_book_pages_runs_over_a_slot():
         for page in template.pages:
             for decoration in page.decorations:
                 for slot in page.slots:
-                    if not _crosses(decoration.rect, slot.rect):
-                        continue
-                    assert decoration.kind in ("frame", "medallion", "texture"), (
-                        template_id,
-                        page.index,
-                        decoration.id,
-                        slot.id,
-                    )
-                    assert decoration.z_index < slot.z_index, (
+                    assert not _crosses(decoration.rect, slot.rect), (
                         template_id,
                         page.index,
                         decoration.id,
@@ -1405,3 +1404,203 @@ def test_the_book_fillability_tables_name_the_producers_of_every_slot():
 
     assert produced_table(BOOK_IDS) == _EXPECTED_BOOK_PRODUCED
     assert waiting_table(BOOK_IDS) == _EXPECTED_BOOK_WAITING
+
+
+# -- the third review's rulings ----------------------------------------------
+
+
+def _typed_decor_groups(template, page):
+    """The typed decorations of one page, grouped for drawing: the border
+    lines of one ruled rectangle (the S08 frame) share the rectangle's
+    zone, everything else draws in its own rect."""
+    from travelbook.publishing.library import Rect
+
+    groups = []
+    lines: dict[tuple[str, str], list] = {}
+    for decoration in page.decorations:
+        if decoration.decor_type is None:
+            continue
+        zero = decoration.rect.w <= 1e-9 or decoration.rect.h <= 1e-9
+        if zero:
+            lines.setdefault((decoration.decor_type, decoration.kind), []).append(decoration)
+            continue
+        groups.append((decoration, decoration.rect))
+    for (decor_type, _kind), members in lines.items():
+        xs = [v for d in members for v in (d.rect.x, d.rect.right)]
+        ys = [v for d in members for v in (d.rect.y, d.rect.bottom)]
+        zone = Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+        # a rule is a line: the drawing wants a canvas of some height, so a
+        # zero extent grows by 2 mm to each side and the ink is checked
+        # against the slots around it as it would print
+        if zone.w <= 1e-9:
+            zone = Rect(zone.x - 2.0, zone.y, zone.w + 4.0, zone.h)
+        if zone.h <= 1e-9:
+            zone = Rect(zone.x, zone.y - 2.0, zone.w, zone.h + 4.0)
+        groups.append((members[0], zone))
+    return groups
+
+
+def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
+    """J2: the catalogue owns the layer. PR-21's own ``placement`` takes
+    every typed decor zone of the library at the catalogue's fixed z for
+    its type -- and refuses any other layer, so no template can raise a
+    frame over a photo by authoring a number. The border lines of the S08
+    frame place on their ruled rectangle's zone together."""
+    from travelbook.artwork.decor.library import DECORS
+    from travelbook.artwork.decor.placement import placement
+    from travelbook.artwork.graphics.base import Refusal, Slot
+
+    placed = 0
+    for template_id in BOOK_IDS:
+        template = library.template(template_id)
+        for page in template.pages:
+            for decoration, zone in _typed_decor_groups(template, page):
+                slot = Slot(zone.w, zone.h, f"decor:{template_id}.{decoration.id}")
+                z = DECORS[decoration.decor_type].z_order
+                graphic = placement(decoration.decor_type, slot, z, None)
+                assert graphic.svg, (template_id, decoration.id)
+                with pytest.raises(Refusal):
+                    placement(decoration.decor_type, slot, z + 1, None)
+                placed += 1
+    assert placed >= 12  # every typed decor zone of the pages PR-25 authors
+
+
+def _ink_of(element):
+    """The ink one drawn element carries, in the canvas's millimetres: the
+    border edges of stroked rectangles, the regions of filled shapes, the
+    points of a path, the edges of a line."""
+    import re
+
+    tag = element.tag.split("}", 1)[-1]
+    attrs = dict(element.attrib)
+    edges: list[tuple[float, float, float, float]] = []
+    regions: list[tuple[float, float, float, float]] = []
+    points: list[tuple[float, float]] = []
+
+    def number(name, default=0.0):
+        return float(attrs[name]) if name in attrs else default
+
+    if tag == "rect":
+        x, y, rw, rh = number("x"), number("y"), number("width"), number("height")
+        if attrs.get("fill") == "none":
+            edges.extend([
+                (x, y, x + rw, y),
+                (x, y + rh, x + rw, y + rh),
+                (x, y, x, y + rh),
+                (x + rw, y, x + rw, y + rh),
+            ])
+        else:
+            regions.append((x, y, rw, rh))
+    elif tag == "circle":
+        cx, cy, r = number("cx"), number("cy"), number("r")
+        if attrs.get("fill") == "none":
+            edges.extend([
+                (cx - r, cy - r, cx + r, cy - r),
+                (cx - r, cy + r, cx + r, cy + r),
+                (cx - r, cy - r, cx - r, cy + r),
+                (cx + r, cy - r, cx + r, cy + r),
+            ])
+        else:
+            regions.append((cx - r, cy - r, 2 * r, 2 * r))
+    elif tag == "line":
+        edges.append((number("x1"), number("y1"), number("x2"), number("y2")))
+    elif tag == "path":
+        nums = [float(part) for part in re.findall(r"-?\d+\.?\d*", attrs.get("d", ""))]
+        points.extend(zip(nums[0::2], nums[1::2]))
+    elif tag == "image":
+        regions.append((number("x"), number("y"), number("width"), number("height")))
+    return edges, regions, points
+
+
+def _edges_cross_slot(edge, slot):
+    """Whether one ink edge passes strictly through the slot's area."""
+    x1, y1, x2, y2 = edge
+    if abs(y1 - y2) < 1e-9:  # horizontal
+        low, high = sorted((x1, x2))
+        return (
+            slot.rect.y < y1 < slot.rect.bottom
+            and min(high, slot.rect.right) - max(low, slot.rect.x) > 1e-9
+        )
+    if abs(x1 - x2) < 1e-9:  # vertical
+        low, high = sorted((y1, y2))
+        return (
+            slot.rect.x < x1 < slot.rect.right
+            and min(high, slot.rect.bottom) - max(low, slot.rect.y) > 1e-9
+        )
+    return False
+
+
+def _region_enters_slot(region, slot):
+    """Whether one filled ink region shares area with the slot."""
+    x, y, w, h = region
+    return (
+        min(x + w, slot.rect.right) - max(x, slot.rect.x) > 1e-9
+        and min(y + h, slot.rect.bottom) - max(y, slot.rect.y) > 1e-9
+    )
+
+
+def test_the_typed_decor_ink_lies_outside_every_slot():
+    """J3: the drawn INK of each typed decor slot, at its authored size and
+    through PR-21's drawing functions, lies outside every slot of every
+    variant of its page. The one exception is the texture of P01 (D07),
+    which the catalogue puts beneath the slots it backs -- named here."""
+    from tests.svg import parse as parse_svg
+    from travelbook.artwork.decor.library import DECORS
+    from travelbook.artwork.graphics.svg import Document
+
+    for template_id in BOOK_IDS:
+        template = library.template(template_id)
+        for page in template.pages:
+            for decoration, zone in _typed_decor_groups(template, page):
+                found = DECORS[decoration.decor_type]
+                w, h = zone.w, zone.h
+                document = Document(w, h)
+                found.draw(document, w, h)
+                root = parse_svg(document.finish(decor=found.id, z=decoration.z_index).svg)
+                ink_edges: list[tuple[float, float, float, float]] = []
+                ink_regions: list[tuple[float, float, float, float]] = []
+                ink_points: list[tuple[float, float]] = []
+                for element in root.iter():
+                    if element.tag.split("}", 1)[-1] == "svg":
+                        continue
+                    edges, regions, points = _ink_of(element)
+                    ink_edges.extend(
+                        (
+                            zone.x + x1,
+                            zone.y + y1,
+                            zone.x + x2,
+                            zone.y + y2,
+                        )
+                        for x1, y1, x2, y2 in edges
+                    )
+                    ink_regions.extend(
+                        (zone.x + x, zone.y + y, rw, rh) for x, y, rw, rh in regions
+                    )
+                    ink_points.extend((zone.x + px, zone.y + py) for px, py in points)
+                for variant_id in choice_ids(template):
+                    for slot in template.variant_slots(variant_id, page=page.index):
+                        if decoration.decor_type == "D07":
+                            continue  # the named exception: the texture backs
+                        for edge in ink_edges:
+                            assert not _edges_cross_slot(edge, slot), (
+                                template_id,
+                                page.index,
+                                decoration.id,
+                                slot.id,
+                                edge,
+                            )
+                        for region in ink_regions:
+                            assert not _region_enters_slot(region, slot), (
+                                template_id,
+                                page.index,
+                                decoration.id,
+                                slot.id,
+                                region,
+                            )
+                        for point in ink_points:
+                            assert not (
+                                slot.rect.x < point[0] < slot.rect.right
+                                and slot.rect.y < point[1] < slot.rect.bottom
+                            ), (template_id, page.index, decoration.id, slot.id, point)
+
+

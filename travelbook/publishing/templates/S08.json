@@ -68,19 +68,50 @@
             166,
             61
           ],
-          "z_index": 5,
           "decor_type": "D08"
         },
         {
-          "id": "story_frame",
+          "id": "frame_left",
           "kind": "frame",
           "rect_mm": [
-            20,
-            64,
-            160,
-            216
+            18.8,
+            62.8,
+            18.8,
+            217.2
           ],
-          "z_index": 5,
+          "decor_type": "D03"
+        },
+        {
+          "id": "frame_top",
+          "kind": "frame",
+          "rect_mm": [
+            18.8,
+            62.8,
+            161.2,
+            62.8
+          ],
+          "decor_type": "D03"
+        },
+        {
+          "id": "frame_right",
+          "kind": "frame",
+          "rect_mm": [
+            161.2,
+            62.8,
+            161.2,
+            217.2
+          ],
+          "decor_type": "D03"
+        },
+        {
+          "id": "frame_bottom",
+          "kind": "frame",
+          "rect_mm": [
+            18.8,
+            217.2,
+            161.2,
+            217.2
+          ],
           "decor_type": "D03"
         }
       ]

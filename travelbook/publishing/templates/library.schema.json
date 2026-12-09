@@ -173,10 +173,16 @@
     "decoration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "rect_mm", "z_index"],
+      "required": ["id", "kind", "rect_mm"],
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
         "kind": {"type": "string", "pattern": "^[a-z][a-z_]{0,29}$"},
+        "z_index": {
+          "description": "The authored layer of an UNTYPED rule. A typed decor slot (decor_type present) authors no z: its layer is the catalogue's fixed z-order, and an authored z is refused (decor_z_authored).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
         "decor_type": {
           "description": "The decoration type of the catalogue the drawing stands for (D01..D08). The template owns the drawing; the matcher of PR-26 fills it deterministically, never from the person's content. The loader refuses a type outside the catalogue's eight.",
           "type": "string",
@@ -188,8 +194,7 @@
           "items": {"type": "number"},
           "minItems": 4,
           "maxItems": 4
-        },
-        "z_index": {"type": "integer", "minimum": 0, "maximum": 100}
+        }
       }
     },
     "variant": {

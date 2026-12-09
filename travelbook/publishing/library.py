@@ -39,7 +39,8 @@ file and the JSON path. The codes, each with its own test:
 ``same_subject_cycle``, ``memory_subject_conflict``,
 ``bad_source_window``, ``same_asset_target_missing``,
 ``overlapping_source_windows``, ``source_window_aspect``,
-``bad_decor_type``, ``service_kind_refused``, ``kinds_missing``,
+``bad_decor_type``, ``decor_z_authored``, ``decor_z_missing``,
+``service_kind_refused``, ``kinds_missing``,
 ``duplicate_variant_id``, ``reserved_variant_id``, ``unknown_variant_slot``,
 ``slot_in_no_variant``, ``variant_dangling_target``,
 ``missing_required_slot``, ``bad_style_table``, ``bad_style_entry``.
@@ -66,6 +67,7 @@ from types import MappingProxyType
 
 from jsonschema import Draft202012Validator
 
+from travelbook.artwork.decor.library import DECORS
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
 from travelbook.publishing import capacity
@@ -100,7 +102,11 @@ SERVICE_FAMILIES = ("service", "padding")
 # WHOLE source is the slot's aspect divided by the window's: a window that
 # shows half the width of a slot 152 by 108 implies a source of 304 by 108.
 _WINDOW_RANGE = re.compile(r"(\d+)\s*:\s*(\d+)\s*[–-]\s*(\d+)\s*:\s*(\d+)")
-DECOR_TYPES = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
+# The decoration types and their fixed layers have ONE home: the catalogue
+# of ``artwork.decor`` (the architecture table lets publishing import
+# artwork; the import itself stands with the others above). A typed decor
+# slot carries the catalogue's z, never an authored one (review v2, J2).
+DECOR_TYPES = tuple(sorted(DECORS))
 # How a raster slot takes its picture; a vector slot may name one too.
 FITS = ("contain", "cover")
 DEFAULT_VARIANT = "default"
@@ -269,8 +275,9 @@ class Decoration:
 
     ``decor_type`` names the catalogue's decoration type the drawing stands
     for (D01..D08) when the page authors one: the matcher of PR-26 fills it
-    deterministically, never from the person's content. A plain rule names
-    none.
+    deterministically, never from the person's content, and the layer is the
+    catalogue's fixed z-order -- an authored z on a typed decor slot is
+    refused. A plain rule names no type and keeps its authored z.
     """
 
     id: str
@@ -279,6 +286,8 @@ class Decoration:
     z_index: int
     owner: str
     decor_type: str | None = None
+    z_authored: bool = False
+    z_missing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,15 +548,23 @@ def _document(document: dict, path: Path) -> TemplateRecord:
                     kind=decor["kind"],
                     # A decoration names its two corners (a rule is a line, one
                     # extent may be zero); the slot rect names x, y, w, h.
+                    # A typed decor slot sits on the catalogue's fixed layer;
+                    # an untyped rule keeps its authored z.
                     rect=Rect(
                         float(decor["rect_mm"][0]),
                         float(decor["rect_mm"][1]),
                         float(decor["rect_mm"][2]) - float(decor["rect_mm"][0]),
                         float(decor["rect_mm"][3]) - float(decor["rect_mm"][1]),
                     ),
-                    z_index=decor["z_index"],
+                    z_index=(
+                        DECORS[decor["decor_type"]].z_order
+                        if decor.get("decor_type") in DECORS
+                        else decor.get("z_index", 0)
+                    ),
                     owner=owner,
                     decor_type=decor.get("decor_type"),
+                    z_authored="z_index" in decor and decor.get("decor_type") is not None,
+                    z_missing=decor.get("decor_type") is None and "z_index" not in decor,
                 )
                 for decor in page.get("decorations", ())
             ),
@@ -993,6 +1010,28 @@ def _template_problems(
         for index, decoration in enumerate(page.decorations):
             at = f"{where}.decorations[{index}]"
             rect = decoration.rect
+            # who owns the layer (review v2, J2): the catalogue does. A typed
+            # decor slot authors no z of its own, and an untyped rule must
+            # author one -- the catalogue owns the layer only where a type
+            # names it
+            if (
+                decoration.decor_type is not None
+                and decoration.decor_type in DECOR_TYPES
+                and decoration.z_authored
+            ):
+                refuse(
+                    "decor_z_authored",
+                    f"{at}.z_index",
+                    f"the decor slot {decoration.id!r} carries a z_index; its layer is "
+                    f"the catalogue's ({DECORS[decoration.decor_type].z_order})",
+                )
+            if decoration.z_missing:
+                refuse(
+                    "decor_z_missing",
+                    f"{at}.z_index",
+                    f"the rule {decoration.id!r} names no decoration type and authors "
+                    "no z_index",
+                )
             if decoration.decor_type is not None and decoration.decor_type not in DECOR_TYPES:
                 refuse(
                     "bad_decor_type",
