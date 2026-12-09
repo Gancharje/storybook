@@ -1001,6 +1001,31 @@ def test_the_accepted_result_of_a_logical_call_is_found(caps):
     assert budget.accepted("l1", "d" * 64) is None
 
 
+def test_the_accepted_result_is_scoped_by_its_job(caps, trip):
+    """(c) The key of an accepted result is the job, the operation and the
+    fingerprint: a result of another job, or of no job, is not this one's."""
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="b" * 64,
+        max_attempts=3,
+    )
+    guard = budget.BudgetGuard()
+    jobbed = row(job=job, request_fingerprint="d" * 64)
+    guard.reserve(jobbed)
+    end(guard, jobbed, actual="0.01000000")
+    assert budget.accepted("l5_review", "d" * 64, job_id=job.id) is not None
+    assert budget.accepted("l5_review", "d" * 64, job_id=uuid.uuid4()) is None  # another job
+    assert budget.accepted("l5_review", "d" * 64) is None  # the jobless key is a different one
+
+    jobless = row(request_fingerprint="e" * 64)
+    guard.reserve(jobless)
+    end(guard, jobless, actual="0.01000000")
+    assert budget.accepted("l5_review", "e" * 64) is not None
+    assert budget.accepted("l5_review", "e" * 64, job_id=job.id) is None
+
+
 def test_a_provider_cost_settles_at_it_and_the_two_figures_stay_apart(caps):
     script = Scripted(
         answer('{"issues": [], "summary": "A synthetic review."}', cost_usd=D("0.00100000"))

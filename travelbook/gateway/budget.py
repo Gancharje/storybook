@@ -988,20 +988,25 @@ def unfreeze(*, reason: str, actor: str) -> BudgetDecision:
 # --- Telemetry -----------------------------------------------------------------------------
 
 
-def accepted(operation: str, request_fingerprint: str) -> ModelCall | None:
+def accepted(operation: str, request_fingerprint: str, *, job_id: Any = None) -> ModelCall | None:
     """The accepted attempt of the logical call, if one was ever made and
-    reserved: the gateway's answer to "may this result be reused?". The
-    layers decide to reuse; the answer's text is not kept here."""
-    return (
-        ModelCall.objects.filter(
-            operation=operation,
-            request_fingerprint=request_fingerprint,
-            status=Status.SUCCEEDED,
-            reserved_at__isnull=False,
-        )
-        .order_by("-created_at")
-        .first()
+    reserved: the gateway's answer to "may this result be reused?". The key
+    is the job, the operation and the fingerprint (ruling c): a result of
+    another job is not this one's. The layers decide to reuse; the answer's
+    text is not kept here. A call the person freed -- the decision of
+    ``budget_accept`` names it -- is not the standing result any more:
+    asking the call again pays for it."""
+    key = ModelCall.objects.filter(
+        operation=operation,
+        request_fingerprint=request_fingerprint,
+        status=Status.SUCCEEDED,
+        reserved_at__isnull=False,
     )
+    key = key.filter(job_id=job_id) if job_id is not None else key.filter(job__isnull=True)
+    freed = BudgetDecision.objects.filter(
+        command=Decision.ACCEPTED, model_call_id__isnull=False
+    ).values_list("model_call_id", flat=True)
+    return key.exclude(id__in=freed).order_by("-created_at").first()
 
 
 class _Tally:

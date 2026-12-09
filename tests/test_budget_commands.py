@@ -9,6 +9,7 @@ made. A script here is never live evidence."""
 
 import json
 import logging
+import re
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -94,11 +95,19 @@ def live_settings(caps, tmp_path, **changes) -> None:
         setattr(caps, name, value)
 
 
-def gate_over(monkeypatch, *script) -> Scripted:
-    """The live transport replaced by a script: no client is ever made."""
-    scripted = Scripted(*script)
+def gate_over(monkeypatch, *script, paid: bool = False) -> Scripted:
+    """The live transport replaced by a script: no client is ever made. With
+    ``paid`` the script is one that can pay -- the gate must give every call
+    its job, as the live transport's completer requires."""
+    scripted = (PaidScripted if paid else Scripted)(*script)
     monkeypatch.setattr(transport, "RunwareTransport", lambda: scripted)
     return scripted
+
+
+class PaidScripted(Scripted):
+    """A scripted transport that can pay, standing where the live one would."""
+
+    PAID = True
 
 
 ANSWERED = json.dumps(PROBE_ANSWER)
@@ -297,6 +306,35 @@ def test_resolve_ends_a_reservation_a_worker_abandoned(caps):
     assert budget.unended() == []
 
 
+# --- budget_accept -------------------------------------------------------------------------
+
+
+def test_the_accept_frees_a_key_and_needs_a_reason(caps):
+    """(c) The operator's accept frees the key of an accepted call: the
+    standing result is no longer the standing one, no money moves, and the
+    decision keeps who ran it and why. Nothing else frees a key."""
+    guard = budget.BudgetGuard()
+    accepted_call = row(request_fingerprint="d" * 64)
+    guard.reserve(accepted_call)
+    end(guard, accepted_call, actual="0.01000000")
+    before = money_of(budget.current())
+    assert budget.accepted("l5_review", "d" * 64) is not None
+
+    with pytest.raises(CommandError, match="--reason"):
+        run("budget_accept", str(accepted_call.id))
+    with pytest.raises(CommandError, match="not the id"):
+        run("budget_accept", "nope", "--reason", "why")
+
+    out = run("budget_accept", str(accepted_call.id), "--reason", "The answer stands")
+
+    assert f"accepted {accepted_call.id}" in out and "key is free" in out
+    (decision,) = [d for d in BudgetDecision.objects.all() if d.command == Decision.ACCEPTED]
+    assert decision.model_call_id == accepted_call.id
+    assert decision.reason == "The answer stands" and decision.actor == budget.who()
+    assert budget.accepted("l5_review", "d" * 64) is None  # freed: asking again pays
+    assert money_of(budget.current()) == before
+
+
 # --- budget_unfreeze -----------------------------------------------------------------------
 
 
@@ -479,6 +517,69 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
         "frozen": False,
     }
     assert STAND_IN not in json.dumps(result)
+
+
+def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeypatch):
+    """(e) The gate's paid calls belong to a trip of their own and a job
+    each: a transport that can pay is never asked without the record of its
+    logical call, and the rows of the run leave with them. The version of a
+    prompt is the digest of its text."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    gate_over(
+        monkeypatch,
+        answer(ANSWERED, provider_request_id="live_1"),
+        answer(VISION_ANSWERED, provider_request_id="live_2"),
+        answer(ANSWERED, provider_request_id="live_3"),
+        paid=True,
+    )
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] is None
+    kept = rows()
+    assert len(kept) == 3
+    assert all(row.job_id is not None and row.job is not None for row in kept)
+    trips = {row.job.trip for row in kept}
+    assert len(trips) == 1
+    (trip,) = trips
+    assert trip.name.startswith("gateway probe")
+    assert all(re.fullmatch(r"[0-9a-f]{64}", row.prompt_version) for row in kept)
+    jobs = {row.job for row in kept}
+    assert len(jobs) == 3  # one job per call
+    assert all(job.status == "succeeded" for job in jobs)  # ended here; no worker claims one
+
+
+def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch):
+    """(i) A validator of the probe that raises ends the gate under its own
+    code, with the real guard of the settings in front of every call."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    gate_over(monkeypatch, answer(ANSWERED), paid=True)
+
+    def raising(data):
+        raise RuntimeError("the validator of the probe blew up")
+
+    monkeypatch.setattr(gate, "_asking_for", lambda expected: raising)
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] == "validator_fault"
+    (call,) = result["models"][0]["calls"]
+    assert call["observed"] == "validator_fault"
+
+
+def test_the_gate_stops_when_the_provider_says_it_is_overloaded(caps, tmp_path, monkeypatch):
+    """(L3) The gate stops on a provider that says it is overloaded, and
+    says so: the finding of the calls after it would stand on a refusal."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    script = gate_over(monkeypatch, TransportError("overloaded", provider_request_id="live_1"))
+
+    result = the_gate("--live", "--stage", "PR-07", "--model", GEMMA)
+
+    assert result["stopped"] == "provider_overloaded (overloaded)"
+    assert len(script.requests) == 1
 
 
 def test_the_gate_stops_at_the_first_call_the_provider_refuses(caps, tmp_path, monkeypatch):

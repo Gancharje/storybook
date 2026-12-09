@@ -145,6 +145,19 @@ def the_attempt_of_another_worker_is_out(job):
     )
 
 
+def the_call_was_accepted_already(job):
+    """A refusal of the gateway (PR-07, ruling c): the call was made and its
+    answer accepted already; paying again would buy one answer twice, and a
+    person decides."""
+    raise ApiError(
+        "result_accepted",
+        "This call was made and its answer was accepted already: nothing is paid again.",
+        429,
+        {"model_call_id": "5" * 8 + "-0000-0000-0000-000000000000"},
+        retryable=False,
+    )
+
+
 def returning_text(job):
     """A handler that returns what a job cannot keep."""
     return "a text, not a mapping"
@@ -1008,9 +1021,7 @@ def test_a_wait_of_the_gateway_is_not_one_of_the_job_s_attempts(
     assert support.fresh(other).waits == 0
 
 
-def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(
-    trip, broker, frozen, handlers
-):
+def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, frozen, handlers):
     """(M3) The waits of one job are bounded: past the bound the job pauses
     with a sentence a person can act on, and no attempt was spent."""
     operation = handlers(the_gateway_has_no_place)
@@ -1033,6 +1044,25 @@ def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(
     assert "busy" in row.reason and "resume the job" in row.reason
     assert row.error == "" and row.result == {}
     assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
+
+
+def test_an_accepted_call_pauses_the_job_until_a_person_frees_it(trip, broker, frozen, handlers):
+    """(c) The refusal for a call that was made and accepted already pauses
+    the job: paying again would buy one answer twice, and a person decides."""
+    job = support.queued(trip, handlers(the_call_was_accepted_already))
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert (row.status, row.retryable, row.error, row.error_code) == (
+        Status.PAUSED,
+        False,
+        "",
+        "",
+    )
+    assert "accepted" in row.reason and "paid again" in row.reason
+    assert broker.count(str(job.pk)) == 1
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a person decides, not the runner
 
 
 def test_the_backoff_doubles_is_jittered_by_a_third_and_is_capped(monkeypatch):

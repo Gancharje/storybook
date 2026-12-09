@@ -80,7 +80,10 @@ JSON_MODE = {"type": "json_object"}
 
 # What ends the gate: a refusal of the budget, a call of unknown fate (stop
 # and reconcile), a key the provider refused, an adapter without an answer,
-# a validator of the probe that raised, a provider that failed on its side.
+# a validator of the probe that raised, a provider that failed on its side,
+# and a provider that says it is overloaded -- the gate stops and says so:
+# the finding of the call after it would stand on a refusal, not on the
+# model.
 STOP = frozenset(
     {
         "budget_exhausted",
@@ -89,6 +92,7 @@ STOP = frozenset(
         "no_fixture",
         "validator_fault",
         "provider_unavailable",
+        "provider_overloaded",
     }
 )
 
@@ -186,6 +190,8 @@ def _require_paid(stage: str | None) -> str:
 
 def _one(
     done: Completer,
+    trip: Any,
+    job: Any,
     model: str,
     call: str,
     operation: str,
@@ -194,7 +200,9 @@ def _one(
     picture: bool,
 ) -> tuple[str, ModelCall | None, bool]:
     """One call of the gate: what was observed, its row, and whether the gate
-    stops after it. One attempt only: a repair is not made here."""
+    stops after it. One attempt only: a repair is not made here. The call
+    belongs to its job -- every paid attempt has the record of its logical
+    call (PR-06)."""
     prompt = _prompt(
         VISION if picture else TEXT, operation=operation, selector=selector, picture=picture
     )
@@ -204,10 +212,10 @@ def _one(
     try:
         if call == "json_mode":
             with completer.response_format(JSON_MODE):
-                done(prompt, trip=None, schema=schema, validate=validate)
+                done(prompt, trip=trip, job=job, schema=schema, validate=validate)
             observed = "json_mode_honoured"
         else:
-            done(prompt, trip=None, schema=schema, validate=validate)
+            done(prompt, trip=trip, job=job, schema=schema, validate=validate)
             observed = "accepted"
     except ApiError as error:
         category = error.details.get("category")
@@ -222,6 +230,49 @@ def _one(
         .last()
     )
     return observed, row, stops
+
+
+def _probe_trip(stage: str | None, live: bool) -> Any:
+    """The trip the probe calls belong to: one row of its own, of a technical
+    account, holding synthetic content only. It is the anchor the records of
+    the calls leave with -- nothing of a person is in it."""
+    from django.contrib.auth import get_user_model
+
+    from travelbook.trips.models import Language, Trip
+
+    account = get_user_model().objects.filter(username="gateway-probe").first()
+    if account is None:
+        account = get_user_model()(username="gateway-probe")
+        account.set_unusable_password()
+        account.save()
+    return Trip.objects.create(
+        owner=account,
+        name=f"gateway probe ({'live' if live else 'rehearsal'}{', ' + stage if stage else ''})",
+        language=Language.ENGLISH,
+        consent_at=timezone.now(),
+    )
+
+
+def _probe_job(trip: Any, operation: str, selector: str, model: str) -> Any:
+    """The job one probe call belongs to: one row per call, ended at once --
+    the call is made here, in this process, and the job is its record, not
+    work for a worker to claim. The hash of its input names the call: the
+    model and the selector -- two candidates make two jobs."""
+    import hashlib
+
+    from travelbook.jobs.models import Job, Status
+
+    return Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation=operation,
+        input_hash=hashlib.sha256(f"{model}/{selector}".encode()).hexdigest(),
+        max_attempts=1,
+        attempts=1,
+        status=Status.SUCCEEDED,
+        started_at=timezone.now(),
+        finished_at=timezone.now(),
+    )
 
 
 def run(
@@ -265,6 +316,11 @@ def run(
                 limiter=limiter.default(),
             )
         )
+        # The calls belong to a trip of their own and a job each (ruling e):
+        # every paid attempt carries the record of its logical call, and the
+        # rows of the run leave with these. The rehearsal's rows are rolled
+        # back by the caller; the paid run's are the evidence of the gate.
+        trip = _probe_trip(stage, live)
         for model in candidates:
             entry: dict[str, Any] = {"model": model, "skipped": None, "calls": []}
             result["models"].append(entry)
@@ -288,7 +344,15 @@ def run(
                         )
                         continue
                     observed, row, stops = _one(
-                        done, model, call, operation, schema, selector, picture
+                        done,
+                        trip,
+                        _probe_job(trip, operation, selector, model),
+                        model,
+                        call,
+                        operation,
+                        schema,
+                        selector,
+                        picture,
                     )
                     entry["calls"].append(_saying(row, call, model, observed))
                     if stops:

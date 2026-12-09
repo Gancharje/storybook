@@ -442,6 +442,9 @@ class Decision(models.TextChoices):
     RESOLVED_AT_FIGURE = "resolved_at_figure", "Resolved at the provider's figure"
     RESOLVED_UNCHARGED = "resolved_uncharged", "Resolved as unchanged"
     UNFROZEN = "unfrozen", "Lifted a freeze"
+    # The standing result of a call is accepted: the key is set free, and
+    # asking the call again pays for it (ruling c). No money moves.
+    ACCEPTED = "accepted", "Accepted the standing result"
 
 
 class BudgetDecision(models.Model):

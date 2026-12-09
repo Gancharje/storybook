@@ -265,6 +265,17 @@ ATTEMPT_UNDERWAY_MESSAGE = (
     "the call is asked again after the wait it names."
 )
 
+# What the caller sees when the logical call was made and accepted already
+# (ruling c): the standing answer is what the job keeps, and paying again
+# would buy it twice. A person decides -- ``budget_accept`` sets the key
+# free -- so the refusal is not retryable, and its code is one the job
+# runner pauses on.
+RESULT_ACCEPTED = "result_accepted"
+RESULT_ACCEPTED_MESSAGE = (
+    "This call was made and its answer was accepted already: nothing is paid again. "
+    "To ask it once more, a person frees the key with budget_accept."
+)
+
 
 def text_tokens(text: str) -> int:
     """An upper bound of the tokens of a text (ruling G): one per UTF-8 byte
@@ -645,6 +656,22 @@ class _Completer:
         # configuration, even on the same date (ruling H). The date itself
         # stays in ``price_snapshot``.
         config_version = config.version()
+        # (c) A key whose earlier call of the same job was accepted already is
+        # not paid twice: the second payment is refused before anything is
+        # written, with a typed non-retryable refusal the job runner pauses
+        # on -- a person decides, and the accept (``budget_accept``) sets the
+        # key free.
+        if job is not None:
+            accepted_call = budget.accepted(operation, digest, job_id=str(job_pk))
+            if accepted_call is not None:
+                raise ApiError(
+                    RESULT_ACCEPTED,
+                    RESULT_ACCEPTED_MESSAGE,
+                    THROTTLED,
+                    {"model_call_id": str(accepted_call.id)},
+                    retryable=False,
+                    job_id=job_id,
+                )
         # The attempts this call may still be paid, counted across the
         # re-runs of the job (rulings B and C of ADR-0035).
         first, room = self._counted(operation, digest, job, job_id, bool(prompt.images))
@@ -1280,6 +1307,8 @@ __all__ = [
     "RATE_LIMITED_MESSAGE",
     "REFUSED_MESSAGE",
     "REPAIR_HEAD",
+    "RESULT_ACCEPTED",
+    "RESULT_ACCEPTED_MESSAGE",
     "SERVICE_UNAVAILABLE",
     "TRUNCATED_MESSAGE",
     "UNAVAILABLE_MESSAGE",

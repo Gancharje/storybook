@@ -11,9 +11,11 @@ from tests.test_budget_guard import FLASH, configure
 from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, review, rows, vision
 from tests.test_gateway_transport import Scripted, answer
 from travelbook.core.errors import ApiError
-from travelbook.gateway import budget
+from travelbook.gateway import budget, completer
 from travelbook.gateway.completer import make_completer
+from travelbook.gateway.models import BudgetDecision, Decision, ModelCall
 from travelbook.gateway.transport import TransportError, Usage
+from travelbook.jobs.models import Job
 
 pytestmark = pytest.mark.django_db
 
@@ -28,6 +30,55 @@ def caps(settings):
 
 
 # --- 3. Two attempts at most ---------------------------------------------------------------
+
+
+def test_an_accepted_key_is_not_paid_again_until_a_person_frees_it(caps, trip):
+    """(c) A key whose earlier call of the same job was accepted already is
+    not paid twice: the second payment is refused before anything is
+    written -- typed, not retryable, a code the job runner pauses on -- and
+    the operator's accept sets the key free, so that asking again pays."""
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="b" * 64,
+        max_attempts=3,
+    )
+    script = Scripted(
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="req_first"),
+        answer(GOOD, usage=Usage(1000, 200), provider_request_id="req_second"),
+    )
+    done = make_completer(transport=script, guard=budget.BudgetGuard())
+
+    done(review(), trip=trip, job=job, schema="l5_review")  # paid and accepted
+
+    with pytest.raises(ApiError) as caught:
+        done(review(), trip=trip, job=job, schema="l5_review")
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == (completer.RESULT_ACCEPTED, 429, False)
+    assert error.job_id == str(job.id)
+    assert len(script.requests) == 1  # the second payment was refused
+    assert ModelCall.objects.count() == 1  # and no row was written for it
+    assert budget.current().paid_attempts == 1  # and nothing was reserved
+    (first,) = rows()
+    assert budget.accepted("l5_review", first.request_fingerprint, job_id=job.id) is not None
+
+    BudgetDecision.objects.create(
+        command=Decision.ACCEPTED, model_call_id=first.id, reason="The answer stands", actor="t"
+    )
+
+    result = done(review(), trip=trip, job=job, schema="l5_review")
+
+    assert result.model_call_id == ModelCall.objects.get(provider_request_id="req_second").id
+    assert len(script.requests) == 2
+    # The new call is the standing result; the freed one is not.
+    freed_second = ModelCall.objects.get(provider_request_id="req_second")
+    standing = budget.accepted("l5_review", freed_second.request_fingerprint, job_id=job.id)
+    assert standing is not None and standing.id == freed_second.id
+
+
+# --- The attempts of one logical call ------------------------------------------------------
 
 
 def test_an_invalid_output_is_repaired_once_and_the_ledger_sees_both_attempts(caps):

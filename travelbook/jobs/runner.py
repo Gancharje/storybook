@@ -55,9 +55,10 @@ STOPPED_CODE = "worker_lost"
 NOT_REGISTERED_CODE = "not_registered"
 NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}."
 # The refusals of the gateway that end the attempt with the job waiting for a
-# person: the budget has no room for the call, or spending is frozen (PR-07).
-# Asking again would give the same answer.
-PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen"})
+# person: the budget has no room for the call, spending is frozen, or the
+# call was made and accepted already -- paying again would buy one answer
+# twice (PR-07). Asking again gives the same answer until a person decides.
+PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen", "result_accepted"})
 # The refusals of the gateway that name a wait (PR-07, ruling M3): ``busy`` --
 # no place among the calls in flight -- and ``attempt_underway`` -- another
 # worker's attempt of the same call still out. The call was not made, so the

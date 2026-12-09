@@ -28,6 +28,7 @@ class Migration(migrations.Migration):
                             ("resolved_at_figure", "Resolved at the provider's figure"),
                             ("resolved_uncharged", "Resolved as unchanged"),
                             ("unfrozen", "Lifted a freeze"),
+                            ("accepted", "Accepted the standing result"),
                         ],
                         max_length=32,
                     ),
