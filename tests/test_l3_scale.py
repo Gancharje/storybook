@@ -3,12 +3,14 @@ photos in 20 topics, each photo with the description, the observation and
 the object its accepted analysis holds, all in one data message -- and the
 measure of that message, in bytes, as the gateway measures it: with the
 short texts of the lane's corpus, with the texts as long as the contract of
-L1 allows, and with a corpus shaped like production, whose three sizes are
+L1 allows, and with a corpus shaped like production, whose four sizes are
 pinned.
 
 The photos, their analyses, the grouping and the outputs are synthetic
-(``tests.l2``). The assets service and the gateway do not exist on this
-lane: ``tests.l1`` stands in for them. No model is called.
+(``tests.l2``, ``tests.l3``). The gateway of PR-06/07 does not exist on this
+lane and ``tests.l2`` stands in for it; the assets service of PR-04 exists,
+and ``tests.l1`` stands in for the one function of it a planner reads
+(``trips.services.assets_ready``). No model is called.
 """
 
 import uuid
@@ -471,7 +473,8 @@ def test_the_input_of_a_trip_shaped_like_production_is_measured_and_pinned(world
     42-character references, one collection asked for per photo, the claims
     of a replan, the topics overlapping at about 1.4 memberships per photo,
     and the longest texts -- pinned in bytes: whole, after the first rung,
-    and at the last rung, which fits the budget of one call."""
+    after the second, and at the last rung, which fits the budget of one
+    call."""
     every = shaped(world, trip, photos)
     context = planning.request_input(trip, grouping.versions_in_force())
     named = {photo["asset_id"] for topic in context["topics"] for photo in topic["photos"]}
@@ -607,8 +610,9 @@ def test_one_larger_than_the_last_rung_is_refused_before_the_call(world, trip, p
     """A budget below the last rung: the job refuses with 422
     ``invalid_input``, naming the size against the budget, asks the model
     for nothing, and keeps why nothing was planned. For the person it means
-    the trip holds more than one call of L3 can plan; for the operator: to
-    lower what is asked of a plan, or to raise the budget."""
+    the trip holds more than one call of L3 can plan, and the trip waits in
+    ``planning_interview`` until the operator raises ``L3_INPUT_BYTES`` or
+    lowers what a plan is asked for."""
     shaped(world, trip, photos)
     context = planning.request_input(trip, grouping.versions_in_force())
     last = l3.compact_topics(l3.compact_descriptions(l3.compact_observations(context)))

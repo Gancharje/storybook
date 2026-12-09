@@ -5,8 +5,10 @@ the barriers; what is in force; and that a plan leaves only with its trip, or
 with the plan it replaced.
 
 The photos, their analyses, the groupings and the outputs are synthetic
-(``tests.l3``). The assets service and the gateway do not exist on this lane:
-``tests.l1`` and ``tests.l2`` stand in for them. No model is called.
+(``tests.l3``). The gateway of PR-06/07 does not exist on this lane and
+``tests.l2`` stands in for it; the assets service of PR-04 exists, and
+``tests.l1`` stands in for the one function of it a planner reads
+(``trips.services.assets_ready``). No model is called.
 """
 
 import dataclasses
@@ -622,8 +624,8 @@ def test_a_claim_draft_of_a_memory_funnel_names_what_the_memory_stands_on(book):
     draft["scope_ref"] = book.aliases[TOPIC]
     assert planning.validate(trip, 1, response, shown) == []
 
-    # The memory no longer stands on the topic: its member photo P02 is
-    # outside, and so is the scope of another topic.
+    # The memory no longer stands on the topic: the topic it stood on is
+    # outside now, and so is the scope of another topic.
     Memory.objects.filter(pk=memory.pk).update(topic_refs=[])
     assert (where, "scope") in codes(planning.validate(trip, 1, response, shown))
     draft["scope_ref"] = book.aliases[STREET]
@@ -1286,17 +1288,21 @@ def test_the_barrier_and_the_overview_read_the_revision_the_trip_is_in_now(book)
 def test_the_readers_of_a_plan_are_bounded_in_queries(book):
     """``in_force`` and ``barrier`` read the trip, the grouping in force, the
     plan and its funnels with their stages and variants in a bounded number
-    of queries: the interview barrier sits on the hot path."""
+    of queries: the interview barrier sits on the hot path. The measured
+    counts are printed, as the sizes of the scale tests are."""
     trip = book.trip
     book.remember("m01")  # the memory funnel of the planned example stands on it
     plan = applied(book, planned(book)).plan
     versions = book.versions()
     with CaptureQueriesContext(connection) as captured:
         assert planning.in_force(trip) == plan
-    assert len(captured) <= IN_FORCE_QUERIES, len(captured)
+    in_force = len(captured)
+    assert in_force <= IN_FORCE_QUERIES, in_force
     with CaptureQueriesContext(connection) as captured:
         assert planning.barrier(trip, versions) == plan
-    assert len(captured) <= BARRIER_QUERIES, len(captured)
+    barrier = len(captured)
+    assert barrier <= BARRIER_QUERIES, barrier
+    print(f"L3 READERS OF A PLAN: in_force {in_force} queries, barrier {barrier} queries")
 
 
 def test_the_orders_of_a_plan_are_read_as_the_rows_they_name(book):

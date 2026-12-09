@@ -1,8 +1,10 @@
 """Helpers of the tests of L1 (PR-08).
 
-The photos are synthetic images made here; the assets service of PR-04 and
-the gateway of PR-06/07 are stood in for, because a lane writes and tests its
-module before they exist:
+The photos are synthetic images made here. The gateway of PR-06/07 does not
+exist on this lane yet and is stood in for (``Gateway``); the assets service
+of PR-04 exists, and ``Photos`` stands in for the one function of it a test
+of another lane's planner reads (``trips.services.assets_ready``) when it
+runs without real ``Asset`` rows:
 
 * ``Photos`` -- the active photos of the trips of a test, as
   ``trips.services.assets_ready`` hands them over (oldest first), installed

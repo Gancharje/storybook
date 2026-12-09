@@ -76,6 +76,15 @@ def test_the_hashes_of_the_prompt_files_and_of_the_contract_are_those_of_the_bas
     assert "carries no claim_drafts" in current and "lie within the funnel's scope" in current
 
 
+def test_the_baseline_prompt_version_names_the_earlier_version():
+    """``BASELINE_PROMPT_VERSION`` is the SHA-256 of the earlier version's
+    two files -- ``common.md`` and ``l3.md``: the earlier version keeps its
+    own name, and the layer reads another version than the baseline's."""
+    files = (PROMPT_DIR / "common.md").read_bytes() + (PROMPT_DIR / "l3.md").read_bytes()
+    assert hashlib.sha256(files).hexdigest() == BASELINE_PROMPT_VERSION
+    assert BASELINE_PROMPT_VERSION != l3.PROMPT_VERSION
+
+
 def test_the_common_part_is_prepended_to_the_role():
     common = prompt("common")[0]
     system = l3.build_prompt(a_call()).system

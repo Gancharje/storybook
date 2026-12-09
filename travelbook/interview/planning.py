@@ -486,11 +486,13 @@ def apply(
             "config_version": config_version,
         }
         try:
-            # One lock and one savepoint: the database refuses a second
-            # accepted plan for the same input and versions, and everything of
-            # this attempt goes with it. The reuse is decided under the lock,
-            # before the answer is read: whatever this delivery carries, the
-            # plan that was accepted first answers for the input.
+            # One lock and one savepoint: the database refuses two accepted
+            # plans of one identity at one replacement number, and everything
+            # of this attempt goes with it. The reuse is decided under the
+            # lock, before the answer is read: whatever this delivery
+            # carries, the plan that is in force -- the one of the identity
+            # with the highest replacement, and out of force by no cause --
+            # answers for the input, and one out of force is replaced.
             with _one_writer(trip), transaction.atomic():
                 held = find_accepted(trip, **again)
                 if held is not None and stale_cause(trip, held) is None:

@@ -1133,10 +1133,11 @@ that the trip context cost no steps, and that an empty plan was accepted.
    next one's context.
 8. The rows of a plan — plan, funnel, stage, question variant — are
    written once: the model refuses, and the database refuses again
-   (`interview/migrations/0002_plan_tables_written_once` — which migration
-   `0004_plan_replacement` extends to the replacement column and its
-   five-field accepted uniqueness — whose function
-   `travelbook_plan_written_once` sets its own search path; the tables come
+   (`interview/migrations/0002_plan_tables_written_once`, whose function
+   `travelbook_plan_written_once` sets its own search path; migration
+   `0004_plan_replacement` does not extend the trigger — the rows stay
+   written once — it adds the replacement column beside it and widens the
+   accepted uniqueness to five fields; the tables come
    from `0001_plan_funnels`, and the compaction record of item 9 from
    `0003_plan_compaction`). Nothing of a stored plan is edited; a new plan
    supersedes.
