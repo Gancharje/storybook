@@ -762,6 +762,10 @@ def test_what_an_exact_quote_is():
     assert not quotes.is_exact("блины", "")
     assert quotes.is_exact("кофе\u0301", "кофе\u0301")
     assert not quotes.is_exact("блины…", "блины.")
+    # A format character inside the words is no letter of them (PR-18): the
+    # soft hyphen a pipeline left in the answer, and the joiner in the quote.
+    assert quotes.is_exact("блины", "бли\u00adны")
+    assert quotes.is_exact("бли\u00adны", "блины")
 
 
 def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
