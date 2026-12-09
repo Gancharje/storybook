@@ -732,7 +732,10 @@ def test_the_overview_of_a_named_plan_names_the_cause(fresh):
 
 def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
     """The requests a command excludes are read by one query, filtered by the
-    references (Q14): the count of queries does not grow with them."""
+    references (Q14): the count of queries does not grow with them, and the
+    filtering is the database's own (L1) -- the statuses an ``IN`` of the
+    selectable ones, the sources a containment, not rows loaded and sifted in
+    Python."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
@@ -746,6 +749,13 @@ def test_the_reach_of_a_command_costs_the_same_whatever_the_requests(fresh):
     )
     with CaptureQueriesContext(connection) as first:
         correct(book, memory_ref(memory))
+    reach = [
+        query["sql"]
+        for query in first.captured_queries
+        if "catalog_componentrequest" in query["sql"] and "@>" in query["sql"]
+    ]
+    assert reach, "the reach of the command is one query filtered in the database"
+    assert "IN (" in reach[0] and "candidate" in reach[0]
 
     other = Book(trips.create_trip(book.trip.owner, language="ru", consent=True)).begin()
     memory = memory_of(other, story_of(other))
