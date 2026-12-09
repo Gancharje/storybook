@@ -3435,7 +3435,14 @@ def test_the_smoke_upload_proves_the_cap_of_both_upload_routes():
     small cap of the other routes did not swallow them -- a body of 1 MB
     would pass a form that the ``@upload`` matcher missed as well, and the
     step would prove nothing about the trip page. The request of the API
-    carries two files of 1 MB, the form of the trip page one of 2 MB."""
+    carries two files of 1 MB, the form of the trip page one of 2 MB. What
+    the application answers is pinned exactly (ruling Y11): a body past the
+    proxy must not pass on "not 413" alone, which a 502 of the proxy would
+    satisfy. On this base the endpoints do not exist yet, and the
+    application answers the API 404 and the page form 403 -- the refusal of
+    the CSRF middleware for an anonymous POST without a token, verified with
+    the test client; the rebase onto main pins the codes of the real
+    endpoints the same way."""
     step = next(
         step
         for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]
@@ -3444,6 +3451,10 @@ def test_the_smoke_upload_proves_the_cap_of_both_upload_routes():
     run = step["run"]
     assert 'head -c 2000000 /dev/zero > "$RUNNER_TEMP/photo-3"' in run
     assert '-F "photo=@$RUNNER_TEMP/photo-3" "https://$SITE/trips/$trip/"' in run
+    assert 'test "$api_answer" = 404' in run
+    assert 'test "$form_answer" = 403' in run
+    assert 'test "$api_answer" != 413' not in run
+    assert 'test "$form_answer" != 413' not in run
 
 
 def test_the_smoke_environment_step_renders_a_working_environment_file(tmp_path):
