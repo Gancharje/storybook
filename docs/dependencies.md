@@ -39,7 +39,7 @@ registry, knowledge records and the reference resolution.
 | 22 Art provider | 06, 20 | 07 | 20 | live art gate ≤ $0.50 |
 | 23 Template library | the template files of the handoff | — | 19 | — |
 | 24 Themes, collections | 23 | 20, 21 | 23 | — |
-| 25 Stories, book pages | 23, 21 | 20, 24 | 24 | — |
+| 25 Stories, book pages | 23, 21 | 20, 24 | 21, 24 | — |
 | 26 Slot matcher | 19, 23, 24, 25 | — | 25 | — |
 | 27 Page planner | 26 | 16, 18, 20, 21, 22 | 22, 26 | — |
 | 28 PDF renderer | 27 | — | 27 | — |
