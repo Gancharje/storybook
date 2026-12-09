@@ -20,22 +20,23 @@ from PIL import ImageFont
 def pinned_face(relative: str, size: int, *, layout_engine=None) -> ImageFont.FreeTypeFont | None:
     """The face of the pinned file ``relative`` under
     ``TRAVELBOOK_FONT_ROOT``, at ``size``; None when the file is not there,
-    cannot be read, or is not the file the face was loaded from. The file is
-    checked before ``ImageFont.truetype`` is called, and the face afterwards:
-    Pillow's loader searches the system's font directories by file name on
-    any failure of the path, and a system font of the pinned name is not the
-    pinned font."""
+    cannot be read, does not last until the check below, or is not the file
+    the face was loaded from. The file is checked before ``ImageFont.truetype``
+    is called, and the face afterwards: Pillow's loader searches the system's
+    font directories by file name on any failure of the path, and a system
+    font of the pinned name is not the pinned font."""
     path = settings.TRAVELBOOK_FONT_ROOT / relative
     if not path.is_file():
         return None
     try:
         face = ImageFont.truetype(str(path), size, layout_engine=layout_engine)
+        if not os.path.samefile(face.path, path):
+            # The loader went looking elsewhere and came back with a system
+            # font of the pinned name: an absence is told instead.
+            return None
     except OSError:
-        # There, but unreadable or corrupt: an honest absence, for the same
-        # reason.
-        return None
-    if not os.path.samefile(face.path, path):
-        # The loader went looking elsewhere and came back with a system font
-        # of the pinned name: an absence is told instead.
+        # There, but unreadable or corrupt -- or gone between the load and the
+        # check, under a deploy that replaces the fonts: an honest absence,
+        # for the same reason.
         return None
     return face
