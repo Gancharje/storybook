@@ -1080,15 +1080,30 @@ own.
     active trip, the revision in force read from the database, never from
     the instance; a deleted trip answers None, and a read of what is gone is
     404 by the rule of inaccessible objects, never 409.
+11. What the records keep as it was typed is one shared rule (S1), said by
+    the validators of an answer and said again, with the same words, by the
+    services that write what the answer asked for. Its home moves to
+    `travelbook/core/text.py` (PR-08, the first of the lanes to merge):
+    `contracts.checks` holds the rule for now and hands it on there, and the
+    call sites of `catalog`, `knowledge` and `editorial` call it through it.
+    `trips` keeps a NAME clause on top of the rule: a trip's name is one
+    line, and a line break and a tabulator are refused there by design --
+    stricter than the rule, which keeps them.
 
 **Consequences.** A job delivered twice is answered from the database: one
-paid call, one stored plan, whatever the gateway answers. The host refuses a
-snapshot whose protected records are gone rather than paying for a plan that
-cannot be accepted. The tests of the round stand in for three neighbours
-that do not exist yet -- the runner (PR-05), the gateway (PR-06/07) and the
-snapshot builder (PR-15) -- and for the owners, which answer in force for
-every record the synthetic fixtures name. The character bound is a stand-in
-for the token bound the gateway verifies (PR-07).
+plan is stored, whatever the gateway answers. The caveat of item 1 holds:
+two live handlers of one job can both pay, and the second payment is
+stopped only by the gateway's key for one logical call. The host refuses a
+snapshot whose protected records are gone rather than paying for a plan
+that cannot be accepted. The tests of the round stand in for three
+neighbours that do not exist yet -- the runner (PR-05), the gateway
+(PR-06/07) and the snapshot builder (PR-15) -- and for the owners, which
+answer in force for every record the synthetic fixtures name. The character
+bound is a stand-in for the token bound the gateway verifies (PR-07). The
+structural keys of the snapshot -- the names and suffixes this lane takes
+for "a key, a path, an address and the lists of them" -- are this lane's
+guess until PR-15 names its own; they give way there, with a contract test
+on its real output, lists of file keys included.
 
 **What is left open.** The detail batches of spec/03: the compact manifest
 says what was cut, and nothing of it is retrievable in this pull request; a
