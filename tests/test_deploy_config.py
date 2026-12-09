@@ -386,6 +386,47 @@ def test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names(produ
         assert not text.startswith("/home/"), text
 
 
+def test_the_image_carries_the_directory_the_command_names_for_gunicorn():
+    """Ruling V1 (the sixth round, run 48395233814, the ``docker`` job): the
+    command of the image names ``--worker-tmp-dir /run/gunicorn``, and
+    gunicorn 27 reads the same directory for its control socket -- but the
+    image had no such directory, and the CI stack (``compose.yaml``, whose
+    web service had neither the variable nor the tmpfs) died at start with
+    ``/run/gunicorn doesn't exist. Can't create workertmp.`` The image now
+    carries the directory, made for the application user (uid/gid 10001)
+    and closed for everybody else -- the same map the production tmpfs
+    gives -- so the command works wherever the image runs; in production
+    the tmpfs overlays it."""
+    dockerfile = text_of("Dockerfile")
+    created = re.search(r"^RUN install -d [^\n]* /run/gunicorn$", dockerfile, re.MULTILINE)
+    assert created, "no RUN line of the Dockerfile makes /run/gunicorn"
+    line = created.group(0)
+    assert "--mode=0700" in line
+    assert "--owner=travelbook" in line and "--group=travelbook" in line
+    # The application user exists before the directory is made for it, and
+    # the directory exists before the CMD that names it.
+    assert dockerfile.index("useradd --create-home --uid 10001") < dockerfile.index(line)
+    assert dockerfile.index(line) < dockerfile.index('"--worker-tmp-dir"')
+
+
+def test_both_stacks_agree_on_where_gunicorn_writes(production):
+    """Ruling V1 (the sixth round), one test over BOTH files: the fifth
+    round put the variable and the tmpfs into ``compose.production.yaml``
+    only, while the command they serve lives in the image both stacks run --
+    the CI stack of ``compose.yaml`` was left with a command naming a
+    directory nothing provided. The web service of each stack declares the
+    same ``XDG_RUNTIME_DIR`` and the same ``/run/gunicorn`` tmpfs with the
+    same options: a later divergence of either file fails this test."""
+    root = yaml.load(text_of("compose.yaml"), Loader=UniqueBaseLoader)
+    for name, web in (("compose.yaml", root["services"]["web"]), (PRODUCTION, production["services"]["web"])):
+        assert web["environment"]["XDG_RUNTIME_DIR"] == RUNTIME_TMPFS, name
+    entry = tmpfs_mounts(root["services"]["web"])[RUNTIME_TMPFS]
+    assert entry == tmpfs_mounts(production["services"]["web"])[RUNTIME_TMPFS]
+    options = dict(piece.split("=", 1) for piece in entry.split(":", 1)[1].split(","))
+    assert options["mode"] == "0700"
+    assert options["uid"] == "10001" and options["gid"] == "10001"
+
+
 def test_health_decides_what_starts_and_what_is_restarted(production):
     services = production["services"]
     for name in LONG_RUNNING:

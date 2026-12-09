@@ -67,10 +67,24 @@ services:
 
   web:
     <<: *app
+    environment:
+      <<: *app-environment
+      # The directory gunicorn 27 reads for the socket of its control
+      # server: the same declaration the production stack makes (ruling
+      # N2). Without it the fallback lands in the home of the application
+      # user, on the file system of the container.
+      XDG_RUNTIME_DIR: /run/gunicorn
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - private-media:/app/private-media
+    # gunicorn's own files (the heartbeat of its workers and the socket of
+    # its control server): one tmpfs of this container, mode 0700, owned by
+    # the application user of the image (uid 10001) -- the same declaration
+    # the production stack makes, so the two stacks say the same about
+    # where gunicorn writes (V1). This stack keeps its writable root.
+    tmpfs:
+      - "/run/gunicorn:mode=0700,uid=10001,gid=10001"
     depends_on:
       migrate:
         condition: service_completed_successfully

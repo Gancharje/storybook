@@ -40,6 +40,14 @@ COPY . /app
 RUN mkdir -p /app/private-media /app/staticfiles \
     && chown travelbook:travelbook /app/private-media \
     && chmod 755 /app/deploy/entrypoint.sh
+# The directory the command below names for gunicorn's own files
+# (--worker-tmp-dir, and XDG_RUNTIME_DIR of the web service): the image
+# carries it, made for the application user and closed for everybody else,
+# so the command works wherever the image runs -- in production the tmpfs
+# of the web service (ruling N2) is mounted over it, and in the CI stack of
+# compose.yaml gunicorn writes here on the file system of the container
+# (found by the sixth round: the docker job died on the missing directory).
+RUN install -d --mode=0700 --owner=travelbook --group=travelbook /run/gunicorn
 # The static files of this exact code are collected at build time and carried
 # by the image (ruling Y2): the web process reads them, and what it writes at
 # its start -- gunicorn's heartbeat and control socket -- goes to the tmpfs
@@ -60,7 +68,10 @@ ENTRYPOINT ["/app/deploy/entrypoint.sh"]
 # trusts the forwarded headers on every address of the Compose network,
 # which holds our containers only: the proxy overwrites them, and web
 # publishes no port. --worker-tmp-dir keeps the heartbeat file of the
-# workers off the read-only root: it lives on the tmpfs the compose file
-# mounts at /run/gunicorn, where the socket of gunicorn's control server
-# goes too, through the XDG_RUNTIME_DIR of the web service (ruling N2).
+# workers off the read-only root: it lives on the tmpfs the production
+# compose file mounts at /run/gunicorn, where the socket of gunicorn's
+# control server goes too, through the XDG_RUNTIME_DIR of the web service
+# (ruling N2). The image carries the directory itself (mode 0700, the
+# application user's), so the command runs wherever the image does -- the
+# CI stack of compose.yaml has no tmpfs and no read-only root (V1).
 CMD ["gunicorn", "travelbook.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--threads", "1", "--timeout", "900", "--graceful-timeout", "30", "--forwarded-allow-ips", "*", "--worker-tmp-dir", "/run/gunicorn", "--access-logfile", "-", "--error-logfile", "-"]
