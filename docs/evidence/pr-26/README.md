@@ -160,3 +160,66 @@ by its cross-check test; `M01 places_only` stays a choice a bare T09
 cannot fill (the plan carries the T02 fallback or replans); the mirrored
 verso margin stays inexpressible in schema v2; no wall-clock benchmark on
 this computer; `search_limit` recovery is the planner's (PR-27).
+
+## The catch-up onto PR-25's head `d98b110` (2026-12-10)
+
+PR-25's `d98b110` merged no-ff, one merge, not a rebase; the amended merge
+commit `a288eb3` carries the records dedup — the merged side's final rows
+kept for the other PRs, this lane's own rows kept, every section once (no
+duplicated heading, no duplicated `lanes/` row, no duplicated ADR heading,
+no duplicated long line). The rename trap was real twice, both seen red at
+the merge head: `LETTER` is gone from `travelbook.artwork.graphics.base`
+(the mirrored budget's import broke, `ImportError` at `matcher.py:101`),
+and the final D05 refuses a stamp without its word (the decor pass raised
+`decor_unavailable` on P03; with the import repaired: 7 failed, 46 passed).
+
+Commit `539c6bb` takes the merged stamp rule in: `decor_fills` records the
+word-less stamp `placed` False on `missing_inscription`. Its word is the
+template's and the producer hands it at the drawing (PR-28); the catalogue's
+contract skips the type without it; no word is invented here. Every other
+refusal stays `decor_unavailable`. The parametrized box test asserts
+`placed is (decor_type != "D05")`.
+
+Commit `94e49f3` is the item (the ruling of PR-21's review v2, item 2): the
+callout budget is `travelbook.artwork.graphics.callout_budget` taken whole,
+the six mirrored constants deleted (`_CALLOUT_BOX_W`, `_CALLOUT_BOX_H`,
+`_CALLOUT_MARGIN`, `_CALLOUT_PAD`, `_CALLOUT_SIZE_CAP_MM`, `_CALLOUT_TYPE`;
+the gate inlines `"I05"`). `callout_text_budget` returns the function's
+`.chars // .lines` characters a line and `.lines` lines; a box too small for
+the type holds nothing (`0, 0`). This resolves the first left-open clause
+above. The new test pins the take at a second size — at 200 x 48 the
+mirror's coarse per-letter count answered 47 a line against the renderer's
+measured 46 — and pins that the module defines no private `_CALLOUT*` name.
+Red first, seen: that test failed on the standing mirror with
+`NameError: name 'LETTER' is not defined` at `matcher.py:440`.
+
+The cross-check test is rewritten to prose: the final renderer's fit check
+refuses the synthetic run of `a`s (a letter run is wider than the style's
+prose the budget's unit counts). PR-25's own two-line sample note ("Вода
+была холоднее всякого воображения.") is drawn in two texts and accepted by
+the matcher; the note past the budget is refused `does_not_fit` by the
+renderer and refused by the matcher before anything is scheduled.
+
+Commands and exit codes, one pytest process at a time, from the working copy:
+
+- `bash lanes/t.sh W26 tests/test_templates_matcher.py -q -p
+  no:cacheprovider` — 53 passed, exit 0.
+- `bash lanes/t.sh W26 tests/test_architecture.py tests/test_migrations.py
+  -q -p no:cacheprovider` — 63 passed, exit 0.
+- `git diff d98b110 HEAD -- <the ten test files of PR-24 and PR-25>` —
+  empty: the test files of the PRs below are unchanged on this tree; the
+  full battery is CI's (not run locally).
+- `python -m ruff check .` — "All checks passed!", exit 0.
+- `python -m ruff format --check .` — 300 files already formatted, exit 0.
+- `DATABASE_URL=…lane_w26 python manage.py makemigrations --check
+  --dry-run` — "No changes detected", exit 0 (the same RuntimeWarning names
+  the lane database as absent; no migration exists on this PR).
+- `python -X utf8 tools/test_check_engineering_kit.py` — OK, exit 0.
+- `python -X utf8 tools/check_engineering_kit.py .` — PASS, exit 0.
+- Full suite: not run locally, for CI (the rule of 2026-12-08 22:10).
+
+Commits of the catch-up: `a288eb3` (the merge, the records dedup included),
+`539c6bb` (the merged stamp rule), `94e49f3` (the callout budget), the
+records commit last. `docs/dependencies.md` is unchanged: the matcher
+already imports PR-21's modules; the item swaps the lane's own mirror for
+one more public function of the same package.
