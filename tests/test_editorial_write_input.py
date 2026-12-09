@@ -218,10 +218,11 @@ def test_the_system_message_is_the_prompt_files_their_next_version_and_what_is_s
 
 
 def test_nothing_is_added_to_the_prompts_and_no_feeling_or_action_is_asked_for():
-    """Outside the three labelled lines the system message holds nothing but
-    the two prompt files: the host wrote no instruction of its own. That no
-    feeling, action or fact is invented is the prompt's own rule, written in
-    the copied files and nowhere else."""
+    """Outside the three labelled lines the system message holds the two
+    prompt files, their neutral separator and the next version: the host
+    writes no instruction of its own. That no feeling, action or fact is
+    invented is the prompt's own rule, written in the copied files and in
+    the next version, nowhere else."""
     contract = json.dumps(thaw(loader.schema("l5_write")), ensure_ascii=False)
     roles = {
         "T01": ["title"],

@@ -305,19 +305,24 @@ db3cd63  the writer's prompt carries the sentence about quotation marks, as
 - R10: this file and `PROGRESS.md` name the heads and the rounds, and the
   version of a unit's text is called by its name: the number of the write.
 
-The merge fallout, aligned in two follow-up commits (`660a444`, `04e8203`,
-`8996d49`): `checks.py` keeps ONE copy of the shared `unstorable`/`named`
-(both lanes had added the same text); the store's wording of the refusal
-("which cannot be kept as it was typed") stands and the tests say it; the
-handler tests of PR-16's fourth round run `transaction=True` here, as the
-handlers refuse the per-test transaction of the others; the `Book` fixture
-now makes the objects and observations a snapshot names (PR-16's merged
-snapshot refuses a snapshot of the wrong trip — a name without a record —
-instead of leaving it out); and a deleted trip's read of the plan in force
-answers None (a read of what is gone is never a conflict), so the handler
-refuses a deleted trip with 422 `invalid_input` before the first paid call.
+The merge fallout, aligned in three follow-up commits (`660a444`, `04e8203`,
+then `8996d49`: the `Book` fixture and the deleted trip's read):
+`checks.py` keeps ONE copy of the shared `unstorable`/`named` (both lanes
+had added the same text); the store's wording of the refusal ("which cannot
+be kept as it was typed") stands and the tests say it; the handler tests of
+PR-16's fourth round run `transaction=True` here, as the handlers refuse the
+per-test transaction of the others; the `Book` fixture now makes the objects
+and observations a snapshot names (PR-16's merged snapshot refuses a
+snapshot of the wrong trip — a name without a record — instead of leaving it
+out); and a deleted trip's read of the plan in force answers None, so the
+writing handler reads the trip in force first, as the plan handler reads it,
+and refuses a deleted trip with 409 `conflict` before the first paid call —
+the small round's 422 answer was corrected in the lows round (section 10,
+R12).
 
-Commands of the round, all exit 0 (one pytest process at a time):
+Commands of the round, all exit 0 (one pytest process at a time). The pytest
+line ran on the final tree of the lows round (section 10), whose code is
+this round's code; the counts are of that run, through `lanes/t.sh C`:
 
 ```
 python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
@@ -325,6 +330,7 @@ python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.
   tests/test_contracts.py tests/test_editorial_apply.py tests/test_knowledge.py \
   tests/test_editorial_plan.py tests/test_editorial_input.py tests/test_surface.py \
   tests/test_architecture.py tests/test_migrations.py tests/test_web_pages.py
+# -> 722 passed, 1 skipped in 222.46 s (exit 0)
 
 python -m ruff check .
 python -m ruff format --check .
@@ -334,3 +340,58 @@ python -I tools/check_engineering_kit.py .
 ```
 
 full suite: not run locally, for CI.
+
+## 10. The lows round (after the independent review v6: MERGE — 4 lows, 6 notes)
+
+The rulings R11–R16 of the review (`pr-17-review-v6.md`), one commit per
+group, the records last. The tree the review read stood clean at `06c177b`,
+the small round's R13 commit; that commit had left one test red (the
+recorded version of a write was compared with a hash that did not include
+the separator) and ADR-0046 without the mechanism — both completed first.
+
+- R13, completed (`6b2f48a`): the hash a stored write is compared with is
+  taken over the copied file, the neutral separator and the next version
+  together; ADR-0046 item 12 records the versions baseline, the separator in
+  the hashed identity, the consequence for the reuse rule (a unit written
+  under another version counts as another prompt: a redelivered job pays
+  again — none exists before release), and that a next version is a new file
+  and one baseline line, never an edit and never code. The next version's
+  text and its hash line stand as `06c177b` wrote them (the text first, the
+  hash after, once); nothing of either is edited in this round.
+- R11 (`dcbe500`): the two tests of the loop check wrap
+  `write_handlers.write_unit` and move the trip, and replace the plan, once
+  the FIRST unit of a delivery is stored; they assert one call of the model,
+  409, and `ONE_UNIT` stored. Seen red: with the loop check of
+  `write_handlers.py` deleted (the trip in force and the plan in force
+  before the next unit), both fail — the second unit was asked (2 failed,
+  exit 1); restored, both pass.
+- R12 (`cb07d56`): the writing handler reads the trip in force before the
+  plan, as `plan_handler` does; a deleted trip is 409 `conflict` ("The trip
+  was deleted."), nothing asked, nothing stored
+  (`test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked`).
+- R16 (`39cba84`): the store drops the plan read it did not use; the
+  preview's view pairs the instance's revision with that revision's plan;
+  the dead `Snapshot` re-wrap in the handler is gone; an unstamped write
+  snapshot is refused (`UNSTAMPED_MESSAGE`), as the plan's store refuses
+  one, and a snapshot stamped for another trip is refused when it is read,
+  by its owners
+  (`test_a_write_whose_snapshot_is_stamped_for_another_trip_or_names_nothing_is_refused`,
+  `test_a_write_for_what_is_no_record_of_any_trip_is_refused`, and the
+  stamped sources of the store tests).
+- R15 (`f9b4bcb`): the rule's home exports the whole sentence
+  (`contracts.checks.unstorable_message`), and the three places import it —
+  the writing's validator, the catalog's `text_problems` and the knowledge
+  `_text`. The claim "in the same words" is true now
+  (`test_a_text_with_a_character_that_cannot_be_stored_is_refused`,
+  `test_the_catalog_refuses_the_same_characters_in_a_stored_text`).
+- R14 (the records commit): ADR-0046's two stale passages corrected (the
+  marks rule is carried by the next version; only the tolerance stays open
+  with PR-23), this section, the counts of section 9, the docstring of the
+  system-message test (the host writes the separator, not an instruction),
+  `quotes.py`'s three intentional equalities, and `PROGRESS.md`.
+
+Commands of the round, through `lanes/t.sh C`, one pytest process at a time,
+all exit 0: the thirteen files of section 9 — 722 passed, 1 skipped in
+222.46 s; the eight files of the round — 488 passed in 190.89 s;
+`ruff check .`, `ruff format --check .` and `makemigrations --check
+--dry-run` — each exit 0. full suite: not run locally, for CI.
