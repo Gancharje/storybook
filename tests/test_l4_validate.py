@@ -399,6 +399,42 @@ def test_a_request_that_quotes_a_cited_answer_is_accepted(world):
     assert problems_of(world, mine.response(requests=[fragment_of(world, "длинный вечер")])) == []
 
 
+def document_of(world, asset: str) -> dict:
+    """A document held (V12), its payload naming the photo it shows."""
+    cue = world.entries[CUE]
+    return {
+        "local_id": "r1",
+        "type": "V12",
+        "role": "artifact",
+        "subject_ref": cue.ref,
+        "scope_ref": world.aliases["topic:food"],
+        "source_refs": [cue.ref],
+        "description": "Билет на поезд",
+        "visual_constraints": [],
+        "priority": "normal",
+        "payload": {"asset_id": asset, "object_ref": None},
+    }
+
+
+def test_a_request_naming_a_record_the_person_excluded_is_refused(world):
+    """A request names records the book may still use (L2): its subject, its
+    scope and its sources, and every reference of its payload -- the photo a
+    document holds included, which only the store reads otherwise."""
+    from travelbook.knowledge import corrections
+
+    photo = world.aliases["asset:p01"]
+    corrections.create(
+        world.trip,
+        action="exclude",
+        target_ref=photo,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = problems_of(world, mine.response(requests=[document_of(world, photo)]))
+    assert codes(found) == ["ref"]
+    assert "excluded" in found[0].message
+
+
 # --- The rules the contract itself carries ----------------------------------------------------
 
 

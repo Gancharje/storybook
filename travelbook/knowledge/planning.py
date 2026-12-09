@@ -140,9 +140,11 @@ def snapshot(
     What the person excluded (``knowledge.corrections.state``) stands out of
     it all: the photo out of the topic lists, out of the assets the call may
     name, and with its observations out of the related ones (F2), the claim
-    out of the known claims, the memory out of the memories -- an excluded
-    memory is no scope of a branch, for it stands for a corpus the person
-    barred from the book.
+    out of the known claims -- a claim that names an excluded record as its
+    subject or its scope stands out too (L2) --, the memory out of the
+    memories -- an excluded memory is no scope of a branch, for it stands for
+    a corpus the person barred from the book --, and a request that names an
+    excluded record out of the available ones (L2).
 
     The plan of the whole trip is made under the reserved trip scope; a call
     about a branch names its scope, which must be a topic in force or a
@@ -221,7 +223,7 @@ def snapshot(
             related_observations=tuple(related),
             known_claims=tuple(_claims(trip, barred)),
             selected_heroes=heroes,
-            available_requests=tuple(_requests(trip)),
+            available_requests=tuple(_requests(trip, barred)),
             budget=l3.Budget(limits.max_system_steps, spent_steps),
         ),
         grouping=held,
@@ -236,8 +238,15 @@ def _claims(trip, barred: frozenset[str]) -> Iterator[dict]:
         .exclude(status=Claim.Status.RETRACTED)
         .order_by("created_at", "pk")
     ):
-        if str(refs.claim_ref(claim)) in barred:
-            continue  # the person excluded it: the book may not use it
+        # What the person excluded stands out, and so does a claim that names
+        # an excluded record as its subject or its scope (L2): an answer that
+        # echoed it would name what no call may use.
+        if (
+            str(refs.claim_ref(claim)) in barred
+            or claim.subject_ref in barred
+            or claim.scope_ref in barred
+        ):
+            continue
         yield l3.claim(
             str(refs.claim_ref(claim)),
             subject_ref=claim.subject_ref,
@@ -248,8 +257,17 @@ def _claims(trip, barred: frozenset[str]) -> Iterator[dict]:
         )
 
 
-def _requests(trip) -> Iterator[dict]:
+def _requests(trip, barred: frozenset[str]) -> Iterator[dict]:
     for asked in trip.component_requests.order_by("created_at", "pk"):
+        # What the exclusion bars stands out of the input (L2): a request that
+        # names an excluded record -- as its subject, its scope or among its
+        # sources, the reach a command reads -- is no available one.
+        if (
+            asked.subject_ref in barred
+            or asked.scope_ref in barred
+            or barred & set(asked.source_refs)
+        ):
+            continue
         yield l3.request(
             str(services.ref_of(asked)),
             component_type=asked.type,
@@ -343,19 +361,23 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
     """What is wrong with an output of L3 for the trip at the revision, for
     what the call was shown (``shown``): every rule of ``knowledge.l3``, and
     then -- only when those pass, so that the paths name what is there -- the
-    references of every draft against the records of the trip. The service
+    references of every draft against the records of the trip, the excluded
+    ones included (L2: both readers of the drafts hold the set). The service
     validators of the job are this (``knowledge.l3_job.make_validator``)."""
     problems = Problems()
     problems.extend(l3.output_problems(response, shown=shown))
     if problems or not isinstance(response, dict):
         return problems.items
+    barred = corrections.state(trip).excluded
     for f, funnel in enumerate(response["funnels"]):
         for s, step in enumerate(funnel["steps"]):
             for v, variant in enumerate(step["variants"]):
                 for o, option in enumerate(variant["options"]):
                     at = f"$.funnels[{f}].steps[{s}].variants[{v}].options[{o}]"
                     for c, draft in enumerate(option["claim_drafts"]):
-                        _claim_problems(trip, revision, draft, f"{at}.claim_drafts[{c}]", problems)
+                        _claim_problems(
+                            trip, revision, draft, f"{at}.claim_drafts[{c}]", problems, barred
+                        )
                     for r, draft in enumerate(option["request_drafts"]):
                         problems.extend(
                             services.request_problems(
@@ -365,17 +387,25 @@ def validate(trip, revision: int, response: object, shown: l3.Shown) -> list[Pro
                                 producer=PRODUCER,
                                 draft=True,
                                 path=f"{at}.request_drafts[{r}]",
+                                barred=barred,
                             )
                         )
     return problems.items
 
 
-def _claim_problems(trip, revision: int, draft: Mapping, at: str, problems: Problems) -> None:
+def _claim_problems(
+    trip, revision: int, draft: Mapping, at: str, problems: Problems, barred: frozenset[str]
+) -> None:
     """The subject and the scope of a claim draft are records of this trip (or
-    the reserved trip scope), in force and made no later than the revision."""
+    the reserved trip scope), in force, made no later than the revision, and
+    named by no exclusion (L2)."""
     reader = Reader(trip.id, revision, None, False, problems)
     reader.ref(draft.get("subject_ref"), KINDS, f"{at}.subject_ref")
     reader.ref(draft.get("scope_ref"), SCOPE_KINDS, f"{at}.scope_ref")
+    for name in ("subject_ref", "scope_ref"):
+        text = draft.get(name)
+        if isinstance(text, str) and text in barred:
+            problems.add(f"{at}.{name}", "ref", f"{text} is a record the person excluded")
 
 
 def _local(order: Sequence) -> list[str]:

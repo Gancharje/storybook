@@ -1005,6 +1005,7 @@ def validate(trip, revision: int, response: object, shown: Shown) -> list[Proble
                 local=local,
                 original_text=shown.read,
                 path=f"$.requests[{index}]",
+                barred=barred,
             )
         )
     for index, action in enumerate([response["action"], *response["fallback_actions"]]):

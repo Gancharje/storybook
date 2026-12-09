@@ -392,6 +392,117 @@ def test_an_excluded_photo_is_no_asset_of_the_input_and_no_hero_of_a_variant(boo
     ]
 
 
+def a_request_of(trip, *, subject_ref, scope_ref, source_refs=(), status="candidate"):
+    """A request row as a producer stands it (PR-19 owns the lifecycle): the
+    row the input of a call must tell apart."""
+    from travelbook.catalog.models import ComponentRequest
+
+    return ComponentRequest.objects.create(
+        trip=trip,
+        revision=trip.revisions.get(number=trip.current_revision),
+        producer="L4",
+        type="V08",
+        role="scene",
+        subject_ref=subject_ref,
+        scope_ref=scope_ref,
+        source_refs=list(source_refs),
+        payload={"description": "Сцена вокзала"},
+        visual_constraints=[],
+        dependencies=[],
+        allowed_representation="",
+        status=status,
+        spec_version="1.0",
+        priority="normal",
+        description="Вокзал ночью",
+    )
+
+
+def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
+    """What the person excluded stands out of the two inputs of L3 (L2): a
+    claim that names the excluded photo as its subject or its scope is no
+    known claim, and a request that names it is no available one -- the call
+    is shown nothing the command barred."""
+    from travelbook.knowledge import corrections
+
+    claim = services.record_claim(
+        book.trip,
+        subject_ref=book.aliases[P01],
+        scope_ref=book.aliases[P01],
+        predicate="weather",
+        value="sunny",
+        certainty="observed",
+        source_refs=[book.aliases[P01]],
+        provenance_value=PROVENANCE,
+    )
+    a_request_of(
+        book.trip,
+        subject_ref=book.aliases[P01],
+        scope_ref=book.aliases[P01],
+        source_refs=[book.aliases[P01]],
+    )
+    standing = book.snapshot()
+    assert str(refs.claim_ref(claim)) in {row["id"] for row in standing.source.known_claims}
+    assert book.aliases[P01] in {row["subject_ref"] for row in standing.source.available_requests}
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    barred = book.snapshot()
+    assert str(refs.claim_ref(claim)) not in {row["id"] for row in barred.source.known_claims}
+    assert book.aliases[P01] not in {
+        member
+        for row in barred.source.available_requests
+        for member in (row["subject_ref"], row["scope_ref"])
+    }
+
+
+def test_a_draft_about_a_record_the_person_excluded_is_refused(book):
+    """A draft of an option names records the book may still use (L2): the
+    claim draft about the excluded photo is refused, and so is the request
+    whose payload names it -- and apply stores nothing."""
+    from travelbook.knowledge import corrections
+
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    before = counts(book.trip)
+    response = about_prompt(book)
+    response["funnels"][1]["steps"][0]["variants"][0]["options"][0]["claim_drafts"][0][
+        "subject_ref"
+    ] = book.aliases[P01]
+    refused(
+        lambda: applied(book, response),
+        (f"{FIRST_OPTION}.claim_drafts[0].subject_ref", "ref"),
+    )
+    assert counts(book.trip) == before
+    response = with_draft(
+        book,
+        {
+            "local_id": "held",
+            "type": "V12",
+            "role": "artifact",
+            "subject_ref": book.aliases[P02],
+            "scope_ref": book.aliases[P02],
+            "description": "Билет",
+            "visual_constraints": [],
+            "priority": "normal",
+            "payload": {"asset_id": book.aliases[P01], "object_ref": None},
+        },
+    )
+    refused(
+        lambda: applied(book, response),
+        (f"{SPICY_OPTION}.request_drafts[0].payload.asset_id", "ref"),
+    )
+    assert counts(book.trip) == before
+
+
 def test_a_text_draft_whose_source_does_not_exist_is_refused_and_nothing_is_stored(book):
     response = with_draft(
         book,

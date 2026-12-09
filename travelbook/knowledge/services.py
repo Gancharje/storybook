@@ -40,6 +40,7 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
+    members,
     named,
     unstorable,
 )
@@ -1100,6 +1101,33 @@ def _check_claim_value(
         problems.add(at, "value", "is not the value of the claim it cites")
 
 
+def _barred_request_problems(item: dict, path: str, barred: frozenset[str], problems) -> None:
+    """A request names records the book may still use (L2): its subject, its
+    scope and its sources, and every reference member of its payload. The
+    refusal is the one the readers of a barred record give elsewhere."""
+    refs_by_place: list[tuple[str, object]] = [
+        (f"{path}.{name}", item[name]) for name in ("subject_ref", "scope_ref") if item.get(name)
+    ]
+    if item.get("source_refs"):
+        refs_by_place.append((f"{path}.source_refs", item["source_refs"]))
+    payload = item.get("payload")
+    if isinstance(payload, dict):
+        for key, value, where, _container, _draft in members(payload, f"{path}.payload"):
+            if key in catalog.PAYLOAD_REFS and value is not None:
+                refs_by_place.append((where, value))
+    for where, value in refs_by_place:
+        listed = value if isinstance(value, list) else [value]
+        for text in listed:
+            if not isinstance(text, str):
+                continue
+            try:
+                ref = Ref.parse(text)
+            except ValueError:
+                continue  # written wrongly: the envelope says so
+            if str(ref) in barred:
+                problems.add(where, "ref", f"{ref} is a record the person excluded")
+
+
 def request_problems(
     trip,
     revision: int,
@@ -1111,14 +1139,17 @@ def request_problems(
     original_text: Expected | None = None,
     dependencies: tuple[str, ...] = (),
     path: str = "$",
+    barred: frozenset[str] = frozenset(),
 ) -> list[Problem]:
     """What is wrong with a request item: everything the catalog checks, and
     what its payload says about the evidence of this trip.
 
-    An object a picture is asked for must lie in the photo the payload names.
-    A value a picture shows must equal the claim it cites. A text asked for by
-    L1–L4 must be a word-for-word quote of a cited answer, or repeat the value
-    of a cited claim (ADR-0015).
+    ``barred`` is what the person excluded (``knowledge.corrections.state``):
+    a request that names a barred record is refused, and both readers of the
+    drafts hold the set (L2). An object a picture is asked for must lie in the
+    photo the payload names. A value a picture shows must equal the claim it
+    cites. A text asked for by L1–L4 must be a word-for-word quote of a cited
+    answer, or repeat the value of a cited claim (ADR-0015).
     """
     problems = Problems()
     problems.extend(
@@ -1126,6 +1157,8 @@ def request_problems(
             trip.id, revision, item, local=local, draft=draft, dependencies=dependencies, path=path
         )
     )
+    if barred:
+        _barred_request_problems(item, path, barred, problems)
     payload = item.get("payload")
     if not isinstance(payload, dict):
         return problems.items
