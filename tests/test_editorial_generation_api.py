@@ -23,7 +23,7 @@ from travelbook.editorial.models import Approval
 from travelbook.editorial.services import INTERVIEW_OPEN_MESSAGE, NOT_READY_MESSAGE
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 PHRASE = "a passphrase chosen for a test account"
 JSON = "application/json"
