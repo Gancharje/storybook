@@ -187,7 +187,7 @@ def payloads(r: dict[str, str]) -> dict[str, dict]:
     }
 
 
-def ask(trip, r: dict[str, str], component_type: str, **changes) -> ComponentRequest:
+def ask(trip, r: dict[str, str], component_type: str, producer: str = "host", **changes):
     """A request of the type with a correct payload, stored through every
     check a request passes when it is made; anything may be changed."""
     subject, scope = (r[name] for name in ABOUT[component_type])
@@ -197,11 +197,13 @@ def ask(trip, r: dict[str, str], component_type: str, **changes) -> ComponentReq
         trip,
         item(component_type, ROLES[component_type][0], payload, **changes)
         | {"subject_ref": subject, "scope_ref": scope, "source_refs": sources},
-        producer="host",
+        producer=producer,
     )
 
 
-def wrong(trip, r: dict[str, str], component_type: str, payload: dict, **changes):
+def wrong(
+    trip, r: dict[str, str], component_type: str, payload: dict, producer: str = "host", **changes
+):
     """A request stored with what the records do not support: through the
     catalog alone, so that the materialization is what finds it. ``changes``
     replace members of the request."""
@@ -210,16 +212,18 @@ def wrong(trip, r: dict[str, str], component_type: str, payload: dict, **changes
     return services.create_request(
         trip,
         item(component_type, ROLES[component_type][0], payload) | spec,
-        producer="host",
+        producer=producer,
     )
 
 
-def read_again(trip, r: dict[str, str], component_type: str, payload: dict, **changes):
+def read_again(
+    trip, r: dict[str, str], component_type: str, payload: dict, producer: str = "host", **changes
+):
     """``(path, code)`` of where the records differ from the request."""
     return [
         (problem.path, problem.code)
         for problem in artwork.materialize(
-            trip, wrong(trip, r, component_type, payload, **changes)
+            trip, wrong(trip, r, component_type, payload, producer, **changes)
         ).payload
     ]
 
@@ -363,7 +367,10 @@ def test_every_type_validates_with_a_correct_payload(component_type):
 def test_all_39_types_are_stored_and_read_against_their_records(world, trip, r):
     made = {}
     for component_type in component_types():
-        request = ask(trip, r, component_type)
+        # A favorite exists for a request of L3 alone: the one producer whose
+        # request speaks for an explicit preference (ADR-0050).
+        producer = "L3" if component_type == "I03" else "host"
+        request = ask(trip, r, component_type, producer=producer)
         assert (request.status, request.cache_key) == ("candidate", "")
         found = artwork.materialize(trip, request)
         made[component_type] = found
@@ -560,8 +567,8 @@ def test_what_is_shown_as_a_fact_does_not_stand_on_an_uncertain_claim(
 
 def test_a_favorite_and_a_number_on_a_scale_stand_on_what_the_person_said(world, trip, r):
     marker = payloads(r)["I03"]
-    assert read_again(trip, r, "I03", marker) == []
-    assert read_again(trip, r, "I03", marker | {"claim_ref": r["price"]}) == [
+    assert read_again(trip, r, "I03", marker, producer="L3") == []
+    assert read_again(trip, r, "I03", marker | {"claim_ref": r["price"]}, producer="L3") == [
         ("$.payload.claim_ref", "evidence")
     ]
 
@@ -682,6 +689,19 @@ def test_one_claim_cited_twice_is_refused(world, trip, r, component_type, entry,
     found = artwork.materialize(trip, wrong(trip, r, component_type, payload))
     assert codes(found.payload) == expected
     assert found.inputs_ok is False
+
+
+def test_a_favorite_is_producible_for_a_request_of_l3_alone(world, trip, r):
+    # One rule in both places (ADR-0050): the renderer refuses every producer
+    # but L3, so the availability says the same here -- before the drawing,
+    # so the fallback comes early. A request of L3 exists only after the
+    # person chose; a host-made request is derived from a photo choice and is
+    # refused whatever the status of its claim says.
+    marker = payloads(r)["I03"]
+    for producer in ("L4", "host"):
+        found = artwork.materialize(trip, wrong(trip, r, "I03", marker, producer=producer))
+        assert [(p.path, p.code) for p in found.payload] == [("$.producer", "preference")]
+        assert artwork.availability(trip, found.request).producible is False
 
 
 def test_a_callout_points_at_the_subject_its_claim_is_about(world, trip, r):

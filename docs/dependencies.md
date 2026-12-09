@@ -12,6 +12,10 @@ requests, their branches, their reviews and their squash commits are unchanged.
 | **Merge after** | The order on `main` that keeps every squash commit complete and green | The order of the index |
 | **External** | Something the owner or the outside world provides | Named as a blocker |
 
+PR-21 adds no runtime dependency: its renderers measure their text with
+ReportLab, already a runtime dependency; fonttools stays a development
+tool. (Recorded 2026-12-08, the seventh round of PR-21.)
+
 The index order is kept as the order of merging: it is consistent with every
 dependency below. "—" means none. "Base" is PR-03: schemas, prompts, examples,
 registry, knowledge records and the reference resolution.
@@ -36,7 +40,7 @@ registry, knowledge records and the reference resolution.
 | 19 Component lifecycle | base | 15 (the available requests) | 15 | — |
 | 20 Photos, crops, headers | 04, 19 | — | 19 | — |
 | 21 Infographics, decor | base, 19 | — | 20 | — |
-| 22 Art provider | 06, 20 | 07 | 20 | live art gate ≤ $0.50 |
+| 22 Art provider | 06, 20, 21 | 07 | 21 | live art gate ≤ $0.50 |
 | 23 Template library | the template files of the handoff | — | 19 | — |
 | 24 Themes, collections | 23 | 20, 21 | 23 | — |
 | 25 Stories, book pages | 23, 21 | 20, 24 | 24 | — |

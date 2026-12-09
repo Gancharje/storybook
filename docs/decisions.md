@@ -3017,3 +3017,199 @@ column is not nullable); it bites when the field of an asset, or a
 nullable consent, exists. The layout owes `production.enqueue` its caller,
 and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
 the slot's own fit.
+## ADR-0050 — PR-21: what the information graphics refuse, measure and leave open
+
+*Status: accepted (PR-21), from the independent review of the branch*
+
+**Context.** PR-21 draws the information graphics I01–I09, the schematic V11
+and the template-owned decorations D01–D08 as local SVG. Its independent
+review found no high finding and no SVG breakout, and sixteen findings to
+fix, among them that no renderer refused a drawing that does not fit, that
+the decorations never met their payload contract, that D05 was not what the
+handoff names, and several contract gaps the code had papered over. The page
+pull requests (PR-27, PR-28) read the graphics and need measurements this
+pull request did not give them.
+
+**Decision.**
+
+1. *Refusals.* Every refusal of the package is a typed `Refusal`; the codes
+   are listed on the class. New with this record: `does_not_fit` -- a
+   renderer refuses instead of drawing a text below the smallest type of
+   spec/04 (8.5 pt, the meta role) or past its slot; and `negative_value`
+   -- a chart draws what was measured, zero and above; the schema allows a
+   negative value, so the renderer refuses it rather than fold a sign into
+   a length. A bar of value zero draws nothing.
+2. *Measurements for the page pull requests.* Every text node of a
+   `Graphic` carries its box in millimetres (`Graphic.texts`: left, top,
+   width, height, measured with a shared letter estimate, never a font
+   file); `Graphic.min_font_mm` is the smallest type the drawing used;
+   `Graphic.overflow` names the texts whose box leaves the slot. A
+   `Graphic` that comes back always fits: the renderer refuses instead of
+   returning one that does not. PR-27 and PR-28 read these fields; their
+   logic is not built here. A decoration's drawing records the
+   `template_id` of its payload on `Graphic.template`.
+   *Amended (second fix round of PR-21, 2026-12-08):* every fit check --
+   the boxes, the wrapping, the sizes a renderer computes to make a label
+   fit -- is measured at an upper bound, `LETTER_MAX`, 0.70 em, a little
+   above the widest letter the rendered samples showed (0.64 em); an
+   average under-measures wide letters, the unsafe direction for a check
+   that gates the slot. PR-28 measures real glyphs.
+   *Amended (third fix round, 2026-12-08):* the bound is measured in the
+   pinned Lato: the widest average advance per character over the letters
+   and digits in both weights, 0.7508 em, rounded up to 0.01 em --
+   `LETTER_MAX` = 0.76.
+   *Amended (sixth round, 2026-12-08):* the renderer measures the real
+   advance width of every string in the pinned font of the text's weight
+   (hmtx and cmap through fonttools, scaled by the size, with a safety
+   margin of 2 %); wrapping, the box fits and the stamp's word measure,
+   and the text boxes of a `Graphic` carry the measured width. The
+   per-character bound stays only as the fallback when the font files or
+   fonttools are absent. The style is fixed, so there is no step-down: a
+   line that does not fit at the style's size refuses.
+   *Amended (seventh round, 2026-12-08):* the measure runs through
+   ReportLab's own metrics of the same pinned files
+   (`reportlab.pdfbase.pdfmetrics`), the engine the PDF is drawn with --
+   what is measured is what is drawn, in CI and in the image alike, and a
+   system check (`artwork.E001`) errors under the production settings when
+   the measure cannot be had. ReportLab measures and draws without kerning
+   by default, so the two agree by construction; if PR-28 ever draws with
+   kerning, it must measure with the same pairs. fonttools stays in the
+   development group.
+   *Amended (eighth round, 2026-12-08):* the measure builds its own
+   ``TTFont`` objects of the pinned files and measures through them, not
+   through the registry functions of ``pdfmetrics``: whatever stole the
+   names ``Lato-Regular`` or ``Lato-Bold`` in ReportLab's process-wide
+   registry cannot change a measured width. The font root resolves
+   absolute (a drive-relative value in the environment included).
+3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
+   request and slot give byte-identical SVG, for the pinned font files of
+   ADR-0004 -- a changed font set changes the measured widths and the
+   bytes. The ids of a document are
+   handed out by a counter under the id prefix the caller gave the
+   document, so a repeated placement makes the same bytes, and the page
+   that inlines several graphics names each one its own prefix.
+   *Amended (second fix round of PR-21, 2026-12-08):* the first writing had
+   a process-wide document number in every id, which made a clipped
+   placement's bytes depend on how many documents came before it; the
+   prefix is the caller's now, and the counter is the document's own.
+4. *The map.* A relation label belongs to its own edge: on the free part of
+   the edge first -- the part outside the node boxes grown by a margin,
+   where no label was placed before -- then on one side and the other of
+   the edge's midpoint, each at the smallest offset that clears the boxes,
+   in steps of one label height. The lines of the other edges are obstacles
+   like the boxes are; the node boxes are drawn last, so a label can never
+   erase a border; a label that cannot stay within one row or column pitch
+   of its own edge refuses the map (`does_not_fit`), and an edge from a
+   node to itself is refused for its own (`self_route`).
+   *Amended (second fix round of PR-21, 2026-12-08):* the first writing let
+   the search wander several pitch lengths away, where a label stated the
+   relation of the wrong edge; the placement now keeps every label tied to
+   its own edge.
+   *Amended (sixth round, 2026-12-08):* the walk is a band walk: along its
+   ray a label searches only the first free band after its own boxes, and
+   the walk stops where the next occupied band begins -- a label never
+   skips an occupied band to land in a later one.
+5. *The favorite is explicit or nothing (product ruling).* An I03 request
+   counts as an explicit preference only when its producer is `L3`. The
+   contract activates I03 for L3 alone, and a request of L3 exists only
+   after the person chose; a host-made request is derived from a photo
+   choice and is refused whatever its claim says. The proof of
+   explicitness is the claim's `user_confirmed` status, which
+   `artwork.materialize` checks and the renderer cannot see; the rule now
+   stands in both places, so the fallback comes before the drawing.
+6. *Contract gaps, recorded, not worked around.* The contract is imported
+   byte-exact and is never edited. (a) The items of I07 and I09 have no
+   `unit` field: the `incomparable_units` check cannot be reached by a
+   request that passed the contract and guards only a renderer called with
+   a payload that did not pass it. (b) The period of I04 and I09 has no
+   field either; nothing grounds it in this build -- not the record model
+   and not PR-21 -- so both types stay unavailable (ADR-0015 stands). (c)
+   A boolean is a legal I09 cell and no wording of this build draws one:
+   refused, never English `yes`/`no` on a page. (d) The licence line of
+   the decorations is provenance for the release record; the page record
+   that carries it per placed decoration is work of PR-28. (e) A
+   decoration's payload names its style key and template id; the contract
+   gives it no field for the stamp's inscription, so a payload that
+   carries one does not pass the contract yet -- the stamp's word is never
+   read from a payload field at all, so nothing waits on the contract here.
+   (f) The top-level `unit`
+   of I07 and I09 is compared with nothing: a claim record carries no
+   unit, so nothing in this build can confirm that a shown unit is the
+   unit of the claim's value.
+7. *D05 is the stamp the handoff names.* `contracts/01_components.md` calls
+   D05 `Штамп` with a decorative inscription as its input, and nothing that
+   could be mistaken for an official document. The stamp draws one slightly
+   irregular, tilted outline with the inscription inside, verbatim -- no
+   ring, no tick band, no centre dot, no date: an inscription with a digit
+   is refused. The word is template-owned, per language, and comes from the
+   template library (PR-23); the producer that reads the template record
+   hands it to the placement itself. Without an inscription the stamp
+   refuses
+   (`missing_inscription`) and the type takes its contract fallback, skip,
+   as I09 does for booleans; a word that does not fit refuses
+   `does_not_fit`. A stamp is never placed over a V12 artifact or a
+   document photo -- a placement rule for PR-27 to apply. Whether a drawn
+   stamp reads as an official mark stays a human visual check (G4); the
+   renderer guarantees only what it can prove.
+   *Amended (second fix round of PR-21, 2026-12-08):* the first reading
+   drew the inscription as abstract strokes along a ring, which reads as a
+   postmark more strongly than plain ticks would; the word is the reading
+   the contract's input names.
+   *Amended (follow-up of the second fix round, 2026-12-08):* the word is
+   the template's fixed word and is supplied by the producer from the
+   template record (PR-23) as an argument of the placement -- never from
+   the model's payload, which carries no field for it and never carries it
+   later, and never invented; no payload field is read for it anywhere.
+   *Amended (third fix round, 2026-12-08):* a template's inscription is
+   never a place name together with a date: the contract's "not a forged
+   document" forbids what would pass for a border or postmark stamp, so a
+   template record supplies a word that names the trip, not a place, and
+   the digit refusal above keeps any date off the drawing.
+8. *Capabilities.* `capabilities.current()` stays text-only in PR-21: the
+   vector producers arrive with the pull request that adds the producer,
+   and switching them on before would mark requests producible with
+   nothing to make them.
+9. *Records for later pull requests (second fix round of PR-21,
+   2026-12-08).* (a) D07 repeats its whole tile PNG in every tile of the
+   drawing -- about forty copies of a small image in a 60 by 40 slot, more
+   on a full content area. A `<pattern>` would carry it once; whether the
+   strict test reader and svglib with reportlab render one correctly is
+   unmeasured, so the cost stands and PR-28 measures it. (b) D04's
+   contract input is "геометрия маски", and its payload has no field for
+   one: implement when the contract names it, else it stays two rings and
+   a dot (PR-27). (c) D02 is a route idiom when placed between two
+   subjects; the placement rule is PR-27's. (d) Whether the host rejects
+   an I03 draft that rides a photo-choice option was not verifiable here
+   and is passed to PR-10's review. (e) `Slot` carries no style token; the
+   page pull requests decide it (PR-28).
+   *Amended (third fix round, 2026-12-08):* the slot minima a template
+   must respect -- (f) I07: the row-label column fits the longest label's
+   block at the minimum type; in a 60 mm card that is eleven average
+   lowercase characters per line, twelve refuse (measured in the pinned
+   Lato; `var/test_pr21_probe8.py`), so the labels wrap and a block
+   taller than its row refuses rather than overrun the chart. (g) I08:
+   the step pitch must fit each step's label block at the minimum type --
+   at the contract's 3:1 shape of 90x30, six-letter words draw on one
+   line each (measured; probe8), and a taller block refuses the drawing.
+   (h) V11: one row pitch of headroom between the rows lets every
+   relation keep to its own edge; tighter slots refuse. PR-27 fits the
+   slots, the renderers refuse what does not fit.
+   *Amended (sixth round, 2026-12-08):* there is no step-down any more --
+   the style is fixed (spec/04), so a line that does not fit at the
+   style's size, or a block taller than its box, refuses at once
+   (`does_not_fit`).
+   *Amended (seventh round, 2026-12-08):* the minima above are measured
+   with the real widths of the pinned font; with them the four-node map
+   keeps to its edges at every height of its contract range at 80 mm wide
+   (53.4 mm, the flattest 3:2 shape, to 80 mm at 1:1).
+   *Amended (eighth round, 2026-12-08):* the relations are placed first
+   and the node labels draw last: in denser maps a relation refuses first
+   (`has no free place` -- the third one, the bottom row's, in the
+   ten-node map at 80x53.4), and where the relations place, a node label
+   drawn below the minimum type refuses the finished drawing.
+
+**Consequences.** Renderers refuse more and draw less: a slot too small for
+the minimum type is a refusal the planner sees, not small print. The page
+pull requests can measure before they place. The contract gaps stay open
+until the owner answers them; the refusals above name what the code waits
+for.
