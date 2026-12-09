@@ -990,28 +990,39 @@ def test_the_barrier_reads_the_revision_under_the_lock_of_the_trip_row(analysed,
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed, trip):
-    """The lock is taken, and not only the 409 read: while another connection
-    holds the row of the trip, the barrier does not return; when the lock is
-    released it answers with the grouping of the photos and analyses of now
-    (ADR-0038)."""
+def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed, trip, monkeypatch):
+    """The barrier holds the row of the trip from the revision read to the
+    look for the grouping: the look says when the revision read has returned,
+    and a third connection that probes the row with ``FOR UPDATE NOWAIT``
+    there is refused -- the lock is still the barrier's while it looks for the
+    grouping, so no writer can come between the revision and the grouping it
+    read (ADR-0038, review v4 Q1). When the barrier is done it answers with
+    the grouping of the photos and analyses of now."""
     first = run(trip, Gateway(grouped(analysed)))
     versions = in_force(trip)
-    holding = threading.Event()
-    release = threading.Event()
+    revision_read = trips_services.revision_in_force
+    read_returned = threading.Event()
+    look_started = threading.Event()
+    probe_finished = threading.Event()
+    probe = {"refused": False}
+    real_find_accepted = grouping.find_accepted
 
-    def hold():
-        try:
-            with transaction.atomic(), connection.cursor() as cursor:
-                cursor.execute("SELECT id FROM trips_trip WHERE id = %s FOR UPDATE", [str(trip.id)])
-                holding.set()
-                release.wait(30)
-        finally:
-            connection.close()
+    def say_when_read(*given, **named):
+        found = revision_read(*given, **named)
+        # The revision read of the barrier has returned: from here to the end
+        # of its transaction, the row of the trip is the barrier's.
+        read_returned.set()
+        return found
 
-    holder = threading.Thread(target=hold)
-    holder.start()
-    assert holding.wait(30)
+    def look_under_the_lock(*given, **named):
+        # The look for the grouping runs only once the probe has tried the
+        # row, so the probe always sees the barrier's transaction.
+        assert probe_finished.wait(30), "the probe never tried the row of the trip"
+        look_started.set()
+        return real_find_accepted(*given, **named)
+
+    monkeypatch.setattr(trips_services, "revision_in_force", say_when_read)
+    monkeypatch.setattr(grouping, "find_accepted", look_under_the_lock)
     found = {}
     looker_done = threading.Event()
 
@@ -1023,12 +1034,31 @@ def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed,
 
     looker = threading.Thread(target=look)
     looker.start()
-    looker.join(1.5)
-    assert looker.is_alive(), "the barrier answered while the row of the trip was locked"
-    release.set()
+
+    def try_the_row():
+        # Another connection, of this thread's own: the row is taken without
+        # waiting -- refused while the barrier holds it.
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [str(trip.id)]
+                )
+        except DatabaseError:
+            probe["refused"] = True
+        finally:
+            connection.close()
+            probe_finished.set()
+
+    prober = threading.Thread(target=try_the_row)
+    assert read_returned.wait(30), "the barrier never read the revision"
+    prober.start()
+    prober.join(30)
+    assert probe["refused"], (
+        "a third connection took the row of the trip while the barrier looked for the grouping"
+    )
     looker.join(30)
-    holder.join(30)
     assert looker_done.is_set()
+    assert look_started.is_set()
     grouping_found = found["grouping"]
     assert not isinstance(grouping_found, BaseException), found
     assert grouping_found.pk == uuid.UUID(first["grouping_id"])
