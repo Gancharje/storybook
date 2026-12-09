@@ -94,6 +94,10 @@ def handed(operation: str, handler: Handler) -> Iterator[None]:
     given); nothing else runs in that process while it does, and a worker's
     registration is never replaced for keeps."""
     check_operation(operation)
+    if not callable(handler):
+        # The same refusal ``register`` gives: ``handed`` writes the same
+        # registry, and lent work is held to the same rule.
+        raise TypeError(f"the handler of {operation} must be callable")
     earlier = _handlers.get(operation)
     _handlers[operation] = handler
     try:
