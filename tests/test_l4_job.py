@@ -325,6 +325,75 @@ def test_the_state_of_a_stopped_interview_names_the_waiting_story(book):
     assert l4.extraction_state(book.trip)["pending"] == 1
 
 
+# --- The boundary holds whatever the configuration says (A12 of the review) ----------
+
+
+def test_a_boundary_without_a_model_stores_the_answers_and_says_why(book, settings):
+    settings.RUNWARE_MODEL_L4 = ""
+    mine.walked(book)
+    before = mine.counts(book.trip)
+    state = mine.boundary(book)
+    # The raw answers stand, and no job was made: the state says why.
+    assert "RUNWARE_MODEL_L4" in state["reason"]
+    assert state["pending"] == 0
+    assert not Job.objects.filter(trip=book.trip, operation="l4").exists()
+    assert mine.counts(book.trip) == before
+    # With the model configured, the next boundary asks normally.
+    settings.RUNWARE_MODEL_L4 = "deepseek:v4@flash"
+    state = mine.boundary(book)
+    assert "reason" not in state
+    assert state["pending"] == 5
+
+
+def test_the_maker_builds_the_completer_once_lazily(book):
+    """The registry is given a maker: the completer is built at the first job
+    and once -- nothing of the gateway exists before a job asks for it."""
+
+    class Registry:
+        """The registry of the runner, as its docstring has it."""
+
+        def __init__(self):
+            self.handlers = {}
+
+        def register(self, operation, handler):
+            self.handlers[operation] = handler
+
+        def handler_for(self, operation):
+            return self.handlers[operation]
+
+    registry = Registry()
+    made = []
+
+    def make():
+        made.append(1)
+        return Gateway(mine.response())
+
+    l4_job.register_maker(registry, make, model_id=mine.MODEL)
+    assert made == [], "nothing is built at the registration"
+    handler = registry.handler_for("l4")
+    empty = {"answers": [], "spent_steps": 0, "stopped": False, "finished": True}
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+
+
+def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    read = mine.pending_of(book)
+    sent = l4.input_hash(read.entries)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, payload, gateway)
+    failure = mine.failed(book.trip)
+    # The hash names the chunk that was sent; the attempt names which call of
+    # the gateway's ledger was the refused one.
+    assert failure.input_hash == sent
+    assert failure.failure["attempt"] == 1
+    assert failure.failure["code"] == "provider_unavailable"
+
+
 # --- The runner: what a refused call and a second delivery mean ----------------------
 
 
