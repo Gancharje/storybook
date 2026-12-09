@@ -237,7 +237,9 @@ eight — U+202C was missing and is added there). CI on `5a06ed1`: run
 ## What is left open
 
 - The hooks shaped for the stand-ins that remain: `services._close_interview`,
-  `flow.jobs()`, `editorial.idempotency`; `retryable` read from the runner
+  `flow.jobs()`, `editorial.idempotency`; `retryable` read from the runner for
+  the runner's own automatic retry alone -- the person's retry of a refused
+  output is never taken from it, for on main a 422 is `retryable: False`
   (`UNRETRYABLE` of this lane stands until then); the integration items
   3–10 as ADR-0047 numbers them (the Lead, at the rebase).
 - Known-not-done on this lane (T7): the real-runner flow test, the T1 race
