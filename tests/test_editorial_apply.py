@@ -1069,6 +1069,7 @@ def test_the_database_refuses_a_unit_or_a_text_that_breaks_its_rules(
 # --- The handler -------------------------------------------------------------------------
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_asks_the_model_with_the_input_of_the_snapshot_and_stores_the_plan(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     asked_for = []
@@ -1092,6 +1093,7 @@ def test_the_handler_asks_the_model_with_the_input_of_the_snapshot_and_stores_th
     assert [unit["kind"] for unit in result["units"]] == ["topic", "episode"]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_plan_the_validators_refuse_and_stores_nothing(trip):
     handle = plan_handler(Completer(without_protected_hero(), CALL), lambda *_: sparse())
     with pytest.raises(ApiError) as caught:
@@ -1100,6 +1102,23 @@ def test_the_handler_refuses_a_plan_the_validators_refuse_and_stores_nothing(tri
     assert EditorialPlan.objects.count() == 0
 
 
+def test_the_plan_handler_refuses_to_run_inside_a_transaction(trip):
+    """The runner holds no transaction around a handler (PR-05): a paid call
+    inside one would hold the row of the trip across the call. The handler
+    refuses itself before anything is asked of the model."""
+    asked = []
+
+    def completer(prompt, *, trip, job=None, schema=None, validate=None):
+        asked.append(prompt)
+        raise AssertionError("the model was asked")
+
+    with pytest.raises(RuntimeError, match="outside a transaction"), transaction.atomic():
+        plan_handler(completer, lambda *_: sparse())(stand_in_job(trip))
+    assert asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     handle = plan_handler(completer, lambda *_: {"language": "ru"})
@@ -1110,6 +1129,7 @@ def test_the_handler_refuses_a_snapshot_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_snapshot_no_plan_can_satisfy_before_the_model_is_asked(trip):
     """A hero the snapshot supplies but that no available request carries:
     every plan of it would fail, so nothing is asked of the model (M2)."""
@@ -1198,6 +1218,7 @@ def test_the_message_of_a_protected_record_the_owner_refuses_says_so(trip, regis
     )
 
 
+@pytest.mark.django_db(transaction=True)
 def test_an_excluded_request_shows_nothing(trip, registry):
     """The request the user excluded is not available: it shows nothing --
     and a hero whose only request is excluded is left without a request that
@@ -1215,6 +1236,7 @@ def test_an_excluded_request_shows_nothing(trip, registry):
     assert completer.asked == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     """The records of the trip context are answers, and the owners are asked
     about them as well: one that is no longer in force is left out of what
@@ -1241,6 +1263,7 @@ def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     assert "answer:t01" not in prompt.user and "Ехали на четыре дня" not in prompt.user
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, registry):
     """The trip context is a list of answer rows; a shape the omission
     cannot read leaves the refused record standing in it, and the snapshot
@@ -1261,6 +1284,7 @@ def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, re
     assert EditorialPlan.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry):
     """The owner of the protected story reports it as not of this trip: the
     snapshot cannot supply it, and no plan can be made from that."""
@@ -1274,6 +1298,7 @@ def test_the_handler_refuses_a_trip_whose_protected_story_is_gone(trip, registry
     assert EditorialPlan.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_sends_no_record_its_owner_reports_inactive(trip, registry):
     """What an owner refuses is not sent: the observation is taken out of the
     photo it belonged to, and the photo stays."""
@@ -1294,6 +1319,7 @@ def test_the_handler_sends_no_record_its_owner_reports_inactive(trip, registry):
     assert sent["photo_descriptions"][0]["observations"] == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
     completer = Completer(handoff.example("l5_plan"), CALL)
     job = stand_in_job(trip)
@@ -1306,6 +1332,7 @@ def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip):
     """A trip removed after the job was made: deletion is the trip going
     inactive, and it blocks new work at once (spec/01)."""
@@ -1318,6 +1345,7 @@ def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip):
     assert EditorialPlan.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_job_delivered_twice_makes_one_plan_and_one_call(trip):
     """Redelivery: the runner may hand the same job over twice (a worker died
     after the plan was stored, or two workers held one job). A real gateway
@@ -1339,6 +1367,7 @@ def test_a_job_delivered_twice_makes_one_plan_and_one_call(trip):
     assert plan.title.endswith("(ответ №1)") and not plan.title.endswith("(ответ №2)")
 
 
+@pytest.mark.django_db(transaction=True)
 def test_the_handler_sends_a_snapshot_within_the_bound_it_is_given(trip):
     snapshot = a_large_snapshot()
     handle = plan_handler(

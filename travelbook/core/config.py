@@ -47,6 +47,9 @@ _POSITIVE_CAPS = (
     "JOBS_RETRY_BASE_SECONDS",
     "JOBS_RETRY_MAX_SECONDS",
     "JOBS_RESEND_AFTER",
+    "WRITE_UNITS_PER_JOB",
+    "L5_MAX_REPAIRS_PER_UNIT",
+    "L5_MAX_REPLANS",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's

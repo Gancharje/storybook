@@ -57,3 +57,9 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+Nothing was added to the dependencies of any pull request by PR-17's fix
+round (2026-12-08): no new runtime dependency, no new package. The round adds
+one setting, `WRITE_UNITS_PER_JOB` (environment, default 40), and PR-18 —
+already written against this branch — stays "Write: 17, Integrate: 16, 07,
+Merge after: 17" as the table says.

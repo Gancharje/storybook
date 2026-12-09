@@ -1,0 +1,397 @@
+# PR-17 evidence
+
+Commands run on the development machine (Windows x64) against the lane's own
+PostgreSQL database (`lane_c`), on 2026-12-08. Nothing here contains secrets,
+server addresses or personal paths. No live model call was made: the completer
+of the gateway is a stand-in under `tests/`, and every text in the fixtures is
+synthetic.
+
+## 1. State of the branch
+
+`tb/pr-17-literary-writing`, stacked on the PR-16 branch (an older `main`: no
+jobs app, no gateway on it yet). PR-17 as written is commit `94bbe19`; this
+fix round, after the independent review v1 (6 medium, 9 low), is thirteen
+commits, in the order of the review's rulings:
+
+```
+aa9f417  the handler checks the trip before the first paid call (M2)
+9ba2e17  evidence fails closed; a citable ref is sent with its record (M1)
+b53a62f  every wanted unit proves its input before the first paid call (M3)
+92c8f07  a quote that can cite no answer with an original is refused (L5)
+7b663f0  a cap on the units one writing job writes (M4)
+8969590  a stated tolerance on the word bands; one reader of the bands (M5+L9)
+222a841  format characters are refused where control characters are (L4)
+58d9fb1  a passage in quotes is the words of a cited answer, exact_quote or not
+b720e31  a verified quote keeps its place in the original (L7)
+bb907ec  a block fills a text spec of its own unit; the service is the guard (L1)
+da6a20b  a replayed call never returns a superseded manuscript (L2)
+8731358  a protected source no wanted unit can cite fails the job before the first call (L3)
+998befd  the manuscript has a version: the unit writes stored for the plan (L8)
+```
+
+The records (ADR-0046, this file, PROGRESS, dependencies) follow in one more
+commit. The items of the review named "Integration items for the rebase onto
+main" are not part of this round, by the brief.
+
+## 2. Targeted tests (final state of the branch)
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_surface.py tests/test_architecture.py tests/test_migrations.py
+250 passed                                            exit 0
+
+python -m pytest tests/test_editorial_plan.py tests/test_editorial_input.py \
+  tests/test_contracts.py tests/test_web_pages.py tests/test_api_trips.py
+303 passed, 1 skipped                                 exit 0
+
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py
+79 passed                                             exit 0
+```
+
+Before the round, the same four PR-17 files (write, write_input, written,
+preview) ran 174 tests; after the round they run 190, plus the new cases
+scattered over the plan, knowledge and preview files. The full suite ran once,
+under the shared lock of the machine (one full suite at a time):
+
+```
+python -m pytest -q -p no:cacheprovider
+1202 passed, 10 skipped, 184 subtests passed in 762.60s   exit 0
+
+python -m ruff check .
+All checks passed!                                    exit 0
+python -m ruff format --check .
+186 files already formatted                           exit 0
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py
+OK                                                    exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS                                 exit 0
+```
+
+## 3. Configuration and migration
+
+- New setting `WRITE_UNITS_PER_JOB` (environment, default 40), validated as a
+  positive integer with the neighbouring limits (`core.config`), named in
+  `.env.example` and read in `travelbook/settings/base.py`.
+- `editorial/migrations/0002_manuscript.py` was changed in place (it is not on
+  `main`): `quote_start`/`quote_end` on the manuscript block, with the
+  constraint that an exact quote carries its place and it runs forwards, and
+  that a block that is no exact quote carries none. No migration numbered
+  0003 was added — PR-18 owns that number downstream. The lane's database is
+  rebuilt from zero after the restack: PR-16's round edited `0001` in place
+  on its side, and the tests create the database through the migrations on
+  every run. `makemigrations --check` passes.
+
+## 4. What the tests show
+
+- Nothing is paid for a job that cannot succeed: a deleted or moved trip, a
+  plan over the unit cap, a unit that makes no input (even late in the book),
+  and a protected source no wanted unit may cite all fail with
+  `completer.asked == []`.
+- A citable source is never sent as nothing: the answers of the trip's
+  context are looked up where they live, a reference without a record refuses
+  the unit, and `may_cite` always travels with the record and the original.
+- The word bands are approximate: the boundary tests sit at low − t and
+  high + t and one word beyond each; the handoff's own eight-word story
+  passes under the lane's band without the test rewriting the band.
+- Every quoted passage is the words of a cited answer, `exact_quote` or not;
+  a verified exact quote stores its place in the original, and the stored
+  rows are enough to compare the two again.
+- A replayed call of a superseded write is answered 409; the write in force
+  stays the later one. The number of the write in force is the version of
+  the text of the unit, and the preview API and the page state it.
+- What the records of a trip and the texts of components cannot keep as it
+  was typed is refused twice, in the same words: a lone surrogate, a control
+  character, and the bidirectional controls. Every other format character is
+  kept as it was typed — the zero-width joiner of a family emoji, the
+  zero-width space, the soft hyphen — and the comparison of a quote drops
+  the format characters from both sides, while the word count reads the
+  zero-width marks U+200B–U+200D as separators.
+
+## 5. Decisions recorded, and what is left open
+
+ADR-0046 records the choices: the checks before the first paid call, and
+again before every unit; evidence fail-closed; the tolerance of the bands
+(re-validated with PR-23); the rule of quoted passages, the offsets of an
+exact quote, and the one reader of the quotation marks; the unit tie refused
+by the service — on the paths of today by the validator — and by nothing in
+the database of this PR (the trigger is PR-16's to add, queued); the 409 of a
+replayed superseded call and of a replay for a moved input; the protected
+pre-check and the `missing_protected` dead end (the bounded rewrite of
+spec/03:25 is not done); "one writer, written once" by the services and the
+ORM guard, with no trigger on the manuscript rows and the plan rows with one
+(ADR-0045); the version of the text of a unit is the number of its write in
+force; the one reader of the capacity bands.
+
+## 6. Not done here
+
+No live call, no independent review yet (one is asked before the merge, per
+the workflow), no rebase onto `main` — the integration items of the review
+are for the rebase. The reviewer's test commands both pass on the final tree;
+their counts are in section 2.
+
+## 7. Second fix round (after the independent review v2: 1 medium, 5 low, 10 notes)
+
+Seven rulings (X1–X7), one commit each, on top of the first round:
+
+```
+799fc92  one reader of the quotation marks, shared with the review (X1)
+11b3c11  a band never admits fewer than one word (X2)
+098e69d  the version of the text is carried by the write, and no plan row is ever updated (X3)
+c62c041  the trip and the plan in force are checked again before every unit is paid (X4)
+d778dfa  the guard of the unit tie says what refuses, and where (X5)
+4b49ac9  a long quoted passage is named by its first sixty characters (X6)
+91e0419  a drifted replay is a conflict; a verified quote runs forwards in its original (X7)
+```
+
+The records follow in one more commit; they speak of the head at the end.
+
+What changed, in short:
+
+- X1: one `quoted_runs` helper now lives in `travelbook/contracts/quotes.py`
+  (this PR writes it; the review of L5 imports it at the rebase with one
+  shared test table). Five mark pairs — «…», „…“, “…”, ‘…’, straight "…" —; a
+  straight-quoted passage may cross a line break; a run of one word counts
+  when it has a letter; an unclosed mark takes the rest of the block. Before
+  it, the writer saw only «…», „…“ and straight "…", and an English “…”
+  passage was stored unchecked.
+- X2: the tolerance of a band never admits fewer than one word (a non-empty
+  text without a word is refused).
+- X3: `text_version` moved from the plan row to the manuscript row — the
+  write carries the version of the text it supersedes plus one, 1 for the
+  first write; no plan row is ever updated (`_WrittenOnce.update` refuses
+  everything again). The lane's migration `0002` was changed in place: the
+  column is on the manuscript table, nullable, with no version invented for
+  stored rows. The preview states the version per unit; the page shows it in
+  the heading of each unit.
+- X4: the revision in force and the plan in force are checked again before
+  every unit is paid, not once for the job. The handler's protected
+  pre-check stays; its comment says what it is: the plan's own check,
+  repeated on the snapshot of this job.
+- X5: the ADR says the truth about the cross-unit block: refused by the
+  service (on the paths of today by the validator, `unknown_spec`), not by
+  the database in this PR; the trigger is PR-16's to add, queued.
+- X6: a quote refusal names the passage by its first sixty characters.
+- X7: a replayed call for a moved input answers 409 `conflict`
+  (`DRIFTED_CALL`), which the runner classes as final — before, it raised
+  `ValueError`. An exact quote's stored place runs forwards
+  (`end > start`), and a block that is no exact quote carries no place: one
+  database constraint says both. The two fixtures now say the same of the
+  short band of a story: both `sparse_snapshot.json` and `rich_snapshot.json`
+  hold `[8, 40]` — the numbers are the lane's invention, and the low end was
+  moved from 20 to 8 by the first round so that the handoff's own example
+  story, eight words, passes without a test rewriting the band; the high end
+  was brought from 80 to 40 in this round so that both fixtures agree.
+
+Commands of the round (one pytest process at a time), all exit 0:
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_surface.py tests/test_architecture.py tests/test_migrations.py
+255 passed
+
+python -m pytest tests/test_editorial_plan.py tests/test_editorial_input.py \
+  tests/test_contracts.py tests/test_web_pages.py tests/test_api_trips.py
+303 passed, 1 skipped
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI. (A full suite started through the
+wrapper before the rule of 22:10 waited out the shared lock, ran and
+completed with pytest exit 0; no further full suite was run, and none is
+claimed.) The merge gate is the CI run on the pushed head.
+
+## 8. The restack round (after the independent review v4: 0 high, 0 medium,
+4 low, 5 notes — merge after the restack)
+
+PR-16's fix round (`441dbed`) is merged with `--no-ff` (merge commit
+`2686203`; conflicts resolved by hand in `PROGRESS.md` and
+`docs/decisions.md`, both sides kept: PR-16's row and ADR-0045, PR-17's row
+and ADR-0046). Rulings R1–R7, one commit each:
+
+```
+587e42f  the write is aligned with PR-16: stamped snapshots, plan read
+         before the revision, pure check outside the transaction (R1)
+638ae6d  the number of the write is the version of the text; the counter
+         column goes (R2)
+c2042b8  one predicate for the plan in force, at the loop and at the store (R3)
+290fe22  the handlers refuse to run inside a transaction (R4)
+8340535  the shared unstorable/named; the comparison drops the invisible
+         marks; the evidence (R5, R6, R7)
+```
+
+In short: the write snapshot is stamped as the plan's is, and the store
+refuses a view stamped for another trip or revision; `apply_write` checks
+the pure writing before its transaction and reads the plan in force before
+the revision, whose row is locked; the version of the text of a unit is the
+number of its write in force (the counter column is gone, the migration
+changed in place, the database rebuilt from zero); one predicate
+(`services.plan_in_force`) decides "the plan in force is still this plan"
+at the loop and at the store; both handlers refuse to run inside a
+transaction; what a text can keep as it was typed is one shared rule
+(`contracts.checks.unstorable`/`named`) said twice in the same words, the
+quote comparison drops every format character from both sides, and the word
+count reads U+200B–U+200D as separators. The lane's handler tests run with
+`transaction=True`, as the handlers refuse the per-test transaction of the
+other tests.
+
+Commands of the round, all exit 0, the first on the database rebuilt from
+zero (`--create-db`):
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_surface.py tests/test_architecture.py tests/test_migrations.py
+267 passed
+
+python -m pytest tests/test_editorial_plan.py tests/test_editorial_input.py \
+  tests/test_contracts.py tests/test_web_pages.py tests/test_api_trips.py
+346 passed, 1 skipped
+
+python -m pytest tests/test_editorial_apply.py tests/test_knowledge.py
+128 passed
+python -m pytest tests/test_web_pages.py
+39 passed, 1 skipped
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI.
+
+## 9. The small round after the restack (review v5: rulings R8–R10)
+
+```
+db3cd63  the writer's prompt carries the sentence about quotation marks, as
+         the next version (R8)
+18fc022  PR-16's third and fourth rounds merged in (R9: `8a90014`, `--no-ff`)
+04e8203  the merged handler tests run outside a transaction, and the store's
+         words stand (R9 follow-up)
+```
+
+- R8: one helper for the quoted runs (`contracts.quotes.quoted_runs`) and
+  one threshold — a run of one word that has a letter is a quotation, a run
+  without a letter (a number, a date) is not. A format character inside a
+  run neither hides it nor splits it: `normalize` drops every `Cf` character
+  from both sides of the comparison. The refusal says what the prompt says:
+  a title, a name or a sign is written without quotation marks. The
+  sentence is carried by the NEXT VERSION of the writer's prompt
+  (`prompts/next/l5_write.v2.md`, read by `loader.prompt_next`); the copied
+  prompt of the handoff is never edited, and the hash the baseline holds for
+  it stays. The recorded prompt version hashes the copied text and the next
+  version together, so a manuscript names exactly what it was written under.
+- R9: PR-16's third and fourth rounds (`c95bf25`, then its head `8a90014`)
+  merged with `--no-ff`; the record conflicts keep both sides; the shared
+  rule of `contracts.checks` is one copy (both lanes had added the same
+  text); the store's wording of the refusal ("which cannot be kept as it was
+  typed") stands, and the three handler tests of PR-16's fourth round run
+  with `transaction=True`, as the handlers refuse the per-test transaction
+  of the others. Recorded, not this lane's work: PR-16's lane takes the
+  `transaction=True` marks and the `plan_handler` error; `Manuscript.number`
+  is the version of a unit's text, and PR-18 keys on `Manuscript.id` of the
+  write in force.
+- R10: this file and `PROGRESS.md` name the heads and the rounds, and the
+  version of a unit's text is called by its name: the number of the write.
+
+The merge fallout, aligned in three follow-up commits (`660a444`, `04e8203`,
+then `8996d49`: the `Book` fixture and the deleted trip's read):
+`checks.py` keeps ONE copy of the shared `unstorable`/`named` (both lanes
+had added the same text); the store's wording of the refusal ("which cannot
+be kept as it was typed") stands and the tests say it; the handler tests of
+PR-16's fourth round run `transaction=True` here, as the handlers refuse the
+per-test transaction of the others; the `Book` fixture now makes the objects
+and observations a snapshot names (PR-16's merged snapshot refuses a
+snapshot of the wrong trip — a name without a record — instead of leaving it
+out); and a deleted trip's read of the plan in force answers None, so the
+writing handler reads the trip in force first, as the plan handler reads it,
+and refuses a deleted trip with 409 `conflict` before the first paid call —
+the small round's 422 answer was corrected in the lows round (section 10,
+R12).
+
+Commands of the round, all exit 0 (one pytest process at a time). The pytest
+line ran on the final tree of the lows round (section 10), whose code is
+this round's code; the counts are of that run, through `lanes/t.sh C`:
+
+```
+python -m pytest tests/test_editorial_write.py tests/test_editorial_write_input.py \
+  tests/test_editorial_written.py tests/test_manuscript_preview.py \
+  tests/test_contracts.py tests/test_editorial_apply.py tests/test_knowledge.py \
+  tests/test_editorial_plan.py tests/test_editorial_input.py tests/test_surface.py \
+  tests/test_architecture.py tests/test_migrations.py tests/test_web_pages.py
+# -> 722 passed, 1 skipped in 222.46 s (exit 0)
+
+python -m ruff check .
+python -m ruff format --check .
+python manage.py makemigrations --check --dry-run
+python -I tools/test_check_engineering_kit.py
+python -I tools/check_engineering_kit.py .
+```
+
+full suite: not run locally, for CI.
+
+## 10. The lows round (after the independent review v6: MERGE — 4 lows, 6 notes)
+
+The rulings R11–R16 of the review (`pr-17-review-v6.md`), one commit per
+group, the records last. The tree the review read stood clean at `06c177b`,
+the small round's R13 commit; that commit had left one test red (the
+recorded version of a write was compared with a hash that did not include
+the separator) and ADR-0046 without the mechanism — both completed first.
+
+- R13, completed (`6b2f48a`): the hash a stored write is compared with is
+  taken over the copied file, the neutral separator and the next version
+  together; ADR-0046 item 12 records the versions baseline, the separator in
+  the hashed identity, the consequence for the reuse rule (a unit written
+  under another version counts as another prompt: a redelivered job pays
+  again — none exists before release), and that a next version is a new file
+  and one baseline line, never an edit and never code. The next version's
+  text and its hash line stand as `06c177b` wrote them (the text first, the
+  hash after, once); nothing of either is edited in this round.
+- R11 (`dcbe500`): the two tests of the loop check wrap
+  `write_handlers.write_unit` and move the trip, and replace the plan, once
+  the FIRST unit of a delivery is stored; they assert one call of the model,
+  409, and `ONE_UNIT` stored. Seen red: with the loop check of
+  `write_handlers.py` deleted (the trip in force and the plan in force
+  before the next unit), both fail — the second unit was asked (2 failed,
+  exit 1); restored, both pass.
+- R12 (`cb07d56`): the writing handler reads the trip in force before the
+  plan, as `plan_handler` does; a deleted trip is 409 `conflict` ("The trip
+  was deleted."), nothing asked, nothing stored
+  (`test_the_handler_refuses_a_trip_that_was_deleted_before_the_model_is_asked`).
+- R16 (`39cba84`): the store drops the plan read it did not use; the
+  preview's view pairs the instance's revision with that revision's plan;
+  the dead `Snapshot` re-wrap in the handler is gone; an unstamped write
+  snapshot is refused (`UNSTAMPED_MESSAGE`), as the plan's store refuses
+  one, and a snapshot stamped for another trip is refused when it is read,
+  by its owners
+  (`test_a_write_whose_snapshot_is_stamped_for_another_trip_or_names_nothing_is_refused`,
+  `test_a_write_for_what_is_no_record_of_any_trip_is_refused`, and the
+  stamped sources of the store tests).
+- R15 (`f9b4bcb`): the rule's home exports the whole sentence
+  (`contracts.checks.unstorable_message`), and the three places import it —
+  the writing's validator, the catalog's `text_problems` and the knowledge
+  `_text`. The claim "in the same words" is true now
+  (`test_a_text_with_a_character_that_cannot_be_stored_is_refused`,
+  `test_the_catalog_refuses_the_same_characters_in_a_stored_text`).
+- R14 (the records commit): ADR-0046's two stale passages corrected (the
+  marks rule is carried by the next version; only the tolerance stays open
+  with PR-23), this section, the counts of section 9, the docstring of the
+  system-message test (the host writes the separator, not an instruction),
+  `quotes.py`'s three intentional equalities, and `PROGRESS.md`.
+
+Commands of the round, through `lanes/t.sh C`, one pytest process at a time,
+all exit 0: the thirteen files of section 9 — 722 passed, 1 skipped in
+222.46 s; the eight files of the round — 488 passed in 190.89 s;
+`ruff check .`, `ruff format --check .` and `makemigrations --check
+--dry-run` — each exit 0. full suite: not run locally, for CI.

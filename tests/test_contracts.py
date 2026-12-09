@@ -9,6 +9,7 @@ The examples are the handoff's own: synthetic, hand-authored, never a
 person's experience (``fixtures/handoff/README.md``).
 """
 
+import inspect
 import uuid
 from collections.abc import Mapping
 
@@ -769,6 +770,22 @@ def test_what_an_exact_quote_is():
     assert not quotes.is_exact("блины", "")
     assert quotes.is_exact("кофе\u0301", "кофе\u0301")
     assert not quotes.is_exact("блины…", "блины.")
+    # A format character inside the words is no letter of them (PR-18): the
+    # soft hyphen a pipeline left in the answer, and the joiner in the quote.
+    assert quotes.is_exact("блины", "бли\u00adны")
+    assert quotes.is_exact("бли\u00adны", "блины")
+
+
+@pytest.mark.parametrize(
+    "control",
+    ["\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"],
+)
+def test_each_bidirectional_control_is_refused(control):
+    """Each of the nine controls that can make text read other than it is:
+    written as an escape here, refused by the check there -- the records and
+    the texts keep none of them."""
+    assert checks.unstorable(f"до встречи{control}друг") == control
+    assert checks.unstorable("до встречи друг") is None
 
 
 def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
@@ -778,6 +795,30 @@ def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
     assert quotes.excerpt_problem(None, "$", ["Мы ели блины дома."]) is not None
     assert quotes.holding("блины", ["чай", "блины"]) == "блины"
     assert quotes.holding("чай", ["блины"]) is None
+
+
+def test_the_quotes_module_is_whole_from_pr_17():
+    """PR-18's review takes the quotes contract as PR-17 wrote it: ``normalize``
+    drops the format characters (a soft hyphen inside the words is no letter
+    of them) and folds the whitespace; one word with a letter is a quotation
+    and a run without one is not; and the signatures the write validator and
+    the review call are these."""
+    assert quotes.normalize("бли\u00adны") == "блины"
+    assert quotes.normalize("Мы\r\nблины") == "Мы блины"
+    assert quotes.quoted_runs("«Один»") == ["Один"]
+    assert quotes.quoted_runs("«12 30»") == []
+    assert list(inspect.signature(quotes.is_exact).parameters) == ["quote", "original"]
+    assert list(inspect.signature(quotes.holding).parameters) == ["quote", "originals"]
+    assert list(inspect.signature(quotes.quote_problem).parameters) == [
+        "text",
+        "path",
+        "originals",
+    ]
+    assert list(inspect.signature(quotes.excerpt_problem).parameters) == [
+        "excerpt",
+        "path",
+        "originals",
+    ]
 
 
 # --- Statuses ------------------------------------------------------------------
@@ -962,6 +1003,64 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+# --- What a text can keep as it was typed (PR-17) ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("character", "refused"),
+    [
+        # Control characters: kept, the line breaks of a record; refused, the
+        # rest -- the line breaks a record keeps are the newline, the
+        # tabulator and the return; the rest are refused.
+        ("\n", False),
+        ("\t", False),
+        ("\r", False),
+        ("\x00", True),
+        ("\x7f", True),
+        ("\u0085", True),
+        # A lone surrogate cannot be stored at all.
+        ("\ud800", True),
+        # Format characters are kept as they were typed: the zero-width space,
+        # the zero-width non-joiner and joiner of a family emoji, the soft
+        # hyphen, the marks that say a direction without turning one.
+        ("\u200b", False),
+        ("\u200c", False),
+        ("\u200d", False),
+        ("\u00ad", False),
+        ("\u200e", False),
+        ("\u200f", False),
+        # The bidirectional controls are refused: they can make text read
+        # other than it is.
+        ("\u202a", True),
+        ("\u202b", True),
+        ("\u202c", True),
+        ("\u202d", True),
+        ("\u202e", True),
+        ("\u2066", True),
+        ("\u2067", True),
+        ("\u2068", True),
+        ("\u2069", True),
+    ],
+)
+def test_pr17_unstorable(character, refused):
+    text = "да" + character
+    assert (checks.unstorable(text) is not None) is refused
+    assert checks.unstorable(42) is None
+
+
+def test_pr17_the_refusal_names_the_code_point_of_the_character():
+    assert checks.unstorable("да\x00") == "\x00"
+    assert checks.unstorable("да\u202e") == "\u202e"
+    assert checks.named("\x00") == "U+0000"
+    assert checks.named("\u202e") == "U+202E"
+
+
+def test_pr17_the_comparison_drops_the_format_characters_of_both_sides():
+    assert quotes.normalize("Мы очень\u00ad устали.") == "Мы очень устали."
+    assert quotes.is_exact("Мы очень устали.", "Мы очень\u00ad устали.")
+    assert not quotes.is_exact("Мы очень устали.", "Мы устали очень.")
 
 
 def test_pr16_the_rule_of_the_records_and_the_component_texts():

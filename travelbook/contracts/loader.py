@@ -113,6 +113,47 @@ def prompt(name: str) -> tuple[str, str]:
 
 
 @cache
+def prompt_next(name: str) -> tuple[str, str] | None:
+    """The NEXT VERSION of a runtime prompt, written by this project, and the
+    SHA-256 of its bytes; None where no next version is written. The copied
+    prompt of the handoff is a version too and never changes: a change of the
+    rules is a new file beside it, under ``prompts/next/``, pinned by one
+    SHA-256 line in the versions baseline of this project
+    (``next_versions``) -- never an edit of a file in place, and never an
+    instruction written in code. A next version that says nothing is refused
+    here: it would change the version a write records while the message
+    carries no rule."""
+    path = PROMPT_DIR / "next" / f"{_prompt_name(name)}.v2.md"
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"the prompt {name} is not UTF-8 text") from error
+    if not text.strip():
+        raise ValueError(f"{name}: the next version of the prompt is empty")
+    return text, hashlib.sha256(data).hexdigest()
+
+
+def next_versions() -> dict[str, str]:
+    """The versions baseline of this project: ``{file name: SHA-256}`` of
+    every next version written, read from ``prompts/next/baseline.sha256``
+    -- one line per file, ``hash`` two spaces ``name``, as the handoff
+    baseline is written. A version file that is not listed, a hash that does
+    not match, and a listed line without its file are refused: a version is
+    a new file and one baseline line, never an edit in place."""
+    baseline = PROMPT_DIR / "next" / "baseline.sha256"
+    recorded: dict[str, str] = {}
+    for line in baseline.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        digest, _, name = line.partition("  ")
+        recorded[name.strip()] = digest.strip()
+    return recorded
+
+
+@cache
 def _validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(_parsed(name))
 
@@ -138,6 +179,9 @@ def load() -> None:
         try:
             if not prompt(name)[0].strip():
                 problems.append(f"{name}: the prompt is empty")
+            next_version = prompt_next(name)
+            if next_version is not None and not next_version[0].strip():
+                problems.append(f"{name}: the next version of the prompt is empty")
         except (OSError, ValueError) as error:
             problems.append(f"{name}: {error}")
     if problems:
@@ -326,8 +370,10 @@ __all__ = [
     "component_types",
     "digest",
     "load",
+    "next_versions",
     "payload_problems",
     "prompt",
+    "prompt_next",
     "request_item_problems",
     "request_types",
     "roles",

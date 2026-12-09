@@ -1936,6 +1936,185 @@ the merge stopped at.
 5. The kinds/decor_type pairing has ONE home, the loader's
    (`KIND_DECOR_TYPES`, K7 5): a kind that disagrees with its
    `decor_type` is refused at load (`bad_decor_kind`).
+## ADR-0046 — The writing of L5 is checked before it is paid for, and every write carries the version of the text
+
+*Status: accepted (PR-17)*
+
+**Context.** The job that writes the units of a plan asks the model once per
+unit, and every call is paid for. The input of a write is built from the plan
+in force and the snapshot of the revision; the answers the trip itself was
+given live in its context, outside the collections of the snapshot; the word
+bands a snapshot offers are estimates, and the measured bands come with the
+template library (PR-23). What a quote said must be provable from the stored
+rows. The independent review of PR-17 found the paid calls made before the
+job knew the work could not succeed, a citable source sent as nothing, bands
+with zero tolerance, a superseded manuscript reachable through a replayed
+call, and no version of the manuscript as a whole.
+
+**Decision.**
+
+1. Check first, pay second. Before the first call, the handler checks: the
+   trip in force (`trips.services.revision_in_force` outside a transaction;
+   a deleted, removed or moved trip is 409 `conflict`, nothing asked); the
+   cap `WRITE_UNITS_PER_JOB` on the units one job writes (a plan over the
+   cap is written one unit, or one range of units, per job); a dry
+   `build_write_input` for every unit the job wants, so that a unit that
+   makes no input fails the job before a word is paid for; and that every
+   source the user protected can be cited by a unit of the job — the plan's
+   own check, repeated on the snapshot of this job. The trip in force and
+   the plan in force are checked again at the top of every unit, before that
+   unit is paid: a trip that moves, or a plan that is replaced while the
+   earlier units are being written, stops the job before the next call.
+   What the units may cite and none did is found only after the book is
+   written: the job fails 422 `missing_protected`, what was written stays
+   stored. spec/03:25 also allows a bounded L5 rewrite of a unit that may
+   cite the missing source; that is not done here, and the job dead-ends
+   instead. Recorded as it is: "one range of units" is a way to split a plan
+   over several jobs that this PR does not implement — the payload of a job
+   names one unit (`unit_ref`), and a range needs the runner (PR-05).
+2. Evidence fails closed. One lookup decides whether a citable reference has
+   a record: the collections of the snapshot first, then the answers of the
+   trip's context, looked up where they are, the way an observation is
+   looked up inside its photo. A citable reference without a record refuses
+   the unit (422 `invalid_input`); a reference named in `may_cite` is always
+   sent with its record. A quote or a speech (T06, T08) that can cite no
+   answer with an original text is refused before anything is paid for:
+   every attempt would fail.
+3. The word bands are approximate (spec/03:25). A band admits its range
+   widened on either side by a tenth of the band's width, at least one word,
+   and never admits fewer than one word: a text has at least one
+   (`write_validation.BAND_TOLERANCE`, `band_admits`; the rounding rounds
+   half to even, so a band of width 5 takes a slack of one). The band
+   numbers of the synthetic snapshots are the lane's invention — both
+   fixtures say the same of the short band of a story; the authoritative
+   bands come with PR-23, and the tolerance and the example texts are
+   re-validated against them at integration. Recorded as it is: the copied
+   prompt tells the model neither the tolerance nor the rule of the quoted
+   passages, and the host enforces both after the answer. The rule of the
+   marks is told where a version of the writing may tell it — in the next
+   version of the writer's prompt, which this PR writes (item 12); the
+   tolerance is told by nobody, and stays with the measured bands of PR-23.
+4. A passage a block puts in quotes is the words of an answer it cites,
+   whether or not the block says `exact_quote` of itself; a quote (T06) and
+   a speech (T08) are exact quotes always. One reader reads the marks, for
+   the writing and for the review alike (`contracts.quotes.quoted_runs`):
+   «…», „…“, “…”, ‘…’ and straight "…"; a straight-quoted passage may run
+   across a line break; a run of one word counts when it has a letter; a
+   mark that is never closed takes the rest of the text; a mark inside a
+   passage belongs to it, and nothing nests. A verified exact quote stores
+   where its text lies in the original it was compared with — the first
+   place of the normalised text in the normalised original
+   (`contracts.quotes.normalize`), two columns of the block, set at apply
+   time; the place runs forwards, and a block that is no exact quote carries
+   none (a constraint of the database). From the stored rows a later reader
+   can compare the quote with its original again. The quoted passages of a
+   block that is no exact quote are verified, but their places are not
+   stored: a block keeps one place, and its text component keeps the words.
+   A refusal names the passage by its first sixty characters, so that a long
+   passage does not make a long failure.
+5. A block of one unit's manuscript never fills the text spec of another
+   unit. What refuses it, where: on every path of today the writing's
+   validator refuses first (`unknown_spec`, 422 `invalid_contract`) — a
+   block can only be made from a spec the unit has; the service guard behind
+   it (`manuscript.tied_specs`, 422 `invalid_input`) is what a pairing that
+   would reach the blocks some other way would meet. The database says
+   nothing in this PR: the unit of a spec lives in another table, and a
+   composite key would remake the plan's models. The database trigger that
+   ties a block's spec to its manuscript's unit is PR-16's to add; it is
+   queued for its next round.
+6. A call id whose manuscript a later write has superseded is answered 409
+   `conflict`: a replayed call never hands back a write that is not in
+   force. A call replayed for another input — a snapshot that moved on, a
+   prompt that changed — is answered 409 `conflict` as well (`DRIFTED_CALL`),
+   and the runner classes it as final; a call named for another trip or unit
+   is a `ValueError`, for it is not this delivery at all.
+7. The version of the text of a unit is the number of its write in force:
+   one column, `number` — the first write of a unit is 1, the write that
+   supersedes it is 2 — and there is no counter beside it. No plan row is
+   ever changed by a write: the query set of the plan refuses every update
+   and every removal, as it always did, and the rows of the plan are the
+   same before and after a whole book is written. The preview API and the
+   page state that number per unit. A replan makes a new plan whose units
+   start at 1 again. For the review of L5 (PR-18): no counter; a review and
+   an approval are keyed on the `Manuscript.id` of the write in force, and a
+   changed text is detected by comparing that id or the content hash.
+8. "One writer, written once" holds by the services and the ORM guard: the
+   catalog's `add_text` makes the text component for the request of a text —
+   it stores the text as it was asked for, hashes it, keeps the provenance it
+   was given and leaves the component pending review; it refuses an empty,
+   over-long or unstoreable text, and for a text asked for by L1–L4 it
+   refuses any text but the one the request was checked for. The query set
+   of the plan refuses every update and every removal, and `apply_write` is
+   the only writer of manuscripts. The manuscript rows have no database
+   trigger — the evidence rows have one (ADR-0032), and the plan rows have
+   one (ADR-0045).
+9. The bands of a snapshot are read once, by one reader:
+   `snapshot.band_range` says what an offered band admits for a type and a
+   role, and `None` when the band is offered without a word range;
+   `bands_for` says which bands are offered, which is what the check of the
+   plan needs. The writing and the plan check no longer read the bands
+   twice, and the writing's validator no longer imports what is private to
+   the plan's.
+10. What a text can keep as it was typed is one shared rule, said once
+    (`contracts.checks.unstorable` and `named`): a lone surrogate, a control
+    character other than the line breaks a record keeps (newline,
+    tabulator, return), and the bidirectional controls are refused; every
+    other format character is kept as typed — the zero-width joiner of a
+    family emoji, the zero-width space, the soft hyphen, the direction
+    marks. The writing's validator and the catalog's `text_problems` say it
+    with the same words, and the refusal names the code point. The
+    comparison of a quote (`contracts.quotes.normalize`) drops every format
+    character from both sides — the stored text keeps what was typed — and
+    the word count reads the zero-width marks U+200B–U+200D as separators,
+    so they do not join two words into one.
+11. The handlers of a paid call refuse to run inside a transaction
+    (`RuntimeError` before the first paid call): the runner (PR-05) holds no
+    transaction around a handler, and a paid call inside one would hold the
+    row of the trip across the call. The snapshot of a write is stamped with
+    what it was built for, as the plan's is, and a view stamped for another
+    trip or revision is refused by the store. The plan in force is read
+    before the revision, whose row is locked; whether it is still the plan
+    in force is one predicate of the services
+    (`services.plan_in_force`), at the loop of the writing and at the store
+    of a write alike.
+12. The words of the writer are versioned files, and the versions are
+    pinned. The copied prompts of the handoff never change, and the
+    handoff's baseline holds their hashes. A change of the rules is a new
+    file under `prompts/next/` (`l5_write.v2.md`), and the versions baseline
+    of this project (`prompts/next/baseline.sha256`, read by
+    `loader.next_versions`) holds one SHA-256 line for it: a version is a
+    new file and one baseline line, never an edit of a file in place, and
+    never an instruction written in code. A test refuses a file under
+    `prompts/next/` that no line lists, a hash that does not match, and a
+    listed file that is missing; an empty next version is refused at
+    start-up (`loader.load`), since it would change the version a write
+    records while the message carries no rule. The next version enters the
+    message behind a neutral separator (`writing._NEXT_SEPARATOR`) — no
+    wording of the host inside the prompt — and the separator is part of the
+    hashed text: the version a write records (`prompt_version`) hashes the
+    copied text, the separator and the next version together, so the
+    identity of a version covers every character of the message that depends
+    on it. The consequence for the rule that a unit written from the very
+    same input is not asked again: a unit written under another version
+    counts as another prompt, and a redelivered job pays again; no such
+    redelivery exists before release.
+
+**Consequences.** A unit is never paid for and then refused for a reason the
+job could have known: the refusals of the input, of the cap, of the stale
+trip and of a protection that cannot be kept all come before the first call,
+and the refusals of what the model wrote come as the gateway's single repair.
+The tolerance is a decision to revisit with the measured bands of PR-23; the
+handoff's own example story, eight words, passes under the lane's band as it
+is. The guard of the unit tie is not reachable on the paths of today — the
+validator refuses a spec the unit does not have — it is what a future path
+meets, and the database holds no rule for the tie in this PR. The version of
+the text of a unit is its number, counts its writes, and says nothing of the
+quality of a text: the review of L5 (PR-18) and the human gate decide that.
+What is left open: the bounded rewrite of a unit that may cite a protected
+source nobody cited; the range of units per job; the prompt telling the model
+the tolerance of the word bands — with the measured bands of PR-23. The rule
+of the quoted passages is no longer open: the next version of the writer's
+prompt carries it (item 12).
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
@@ -2186,3 +2365,156 @@ PR-25's call and was declined there. The mirrored margin of a spread's
 verso stays inexpressible in schema v2 (ADR-0056). The wall-clock cost of a
 match is measured nowhere on this computer -- CI times the suite; a
 timing benchmark, if the Lead wants one, is a CI question, not a lane one.
+## ADR-0047 — The review blocks the flow, not the person; one review per round; the approval is of one revision
+
+*Status: accepted (PR-18)*
+
+**Context.** PR-18 wires the review of L5 into the job flow and gives the
+owner the manuscript page and the Generate and Approve endpoints. The
+reviewer is a call of the model, and what the model says is a finding, never
+a proof ("model reviewer not proof, human gate", spec/03); the code proves
+what it can check against the originals -- an invented quotation (now on its
+own, not only when the model flags one) and a protected source no text
+cites. The independent review of the first state of the branch found that a
+critical remark of the model alone failed the review job and left the owner
+no way forward, that a trip could be approved once ever, that a repair round
+could pay for several reviews of one text, and that a plan job running again
+paid for a second plan. This lane runs against an older `main`: no jobs app
+and no gateway; the queue, the request record and the completer are the
+stand-ins of `tests/`.
+
+**Decision.**
+
+1. The status machine. The flow reports of the jobs of a revision, and the
+   manuscript state answers with one of: `empty`, `running`, `waiting`,
+   `stopped`, `failed`, `blocked`, `ready`, `approved`. A FAILED job decides
+   the state only while it is the latest of its logical step -- and for a
+   write, only while the round still waits for the unit it named: a failure
+   of a plan a later plan replaced decides nothing. `blocked` is a state,
+   not a failure: a review that finds a critical issue no bounded step can
+   cure ends its job done, keeps the review, and the state says what the
+   owner can and cannot do about it.
+2. Block the flow, not the person. A block is `proven` when it rests on a
+   fault the code checked -- a quotation that is in no answer cited for it,
+   or a protected source no text cites (spec/05 invariants): the text cannot
+   be approved (409 `blocked`), no acknowledgement carries it, and the page
+   names the rule and the way out -- a correction, a new revision. A block
+   on the critical remarks of the model alone is `unproven`: the review ends
+   done, the page shows each remark as the word of the model the program did
+   not check, and the owner can approve on one explicit confirmation.
+3. The acknowledgement. `approve` takes `acknowledge_review` (the id of the
+   review in force) and `acknowledge_issues` (the ids of its open critical
+   remarks of the model; an issue's id is its place in the review, and a
+   review is written once, so the places are stable). The approval is
+   recorded only when both name exactly that review and exactly those issues
+   (409 `critical_unacknowledged`); when no such remark is open, both stay
+   absent. `Approval.acknowledged_review` and `Approval.acknowledged_issues`
+   keep what the owner read -- a record, never a proof of the text.
+4. One review job per round. The review job is keyed by
+   `{"plan_id", "after": the number of the last review}`. The write that
+   completes the manuscript and each repair of a round ask for one job; a
+   review delivered before its round is over ends stale and asks nothing,
+   and the step that ends the waiting asks again -- under the same key
+   while the words and their citations are still the ones that review read,
+   under the key of the round's own review once a repair has moved them (a
+   repair that adds what it had to cite is one of those: it changes the
+   hash of words and citations without changing the words).
+   `text_hash` names the words of the text, not the write that holds them:
+   identical words are not reviewed again, whatever wrote them. Amended in
+   the fourth round of PR-18, and this reverses the second review's note
+   above -- its answer (3): "no citations in `text_hash` (it would buy a
+   second paid review)": each block's `source_refs` enter `text_hash` too,
+   sorted, for their order is no part of what the text says, and what a
+   text cites is part of what its review read -- identical words with other
+   citations are another text, get their own review, and the approval binds
+   that hash of words and citations. No migration: the column stays, and no
+   row exists in production.
+5. A plan job that runs again finds its plan by its input before the
+   completer is asked: a first plan is the plan of this revision with the
+   same `input_hash` and no predecessor; a replan is the plan that
+   superseded the plan of the review the job names. Only the writes still
+   missing are enqueued. A write step is done when a write of its unit
+   answers the review it is for (`Manuscript.objects.filter(unit=unit,
+   answers=review).exists()`), and a repair is asked for a critical or a
+   major issue only; a minor one stays a warning.
+6. The approval is of one revision (`Approval.objects.filter(trip_id,
+   revision)`): a correction is approved on its own. The approver is the
+   user of the request, checked against the owner under the lock of the
+   trip; the replay of a generate or an approve is read under the same lock.
+   `approved` is said of the text in force only while it hashes to
+   `Approval.input_hash`; otherwise the page says the approved text was an
+   earlier one.
+7. What the reviewer sees: the plan, the whole manuscript in force, and the
+   originals of the answers the text cites plus what the user protected --
+   and nothing else. A contradiction with evidence the text does not cite is
+   outside what one review can find; that is left to the human gate.
+8. A manuscript that does not fit one review call is refused whole, with
+   422 `invalid_input`, the characters and the bound named, and the message
+   says what does not fit -- it never blames the contract. There is no
+   batching in this pull request.
+9. The replan is blind: the planner is not told which protected source was
+   missing; the plan prompt is the baseline and is not edited here.
+10. The bounds are settings with the spec values as defaults and no ceiling
+    in config (`L5_MAX_REPAIRS_PER_UNIT`, `L5_MAX_REPLANS`); they are not
+    part of the per-revision limits snapshot. What was used is read from the
+    rows. The snapshot and a ceiling are checked at the integration.
+
+**Hooks shaped for the stand-ins (replaced at the rebase).**
+`services._close_interview` and `flow.jobs()` (the lazy import of the job
+services), and the idempotency record of `editorial.idempotency` standing
+for the request record of the trips. The payload and the result of a job
+are no hook any more: what a decision needs is read from the rows and from
+the report of the runner in the shape main gives -- `flow_status` reads the
+queue through the runner's `jobs_of(trip)`, filters `running`, `failed`,
+`latest` and every count by this layer's `OPERATIONS` (another operation's
+job is not the manuscript's state), and the counts of the state come from
+those rows, not from a `counts` of a payload. The ask itself is narrowed in
+the question: `jobs_of` is called with this layer's operations, so that a
+page view does not read every job of the trip -- a filter by operation is
+asked for of PR-05's `jobs_of` at the rebase. Main's jobs services replace
+the hooks that are left; the review's integration list is the Lead's work
+at the rebase, item by item (here, as the review numbers them): 1. delete
+`editorial/idempotency.py` for `trips.idempotency_key`,
+`trips.request_fingerprint` and `trips.answer_request`; 2. done on this
+lane: `flow_status` reads `jobs_of(trip)` of the runner and nothing of a
+payload or a result -- at the rebase, against main's `progress` and
+`jobs_of`, only the names are to be confirmed; 3. map the status names
+(`succeeded`, `canceled`, `paused`); 4. map the error shape (text `error`,
+`error_code` and `retryable` separate); 5. call the retry as
+`retry(trip, job_id)`, and the ask of a round tolerates a 409 of a retry
+another step won (it re-reads the job from the runner); 6. the enqueue
+semantics (main returns an existing job as it is); 7. register the handlers
+at start-up; 8. read `retryable` from the runner for the runner's own
+automatic retry alone: the person's retry of a refused output is never
+taken from it, for on main a 422 is `retryable: False` and following the
+record there would strand the revision the refusal left, with no way
+out named (the person's retry makes a new paid call; `UNRETRYABLE` of
+this lane stands until then); 9. build the checkpoint of the review's paid
+call on main's `jobs.checkpoint`, and rewrite the redelivery tests against
+the real runner: today, without it, a review call whose storing failed is
+paid again on a retry -- what a run stored it stores for itself alone, and
+the job keeps nothing of the call to replay; 10. decide the
+phase moves against main's `trips.move_phase` table.
+
+**Consequences.** The model can stop a text but cannot fail it: what the
+model alone says waits for the owner, and what the code proved blocks
+without an exit inside the revision. A paid call is made only for a step
+whose effect is not already stored, however often a job is delivered.
+PE-19 and PE-20 are exercised offline through the scripted reviewer; PE-21
+stays `not_run` for the model, and its orchestration test follows the
+behaviour of this decision -- a block on the word of the model is a state
+the owner answers for, and nothing calls it a failure the specification
+mandates. The full live path (review, generate, approve against the real
+gateway and runner) is waiting for integration, like every lane's module.
+The independent reviews of PR-18, in order: the first found 3 high, 5
+medium and 12 low; the second found 3 high, 2 medium and 12 low; the third
+round applied the second's E-rulings; the fourth found 2 high, 3 medium
+and 12 low (rulings T1–T10); the fifth found 0 high, 2 medium and 9 low
+(rulings U1–U11, tests written first and seen red where a code change or a
+missing proof was the point). Every finding is fixed with its regression
+test; the proof of the branch's final state: 369 passed on the nine files
+(`test_editorial_flow`, `test_editorial_review`,
+`test_editorial_generation_api`, `test_editorial_page`,
+`test_manuscript_preview`, `test_contracts`, `test_architecture`,
+`test_migrations`, `test_editorial_written`), exit 0, and the rest of the
+records as integration work (`docs/evidence/pr-18/README.md`).
