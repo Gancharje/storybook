@@ -731,7 +731,11 @@ def test_every_authored_decor_box_fills_at_the_catalogue_layer(
     fill = found[0]
     assert fill.decor_type == decor_type
     assert fill.z == DECORS[decor_type].z_order
-    assert fill.placed is True
+    # The stamp draws its template's word, which the producer hands at the
+    # drawing (PR-28): the catalogue's contract skips the type without it,
+    # and the fill records the box with placed False -- no word is invented
+    # here. Every other type the package draws in its box at this pass.
+    assert fill.placed is (decor_type != "D05")
     authored = next(
         decoration
         for page in template.pages

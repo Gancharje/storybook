@@ -98,7 +98,7 @@ from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.capabilities import current as current_profile
 from travelbook.artwork.decor import library as decor_library
 from travelbook.artwork.decor.placement import placement as decor_placement
-from travelbook.artwork.graphics.base import LETTER, Refusal
+from travelbook.artwork.graphics.base import Refusal
 from travelbook.artwork.graphics.base import Slot as ArtSlot
 from travelbook.catalog import registry
 from travelbook.catalog import rules as catalog_rules
@@ -289,9 +289,11 @@ class DecorFill:
     the layer; the loader already reads it there). ``placed`` says the
     package's ``placement`` accepted the drawing in the authored box; a typed
     decoration is an authored box (both extents above zero, the loader's
-    ``decor_needs_box``), so ``placed`` is False only for a record that
-    slipped past the loader -- such a fill carries the type and the layer to
-    the renderer and is drawn by no code of this module."""
+    ``decor_needs_box``), so ``placed`` is False for a record that slipped
+    past the loader, and for the stamp whose word the producer hands at the
+    drawing -- the catalogue's contract skips the type without it. Such a
+    fill carries the type and the layer to the renderer and is drawn by no
+    code of this module."""
 
     decoration_id: str
     page: int
@@ -883,7 +885,11 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
     decoration that names no type is the page's untyped furniture (a plain
     rule) and is the renderer's, not this pass's. ``MatcherError`` (a
     ``decor_unavailable`` message) when a type does not resolve or a drawing
-    is refused -- a template the package cannot draw prints nothing."""
+    is refused -- a template the package cannot draw prints nothing. The one
+    expected refusal is the stamp's ``missing_inscription``: the word is the
+    template's and the producer hands it at the drawing (PR-28), the
+    catalogue's contract skips the type without it, so the fill records the
+    box with ``placed`` False -- no word is invented here."""
     found: list[DecorFill] = []
     for page in template.pages:
         for decoration in page.decorations:
@@ -893,12 +899,21 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
                 resolved = decor_library.decor(decoration.decor_type)
                 placed = True
                 if decoration.rect.w > _TOL and decoration.rect.h > _TOL:
-                    decor_placement(
-                        resolved,
-                        ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
-                        decoration.z_index,
-                        None,
-                    )
+                    try:
+                        decor_placement(
+                            resolved,
+                            ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
+                            decoration.z_index,
+                            None,
+                        )
+                    except Refusal as error:
+                        if error.code != "missing_inscription":
+                            raise
+                        # The stamp draws its template's word, which the
+                        # producer hands at the drawing (PR-28); the
+                        # catalogue's contract skips the type without it,
+                        # and no word is invented here.
+                        placed = False
                 else:
                     placed = False
             except (Refusal, ValueError) as error:
