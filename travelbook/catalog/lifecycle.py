@@ -448,7 +448,12 @@ def register_file(
         return again
 
     # The file is read before anything is locked: a producer writes a file
-    # once, under a key of its own, and nothing changes it afterwards.
+    # once, under a key of its own, and nothing changes it afterwards. What
+    # the measure refuses is the file's content, and is the producer's 422;
+    # a failure of the storage itself raises as it is -- the attempt is
+    # asked again (the job runner's), never a 422 for what the content is
+    # not at fault for. The file a failed attempt leaves is an orphan for
+    # PR-30 (ADR-0048).
     try:
         stored = files.measure(trip.id, key, found_rule.formats)
     except files.Refused as error:
