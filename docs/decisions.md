@@ -1292,7 +1292,11 @@ in place of a table built into the code.
    `unknown`, its estimate stays charged, the guard is told, and the new
    call is refused (`outcome_unknown`), not retryable. A row that was
    never started is settled `failed` at the known cost of 0, the guard
-   told as for any end, and the call goes on. The number of a row is the
+   told as for any end, and the call goes on. *Amended (PR-07, third
+   round): an `attempt_underway` wait costs the job no attempt — the count
+   the claim made is given back, the wait is counted on the job as a wait,
+   bounded (`MAX_WAITS`), and the runner asks again after the wait the
+   refusal names.* The number of a row is the
    number of its run: rows of different runs may carry the same number,
    and the identity of a row is its `id`.
 7. The sequence of a logical call. Nothing is written or asked while the
