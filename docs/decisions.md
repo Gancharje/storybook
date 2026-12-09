@@ -1979,6 +1979,18 @@ Rulings N1-N10 of `zcode-env/reviews/pr-25-review-v4.md` bind this record.
    measure; the coverage note takes the singular form for one
    unconditional holder.
 
+**Amendment (the sixth round, after the fifth independent review).**
+Rulings P1-P8 of `zcode-env/reviews/pr-25-review-v5.md` bind this record;
+the reviewer confirmed rulings N1-N10 in substance and demanded records
+and tests only.
+
+1. Recorded for PR-28 (P7; the orphan rule is NOT added in this round): a
+   slot the page lists that no variant carries is refused by no code
+   today -- the fixture `case_duplicate_variant_of_empty.json` no longer
+   holds its `note` slot as an orphan (the schema gives a page no empty
+   slot list, so the first variant carries it now), and the rule itself
+   is PR-28's to add.
+
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
 *Status: accepted (PR-16, fix round)*

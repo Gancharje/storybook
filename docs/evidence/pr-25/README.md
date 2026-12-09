@@ -254,4 +254,9 @@ story column, by ink — acceptable for print (about five pixels at
 moves are the story slot inset 2 mm on each side, at the cost of about
 one line of capacity, or a smaller inner inset from PR-21's lane; the
 frame cannot grow (the divider `rule_1`'s box overlaps its top edge by
-0.2 mm). Nothing moves here; PR-28's proof settles the call.
+0.2 mm). Nothing moves here; PR-28's proof settles the call. The orphan
+rule is open for PR-28 (the sixth round's P7): a slot the page lists that
+no variant carries is refused by no code today — the duplicate-of-empty
+fixture's `note` slot is no longer an orphan (the schema gives a page no
+empty slot list, so its first variant carries it now), and the rule
+itself is PR-28's to add.
