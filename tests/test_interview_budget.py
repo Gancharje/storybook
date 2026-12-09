@@ -50,8 +50,18 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
 from travelbook.core.errors import ApiError
+from travelbook.core.refs import Ref
 from travelbook.interview import l3, planning, services
-from travelbook.interview.models import Answer, Interaction, Session
+from travelbook.interview.models import (
+    Answer,
+    Funnel,
+    Interaction,
+    Plan,
+    QuestionVariant,
+    Session,
+    Stage,
+)
+from travelbook.knowledge import grouping
 from travelbook.knowledge.models import Claim
 from travelbook.trips import services as trips
 
@@ -201,6 +211,96 @@ def keep_two_funnels(book) -> None:
     revisions.filter(number=book.trip.current_revision).update(limits=tighter)
 
 
+def hand_written(book, *funnels) -> Plan:
+    """The rows of ``funnels`` written as the trip's plan by hand, active in
+    the order given, with the input and the versions in force: a plan that
+    holds more funnels than the budget of the revision keeps, which
+    ``planning.apply`` refuses to write and the barrier takes out of force
+    (``stale_cause``). The rows the walk's own cap exists for, since a plan
+    row is never assumed to be one the validation of an output would have
+    written."""
+    versions = l3.Versions.current(L3_MODEL)
+    found = planning.snapshot(book.trip, grouping.versions_in_force())
+    plan = Plan.objects.create(
+        trip=book.trip,
+        revision=trips.revision_in_force(book.trip),
+        status="accepted",
+        input_hash=found.input_hash(),
+        model_call_ids=[str(uuid.uuid4())],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+        active_order=[funnel["local_id"] for funnel in funnels],
+        backlog_order=[],
+    )
+    for place, funnel in enumerate(funnels):
+        row = Funnel.objects.create(
+            trip=book.trip,
+            revision=plan.revision,
+            plan=plan,
+            local_id=funnel["local_id"],
+            scope_kind=funnel["scope_kind"],
+            scope_ref=str(Ref.parse(funnel["scope_ref"])),
+            title=funnel["title"],
+            information_goal=funnel["information_goal"],
+            position=place,
+        )
+        for step in funnel["steps"]:
+            stage = Stage.objects.create(
+                trip=book.trip,
+                revision=plan.revision,
+                funnel=row,
+                stage=step["stage"],
+                question=step["variants"][0]["question"] or "",
+            )
+            for order, variant in enumerate(step["variants"]):
+                QuestionVariant.objects.create(
+                    trip=book.trip,
+                    revision=plan.revision,
+                    funnel=row,
+                    stage=stage,
+                    position=order,
+                    local_id=variant["id"],
+                    guard_option_ids=list(variant["guard_option_ids"]),
+                    kind=variant["kind"],
+                    question=variant["question"] or "",
+                    options=list(variant["options"]),
+                    photo_ids=list(variant["photo_ids"]),
+                    photo_context_only=variant["photo_context_only"],
+                    next_stage=variant["next_stage"],
+                )
+    return plan
+
+
+def hand_walk(book, plan) -> list:
+    """Walk ``plan`` as the services walk it, on rows written by hand: start
+    the next funnel, show its first prompt, and take it as answered -- the
+    prompt stops waiting and the stage is over, what ``_store`` writes for an
+    answer (``answer`` itself asks the barrier, which these rows cannot
+    pass). The prompts shown, in order, until the walk shows nothing."""
+    shown = []
+    while True:
+        with transaction.atomic():
+            revision, session = services._locked(book.trip, None)
+            prompt = services._next_prompt(
+                book.trip, revision, trips.limits_of(book.trip), session, plan
+            )
+            if prompt is None:
+                return shown
+            shown.append(prompt)
+            prompt.pending = False
+            prompt.save(update_fields=["pending"])
+            following = prompt.variant.next_stage
+            if following is None:
+                services._end_funnel(session)
+            else:
+                # The stage the variant passes over is released, as an answer
+                # releases it.
+                session.steps_reserved -= following - prompt.variant.stage.stage - 1
+                session.stage = following
+            session.save()
+
+
 def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
     """A real plan over the cap: the revision keeps a budget of two funnels,
     and the plan holds three active ones -- it is out of force (``cap``), and
@@ -241,6 +341,39 @@ def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
     assert (state["finished"], state["stopped"]) == (True, False)
     assert state["progress"] == {"answered": 7, "remaining": 0, "stage": ""}
     assert Interaction.objects.filter(trip=book.trip, funnel__local_id="street").count() == 0
+
+
+def test_a_replacement_whose_next_funnel_would_pass_the_cap_starts_no_funnel(book):
+    """A plan whose third funnel would pass the cap of the budget stands only
+    as rows written by hand: ``planning.apply`` refuses such a plan, and the
+    barrier takes it out of force (``stale_cause``) -- so the walk's own cap
+    is reached on this head only when funnels beyond the plan's own count are
+    started, which a branch of PR-14 does. Driven here as the services drive
+    it, the branch is proved: the funnel past the cap starts no funnel,
+    nothing is reserved or displayed of it, and the interview ends with
+    everything the two funnels before it showed."""
+    funnels = book.funnels("transitions.json")
+    keep_two_funnels(book)
+    plan = hand_written(book, funnels["kitchen"], funnels["street"], first_funnel(book))
+    Session.objects.create(trip=book.trip, plan=plan)
+
+    seen = hand_walk(book, plan)
+
+    # Two funnels ran their stages; the third was never started, and the
+    # interview ends the way it ends at the steps cap.
+    assert [
+        row.stage.stage
+        for row in Interaction.objects.filter(trip=book.trip)
+        .select_related("stage")
+        .order_by("created_at", "id")
+    ] == [1, 3, 4, 1, 2, 4]
+    assert len(seen) == 6
+    held = session_of(book)
+    assert (held.status, held.plan_id) == (FINISHED, plan.id)
+    assert (held.funnels_started, held.position) == (2, 2)
+    assert (held.steps_reserved, held.steps_displayed) == (0, 6)
+    assert Interaction.objects.filter(trip=book.trip, funnel__local_id="f01").count() == 0
+    assert services.state(book.trip)["finished"] is True
 
 
 def test_start_funnel_refuses_a_funnel_past_the_cap_of_a_real_plan(book):
