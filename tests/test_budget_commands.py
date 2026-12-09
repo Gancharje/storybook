@@ -8,9 +8,11 @@ live transport is replaced by a scripted one and no client or socket can be
 made. A script here is never live evidence."""
 
 import contextlib
+import hashlib
 import json
 import logging
 import re
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
@@ -33,6 +35,7 @@ from travelbook.gateway.completer import make_completer
 from travelbook.gateway.management.commands import gateway_probe as gate
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
 from travelbook.gateway.transport import TransportError, Usage, load_fixtures
+from travelbook.jobs import services as jobs_services
 from travelbook.jobs.models import Job
 from travelbook.trips.models import Trip
 
@@ -752,8 +755,17 @@ def test_the_live_gate_makes_three_reserved_and_settled_calls_per_model(
         FLASH_ONLY,
     )
 
-    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped", "ledger"}
+    assert set(result) == {
+        "live",
+        "run",
+        "stage",
+        "snapshot_version",
+        "models",
+        "stopped",
+        "ledger",
+    }
     assert result["live"] is True and result["stage"] == "PR-07"
+    assert uuid.UUID(result["run"])  # one run id per run, a UUID
     assert result["stopped"] is None and result["snapshot_version"] == "synthetic-test-snapshot-1"
     gemma, flash = result["models"]
     assert gemma["model"] == GEMMA and gemma["skipped"] is None
@@ -852,6 +864,53 @@ def test_the_paid_gate_gives_every_call_a_trip_and_a_job(caps, tmp_path, monkeyp
     jobs = {row.job for row in kept}
     assert len(jobs) == 3  # one job per call
     assert all(job.status == "succeeded" for job in jobs)  # ended here; no worker claims one
+    # (ruling of the live run of 2026-12-09) The hash of a call's input names
+    # its run -- the model, the selector and the run id: two runs of one
+    # anchor make two jobs of two keys.
+    assert sorted(job.input_hash for job in jobs) == sorted(
+        hashlib.sha256(f"{GEMMA}/{selector}/{result['run']}".encode()).hexdigest()
+        for selector in ("probe_text", "probe_vision", "probe_json_mode")
+    )
+
+
+def test_the_gate_runs_twice_against_one_anchor_and_the_run_ids_differ(
+    caps, tmp_path, monkeypatch, trip
+):
+    """(ruling of the live run of 2026-12-09, G1) The anchor is made once by
+    the operator and serves every run: each run draws its own id, and its
+    calls are their own logical calls -- a re-run pays again and counts again
+    under the calls cap. Two runs, two documents, two run ids, six records,
+    no key shared."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+    gate_over(
+        monkeypatch,
+        answer(ANSWERED, provider_request_id="run1_1"),
+        answer(VISION_ANSWERED, provider_request_id="run1_2"),
+        answer(ANSWERED, provider_request_id="run1_3"),
+        answer(ANSWERED, provider_request_id="run2_1"),
+        answer(VISION_ANSWERED, provider_request_id="run2_2"),
+        answer(ANSWERED, provider_request_id="run2_3"),
+        paid=True,
+    )
+
+    first = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
+    second = the_gate("--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA)
+
+    assert first["stopped"] is None and second["stopped"] is None
+    assert first["run"] != second["run"]
+    records = Job.objects.filter(operation=jobs_services.RECORD_OPERATION).order_by("id")
+    assert records.count() == 6  # three calls a run; the second run's are their own
+    assert len(set(records.values_list("input_hash", flat=True))) == 6
+    assert {record.trip_id for record in records} == {trip.id}
+    assert len(rows()) == 6  # six paid attempts, three a run
+    # The hash of a call's input names its run: the model, the selector and
+    # the run id -- each run's six keys are its own.
+    assert sorted(records.values_list("input_hash", flat=True)) == sorted(
+        hashlib.sha256(f"{GEMMA}/{selector}/{run}".encode()).hexdigest()
+        for run in (first["run"], second["run"])
+        for selector in ("probe_text", "probe_vision", "probe_json_mode")
+    )
 
 
 def test_the_gate_stops_when_its_validator_raises(caps, tmp_path, monkeypatch, trip):
@@ -996,8 +1055,9 @@ def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps, tri
 
     result = the_gate("--offline", "--trip", str(trip.id), "--model", GEMMA)
 
-    assert set(result) == {"live", "stage", "snapshot_version", "models", "stopped"}
+    assert set(result) == {"live", "run", "stage", "snapshot_version", "models", "stopped"}
     assert result["live"] is False and result["stage"] is None
+    assert uuid.UUID(result["run"])  # a rehearsal draws its own run id too
     assert result["stopped"] is None
     (model,) = result["models"]
     assert model["model"] == GEMMA and model["skipped"] is None

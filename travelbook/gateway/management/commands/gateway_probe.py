@@ -259,19 +259,22 @@ def _anchor(trip_id: str) -> Any:
     return anchor
 
 
-def _probe_job(trip_id: Any, selector: str, model: str) -> Any:
+def _probe_job(trip_id: Any, selector: str, model: str, run_id: str) -> Any:
     """The job one probe call belongs to: one row per call, ended at once --
     the call is made here, in this process, and the job is its record, not
     work for a worker to claim. The hash of its input names the call: the
-    model and the selector -- two candidates make two jobs. The record reads
-    the revision it was made for through the anchor trip's own row, and is
-    of the record's own operation (ruling V12 of the second review): no
-    product's job stands in its place."""
+    model, the selector and the run id -- two candidates make two jobs, and
+    two runs against one anchor make two of each (the anchor is made once by
+    the operator and serves every run; a re-run pays again and counts again
+    under the calls cap, ruling of the live run of 2026-12-09). The record
+    reads the revision it was made for through the anchor trip's own row,
+    and is of the record's own operation (ruling V12 of the second review):
+    no product's job stands in its place."""
     from travelbook.jobs import services as jobs_services
 
     return jobs_services.record(
         trip_id,
-        input_hash=hashlib.sha256(f"{model}/{selector}".encode()).hexdigest(),
+        input_hash=hashlib.sha256(f"{model}/{selector}/{run_id}".encode()).hexdigest(),
     )
 
 
@@ -305,8 +308,13 @@ def run(
     candidates = models or [
         model for model, entry in sorted(config.models().items()) if entry.get("kind") == "chat"
     ]
+    # One id per run (ruling of the live run of 2026-12-09): the document
+    # names it, and every record of the run's calls keys on it -- the anchor
+    # serves every run, and a re-run is a run of its own.
+    run_id = str(uuid_module.uuid4())
     result: dict[str, Any] = {
         "live": live,
+        "run": run_id,
         "stage": stage,
         # The date the snapshot gives itself -- what a finding is written
         # into; the digest of the file is the rows' ``config_version``.
@@ -352,7 +360,7 @@ def run(
                         continue
                     observed, row, stops = _one(
                         done,
-                        _probe_job(anchor, selector, model),
+                        _probe_job(anchor, selector, model, run_id),
                         model,
                         call,
                         operation,
