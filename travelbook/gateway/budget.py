@@ -1027,6 +1027,71 @@ def resolve(
         return decision, row
 
 
+def held_for_no_row() -> tuple[Decimal, Decimal]:
+    """``(reserved, unknown)``: what the ledger holds that no listed call
+    explains -- the holds of rows its trip took with it while the call was in
+    flight. The listing (``budget_reconcile``) prints it; a person releases
+    it (``release``)."""
+    return _held_for_no_row(current())
+
+
+def _held_for_no_row(row: BudgetLedger) -> tuple[Decimal, Decimal]:
+    """The difference between what ``row`` holds and what the listed calls
+    (``unended``) hold: each of those holds its reservation (ruling M6), in
+    ``reserved_usd`` while it is not settled and in ``unknown_usd`` once it
+    settled at no known cost. What is left over is held for a row that is
+    gone. The caller holds the lock when it acts on the answer."""
+    reserved, unknown = ZERO, ZERO
+    for call in unended():
+        amount = reserved_amount(Decimal(call.estimated_cost_usd))
+        if call.settled_at is not None and call.actual_cost_usd is None:
+            unknown += amount
+        else:
+            reserved += amount
+    return (
+        max(ZERO, Decimal(row.reserved_usd) - reserved).quantize(CENTS),
+        max(ZERO, Decimal(row.unknown_usd) - unknown).quantize(CENTS),
+    )
+
+
+def release(*, reason: str, actor: str) -> tuple[BudgetDecision, Decimal, Decimal]:
+    """A person releases what is held for no row (ruling V1 of the second
+    review): the ledger holds it, the row of the call is gone -- its trip was
+    deleted by hand while the call was in flight -- and no id can end it. The
+    documented decision that nothing was charged releases it: the amounts
+    leave the ledger, nothing becomes spent, and one decision whose
+    ``model_call_id`` is NULL (the row it would name is gone) keeps who ran
+    it, when and why. The amounts a stage still keeps are the stage's own:
+    the row is gone, and with it the stage the call named. ``LookupError``
+    when nothing is held for no row. Nothing else releases such a hold."""
+    with transaction.atomic():
+        row = _locked()
+        reserved, unknown = _held_for_no_row(row)
+        if reserved <= 0 and unknown <= 0:
+            raise LookupError(
+                "Nothing is held for a row that is gone: the ledger and the listed calls add up."
+            )
+        row.reserved_usd = max(ZERO, row.reserved_usd - reserved)
+        row.unknown_usd = max(ZERO, row.unknown_usd - unknown)
+        decision = BudgetDecision.objects.create(
+            command=Decision.RESOLVED_UNCHARGED,
+            model_call_id=None,
+            amount_usd=None,
+            reason=reason,
+            actor=actor,
+        )
+        row.save(update_fields=["reserved_usd", "unknown_usd", "updated_at"])
+        logger.warning(
+            "gateway: a person released %s reserved and %s unknown, held for no row "
+            "(decision %s by %s)",
+            text(reserved),
+            text(unknown),
+            decision.id,
+            actor,
+        )
+        return decision, reserved, unknown
+
+
 def unfreeze(*, reason: str, actor: str) -> BudgetDecision:
     """A person lifts the freeze, with a reason: the row forgets it, the
     decision keeps it. ``LookupError`` when spending is not frozen."""
@@ -1290,9 +1355,11 @@ __all__ = [
     "accepted",
     "current",
     "held",
+    "held_for_no_row",
     "money",
     "read_caps",
     "reason_text",
+    "release",
     "report",
     "reserved_amount",
     "resolve",

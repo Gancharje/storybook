@@ -275,6 +275,46 @@ def test_reconcile_lists_what_is_held_and_changes_nothing(caps):
     assert BudgetDecision.objects.count() == 0
 
 
+def test_reconcile_names_what_is_held_for_no_row_and_the_release_frees_it(caps):
+    """(ruling of the second review, V1) A hold whose row is gone -- its trip
+    was deleted by hand while the call was in flight -- is listed as held for
+    no row: the difference between the ledger and the calls it can list. A
+    person releases it as the documented decision that nothing was charged;
+    the decision names no call, and a second release finds nothing."""
+    guard = budget.BudgetGuard()
+    call = row(estimate="0.20000000", request_fingerprint="f" * 64)
+    guard.reserve(call)
+    ModelCall.objects.filter(pk=call.pk).delete()  # the cascade of a deleted trip
+
+    text = run("budget_reconcile")
+
+    assert "held for no row: 0.25000000  (reserved 0.25000000, unknown 0.00000000)" in text
+    assert 'budget_resolve --uncharged --reason "<why>"' in text
+
+    out = run("budget_resolve", "--uncharged", "--reason", "Its trip was deleted by hand")
+
+    assert "released 0.25000000 held for no row" in out
+    (decision,) = BudgetDecision.objects.all()
+    assert decision.model_call_id is None and decision.command == Decision.RESOLVED_UNCHARGED
+    assert decision.amount_usd is None
+    assert decision.reason == "Its trip was deleted by hand" and decision.actor == budget.who()
+    assert str(decision.id) in out
+    assert money_of(budget.current()) == (0, 0, 0)
+    with pytest.raises(CommandError, match="add up"):
+        run("budget_resolve", "--uncharged", "--reason", "Nothing is held for no row")
+    assert BudgetDecision.objects.count() == 1
+
+
+def test_the_release_takes_uncharged_alone(caps):
+    guard = budget.BudgetGuard()
+    guard.reserve(row(request_fingerprint="e" * 64))
+    with pytest.raises(CommandError, match="--uncharged alone"):
+        run("budget_resolve", "--actual-usd", "0.01", "--reason", "No")
+    with pytest.raises(CommandError, match="--uncharged alone"):
+        run("budget_resolve", "--reason", "No")
+    assert budget.current().reserved_usd > 0 and BudgetDecision.objects.count() == 0
+
+
 # --- budget_resolve ------------------------------------------------------------------------
 
 

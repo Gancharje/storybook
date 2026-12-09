@@ -1202,7 +1202,30 @@ class _Completer:
             # and this statement is not ours to overwrite.
             holds["started_at__isnull"] = True
         settled = ModelCall.objects.filter(pk=call.pk, **holds).update(**fields)
-        if not settled:
+        if not settled and not ModelCall.objects.filter(pk=call.pk).exists():
+            if getattr(call, "reserved_at", None) is None:
+                # Nothing was ever reserved for it: nothing is held, and no
+                # guard is told what it does not hold.
+                logger.warning(
+                    "gateway: %s attempt %d has no row and held nothing; the second end "
+                    "wrote nothing",
+                    call.operation,
+                    call.attempt,
+                )
+                return False
+            # (ruling of the second review, V1) The row is gone -- its trip
+            # was deleted while the attempt ran, and the cascade took it.
+            # Nothing can be written; the fields stand on the instance, where
+            # the guard reads its fallback (``budget._reservation``, the
+            # mapping when the row left), and the guard is told: the
+            # reservation is settled at the real outcome, never kept.
+            logger.warning(
+                "gateway: %s attempt %d has no row any more (its trip was deleted); "
+                "the guard settles what it held",
+                call.operation,
+                call.attempt,
+            )
+        elif not settled:
             # Settled already, by a race that lost: nothing is written twice
             # and the guard is told nothing the second time.
             logger.warning(

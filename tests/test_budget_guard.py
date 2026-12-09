@@ -20,12 +20,14 @@ from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import CharField, JSONField
 from django.utils import timezone
 
+from tests.test_gateway_completer import GOOD
 from tests.test_gateway_transport import Scripted, answer
 from travelbook.core.errors import ApiError
 from travelbook.gateway import budget, config
 from travelbook.gateway.completer import make_completer, outcome_of
 from travelbook.gateway.interface import Prompt
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
+from travelbook.gateway.transport import Usage
 from travelbook.jobs.models import Job
 
 SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "gateway" / "models_synthetic.json"
@@ -529,6 +531,51 @@ def test_a_call_whose_row_left_with_its_trip_is_still_settled(caps):
     ledger = budget.current()
     assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (D("0.07"), 0, 0)
     assert ledger.accepted_outputs == 1
+
+
+def test_a_row_deleted_mid_call_is_settled_at_the_real_outcome_through_the_completer(caps, trip):
+    """(ruling of the second review, V1) The trip's row is deleted by hand
+    while the attempt runs: the cascade takes the call's row with it, the
+    completer's settlement can write nothing -- and still tells the guard,
+    which settles the reservation at the real outcome from what it kept. The
+    hold is never kept: the money moves, here at what the usage priced
+    out."""
+    from travelbook.trips.models import Trip
+
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="a" * 64,
+        max_attempts=3,
+    )
+
+    class LosesItsRow(Scripted):
+        """The trip is deleted while the provider runs, as a hand on the
+        database would: the cascade takes the job and the call's row."""
+
+        def __init__(self, *script, deleted):
+            super().__init__(*script)
+            self._deleted = deleted
+
+        def complete(self, request):
+            Trip.objects.filter(pk=self._deleted.pk).delete()
+            return super().complete(request)
+
+    done = make_completer(
+        transport=LosesItsRow(
+            answer(GOOD, usage=Usage(1000, 200), provider_request_id="req_x"), deleted=trip
+        ),
+        guard=budget.BudgetGuard(),
+    )
+
+    result = done(review(), trip=trip, job=job, schema="l5_review")
+
+    assert ModelCall.objects.count() == 0 and Job.objects.count() == 0
+    ledger = budget.current()
+    # The reservation left, and the real outcome took its place.
+    assert (ledger.spent_usd, ledger.reserved_usd, ledger.unknown_usd) == (D("0.0008"), 0, 0)
+    assert result.cost_usd == D("0.0008")
 
 
 # --- 5. A deleted trip frees nothing -------------------------------------------------------

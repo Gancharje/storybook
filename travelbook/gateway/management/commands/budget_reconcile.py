@@ -70,6 +70,18 @@ def as_text() -> str:
             f"started {call.started_at or '-'}  stage {call.stage or '-'}"
         )
         lines.append(f"    {_classify(call)}")
+    # (ruling V1 of the second review) What is held for a row its trip took:
+    # the difference between the ledger and the lines above.
+    reserved, unknown = budget.held_for_no_row()
+    if reserved > 0 or unknown > 0:
+        lines.append(
+            f"held for no row: {budget.text(reserved + unknown)}  "
+            f"(reserved {budget.text(reserved)}, unknown {budget.text(unknown)}) "
+            "-- the rows their trips took with them"
+        )
+        lines.append(
+            'Release it with: python manage.py budget_resolve --uncharged --reason "<why>"'
+        )
     lines.append(
         "End one with: python manage.py budget_resolve <model_call_id> "
         '--actual-usd <amount> | --uncharged --reason "<why>"'
