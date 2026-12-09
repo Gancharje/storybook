@@ -1855,6 +1855,10 @@ call, and no version of the manuscript as a whole.
     before every attempt of the call, and what a call gave is kept with the
     job under the ref of its unit before anything is written -- a
     redelivery after a crash between the call and the write asks once. The
+    lease is not re-checked under the lock of the store between the last
+    check and the write: a cancel landing in between still stores that one
+    unit -- harmless (one manuscript per model call id), and the shape the
+    plan handler has on the base as well. The
     runner's own semantics serve the writing unchanged: a 422 fails once
     and is not asked again, a 409 ends the job STALE, a refusal of the
     guard pauses it and is no failure of the unit. The shared rule of what

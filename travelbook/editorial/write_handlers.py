@@ -4,8 +4,10 @@ A handler is what the job runner (PR-05) calls: ``handle(job)`` reads the
 plan in force for the revision of the job, asks the model for one unit after
 the other, in the order of the plan, and stores each through the services of
 this module. The runner owns the lease, the attempts, the pause and the
-compare-and-set of the commit; the registration of the handler is made where
-the registry of the jobs exists.
+compare-and-set of the commit. Nothing registers the handler yet: no
+operation of the registry carries it, so a job of the writing cannot be
+queued -- the registration, under ``l5_write``'s operation and payload, is
+PR-18's item.
 
 One call writes one unit (``writing``). The payload of the job may name one
 unit (``unit_ref``) to write; without it every unit that has a text is

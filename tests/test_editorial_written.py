@@ -6,9 +6,11 @@ The plan, the snapshot and the writing outputs are the synthetic ones of
 and not the output of a live model. The photos, answers, topics and visual
 requests of the snapshot exist through the resolvers a test registers; a
 memory, a claim and the object of a claim are made as real records. The
-handler is called with a stand-in job and a stand-in completer, because the
-job runner (PR-05), the gateway (PR-06) and the snapshot of a revision
-(PR-15) do not exist yet.
+handler runs through the runner's own entry (``tasks.run``, PR-05) on a real
+row of the jobs app; the completer is a stand-in, as it is in every test of
+a layer -- the gateway (PR-06) is real and is never called live here; and
+the builder of the snapshot is still an argument of the handler, for PR-15
+does not exist yet.
 """
 
 import hashlib

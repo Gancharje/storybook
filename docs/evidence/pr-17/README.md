@@ -8,8 +8,13 @@ synthetic.
 
 ## 1. State of the branch
 
-`tb/pr-17-literary-writing`, stacked on the PR-16 branch (an older `main`: no
-jobs app, no gateway on it yet). PR-17 as written is commit `94bbe19`; this
+Sections 1–10 were written on the lane's own history, before the
+integration: the commit hashes they name belong to that dropped history,
+and none of them is an ancestor of this head — the same changes stand on it
+under the hashes of the cherry-pick (section 11). `tb/pr-17-literary-writing`
+is stacked on PR-16's final head `d5e0acb`, which itself stands on `main` at
+`df872d1`: the jobs app and the gateway of PR-04..07 are real on it. PR-17
+as written is commit `94bbe19` (of the old history); this
 fix round, after the independent review v1 (6 medium, 9 low), is thirteen
 commits, in the order of the review's rulings:
 
@@ -305,8 +310,13 @@ db3cd63  the writer's prompt carries the sentence about quotation marks, as
 - R10: this file and `PROGRESS.md` name the heads and the rounds, and the
   version of a unit's text is called by its name: the number of the write.
 
-The merge fallout, aligned in three follow-up commits (`660a444`, `04e8203`,
-then `8996d49`: the `Book` fixture and the deleted trip's read):
+The merge fallout, aligned in three follow-up commits of the old history
+(`660a444`, `04e8203`, then `8996d49`: the `Book` fixture and the deleted
+trip's read — hashes of the dropped history, section 1): their changes stand
+on this head under `a62ca7f` (the shared rule of the texts restored),
+`0d4d22f` (the merged handler tests on the runner's terms) and `ed4ee31`
+(the deleted trip's read), and the `Book` fixture is the one of the
+rewritten world of the tests (section 11):
 `checks.py` keeps ONE copy of the shared `unstorable`/`named` (both lanes
 had added the same text); the store's wording of the refusal ("which cannot
 be kept as it was typed") stands and the tests say it; the handler tests of
@@ -426,6 +436,7 @@ belongs to a PR below, and PR-17's own edit is re-applied on it:
 | `travelbook/core/config.py` | the positive caps of PR-05's jobs | `WRITE_UNITS_PER_JOB` in `_POSITIVE_CAPS` | both, the new cap after the jobs' |
 | `travelbook/catalog/services.py` | the shared `unstorable`/`named`, the base's words | (rounds) an inline refusal of the format characters, then the shared rule with other words, then `unstorable_message` | the base's home; the final wording said through `unstorable_message` |
 | `travelbook/contracts/checks.py` | the shared rule at the top | the rule appended, then "one copy" of it again | one copy, the base's own position; `unstorable_message` from the last pick |
+| `travelbook/editorial/handlers.py` | the plan handler as PR-16 final left it — no transaction guard of its own | the plan handler's transaction guard, and its test in `tests/test_editorial_apply.py` | the guard stood over the base's handler for the integration round; the fix round (section 12) gave the file back to the base's bytes — the guard was PR-16's to carry |
 | `travelbook/editorial/models.py` | `job_id` on the plan (PR-16 final) | `text_version` on the plan, then on the write, then the column gone | the base's `job_id` stands; PR-17's last state equals the base |
 | `PROGRESS.md`, `docs/decisions.md` | PR-16's current records (ADR-0045 with its item 12, the catch-up) | the old lane's rows and bullets, a copy of ADR-0045 | the base's sections stand; PR-17's own records (ADR-0046 and its amendments, this file) are applied on them |
 
