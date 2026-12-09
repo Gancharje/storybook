@@ -67,7 +67,7 @@ layer 0   contracts ──► core ◄────────┘              s
 | `catalog` | Static component registry (39 types), payload validation, ComponentRequest and Component records | `core`, `contracts`, `trips` |
 | `knowledge` | L1, L2, Evidence, Claim, Memory, topics, snapshots, corrections | `core`, `contracts`, `trips`, `jobs`, `gateway`, `catalog` |
 | `interview` | L3 plan, session, step budget, interactions, answers, L4 dispatch | `core`, `contracts`, `trips`, `jobs`, `gateway`, `catalog`, `knowledge` |
-| `editorial` | L5 plan, writing, review; Narrative, NarrativeUnit | `core`, `contracts`, `trips`, `jobs`, `gateway`, `catalog`, `knowledge`, `interview` |
+| `editorial` | L5 plan, writing, review; EditorialPlan, NarrativeUnit | `core`, `contracts`, `trips`, `jobs`, `gateway`, `catalog`, `knowledge`, `interview` |
 | `artwork` | Component lifecycle, producers (crops, vector, generated art), artifacts | `core`, `contracts`, `trips`, `jobs`, `gateway`, `catalog`, `knowledge`, `editorial` |
 | `publishing` | Template library, slot matcher, page planner, renderer, preflight, Publication | `core`, `trips`, `jobs`, `catalog`, `editorial`, `artwork` |
 | `api`, `web` | HTTP entry points | services of every module, never adapters directly |

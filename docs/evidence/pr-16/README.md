@@ -2,11 +2,16 @@
 
 Commands run on the development machine (Windows x64) on 2026-12-08 and
 2026-12-09, against the private PostgreSQL cluster. The branch
-`tb/pr-16-literary-plan` is at `78ec56d`: the first fix round (2 high, 6
-medium, 7 low of the first review, all done) at `441dbed`, green in CI (run
-48138462014); the second fix round (0 high, 2 medium, 13 low of the second
-review, all done) at `78ec56d` — the CI run on it is the Lead's. Nothing
-here contains secrets, server addresses or personal paths.
+`tb/pr-16-literary-plan`: the first fix round (2 high, 6 medium, 7 low of
+the first review, all done) at `441dbed`, green in CI (run 48138462014);
+the second fix round (0 high, 2 medium, 13 low of the second review) at
+`78ec56d`; the third review of `c95bf25`: MERGE, 0 high, 0 medium, 6 low,
+green in CI (run 48177742902); the fourth round takes the six lows — the
+run on its head is the Lead's. V6 of the second review is PARTLY done, as
+ruled: the shared rule of what the records keep is called by `catalog`,
+`knowledge` and `editorial`; `trips` keeps its own name clause until the
+rule's home moves to `core.text` (section 5, and ADR-0045 item 11).
+Nothing here contains secrets, server addresses or personal paths.
 
 ## 1. Environment
 
@@ -21,7 +26,7 @@ PR-15), and the owners (registered in the `owners` fixture: every record the
 synthetic snapshots name exists for the trip of the test and is in force; a
 test that needs an owner to refuse registers its own answer over it).
 
-## 2. Commands and results (final state of the branch)
+## 2. Commands and results (the first fix round, at `441dbed`)
 
 ```
 bash W/lanes/t.sh C16 tests/test_editorial_apply.py tests/test_editorial_input.py \
@@ -71,10 +76,11 @@ The review's run before the round, for comparison: the same seven test files,
   and the deletion of the trip are not.
 - Only the twelve keys of spec/03 are sent (the fixtures' `label` never
   reaches the model); a value that looks like a path or a URL is refused
-  with its path; a snapshot of another trip or revision, or one that names
-  neither, stores nothing; a record its owner reports inactive, or not of
-  the trip, is not usable and is not sent, and a kind without an owner is
-  left as it is.
+  with its path (the second round narrows this to where an address is
+  named -- section 4); a snapshot of another trip or revision, or one that
+  names neither, stores nothing; a record its owner reports inactive, or
+  not of the trip, is not usable and is not sent, and a kind without an
+  owner is left as it is.
 - The ladder of a synthetic trip of 200 photos holds the bound at every
   rung, drops nothing, and keeps exactly the share of text the rung
   promises; the last rung keeps `KEEP_CHARS`, never nothing, and below it
@@ -87,6 +93,10 @@ The review's run before the round, for comparison: the same seven test files,
   0; the complete-input test that asserted the builder's extra `label` key
   was sent; and the `shows` assertion that read every mention of a request
   as shown by it.
+
+These are the runs and findings of the first fix round; what the second
+changed of them, and its own runs, are section 4 below, and the third
+review's lows are section 5.
 
 ## 4. The second fix round (review v2: 0 high, 2 medium, 13 low — all done)
 
@@ -169,3 +179,50 @@ the rule in `core`.
 L6 of the first review stays partly done by design: the handler is not
 registered on this lane -- the registration site is an integration item of
 the runner (PR-05).
+
+## 5. The fourth round (review v3: MERGE — 0 high, 0 medium, 6 low; all done)
+
+Commands on the round's head, one test process at a time; the full suite is
+the Lead's run in CI on the pushed head.
+
+```
+bash W/lanes/t.sh C16 tests/test_editorial_apply.py tests/test_editorial_input.py \
+     tests/test_editorial_plan.py tests/test_core_refs.py tests/test_architecture.py \
+     tests/test_migrations.py tests/test_contracts.py -q -p no:cacheprovider
+404 passed in 36.86s                                  exit 0
+python -m ruff check . / python -m ruff format --check .
+All checks passed! / 175 files already formatted      exit 0 (both)
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py / -I tools/check_engineering_kit.py .
+OK / engineering kit: PASS                            exit 0 (both)
+```
+
+What the round changed, with the test that holds it:
+
+- The direct items of a list are checked where they stand: keys of the
+  private storage are refused under any key, addresses under the keys of
+  the builder that name something -- the names and the suffixes, singular
+  and plural, including the lists of them (`test_a_list_of_key_shaped_strings_is_refused_at_the_item`).
+  The set is this lane's guess until PR-15 names its own (ADR-0045,
+  consequences); the review's integration list hands it over.
+- What the manifest shows may be named: a reference the owners refused is
+  named in `omitted_refs` of the manifest, and the plan may say it left the
+  candidate out; in a unit's text it is refused as before
+  (`test_an_omitted_record_may_be_named_in_the_exclusions_of_a_manifest`).
+- The stamp messages say what is true in each case: one names no trip or no
+  revision, the other says the snapshot was not built for the trip and
+  revision of this plan
+  (`test_the_stamp_error_of_a_revision_only_mismatch_says_what_it_was`).
+- The trip context is a list of answer rows: a refused row is taken out of
+  it; a shape the omission cannot read refuses the snapshot rather than
+  losing the record in silence
+  (`test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text`).
+- The duplicate local id is refused by the service on its own road too
+  (`test_a_local_id_in_two_spellings_is_refused_by_the_service`); the
+  omission in manifest mode is covered by the exclusions test above; the
+  stamp message by its test above.
+- The two comments on `compaction` say what it holds now; ADR-0045 item 11
+  records the shared character rule (S1) and its home -- `core.text` (PR-08,
+  the first of the lanes to merge), with `contracts.checks` handing it on,
+  and `trips` keeping its name clause (one line) on top.
