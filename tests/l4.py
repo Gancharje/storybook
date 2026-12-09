@@ -77,12 +77,14 @@ class Job:
         return self
 
 
-def run(trip, payload, gateway, *, revision=None, **job) -> dict:
+def run(trip, payload, gateway, *, revision=None, created_at=None, **job) -> dict:
     """The handler of L4 on a job of these answers, against a stand-in of the
     gateway. The job is made for the revision in force, unless the test names
     another one. The stand-in stands in a real row of the jobs table --
     running, with this lane's lease -- because the handler honours the lease
-    before it pays and keeps its checkpoints with the job."""
+    before it pays and keeps its checkpoints with the job. ``created_at``
+    backdates the row: the order of two jobs of a trip is the order of the
+    boundaries that made them."""
     made_for = trip.current_revision if revision is None else revision
     versions = l4.Versions.current(MODEL)
     attempts = job.pop("attempts", 1)
@@ -109,7 +111,9 @@ def run(trip, payload, gateway, *, revision=None, **job) -> dict:
             "finished_at": None,
         },
     )
-    return l4_job.make_handler(gateway, model_id=MODEL)(
+    if created_at is not None:
+        job_models.Job.objects.filter(pk=row.pk).update(created_at=created_at)
+    outcome = l4_job.make_handler(gateway, model_id=MODEL)(
         Job(
             trip=trip,
             payload=payload,
@@ -121,6 +125,17 @@ def run(trip, payload, gateway, *, revision=None, **job) -> dict:
             **job,
         )
     )
+    # The runner writes the end of an attempt that comes back; the stand-in
+    # does the same, so that a finished run does not stand running -- an older
+    # job that stands running with a live lease is one a younger defers
+    # behind, and only a worker that has it in its hands holds one.
+    job_models.Job.objects.filter(pk=row.pk).update(
+        status="succeeded",
+        finished_at=timezone.now(),
+        lease_owner="",
+        lease_expires_at=None,
+    )
+    return outcome
 
 
 def boundary(book) -> dict:

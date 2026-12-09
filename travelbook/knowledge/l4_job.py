@@ -45,7 +45,7 @@ from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Answer, Completer, Validator
 from travelbook.jobs import services as jobs
-from travelbook.jobs.interface import Handler, Job
+from travelbook.jobs.interface import DEFERRED_CODE, DEFERRED_MESSAGE, Handler, Job
 from travelbook.knowledge import l4
 from travelbook.trips import services as trips
 
@@ -304,6 +304,15 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             found = l4.pending(trip, job.payload, revision.number)
         if not found.entries:
             return _result([], asked=False)
+        if jobs.older_running(job, operation=OPERATION):
+            # The younger of two jobs that name overlapping answers says "not
+            # now": an older one runs, and what it applies this one reads
+            # again when it comes back -- its pending set is recomputed then.
+            # The named outcome is one the runner queues without consuming an
+            # attempt, so the deferral costs nothing.
+            raise ApiError(
+                DEFERRED_CODE, DEFERRED_MESSAGE, errors.CONFLICT, job_id=str(job.id)
+            )
         versions = l4.Versions.current(model_id)
         applied: list[dict] = []
         calls: list = []

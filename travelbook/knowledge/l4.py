@@ -1065,6 +1065,29 @@ def _one_writer(trip) -> Iterator[None]:
     yield
 
 
+def _as_shown(trip, payload: Mapping[str, Any], revision: int, chunk: Chunk) -> Chunk:
+    """The chunk as the call was shown it: every answer of the chunk that the
+    payload names and the trip still resolves -- including one a twin's run
+    applied already, which the answer may name and quote. An answer that no
+    longer resolves is left out, as ``pending`` leaves it out: nothing is
+    invented for it."""
+    named: dict[str, Mapping[str, Any]] = {}
+    answers = payload.get("answers") if isinstance(payload, Mapping) else None
+    if isinstance(answers, list):
+        for item in answers:
+            if isinstance(item, Mapping) and isinstance(item.get("ref"), str):
+                named[item["ref"]] = item
+    entries = []
+    for ref in chunk.refs:
+        item = named.get(ref)
+        if item is None:
+            continue
+        outcome = resolve(trip.id, Ref.parse(ref), revision=revision)
+        if outcome.ok:
+            entries.append(entry_of(outcome.record, item))
+    return replace(chunk, entries=tuple(entries))
+
+
 def apply(
     trip,
     payload: Mapping[str, Any],
@@ -1102,7 +1125,11 @@ def apply(
         if not covered_now:
             return Applied(None, False, dict.fromkeys(COUNTS, 0))
         fresh = replace(chunk, entries=tuple(covered_now))
-        problems = validate(trip, revision.number, response, shown_of(found, fresh))
+        # The answer is validated against the chunk AS SHOWN to the model --
+        # the answers the payload names, the ones a twin's run applied
+        # already included. What is applied is still only what is new.
+        shown = shown_of(found, _as_shown(trip, payload, revision.number, chunk))
+        problems = validate(trip, revision.number, response, shown)
         if problems:
             raise refusal(problems)
         hash_ = input_hash(fresh.entries)
@@ -1123,7 +1150,7 @@ def apply(
                     trip,
                     revision,
                     response,
-                    found,
+                    shown=shown,
                     covered=fresh,
                     hash_=hash_,
                     model_call_ids=model_call_ids,
@@ -1145,8 +1172,8 @@ def _write(
     trip,
     revision,
     response: Mapping[str, Any],
-    found: Read,
     *,
+    shown: Shown,
     covered: Chunk,
     hash_: str,
     model_call_ids: Sequence,
@@ -1159,10 +1186,12 @@ def _write(
     be scoped to one of them), then the claims, then the links between them,
     then the requests, and last the row of the run with the action's
     references made canonical. ``covered`` is the chunk as the trip still
-    leaves it uncovered: what the run records."""
+    leaves it uncovered: what the run records. ``shown`` is the chunk as the
+    call was shown it, so that the originals of the answers the response cites
+    are readable even where a twin's run covered them."""
     writer = _Writer(
         local=LocalIds(),
-        shown=shown_of(found, covered),
+        shown=shown,
         provenance_value={
             "producer": PRODUCER,
             "model_call": str(model_call_ids[0]),
