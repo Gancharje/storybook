@@ -1746,6 +1746,70 @@ snapshot needs nothing of their code, and every use the card names for them
    `protected_refs` it covers or names as excluded by the person;
    `excluded_refs` it omits with their reasons.
 
+**Amended (the third review round of PR-15, 2026-12-09; rulings Q1-Q14).**
+
+1. What a command names out of force, besides the record it names, is decided
+   by one function of the store, `knowledge.services.named_refs_of` (Q1): the
+   memories made from a corrected or excluded answer, and the memories holding
+   a corrected claim, read from the rows whatever their `active` stands at.
+   The receipt of the command and `corrections.invalidated_plans`, which
+   `knowledge.planning` reads, name the plans that cite that one set; a
+   funnel about a memory whose answer was corrected stands in force no more.
+2. A deactivation keeps its reason (Q2): `Memory.inactive_reason` stands
+   beside `active` (migration `0009`, after `0008` -- the model had no place
+   for it), written by `invalidate` alone with the flip it explains -- what
+   the command was, its action and its target, and, when a claim that lost
+   its confirmation took the memory, that claim. The snapshot's `out_of_force`
+   diagnostic carries it in its detail. The effect the second round built
+   stands: the memory is deactivated, and nothing rebuilds it.
+3. A command names every live job the trip holds -- queued, paused, running,
+   or failed and waiting to be asked again (`jobs.waiting_of`, Q3) -- of every
+   layer (Q5), read after the revision in force is taken, under the lock of
+   the trip. Only the interview's boundary is asked again for them (SN3,
+   AC23).
+4. The job of L3 asks the same gate `planning.apply` asks before it hands a
+   plan back as reused (Q4): a plan a command named raises `plan_stale` with
+   the cause `corrected`, and no call is made for it. PR-10's gate replaces
+   this at the integration. `planning.overview` says a named plan is out of
+   force with the cause `corrected` (Q9).
+5. The reach of a command follows the scope of a request too (Q6), and is
+   read by one query filtered by the references (`catalog.services.citing`,
+   Q14) -- not every selectable request loaded under the trip's lock; the
+   plans a command named are read the same way, a funnel by its scope and the
+   variants through a match anywhere in their JSON (`jsonb_path_exists`) --
+   no plan's variants loaded but the matching ones. The counts of queries
+   stay the same with one request and with fifty, with one plan and with
+   fifty.
+6. The builder's whole read is one transaction (Q7): the row of the trip is
+   locked for the build, and a write that takes the row waits until the build
+   is done. When the caller opened no transaction, the build opens one;
+   inside the caller's, the caller's lock -- taken here with the row --
+   covers the read, and no savepoint of its own is opened.
+7. The modules of `knowledge` import each other at module level in one
+   direction only (Q8): a test parses the package's imports and refuses a
+   cycle. The cycle this round found (`corrections` -> `l4` -> `planning`) is
+   broken by the receipt's naming every layer's job -- the import of `l4` had
+   no other use -- and the test holds the line.
+8. The scan knows three shapes alone (Q10): a KEY by the grammar of
+   `core.storage`; an ADDRESS -- a scheme (glued to a word of any language
+   too), a host the web names itself, a mailbox, a port, a path or a query
+   after a dotted name; a BARE DOTTED NAME that a host could be -- every
+   label letters, digits or a hyphen of any alphabet, the last label two
+   letters or more, and none of what a host is not: a file name
+   (`config.py`), a name with a title (`Mr.Smith`), a number (`1.2.3`), a
+   name whose last label begins with the capital. The KEYS of an object are
+   scanned like values are. `component_capabilities` carries the unit kinds,
+   the text types and the text roles, and the bands of capacity stand at the
+   top level of the document, not repeated in the capabilities (Q13).
+9. What is not here, and stands as an open item with the owner (Q12): a
+   corrected answer is not extracted again -- it is covered by the applied
+   extraction that took it first (`knowledge/l4.py`, the `covered` set of
+   `pending`), so its memories stay out of force: the specification's "simple
+   safe invalidation of the downstream snapshot". Regenerating the L4 layer
+   of a corrected answer is not built in the MVP. The write of the request
+   status `excluded` moves to PR-19's lifecycle at its merge (recorded for
+   that integration, with the review's list for PR-19 and PR-20).
+
 **Consequences.** History is kept: no command rewrites a row, and every
 answer, memory and request a command touched stays exactly as it was, with the
 command beside it. The snapshot costs a bounded number of queries and no paid
@@ -1758,7 +1822,9 @@ interview (PR-11), and whether a command mid-interview must stop the session
 at once is the owner's question, recorded below;
 the bands of capacity carry no numbers (the contract names none, and none are
 invented); the rights/consent flag per photo that spec/02 names is an open
-question with the owner -- recorded, and no column invented for it (R4).
+question with the owner -- recorded, and no column invented for it (R4);
+the L4 layer of a corrected answer is not regenerated (the amendment's item
+9, open with the owner).
 What is PR-14's (the dispatch of the actions a boundary stored) does not
 block the snapshot; at the rebase its records join the corpus it will
 describe.

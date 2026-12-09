@@ -179,8 +179,8 @@ themselves.
 | `rendered` | approve requested | publication is the current successful revision | `approved` | `publishing.services.approve` |
 | `draft` … `interview_closed` | photo added | user action | `ingesting` | `trips.services.add_assets` |
 | `draft` … `approved` | photo removed or excluded | user action | `draft` | `trips.services.remove_asset` |
-| `interviewing` | answer, claim or memory corrected, protection changed | user action | `interviewing` | `knowledge.services.correct` |
-| `interview_closed` … `approved` | answer, claim or memory corrected, protection changed | user action | `editing` | `knowledge.services.correct` |
+| `interviewing` | answer, claim or memory corrected, protection changed | user action | `interviewing` | the route `POST /api/v1/trips/{id}/corrections`, through `knowledge.corrections.create` |
+| `interview_closed` … `approved` | answer, claim or memory corrected, protection changed | user action | `editing` | the route `POST /api/v1/trips/{id}/corrections`, through `knowledge.corrections.create` |
 | any | budget exhausted | automatic | phase unchanged, stage status `paused` | `trips.services.mark_paused` |
 | `paused` | cap raised and resume requested | — | stage status `ok` | `trips.services.resume` |
 | `failed` | retry by job ID succeeds | job eligible | stage status `ok` | domain service of the job |
@@ -205,7 +205,7 @@ revision they belong to.
 |---|---|---|
 | Photo added | yes | L1 for the new asset only; L2, L3, L4-derived data that cites the new material, L5, publication |
 | Photo removed or excluded | yes | L1 for that asset; L2, L3, L4-derived data that cites it, L5, publication |
-| Answer, claim or memory corrected or excluded | yes | what cites it -- the memories made from an answer, the memories holding a corrected claim, the claims that lost the person's confirmation, the requests that cited it or cite a memory taken out of force, the plans that cited any of it --, L5, publication (ADR-0044) |
+| Answer, claim or memory corrected or excluded | yes | what cites it -- the memories made from an answer, the memories holding a corrected claim, the claims that lost the person's confirmation, the requests that named it or a memory taken out of force as their subject, their scope or among their sources, the plans that cite what one function of the store names: the record, the memories made from a corrected or excluded answer, the memories holding a corrected claim --, L5, publication (ADR-0044, amended) |
 | Protection changed | yes | nothing of the corpus (the jobs queued for the revision the trip leaves are stale, PR-05) |
 
 Originals, answers and earlier evidence are never overwritten; corrections

@@ -287,3 +287,130 @@ python manage.py makemigrations --check --dry-run -> No changes detected exit 0
 
 The full suite is not run on this computer (the rule of 2026-12-08 22:10);
 the Lead pushes the head and reads the six checks of CI.
+
+## 8. The third review round (2026-12-09, ruling `zcode-env/reviews/pr-15-review-v2.md`)
+
+The third review's verdict was FIX FIRST (0 high, 4 medium, 11 low). An agent
+began this round and died with the runtime: it committed nothing, and the round
+was redone from the clean head `655c165`. Each ruling (Q1-Q14) has its own
+commit on the branch, and every ruling named a test. One per ruling:
+
+- Q1 — `test_a_plan_citing_a_memory_of_a_corrected_answer_is_out_of_force`
+  (`tests/test_corrections.py`): a funnel about a memory, the answer the memory
+  was made from corrected -- the receipt named the plan and `planning` did not;
+  seen red first (1 failed of 28). The set a command names is now one function
+  of the store (`knowledge.services.named_refs_of`, read from the rows whatever
+  `active` stands at); `corrections.invalidated_plans` folds it over the rows,
+  and the receipt and `planning` read the same set.
+- Q2 — `test_the_closure_runs_down_the_whole_chain` keeps both halves and
+  asserts the reason of each deactivation (the chain's second memory names the
+  corrected claim and the command), `test_what_a_command_took_out_of_force_is_named`
+  (`tests/test_editorial_snapshot.py`, rewritten from `detail: None` to the
+  reason -- the test that enshrined the old shape asserts the new one);
+  both seen red first (2 failed). The reason is `Memory.inactive_reason`,
+  migration `0009` after `0008` -- the model had no place for it -- written by
+  `invalidate` alone beside the flip it explains, read by the snapshot's
+  `out_of_force` diagnostic.
+- Q3 — `test_a_command_names_a_running_job_and_asks_the_boundary_again`,
+  `test_a_command_names_a_job_that_waits_for_its_retry`: seen red first (2
+  failed). `jobs.waiting_of` takes a running job and a failed one that waits
+  for its retry; the boundary of the interview is asked again when any live
+  job was named.
+- Q4 — `test_the_job_of_l3_does_not_return_a_named_plan_as_reused`: seen red
+  first (1 failed). The handler of L3 asks the same gate `planning.apply`
+  asks (`planning.named_plans`, now public) before it returns a plan as
+  reused, and no call is made for it; PR-10's gate replaces this at the
+  integration.
+- Q5 — `test_a_command_names_the_live_jobs_of_every_layer`,
+  `test_the_waiting_jobs_are_read_after_the_revision_is_taken` (the order of
+  the two reads recorded through stand-ins): both seen red first. `waiting_of`
+  is read after `revision_in_force`, under the trip lock; the receipt names
+  every live job of every layer.
+- Q6 — `test_a_request_scoped_to_a_memory_taken_out_of_force_is_excluded`:
+  seen red first (1 failed). The reach follows the scope of a request too.
+- Q7 — `test_a_write_that_takes_the_trips_row_waits_for_the_build`
+  (`tests/test_editorial_snapshot.py`, two connections, a read of the build
+  gated by an event, the write held off under a `lock_timeout` of 300 ms and
+  free after the build commits): seen red first. `build` runs its whole read
+  in one transaction with the row of the trip locked; inside a transaction of
+  the caller's (PR-16), the caller's lock -- taken with the row -- covers the
+  read, and no savepoint of its own is opened (the count of the builder's
+  queries stays 13).
+- Q8 — `test_the_modules_of_knowledge_import_each_other_one_way_only`
+  (`tests/test_architecture.py`, the imports parsed with `ast`): seen red
+  first, the cycle named -- `corrections -> l4 -> planning -> corrections`.
+  The only use of the `l4` import was the operation name of the queued
+  extraction, and the receipt of Q5 names every layer's job: the edge went
+  with Q5's commit, and the test holds the line.
+- Q9 — `test_the_overview_of_a_named_plan_names_the_cause`: seen red first
+  (the overview said `current`). `planning.overview` answers `stale` with the
+  cause `corrected` for a plan a command named.
+- Q10 — `test_an_address_is_emptied_in_every_shape_alone` (a URL, a `www.`
+  host, a bare host, a Cyrillic host, a mailbox, a URL glued to a Cyrillic
+  word, a port and a path after a dotted name),
+  `test_a_file_a_title_a_number_and_a_name_are_no_address` (`config.py`,
+  `Node.js`, `Mr.Smith`, `1.2.3` pass; `и т.д.`, `видео.mp4`, `St.Gallen`
+  too), `test_a_key_in_a_dict_key_is_emptied`: all three seen red first --
+  the scanner of the second round emptied `config.py`, `Node.js` and
+  `Mr.Smith` and missed `пример.рф`. The scan now knows three classes alone
+  (a KEY, an ADDRESS, a BARE DOTTED NAME) and walks the keys of an object
+  like its values.
+- Q11 — no change: `test_the_queries_do_not_grow_with_the_photos` grows rows
+  of every kind (the photos, their analyses with their observations and
+  objects of the real L1 job, the topics of the real L2, the answers, the
+  claims, the memories, the requests, a command of the person) and holds the
+  builder to 14 queries (13 measured; re-measured after Q7). The evidence
+  README's section 6 says what the test does.
+- Q12 — recorded, no code: ADR-0044 amended, item 9 (a corrected answer is
+  not extracted again -- it is covered by its applied extraction, so its
+  memories stay out of force: the specification's "simple safe invalidation";
+  regenerating the L4 layer of a corrected answer is not built in the MVP and
+  is an open item with the owner), and the write of the request status moves
+  to PR-19's lifecycle at its merge. `PROGRESS.md` carries it.
+- Q13 — `test_the_document_carries_the_capabilities` extended (the
+  capabilities do not repeat the bands; seen red first);
+  `docs/architecture-review.md` describes the code (the route of the commands
+  instead of the service that does not exist, and the invalidation table with
+  the scope and the one function's set); `PROGRESS.md`'s row of the second
+  round corrected (27 corrections stood on the reviewed head, not 22) and the
+  migrations test named below.
+- Q14 — `test_the_reach_of_a_command_costs_the_same_whatever_the_requests`,
+  `test_the_named_plans_cost_the_same_whatever_the_plans` (one and fifty;
+  the counts flat). The count tests passed before the change too -- the old
+  read was a constant few queries that loaded every row; the change bounds
+  the load: `catalog.services.citing` reads the requests a command reaches by
+  one query filtered by the references, and `plans_citing` reads a funnel by
+  its scope and the variants through a match anywhere in their JSON
+  (`jsonb_path_exists`) -- no plan's variants loaded but the matching ones.
+
+## 9. Commands (final state of the branch)
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py tests/test_catalog.py -q -p no:cacheprovider
+83 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_architecture.py tests/test_migrations.py -q -p no:cacheprovider
+57 passed (test_migrations.py::test_models_have_no_missing_migration among them)   exit 0
+bash lanes/t.sh B15 tests/test_knowledge.py -q -p no:cacheprovider
+70 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_l3_job.py tests/test_l3_plan.py -q -p no:cacheprovider
+59 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_jobs_services.py -q -p no:cacheprovider
+78 passed                                            exit 0
+```
+
+## 10. Checks (final state of the branch)
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py     -> OK (35 tests)      exit 0
+python -I tools/check_engineering_kit.py .        -> engineering kit: PASS  exit 0
+```
+
+No new runtime dependency; nothing paid is started by this pull request; no
+live model call and no network call was made. The full suite is not run on
+this computer (the rule of 2026-12-08 22:10); the Lead pushes the head and
+reads the six checks of CI.
+

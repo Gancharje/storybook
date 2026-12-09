@@ -931,5 +931,7 @@ def test_the_document_carries_the_capabilities(fresh):
         name: list(roles) for name, roles in snapshot.capabilities().items()
     }
     # The bands of capacity at the top level, where the contract of the
-    # snapshot names them (spec/03; SN5).
+    # snapshot names them (spec/03; SN5) -- and there alone (Q13): the
+    # capabilities do not repeat them.
     assert document["text_capacity_bands"] == list(snapshot.capacity_bands())
+    assert set(snapshot.capabilities()) == {"unit_kinds", "text_types", "text_roles"}

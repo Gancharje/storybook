@@ -211,15 +211,15 @@ def capacity_bands() -> tuple[str, ...]:
 @lru_cache(maxsize=1)
 def capabilities() -> dict[str, tuple[str, ...]]:
     """What L5 may ask for when it plans: the kinds of its units, the text
-    types and the roles a text may take, and the bands of capacity -- each as
-    the contract of the plan names it, in the order it names it."""
+    types and the roles a text may take -- each as the contract of the plan
+    names it, in the order it names it. The bands of capacity stand at the top
+    level of the document (SN5), and are not repeated here (Q13)."""
     units = loader.schema(SCHEMA)["properties"]["units"]["items"]["properties"]
     texts = _texts_of_plan()
     return {
         "unit_kinds": tuple(units["kind"]["enum"]),
         "text_types": tuple(texts["type"]["enum"]),
         "text_roles": tuple(texts["role"]["enum"]),
-        "text_capacity_bands": capacity_bands(),
     }
 
 
