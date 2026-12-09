@@ -13,71 +13,11 @@ set -euo pipefail
 # Every sort, every message and every time in one alphabet, whatever the host.
 export LC_ALL=C
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="$REPO_ROOT/compose.production.yaml"
-PROJECT=travelbook # the ``name`` of compose.production.yaml
-
-# Where the operator keeps things. Each value can be replaced from the
-# environment of the script: the systemd units do it, the smoke test as well.
-: "${TRAVELBOOK_OPERATOR_FILE:=/etc/travelbook/operator.env}"
-
-# The settings of the operator (docs/runbook.md, step 7), read by a manual run
-# the same way the systemd units read them, before the defaults below fill
-# what is still unset. Only names that begin with TRAVELBOOK_ are taken, and
-# only when the caller has them unset: what an operator exports for one run
-# wins over the file, and the file wins over the defaults. A value is taken as
-# it is written, without the quotes it may wear; nothing is evaluated.
-read_operator_env() {
-    [ -f "$TRAVELBOOK_OPERATOR_FILE" ] || return 0
-    local line name value
-    while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        case "$line" in
-            '#'*) continue ;;
-            [A-Z_]*=*) ;;
-            *) continue ;;
-        esac
-        name="${line%%=*}"
-        value="${line#*=}"
-        case "$value" in
-            \"*\") value="${value#\"}"
-                value="${value%\"}" ;;
-            \'*\') value="${value#\'}"
-                value="${value%\'}" ;;
-        esac
-        if [ -z "${!name+x}" ]; then
-            export "$name=$value"
-        fi
-    done <"$TRAVELBOOK_OPERATOR_FILE"
-}
-
-read_operator_env
-
-: "${TRAVELBOOK_ENV_FILE:=/etc/travelbook/travelbook.env}"
-: "${TRAVELBOOK_STATE_DIR:=/var/lib/travelbook}"
-: "${TRAVELBOOK_BACKUP_DIR:=/var/backups/travelbook}"
-: "${TRAVELBOOK_BACKUP_PASSPHRASE_FILE:=/etc/travelbook/backup-passphrase}"
-: "${TRAVELBOOK_BACKUP_KEEP_DAYS:=14}"
-: "${TRAVELBOOK_BACKUP_TARGET:=}"
-: "${TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS:=30}"
-: "${TRAVELBOOK_CURL_CACERT:=}"
-
-# The cap of one upload request body, handed to the proxy of the stack when a
-# script starts it: one upload takes at most 10 photos of MAX_IMAGE_BYTES
-# (10 x 20 MiB = 200 MiB) and the multipart frame of ten files fits in the
-# rest of 256 MiB (ADR-0054). One constant, here and in the environment
-# template: the proxy caps the body before the application reads it.
-export TRAVELBOOK_UPLOAD_MAX_BYTES="${TRAVELBOOK_UPLOAD_MAX_BYTES:-256MiB}"
-
-# The database of the application, the role that owns it, and the scratch
-# database every verification restores into and drops again. The scratch has
-# the time and the process in its name: a leftover from an interrupted run
-# must not collide with the next one.
-DATABASE=travelbook
-DATABASE_USER=travelbook
-SCRATCH_DATABASE="${DATABASE}_restore_check_$(date -u +%H%M%S)_$$"
-
 # ---- Saying and failing -------------------------------------------------------
+#
+# At the top of the file: the reading of the operator's settings below runs
+# while this file is still being sourced, and it has to refuse a bad file
+# with the same voice as everything else.
 
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2; }
 
@@ -111,6 +51,102 @@ failed() {
 trap failed ERR
 set -E
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COMPOSE_FILE="$REPO_ROOT/compose.production.yaml"
+PROJECT=travelbook # the ``name`` of compose.production.yaml
+
+# Where the operator keeps things. Each value can be replaced from the
+# environment of the script: the systemd units do it, the smoke test as well.
+: "${TRAVELBOOK_OPERATOR_FILE:=/etc/travelbook/operator.env}"
+
+# A file that holds a secret of the deployment is for its owner only: a group-
+# or world-readable environment or passphrase file is refused, not warned
+# about (found by the review). On a host that cannot say the mode (stat
+# fails), the check cannot decide and is skipped.
+check_private_file() { # $1 = file
+    local mode
+    mode="$(stat -c %a "$1" 2>/dev/null)" || return 0
+    if [ "$((8#$mode & 8#077))" -ne 0 ]; then
+        die "$1 is readable by more than its owner: chmod 600 (docs/runbook.md, step 3)"
+    fi
+}
+
+# The file of the operator's settings holds no secret, but a stranger who can
+# rewrite it decides where the backups go: not writable by group or world
+# (found by the second review). Defined here, before the operator file is
+# read below.
+check_private_file_writable() { # $1 = file
+    local mode
+    mode="$(stat -c %a "$1" 2>/dev/null)" || return 0
+    if [ "$((8#$mode & 8#022))" -ne 0 ]; then
+        die "$1 is writable by more than its owner: chmod 644 at most (docs/runbook.md, step 7)"
+    fi
+}
+
+# The settings of the operator (docs/runbook.md, step 7), read by a manual run
+# the same way the systemd units read them, before the defaults below fill
+# what is still unset. Only names of the shape TRAVELBOOK_[A-Z0-9_]* are
+# taken, and only when the caller has them unset: what an operator exports
+# for one run wins over the file, and the file wins over the defaults. A
+# value is taken as it is written, without the quotes it may wear, and one
+# that would be evaluated or split by a shell later is refused. The file
+# itself must not be writable by more than its owner.
+read_operator_env() {
+    [ -f "$TRAVELBOOK_OPERATOR_FILE" ] || return 0
+    check_private_file_writable "$TRAVELBOOK_OPERATOR_FILE"
+    local line name value
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            '#'*) continue ;;
+            TRAVELBOOK_[A-Z0-9_]*=*) ;;
+            *) continue ;;
+        esac
+        name="${line%%=*}"
+        value="${line#*=}"
+        case "$value" in
+            \"*\") value="${value#\"}"
+                value="${value%\"}" ;;
+            \'*\') value="${value#\'}"
+                value="${value%\'}" ;;
+        esac
+        case "$value" in
+            *[\`\$]*)
+                die "$TRAVELBOOK_OPERATOR_FILE: the value of $name holds a backquote or a dollar, which no setting of this deployment may"
+                ;;
+        esac
+        if [ -z "${!name+x}" ]; then
+            export "$name=$value"
+        fi
+    done <"$TRAVELBOOK_OPERATOR_FILE"
+}
+
+read_operator_env
+
+: "${TRAVELBOOK_ENV_FILE:=/etc/travelbook/travelbook.env}"
+: "${TRAVELBOOK_STATE_DIR:=/var/lib/travelbook}"
+: "${TRAVELBOOK_BACKUP_DIR:=/var/backups/travelbook}"
+: "${TRAVELBOOK_BACKUP_PASSPHRASE_FILE:=/etc/travelbook/backup-passphrase}"
+: "${TRAVELBOOK_BACKUP_KEEP_DAYS:=14}"
+: "${TRAVELBOOK_BACKUP_TARGET:=}"
+: "${TRAVELBOOK_BACKUP_TARGET_KEEP_DAYS:=30}"
+: "${TRAVELBOOK_CURL_CACERT:=}"
+
+# The cap of one upload request body, handed to the proxy of the stack when a
+# script starts it: one upload takes at most 10 photos of MAX_IMAGE_BYTES
+# (10 x 20 MiB = 200 MiB) and the multipart frame of ten files fits in the
+# rest of 256 MiB (ADR-0054). One constant, here and in the environment
+# template: the proxy caps the body before the application reads it.
+export TRAVELBOOK_UPLOAD_MAX_BYTES="${TRAVELBOOK_UPLOAD_MAX_BYTES:-256MiB}"
+
+# The database of the application, the role that owns it, and the scratch
+# database every verification restores into and drops again. The scratch has
+# the time and the process in its name: a leftover from an interrupted run
+# must not collide with the next one.
+DATABASE=travelbook
+DATABASE_USER=travelbook
+SCRATCH_DATABASE="${DATABASE}_restore_check_$(date -u +%H%M%S)_$$"
+
 require_programs() {
     local program
     for program in "$@"; do
@@ -142,18 +178,6 @@ check_prerequisites() {
         die "the environment file $TRAVELBOOK_ENV_FILE does not exist (docs/runbook.md, step 3)"
     check_private_file "$TRAVELBOOK_ENV_FILE"
     compose config --quiet || die "compose.production.yaml cannot be read with this environment file"
-}
-
-# A file that holds a secret of the deployment is for its owner only: a group-
-# or world-readable environment or passphrase file is refused, not warned
-# about (found by the review). On a host that cannot say the mode (stat
-# fails), the check cannot decide and is skipped.
-check_private_file() { # $1 = file
-    local mode
-    mode="$(stat -c %a "$1" 2>/dev/null)" || return 0
-    if [ "$((8#$mode & 8#077))" -ne 0 ]; then
-        die "$1 is readable by more than its owner: chmod 600 (docs/runbook.md, step 3)"
-    fi
 }
 
 # The image reference of a release: immutable, or refused. Two forms are

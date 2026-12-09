@@ -18,9 +18,11 @@ import sys
 
 def unknown_recorded(loader, recorded) -> list[str]:
     """The recorded names that neither the migration files of the image nor a
-    replacement of one of them cover."""
+    replacement of one of them cover: the values of ``loader.replacements``
+    are squashed migrations, and what each one ``replaces`` counts as known."""
     known = {f"{app}.{name}" for app, name in loader.disk_migrations}
-    known |= {f"{app}.{name}" for app, name in loader.replacements}
+    for replacement in loader.replacements.values():
+        known |= {f"{app}.{name}" for app, name in replacement.replaces}
     return sorted({line.strip() for line in recorded if line.strip()} - known)
 
 

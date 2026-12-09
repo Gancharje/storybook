@@ -714,13 +714,23 @@ def test_the_migration_check_names_what_an_image_does_not_know():
 
 def test_the_migration_check_accepts_a_migration_that_a_squash_replaced():
     """Found by the review: a database that recorded migrations before they
-    were squashed looked newer than every image that carries the squash
-    (review, L4). The replacements of the loader cover them."""
+    were squashed looked newer than every image that carries the squash.
+    The loader's replacements hold the squashed MIGRATIONS as values, and
+    what each one replaces is counted as known (S9); the fake loader here has
+    Django's structure."""
     spec = importlib.util.spec_from_file_location(
         "known_migrations", ROOT / "deploy/known_migrations.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+
+    class SquashedMigration:
+        def __init__(self):
+            self.replaces = [
+                ("accounts", "0002_old"),
+                ("accounts", "0003_older"),
+                ("zzz", "9999_replaced_elsewhere"),
+            ]
 
     class Loader:
         def __init__(self):
@@ -728,13 +738,21 @@ def test_the_migration_check_accepts_a_migration_that_a_squash_replaced():
                 ("accounts", "0001_initial"),
                 ("accounts", "0002_squashed_0002_0004"),
             }
-            self.replacements = {("accounts", "0002_old"): ("accounts", "0002_squashed_0002_0004")}
+            self.replacements = {
+                ("accounts", "0002_squashed_0002_0004"): SquashedMigration(),
+            }
 
     unknown = module.unknown_recorded(
         Loader(),
-        ["accounts.0001_initial", "accounts.0002_old", "zzz.9999_never_made", "  \n"],
+        [
+            "accounts.0001_initial",
+            "accounts.0002_old",
+            "accounts.0003_older",
+            "zzz.9999_replaced_elsewhere",
+            "zzz.9998_never_made",
+        ],
     )
-    assert unknown == ["zzz.9999_never_made"]
+    assert unknown == ["zzz.9998_never_made"]
 
 
 def test_the_helper_of_the_smoke_job_runs_against_the_application(db, capsys, monkeypatch):
@@ -1663,6 +1681,57 @@ printf '%s|%s\\n' "$TRAVELBOOK_BACKUP_KEEP_DAYS" "$TRAVELBOOK_BACKUP_TARGET"
     assert from_caller.stdout == "9|/var/backups/off-host\n", from_caller.stdout
 
 
+def test_the_operator_file_takes_only_settings_names_and_plain_values(tmp_path):
+    """Found by the second review (S10): a name outside the deployment's
+    shape was taken as read, a value with a backquote or a dollar would be
+    evaluated by a shell later, and a file writable by others went unnoticed.
+    All three are refused now. The mode is asked of the stat stand-in: the
+    file system of a Windows development machine has no POSIX modes."""
+    operator = tmp_path / "operator.env"
+    environment, _calls, _volume = script_environment(
+        tmp_path, TRAVELBOOK_OPERATOR_FILE=operator.as_posix()
+    )
+    # The mode of the operator file is what this test sets, one file at a
+    # time; everything else is private to its owner.
+    stat_with_modes = r"""
+case "$*" in
+    *-c\ %a*)
+        case "${3:-}" in
+            "$OPERATOR_FILE_FOR_STAT") printf '%s\n' "$OPERATOR_MODE" ;;
+            *) printf '600\n' ;;
+        esac ;;
+    *) exec /usr/bin/stat "$@" ;;
+esac
+"""
+    environment = stand_in_path(
+        tmp_path,
+        {"stat": stat_with_modes},
+        {**environment, "OPERATOR_FILE_FOR_STAT": operator.as_posix(), "OPERATOR_MODE": "644"},
+    )
+    program = "source deploy/common.sh; printf '%s\\n' \"${TRAVELBOOK_BACKUP_KEEP_DAYS-UNSET}\"\n"
+
+    def write(lines: str) -> None:
+        operator.write_text(lines, encoding="utf-8", newline="\n")
+
+    write("OTHER_NAME=nothing\nlowercase=nothing\nTRAVELBOOK_BACKUP_KEEP_DAYS=3\n")
+    kept = run_bash("-c", program, environment=environment)
+    assert kept.returncode == 0, kept.stderr
+    assert kept.stdout == "3\n"
+    write("TRAVELBOOK_BACKUP_TARGET=`rm -rf /`\nTRAVELBOOK_BACKUP_KEEP_DAYS=3\n")
+    evaluated = run_bash("-c", program, environment=environment)
+    assert evaluated.returncode == 1, evaluated.stderr
+    assert "backquote or a dollar" in evaluated.stderr
+    write("TRAVELBOOK_BACKUP_TARGET=$(nothing)\n")
+    substituted = run_bash("-c", program, environment=environment)
+    assert substituted.returncode == 1, substituted.stderr
+    assert "backquote or a dollar" in substituted.stderr
+    writable = run_bash("-c", program, environment={**environment, "OPERATOR_MODE": "666"})
+    assert writable.returncode == 1, writable.stderr
+    assert "writable by more than its owner" in writable.stderr
+    accepted = run_bash("-c", program, environment={**environment, "OPERATOR_MODE": "644"})
+    assert "writable by more than its owner" not in accepted.stderr
+
+
 def test_a_file_of_the_deployment_that_others_can_read_is_refused(tmp_path):
     """Found by the review: the mode of the environment file was never
     checked, and the passphrase file only got a warning. Both are refused
@@ -1730,6 +1799,22 @@ def test_the_watchdog_reports_an_unfinished_archive(tmp_path):
     problems = [line for line in truncated.stderr.splitlines() if "PROBLEM" in line]
     assert len(problems) == 1, truncated.stderr
     assert "truncated" in problems[0]
+
+
+def test_the_watchdog_reports_an_unset_target_and_a_lost_digest(tmp_path):
+    """A backup without a target fails by design, and the nightly timer turns
+    red: the watchdog names the reason, and a digest file or a pipe that a
+    kill -9 left behind is named too (S11)."""
+    backups = tmp_path / "backups"
+    backups.mkdir(exist_ok=True)
+    (backups / ".plain-abcdef01").write_bytes(os.urandom(64))
+    environment, _log = watchdog_environment(tmp_path, TRAVELBOOK_BACKUP_TARGET="")
+    result = run_bash("deploy/watchdog.sh", environment=environment)
+    assert result.returncode == 1, result.stderr
+    problems = [line for line in result.stderr.splitlines() if "PROBLEM" in line]
+    assert len(problems) == 2, result.stderr
+    assert "TRAVELBOOK_BACKUP_TARGET is not set" in problems[0]
+    assert ".plain-abcdef01" in problems[1]
 
 
 # ---- The scripts against Docker, stood in ---------------------------------------
@@ -2175,6 +2260,7 @@ def watchdog_environment(tmp_path: Path, programs: dict[str, str] | None = None,
         "TRAVELBOOK_ENV_FILE": env_file.as_posix(),
         "TRAVELBOOK_STATE_DIR": state.as_posix(),
         "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+        "TRAVELBOOK_BACKUP_TARGET": (tmp_path / "off-host").as_posix(),
         "DOCKER_LOG": log.as_posix(),
         **extra,
     }
@@ -2615,8 +2701,7 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     routes = "^/api/v1/trips/[^/]+/assets/?$|^/trips/[^/]+/?$"
     assert f"\t@upload {{\n\t\tmethod POST\n\t\tpath_regexp {routes}\n\t}}" in text
     assert (
-        "\t@not_upload {\n\t\tnot {\n\t\t\tmethod POST\n"
-        f"\t\t\tpath_regexp {routes}\n\t\t}}\n\t}}"
+        f"\t@not_upload {{\n\t\tnot {{\n\t\t\tmethod POST\n\t\t\tpath_regexp {routes}\n\t\t}}\n\t}}"
     ) in text
     assert "\trequest_body @upload {\n\t\tmax_size {$TRAVELBOOK_UPLOAD_MAX_BYTES}\n\t}" in text
     assert "\trequest_body @not_upload {\n\t\tmax_size 1MiB\n\t}" in text
@@ -2646,7 +2731,8 @@ def test_the_upload_cap_is_one_constant_set_by_the_scripts(tmp_path):
     the scripts, the template and the compose file (S4)."""
     environment, _calls, _volume = script_environment(tmp_path)
     exported = run_bash(
-        "-c", 'source deploy/common.sh; printf \'%s\\n\' "$TRAVELBOOK_UPLOAD_MAX_BYTES"',
+        "-c",
+        "source deploy/common.sh; printf '%s\\n' \"$TRAVELBOOK_UPLOAD_MAX_BYTES\"",
         environment=environment,
     )
     assert exported.returncode == 0, exported.stderr

@@ -147,6 +147,12 @@ watch_disk "$docker_root" "the Docker directory"
 watch_disk "$TRAVELBOOK_BACKUP_DIR" "the backup directory"
 
 # ---- backups ------------------------------------------------------------------
+if [ -z "$TRAVELBOOK_BACKUP_TARGET" ]; then
+    # A backup without a target fails on purpose (found by the review): the
+    # nightly timer turns red, and the reason belongs here as well, so the
+    # operator sees it without reading the timer.
+    report "TRAVELBOOK_BACKUP_TARGET is not set: no backup leaves this host ($TRAVELBOOK_OPERATOR_FILE, docs/runbook.md, step 8)"
+fi
 if [ ! -d "$TRAVELBOOK_BACKUP_DIR" ]; then
     report "no backup directory ($TRAVELBOOK_BACKUP_DIR): no backup was ever taken"
     exit "$problems"
@@ -171,10 +177,13 @@ leftover="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type d -name '.set-*' |
 if [ -n "$leftover" ]; then
     report "a backup set in plaintext was left behind in $leftover (deploy/backup.sh --finalize, or remove it)"
 fi
-partial="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 -type f -name 'travelbook-*.tmp' |
+partial="$(find "$TRAVELBOOK_BACKUP_DIR" -maxdepth 1 \( -name 'travelbook-*.tmp' -o -name '.plain-*' -o -name '.fifo-*' \) |
     sort | sed -n 1p)"
 if [ -n "$partial" ]; then
-    report "an archive that was not finished was left behind in $partial (removed by the next backup, or remove it)"
+    # The archive, the digest file and the pipe of a run that a kill -9 cut
+    # short: removed by the next backup, and named here meanwhile (ruling
+    # S11, with the digest and the pipe of the second review).
+    report "a piece of an unfinished backup was left behind in $partial (removed by the next backup, or remove it)"
 fi
 
 if [ "$problems" -eq 0 ]; then say "watchdog: all is well"; fi
