@@ -1029,23 +1029,92 @@ def test_an_optional_decoration_sits_on_a_page_the_plan_may_skip():
 
 
 def test_a_spread_page_that_loses_a_slot_leaves_a_hole_and_is_refused(tmp_path):
-    """G2, the mutation: the subset rule compares coverage per page. A
-    third variant of P05 that drops the caption from the recto alone is a
-    subset of `windows` on that page whose omitted band nothing covers,
-    and the rule names it."""
+    """G2 (review v2, J1): the subset rule compares coverage per page, and
+    ONLY that rule refuses this mutation. The third variant of P05 carries,
+    on its verso, a caption rect that `windows` lacks, and drops the recto
+    caption: flattened over the spread it is a proper subset of NEITHER
+    choice, so a rule that flattens the spread lets it pass -- while on the
+    recto alone it is a strict subset of `windows` whose omitted band
+    nothing covers."""
     import json
 
     document = json.loads((library.TEMPLATES / "P05.json").read_bytes())
     document["id"] = "F90"
     document["description"] = "SYNTHETIC TEST ONLY: P05 with a recto-hole variant."
-    document["variants"].append({"id": "windows_bare", "slots": ["pan_left", "pan_right"]})
+    document["pages"][0]["slots"].append(
+        {
+            "id": "bare_cap",
+            "rect_mm": [14, 192, 152, 22],
+            "accepted_pairs": [["T03", "caption"], ["T04", "caption"], ["T05", "caption"]],
+            "required": False,
+            "z_index": 10,
+            "style": "caption",
+            "same_subject_as": "pan_left",
+        }
+    )
+    document["variants"].append(
+        {"id": "windows_bare", "slots": ["pan_left", "pan_right", "bare_cap"]}
+    )
     path = tmp_path / "mutated_p05.json"
     try:
         path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
         assert library.problems([path]) == ()  # the loader alone would take it
+        loaded = library.load([path])
+        record = loaded.get("F90")
+        # the flattened reading of the old rule: neither choice is a subset
+        # of the other over the spread flattened, so it refuses nothing --
+        # the test is red against the mutated tree when this function is
+        # swapped in for the per-page rule (proved before writing this)
+        from tests.test_templates_topics import choice_ids, geometry_signature
+
+        def flattened_problems(records):
+            found = []
+            for template in records:
+                flat = {
+                    variant_id: geometry_signature([
+                        slot
+                        for page in range(template.page_count)
+                        for slot in template.variant_slots(variant_id, page=page)
+                    ])
+                    for variant_id in choice_ids(template)
+                }
+                names = sorted(flat)
+                for position, first in enumerate(names):
+                    for second in names[position + 1 :]:
+                        first_set, second_set = set(flat[first]), set(flat[second])
+                        smaller, larger = (
+                            (first, second)
+                            if first_set < second_set
+                            else ((second, first) if second_set < first_set else (None, None))
+                        )
+                        if smaller is None:
+                            continue
+                        larger_slots = [
+                            slot
+                            for page in range(template.page_count)
+                            for slot in template.variant_slots(larger, page=page)
+                        ]
+                        smaller_slots = [
+                            slot
+                            for page in range(template.page_count)
+                            for slot in template.variant_slots(smaller, page=page)
+                        ]
+                        covered = sorted((s.rect.y, s.rect.bottom) for s in smaller_slots)
+                        for slot in larger_slots:
+                            if slot not in smaller_slots and not any(
+                                low <= slot.rect.y and slot.rect.bottom <= high
+                                for low, high in covered
+                            ):
+                                found.append((template.id, smaller, larger, slot.rect.y))
+            return found
+
+        assert flattened_problems([record]) == [], (
+            "the mutation must pass the flattened rule, so this test proves "
+            "the per-page rule is what holds"
+        )
         from tests.test_templates_topics import distinctness_problems
 
-        found = distinctness_problems(library.load([path]).templates.values())
+        found = distinctness_problems(loaded.templates.values())
         assert found and found[0][0] == "F90" and "windows_bare" in found[0], found
     finally:
         path.unlink()
