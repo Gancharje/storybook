@@ -854,6 +854,56 @@ def test_the_overview_says_what_is_in_force(book):
     assert (late["state"], late["plan_id"]) == ("current", str(plan.id))
 
 
+def test_two_rows_of_one_moment_are_read_in_the_same_order_twice(world, trip, monkeypatch):
+    """Where a read takes the newest row and the store holds two of one
+    moment, the id breaks the tie (F9): the newest by ``created_at``, then by
+    ``pk`` -- the same row twice, for the plan that was applied last, for the
+    failure a page is told of, and for the extraction a page counts. The rows
+    are written under one frozen moment, the way the store stamps them."""
+    from django.utils import timezone as django_timezone
+
+    from travelbook.knowledge import l4
+
+    written = django_timezone.now()
+    monkeypatch.setattr(django_timezone, "now", lambda: written)
+    plans = [a_plan(trip, input_hash=f"{index:064x}") for index in range(2)]
+    newest_plan = max(plan.pk for plan in plans)
+    assert planning.latest(trip).pk == newest_plan
+    assert planning.latest(trip).pk == planning.latest(trip).pk
+
+    failures = [
+        planning.record_failure(
+            trip,
+            model_id=MODEL,
+            prompt_version="a" * 64,
+            config_version="b" * 64,
+            failure={"code": f"code_{index}", "message": "Refused.", "problems": []},
+        )
+        for index in range(2)
+    ]
+    codes_of = {row.pk: row.failure["code"] for row in failures}
+    newest_failure = max(row.pk for row in failures)
+    said = planning._why(trip, None)
+    assert said == planning._why(trip, None)
+    assert said == {"code": codes_of[newest_failure], "message": "Refused."}
+
+    extractions = [
+        l4.record_failure(
+            trip,
+            model_id=MODEL,
+            prompt_version="a" * 64,
+            config_version="b" * 64,
+            failure={"code": f"case_{index}", "message": "The provider did not answer."},
+        )
+        for index in range(2)
+    ]
+    named = {row.pk: row.failure["code"] for row in extractions}
+    newest_extraction = max(row.pk for row in extractions)
+    state = l4.extraction_state(trip)
+    assert state["last"]["failure"]["code"] == named[newest_extraction]
+    assert state["last"]["extraction_id"] == l4.extraction_state(trip)["last"]["extraction_id"]
+
+
 # --- The input of a call ------------------------------------------------------
 
 

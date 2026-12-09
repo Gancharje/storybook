@@ -40,13 +40,15 @@ def request_of(trip, status: str, description: str = "Сцена вокзала"
 
 def test_the_selectable_requests_of_a_trip_are_the_ones_that_can_be_chosen(trip):
     """A candidate and an approved one are selectable; a queued one and an
-    excluded one are not, whatever their age."""
+    excluded one are not, whatever their age. Read as a set (F9): rows that
+    share their moment stand in the store's own order, whose tiebreak is the
+    id, and which of them came first is not what the test says."""
     candidate = request_of(trip, RequestStatus.CANDIDATE)
     approved = request_of(trip, RequestStatus.APPROVED)
     request_of(trip, RequestStatus.QUEUED)
     excluded = request_of(trip, RequestStatus.EXCLUDED)
     found = catalog.selectable(trip)
-    assert [row.pk for row in found] == [candidate.pk, approved.pk]
+    assert {row.pk for row in found} == {candidate.pk, approved.pk}
     assert excluded.pk not in {row.pk for row in found}
 
 

@@ -562,9 +562,12 @@ def record_failure(
 
 
 def latest(trip) -> Plan | None:
-    """The accepted plan of the trip that was applied last; None when the trip
+    """The accepted plan of the trip that was applied last -- the newest by
+    its moment, the id breaking the tie of one moment (F9); None when the trip
     has none."""
-    return Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at").first()
+    return (
+        Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at", "-pk").first()
+    )
 
 
 def named_plans(trip) -> frozenset:
@@ -714,8 +717,11 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
 
 def _why(trip, newest: Plan | None) -> dict[str, Any] | None:
     """Why a failed attempt failed, in the shape that is safe to show: the
-    last one, when it is newer than the plan applied last."""
-    failure = Plan.objects.filter(trip_id=trip.id, status=FAILED).order_by("-created_at").first()
+    last one -- the newest by its moment, the id breaking the tie of one
+    moment (F9) --, when it is newer than the plan applied last."""
+    failure = (
+        Plan.objects.filter(trip_id=trip.id, status=FAILED).order_by("-created_at", "-pk").first()
+    )
     if failure is None or (newest is not None and failure.created_at <= newest.created_at):
         return None
     return {"code": failure.failure.get("code"), "message": failure.failure.get("message")}

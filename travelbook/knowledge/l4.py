@@ -1512,9 +1512,11 @@ def extraction_state(trip) -> dict[str, Any]:
         if isinstance(item, dict) and isinstance(item.get("ref"), str)
     ]
     waiting = [ref for ref in named_refs if ref not in covered_refs(trip, named_refs)]
-    last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at").first()
+    last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at", "-pk").first()
     newest_applied = (
-        Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("-created_at").first()
+        Extraction.objects.filter(trip_id=trip.id, status=APPLIED)
+        .order_by("-created_at", "-pk")
+        .first()
     )
     scheduled = newest is not None and newest["retry_after"] is not None
     failed = (
