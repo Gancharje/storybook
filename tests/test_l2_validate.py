@@ -651,7 +651,9 @@ def test_a_request_description_that_cannot_be_stored_is_named_with_its_code_poin
     item = request("V03", "detail", description=f"A picture{character}")
     problems = problems_of(with_request(item))
     assert codes(problems) == [("$.requests[0].description", "text")]
-    assert problems[0].message == f"description holds {code_point}, a character that cannot be stored"
+    assert problems[0].message == (
+        f"description holds {code_point}, a character that cannot be stored"
+    )
 
 
 def test_a_payload_text_that_cannot_be_stored_is_named_where_it_is():
@@ -665,7 +667,9 @@ def test_a_visual_constraint_that_cannot_be_stored_is_named():
     item = request("V03", "detail", visual_constraints=["sharp\x1f"])
     problems = problems_of(with_request(item))
     assert codes(problems) == [("$.requests[0].visual_constraints[0]", "text")]
-    assert problems[0].message == "visual constraint holds U+001F, a character that cannot be stored"
+    assert problems[0].message == (
+        "visual constraint holds U+001F, a character that cannot be stored"
+    )
 
 
 # --- What the contract of L2 has no room for ---------------------------------------
