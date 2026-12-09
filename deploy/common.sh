@@ -887,8 +887,17 @@ backup_finalize() {
     say "verifying the set by restoring it"
     backup_verify "$work" "$image" 1>&2
     say "encrypting"
-    archive="$(backup_pack "$work")"
-    backup_copy "$archive" "$2" 1>&2
+    # Every caller holds this function in an ``if``: ``set -e`` and the ERR
+    # trap are switched off in everything it calls. A step that failed would
+    # go on and hand back an empty archive -- a restore that sealed nothing
+    # and still said it was done (the test of the first review's H7 caught
+    # it). Each step that can fail is asked here.
+    if ! archive="$(backup_pack "$work")"; then
+        die "the set could not be sealed: it stays in $work"
+    fi
+    if ! backup_copy "$archive" "$2" 1>&2; then
+        die "the archive could not be copied to its target"
+    fi
     backup_prune
     say "backup: $archive"
     printf '%s\n' "$archive"

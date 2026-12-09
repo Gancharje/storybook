@@ -22,7 +22,9 @@
 #      again, on the live system; the stack is started and checked;
 #   7. only then the displaced database and the displaced files are dropped.
 # When 5 fails, the state from before is put back. When 6 fails it is kept and
-# named, and the operator decides (docs/runbook.md, Restore).
+# named, and the operator decides (docs/runbook.md, Restore). When only the
+# seal of the safety backup fails, the restore serves and the set stays for a
+# later --finalize.
 
 source "$(dirname "$0")/common.sh"
 umask 077
@@ -98,6 +100,7 @@ work="$(new_set_directory)"
 phase=reading # reading: nothing replaced | swapped: the backup is in place
 stopped=no # web and worker were stopped for the restore and not started since
 incoming_created=no # the files of the backup were brought into the volume
+media_swapped=no # the files of the backup are live at the root of the volume
 displaced_kept=no # a displaced database exists under $displaced_database
 set_on_disk="" # the backup of the state that is replaced, until it is sealed
 
@@ -119,11 +122,23 @@ finish() {
             say "starting the application again"
             start_stack "$image_before" || say "ERROR: the application is down: deploy/deploy.sh <image>"
         fi
+    elif [ "$phase" = done ] && [ "$status" -ne 0 ]; then
+        # The restore is whole and serves; only the seal of the safety backup
+        # failed (ruling S15). Nothing is half-replaced here, and the word
+        # "unfinished" would send the operator into a recovery that is not
+        # needed.
+        say "the restore is in place and the stack serves: what failed is the sealing of the backup of the replaced state (see above)."
     elif [ "$status" -ne 0 ]; then
         say "the restore did not finish (see above). Nothing is started: web and worker stay stopped."
         if [ "$displaced_kept" = yes ]; then
-            say "The state from before is kept: database $displaced_database and, in the volume of"
-            say "the private files, the directory $displaced_media. Next steps: docs/runbook.md, Restore."
+            say "The database holds what the backup restored. The state from before is database"
+            say "$displaced_database and, in the volume of the private files,"
+            if [ "$media_swapped" = yes ]; then
+                say "the directory $displaced_media (the files of the backup are live at the root)."
+            else
+                say "the directory $displaced_media; the files of the backup are still in /restore/$incoming."
+            fi
+            say "To go back, or to finish by hand: docs/runbook.md, Restore."
         else
             say "Nothing was replaced. The directory /restore/$incoming of the volume of the private"
             say "files holds what was being brought in. Next steps: docs/runbook.md, Restore."
@@ -273,11 +288,14 @@ else
 fi
 
 # ---- 5. bring the files in, compare, swap -------------------------------------
+# Marked BEFORE the extract: a run killed in the middle of it leaves the
+# directory of the incoming files in the volume, and the trap removes it -- a
+# leftover there blocks every further restore (ruling S15).
+incoming_created=yes
 if ! media_container "$id" rw sh -c "$EXTRACT" sh "$incoming" <"$work/media.tar" >"$work/incoming.sha256" ||
     ! diff "$work/incoming.sha256" "$work/media.sha256" >/dev/null; then
     die "the files of the backup could not be brought in unchanged: nothing was replaced"
 fi
-incoming_created=yes
 if ! swap_database "$work/database.dump"; then
     # The database is the way swap_database left it, and web and worker stay
     # stopped: on a half-restored database the application must not serve
@@ -294,6 +312,7 @@ if ! media_container "$id" rw sh -c "$SWAP" sh "$incoming" "$displaced_media"; t
     phase=swapped
     die "the private files could not be exchanged: the database holds the backup, the files from before are in /restore/$displaced_media or at the root, the others in /restore/$incoming (docs/runbook.md, Restore)"
 fi
+media_swapped=yes
 phase=swapped
 
 # The row counts are checked twice on purpose. Right after the swap the

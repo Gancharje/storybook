@@ -1942,6 +1942,12 @@ case "$1" in
         ;;
     image) printf '%s\n' "$STANDIN_IMAGE_ID" ;;
     inspect) printf '%s\n' "$STANDIN_WEB_IMAGE" ;;
+    volume)
+        # The trap of a restore asks whether the volume of the private files
+        # exists before it cleans it; the stack of the test has it.
+        case "$*" in
+            *ls*) printf '%s\n' "${PROJECT:-travelbook}_private-media" ;;
+        esac ;;
     run)
         while [ "${1:-}" != --entrypoint ]; do shift; done
         entry="$2"; shift 2
@@ -2585,6 +2591,159 @@ def test_a_restore_hands_the_role_of_the_application_its_grants_back(tmp_path):
     assert restored_at < grants_at < counted_at
 
 
+# A stand-in for ``sh`` that lets the run go through and fails one selected
+# container script: the extract of the media archive (EXTRACT_RC) or the
+# exchange of the directories (SWAP_RC). The extract makes the directory of
+# the incoming files before it fails, so the run holds what a kill -9 in the
+# middle would have left behind.
+SH_STAND_IN = r"""
+case "$2" in
+    *-xf\ -*)
+        # The read back of media.tar in the verification is a tar too; only
+        # the extract carries the name of the incoming directory as an
+        # argument.
+        if [ "${EXTRACT_RC:-0}" != 0 ] && [ $# -ge 4 ]; then
+            mkdir -p "${STANDIN_VOLUME:?}/${4:-}"
+            printf x > "${STANDIN_VOLUME:?}/${4:-}/partial.png"
+            exit "${EXTRACT_RC}"
+        fi
+        exec "$REAL_SH" "$@" ;;
+    *mkdir*displaced*)
+        if [ "${SWAP_RC:-0}" != 0 ]; then exit "${SWAP_RC}"; fi
+        exec "$REAL_SH" "$@" ;;
+    *) exec "$REAL_SH" "$@" ;;
+esac
+"""
+
+
+def restore_environment_with_sh(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
+    environment, calls, volume = script_environment(tmp_path, **extra)
+    environment["REAL_SH"] = Path(shutil.which("sh")).as_posix()
+    environment = stand_in_path(tmp_path, {"sh": SH_STAND_IN}, environment)
+    return environment, calls, volume
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not installed here")
+def test_a_restore_that_cannot_bring_the_files_in_leaves_nothing_in_the_volume(tmp_path):
+    """Ruling S15: the extract of the media archive failed, and the directory
+    of the incoming files stayed in the volume -- where it blocks every
+    further restore. The trap removes it: the run marks the directory as
+    brought in BEFORE the extract, so a run killed in the middle is cleaned
+    up too."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, volume = restore_environment_with_sh(
+        tmp_path, COUNTS_FILE=counts.as_posix(), EXTRACT_RC="7"
+    )
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode != 0
+    assert "could not be brought in unchanged" in result.stderr
+    left = [path.name for path in volume.iterdir() if path.name.startswith(".incoming-")]
+    assert left == [], left
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not installed here")
+def test_a_failed_exchange_of_the_files_says_what_is_left_to_do(tmp_path):
+    """Ruling S15: after the database of the backup is in, a failed exchange
+    of the files leaves three things to account for -- the displaced
+    database, the displaced files, and the files of the backup that are
+    still in their incoming directory. The message names all three and what
+    the next step is."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = restore_environment_with_sh(
+        tmp_path, COUNTS_FILE=counts.as_posix(), SWAP_RC="5"
+    )
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode != 0
+    assert "could not be exchanged" in result.stderr
+    assert "travelbook_displaced_" in result.stderr
+    assert ".displaced-" in result.stderr
+    assert "still in /restore/.incoming-" in result.stderr
+    assert "To go back, or to finish by hand: docs/runbook.md, Restore." in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not installed here")
+def test_a_failure_after_the_exchange_says_the_files_of_the_backup_are_live(tmp_path):
+    """Ruling S15: a failure after the files were swapped is a different
+    state, and the message says so -- the files of the backup are live at the
+    root of the volume, and only the displaced ones are kept apart. The two
+    states are tracked apart (``media_swapped``), not in one phase. The
+    failure here is the stack that does not come up on the restored state."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = restore_environment_with_sh(
+        tmp_path, COUNTS_FILE=counts.as_posix(), UP_RC="1"
+    )
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode != 0
+    assert "does not answer on the restored state" in result.stderr
+    assert "live at the root" in result.stderr
+    assert "still in /restore/.incoming-" not in result.stderr
+    assert "To go back, or to finish by hand: docs/runbook.md, Restore." in result.stderr
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh is not installed here")
+def test_a_restore_that_serves_with_an_unsealed_backup_says_so(tmp_path):
+    """The missing test of the first review (H7, ruling S15): when the whole
+    restore is done and serving, and only the seal of the safety backup
+    fails, the run must not be described as unfinished -- the message may
+    speak of neither an incomplete restore nor of removing anything, and it
+    may not claim that nothing is started, for the stack serves. The set
+    stays where it is, for a later ``--finalize``."""
+    archive, counts = make_archive(tmp_path, BACKUP_COUNTS)
+    environment, _calls, _volume = restore_environment_with_sh(
+        tmp_path, COUNTS_FILE=counts.as_posix()
+    )
+    environment = stand_in_path(
+        tmp_path,
+        {
+            # The seal of the safety backup is the one append-mac of the run:
+            # the verify of the archive itself went through long before.
+            "python3": f'case "$*" in *append-mac*) exit 1 ;; *) '
+            f'exec "{Path(sys.executable).as_posix()}" "$@" ;; esac\n'
+        },
+        environment,
+    )
+    result = run_bash(
+        "deploy/restore.sh",
+        msys_path(archive),
+        "--yes",
+        "--skip-https-check",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode != 0
+    assert "restore done" in result.stderr
+    assert "could not be sealed" in result.stderr
+    assert "incomplete" not in result.stderr
+    assert "remove" not in result.stderr
+    assert "Nothing is started" not in result.stderr
+    assert "the stack serves" in result.stderr
+    # The unsealed set is kept, and its way out is named.
+    kept = list((tmp_path / "backups").glob(".set-*"))
+    assert kept, "the captured set was not kept"
+    assert "--finalize" in result.stderr
+
+
 def test_the_tls_check_reads_a_long_page_without_a_broken_pipe(tmp_path):
     """Found by the review: the answer of a probe was searched through a pipe,
     and under ``pipefail`` a page whose ``ok`` comes before its last bytes
@@ -3035,4 +3194,25 @@ def test_the_runbook_names_every_operation_and_its_scripts():
     # The reconciler of the durable jobs is named after its decision, not
     # after the older one about the database being authoritative.
     assert "ADR-0034" in text
+
+
+def test_the_runbooks_recovery_names_the_image_and_roots_known_hosts():
+    """Ruling S15: the recovery commands ran a container of an image named as
+    a placeholder, and pinned the host key of the backup target into the
+    known_hosts of whoever ran the command -- while the copy runs as root.
+    The commands name `$TRAVELBOOK_IMAGE` and root's known_hosts, and the
+    cleanup names the incoming directories too."""
+    text = text_of("docs/runbook.md")
+    assert "<the image of the current release, by digest>" not in text
+    assert "TRAVELBOOK_IMAGE" in text
+    assert "/var/lib/travelbook/current" in text
+    assert ">> ~/.ssh/known_hosts" not in text
+    assert "/root/.ssh/known_hosts" in text
+    # The recovery sequence deletes both directories an interrupted restore
+    # may leave, and names the waiver of the safety backup.
+    assert ".incoming-" in text
+    assert "--skip-safety-backup" in text
+    # A restore that serves with an unsealed backup: the seal is run again,
+    # not given up.
+    assert "deploy/backup.sh --finalize" in text
     assert "--appendonly yes" in text

@@ -71,8 +71,11 @@ In this order; each one blocks what comes after it.
    backup that stays on this host is lost with it. `--no-copy` says on
    purpose that this run stays on the host. For a target over SSH, pin the
    host key first, and check its fingerprint through a channel you trust:
-   `ssh-keyscan -t ed25519 <the target host> >> ~/.ssh/known_hosts`. Nothing
-   is bought for the target by this project.
+   `sudo sh -c 'ssh-keyscan -t ed25519 <the target host> >> /root/.ssh/known_hosts'`.
+   The key belongs in ROOT's `known_hosts`, for the copy runs as root (the
+   timer), and the copy refuses a host that is not pinned there
+   (`StrictHostKeyChecking=yes`). Nothing is bought for the target by this
+   project.
 9. **On GitHub:** an environment named `release` with protection rules (at
    least one reviewer who must approve, and `main` as the only deployment
    branch), and the check `production-smoke` added to the required checks of
@@ -268,9 +271,11 @@ nothing. The second command does the same and then:
 
 **When it fails after the swap** (step 2 to 4): the script names what it
 kept — the database `travelbook_displaced_<number>` and, in the volume of the
-private files, the directory `.displaced-<time>` — and leaves the stack
-stopped; nothing is started on a half-restored state. One sequence brings the
-state from before back, run in the checkout:
+private files, the directory `.displaced-<time>` (and, when the exchange of
+the files had not happened yet, the directory `.incoming-<time>` of the files
+that were being brought in) — and leaves the stack stopped; nothing is started
+on a half-restored state. One sequence brings the state from before back, run
+in the checkout:
 
 1. **Keep the safety backup.** It is still a set in plaintext under
    `/var/backups/travelbook/.set-*`; the failed run names the directory.
@@ -287,24 +292,33 @@ state from before back, run in the checkout:
      --command 'DROP DATABASE travelbook_displaced_<number>'
    ```
 
-   and delete the directory in the volume:
+   and delete the directories in the volume. `TRAVELBOOK_IMAGE` is the
+   reference of the image the stack runs; the record of the current release
+   names it:
 
    ```sh
+   TRAVELBOOK_IMAGE=$(awk -F= '/^IMAGE=/{print $2; exit}' /var/lib/travelbook/current)
    sudo docker run --rm \
      --mount type=volume,source=travelbook_private-media,target=/restore \
-     <the image of the current release, by digest> \
-     rm -rf -- /restore/.displaced-<time>
+     "$TRAVELBOOK_IMAGE" \
+     rm -rf -- /restore/.displaced-<time> /restore/.incoming-<time>
    ```
 
 3. **Restore it.** `sudo bash deploy/restore.sh
    /var/backups/travelbook/travelbook-<time>.tar.enc --yes`
 
+**When the restore is done and only the seal fails** (the script says "the
+restore is in place and the stack serves"): nothing is half-replaced, and no
+recovery is needed. The safety backup stays as a plaintext set; seal it when
+the cause is found: `sudo bash deploy/backup.sh --finalize <the set>
+--no-copy`.
+
 Or, without an archive, the state from before goes back by hand: `ALTER
 DATABASE travelbook_displaced_<number> RENAME TO travelbook` in `psql` after
-dropping the restored one, and for the files a container of the image with the
-volume mounted, moving the entries of `.displaced-<time>` to the root. Going
-forward again after the cause is fixed is the other way: there is nothing to
-undo; remove the kept state when the site answers (below).
+dropping the restored one, and for the files a container of `$TRAVELBOOK_IMAGE`
+with the volume mounted, moving the entries of `.displaced-<time>` to the root.
+Going forward again after the cause is fixed is the other way: there is nothing
+to undo; remove the kept state when the site answers (below).
 
 Remove what a failed restore kept, once all is well: drop the database with
 `psql`, and delete `.displaced-<time>` and `.incoming-<time>` from the volume.
