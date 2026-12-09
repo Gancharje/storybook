@@ -1,15 +1,18 @@
 # PR-35 evidence
 
-The five fix rounds on the independent part of PR-35, on the branch
+The six fix rounds on the independent part of PR-35, on the branch
 `tb/pr-35-deployment-config`, base `b4a8619` (PR-03), review
 `zcode-env/reviews/pr-35-review-v1.md` (BLOCK: 7 high, 12 medium, 5 low) with
 the rulings K1–K10, review `zcode-env/reviews/pr-35-review-v2.md`
 (BLOCK: 8 high, 7 medium, 3 low) with the rulings S1–S16, review
 `zcode-env/reviews/pr-35-review-v3.md` (FIX FIRST: 2 high, 4 medium, 7 low,
 with CI red on the `test` and the `production-smoke` jobs) with the rulings
-Y1–Y12, and the fifth round on the CI run of the fourth round's head
+Y1–Y12, the fifth round on the CI run of the fourth round's head
 (`4010eab`, run 48341590253: five jobs green, `production-smoke` red — the
-worker dead on the read-only root) with the rulings N1–N4. Commands ran on the
+worker dead on the read-only root) with the rulings N1–N4, and the sixth
+round on the CI run of the fifth round's head (`b164bad`, run 48395233814:
+five jobs green, `docker` and `production-smoke` red) with the rulings
+V1–V3. Commands ran on the
 development machine (Windows x64, Git Bash, no Docker, no Make, no Caddy —
 ADR-0013) on 2026-12-08 and 2026-12-09, through the lane wrapper
 (`lanes/t.sh deploy …`, database `lane_deploy`). Nothing here contains
@@ -225,7 +228,10 @@ static root. What each ruling closed, with its commit and its test:
   two options the ruling named, the preferred one: the static files are
   collected at BUILD time and carried by the image, so the web service
   wrote nothing at its start (from the fifth round on it writes gunicorn's
-  heartbeat and control socket, on a tmpfs — see the fifth round below);
+  heartbeat and control socket, on the `/run/gunicorn` tmpfs of the
+  production web service — and, since the sixth round, on the directory the
+  image carries for every other runner of the image; see the fifth and the
+  sixth rounds below);
   the entry point keeps only the worker's
   `migrate --check`, and the compose file mounts no tmpfs on the static
   root. The signing key the build needs (the start-up validation runs in
@@ -349,6 +355,13 @@ was only "there is no previous release to return to … to see why".
   worker now differs in one documented value (only web runs gunicorn);
   the test of the three services was rewritten for that. Test, RED first:
   `test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names`.
+  Correction of the sixth round: this closure was checked against
+  `compose.production.yaml` ONLY. The command it serves lives in the
+  Dockerfile, which both stacks run, and the CI stack of the root
+  `compose.yaml` was left with a command naming a directory nothing
+  provided — the `docker` job of run 48395233814 died on it (section 7,
+  V1). The "N2 done" of this section held for the production stack and
+  forgot the CI stack.
 - N3 (MEDIUM — the verdict named no cause): `dad0682` — before the verdict,
   `release_failed` asks `services_not_up` (containers found by the labels
   of Compose, as the smoke job finds them): a long-running service that is
@@ -394,3 +407,83 @@ restore, second release and rollback of the rehearsal. The build of the
 image (Y2's collectstatic at build time) runs in the `docker` job of CI
 only; this machine has no Docker (ADR-0013), so neither the build nor the
 smoke was run here.
+
+## 7. The sixth round (the red `docker` job and the red `production-smoke` of run 48395233814, rulings V1–V3)
+
+CI on the fifth round's head (`b164bad`, run 48395233814): `security`,
+`lint`, `engineering-kit`, `test` and `secret-scan` green; two jobs red.
+The `docker` job died in the CI stack of the ROOT `compose.yaml`: `web-1 |
+RuntimeError: /run/gunicorn doesn't exist. Can't create workertmp.` — the
+fifth round had put `XDG_RUNTIME_DIR: /run/gunicorn` and the tmpfs into
+`compose.production.yaml` ONLY, while the Dockerfile's CMD (shared by both
+stacks) names `--worker-tmp-dir /run/gunicorn`, the root stack's `web` had
+neither the variable nor the mount, and the image had no such directory.
+The `production-smoke` job died in the step "The watchdog holds itself back
+while a run holds the lock": `error while interpolating x-app.image:
+required variable TRAVELBOOK_IMAGE is missing a value` — the step's
+`docker compose … ps` ran without the variable in that step's own shell;
+an earlier step had exported it, and a step's exports do not reach the
+next step.
+
+- V1 (HIGH — the image's command names a directory the image does not
+  have): `80a6a32` — the image CARRIES `/run/gunicorn`, made for the
+  application user (uid/gid 10001), mode 0700 (`install -d`), so
+  gunicorn's command works wherever the image runs; in production the
+  tmpfs overlays it. The `web` service of the root `compose.yaml` gets the
+  same two declarations as production — `XDG_RUNTIME_DIR: /run/gunicorn`
+  (merged over the shared environment anchor) and the tmpfs
+  `/run/gunicorn:mode=0700,uid=10001,gid=10001`; nothing else of the root
+  stack changed (it is not read-only and keeps its own image default).
+  Tests, RED first against `b164bad`:
+  `test_the_image_carries_the_directory_the_command_names_for_gunicorn`
+  (the RUN line with owner and mode, after the `useradd`, before the CMD)
+  and `test_both_stacks_agree_on_where_gunicorn_writes` (reads BOTH files
+  and compares web's `XDG_RUNTIME_DIR` and the `/run/gunicorn` tmpfs entry
+  — target and options; a later divergence of either file fails it):
+  2 failed, then green.
+- V2 (HIGH — a CI step that cannot run): `1cfc9a2` — the step reads
+  `current` from the state file BEFORE its first compose call and exports
+  `TRAVELBOOK_IMAGE="$current"`; the inline `TRAVELBOOK_IMAGE="$current"`
+  on the final `up` is gone (one value for the whole step, which the
+  capture below already receives). Every other step of the job was checked
+  for a compose call without the variable in that step's own shell (the
+  list is in the round report): all the others either export the variable
+  at the top, prefix it on the call itself, or make no compose call at all
+  — the scripts of `deploy/` keep a default of their own
+  (`deploy/common.sh`), so the steps that only call the scripts needed
+  nothing. Test, RED first against the head of V1
+  (`test_every_smoke_step_defines_the_image_before_its_compose_calls`, in
+  the style of the runbook's test for a command that cannot run): it
+  failed on exactly the line CI died on
+  (`the step 'The watchdog holds itself back …' calls compose without
+  TRAVELBOOK_IMAGE in its own shell: test -n "$("${compose[@]}" ps …)"`),
+  then green.
+- V3 (the records): this commit — ADR-0054 item 9 (the writable map)
+  names BOTH stacks and the directory the image carries, and names the
+  fifth round's one-stack blind spot; the "N2 done" of section 5 above
+  carries the correction; PROGRESS.md is true for the final head.
+
+## 8. Commands (final state of the sixth round)
+
+```
+bash lanes/t.sh deploy tests/test_deploy_config.py -q -p no:cacheprovider
+115 passed, 4 skipped (flock absent locally)          exit 0
+python -m ruff check .                                exit 0
+python -m ruff format --check .                       exit 0 (169 files)
+DATABASE_URL=postgresql://travelbook@127.0.0.1:5433/lane_deploy \
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py         exit 0 (OK)
+python -I tools/check_engineering_kit.py .            exit 0 (211 files
+hygiene-scanned, PASS)
+bash -n deploy/*.sh deploy/postgres/init/01-app-role.sh   exit 0
+```
+
+The full suite is not run locally (the amended rule of 2026-12-08): the
+Lead runs it in CI, together with the `docker` job — the image builds with
+the carried `/run/gunicorn`, the CI stack of `compose.yaml` starts, migrates
+and answers the probes (V1) — and the `production-smoke` job, which on this
+branch must get past the watchdog-held step with its exported image (V2)
+and everything section 6 lists. Only CI can prove the build, the CI stack
+coming up and the smoke; the merge needs one green run with BOTH `test`
+and `production-smoke` (and `docker`).

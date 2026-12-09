@@ -1246,10 +1246,14 @@ numbers, so that the rebase does not reopen it.
    that neither the entry point nor the compose file writes anything at the
    start of web (Y2) -- as it was from that round to the fifth, which moved
    gunicorn's own files onto a tmpfs and trued this sentence (N4, item 9).
-9. *The writable map of the stack (N1–N3, the fifth round).* Every place the
-   application services open for writing is named here; a path a service
-   writes lies on a mount the compose file names, or the write does not
-   happen.
+9. *The writable map of the stack (N1–N3, the fifth round; both stacks
+   since the sixth).* Every place the application services open for
+   writing is named here; a path a service writes lies on a mount the
+   compose file names, or the write does not happen. The map is one truth
+   for BOTH stacks: the production file of the server AND the root
+   `compose.yaml` of CI, whose `docker` job builds and runs the same image
+   (the sixth round found the fifth round's map written in the production
+   file alone).
    - *worker -- nothing on the image root, nothing in the home of its user.*
      The `-S celery.beat.Scheduler` of the fourth round was read by
      `celery worker` as its `--statedb` (the state-database path; in
@@ -1275,7 +1279,16 @@ numbers, so that the rebase does not reopen it.
      environment of the web service -- the directory gunicorn 27 reads
      first, `_get_default_control_socket` in gunicorn/config.py; without it
      the fallback is `$HOME/.gunicorn`, the `[Errno 30]` the red run
-     carried in its log while web served, ruling N2).
+     carried in its log while web served, ruling N2). BOTH stacks make the
+     same two declarations (the sixth round, V1): the variable and the
+     tmpfs stand in `compose.production.yaml` AND in the `web` service of
+     the root `compose.yaml` -- the fifth round wrote them into the
+     production file alone, and the CI stack, which has no tmpfs and no
+     read-only root, died in the `docker` job on the directory its own
+     command names. The image carries `/run/gunicorn` itself, made for the
+     application user, mode 0700, so the command works wherever the image
+     runs; in production the tmpfs overlays it. A test reads both files
+     and compares, so a later divergence of either fails.
    - *migrate* -- nothing beyond the tmpfs scratch. postgres and redis keep
      the map of items 1 and 6 (their data on their volumes, the entrypoints
      rewrite their directories), caddy keeps its two volumes; the helper
@@ -1293,10 +1306,15 @@ numbers, so that the rebase does not reopen it.
    the `-S` flag), `test_every_place_the_worker_could_write_lies_on_a_mount_it_names`,
    `test_the_files_gunicorn_writes_lie_on_the_tmpfs_the_compose_file_names`,
    `test_a_failed_release_names_the_service_that_died_and_its_last_lines`
-   -- each RED first against the head the round started from. What only CI
-   can prove: the worker comes up and stays up on the new command, Compose
-   accepts the options of the tmpfs short syntax, and the stack serves with
-   no `[Errno 30]` in its log.
+   -- each RED first against the head the round started from. The sixth
+   round adds `test_the_image_carries_the_directory_the_command_names_for_gunicorn`,
+   `test_both_stacks_agree_on_where_gunicorn_writes` and
+   `test_every_smoke_step_defines_the_image_before_its_compose_calls`,
+   RED first against `b164bad`. What only CI can prove: the worker comes up
+   and stays up on the new command, Compose accepts the options of the
+   tmpfs short syntax in both stacks, the CI stack's web starts on the
+   directory the image carries, and the stack serves with no `[Errno 30]`
+   in its log.
 
 **Consequences.** The restore of an older backup onto a newer release works,
 and the smoke job rehearses it on CI with a synthetic state, together with a
