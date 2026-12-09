@@ -21,19 +21,20 @@ from pathlib import Path
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db import DatabaseError
 from django.core.management.base import CommandError
 from django.test import override_settings
 from django.utils import timezone
 
 from tests import handoff
-from tests.l1 import Photos, Upload, add_photos, for_photo
+from tests.l1 import Photos, Upload, add_photos, for_photo, move_on
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
 from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, SNAPSHOT, review, rows, vision
 from tests.test_gateway_runtime import no_network
 from tests.test_gateway_transport import Scripted, answer
 from tests.tools import make_photos
 from travelbook.contracts.loader import schema_problems
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import ApiError, conflict, not_found
 from travelbook.gateway import budget, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.management.commands import gateway_probe as gate
@@ -1360,6 +1361,73 @@ def test_the_offline_gate_never_builds_the_paid_client(
     assert document["analysis"]["status"] == "accepted"
     [call] = document["calls"]
     assert (call["attempt"], call["status"], call["error_category"]) == (1, "succeeded", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_second_run_over_a_photo_already_accepted_exits_at_one_and_says_so(
+    trip, world, private_media, monkeypatch
+):
+    """The reuse road: the photo already has an accepted analysis in force,
+    so this run's job asks nothing -- the calls are empty -- and no analysis
+    was accepted by THIS run's calls. The exit is 1, and the document says
+    the photo already had the analysis."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        first = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+        assert first["analysis"]["status"] == "accepted"
+        # A new revision: the next run makes a NEW job for the same photo --
+        # an ended job is not re-asked through, it is printed as it stands.
+        move_on(trip)
+        out, code = the_probe_printed(
+            "--offline", "--trip", str(trip.id), "--asset", "asset:p01"
+        )
+
+    second = json.loads(out)
+    assert second["asked_in_this_run"] is True  # this run made the job
+    assert second["calls"] == []  # and the job asked nothing
+    assert second["analysis"]["status"] == "accepted"
+    assert second["analysis"]["reused"] is True  # the photo already had it
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_mid_run_road_ends_in_a_command_error(caps, trip, world, private_media, monkeypatch):
+    """The mid-run roads that would end in a traceback -- enqueue's 409, a
+    database error on the runner, job_payload's 404 -- end in a CommandError
+    that says why."""
+    from travelbook.jobs import runner as jobs_runner
+
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    args = ("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    def refused(*args, **kwargs):
+        raise conflict("the revision moved on")
+
+    def no_database(*args, **kwargs):
+        raise DatabaseError("the database did not answer")
+
+    def absent(*args, **kwargs):
+        raise not_found()
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        # One patch per case, undone after it: each case stands alone.
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_services, "enqueue", refused)
+        with pytest.raises(CommandError, match="the revision moved on"):
+            the_probe_printed(*args)
+        patching.undo()
+
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_runner, "execute", no_database)
+        with pytest.raises(CommandError, match="database"):
+            the_probe_printed(*args)
+        patching.undo()
+
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_services, "job_payload", absent)
+        with pytest.raises(CommandError, match="Not found"):
+            the_probe_printed(*args)
+        patching.undo()
 
 
 @pytest.mark.django_db(transaction=True)
