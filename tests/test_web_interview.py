@@ -73,6 +73,8 @@ WORDS = {
         "answers shown.",
         "not_stopped": "This request did not stop the interview. Here is where it is now.",
         "not_resumed": "This request did not resume the interview. Here is where it is now.",
+        "cannot_now": "This request did not resume the interview: its questions are not "
+        "ready now — check again in a moment. Here is where it is now.",
         "running": "The interview is already running — there was nothing to resume. Here is "
         "where it is now.",
         "not_analysed": "The photos of this trip have not been analysed yet, so there is no "
@@ -89,7 +91,8 @@ WORDS = {
         "send that.",
         "refused": "That could not be saved. Here is the screen as it is now.",
         "stripped": "Invisible characters were removed from your text.",
-        "for_context": "A photo for context",
+        "for_context": "The photo chosen here shows the theme in its context — it does not "
+        "lead the theme.",
         "hint": "Up to {limit} characters.",
         "too_long": "No more than {limit} characters.",
         "dropped": "The button “{label}” was not sent — press it again.",
@@ -134,6 +137,8 @@ WORDS = {
         "ответов.",
         "not_stopped": "Этот запрос не остановил интервью. Вот оно как есть сейчас.",
         "not_resumed": "Этот запрос не продолжил интервью. Вот оно как есть сейчас.",
+        "cannot_now": "Этот запрос не продолжил интервью: вопросы сейчас не готовы — "
+        "проверьте ещё раз чуть позже. Вот оно как есть сейчас.",
         "running": "Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас.",
         "not_analysed": "Фотографии этой поездки ещё не разобраны, поэтому отвечать пока не "
         "на что. Разбор запускается со страницы поездки.",
@@ -149,7 +154,7 @@ WORDS = {
         "и отправьте.",
         "refused": "Не удалось сохранить. Вот экран в его нынешнем виде.",
         "stripped": "Из вашего текста убраны невидимые символы.",
-        "for_context": "Фото для контекста",
+        "for_context": "Выбранное фото покажет тему в её контексте — открывать тему оно не будет.",
         "hint": "До {limit} знаков.",
         "too_long": "Не больше {limit} знаков.",
         "dropped": "Кнопка «{label}» отправлена не была — нажмите её ещё раз.",
@@ -863,14 +868,15 @@ def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, ow
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 def test_invisible_characters_are_removed_and_the_screen_says_so(session, owner, language):
-    """A soft hyphen and a zero-width space a person can neither see nor
-    remove: the page takes them out before anything is sent, stores the
-    words as they look, and says so once."""
+    """A soft hyphen, a zero-width space and a control character a person
+    can neither see nor remove: the page takes them out before anything is
+    sent — the session's text rules refuse them all — stores the words as
+    they look, and says so once."""
     trip = trips.create_trip(owner, language=language, consent=True)
     client = page_client(trip.owner)
     for _ in range(3):
         answer_something(client, trip)
-    typed = "Пусть будет" + "\u00ad" + "тепло" + "\u200b" + " и тихо."
+    typed = "Пусть будет" + "\u00ad" + "тепло" + "\u200b" + " и тихо" + "\u0007" + "."
     response = send(client, trip, "answer", text=typed)
     assert response.status_code == 302
     assert response.url == page_url(trip, "?note=stripped")
@@ -907,7 +913,7 @@ def test_a_text_of_invisible_characters_alone_is_an_empty_answer(session, en_tri
     refuse them as empty, and the session is not asked."""
     client = page_client(en_trip.owner)
     fields = screen(en_trip, client).fields("answer")
-    response = client.post(page_url(en_trip, "answer"), {**fields, "text": "\u00ad\u200b"})
+    response = client.post(page_url(en_trip, "answer"), {**fields, "text": "\u00ad\u200b\u0007"})
     assert response.status_code == 302
     assert response.url == page_url(en_trip, "?after=invalid")
     assert "answer" not in [name for name, _given in session.calls]
@@ -934,6 +940,32 @@ def test_a_context_only_stage_says_so_next_to_its_photos(session, owner, languag
     answer_something(client, trip)
     page = screen(trip, client)
     assert page.said(WORDS[language]["for_context"], "p", **{"class": "iv-context"})
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_the_context_words_are_said_once_when_the_stage_label_names_the_flag(
+    monkeypatch, owner, language
+):
+    """The real session names a context-only stage "A photo for context"
+    (its ``stage_label``, as the eyebrow says it): the line next to the
+    photos says what the flag means, in other words — the words of the
+    eyebrow are not said a second time."""
+    label = {"en": "A photo for context", "ru": "Фото для контекста"}[language]
+    step = {
+        **standin.PLAN[2],
+        "id": "00000000-0000-4000-8000-000000000030",
+        "label": {"en": label, "ru": label},
+    }
+    installed(monkeypatch, steps=[step])
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    page = screen(trip, client)
+    # The eyebrow says the stage label, once.
+    assert page.said(f"{'Этап' if language == 'ru' else 'Stage'} 3 · {label}", "p")
+    # The line next to the photos says the meaning — once, and not the label.
+    lines = page.written("p", **{"class": "iv-context"})
+    assert [" ".join(line.split()) for line in lines] == [WORDS[language]["for_context"]]
+    assert WORDS[language]["for_context"] != label
 
 
 # ------------------------------------------------ the words said in russian --
@@ -1067,16 +1099,34 @@ def test_an_interview_that_may_not_be_resumed_says_so_and_offers_no_resume(monke
     assert not page.has("resume")
 
 
+def test_a_resume_the_session_refuses_for_now_is_said_by_its_own_sentence(monkeypatch, en_trip):
+    """The session refuses to resume what may not be resumed now (409
+    ``conflict``, ``not_allowed_now``): the screen says that — the questions
+    are not ready — and neither the trip-changed sentence nor "did not
+    resume"."""
+    installed(monkeypatch, resume_allowed=False)
+    client = page_client(en_trip.owner)
+    assert send(client, en_trip, "stop").status_code == 302
+    token = csrf(client)
+    response = client.post(page_url(en_trip, "resume"), {"revision": "1"}, HTTP_X_CSRFTOKEN=token)
+    assert response.status_code == 302
+    assert response.url == page_url(en_trip, "?after=cannot_now")
+    page = landed(client, en_trip, response)
+    assert page.notices() == [WORDS["en"]["cannot_now"]]
+    assert page.said(WORDS["en"]["stopped"], "h1") and not page.has("resume")
+
+
 def test_a_refused_stop_or_resume_comes_back_to_the_screen_with_a_notice(session, en_trip):
     client = page_client(en_trip.owner)
-    # A stop sent from a screen the trip has left behind.
+    # A stop sent from a screen the trip has left behind: said by the
+    # refusal's own sentence — the trip changed, not "did not stop".
     stale = {**screen(en_trip, client).fields("stop"), "revision": "99"}
     response = client.post(page_url(en_trip, "stop"), stale)
     assert response.status_code == 302
-    assert response.url == page_url(en_trip, "?after=not_stopped")
+    assert response.url == page_url(en_trip, "?after=conflict")
     assert not session.stopped
     page = landed(client, en_trip, response)
-    assert page.notices() == [WORDS["en"]["not_stopped"]]
+    assert page.notices() == [WORDS["en"]["conflict"]]
     assert page.asking() and page.has("stop")
 
     assert send(client, en_trip, "stop").status_code == 302
@@ -1670,10 +1720,11 @@ def test_every_notice_is_written_in_the_language_of_the_trip(monkeypatch, sessio
     assert landed(client, trip, response).notices() == [words["stopped_notice"]]
     session.stopped = False
 
-    # A stop that did not stop; and a second resume on a screen that runs.
+    # A stop sent from a screen the trip has left behind: said by the
+    # refusal's own sentence. And a second resume on a screen that runs.
     stale_stop = {**screen(trip, client).fields("stop"), "revision": "99"}
     response = client.post(page_url(trip, "stop"), stale_stop)
-    assert landed(client, trip, response).notices() == [words["not_stopped"]]
+    assert landed(client, trip, response).notices() == [words["conflict"]]
     assert send(client, trip, "stop").status_code == 302
     resume = screen(trip, client).fields("resume")
     assert client.post(page_url(trip, "resume"), resume).status_code == 302

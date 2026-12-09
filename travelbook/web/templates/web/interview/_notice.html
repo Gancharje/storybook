@@ -24,6 +24,8 @@ what was sent, whether or not there is a refusal to say.
     <p>{% include "web/interview/_t.html" with ru="Этот запрос не остановил интервью. Вот оно как есть сейчас." en="This request did not stop the interview. Here is where it is now." %}</p>
   {% elif notice == "not_resumed" %}
     <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью. Вот оно как есть сейчас." en="This request did not resume the interview. Here is where it is now." %}</p>
+  {% elif notice == "cannot_now" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью: вопросы сейчас не готовы — проверьте ещё раз чуть позже. Вот оно как есть сейчас." en="This request did not resume the interview: its questions are not ready now — check again in a moment. Here is where it is now." %}</p>
   {% elif notice == "running" %}
     <p>{% include "web/interview/_t.html" with ru="Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас." en="The interview is already running — there was nothing to resume. Here is where it is now." %}</p>
   {% elif notice == "not_analysed" %}

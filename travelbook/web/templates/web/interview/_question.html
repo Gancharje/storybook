@@ -38,7 +38,7 @@ required.
   {% if photos %}
   <fieldset class="iv-group">
     <legend class="iv-vh">{% include "web/interview/_t.html" with ru="Фотографии" en="Photos" %}</legend>
-    {% if interaction.context_only %}<p class="iv-context">{% include "web/interview/_t.html" with ru="Фото для контекста" en="A photo for context" %}</p>{% endif %}
+    {% if interaction.context_only %}<p class="iv-context">{% include "web/interview/_t.html" with ru="Выбранное фото покажет тему в её контексте — открывать тему оно не будет." en="The photo chosen here shows the theme in its context — it does not lead the theme." %}</p>{% endif %}
     <div class="iv-photos">
       {% for photo in photos %}
       <div class="iv-photo">

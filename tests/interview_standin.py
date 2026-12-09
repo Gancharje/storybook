@@ -1,10 +1,10 @@
 """A stand-in for the interview session of PR-11. For tests; no application code imports it.
 
-On this branch ``travelbook.interview.services`` is a contract whose six
-functions raise ``NotImplementedError``. A test puts a ``Session`` here in
-their place (``install``), and the page or the endpoint under test then talks
-to something that behaves like the contract: a scripted plan — a list of
-steps, each what one screen shows — held in memory.
+The application is served by ``travelbook.interview.services`` itself. A test
+puts a ``Session`` here in its place (``install``), and the page or the
+endpoint under test then talks to something that behaves like the contract:
+a scripted plan — a list of steps, each what one screen shows — held in
+memory, with no records of L1–L4 and no plan of L3 behind it.
 
 The session answers for any trip it is given. The owner check is the caller's
 (``trips.services.get_trip``) and is not repeated here. What it refuses, and
@@ -252,9 +252,16 @@ def asset_ref(step, index=0) -> str:
     return f"asset:{step['photos'][index]['asset']}"
 
 
+# The names of the contract's surface — the functions the entry points call.
+# The session module's ``__all__`` also names ``planning``, the module of the
+# plan's records that the session itself reads; it is not a function of the
+# contract and is never patched.
+CONTRACT = ("answer", "interaction", "resume", "state", "stop", "story")
+
+
 def install(monkeypatch, session):
     """Put ``session`` in place of the six functions of the contract, for one test."""
-    for name in services.__all__:
+    for name in CONTRACT:
         monkeypatch.setattr(services, name, getattr(session, name))
     return session
 

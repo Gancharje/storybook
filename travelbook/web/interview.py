@@ -90,6 +90,10 @@ NOTICES = {
 REFUSED = "refused"
 NOT_STOPPED = "not_stopped"
 NOT_RESUMED = "not_resumed"
+# Said of a resume the session itself refused for now (409 ``conflict``,
+# ``not_allowed_now``: no plan in force, or nothing left to show) — the
+# session's own word, not the trip-changed sentence and not "did not resume".
+CANNOT_NOW = "cannot_now"
 # Said when a refused resume comes back to a screen that is running: the
 # truth there is that there was nothing to resume.
 RUNNING = "running"
@@ -103,7 +107,9 @@ STORY_NOTICES = frozenset({SAVED, EMPTY_STORY})
 # string, and nothing else is read from one.
 STRIPPED = "stripped"
 # The notices a redirect may bring back. Anything else in the query string is ignored.
-AFTER = frozenset({*NOTICES.values(), REFUSED, NOT_STOPPED, NOT_RESUMED, MIXED, *STORY_NOTICES})
+AFTER = frozenset(
+    {*NOTICES.values(), REFUSED, NOT_STOPPED, NOT_RESUMED, CANNOT_NOW, MIXED, *STORY_NOTICES}
+)
 
 # A bound against abuse, and nothing more: whether an id is offered is the session's word.
 ID_MAX_LENGTH = 200
@@ -134,13 +140,15 @@ def _codes(errors) -> list[str | None]:
 
 
 def _visible(text: str) -> str:
-    """The text without its invisible formatting characters (Unicode category
-    ``Cf`` — a soft hyphen, a zero-width space): a person can neither see
-    them nor remove them, so the page removes them before anything is sent,
-    and says so once. The whitespace a text may hold stays. The same
-    characters the session's text rules refuse; at the rebase onto main this
-    local rule is replaced by the shared ``unstorable()``."""
-    return "".join(char for char in text if char in "\n\t\r" or unicodedata.category(char) != "Cf")
+    """The text without the characters a person can neither see nor remove:
+    the format characters (Unicode category ``Cf`` — a soft hyphen, a
+    zero-width space) and the control characters (``Cc``) except the line
+    breaks a text may hold. The session's text rules refuse a text that
+    holds any of them; the page removes what a form can carry before
+    anything is sent, and says so once."""
+    return "".join(
+        char for char in text if char in "\n\t\r" or unicodedata.category(char) not in ("Cf", "Cc")
+    )
 
 
 def _story_limit(trip) -> int:
@@ -602,7 +610,11 @@ def story(request, trip_id):
 
 def _command(request, trip, command, notice: str):
     """``stop`` or ``resume``: done, and back to the screen; or refused, and back
-    to the screen all the same — it shows where the interview is now."""
+    to the screen all the same — it shows where the interview is now, and
+    says the refusal by its own truthful sentence. The session refuses the
+    two commands with 409 ``conflict`` and tells a screen the trip has left
+    behind (the details name the revisions) from a resume that may not
+    happen now (``not_allowed_now``); "did not stop" is said of neither."""
     try:
         form = CommandForm(request.POST)
         if form.is_valid():
@@ -610,6 +622,11 @@ def _command(request, trip, command, notice: str):
             return redirect("interview", trip_id=trip.id)
     except ApiError as error:
         _notice(error, notice)
+        details = error.details or {}
+        if "expected_revision" in details:
+            return _back(trip.id, NOTICES["conflict"])
+        if details.get("reason") == "not_allowed_now":
+            return _back(trip.id, CANNOT_NOW)
     return _back(trip.id, notice)
 
 
