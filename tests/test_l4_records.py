@@ -1098,7 +1098,7 @@ def test_an_extraction_is_written_once(world):
         connection.cursor() as cursor,
     ):
         cursor.execute(
-            "UPDATE knowledge_extraction SET status = 'failed' WHERE id = %s",
+            "UPDATE interview_extraction SET status = 'failed' WHERE id = %s",
             [str(extraction.id)],
         )
     extraction.refresh_from_db()

@@ -37,9 +37,6 @@ Nothing here reads a text to decide what it means, and nothing here calls a
 model: what L4 makes of an answer is PR-13.
 """
 
-# The import block below is kept un-sorted once: the names of the plan move
-# to ``travelbook.interview`` with PR-10, and they stand on one line of their
-# own so that the rebase is one edit.
 from __future__ import annotations
 
 import copy

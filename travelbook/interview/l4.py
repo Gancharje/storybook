@@ -1065,8 +1065,8 @@ class _Writer:
 
 
 # The applied extraction's own constraint: one applied extraction per input
-# and versions (migration ``0006``) -- the one collision a twin's insert makes.
-APPLIED_UNIQUE = "knowledge_extraction_applied"
+# and versions (migration ``0012``) -- the one collision a twin's insert makes.
+APPLIED_UNIQUE = "interview_extraction_applied"
 
 
 def _twin_wrote(error: IntegrityError) -> bool:
