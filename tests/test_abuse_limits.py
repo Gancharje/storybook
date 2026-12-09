@@ -49,7 +49,7 @@ def failures(kind, identity) -> int:
 
 
 def test_a_name_hammered_with_wrong_passphrases_stops_answering_and_then_answers_again():
-    user = User.objects.create_user("maria", password=PHRASE)
+    User.objects.create_user("maria", password=PHRASE)
     for _ in range(accounts.SIGN_IN_FAILURES_LIMIT):
         accounts.record_sign_in_failure("maria")
     assert accounts.sign_in_throttled("maria")
@@ -61,10 +61,10 @@ def test_a_name_hammered_with_wrong_passphrases_stops_answering_and_then_answers
 
 def test_the_window_and_the_limit_are_the_products_not_a_tests():
     assert accounts.SIGN_IN_FAILURES_LIMIT >= 1
-    assert accounts.SIGN_IN_FAILURE_WINDOW > timedelta(seconds=0)
+    assert timedelta(seconds=0) < accounts.SIGN_IN_FAILURE_WINDOW
     assert accounts.SIGN_UP_FAILURES_LIMIT >= 1
     assert accounts.SIGN_UP_GLOBAL_FAILURES_LIMIT > accounts.SIGN_UP_FAILURES_LIMIT
-    assert accounts.SIGN_UP_FAILURE_WINDOW > timedelta(seconds=0)
+    assert timedelta(seconds=0) < accounts.SIGN_UP_FAILURE_WINDOW
 
 
 def test_a_name_asked_less_often_than_the_limit_answers():
@@ -142,7 +142,7 @@ def test_nothing_of_the_throttle_reaches_a_request_that_is_not_a_post():
 
 
 def sign_in(client, username, password):
-    page = client.get("/accounts/login/")
+    client.get("/accounts/login/")
     token = client.cookies[settings.CSRF_COOKIE_NAME].value
     return client.post(
         "/accounts/login/",
@@ -231,9 +231,7 @@ def test_a_sign_up_that_is_accepted_keeps_the_throttle_quiet():
 
 
 def fill(user, count) -> list[Trip]:
-    return [
-        services.create_trip(user, language="en", consent=True) for _ in range(count)
-    ]
+    return [services.create_trip(user, language="en", consent=True) for _ in range(count)]
 
 
 def test_an_account_holds_at_most_its_trips_and_the_limit_is_the_products():
@@ -252,7 +250,7 @@ def test_the_quota_counts_the_trips_that_are_not_deleted():
     # A trip removed the way the product removes one (its row stays, its flag
     # says deleted) frees the place.
     Trip.objects.filter(pk=trips[0].pk).update(active=False, deleted_at=timezone.now())
-    trip = services.create_trip(maria, language="en", consent=True)
+    services.create_trip(maria, language="en", consent=True)  # the freed place is taken
     assert Trip.objects.filter(owner=maria, active=True).count() == rules.TRIPS_PER_OWNER
 
 
@@ -302,7 +300,7 @@ def test_the_quota_answers_through_the_api_in_the_one_error_shape():
     fill(maria, rules.TRIPS_PER_OWNER)
     client = Client()
     client.force_login(maria)
-    page = client.get("/api/v1/trips")
+    client.get("/api/v1/trips")
     token = client.cookies[settings.CSRF_COOKIE_NAME].value
     response = client.post(
         "/api/v1/trips",

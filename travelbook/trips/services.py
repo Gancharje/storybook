@@ -883,9 +883,7 @@ def _deleted(trip: Trip) -> Answer:
     trip.active = False
     trip.deleted_at = now
     trip.save(update_fields=["active", "deleted_at", "updated_at"])
-    transaction.on_commit(
-        lambda: cleanup.purge(LocalStorage(settings.MEDIA_ROOT_PRIVATE), keys)
-    )
+    transaction.on_commit(lambda: cleanup.purge(LocalStorage(settings.MEDIA_ROOT_PRIVATE), keys))
     return Answer(200, {"trip_id": str(trip.id), "deleted": True, "jobs_canceled": stopped})
 
 
@@ -910,8 +908,9 @@ def delete_trip(user, trip_id, *, idempotency_key) -> Answer:
     a second request, under the same key or another, finds no trip to answer
     for and gets the one 404 that says nothing — the trip of nobody.
     """
-    return answer_request(user, trip_id, _idempotency_key(idempotency_key),
-                          _fingerprint("delete_trip"), _deleted)
+    return answer_request(
+        user, trip_id, _idempotency_key(idempotency_key), _fingerprint("delete_trip"), _deleted
+    )
 
 
 __all__ = [

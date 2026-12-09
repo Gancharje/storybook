@@ -92,9 +92,7 @@ def rules_limit():
 # --- The deletion of one's own trip ---------------------------------------------------
 
 
-def test_the_owner_deletes_the_trip_and_nothing_of_it_answers_anymore(
-    trip, private_media
-):
+def test_the_owner_deletes_the_trip_and_nothing_of_it_answers_anymore(trip, private_media):
     owner = trip.owner
     photo(owner, trip, "landscape.jpg")
     photo(owner, trip, "portrait.png")
@@ -141,10 +139,7 @@ def test_the_deletion_needs_the_token_and_the_key_of_a_change(trip):
     owner = trip.owner
     client = api(owner)
     assert (
-        client.delete(
-            f"/api/v1/trips/{trip.id}", HTTP_X_CSRFTOKEN=token(client)
-        ).status_code
-        == 400
+        client.delete(f"/api/v1/trips/{trip.id}", HTTP_X_CSRFTOKEN=token(client)).status_code == 400
     )
     without_token = Client(enforce_csrf_checks=True)
     without_token.force_login(owner)
@@ -335,9 +330,7 @@ def test_the_ledger_keeps_what_the_trip_spent(trip, frozen):
 # --- The others are untouched --------------------------------------------------------------
 
 
-def test_the_trips_of_the_person_and_of_everybody_else_are_untouched(
-    trip, private_media
-):
+def test_the_trips_of_the_person_and_of_everybody_else_are_untouched(trip, private_media):
     owner = trip.owner
     photo(owner, trip)
     other_trip = services.create_trip(owner, language="en", consent=True)
@@ -349,19 +342,19 @@ def test_the_trips_of_the_person_and_of_everybody_else_are_untouched(
     services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
 
     assert [str(item.id) for item in services.trips_of(owner)] == [str(other_trip.id)]
-    assert services.assets_page(owner, other_trip.id)["assets"][0]["asset_id"] == kept_photo[
-        "asset_id"
-    ]
+    assert (
+        services.assets_page(owner, other_trip.id)["assets"][0]["asset_id"]
+        == kept_photo["asset_id"]
+    )
     assert Trip.objects.get(pk=strangers_trip.pk).active is True
-    assert services.assets_page(stranger, strangers_trip.id)["assets"][0]["asset_id"] == (
-        strangers_photo["asset_id"]
+    assert (
+        services.assets_page(stranger, strangers_trip.id)["assets"][0]["asset_id"]
+        == (strangers_photo["asset_id"])
     )
     assert len(stored(private_media)) == 6  # the two surviving trips' photos
 
 
-def test_a_second_owner_cannot_delete_or_stop_anything_of_the_first(
-    trip, broker, handlers
-):
+def test_a_second_owner_cannot_delete_or_stop_anything_of_the_first(trip, broker, handlers):
     peter = User.objects.create_user("peter", password=PHRASE)
     job = support.queued(trip, handlers(support.ok))
     client = api(peter)
@@ -396,9 +389,7 @@ def test_a_collector_of_a_later_pull_request_lists_its_files_too(
     assert stored(private_media) == []  # the photos' three files and the proof
 
 
-def test_a_collector_that_answers_badly_stops_the_deletion(
-    trip, private_media, cleanup_registry
-):
+def test_a_collector_that_answers_badly_stops_the_deletion(trip, private_media, cleanup_registry):
     owner = trip.owner
     photo(owner, trip)
     stranger_trip = services.create_trip(

@@ -104,8 +104,11 @@ def sign_in_throttled(identity, *, now=None) -> bool:
     window. An empty identity is never held — there is no name to hold."""
     identity = _identity(identity)
     return bool(identity) and _refused_lately(
-        Attempt.Kind.SIGN_IN, identity, limit=SIGN_IN_FAILURES_LIMIT,
-        window=SIGN_IN_FAILURE_WINDOW, now=now,
+        Attempt.Kind.SIGN_IN,
+        identity,
+        limit=SIGN_IN_FAILURES_LIMIT,
+        window=SIGN_IN_FAILURE_WINDOW,
+        now=now,
     )
 
 
@@ -130,13 +133,20 @@ def sign_up_throttled(identity, *, now=None) -> bool:
     sign-ups altogether — whatever name the next attempt brings."""
     identity = _identity(identity)
     if _refused_lately(
-        Attempt.Kind.SIGN_UP, "", limit=SIGN_UP_GLOBAL_FAILURES_LIMIT,
-        window=SIGN_UP_FAILURE_WINDOW, now=now, every_name=True,
+        Attempt.Kind.SIGN_UP,
+        "",
+        limit=SIGN_UP_GLOBAL_FAILURES_LIMIT,
+        window=SIGN_UP_FAILURE_WINDOW,
+        now=now,
+        every_name=True,
     ):
         return True
     return bool(identity) and _refused_lately(
-        Attempt.Kind.SIGN_UP, identity, limit=SIGN_UP_FAILURES_LIMIT,
-        window=SIGN_UP_FAILURE_WINDOW, now=now,
+        Attempt.Kind.SIGN_UP,
+        identity,
+        limit=SIGN_UP_FAILURES_LIMIT,
+        window=SIGN_UP_FAILURE_WINDOW,
+        now=now,
     )
 
 

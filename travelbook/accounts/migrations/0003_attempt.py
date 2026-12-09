@@ -4,23 +4,37 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('accounts', '0002_invite'),
+        ("accounts", "0002_invite"),
     ]
 
     operations = [
         migrations.CreateModel(
-            name='Attempt',
+            name="Attempt",
             fields=[
-                ('id', models.BigAutoField(primary_key=True, serialize=False)),
-                ('kind', models.CharField(choices=[('sign_in', 'Signing in'), ('sign_up', 'Signing up')], max_length=8)),
-                ('identity', models.CharField(max_length=254)),
-                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                (
+                    "kind",
+                    models.CharField(
+                        choices=[("sign_in", "Signing in"), ("sign_up", "Signing up")], max_length=8
+                    ),
+                ),
+                ("identity", models.CharField(max_length=254)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
             ],
             options={
-                'indexes': [models.Index(fields=['kind', 'identity', 'created_at'], name='accounts_attempt_identity'), models.Index(fields=['kind', 'created_at'], name='accounts_attempt_kind_at')],
-                'constraints': [models.CheckConstraint(condition=models.Q(('kind__in', ('sign_in', 'sign_up'))), name='accounts_attempt_kind')],
+                "indexes": [
+                    models.Index(
+                        fields=["kind", "identity", "created_at"], name="accounts_attempt_identity"
+                    ),
+                    models.Index(fields=["kind", "created_at"], name="accounts_attempt_kind_at"),
+                ],
+                "constraints": [
+                    models.CheckConstraint(
+                        condition=models.Q(("kind__in", ("sign_in", "sign_up"))),
+                        name="accounts_attempt_kind",
+                    )
+                ],
             },
         ),
     ]

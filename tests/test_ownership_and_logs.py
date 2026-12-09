@@ -110,9 +110,7 @@ def test_the_routes_of_another_owners_trip_are_404_and_change_nothing(pair):
         == 404
     )
     cancel_path = reverse("api_job_cancel", args=[hers.id, uuid.uuid4()])
-    assert (
-        client.post(cancel_path, "{}", content_type=JSON, **headers).status_code == 404
-    )
+    assert client.post(cancel_path, "{}", content_type=JSON, **headers).status_code == 404
     assert Asset.objects.filter(trip_id=hers.id, active=True).count() == 1
     assert services.get_trip(maria, hers.id).id == hers.id  # hers, untouched
 
@@ -137,7 +135,7 @@ def test_the_stored_file_of_another_trip_is_404_for_another_owner(pair):
 
 
 def test_the_services_answer_404_for_another_owners_objects(pair):
-    maria, peter, hers, _his, photo = pair
+    _maria, peter, hers, _his, photo = pair
     asset = Asset.objects.get(pk=photo["asset_id"])
     for call in (
         lambda: services.get_trip(peter, hers.id),
@@ -158,7 +156,7 @@ def test_the_services_answer_404_for_another_owners_objects(pair):
 
 def test_the_answer_to_a_foreign_trip_is_the_answer_to_a_missing_one(pair):
     """The answer never tells whether somebody else's trip exists."""
-    maria, peter, hers, _his, _photo = pair
+    _maria, peter, hers, _his, _photo = pair
     client = api(peter)
     absent = str(uuid.uuid4())
     foreign = client.get(f"/api/v1/trips/{hers.id}")
@@ -187,9 +185,7 @@ def records(caplog, name: str) -> list:
     return [record for record in caplog.records if record.name == name]
 
 
-def test_a_file_that_cannot_be_opened_is_logged_by_the_kind_of_failure_alone(
-    trip, caplog
-):
+def test_a_file_that_cannot_be_opened_is_logged_by_the_kind_of_failure_alone(trip, caplog):
     """A key of the owner's own trip whose file is not on the disk: the
     service logs the class of the failure and nothing else — the key it was
     asked for is in nobody's log."""
@@ -213,7 +209,9 @@ def test_a_file_that_cannot_be_removed_is_logged_by_the_kind_of_failure_alone(
     """A photo removed, its file gone missing on the disk: the row says
     removed, the refusal of the disk is one class name in the log."""
     answer = services.add_assets(
-        trip.owner, trip.id, [Sent("doomed.jpg", m.fixture("landscape.jpg"))],
+        trip.owner,
+        trip.id,
+        [Sent("doomed.jpg", m.fixture("landscape.jpg"))],
         idempotency_key=str(uuid.uuid4()),
     )
     asset = Asset.objects.get(pk=answer.body["accepted"][0]["asset_id"])
@@ -221,9 +219,7 @@ def test_a_file_that_cannot_be_removed_is_logged_by_the_kind_of_failure_alone(
         LocalStorage, "delete", lambda self, key: (_ for _ in ()).throw(PermissionError())
     )
     with caplog.at_level(logging.WARNING, logger="travelbook"):
-        services.remove_asset(
-            trip.owner, trip.id, asset.id, idempotency_key=str(uuid.uuid4())
-        )
+        services.remove_asset(trip.owner, trip.id, asset.id, idempotency_key=str(uuid.uuid4()))
     written = records(caplog, "travelbook.trips.services")
     assert len(written) == 3  # the original, the proxy and the thumbnail
     for record in written:
@@ -242,7 +238,9 @@ def test_a_photo_that_cannot_be_stored_is_logged_by_the_kind_of_failure_alone(
     )
     with caplog.at_level(logging.WARNING, logger="travelbook"):
         answer = services.add_assets(
-            trip.owner, trip.id, [Sent("photo.jpg", m.fixture("landscape.jpg"))],
+            trip.owner,
+            trip.id,
+            [Sent("photo.jpg", m.fixture("landscape.jpg"))],
             idempotency_key=str(uuid.uuid4()),
         )
     assert answer.status == 200
@@ -252,12 +250,11 @@ def test_a_photo_that_cannot_be_stored_is_logged_by_the_kind_of_failure_alone(
     assert "photo.jpg" not in record.getMessage()
 
 
-def test_a_job_that_failed_names_its_row_and_never_its_message(
-    trip, broker, handlers, caplog
-):
+def test_a_job_that_failed_names_its_row_and_never_its_message(trip, broker, handlers, caplog):
     """A refusal of the gateway is written for the person on the row; the log
     carries the id, the operation and the class of the failure — the sentence
     of the refusal, which may name a cap and its numbers, is the row's alone."""
+
     def refused(job):
         raise ApiError(
             "outcome_unknown",
@@ -299,7 +296,9 @@ def test_a_job_the_broker_lost_is_logged_by_the_kind_of_failure_alone(
     assert handed is False
     assert broker == []  # no message of the test's broker: the delivery failed
     (record,) = records(caplog, "travelbook.jobs.tasks")
-    assert record.getMessage() == f"Job {job.pk} could not be handed to the broker (ConnectionError)."
+    assert (
+        record.getMessage() == f"Job {job.pk} could not be handed to the broker (ConnectionError)."
+    )
     assert "redis" not in record.getMessage()
     assert "password" not in record.getMessage()
     assert "broker-host" not in record.getMessage()
@@ -312,7 +311,9 @@ def test_no_storage_key_reaches_the_payload_the_api_sends(trip, private_media):
     thumbnail is, under the owner-checked route of the page — a public media
     path does not exist."""
     answer = services.add_assets(
-        trip.owner, trip.id, [Sent("landscape.jpg", m.fixture("landscape.jpg"))],
+        trip.owner,
+        trip.id,
+        [Sent("landscape.jpg", m.fixture("landscape.jpg"))],
         idempotency_key=str(uuid.uuid4()),
     )
     (photo,) = answer.body["accepted"]

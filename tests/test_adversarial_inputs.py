@@ -14,22 +14,18 @@ looked up. The storage keys are the server's: no input of the client is ever
 resolved against the storage.
 """
 
-import io
 import uuid
 
 import pytest
 from django.conf import settings
-from django.core.exceptions import ValidationError
 from django.test import Client
-from PIL import Image
 
 from tests.test_assets_services import stored
 from tests.tools import make_photos as m
 from travelbook.core import refs
-from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
 from travelbook.core.storage import LocalStorage, content_type, parse_key
-from travelbook.trips import images, services
+from travelbook.trips import services
 from travelbook.trips.models import Asset
 
 pytestmark = pytest.mark.django_db
@@ -95,9 +91,7 @@ def test_a_batch_keeps_its_good_photo_and_refuses_the_rest_by_name(trip, private
 def test_a_payload_that_declares_itself_html_is_judged_by_its_bytes(trip, private_media):
     """A JPEG with the multipart part declaring ``text/html``: the declared
     type of a file is never looked at."""
-    answer = add(
-        trip.owner, trip, Upload("photo.jpg", m.fixture("landscape.jpg"), "text/html")
-    )
+    answer = add(trip.owner, trip, Upload("photo.jpg", m.fixture("landscape.jpg"), "text/html"))
     assert answer.status == 201
     assert verdicts(answer) == {}
 
@@ -112,7 +106,7 @@ def test_a_jpeg_sent_under_a_png_name_is_kept_as_the_jpeg_it_is(trip, private_me
     assert photo["format"] == "jpeg"
     asset = Asset.objects.get()
     assert asset.original_key.endswith(".jpg")
-    trip_id, category, stem, suffix = parse_key(asset.original_key)
+    trip_id, category, _stem, suffix = parse_key(asset.original_key)
     assert (trip_id, category, suffix) == (str(trip.id), "original", "jpg")
     # And it is served as what it is, by the key the server made.
     assert content_type(suffix) == "image/jpeg"
@@ -144,9 +138,7 @@ def test_an_image_bomb_is_refused_before_anything_is_decoded(trip, private_media
     assert stored(private_media) == []
 
 
-def test_a_truncated_photo_is_refused_and_the_rest_of_its_batch_is_kept(
-    trip, private_media
-):
+def test_a_truncated_photo_is_refused_and_the_rest_of_its_batch_is_kept(trip, private_media):
     cut = m.truncated(m.fixture("wide.jpg"))
     answer = add(
         trip.owner,
@@ -186,7 +178,7 @@ def test_a_flat_name_of_dots_or_a_device_is_a_name_alone_and_is_kept_safely(
     assert answer.body["accepted"][0]["name"] == name
     (asset,) = Asset.objects.all()
     for key_of in (asset.original_key, asset.proxy_key, asset.thumbnail_key):
-        trip_id, category, stem, suffix = parse_key(key_of)
+        trip_id, _category, stem, _suffix = parse_key(key_of)
         assert trip_id == str(trip.id)
         assert uuid.UUID(stem)  # the name of the file is the server's, a UUID
     assert [entry.split("/", 2)[-1].rsplit(".", 1)[-1] for entry in stored(private_media)] == [
@@ -241,8 +233,7 @@ def test_a_name_that_cannot_be_read_as_text_is_answered_and_nothing_leaves_the_r
             parse_key(key_of)  # of the grammar, under this trip
             assert key_of.startswith(f"{trip.id}/")
     assert all(
-        "/" not in name and "\\" not in name and ".." not in name
-        for name in stored(private_media)
+        "/" not in name and "\\" not in name and ".." not in name for name in stored(private_media)
     )
 
 
@@ -263,9 +254,7 @@ def another_trip_with_photo():
 
 def test_a_reference_to_another_owners_photo_is_not_a_record_of_this_trip(trip):
     _foreign, photo = another_trip_with_photo()
-    resolution = refs.resolve(
-        trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision
-    )
+    resolution = refs.resolve(trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision)
     assert resolution.verdict is Verdict.DANGLING
     assert resolution.record is None
 
@@ -275,9 +264,7 @@ def test_a_reference_to_a_removed_photo_is_inactive_and_names_no_record(trip, pr
     (photo,) = answer.body["accepted"]
     services.remove_asset(trip.owner, trip.id, photo["asset_id"], idempotency_key=str(uuid.uuid4()))
     trip.refresh_from_db()
-    resolution = refs.resolve(
-        trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision
-    )
+    resolution = refs.resolve(trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision)
     assert resolution.verdict is Verdict.INACTIVE
 
 
@@ -285,9 +272,7 @@ def test_a_photo_of_this_trip_resolves_for_its_owner_alone(trip, private_media):
     answer = add(trip.owner, trip, Upload("mine.jpg", m.fixture("landscape.jpg")))
     (photo,) = answer.body["accepted"]
     trip.refresh_from_db()
-    resolution = refs.resolve(
-        trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision
-    )
+    resolution = refs.resolve(trip.id, refs.Ref.parse(photo["ref"]), revision=trip.current_revision)
     assert resolution.verdict is Verdict.RESOLVED
     assert resolution.record.id == uuid.UUID(photo["asset_id"])
 
