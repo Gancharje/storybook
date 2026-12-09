@@ -700,9 +700,9 @@ backup_capture() {
         >"$work/database.dump" || die "the database could not be read: is the stack running?"
     say "reading the private files"
     media_container "$image" ro tar -C /restore --exclude='./.incoming-*' --exclude='./.displaced-*' \
-        -cf - . >"$work/media.tar"
-    applied_migrations >"$work/migrations.txt"
-    row_counts "$DATABASE" >"$work/tables.txt"
+        -cf - . >"$work/media.tar" || die "the private files could not be read"
+    applied_migrations >"$work/migrations.txt" || die "the applied migrations could not be read"
+    row_counts "$DATABASE" >"$work/tables.txt" || die "the row counts could not be read"
     printf 'created=%s\nimage=%s\narchive=%s\n' "$stamp" "$(state_read current IMAGE)" \
         "$archive_name" >"$work/manifest.txt"
     say "captured at $stamp (web and worker were stopped for the reading)"
@@ -891,14 +891,20 @@ capture_backup() (
     if [ -z "$image" ]; then image="$(state_read current IMAGE_ID)"; fi
     [ -n "$image" ] ||
         die "no release image is known on this host: start the stack with deploy/deploy.sh first"
-    work="$(new_set_directory)"
+    # deploy.sh and restore.sh call this under ``if !``, where ``set -e`` and
+    # the ERR trap are off: a step that failed asked nobody and the run went
+    # on. Every step that can fail is asked here (ruling Y5).
+    work="$(new_set_directory)" ||
+        die "the directory of the set could not be made in $TRAVELBOOK_BACKUP_DIR"
+    [ -n "$work" ] || die "the directory of the set could not be made"
     remove_incomplete() {
         check_set_directory "$work" && rm -rf -- "$work"
     }
     trap remove_incomplete EXIT
     say "stopping web and worker (a running job may finish first)"
-    stop_application
-    backup_capture "$work" "$image"
+    stop_application || die "web and worker could not be stopped: nothing was read"
+    backup_capture "$work" "$image" ||
+        die "the state could not be read: the half-read set is removed"
     trap - EXIT
     printf '%s\n' "$work"
 )

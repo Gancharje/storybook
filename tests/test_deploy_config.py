@@ -1245,6 +1245,38 @@ backup_finalize "$set_directory" no sha256:abc
     assert not work.exists()
 
 
+def test_a_failing_finalize_of_a_standalone_backup_is_refused_and_named(tmp_path):
+    """Ruled by the second round and repeated by Y5: the standalone
+    ``deploy/backup.sh --finalize`` refuses a set it cannot seal, names what
+    failed and keeps the set for a later ``--finalize`` -- nothing is removed
+    and no empty archive comes back as a success."""
+    environment, _calls, _volume = script_environment(tmp_path)
+    backups = tmp_path / "backups"
+    backups.mkdir(exist_ok=True)
+    work = backups / ".set-final"
+    work.mkdir()
+    (work / "database.dump").write_bytes(os.urandom(64))
+    # Not a tar: the read-back of the seal fails, and with it the finalize.
+    (work / "media.tar").write_bytes(b"this is not an archive of a set")
+    (work / "migrations.txt").write_bytes(b"accounts.0001_initial\n")
+    (work / "tables.txt").write_bytes(b"accounts_user 3\n")
+    (work / "manifest.txt").write_bytes(b"created=20261209T120000Z\nimage=none\n")
+    result = run_bash(
+        "deploy/backup.sh",
+        "--finalize",
+        msys_path(work),
+        "--no-copy",
+        environment=environment,
+        timeout=420,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "cannot be read back" in result.stderr
+    assert "the captured set was kept" in result.stderr
+    assert "--finalize" in result.stderr
+    assert work.is_dir()
+    assert not list(backups.glob("*.tar.enc")), "an archive came back from a failed seal"
+
+
 def lines_with(calls: list[str], needle: str) -> list[int]:
     return [index for index, line in enumerate(calls) if needle in line]
 
@@ -1398,9 +1430,10 @@ def test_a_verify_only_restore_touches_nothing_of_the_volume(tmp_path):
 def test_an_interrupted_backup_restarts_the_application(tmp_path):
     """Found by the review: the flag that says the application was stopped was
     set only after the stop returned, and an interruption in the worker's
-    graceful stop (up to five minutes) left web down (M7)."""
+    graceful stop (up to five minutes) left web down (M7). ``--no-copy``
+    waives the target on purpose, so the run reaches the capture (ruling Y1)."""
     environment, _calls, _volume = script_environment(tmp_path, STOP_RC="145")
-    result = run_bash("deploy/backup.sh", environment=environment)
+    result = run_bash("deploy/backup.sh", "--no-copy", environment=environment)
     assert result.returncode == 1, result.stderr
     assert "starting web and worker again" in result.stderr
     calls = docker_calls(Path(environment["CALL_LOG"]))
@@ -1424,6 +1457,28 @@ def deploy_environment(tmp_path: Path, **extra):
     (volume / "trips").mkdir()
     (volume / "trips" / "a.png").write_bytes(b"the content of one photo")
     return environment, calls
+
+
+def test_a_release_that_cannot_stop_the_application_changes_nothing(tmp_path):
+    """Ruling Y5 (M1): the capture runs under ``if !``, where ``set -e`` and
+    the ERR trap are off, and its steps asked nobody -- a stop that failed was
+    followed by a full reading and a release. Every step is asked now: a stop
+    that fails ends the capture, the release stops here, nothing was started
+    and the half-read set is gone."""
+    environment, _calls = deploy_environment(tmp_path, STOP_RC="1")
+    result = run_bash(
+        "deploy/deploy.sh", "sha256:" + "d" * 64, "--skip-https-check", environment=environment
+    )
+    assert result.returncode == 1, result.stderr
+    assert "nothing was changed" in result.stderr
+    calls = docker_calls(Path(environment["CALL_LOG"]))
+    # The one start is the way back: the capture had stopped web and worker,
+    # and the EXIT trap starts them again on the image from before. The
+    # release itself started nothing (ruling Y5).
+    ups = [line for line in calls if " up " in line]
+    assert len(ups) == 1, calls
+    assert "starting the application again" in result.stderr
+    assert not list((tmp_path / "backups").glob(".set-*")), "the half-read set stayed behind"
 
 
 def test_an_interrupted_release_restarts_the_application(tmp_path):
