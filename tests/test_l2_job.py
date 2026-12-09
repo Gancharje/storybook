@@ -28,7 +28,8 @@ from django.test import override_settings
 from tests import test_jobs_support as support
 from tests.l1 import MODEL as L1_MODEL
 from tests.l1 import Gateway, Photos, move_on
-from tests.l2 import MODEL, answering, budget_of, paid_calls_outside_a_transaction
+from tests.l2 import MODEL, answering, budget_of
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from tests.test_l2_grouping import Corpus as Corpus
 from travelbook.core.errors import ApiError
@@ -300,9 +301,9 @@ def test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attemp
     wait, not an attempt, and asks the job again at the wait it names -- so
     the grouping keeps no failed row for it, and the page and the API may not
     say the grouping failed."""
+    from tests.test_gateway_transport import Scripted
     from travelbook.gateway import limiter
     from travelbook.gateway.completer import make_completer
-    from tests.test_gateway_transport import Scripted
     from travelbook.knowledge.models import Grouping
 
     never_asked = Scripted()  # asked, it would fail loudly: no place, no call
@@ -310,9 +311,7 @@ def test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attemp
     with gate.place("text", seconds=30):  # the one place of the kind is taken
         # The start registered l2; this test runs its own handler under the name.
         job_registry._handlers.pop("l2", None)
-        handlers(
-            l2_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l2"
-        )
+        handlers(l2_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l2")
         Corpus(world, trip, photos, 2)
         job, made = services.enqueue(trip, operation="l2")
         assert made
@@ -648,9 +647,7 @@ def test_the_l2_call_is_asked_in_the_json_output_format_on_every_attempt(
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="google:gemma@4-31b")
 @pytest.mark.usefixtures("paid_calls_outside_a_transaction")
-def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
-    world, trip, photos
-):
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(world, trip, photos):
     """(W2 of the integration review, the twin of the base's test of L1) The
     ``still_held`` the handler hands the real completer is the same read of
     the revision in force as the one the call is opened with, run before
