@@ -24,11 +24,12 @@ from travelbook.core import errors
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.models import Approval
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 PHRASE = "a passphrase chosen for a test account"
 NO_STORE = "private, no-store"
@@ -90,30 +91,41 @@ def ready(run) -> flow_tests.Run:
 
 
 def a_failed_review(run) -> None:
-    """The second unit is written with a quotation nobody said; the repair
-    keeps one; the second review proves it again and no repair is left: the
-    text stands blocked on a fault the check proved."""
-    story = review_tests.written.the_second()
-    story["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
-    run.to_the_review(second=story)
+    """The stored row of the second unit holds a quotation nobody said, and
+    the repair keeps one -- both rows are the hand's, for the writer refuses
+    such words at the write (its check of the quoted passages). The round's
+    own review proves the words again and no repair is left: the text stands
+    blocked on a fault the check proved."""
+    run.to_the_review()
+    review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)
     said = review(issue("invented_quote", sources=["answer:a05"]))
     run.review(said, said)
-    again = flow_tests.another_title()
-    again["blocks"][1]["text"] = review_tests.QUOTE_NOT_SAID
-    run.write("u02", again)
-    run.drain()
+    run.run(run.reviews()[0])  # the review proves the words; the round asks for its repair
+    run.write("u02", flow_tests.another_title())  # the words of the answer, it seems
+    (repair,) = run.repairs()
+    run.run(repair)  # the repair stores; the round's own review is queued
+    review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)  # the words stand again
+    run.run(run.reviews()[-1])
     assert run.reviews()[-1].status == "succeeded"
     assert run.state()["blocked"]["proven"] is True
 
 
 def a_failed_repair(run) -> None:
-    """The review asks for one repair, and the call of the writer fails: a
-    step that can run again."""
+    """The review asks for one repair, and the call of the writer fails on
+    every attempt of the runner's own -- a retryable failure asked again
+    until its attempts are used up -- so the step is one the person can try
+    again."""
     run.to_the_review()
     run.review(review(issue("repetition", severity="major")), CLEAN)
-    run.write("u02", throttled("The model is busy."), flow_tests.another_title())
+    run.write(
+        "u02",
+        throttled("The model is busy."),
+        throttled("Still busy."),
+        throttled("Busy again."),
+        flow_tests.another_title(),
+    )
     run.drain()
-    assert run.repairs()[-1].status == "failed"
+    assert (run.repairs()[-1].status, run.repairs()[-1].attempts) == ("failed", 3)
 
 
 # --- Who sees the page ------------------------------------------------------------------------
@@ -219,8 +231,11 @@ def test_a_flow_that_waits_for_the_runner_offers_no_form(run, world, trip):
     services.apply_plan(
         run.trip,
         run.material.plan,
-        source=build_input(run.material.snapshot),
+        source=build_input(
+            Snapshot(run.material.snapshot, trip_id=run.trip.pk, revision=run.trip.current_revision)
+        ),
         model_call_id=uuid.uuid4(),
+        expected_revision=run.trip.current_revision,
     )
     content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
     assert "Следующий шаг ждёт своей очереди." in content
@@ -270,7 +285,7 @@ def test_a_conflict_that_says_nothing_is_read_as_the_trip_having_changed(run, mo
     content = text_of(response)
     assert "Путешествие изменилось с тех пор, как вы открыли эту страницу." in content
     assert "This job cannot be retried now." not in content
-    assert (failed.status, failed.attempts) == ("failed", 1)  # nothing was started again
+    assert (failed.status, failed.attempts) == ("failed", 3)  # nothing was started again
 
 
 # --- The issues, the failed step, and the one action ------------------------------------------
@@ -343,7 +358,8 @@ def test_trying_the_failed_step_again_goes_through_the_runner_and_never_restarts
     client = page(owner_of(run.trip))
     response = client.post(path_of(run.trip), form("retry"))
     assert (response.status_code, response.url) == (303, path_of(run.trip))
-    assert (failed.status, failed.attempts, run.queue.retried) == ("queued", 1, [failed.id])
+    # The person's retry keeps the attempts the runner's own used up.
+    assert (failed.status, failed.attempts, run.queue.retried) == ("queued", 3, [failed.id])
     assert len(run.jobs()) == made  # nothing was started again
     after = text_of(client.get(path_of(run.trip)))
     assert "Сейчас: пишутся части текста. Осталось шагов: 1." in after

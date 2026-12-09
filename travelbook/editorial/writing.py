@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -51,19 +51,23 @@ SCHEMA = "l5_write"
 # (PR-07); until then this one keeps a runaway input from being sent.
 INPUT_CHAR_BUDGET = 300_000
 MESSAGE = "The unit cannot be the input of a write."
-# The neutral separator that sets the next version of the writing apart from
-# the copied prompt: no wording of the host inside the prompt, and the
+# The neutral separator that sets the next version of a role's prompt apart
+# from the copied prompt: no wording of the host inside the prompt, and the
 # separator is part of the hashed text, so the identity of a prompt version
-# covers every character of the message that depends on the version.
-_NEXT_SEPARATOR = "\n\n-----\n\n"
+# covers every character of the message that depends on the version. The
+# review composes its own next version with the same separator (PR-18); the
+# private name is what this module and its tests read.
+_NEXT_SEPARATOR = NEXT_SEPARATOR = "\n\n-----\n\n"
 
 # The kinds a block may link its text to visually (the contract of the writing).
 LINK_KINDS = ("request", "component", "asset")
 # The protected kinds a unit carries by being cited (``validation``); a memory
 # is carried by the scope of a unit as well.
 CITED_KINDS = ("answer", "observation", "claim")
-# Under which name the original of each citable kind is sent.
-EVIDENCE_NAMES = {
+# Under which name the original of each citable kind is sent: ``EVIDENCE_NAMES``
+# is the name the review reads it by (PR-18), ``_ORIGINALS`` the one the write
+# input builds with (PR-17). One map, said once.
+EVIDENCE_NAMES = _ORIGINALS = {
     "answer": "answers",
     "memory": "memories",
     "claim": "claims",
@@ -88,7 +92,7 @@ def prompt_version() -> str:
         role = copied[1]
     else:
         role = hashlib.sha256(
-            (copied[0] + _NEXT_SEPARATOR + following[0]).encode("utf-8")
+            (copied[0] + NEXT_SEPARATOR + following[0]).encode("utf-8")
         ).hexdigest()
     return f"{prompt(COMMON)[1]}+{role}"
 
@@ -122,7 +126,7 @@ def system_text() -> str:
     parts = [prompt(COMMON)[0], prompt(OPERATION)[0]]
     following = prompt_next(OPERATION)
     if following is not None:
-        parts.append(_NEXT_SEPARATOR + following[0])
+        parts.append(NEXT_SEPARATOR + following[0])
     parts.append(_supplied())
     return "\n\n".join(parts)
 
@@ -274,6 +278,10 @@ def observation_record(view: Snapshot, ref: Ref) -> dict | None:
                     if isinstance(item, dict) and ref in supplied_in(item):
                         return item
     return None
+
+
+# The read is the writer's (PR-17); the review imports it by its public name.
+_observation_record = observation_record
 
 
 def _trip_context_record(view: Snapshot, ref: Ref) -> dict | None:

@@ -7,6 +7,7 @@ model and nobody's memories. The review answers are the handoff's own
 ``l5_review.json`` (a review that finds nothing) and hand-made issues.
 """
 
+import hashlib
 import json
 import re
 import uuid
@@ -26,9 +27,10 @@ from travelbook.editorial import manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, Manuscript, Review
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.write_validation import write_problems
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 CLEAN = handoff.example("l5_review")
 A04, A05 = Ref("answer", "a04"), Ref("answer", "a05")
@@ -84,6 +86,25 @@ def write_the(book, *, one_by_one=False, **others: dict) -> None:
         write_handler(completer, build)(written.stand_in_job(book.trip, {"unit_ref": ref}))
 
 
+def hand_said(where, text: str, *, unit: str = "u02", block: int = 1) -> None:
+    """One block's words, put into the stored row by hand: the writer refuses
+    an invented quotation at the write (its check of the quoted passages), and
+    the review must still see one when a stored row holds it. The unit is
+    written as the handoff wrote it, and then the words of the block are
+    replaced; nothing else of the row moves -- the sources it cites stay the
+    ones it stored. ``where`` is the book of the fixtures or what a flow holds
+    (its ``trip`` and its plan in force)."""
+    if hasattr(where, "unit"):
+        unit_row, trip = where.unit(unit), where.trip
+    else:
+        trip = where.trip
+        unit_row = services.ordered_units(services.current_plan(trip))[int(unit[1:]) - 1]
+    stored = Manuscript.objects.get(unit=unit_row, superseded_by__isnull=True)
+    row = stored.blocks.get(order=block)
+    row.component.text = text
+    row.component.save(update_fields=["text"])
+
+
 def a_review(answer: dict):
     return stands.Scripted({("l5_review", "global"): [answer]})
 
@@ -128,11 +149,8 @@ def test_the_review_input_holds_the_originals_the_text_cites(world, trip):
     assert source.uncited == ()  # the fixture protects a photo and a memory, carried otherwise
 
     asked = source.prompt()
-    assert (asked.operation, asked.selector, asked.prompt_version) == (
-        "l5_review",
-        "global",
-        f"{prompt('common')[1]}+{prompt('l5_review')[1]}",
-    )
+    assert (asked.operation, asked.selector) == ("l5_review", "global")
+    assert asked.prompt_version == reviewing.prompt_version()
     assert asked.system.startswith(prompt("common")[0] + "\n\n" + prompt("l5_review")[0] + "\n\n")
     assert "Output schema (urn:travelbook:l5_review:v1):" in asked.system
     assert "unsupported_fact" in asked.system and "critical" in asked.system
@@ -142,17 +160,27 @@ def test_the_review_input_holds_the_originals_the_text_cites(world, trip):
 
 def test_the_writer_next_version_never_reaches_the_review():
     """The next version of the writing (``l5_write.v2.md``, ``prompt_next``)
-    is the writer's: the review is asked under the copied prompts alone, and
-    its version stays two SHA-256 hashes joined by a ``+`` -- the shape the
-    CHECK of the record demands (``editorial.models``)."""
+    is the writer's: nothing of it -- text, hash or separator -- reaches the
+    review's message. The review carries its own next version, its identity
+    covers it, and the version stays two SHA-256 hashes joined by a ``+`` --
+    the shape the CHECK of the record demands (``editorial.models``)."""
     version = reviewing.prompt_version()
     assert re.fullmatch(r"[0-9a-f]{64}\+[0-9a-f]{64}", version)
-    assert version == f"{prompt('common')[1]}+{prompt('l5_review')[1]}"
     following = loader.prompt_next("l5_write")
     assert following is not None  # the lane carries the writer's next version
     system = reviewing.system_text()
     assert following[0] not in system and following[1] not in system
-    assert "-----" not in system  # the writer's separator never appears here
+    # The review's own next version is part of the message, and its identity
+    # is hashed over the copied text, the separator and the next version.
+    own = loader.prompt_next("l5_review")
+    assert own is not None and own[1] == loader.next_versions()["l5_review.v2.md"]
+    assert own[0] in system
+    copied = prompt("l5_review")[0]
+    role = hashlib.sha256((copied + writing.NEXT_SEPARATOR + own[0]).encode("utf-8")).hexdigest()
+    assert version == f"{prompt('common')[1]}+{role}"
+    assert system.startswith(
+        prompt("common")[0] + "\n\n" + copied + "\n\n" + writing.NEXT_SEPARATOR + own[0]
+    )
 
 
 def test_an_input_that_does_not_fit_the_bound_is_refused_whole(world, trip):
@@ -256,6 +284,7 @@ def test_a_unit_of_another_plan_of_the_trip_is_not_a_unit_of_the_plan_in_force(w
         book.plan_output,
         source=book.source_of_the_plan,
         model_call_id=uuid.uuid4(),
+        expected_revision=trip.current_revision,
     )
     assert later.number == 2 and book.plan.superseded_by.exists()
     source = reviewing.build_review_input(book.plan, book.snapshot)
@@ -348,9 +377,8 @@ def test_an_invented_quote_is_proven_when_the_quote_is_not_in_the_original(
     world, trip, text, proven
 ):
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
-    story = written.the_second()
-    story["blocks"][1]["text"] = text
-    write_the(book, u02=story)
+    write_the(book)
+    hand_said(book, text)  # the row as a hand made it: the writer refuses these words
     source = reviewing.build_review_input(book.plan, book.snapshot)
     assert source.originals[A05] == ORIGINAL
     said = for_the(book, review(issue("invented_quote", sources=["answer:a05"])))
@@ -393,8 +421,10 @@ def test_a_quote_of_an_answer_another_unit_cites_is_no_invention(world, trip):
     story = written.the_second()
     story["blocks"][0]["source_refs"] = ["answer:a01"]  # the quoting text cites a05 not
     story["blocks"][1]["source_refs"] = ["answer:a01"]
-    story["blocks"][1]["text"] = QUOTE_SAID
     write_the(book, u01=first, u02=story)
+    # The words of a05, in the row of a text that cites a01 only: the writer
+    # refuses such words at the write, so the row is the hand's.
+    hand_said(book, QUOTE_SAID)
     source = reviewing.build_review_input(book.plan, book.snapshot)
     assert A05 in source.originals  # the manuscript cites it, by the first unit
     said = for_the(book, review(issue("invented_quote")))
@@ -518,11 +548,12 @@ def test_a_quotation_compared_with_the_answers_of_its_unit(world, trip):
     the answers its unit cites -- and what the code finds there is marked for
     the human gate: proven, where it is."""
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
-    story = written.the_second()
-    # The story cites a05 (with an original); the title names none -- its own
-    # run is weighed against the answers of its unit, a05 included.
-    story["blocks"][0]["text"] = "«Приготовьте блинчик сами!» — так и было."
-    write_the(book, u02=story)
+    write_the(book)
+    # The title's words, in the stored row: the writer refuses a quotation of
+    # words its block does not cite, so the row is the hand's. The story cites
+    # a05 (with an original); the title names none -- its own run is weighed
+    # against the answers of its unit, a05 included.
+    hand_said(book, "«Приготовьте блинчик сами!» — так и было.", unit="u02", block=0)
     found = reviewing.review_manuscript(
         book.trip,
         reviewing.build_review_input(book.plan, book.snapshot),
@@ -617,6 +648,41 @@ def test_a_review_is_written_once(world, trip):
         Review.objects.create(
             **{**fields, "manuscript_hash": "0" * 64, "model_call_id": uuid.uuid4(), "summary": ""}
         )
+
+
+def test_a_review_is_keyed_on_the_words_and_the_citations_never_on_the_rows(world, trip):
+    """R2: the same words and citations are one text, whatever row keeps them.
+    The story is written again as a repair -- new rows, from another input,
+    with the very same words and citations -- and the review asked of the text
+    as it was built first is answered by the kept review: no 409 for rows that
+    moved, and no second call of the model."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    source = reviewing.build_review_input(book.plan, book.snapshot)
+    found = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    # The same words, written again from another input (a repair's): new rows.
+    said = issue("repetition", severity="minor", suggestion="Ещё раз то же самое другими словами")
+    brief = manuscript.brief_of(book.plan, book.unit("u02"), units=book.units)
+    repair = writing.build_write_input(
+        brief,
+        Snapshot(book.snapshot, trip_id=book.trip.pk, revision=book.trip.current_revision),
+        issues=[said],
+    )
+    completer = written.Completer(
+        {book.units_as["u02"]: [book.output(written.the_second(), "u02")]}
+    )
+    manuscript.write_unit(
+        book.trip,
+        repair,
+        completer,
+        job=written.stand_in_job(book.trip),
+        expected_revision=book.trip.current_revision,
+    )
+    now = reviewing.manuscripts_in_force(book.plan)
+    assert {row.pk for row in now.values()} != {row.pk for row in source.manuscripts}
+    again = reviewing.review_manuscript(book.trip, source, a_review(for_the(book, CLEAN)))
+    assert again.pk == found.pk  # the kept review, asked for nothing a second time
+    assert Review.objects.count() == 1
 
 
 def test_the_rows_of_a_review_and_an_approval_leave_with_a_deleted_trip(world, trip):
