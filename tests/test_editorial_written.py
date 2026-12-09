@@ -427,13 +427,16 @@ def test_a_write_is_stored_with_its_text_components(sparse_book):
     )
     assert request.payload == {"text": STORY, "source_refs": ["answer:a05"]}
     assert request.description == "Короткое воспоминание"
+    # The request is born a candidate and the writing takes it into the book
+    # itself (the lifecycle gives L5 the authority over the requests its own
+    # plan selected): by the time the text is stored, it is ready.
     assert (
         request.visual_constraints,
         request.dependencies,
         request.priority,
         request.status,
         request.spec_version,
-    ) == ([], [], "normal", "candidate", "v1")
+    ) == ([], [], "normal", "ready", "v1")
     assert request.revision.number == 1 and request.trip == book.trip
     assert request.component == component
     assert component.provenance == {

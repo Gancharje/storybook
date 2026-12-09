@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
 
 if TYPE_CHECKING:
@@ -73,7 +74,13 @@ def text_component(
         expected_revision=expected_revision,
         path=path,
     )
-    return catalog.add_text(request, block.text, provenance_value=provenance_value)
+    # The request is born a candidate (ADR-0048); the writing takes it into
+    # the book itself -- the lifecycle gives L5 the authority over the
+    # requests its own plan selected, and the host's explicit Generate is the
+    # act this write runs inside. Nothing is produced by an approval; the
+    # text is made from the approved request, under the row of the trip.
+    approved = lifecycle.approve(trip, request)
+    return catalog.add_text(trip, approved, block.text, provenance_value=provenance_value)
 
 
 __all__ = ["PRIORITY", "PRODUCER", "request_item", "text_component"]

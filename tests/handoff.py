@@ -149,6 +149,12 @@ class Known:
 
         return answer
 
+    def _answer(self, kind, trip_id, ref_id):
+        """The plain lookup, the road of the earlier lanes' tests (PR-17,
+        PR-18): what the test supplied for ``(kind, trip, id)``, else None --
+        no fall-through to the application's own resolver."""
+        return self.targets.get((kind, trip_id, ref_id))
+
     def original_text(self, ref):
         """The original of an answer the test knows; None for any other."""
         return self.texts.get((ref.kind, ref.id))
