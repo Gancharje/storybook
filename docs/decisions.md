@@ -2116,3 +2116,152 @@ on its real output, lists of file keys included.
 says what was cut, and nothing of it is retrievable in this pull request; a
 contract test on the real output of PR-15, the token bound, and the
 registration site of the handler are rebase items.
+
+## ADR-0057 — PR-26: the deterministic slot matcher, its bounds and its ranking
+
+*Status: accepted (PR-26)*
+
+**Context.** The card of PR-26 names the bounded candidate matching over the
+fixed slots: feasibility (ready against producible), role/type and
+subject/scope/story links, required ids, crop and text metrics, protected
+coverage, unique usage, a bounded search whose cap is distinct from
+``no_fit``, and a stable ranking -- deterministic, no model call, no
+coordinate search, no semantic score. The matcher stands on the library of
+PR-23/PR-24/PR-25 at its fourth round (``16277b7``, the lane rebased, the
+earlier head of ``88866d0`` left behind). The facts the lane works by are
+the Lead's integration record (`zcode-env/reviews/pr-26-integration-v1.md`),
+its decoration lines as replaced by the third review's section "For PR-26",
+and the fourth review's section "For PR-26 at this head"; where they differ
+from the card, they win. A writer before this round had left one commit of
+matcher code and one uncommitted file; what was true against the final
+library was kept, the rest changed -- item by item in the evidence README.
+
+**Decision.**
+
+1. The service is pure and offline: ``match_unit(unit, template,
+   candidates)`` answers with one ``MatchResult`` per choice of the
+   template -- ``matched`` (every slot of the choice filled, unused ids and
+   per-slot feasibility carried), ``no_fit`` (a stable reason: the prepass
+   refusals at zero nodes, ``exhausted`` when the search ran out),
+   ``search_limit`` (the node cap stopped it mid-flight -- the
+   specification's two names are never mixed), ``skipped`` (the service and
+   padding families: the book's own pages take no unit, by FAMILY, never by
+   kind). ``ranked`` orders the matched results by spec/04 line 37: the
+   L5-authorized forms first, then no immediate repeat, then the recent
+   occurrences of the template and of its family (the last four entries),
+   then a density other than the last choice's, then the stable id -- and,
+   within one template, a covering panorama before a disjoint one and the
+   declared variant order after that. The same inputs give the same order in
+   any process.
+2. The search is finite backtracking over the choice's slots, ordered at
+   every step by fewest remaining candidates (spec/04 line 36), protected
+   candidates tried first, then the plan's priority, then the stable id;
+   bounded by ``max_match_nodes`` (``MAX_MATCH_NODES``, 50 000 per template
+   choice). The two window slots of a panorama are ONE assignment unit: one
+   component, ONE use of the asset, counted once (a second feasible
+   panorama candidate stays unused). Every ``must_use`` id is placed or the
+   unit is ``must_use_unplaceable``. The benchmark the card names is kept in
+   the deterministic currency -- nodes, not wall-clock: against a generous
+   pool of every pair it declares, the worst search in the library is 10
+   nodes (A03 ``default``); the cap is never reached (test).
+3. Feasibility. A slot accepts its exact ``(type, role)`` pair. A candidate
+   that is not ``ready`` fills a slot only when the availability profile has
+   a producer behind its production (the registry lifecycle's seam --
+   ADR-0048; the draft before this round threaded the profile through and
+   never consulted it -- fixed). A ready text is measured at the slot's one
+   size through ReportLab's own ``TTFont`` objects of the pinned files
+   (``stringWidth`` x 1.02, the no-kerning margin; ``registerFont`` and
+   ``getFont`` are never touched, pinned by test), a no-break space belongs
+   to its word, and overflow is named (``word_too_wide``,
+   ``too_many_lines``), never shrunk. A ready raster is judged on its
+   type's aspect range over the whole source, and inside a ``source_window``
+   on the window's own pixels; on ``cover`` the real crop of the asset's
+   aspect is computed and a crop that loses a subject box is no fit; the cut
+   shares and the effective resolution travel on the ``Placement`` (the
+   producer crops inside them; ``min_dpi`` is a warning here and the proof
+   gate of PR-28 later).
+4. The fill bound is 0.125 -- ONE EIGHTH of the slot's height. Its origin:
+   the TOP of the line range the catalogue names for a bounded text type
+   (T01 1-3, T03 1-2, T04 1-3, T06 1-5, T08 1-3, T09 1-2, T10 1-4 lines;
+   T02, T05 and T07 name a budget and are never refused by it), times the
+   line height of the slot's style, against the slot's height. The
+   library's honest minimum is the map edition's two meta lines at 21.6 %
+   of their band (M01 ``map_only``.``edition``, T09 in 36 mm); the
+   defective pair the second review of PR-25 recorded -- one T09 line in
+   the 150 mm places band of M01 ``places_only`` -- reaches 7.5 % even at
+   the contract's top of two lines. The eighth sits between them with
+   margin on both sides, and the sweep over all 195 bounded pairs of the
+   whole library refuses exactly that one pair and no other (test). The
+   bound judges the contract, not the text: a producer is asked only where
+   its product can keep the slot from staying mostly empty.
+5. The panorama. ``windows`` is the disjoint choice: the 28 mm strip between
+   its windows (8.4 % of the 332 mm source) prints on no page, and a
+   subject the strip cuts is a ``strip_cut`` warning on both window
+   placements. ``whole`` is the covering choice, the centre line of the
+   source in the fold: admissible only for an asset whose centre is empty,
+   the centre being the strip the disjoint sibling leaves out; a subject
+   reaching it refuses the choice. The crops are computed, never typed: at
+   a 2:1 source ``cover`` keeps 65.1 % of each window's height
+   (``whole``: 71.1 %), at 4:1 76.9 % of its width (``whole``: 70.4 %) --
+   the numbers of PR-25's evidence record, pinned by the matcher's tests.
+   And on both spreads nothing sits within 14 mm of the fold
+   (``FOLD_ZONE_MM``): the zone is the template's own guarantee -- the
+   matcher authors no placement -- and a choice whose slot reaches into it
+   is an honest ``no_fit`` (``fold_zone``).
+6. Kinds and pages. P01 declares kind ``opening``, P02 ``closing``: a
+   template that declares unit kinds takes no unit of another kind
+   (``unit_kind_refused``) -- one unit of each, by kind, is the plan
+   contract's phrase and now the matcher's guard as well; P03 and P04
+   declare none and are skipped by family before any candidate is asked.
+7. The decor pass. ``decor_fills(template)`` resolves every decoration that
+   names a catalogue type and sends its authored box --
+   ``ArtSlot(decoration.rect.w, decoration.rect.h)`` -- through
+   ``artwork.decor.placement(decoration.decor_type, slot,
+   z=decoration.z_index, clip=None)``: the sixteen boxes the fourth review
+   lists, the layer the loader already read from the catalogue, no grouping,
+   no canvas, no z of the matcher's own, never from content. A decoration
+   that names no type is the page's untyped furniture and the renderer's. A
+   template the package cannot draw is ``no_fit`` (``decor_unavailable``).
+   The stamp (D05), the texture (D07) and the rules of the closing and
+   service pages resolve whether or not their page is ever matched; a
+   skipped result carries no decor fills of its own.
+8. The callout bound. I05 at the authored 100 x 24 takes two lines of 22
+   characters -- 44 -- by the renderer's own estimate (``LETTER``, the
+   box shares of ``_callout``), and the renderer checks its slot, not its
+   box: three drawn lines run outside the box without a refusal (K7 6 of
+   the third review of PR-25). The matcher mirrors the estimate
+   (``callout_text_budget``, ``callout_fits``) and refuses a ready callout
+   whose text lays past the budget; the mirror is pinned against the
+   renderer itself by test (44 characters draw two nodes and are accepted;
+   45 draw three and are refused by the matcher). ``M01`` ``places_only``
+   and the callout are the only two bounds; the fillability tables of
+   PR-25 move nothing.
+9. The labelled slots take no component: the renderer draws the template's
+   own words. Wrong captions and memories are refused by the bindings --
+   a caption compares subject, scope and story (``same_subject_as``, with
+   ``same_subject_roles`` governing the roles its template names), a
+   memory headline shares its story -- and the wrong-reference pools are
+   ``no_fit``, never a silent mismatch.
+
+**Consequences.** The planner of PR-27 takes ``match_unit`` and ``ranked``
+as its per-unit decision and owns what the matcher does not: the unit order,
+the page count, the omissions, the book-level exactness of a hero and the
+count of the book's own pages. The crop metric on a ``Placement`` is the
+producer's contract; ``search_limit`` recovery (a bounded retry or ordered
+alternates) is the planner's, named nowhere here. The benchmark's 10-node
+worst case says the library's searches are shallow by design; the cap is
+headroom for the planner's wider pools, not a tuning knob. The tests are
+``tests/test_templates_matcher.py`` (52), green with the twelve-file battery
+of PR-25 (854 passed on the final code head); ruff, format, the migration
+check and both engineering-kit commands exit 0. Full suite: not run locally,
+for CI.
+
+**What is left open.** The callout mirror duplicates six constants of
+PR-21's ``_callout`` -- its cross-check test fails loudly if the renderer's
+box changes, and the true fix is PR-21's or the renderer's to take back.
+``M01`` ``places_only`` stays a choice a bare T09 cannot fill: the plan
+carries the contract's T02 fallback or replans; enlarging the slot is
+PR-25's call and was declined there. The mirrored margin of a spread's
+verso stays inexpressible in schema v2 (ADR-0056). The wall-clock cost of a
+match is measured nowhere on this computer -- CI times the suite; a
+timing benchmark, if the Lead wants one, is a CI question, not a lane one.
