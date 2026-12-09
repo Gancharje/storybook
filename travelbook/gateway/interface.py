@@ -7,9 +7,9 @@ reserving the money, the transport, storing the raw answer, the single repair
 never sees a provider address and never holds a key.
 
 A layer takes the completer as an argument: its tests pass a stand-in that
-returns a fixture, production passes ``gateway.complete``. A layer is written
-and tested before the gateway exists; it is integrated, not finished, until
-the real gateway has run through it.
+returns a fixture, production passes ``gateway.runtime.default_completer()``.
+A layer is written and tested before the gateway exists; it is integrated,
+not finished, until the real gateway has run through it.
 """
 
 from __future__ import annotations
@@ -66,10 +66,15 @@ Validator = Callable[[Mapping[str, Any]], Iterable[Problem]]
 
 
 class Completer(Protocol):
-    """``gateway.complete``: it returns only an answer that satisfies the
-    schema and ``validate``, after at most one repair, and it raises otherwise.
-    What a failure means for a job -- paused, failed, terminal -- is decided by
-    the job runner, not by the layer."""
+    """The completer ``gateway.runtime.default_completer()`` hands out: it
+    returns only an answer that satisfies the schema and ``validate``, after
+    at most one repair, and it raises otherwise. What a failure means for a
+    job -- paused, failed, terminal -- is decided by the job runner, not by
+    the layer. ``still_held``, when given, is run before every attempt of
+    the call -- the repair included -- with the job as its argument: it
+    raises when the job is no longer held or its revision is no longer in
+    force, and the gateway then writes nothing and asks nothing (the
+    handlers pass the runner's read)."""
 
     def __call__(
         self,
@@ -79,4 +84,14 @@ class Completer(Protocol):
         job: Any = None,
         schema: str,
         validate: Validator | None = None,
+        still_held: Callable[[Any], None] | None = None,
     ) -> Answer: ...
+
+
+class Guard(Protocol):
+    """Where the budget of PR-07 stands in: one reserve before the provider is
+    asked (in its own transaction; an ApiError ends the call), one settle after it."""
+
+    def reserve(self, call: Any) -> None: ...
+
+    def settle(self, call: Any, outcome: Mapping[str, Any]) -> None: ...

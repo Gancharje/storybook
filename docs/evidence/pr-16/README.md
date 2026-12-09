@@ -16,15 +16,20 @@ Nothing here contains secrets, server addresses or personal paths.
 ## 1. Environment
 
 No dependency changed: nothing was added to `pyproject.toml` and nothing new
-is imported at run time. The lane sits on an older `main` (no jobs app, no
-gateway client); the review's integration items are not part of this round.
+is imported at run time. Sections 2–5 were run on the lane as it stood
+before its catch-up (on an older `main`: no jobs app, no gateway client);
+section 6 is the catch-up onto `main` at `df872d1` — the runner, the
+gateway and the budget guard of PR-04 … PR-07 are the lane's base now.
 
 Stand-ins, all under `tests/`: the completer (a stand-in for the gateway's
-`complete`), the job (a `SimpleNamespace` as `jobs.interface.Job` sees one),
-the snapshot builder (a callable `(trip, revision) -> mapping`, until
-PR-15), and the owners (registered in the `owners` fixture: every record the
-synthetic snapshots name exists for the trip of the test and is in force; a
-test that needs an owner to refuse registers its own answer over it).
+`complete` — a layer's tests take one by the interface; the real gateway is
+what the runner tests of section 6 raise against), the snapshot builder (a
+callable `(trip, revision) -> mapping`, until PR-15), and the owners
+(registered in the `owners` fixture: every record the synthetic snapshots
+name exists for the trip of the test and is in force; a test that needs an
+owner to refuse registers its own answer over it). The stand-in job of the
+earlier rounds is gone since section 6: the handler runs real jobs through
+the real runner.
 
 ## 2. Commands and results (the first fix round, at `441dbed`)
 
@@ -226,3 +231,124 @@ What the round changed, with the test that holds it:
   records the shared character rule (S1) and its home -- `core.text` (PR-08,
   the first of the lanes to merge), with `contracts.checks` handing it on,
   and `trips` keeping its name clause (one line) on top.
+
+## 6. The catch-up onto `main` (`df872d1`: PR-04, PR-05, PR-06, PR-07) — this round
+
+Step A moved the lane: `git fetch origin main` (`df872d1`),
+`git rebase --onto origin/main 10e539a` — the lane's 22 own commits, no
+merges, replayed; the tree clean at every stop; after it
+`git log --oneline df872d1..HEAD` shows this pull request's commits only
+and `git merge-base --is-ancestor origin/main HEAD` exits 0. Conflicts, and
+what was kept (the new base's code wins where the file belongs to a pull
+request below; this lane's own edit is re-applied on top):
+
+| File | The base wanted | The lane's commit wanted | Kept | Why |
+|---|---|---|---|---|
+| `tests/test_core_refs.py` | the fixture that sets the start-up resolvers aside (PR-04), the kinds with `asset` | the kinds with `unit` | the base's fixture, the kinds `asset … component, unit` — the exact set registered on the merged head | PR-04 owns the fixture; PR-16 adds `unit` to the set |
+| `tests/test_architecture.py` | ruling D in its final words (`GATEWAY_PUBLIC`), its own bound-name test (1 problem, "allowed for publishing") | the same rule in this lane's earlier words, the bound-name test with 2 problems | the base throughout; this lane's three RULES lines for `editorial` (services refused the completer and the transport, the assembly allowed the interface) | PR-06's file in its final form; PR-16's own lines re-applied in its terms |
+| `PROGRESS.md` | `main`'s current sections (its PR-16 lane row included) | this lane's rows of an earlier round | `main`'s sections; PR-16's row once, refreshed at the records commit | the shared records are `main`'s; a lane row stands once |
+| `docs/decisions.md` | ADR-0033 … ADR-0036 | ADR-0045 | both: the base's records, then ADR-0045 (amended at the records commit) | the base's records first, this pull request's own record after them |
+
+Items, one commit each on the rebased lane (the red-first rule: the
+rebased lane's tests stood the items' assertions before the changes — the
+runner tests of the lane failed on the rebased head, 62 failed, until the
+port below):
+
+- C1 — verified, no commit: the lane's copy of `unstorable`/`named` and its
+  table test are the ONE copy, in `travelbook/contracts/checks.py` as
+  `main` has the file (the replay of this lane's own commit onto `main`'s
+  version); the call-site edits of `catalog/services.py`,
+  `knowledge/services.py` and `tests/test_knowledge.py` stand on `main`'s
+  versions; `shaped_like_key` stays a new function of this pull request in
+  `core.storage.py`. `tests/test_contracts.py`, `tests/test_knowledge.py`,
+  `tests/test_trips_services.py` (the NAME clause of U4, 49 passed) green.
+- C2 — `6e15c7f`: the handler runs as the runner runs it. Real jobs
+  (`jobs.services.enqueue`), the real runner (`tasks.run`); the paid call
+  under no open transaction (`test_during_the_call_no_transaction_is_open_
+  and_the_trip_row_is_free`, `transaction=True`, a second connection takes
+  the trip row `FOR UPDATE NOWAIT` during the call); `lease_is_ours`
+  (`jobs.services`, new function of this pull request) before the call and
+  before the write; `checkpoint` before the write — a worker that died
+  between the call and the write is answered from the checkpoint, the model
+  asked once (`test_a_paid_call_that_was_kept_is_applied_without_a_second_
+  call`); 422 ends the job once, non-retryable, 409 ends it stale
+  (`test_an_answer_the_contract_refuses_ends_the_job_once`,
+  `test_a_409_in_the_handler_ends_the_job_stale_once`). Registration:
+  `editorial.l5_job.register` from the `ready` of the app; offline the
+  completer of the mode is made at the start; live a lazy completer
+  resolves `runtime.default_completer()` on its first call and keeps what
+  resolved.
+- C3 — `6fc7444`: `operation="l5_plan"` is a known operation of the gateway
+  (`gateway.config.MODEL_SETTINGS`, `TEXT_OPERATIONS`), priced by the dated
+  snapshot's row of `deepseek:v4@flash` — 0.076 and 0.153 USD per million
+  tokens, version `1.1-candidate-2026-12-05` (no price was invented; the
+  row is named in the test). The input bound is held against the context
+  that row documents, with the gateway's own estimate
+  (`test_the_input_bound_stays_within_the_context_the_snapshot_prices`).
+  One logical call per job: the job is in every call the handler makes
+  (asserted in the asked calls), the gateway counts the attempts of one
+  logical call across re-runs; every call goes through the guard the
+  runtime builds structurally.
+- C4 — `780c9f6` (`tests/test_editorial_jobs.py`): a budget refusal pauses
+  the job and is kept as no failure of the plan (429 `budget_exhausted` →
+  PAUSED, reason kept, plan tables untouched); a `ConfigError` first seen
+  inside a job — what remains after PR-07's start-up verification: a blank
+  per-operation model setting, which start-up skips — is a plain failure
+  (`attempt_failed`), asked again, no `ModelCall` row, nothing paid (K6's
+  case, decided on PR-07's final wiring: `gateway.apps` verifies the
+  readable configuration at the start); in live mode the process starts and
+  pays nothing — the completer resolves inside the job, once, and keeps
+  what resolved (`test_in_live_mode_the_process_starts_and_pays_nothing`).
+- C5 — verified, no commit: `trips.revision_in_force` is what the handler
+  and the service call; the deletion tests of the lane (the rows of a plan
+  leave with the deleted trip) are green on `main`'s trips; the lane's only
+  migration is `editorial/0001_initial` (depends on `trips 0001`), no
+  number collides with `trips 0002_asset`; `makemigrations --check
+  --dry-run`: no changes, exit 0.
+- C6 — done in the replay: `tests/test_core_refs.py` asserts the exact set
+  of registered kinds on the merged head (`asset`, knowledge's and the
+  catalog's six, `unit`).
+- C7 — the stand-in job is gone: `stand_in_job` was removed; the handler
+  tests run real jobs, claimed, through the real runner. The owners stand-in
+  grew with `asset` (PR-04 owns it now; the synthetic snapshots name records
+  no row stands for — `answer`, `topic`, `funnel` still have no owner, that
+  is PR-15's integration). The completer stand-in stays on purpose: a
+  layer's tests take a completer by the interface; the real gateway is
+  what the runner tests of this round raise against.
+
+Not in this round, and said so: the snapshot conventions of PR-15 and the
+reader's move to `editorial/reading.py`, PR-17, PR-24.
+
+Commands on the final head, one pytest process at a time:
+
+```
+bash W/lanes/t.sh C16 tests/test_editorial_apply.py tests/test_editorial_input.py \
+     tests/test_editorial_plan.py tests/test_core_refs.py tests/test_architecture.py \
+     tests/test_migrations.py tests/test_contracts.py -q -p no:cacheprovider
+417 passed in 50.29s                                  exit 0
+bash W/lanes/t.sh C16 tests/test_editorial_jobs.py -q -p no:cacheprovider
+3 passed in 4.18s                                     exit 0
+bash W/lanes/t.sh C16 tests/test_budget_guard.py tests/test_budget_commands.py \
+     tests/test_gateway_config.py -q -p no:cacheprovider   (files unchanged)
+133 passed in 93.67s                                  exit 0
+bash W/lanes/t.sh C16 tests/test_jobs_worker.py tests/test_jobs_services.py \
+     tests/test_settings.py -q -p no:cacheprovider
+264 passed, 1 skipped, 1 failed in 304.19s            exit 1
+  the failure is test_the_heartbeat_keeps_the_lease_while_the_handler_runs:
+  the known environmental flake of this machine under load; run alone it
+  failed twice more (16.94s, 22.56s) with the code unchanged from `main` --
+  environmental, not changed. A first run under the load of another agent's
+  full file took 5 minutes for the three files.
+bash W/lanes/t.sh C16 tests/test_trips_services.py -q -p no:cacheprovider
+49 passed in 14.28s                                   exit 0
+python -m ruff check . / python -m ruff format --check .
+All checks passed! / 237 files already formatted      exit 0 (both)
+python manage.py makemigrations --check --dry-run
+No changes detected                                   exit 0
+python -I tools/test_check_engineering_kit.py
+OK                                                    exit 0
+python -I tools/check_engineering_kit.py .
+engineering kit: PASS (275 files hygiene-scanned)     exit 0
+```
+
+Full suite: not run locally, for CI.

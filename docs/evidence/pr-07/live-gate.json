@@ -1,0 +1,101 @@
+{
+  "live": true,
+  "run": "e36f6058-45d0-4e24-8b3f-c92279d9e20b",
+  "stage": "PR-07",
+  "snapshot_version": "1.1-candidate-2026-12-05",
+  "models": [
+    {
+      "model": "google:gemma@4-31b",
+      "skipped": null,
+      "calls": [
+        {
+          "call": "text",
+          "model": "google:gemma@4-31b",
+          "provider_request_id": "chatcmpl-rw-f0500d92edf996a5f1b3ab69",
+          "usage": {
+            "input_tokens": 49,
+            "output_tokens": 11,
+            "reasoning_tokens": null
+          },
+          "estimated_cost_usd": "0.00120483",
+          "actual_cost_usd": "0.00000827",
+          "observed": "accepted"
+        },
+        {
+          "call": "vision",
+          "model": "google:gemma@4-31b",
+          "provider_request_id": "chatcmpl-rw-fcc4ede44f24ee2d226a8827",
+          "usage": {
+            "input_tokens": 378,
+            "output_tokens": 94,
+            "reasoning_tokens": null
+          },
+          "estimated_cost_usd": "0.00042431",
+          "actual_cost_usd": "0.00006648",
+          "observed": "invalid_contract"
+        },
+        {
+          "call": "json_mode",
+          "model": "google:gemma@4-31b",
+          "provider_request_id": "chatcmpl-rw-81a0f9ce8462e2f213500e86",
+          "usage": {
+            "input_tokens": 49,
+            "output_tokens": 11,
+            "reasoning_tokens": null
+          },
+          "estimated_cost_usd": "0.00120483",
+          "actual_cost_usd": "0.00000827",
+          "observed": "json_mode_honoured"
+        }
+      ]
+    },
+    {
+      "model": "deepseek:v4@flash",
+      "skipped": null,
+      "calls": [
+        {
+          "call": "text",
+          "model": "deepseek:v4@flash",
+          "provider_request_id": "chatcmpl-rw-dcda27e765e4efa658051597",
+          "usage": {
+            "input_tokens": 115,
+            "output_tokens": 29,
+            "reasoning_tokens": 17
+          },
+          "estimated_cost_usd": "0.00062454",
+          "actual_cost_usd": "0.00001318",
+          "observed": "accepted"
+        },
+        {
+          "call": "vision",
+          "model": "deepseek:v4@flash",
+          "provider_request_id": null,
+          "usage": null,
+          "estimated_cost_usd": null,
+          "actual_cost_usd": null,
+          "observed": "no image input in the snapshot"
+        },
+        {
+          "call": "json_mode",
+          "model": "deepseek:v4@flash",
+          "provider_request_id": "chatcmpl-rw-dd65e03aac3c2f900e46d9e9",
+          "usage": {
+            "input_tokens": 137,
+            "output_tokens": 64,
+            "reasoning_tokens": 51
+          },
+          "estimated_cost_usd": "0.00062454",
+          "actual_cost_usd": "0.00002021",
+          "observed": "json_mode_honoured"
+        }
+      ]
+    }
+  ],
+  "stopped": null,
+  "ledger": {
+    "spent_usd": "0.00023176",
+    "reserved_usd": "0.00000000",
+    "unknown_usd": "0.00000000",
+    "frozen": false
+  }
+}

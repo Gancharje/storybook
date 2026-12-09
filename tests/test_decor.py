@@ -2,23 +2,31 @@
 
 Each decoration carries its id, its license line -- drawn for this project,
 no third-party art --, its fixed z-order and its clip rule. A placement at
-any other layer is refused, a clip outside the slot is refused, an id that is
-not one of the eight is refused, and no decoration draws a text: the seal is
-a scalloped circle and imitates no official mark. Every SVG is parsed back
-here and scanned: only the elements of a fixed whitelist, no script, no
-foreignObject, no external reference, unique ids.
+any other layer is refused, a clip outside the slot or without area is
+refused, an id that is not one of the eight is refused, and no decoration
+draws a text: the stamp (D05) draws its template's word and nothing without
+it, and it is never dated. A decoration is rendered through the one entry
+point with its contract payload: style key and template id, of which this
+build owns one style. Every SVG is parsed back here and scanned: only the
+elements of a fixed whitelist, no script, no foreignObject, no external
+reference, unique ids.
 """
 
 import io
+import math
 import re
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from tests import svg as strict
 from travelbook.artwork.decor import Decor, decor, placement
-from travelbook.artwork.decor.texture import grain_png_bytes
+from travelbook.artwork.decor.placement import STYLE_KEY
+from travelbook.artwork.decor.texture import TILE_MM, grain_png_bytes
+from travelbook.artwork.graphics import measure, render
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
+from travelbook.artwork.graphics.svg import Document
 
 SLOT = Slot(60.0, 40.0, "topic:t1")
 IDS = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
@@ -27,7 +35,8 @@ IDS = ("D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08")
 @pytest.mark.parametrize("decor_id", IDS)
 def test_each_decoration_places_at_its_fixed_layer(decor_id):
     item = decor(decor_id)
-    made = placement(item, SLOT, item.z_order, None)
+    inscription = "Прага" if decor_id == "D05" else None  # the stamp draws its word
+    made = placement(item, SLOT, item.z_order, None, inscription=inscription)
     assert isinstance(made, Graphic)
     assert made.decor == decor_id
     assert made.z == item.z_order
@@ -95,10 +104,15 @@ def test_a_slot_rule_defaults_the_clip_to_the_slot():
 
 
 def test_a_decoration_draws_no_text():
-    # No text anywhere: in particular the stamp (D05) carries decorative
-    # lettering that is not lettering of any language, so it imitates no
-    # official inscription and no fake document mark.
+    # No text anywhere, and the one case that proves the rule: the stamp
+    # refuses to draw at all without its inscription, so no decoration
+    # reaches a page without the template's word.
     for decor_id in IDS:
+        if decor_id == "D05":
+            with pytest.raises(Refusal) as raised:
+                placement(decor(decor_id), SLOT, decor(decor_id).z_order, None)
+            assert raised.value.code == "missing_inscription"
+            continue
         made = placement(decor(decor_id), SLOT, decor(decor_id).z_order, None)
         assert made.texts == ()
         root = strict.parse(made.svg)
@@ -106,13 +120,119 @@ def test_a_decoration_draws_no_text():
         assert list(root.iter("{http://www.w3.org/2000/svg}tspan")) == []
 
 
-def test_the_seal_is_no_document_mark():
-    made = placement(decor("D05"), SLOT, decor("D05").z_order, None)
-    # circles and a scalloped outline only: no rect of a border, no dashes of
-    # a perforated ticket edge, no machine zone
+def test_the_stamp_draws_its_word_inside_one_outline():
+    # The word is a real one, long enough that the side margins -- not the
+    # slot's height -- limit its size.
+    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Путешествие")
     root = strict.parse(made.svg)
+    # the word and one outline, and nothing else: no ring, no tick band, no
+    # centre dot
     tags = {element.tag.split("}")[-1] for element in root.iter()}
-    assert tags <= {"svg", "defs", "polygon", "circle"}
+    assert tags <= {"svg", "defs", "polygon", "text"}
+    outlines = list(root.iter("{http://www.w3.org/2000/svg}polygon"))
+    assert len(outlines) == 1
+    words = list(root.iter("{http://www.w3.org/2000/svg}text"))
+    assert [element.text for element in words] == ["Путешествие"]  # verbatim
+    # the word's every corner sits inside the outline: the polygon of the
+    # vertices themselves, not their bounding box -- the tilt and the wobble
+    # leave corners of a bounding box outside the hand-drawn line
+    vertices = [
+        tuple(float(value) for value in point.split(","))
+        for point in outlines[0].attrib["points"].split()
+    ]
+    assert len(made.texts) == 1
+    word = made.texts[0]
+    corners = [
+        (word.x, word.y),
+        (word.x + word.width, word.y),
+        (word.x + word.width, word.y + word.height),
+        (word.x, word.y + word.height),
+    ]
+
+    def inside(point) -> bool:
+        x, y = point
+        crossings = 0
+        for (x1, y1), (x2, y2) in zip(vertices, vertices[1:] + vertices[:1], strict=False):
+            if (y1 > y) != (y2 > y):
+                where = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                if where > x:
+                    crossings += 1
+        return crossings % 2 == 1
+
+    for corner in corners:
+        assert inside(corner), f"the corner {corner} of the word leaves the outline"
+    # tilted: the leftmost and rightmost points of the outline are not level
+    left = min(vertices)
+    right = max(vertices)
+    assert left[1] != right[1]
+    # the word is limited by the side margins, not by the slot's height
+    assert word.height < SLOT.height_mm * 0.32
+    assert_safe(made)
+
+
+def test_the_stamp_word_fits_the_outline_of_a_wider_slot():
+    # The rule holds for any slot geometry D05 takes: the wider slot's word
+    # steps down until all four corners of its box lie inside the outline's
+    # worst-wobbled ellipse (the probe6 test 4 arithmetic).
+    from math import cos, radians, sin
+
+    slot = Slot(80.0, 40.0, "topic:t1")
+    made = placement(decor("D05"), slot, decor("D05").z_order, None, inscription="Путешествие")
+    assert_safe(made)
+    word = made.texts[0]
+    tilt = radians(-4.0)
+    centre = (slot.width_mm * 0.5, slot.height_mm * 0.5)
+    radius_x = slot.width_mm * 0.5 - 2.5
+    radius_y = slot.height_mm * 0.5 - 2.0
+    corners = (
+        (word.x, word.y),
+        (word.x + word.width, word.y),
+        (word.x + word.width, word.y + word.height),
+        (word.x, word.y + word.height),
+    )
+    for corner in corners:
+        dx, dy = corner[0] - centre[0], corner[1] - centre[1]
+        ex = dx * cos(tilt) + dy * sin(tilt)
+        ey = dy * cos(tilt) - dx * sin(tilt)
+        assert (ex / (radius_x * 0.945)) ** 2 + (ey / (radius_y * 0.945)) ** 2 <= 1.0, (
+            f"the corner {corner} of the word leaves the outline"
+        )
+
+
+def test_the_stamp_draws_by_the_bound_without_the_fonts(monkeypatch):
+    # Without the pinned fonts the stamp measures by the per-character
+    # bound -- it draws, it does not crash.
+    monkeypatch.setattr(measure, "_FONTS", {"regular": None, "bold": None})
+    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Путешествие")
+    assert_safe(made)
+    assert "Путешествие" in made.contents
+
+
+def test_the_stamp_without_the_fonts_refuses_a_card_too_small(monkeypatch):
+    monkeypatch.setattr(measure, "_FONTS", {"regular": None, "bold": None})
+    slot = Slot(20.0, 12.0, "topic:t1")
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), slot, decor("D05").z_order, None, inscription="Путешествие")
+    assert raised.value.code == "does_not_fit"
+
+
+def test_a_stamp_without_its_word_is_refused_through_the_entry_point():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D05"), SLOT)
+    assert raised.value.code == "missing_inscription"
+
+
+def test_a_dated_stamp_is_refused():
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Прага 2026")
+    assert raised.value.code == "payload"
+
+
+def test_an_inscription_that_does_not_fit_is_refused():
+    slot = Slot(20.0, 12.0, "topic:t1")
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), slot, decor("D05").z_order, None, inscription="ОченьДлинноеСлово")
+    assert raised.value.code == "does_not_fit"
 
 
 def test_the_texture_is_raster_this_package_drew():
@@ -125,13 +245,85 @@ def test_the_texture_is_raster_this_package_drew():
     assert "data:image/png;base64," in made.svg
     assert "http" not in made.svg.replace("http://www.w3.org/", "")  # no external reference
     assert_safe(made)
+    # Tiled at the print scale, never stretched: every tile covers the same
+    # millimetres of paper, whatever the slot is.
+    root = strict.parse(made.svg)
+    tiles = list(root.iter("{http://www.w3.org/2000/svg}image"))
+    expected = math.ceil(SLOT.width_mm / TILE_MM) * math.ceil(SLOT.height_mm / TILE_MM)
+    assert len(tiles) == expected
+    for tile in tiles:
+        # the document writes coordinates to two decimals of a millimetre
+        assert float(tile.attrib["width"]) == pytest.approx(TILE_MM, abs=0.01)
+        assert float(tile.attrib["height"]) == pytest.approx(TILE_MM, abs=0.01)
+
+
+# -- the one entry point, with the contract payload --------------------------
+
+
+def decor_request(decor_id: str, style_key: object = STYLE_KEY, template_id: object = "A01"):
+    return SimpleNamespace(
+        type=decor_id, payload={"style_key": style_key, "template_id": template_id}
+    )
+
+
+@pytest.mark.parametrize("decor_id", IDS)
+def test_a_decoration_renders_through_the_entry_point_and_names_its_template(decor_id):
+    if decor_id == "D05":
+        # The contract gives the stamp's payload no field for its word yet
+        # (ADR-0050), so a contract-valid request refuses and the type takes
+        # its fallback: the page skips the stamp.
+        with pytest.raises(Refusal) as raised:
+            render(decor_request(decor_id), SLOT)
+        assert raised.value.code == "missing_inscription"
+        return
+    made = render(decor_request(decor_id), SLOT)
+    assert made.decor == decor_id
+    assert made.template == "A01"
+    assert made.z == decor(decor_id).z_order
+    assert_safe(made)
+
+
+def test_a_decoration_payload_that_fails_the_contract_is_refused():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D05", template_id=None), SLOT)  # the id is required
+    assert raised.value.code == "payload"
+
+
+def test_an_unknown_style_is_refused():
+    with pytest.raises(Refusal) as raised:
+        render(decor_request("D03", style_key="classic"), SLOT)
+    assert raised.value.code == "unknown_style"
 
 
 def test_a_placement_is_deterministic():
-    item = decor("D06")
+    # A clipped placement (the frame is bounded by its slot) carries an id;
+    # the same placement twice makes the same bytes.
+    item = decor("D03")
     first = placement(item, SLOT, item.z_order, None)
     second = placement(item, SLOT, item.z_order, None)
     assert first.svg == second.svg
+    assert 'id="d03-clip-1"' in first.svg
+
+
+def test_two_frames_of_one_page_carry_their_own_prefix():
+    # Two placements of the same decoration on one page: the page hands each
+    # its own prefix, so the ids differ -- and each placement alone makes the
+    # same bytes, every time.
+    frame_a = placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-a")
+    frame_b = placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-b")
+    assert 'id="frame-a-clip-1"' in frame_a.svg
+    assert 'id="frame-b-clip-1"' in frame_b.svg
+    assert placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix="frame-a") == frame_a
+    assert frame_a.svg != frame_b.svg
+
+
+def test_a_hostile_prefix_is_refused():
+    # The prefix is written into ids, so it is a name, validated in the
+    # document writer: never markup, whatever the caller hands over.
+    with pytest.raises(ValueError):
+        Document(10.0, 10.0, 'a" onload="x')
+    with pytest.raises(ValueError):
+        placement(decor("D03"), SLOT, decor("D03").z_order, None, id_prefix='a" onload="x')
 
 
 # -- the safety scan, shared with the graphics tests ------------------------
@@ -175,7 +367,9 @@ def assert_safe(graphic: Graphic) -> None:
             if bare == "href":
                 if key != XLINK_HREF or tag != "image" or not value.startswith("data:image/"):
                     problems.append(f"reference {key}={value[:40]}")
-            elif "http" in value and key != f"{SVG_NS}xmlns" and key != "xmlns:xlink":
+            elif "http" in value:
+                # namespace declarations are dropped by the strict reader, so
+                # any http value left is an external reference
                 problems.append(f"external value in {key}: {value[:40]}")
             if bare == "id":
                 ids.append(value)

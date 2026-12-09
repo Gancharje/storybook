@@ -30,12 +30,22 @@ def placement(
     slot: Slot,
     z: int,
     clip: Clip | None,
+    *,
+    template: str | None = None,
+    inscription: str | None = None,
+    id_prefix: str | None = None,
 ) -> Graphic:
     """Draw ``item`` (a decoration or its id) for ``slot`` at layer ``z``,
     bounded by ``clip`` when the decoration's rule asks for it.
 
     The layer must be the fixed z-order of the decoration, and the clip, when
     given, must lie inside the slot; anything else is refused, not drawn.
+    ``template`` is the ``template_id`` of the payload: the drawing records
+    which template placed it. ``inscription`` is the template's word for the
+    stamp (D05), which draws nothing without one. ``id_prefix`` names the
+    drawing on the page: None keeps the decoration's name, and the page
+    passes its own prefix for each placement, so two placements of one
+    decoration cannot share an id.
     """
     found = decor(item) if not isinstance(item, Decor) else item
     if z != found.z_order:
@@ -46,7 +56,10 @@ def placement(
     rule = found.clip_rule
     if rule == "slot" and clip is None:
         clip = (0.0, 0.0, slot.width_mm, slot.height_mm)
-    document = Document(slot.width_mm, slot.height_mm)
+    # The ids of the drawing are named for the decoration unless the page
+    # names them: the same placement makes the same bytes, and two placements
+    # of one decoration on a page carry the two prefixes the page gives them.
+    document = Document(slot.width_mm, slot.height_mm, id_prefix=id_prefix or found.id.lower())
     if clip is not None:
         x, y, width, height = clip
         if not width > 0 or not height > 0:
@@ -65,10 +78,10 @@ def placement(
             raise Refusal("clip", f"the clip {clip!r} of {found.id} lies outside its slot")
         with document.group() as group:
             group.clip_to(x, y, width, height)
-            found.draw(document, slot.width_mm, slot.height_mm)
+            found.draw(document, slot.width_mm, slot.height_mm, inscription)
     else:
-        found.draw(document, slot.width_mm, slot.height_mm)
-    return document.finish(decor=found.id, z=z)
+        found.draw(document, slot.width_mm, slot.height_mm, inscription)
+    return document.finish(decor=found.id, z=z, template=template)
 
 
 __all__ = ["STYLE_KEY", "Clip", "placement"]

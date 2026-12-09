@@ -92,6 +92,28 @@ def the_spending_is_frozen(job):
     )
 
 
+def the_budget_refuses_with_its_numbers(job):
+    """A refusal of the guard as the real one carries them (PR-07): its
+    details hold the numbers of the cap, for the operator's report. The row
+    of the job holds the sentence only (ruling L8)."""
+    raise ApiError(
+        "budget_exhausted",
+        "The budget has no room for this model call, so it was not made.",
+        429,
+        {
+            "pause": True,
+            "cap": "PROJECT_BUDGET_USD",
+            "cause": "no_room",
+            "limit": "1.00000000",
+            "spent": "0.90000000",
+            "reserved": "0.12500000",
+            "unknown": "0.00000000",
+            "remaining": "0.00000000",
+        },
+        retryable=False,
+    )
+
+
 def the_fate_of_the_call_is_unknown(job):
     """A handler whose paid call may have been billed (504): not asked again."""
     raise ApiError("outcome_unknown", "The provider did not answer in time.", 504, retryable=False)
@@ -116,6 +138,45 @@ def the_provider_names_an_endless_wait(job):
         429,
         {"retry_after_seconds": 10**6},
         retryable=True,
+    )
+
+
+def the_gateway_has_no_place(job):
+    """A refusal of the gateway that names a wait (PR-07): the call was not
+    made, because no place among the calls in flight was free."""
+    raise ApiError(
+        "busy",
+        "The model gateway is running as many calls as it may at once; the call was not "
+        "made. Try again shortly.",
+        429,
+        {"kind": "text", "limit": 2, "in_flight": 2, "retry_after_seconds": 1.0},
+        retryable=True,
+    )
+
+
+def the_attempt_of_another_worker_is_out(job):
+    """A refusal of the gateway that names a wait (PR-07): another worker's
+    attempt of the same call is still with its worker."""
+    raise ApiError(
+        "attempt_underway",
+        "Another attempt of this call is still with its worker. Nothing was asked; the "
+        "call is asked again after the wait it names.",
+        429,
+        {"attempt": 1, "retry_after_seconds": 12.0},
+        retryable=True,
+    )
+
+
+def the_call_was_accepted_already(job):
+    """A refusal of the gateway (PR-07, ruling c): the call was made and its
+    answer accepted already; paying again would buy one answer twice, and a
+    person decides."""
+    raise ApiError(
+        "result_accepted",
+        "This call was made and its answer was accepted already: nothing is paid again.",
+        429,
+        {"model_call_id": "5" * 8 + "-0000-0000-0000-000000000000"},
+        retryable=False,
     )
 
 
@@ -922,6 +983,23 @@ def test_a_job_the_budget_refuses_is_paused_until_a_person_resumes_it(
     assert broker.count(str(job.pk)) == 2
 
 
+def test_a_paused_jobs_row_holds_the_sentence_and_none_of_the_figures(
+    trip, broker, frozen, handlers
+):
+    """(ruling L8) The guard's details reach the operator's report only: the
+    row of a paused job carries the sentence a person reads, never the numbers
+    of the cap -- those belong to the budget report and the log, not to a row
+    the product shows."""
+    job = support.queued(trip, handlers(the_budget_refuses_with_its_numbers))
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+    row = support.fresh(job)
+    assert row.reason == "The budget has no room for this model call, so it was not made."
+    assert (row.error, row.error_code) == ("", "")
+    for figure in ("PROJECT_BUDGET_USD", "no_room", "1.00000000", "0.9", "0.125", "remaining"):
+        assert figure not in row.reason
+        assert figure not in row.error
+
+
 def test_a_refusal_that_may_not_be_retried_fails_the_job_once(trip, broker, frozen, handlers):
     job = support.queued(trip, handlers(the_fate_of_the_call_is_unknown))
     assert tasks.run(str(job.pk)) == FAILED
@@ -947,6 +1025,85 @@ def test_the_wait_the_provider_names_is_kept_and_is_capped(trip, broker, frozen,
     )
 
 
+@pytest.mark.parametrize(
+    "handler, code, named",
+    [
+        (the_gateway_has_no_place, "busy", 1.0),
+        (the_attempt_of_another_worker_is_out, "attempt_underway", 12.0),
+    ],
+)
+def test_a_wait_of_the_gateway_is_not_one_of_the_job_s_attempts(
+    trip, broker, frozen, handlers, handler, code, named
+):
+    """(M3) ``busy`` and ``attempt_underway`` -- the call was not made --
+    cost the job no attempt: the count the claim made is given back, the wait
+    is counted as a wait, and the job is asked again at the wait it named."""
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits, row.retryable) == (FAILED, 1, 1, True)
+    assert row.error_code == code
+    assert row.retry_after == frozen.at + timedelta(
+        seconds=min(named, settings.JOBS_RETRY_MAX_SECONDS)
+    )
+
+    # The wait passes, the job runs again, and the next wait costs no attempt.
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=30))["resumed"] == 1
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits) == (FAILED, 1, 2)
+
+    # A verdict that is not a wait starts the count of waits anew.
+    other = support.queued(trip, handlers(support.ok))
+    assert tasks.run(str(other.pk)) == SUCCEEDED
+    assert support.fresh(other).waits == 0
+
+
+def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, frozen, handlers):
+    """(M3) The waits of one job are bounded: past the bound the job pauses
+    with a sentence a person can act on, and no attempt was spent."""
+    operation = handlers(the_gateway_has_no_place)
+    job = support.queued(trip, operation)
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(30)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    row = support.fresh(job)
+    assert (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
+    assert row.waits == runner.MAX_WAITS
+    assert "busy" in row.reason and "resume the job" in row.reason
+    assert row.error == "" and row.result == {}
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
+
+
+def test_an_accepted_call_pauses_the_job_until_a_person_frees_it(trip, broker, frozen, handlers):
+    """(c) The refusal for a call that was made and accepted already pauses
+    the job: paying again would buy one answer twice, and a person decides."""
+    job = support.queued(trip, handlers(the_call_was_accepted_already))
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert (row.status, row.retryable, row.error, row.error_code) == (
+        Status.PAUSED,
+        False,
+        "",
+        "",
+    )
+    assert "accepted" in row.reason and "paid again" in row.reason
+    assert broker.count(str(job.pk)) == 1
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a person decides, not the runner
+
+
 def test_the_backoff_doubles_is_jittered_by_a_third_and_is_capped(monkeypatch):
     attempts = (1, 2, 3, 4, 5, 6, 7, 12)
     monkeypatch.setattr(clock, "uniform", lambda low, high: low)  # a third down
@@ -970,6 +1127,31 @@ def test_the_settings_of_the_waits_are_whole_positive_seconds():
     assert settings.JOBS_RETRY_BASE_SECONDS == 5 and settings.JOBS_RETRY_MAX_SECONDS == 300
     assert settings.JOBS_MAX_ATTEMPTS == 4 and settings.JOBS_LEASE_SECONDS == 60
     assert settings.JOBS_RESEND_AFTER == 120
+
+
+def test_the_wait_the_gateway_names_is_asked_with_the_jitter_of_the_runner(monkeypatch):
+    """(ruling of the second review, V7) The wait the gateway's limiter
+    invents -- ``busy`` -- is drawn with the jitter of the runner, as its
+    own backoff is: two workers refused together do not ask again in
+    lockstep. A wait the provider named is kept as it stands (PR-06), and
+    never longer than the longest wait of the runner."""
+    busy = ApiError("busy", "No place.", 429, {"retry_after_seconds": 30})
+    monkeypatch.setattr(clock, "uniform", lambda low, high: low)  # a third down
+    assert runner.asked_wait(busy) == timedelta(seconds=30 * 2 / 3)
+    monkeypatch.setattr(clock, "uniform", lambda low, high: high)  # a third up
+    assert runner.asked_wait(busy) == timedelta(seconds=30 * 4 / 3)
+    # A wait the provider named, and one that names what is left of a
+    # timeout, are kept as they stand, whatever the draw.
+    monkeypatch.setattr(clock, "uniform", lambda low, high: low)
+    named = ApiError("rate_limited", "The provider asks to wait.", 429, {"retry_after_seconds": 6})
+    assert runner.asked_wait(named) == timedelta(seconds=6)
+    underway = ApiError("attempt_underway", "Another attempt.", 429, {"retry_after_seconds": 12})
+    assert runner.asked_wait(underway) == timedelta(seconds=12)
+    endless = ApiError(
+        "rate_limited", "The provider asks to wait.", 429, {"retry_after_seconds": 10**6}
+    )
+    assert runner.asked_wait(endless) == timedelta(seconds=300)  # the cap
+    assert runner.asked_wait(ApiError("busy", "No place.", 429)) is None  # none named, none made
 
 
 def test_the_backoff_uses_the_settings(monkeypatch, settings):
