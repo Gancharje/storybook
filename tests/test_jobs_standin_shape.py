@@ -1,28 +1,150 @@
-"""The stand-in of the jobs mirrors the runner of main where the lane
-depends on it (T7, the rebase of PR-18).
-
-This checkout holds only the interface of PR-05 (``travelbook/jobs/
-interface.py``); the runner itself is main's, and nothing of ``storybook/``
-may be imported here. The three tests the round owed -- the shape of the
-services, the runner's flow with its automatic retry, and the race of a job
-with the revision -- are held against the stand-in, pinned to main's
-behaviour by literals read from ``travelbook/jobs/services.py`` and
-``travelbook/jobs/runner.py`` on ``main``. They land against the real runner
-in CI when the lane meets it.
+"""The stand-in of the jobs mirrors the runner of PR-05 where the lane
+depends on it (T7, the rebase of PR-18) -- and, the runner being on this
+base now, the shape of the services is held against BOTH: the stand-in and
+the real ``travelbook.jobs`` services, with the five assertions of the
+review. The runner's own flow with its automatic retry, and the race of a
+job with the revision, stay pinned on the stand-in: the first is the ground
+of PR-05's own tests, and the race against the real runner is the flow's
+(``tests/test_editorial_real_runner.py``).
 """
 
 from __future__ import annotations
 
+import typing
 import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
 
 from tests import jobs_standin as stands
+from tests import test_jobs_support as support
 from travelbook.core import errors
+from travelbook.jobs import services as job_services
+from travelbook.jobs import tasks
+from travelbook.jobs.models import Job, Status
 from travelbook.trips.models import Revision, Trip
 
+# The fixtures of the jobs tests (``tests/test_jobs_support``), found by pytest
+# in the namespace of this module.
+broker, handlers = support.broker, support.handlers
+
 FAILED_CODE = "provider_error"
+
+THE_SEVEN = {"queued", "running", "succeeded", "failed", "paused", "canceled", "stale"}
+
+
+class TheStandIn:
+    """The stand-in queue, asked with one surface."""
+
+    def __init__(self):
+        self.inner = stands.Queue()
+
+    def register(self, operation, handler):
+        self.inner.register(operation, handler)
+
+    def made(self, trip, operation, *, revision=None, payload=None):
+        return self.inner.enqueue(trip, operation=operation, payload=payload, revision=revision)
+
+    def run(self, job):
+        self.inner.run(job)
+        return job.status
+
+    def fresh(self, job):
+        return job
+
+    def progress(self, trip):
+        return self.inner.progress(trip)
+
+    def jobs_of(self, trip):
+        return self.inner.jobs_of(trip)
+
+    def retry(self, trip, job):
+        return self.inner.retry(trip, getattr(job, "id", job))
+
+    def pause(self, trip, job, reason="held"):
+        job.status, job.reason = stands.PAUSED, reason
+        return job
+
+    def resume(self, trip, job):
+        return self.inner.resume(trip, job.id)
+
+    def end(self, job, when):
+        job.finished_at = when
+
+    def made_at(self, job, when):
+        job.created_at = when
+
+    def tied(self, first, second):
+        """The order rows that ended together keep: the making order, as
+        main's ``pk`` is (the stand-in carries the sequence beside it)."""
+        return [str(first.id), str(second.id)]
+
+    def revise(self, trip, number):
+        self.inner.revision_advanced(trip, number)
+
+    statuses = stands.STATUSES
+
+
+class TheRunner:
+    """The real services of PR-05, asked with the same surface: the rows of
+    the database, the registry of the process, and the runner's own
+    ``tasks.run``."""
+
+    def register(self, operation, handler):
+        from travelbook.jobs import registry as module
+
+        module.register(operation, handler)
+
+    def made(self, trip, operation, *, revision=None, payload=None):
+        return job_services.enqueue(trip, operation=operation, payload=payload, revision=revision)
+
+    def run(self, job):
+        tasks.run(str(job.id))
+        return self.fresh(job).status
+
+    def fresh(self, job):
+        return Job.objects.get(pk=job.pk)
+
+    def progress(self, trip):
+        return job_services.progress(trip)
+
+    def jobs_of(self, trip):
+        return job_services.jobs_of(trip)
+
+    def retry(self, trip, job):
+        return job_services.retry(trip, str(getattr(job, "pk", job)))
+
+    def pause(self, trip, job, reason="held"):
+        return job_services.pause(trip, str(job.pk), reason)
+
+    def resume(self, trip, job):
+        return job_services.resume(trip, str(job.pk))
+
+    def end(self, job, when):
+        Job.objects.filter(pk=job.pk).update(finished_at=when)
+
+    def made_at(self, job, when):
+        Job.objects.filter(pk=job.pk).update(created_at=when)
+
+    def tied(self, first, second):
+        """The order rows that ended together keep: this base's ``pk`` is a
+        uuid, and the SQL keeps its own order; on main the ``pk`` is the
+        order of the making, which the stand-in mirrors."""
+        return sorted([str(first.id), str(second.id)])
+
+    def revise(self, trip, number):
+        job_services.revision_advanced(trip, number)
+
+    statuses: typing.ClassVar[list[str]] = list(Status.values)
+
+
+@pytest.fixture(params=["stand-in", "runner"])
+def both(request, db):
+    """The same five assertions of the review, against the stand-in and
+    against the real services of PR-05."""
+    if request.param == "stand-in":
+        return TheStandIn()
+    return TheRunner()
 
 
 @pytest.fixture
@@ -62,57 +184,88 @@ def a_refusal() -> errors.ApiError:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_standin_mirrors_main_where_the_lane_depends_on_it(trip, stranger):
-    """The report of ``progress`` is ordered as main's is -- running by
-    ``started_at`` and id, failed by newest ``finished_at`` with rows that
-    ended together in the order of their ids (main's ``-finished_at, pk``) --
-    and ``retry`` refuses the way main refuses: another trip's job, or no job
-    at all, is 404; a paused one is 409 (it is resumed); one of a revision
-    the trip left is 409. ``revision_advanced`` stales what still waits --
-    queued, paused, a failure that waited to be asked again -- and leaves a
-    running job alone: it ends stale by the fence of the runner."""
-    queue = stands.Queue()
+def test_the_shape_of_the_services_is_one_shape(both, trip, stranger, broker, handlers):
+    """The five assertions of the review (E4), against the stand-in and the
+    real services of PR-05 alike: ``progress`` answers its four keys and
+    nothing more; the jobs are newest first, and rows that ended together
+    keep the order they were made in (the ``pk``); a stale job holds its
+    key, and its retry is accepted while its revision is in force; the
+    paused state is kept for the person -- the retry refuses it, the resume
+    of the runner moves it; and the names of the statuses are the seven of
+    the runner."""
+    both.register("shape_ok", lambda _job: {"done": True})
+    both.register("shape_down", lambda _job: (_ for _ in ()).throw(a_failure()))
 
-    def ok(job):
-        return {}
+    # The names of the statuses (E4): the seven the runner spells.
+    assert set(both.statuses) == THE_SEVEN
 
-    def down(job):
-        raise a_failure()
-
-    queue.register("l5_plan", ok)
-    queue.register("l5_write", down)
-    first, _ = queue.enqueue(trip, operation="l5_write", payload={"unit": "u01"}, revision=1)
-    second, _ = queue.enqueue(trip, operation="l5_write", payload={"unit": "u02"}, revision=1)
-    queue.run(first)
-    queue.run(second)  # attempt 1 of the failing handler
+    first, _ = both.made(trip, "shape_down", revision=1, payload={"unit": "u01"})
+    second, _ = both.made(trip, "shape_down", revision=1, payload={"unit": "u02"})
+    # The moments are the test's, not the clock's: the second was made later.
+    both.made_at(first, "2026-12-09T10:00:00.000000Z")
+    both.made_at(second, "2026-12-09T10:00:01.000000Z")
+    assert both.run(first) == "failed"
+    assert both.run(second) == "failed"
     # The moments are the test's, not the clock's: the second ended later.
-    first.finished_at = "2026-12-09T10:00:00.000000Z"
-    second.finished_at = "2026-12-09T10:00:01.000000Z"
-    report = queue.progress(trip)
-    assert [row["id"] for row in report["failed"]] == [str(second.id), str(first.id)]
+    both.end(first, "2026-12-09T10:00:00.000000Z")
+    both.end(second, "2026-12-09T10:00:01.000000Z")
+    report = both.progress(trip)
+    # The shape of the report (E4): the four keys of the runner, no payload,
+    # no result, nothing else.
+    assert set(report) == {"revision", "counts", "running", "failed", "latest"}
     assert report["counts"]["failed"] == 2 and report["failed"][0]["retryable"] is True
+    # Newest first (E4).
+    assert [row["id"] for row in report["failed"]] == [str(second.id), str(first.id)]
+    assert [row["id"] for row in both.jobs_of(trip)][:2] == [str(second.id), str(first.id)]
+    # Rows that ended together keep the order of their ``pk``: the making
+    # order where the pk is one (main's, mirrored by the stand-in's
+    # sequence), the pk's own where it is a uuid (this base).
+    both.end(first, "2026-12-09T10:00:01.000000Z")
+    again = both.progress(trip)
+    assert [row["id"] for row in again["failed"]] == both.tied(first, second)
 
-    # Rows that ended together keep the order of their ids (main's ``pk``).
-    second.finished_at = first.finished_at
-    again = queue.progress(trip)
-    assert [row["id"] for row in again["failed"]] == [str(first.id), str(second.id)]
+    # A stale job holds its key (E4/E1): the enqueue answers it as it is,
+    # and the retry accepts a stale writer of the revision in force.
+    both.register(
+        "shape_stale",
+        lambda _job: (_ for _ in ()).throw(
+            errors.conflict("what it made cannot be written"),
+        ),
+    )
+    third, made = both.made(trip, "shape_stale", revision=1)
+    assert made is True
+    assert both.run(third) == "stale"
+    once_more, made = both.made(trip, "shape_stale", revision=1)
+    assert (once_more.id, made) == (third.id, False)
+    retried = both.retry(trip, third)
+    assert retried.status == "queued"
+
+    # The paused state (E4): the runner keeps the job for the person; the
+    # retry refuses it (it is resumed); the resume queues it again.
+    fourth, _ = both.made(trip, "shape_ok", revision=1)
+    both.pause(trip, fourth, "The budget has no room for this model call.")
+    assert both.progress(trip)["counts"]["paused"] == 1
+    with pytest.raises(errors.ApiError) as caught:
+        both.retry(trip, fourth)
+    assert caught.value.status == 409
+    assert both.resume(trip, fourth).status == "queued"
 
     # No job at all is 404, and so is a job of another trip (main's ``_locked``).
     other = trips_of(stranger)
     with pytest.raises(errors.ApiError) as caught:
-        queue.retry(trip, uuid.uuid4())
+        both.retry(trip, uuid.uuid4())
     assert (caught.value.status, caught.value.code) == (404, "not_found")
     with pytest.raises(errors.ApiError) as caught:
-        queue.retry(other, first.id)
+        both.retry(other, first)
     assert caught.value.status == 404
 
-    # ``revision_advanced`` leaves the running row alone; the waiting failure
-    # and a queued job of the older revision go stale.
-    third, _ = queue.enqueue(trip, operation="l5_plan", revision=1)
-    first.status = stands.RUNNING  # a job that runs while the revision moves
-    queue.revision_advanced(trip, 2)
-    assert first.status == stands.RUNNING
-    assert {job.status for job in (second, third)} == {stands.STALE}
+    # The revision moves: what still waits for the older revision goes
+    # stale -- a failure that waited and a queued one alike.
+    left_behind, _ = both.made(trip, "shape_ok", revision=1)
+    next_revision(trip)
+    both.revise(trip, trip.current_revision)
+    assert both.fresh(first).status == "stale"
+    assert both.fresh(left_behind).status == "stale"
 
 
 def trips_of(owner):
