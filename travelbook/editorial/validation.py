@@ -33,12 +33,17 @@ chronology. That is the review of L5 (PR-18) and the human gate.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from travelbook.catalog import registry
-from travelbook.contracts.checks import EVIDENCE_KINDS, envelope_problems, members
+from travelbook.contracts.checks import (
+    EVIDENCE_KINDS,
+    envelope_problems,
+    members,
+    named,
+    unstorable,
+)
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.contracts.reading import Reader
 from travelbook.core.refs import KINDS, RESERVED, LocalIds, Ref
@@ -65,8 +70,8 @@ CARRIED_KINDS = (
 _HOW = {
     "asset": "an available visual request of the unit has to show it",
     "object": "an available visual request of the unit has to show it",
-    "memory": "the unit has to be scoped to it, or one of its text specs has to cite it, "
-    "and the unit has to have a text",
+    "memory": "the unit has to be scoped to it, or one of its texts has to cite it or be "
+    "about it, and the unit has to have a text",
     "claim": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "observation": "a unit or one of its texts has to cite it, and the unit has to have a text",
     "answer": "a unit or one of its texts has to cite it, and the unit has to have a text",
@@ -190,6 +195,9 @@ class _Use:
     # What only the text specs of the unit cite: a story is carried by a
     # text that is about it, not by a name in the unit's own sources.
     text_cited: frozenset[Ref]
+    # What the text specs of the unit are about: a story is carried by a
+    # text whose subject or scope it is, as well.
+    about: frozenset[Ref]
     shows: frozenset[Ref]
     visuals: tuple[Ref, ...]
     has_text: bool
@@ -197,13 +205,13 @@ class _Use:
 
 def _carries(ref: Ref, use: _Use) -> bool:
     """Whether a unit carries a protected reference. A hero is carried by an
-    available request whose subject it is; a story by a unit scoped to it or
-    by a text spec that cites it."""
+    available request whose subject it is; a story by a unit scoped to it,
+    or by a text spec that cites it or is about it."""
     kind = ref.kind
     if kind in ("asset", "object"):
         return ref in use.shows
     if kind == "memory":
-        return (use.scope == ref or ref in use.text_cited) and use.has_text
+        return (use.scope == ref or ref in use.text_cited or ref in use.about) and use.has_text
     if kind in ("topic", "funnel"):
         return use.scope == ref
     if kind in ("answer", "observation", "claim"):
@@ -237,23 +245,25 @@ def _layout_in_text(plain: dict) -> list[Problem]:
 
 
 def _control_in_prose(plain: dict) -> list[Problem]:
-    """A control character in a prose field: refused here, with its path,
-    because the database would refuse the insert after the call was paid."""
+    """A character the records cannot keep as it was typed: refused here,
+    with its path, because the database would refuse the insert after the
+    call was paid. The shared rule of the contracts decides what cannot be
+    kept: a line break a record keeps is prose, and so is the zero-width
+    joiner of a family emoji; a lone surrogate and a bidirectional control
+    are not."""
     found = []
     for key, value, where, _container, _draft in members(plain):
         if key not in _PROSE or not isinstance(value, str):
             continue
-        for char in value:
-            if unicodedata.category(char) == "Cc":
-                found.append(
-                    Problem(
-                        where,
-                        "text",
-                        f"the text holds a control character (U+{ord(char):04X}); "
-                        "a plan is written in plain prose",
-                    )
+        if (character := unstorable(value)) is not None:
+            found.append(
+                Problem(
+                    where,
+                    "text",
+                    f"the text holds {named(character)}, which the records cannot keep "
+                    "as it was typed; a plan is written in plain prose",
                 )
-                break  # one problem per field names the first of them
+            )
     return found
 
 
@@ -342,7 +352,10 @@ def read_plan(
         ``Reader``. Anything else is new and refused here: the plan may name
         only what it was given. A reference the user excluded is refused
         wherever the plan uses it; where the plan only says it left the
-        candidate out (``left_out``), it is given back as it is."""
+        candidate out (``left_out``), it is given back as it is. A record
+        whose owner refused it is named in the manifest the model was given
+        (``omitted``), and so may be named where the plan says it left the
+        candidate out -- and nowhere else."""
         try:
             ref = Ref.parse(value)
         except ValueError:
@@ -352,6 +365,8 @@ def read_plan(
                 if left_out:
                     return ref
                 problems.add(at, "excluded", f"{ref} was excluded by the user and is not used")
+            elif left_out and ref in view.omitted:
+                return ref
             else:
                 problems.add(
                     at,
@@ -372,6 +387,9 @@ def read_plan(
     # Every unit is declared before anything is read, so that a unit scoped
     # to a later one is told apart from one that does not exist.
     declared: dict[Ref, int] = {}
+    # The local ids the plan has declared, in their canonical spelling: two
+    # spellings of one id are one declaration twice.
+    seen_ids: dict[Ref, int] = {}
     refs: list[Ref] = []
     for index, unit in enumerate(plain["units"]):
         own = _local_ref(unit["local_id"])
@@ -382,6 +400,18 @@ def read_plan(
                 f"local ID {unit['local_id']!r} is the ID of a record the input supplies",
             )
         refs.append((canonical or {}).get(unit["local_id"], own))
+        if own in seen_ids:
+            # One id in two spellings is one unit declared twice: a problem
+            # at the second declaration, refused with the plan -- never an
+            # error of the host after the call was paid.
+            problems.add(
+                f"$.units[{index}].local_id",
+                "duplicate_local_id",
+                f"local ID {unit['local_id']!r} is declared twice: unit "
+                f"{seen_ids[own]} declares it as well",
+            )
+            continue
+        seen_ids[own] = index
         local.declare("unit", own.id, refs[-1])
         declared[refs[-1]] = index
 
@@ -433,6 +463,7 @@ def read_plan(
         texts = []
         cited = set(sources)
         text_cited: set[Ref] = set()
+        about: set[Ref] = set()
         for position, text in enumerate(unit["texts"]):
             place = f"{at}.texts[{position}]"
             subject = of_the_plan(
@@ -464,6 +495,7 @@ def read_plan(
                         purpose=text["purpose"],
                     )
                 )
+                about.update((subject, text_scope))
         units.append(
             Unit(
                 local_id=unit["local_id"],
@@ -484,6 +516,7 @@ def read_plan(
                 scope=scope,
                 cited=frozenset(cited),
                 text_cited=frozenset(text_cited),
+                about=frozenset(about),
                 shows=frozenset().union(*(view.shows[ref] for ref in visuals if ref in view.shows)),
                 visuals=tuple(visuals),
                 has_text=bool(texts),

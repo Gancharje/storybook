@@ -16,6 +16,7 @@ owner to refuse registers its own answer over it.
 
 import copy
 import json
+import logging
 import threading
 import uuid
 from types import SimpleNamespace
@@ -440,6 +441,31 @@ def test_plans_of_another_revision_are_not_superseded(trip):
     assert first.superseded_by.count() == 0
 
 
+def test_the_current_plan_is_read_without_a_lock(trip):
+    """A read takes nothing: one query per read, no ``FOR UPDATE`` -- the row
+    of the trip is never held for asking which plan is current."""
+    only = apply(trip, handoff.example("l5_plan"))
+    with CaptureQueriesContext(connection) as captured:
+        assert services.current_plan(trip) == only
+        assert services.current_plan(trip, revision=only.revision.number) == only
+    assert len(captured) == 2, [query["sql"][:90] for query in captured.captured_queries]
+    assert all("for update" not in query["sql"].lower() for query in captured.captured_queries)
+
+
+def test_the_current_plan_of_an_inactive_trip_is_none(trip):
+    """The plans of a deleted trip are history: a read of what is gone
+    answers None -- 404 by the rule of inaccessible objects, never 409 -- and
+    the instance the caller holds cannot make a stale plan current."""
+    apply(trip, handoff.example("l5_plan"))
+    next_revision(trip)
+    stale = EditorialPlan.objects.order_by("number").first()
+    Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
+    trip.current_revision = 1  # what a caller may believe, from memory
+    assert services.current_plan(trip) is None
+    assert services.current_plan(trip, revision=1) is None
+    assert stale.title == SPARSE_PLAN  # the row is there; nothing hands it back as current
+
+
 # --- Refused -----------------------------------------------------------------------
 
 
@@ -466,9 +492,18 @@ def test_a_plan_made_for_an_earlier_revision_is_refused(trip):
 
 
 def test_a_plan_for_a_deleted_trip_is_refused(trip):
+    """The service refuses on its own, whatever the handler checked: the
+    runner may reach it directly. Nothing is stored."""
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1))
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     with pytest.raises(ApiError) as caught:
-        apply(trip, handoff.example("l5_plan"))
+        services.apply_plan(
+            trip,
+            handoff.example("l5_plan"),
+            source=source,
+            model_call_id=CALL,
+            expected_revision=1,
+        )
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert EditorialPlan.objects.count() == 0
 
@@ -532,9 +567,139 @@ def test_a_snapshot_made_for_another_trip_or_revision_stores_nothing(trip):
             )
         error = refusal_caught.value
         assert (error.code, error.status) == ("invalid_input", 422), error.payload()
-        assert error.details["expected"] == {"trip_id": str(trip.pk), "revision": 1}
+        # The error says which revision the snapshot named; it names no trip
+        # id -- the caller knows the trip it asked for.
+        assert "trip" not in json.dumps(error.details)
+        assert error.details["expected_revision"] == 1
         assert EditorialPlan.objects.count() == 0
         assert NarrativeUnit.objects.count() == NarrativeText.objects.count() == 0
+
+
+def test_make_plan_refuses_an_unstamped_snapshot_before_the_model_is_asked(trip):
+    """The stamp is checked before the call as well: an input whose snapshot
+    names nothing is refused without asking the model."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    source = build_input(Snapshot(sparse()))
+    with pytest.raises(ApiError) as caught:
+        services.make_plan(trip, source, completer, expected_revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["revision"] is None
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_the_stamp_error_of_a_revision_only_mismatch_says_what_it_was(trip):
+    """A snapshot stamped for another revision, of the right trip: the
+    message says it was not built for the trip and revision of this plan,
+    and the two revisions are named."""
+    source = build_input(Snapshot(sparse(), trip_id=trip.pk, revision=2))
+    with pytest.raises(ApiError) as caught:
+        services.apply_plan(
+            trip,
+            handoff.example("l5_plan"),
+            source=source,
+            model_call_id=CALL,
+            expected_revision=1,
+        )
+    assert caught.value.message == (
+        "The snapshot was not built for the trip and revision of this plan."
+    )
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+
+
+def test_a_local_id_in_two_spellings_is_refused_by_the_service(trip):
+    """The service refuses on its own road what the validators refuse: one
+    local id declared twice, in two spellings, is a problem at the second
+    declaration, and nothing is stored."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+    plan = rich_plan()
+    plan["units"][1]["local_id"] = str(uuid.UUID(hex_id))
+    plan["units"][1]["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+    plan["units"][4]["local_id"] = hex_id
+
+    problems = refused(
+        services.apply_plan,
+        trip,
+        plan,
+        source=build_input(Snapshot(rich(), trip_id=trip.pk, revision=1)),
+        model_call_id=CALL,
+        expected_revision=1,
+    )
+    assert codes(problems) == [("$.units[4].local_id", "duplicate_local_id")]
+    assert EditorialPlan.objects.count() == 0
+    assert NarrativeUnit.objects.count() == 0
+
+
+def test_an_omitted_record_may_be_named_in_the_exclusions_of_a_manifest(trip, registry):
+    """What the manifest shows may be named: the references the owners
+    refused are named in it, and the plan may say it left them out. In the
+    text of a unit the same reference is refused as before."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "m02")
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", gone)
+    unprotected = a_large_snapshot() | {"protected_refs": ["asset:p03"]}
+    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
+    assert view.omitted == {Ref("memory", "m02")}
+    source = build_input(view, budget=half_of(unprotected))
+    assert source.input_mode == "manifest"
+
+    plan = rich_plan()
+    # The story is named in the plan of the fixture wherever it stands: the
+    # unit is scoped to it and its text is about it. What the owners refused
+    # may be named only where the plan says it left the candidate out, so
+    # the unit reads elsewhere first.
+    turn = plan["units"][2]
+    turn["scope_ref"] = "topic:food"
+    turn["texts"][0]["subject_ref"] = "topic:food"
+    turn["texts"][0]["scope_ref"] = "topic:food"
+    turn["protected_refs"] = []
+    plan["exclusions"].append({"ref": "memory:m02", "reason": "История вне книги."})
+    assert source.problems(plan) == []
+    stored = services.apply_plan(trip, plan, source=source, model_call_id=CALL, expected_revision=1)
+    assert {"ref": "memory:m02", "reason": "История вне книги."} in stored.exclusions
+
+    cited_plan = copy.deepcopy(plan)
+    cited_plan["units"][1]["source_refs"].append("memory:m02")
+    assert [problem.code for problem in source.problems(cited_plan)] == ["new_ref"]
+
+    scoped_plan = copy.deepcopy(plan)
+    scoped_plan["units"][2]["scope_ref"] = "memory:m02"
+    assert [problem.code for problem in source.problems(scoped_plan)] == ["new_ref"]
+
+
+def test_a_redelivery_with_another_input_answers_the_plan_of_the_job(trip):
+    """The job is the identity of the plan: a redelivery whose input hashes
+    differently is answered with the plan the job made, and nothing new is
+    stored or paid."""
+    job = stand_in_job(trip)
+    first = services.apply_plan(
+        trip,
+        handoff.example("l5_plan"),
+        source=build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)),
+        model_call_id=CALL,
+        expected_revision=1,
+        job_id=job.id,
+    )
+    other = build_input(
+        Snapshot(sparse() | {"editorial_preferences": ["Тон суше"]}, trip_id=trip.pk, revision=1)
+    )
+    assert (
+        other.input_hash != build_input(Snapshot(sparse(), trip_id=trip.pk, revision=1)).input_hash
+    )
+    second = services.apply_plan(
+        trip,
+        handoff.example("l5_plan"),
+        source=other,
+        model_call_id=uuid.uuid4(),
+        expected_revision=1,
+        job_id=job.id,
+    )
+    assert second == first
+    assert EditorialPlan.objects.count() == 1
+    assert NarrativeUnit.objects.count() == 2
 
 
 def test_one_model_call_makes_one_plan(trip, owners):
@@ -974,37 +1139,143 @@ def test_the_handler_refuses_a_snapshot_no_plan_can_satisfy_before_the_model_is_
     assert EditorialPlan.objects.count() == 0
 
 
-def test_a_record_its_owner_reports_inactive_or_foreign_is_not_usable_nor_sent(trip, registry):
-    """The owners are asked about the records of the kinds they answer for:
-    one that is inactive, or that belongs to another trip, is not usable and
-    is not sent. A kind without an owner is left as it is. The story is left
-    unprotected here: a protected record the owner refuses is the refusal of
-    the next test."""
+def test_a_record_its_owner_reports_inactive_is_left_out_and_recorded(trip, registry, caplog):
+    """The two verdicts of an owner are told apart. A record that is no
+    longer in force is left out of what is sent, and the omission is
+    recorded: the count per kind and the references in the compaction of the
+    input, and one warning line in the log that names kinds and counts and
+    never a text. A kind without an owner is left as it is. The story is
+    left unprotected here: a protected record the owner refuses is the
+    refusal of the next test."""
     unprotected = rich() | {"protected_refs": ["asset:p03"]}
 
     def gone(trip_id, ref_id):
-        return Target(SimpleNamespace(ref=ref_id), 1, False)  # inactive
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "m02")  # m02 inactive
 
     registry._resolvers.pop("memory", None)
     registry.register("memory", gone)
     view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
-    assert Ref("memory", "m01") not in view.usable
+    assert view.omitted == {Ref("memory", "m02")}
+    assert Ref("memory", "m01") in view.usable
     assert Ref("memory", "m02") not in view.usable
-    assert [item["memory_ref"] for item in view.data["memories"]] == []
-    assert "memory:m0" not in json.dumps(view.data)
+    assert [item["memory_ref"] for item in view.data["memories"]] == ["memory:m01"]
     # A kind without an owner is left as it is.
     assert Ref("asset", "p03") in view.usable
     assert "asset:p03" in json.dumps(view.data)
+
+    source = build_input(view)
+    assert source.compaction["omitted"] == {"memory": 1}
+    assert source.compaction["omitted_refs"] == ["memory:m02"]
+    before = len(caplog.records)
+    with caplog.at_level(logging.WARNING, logger="travelbook.editorial.snapshot"):
+        build_input(Snapshot(unprotected, trip_id=trip.pk, revision=1))
+    warnings = caplog.records[before:]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert "memory 1" in warnings[0].getMessage()
+    assert "m02" not in warnings[0].getMessage() and "memory:m" not in warnings[0].getMessage()
+
+
+def test_a_record_of_another_trip_refuses_the_job(trip, registry):
+    """A record that belongs to another trip, or none at all: the snapshot is
+    not of this trip, and the job is refused with the reference named --
+    before anything is built or asked."""
 
     def stranger(trip_id, ref_id):
         return None if ref_id == "m02" else Target(SimpleNamespace(ref=ref_id), 1, True)
 
     registry._resolvers.pop("memory", None)
     registry.register("memory", stranger)
-    view = Snapshot(unprotected, trip_id=trip.pk, revision=1)
-    assert Ref("memory", "m01") in view.usable
-    assert Ref("memory", "m02") not in view.usable
-    assert [item["memory_ref"] for item in view.data["memories"]] == ["memory:m01"]
+    with pytest.raises(ApiError) as caught:
+        Snapshot(rich() | {"protected_refs": ["asset:p03"]}, trip_id=trip.pk, revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    problems = caught.value.details["problems"]
+    assert [(problem["path"], problem["code"]) for problem in problems] == [("$", "ref")]
+    assert "memory:m02 is not a record of this trip" in problems[0]["message"]
+
+
+def test_the_message_of_a_protected_record_the_owner_refuses_says_so(trip, registry):
+    """A protected record that is no longer in force is not "missing": the
+    message says its owner refuses it."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "m02")
+
+    registry._resolvers.pop("memory", None)
+    registry.register("memory", gone)
+    with pytest.raises(ApiError) as caught:
+        Snapshot(rich(), trip_id=trip.pk, revision=1)
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    problems = caught.value.details["problems"]
+    assert [(problem["path"], problem["code"]) for problem in problems] == [
+        ("$.protected_refs", "ref")
+    ]
+    assert problems[0]["message"].startswith(
+        "memory:m02 is protected by the user and its owner refuses it"
+    )
+
+
+def test_an_excluded_request_shows_nothing(trip, registry):
+    """The request the user excluded is not available: it shows nothing --
+    and a hero whose only request is excluded is left without a request that
+    carries him, so the snapshot is refused before the model is asked."""
+    without_header = rich() | {"excluded_refs": ["request:header_streets"]}
+    view = Snapshot(without_header)
+    assert Ref("request", "header_streets") not in view.shows
+    assert Ref("request", "hero_streets") in view.shows
+
+    excluded = sparse() | {"excluded_refs": ["request:hero"]}
+    completer = Completer(handoff.example("l5_plan"), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: excluded)(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert completer.asked == []
+
+
+def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
+    """The records of the trip context are answers, and the owners are asked
+    about them as well: one that is no longer in force is left out of what
+    is sent, frame and all. The fixture plan names the refused answer, so
+    the job ends refused after the call -- what the test reads is what was
+    sent."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "t01")
+
+    registry._resolvers.pop("answer", None)
+    registry.register("answer", gone)
+    asked = []
+
+    def recorder(prompt, *_args, **_kwargs):
+        asked.append(prompt)
+        return Answer(data=rich_plan(), model_call_id=uuid.uuid4(), usage={}, cost_usd=None)
+
+    with pytest.raises(ApiError):
+        plan_handler(recorder, lambda *_: rich())(stand_in_job(trip))
+    (prompt,) = asked
+    sent = json.loads(prompt.user)
+    assert sent["trip_context"] == []
+    assert "answer:t01" not in prompt.user and "Ехали на четыре дня" not in prompt.user
+
+
+def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, registry):
+    """The trip context is a list of answer rows; a shape the omission
+    cannot read leaves the refused record standing in it, and the snapshot
+    is refused rather than sent."""
+
+    def gone(trip_id, ref_id):
+        return Target(SimpleNamespace(ref=ref_id), 1, ref_id != "t01")
+
+    registry._resolvers.pop("answer", None)
+    registry.register("answer", gone)
+    shaped = rich() | {"trip_context": {"answer_ref": "answer:t01", "text": "Ехали на четыре дня."}}
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: shaped)(stand_in_job(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["path"] == "$.trip_context"
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
 
 
 @pytest.mark.django_db(transaction=True)

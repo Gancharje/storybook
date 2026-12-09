@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -122,7 +123,18 @@ def _cut(value: Any, cut: int, cut_texts: list) -> Any:
     return value
 
 
-def _compact_input(view: Snapshot, complete: str, budget: int) -> tuple[str, dict]:
+def _omission(view: Snapshot) -> dict:
+    """What the owners refused and the snapshot left out: the count per kind
+    and the references, as the compaction of the plan records it."""
+    if not view.omitted:
+        return {}
+    return {
+        "omitted": dict(sorted(Counter(ref.kind for ref in view.omitted).items())),
+        "omitted_refs": sorted(str(ref) for ref in view.omitted),
+    }
+
+
+def _compact_input(view: Snapshot, complete: str, budget: int, omitted: dict) -> tuple[str, dict]:
     """The compact manifest of a snapshot that does not fit the bound, and
     what was cut to make it."""
     for whole in (view.protected_records, frozenset()):
@@ -150,6 +162,7 @@ def _compact_input(view: Snapshot, complete: str, budget: int) -> tuple[str, dic
                     "beginning": "the first characters of a long text",
                     "total_chars": "the length of the whole text",
                 },
+                **omitted,
             }
             user = _dumps({"compact": facts, "snapshot": body})
             if len(user) <= budget:
@@ -178,7 +191,9 @@ class PlanInput:
     # SHA-256 of the user message: of what was sent as data.
     input_hash: str
     input_mode: str
-    # What the compact input cut; None when the snapshot was sent complete.
+    # In manifest mode, what the compact input cut; the records the owners
+    # refused and the snapshot left out, in either mode; None when the
+    # snapshot was sent complete and nothing was omitted.
     compaction: dict | None
 
     def prompt(self) -> Prompt:
@@ -204,10 +219,11 @@ def build_input(snapshot: Mapping | Snapshot, *, budget: int = INPUT_CHAR_BUDGET
         raise ValueError("the input bound is a positive number of characters")
     view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
     complete = _dumps(_sent(view))
+    omitted = _omission(view)
     if len(complete) <= budget:
-        user, mode, compaction = complete, InputMode.COMPLETE, None
+        user, mode, compaction = complete, InputMode.COMPLETE, (omitted or None)
     else:
-        user, compaction = _compact_input(view, complete, budget)
+        user, compaction = _compact_input(view, complete, budget, omitted)
         mode = InputMode.MANIFEST
     return PlanInput(
         system=system_text(),

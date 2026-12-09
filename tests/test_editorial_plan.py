@@ -259,31 +259,85 @@ def test_a_snapshot_that_is_not_an_object_is_refused():
 
 
 @pytest.mark.parametrize(
-    "value",
+    ("key", "value"),
     [
-        "/home/user/photo.jpg",
-        "C:\\Users\\anyone\\p.jpg",
-        "C:/Users/anyone/p.jpg",
-        "https://example.test/photo.jpg",
-        "ftp://host.example/file",
-        "\\\\server\\share\\p.jpg",
+        ("media_path", "/home/user/photo.jpg"),
+        ("media_path", "C:\\Users\\anyone\\p.jpg"),
+        ("storage_url", "https://example.test/photo.jpg"),
+        ("storage_key", "ftp://host.example/file"),
+        ("answer_path", "\\\\server\\share\\p.jpg"),
     ],
 )
-def test_a_value_that_looks_like_a_path_or_a_url_is_refused(value):
+def test_an_address_under_a_key_that_names_something_is_refused(key, value):
+    """The keys of the builder that name a reference, a key, a path or an
+    address never hold a free text of the person: an address under one of
+    them is refused with its path."""
     problems = refused_snapshot(
-        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=value))
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update({key: value}))
+    )
+    assert problems == [
+        {
+            "path": f"$.photo_descriptions[0].{key}",
+            "code": "value",
+            "message": f"{key} carries an address: the snapshot carries data, not addresses",
+        }
+    ]
+
+
+def test_a_value_shaped_like_a_key_of_the_private_storage_is_refused():
+    """Whatever the key says, a value with the grammar of a storage key is an
+    address of a file: refused before anything is paid for."""
+    shaped = f"{uuid.uuid4()}/photos/{uuid.uuid4()}.jpg"
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(note=shaped))
     )
     assert problems == [
         {
             "path": "$.photo_descriptions[0].note",
             "code": "value",
-            "message": "note looks like a file path or a URL: the snapshot carries "
-            "data, not addresses",
+            "message": "note is shaped like a key of the private storage: the snapshot "
+            "carries data, not addresses of files",
         }
     ]
 
 
-def test_what_is_not_a_path_or_a_url_is_left_alone():
+def test_a_list_of_key_shaped_strings_is_refused_at_the_item():
+    """The direct items of a list are checked where they stand: keys of the
+    private storage are refused under any key, and addresses under the keys
+    that name something, each with its index in the path."""
+    shaped = f"{uuid.uuid4()}/proxy/{uuid.uuid4()}.jpg"
+    problems = refused_snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(notes=[shaped]))
+    )
+    assert [(problem["path"], problem["code"]) for problem in problems] == [
+        ("$.photo_descriptions[0].notes[0]", "value")
+    ]
+    assert "is shaped like a key of the private storage" in problems[0]["message"]
+
+    paths = mutated(
+        sparse(),
+        lambda s: s["photo_descriptions"][0].update(paths=["/x.jpg", "улица вечером"]),
+    )
+    problems = refused_snapshot(paths)
+    assert [(problem["path"], problem["code"]) for problem in problems] == [
+        ("$.photo_descriptions[0].paths[0]", "value")
+    ]
+    assert "carries an address" in problems[0]["message"]
+
+
+def test_the_text_of_an_answer_holding_an_address_is_left_alone():
+    """The free text of the person is not refused for its shape: an answer
+    that mentions a page is read as it was written."""
+    talking = mutated(
+        sparse(),
+        lambda s: s["raw_answers"][0].update(text="Смотрите: https://example.test/дорога"),
+    )
+    view = Snapshot(talking)
+    assert Ref("answer", "a01") in view.usable
+    assert "https://example.test/дорога" in json.dumps(view.data, ensure_ascii=False)
+
+
+def test_what_is_not_an_address_is_left_alone():
     def notes(s):
         s["photo_descriptions"][0]["note"] = "и/или в 10:30, ответ а03"
         s["editorial_preferences"] = ["Тон сдержанный", "a=b"]
@@ -484,7 +538,10 @@ def test_a_protected_hero_that_is_marked_but_not_shown_is_refused():
 
 def test_a_protected_story_marked_by_a_unit_that_does_not_carry_it_is_refused():
     def elsewhere(plan):
-        unit(plan, "turn")["scope_ref"] = "topic:food"
+        turn = unit(plan, "turn")
+        turn["scope_ref"] = "topic:food"
+        turn["texts"][0]["subject_ref"] = "topic:food"
+        turn["texts"][0]["scope_ref"] = "topic:food"
 
     assert codes(plan_problems(mutated(rich_plan(), elsewhere), rich())) == [
         ("$.units[2].protected_refs[0]", "protected")
@@ -496,6 +553,33 @@ def test_a_protected_story_marked_by_a_unit_that_does_not_carry_it_is_refused():
     assert codes(plan_problems(mutated(rich_plan(), mute), rich())) == [
         ("$.units[2].protected_refs[0]", "protected")
     ]
+
+
+def test_a_protected_story_is_carried_by_a_text_that_is_about_it():
+    """A text whose subject or scope is the protected story carries it, even
+    when the unit itself is scoped elsewhere and no text cites the story."""
+
+    def about_it(plan):
+        turn = unit(plan, "turn")
+        turn["scope_ref"] = "topic:food"
+
+    assert plan_problems(mutated(rich_plan(), about_it), rich()) == []
+
+
+def test_a_local_id_declared_twice_in_two_spellings_is_a_problem_at_the_second():
+    """One id in two spellings is one unit declared twice: a problem at the
+    second declaration, refused with the plan -- never an error of the host
+    after the call was paid."""
+    hex_id = "5301E5C3ABCD4E2F8901A2B3C4D5E6F7"
+
+    def twice(plan):
+        food = unit(plan, "food")
+        food["local_id"] = f"unit:{uuid.UUID(hex_id)}".partition(":")[2]
+        food["texts"][1]["scope_ref"] = f"unit:{uuid.UUID(hex_id)}"
+        unit(plan, "vendor")["local_id"] = hex_id
+
+    problems = plan_problems(mutated(rich_plan(), twice), rich())
+    assert codes(problems) == [("$.units[4].local_id", "duplicate_local_id")]
 
 
 def test_a_protected_hero_the_user_excluded_is_no_longer_required():
@@ -903,6 +987,38 @@ def test_a_control_character_in_prose_is_refused_with_its_path():
     assert codes(plan_problems(mutated(rich_plan(), nul_reason), rich())) == [
         ("$.exclusions[0].reason", "text")
     ]
+
+
+def test_what_the_records_keep_is_prose():
+    """The shared rule of the contracts decides what is refused: the line
+    breaks a record keeps are prose, and so is the zero-width joiner of a
+    family emoji; a lone surrogate and a bidirectional control, which can
+    make text read other than it is, are refused with the path and the code
+    point."""
+
+    def multiline(plan):
+        plan["concept"] = "Первая строка.\nВторая строка."
+
+    assert plan_problems(mutated(rich_plan(), multiline), rich()) == []
+
+    def family(plan):
+        unit(plan, "food")["intent"] = "Семья 👨‍👩‍👧 на рынке"
+
+    assert plan_problems(mutated(rich_plan(), family), rich()) == []
+
+    def surrogate(plan):
+        plan["title"] = "Кофе\ud800вечер"
+
+    problems = plan_problems(mutated(rich_plan(), surrogate), rich())
+    assert codes(problems) == [("$.title", "text")]
+    assert "U+D800" in problems[0].message
+
+    def bidi(plan):
+        plan["motif"] = "дорога \u202eанансированная"
+
+    problems = plan_problems(mutated(rich_plan(), bidi), rich())
+    assert codes(problems) == [("$.motif", "text")]
+    assert "U+202E" in problems[0].message
 
 
 def test_a_word_band_that_is_not_offered_is_refused():
