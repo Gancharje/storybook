@@ -24,6 +24,7 @@ from travelbook.core import errors
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.models import Approval
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -221,7 +222,9 @@ def test_a_flow_that_waits_for_the_runner_offers_no_form(run, world, trip):
     services.apply_plan(
         run.trip,
         run.material.plan,
-        source=build_input(run.material.snapshot),
+        source=build_input(
+            Snapshot(run.material.snapshot, trip_id=run.trip.pk, revision=run.trip.current_revision)
+        ),
         model_call_id=uuid.uuid4(),
         expected_revision=run.trip.current_revision,
     )

@@ -32,6 +32,7 @@ from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
 from travelbook.editorial import flow, manuscript, reviewing, services, writing
 from travelbook.editorial.assembly import build_input
+from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.models import Approval, EditorialPlan, Manuscript, Review
 from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
@@ -1044,10 +1045,19 @@ def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried
     run = runner
     run.to_the_review()
     run.review(review(issue("repetition", severity="major")), CLEAN)
-    run.write("u02", throttled("The model is busy."), another_title())
+    # The runner asks a retryable failure again on its own (main's runner):
+    # three waits, and every attempt of its own fails -- the attempts are
+    # used up, and the step is the person's to try again.
+    run.write(
+        "u02",
+        throttled("The model is busy."),
+        throttled("Still busy."),
+        throttled("Busy again."),
+        another_title(),
+    )
     run.drain()
     (repair,) = run.repairs()
-    assert (repair.status, repair.error["code"]) == (FAILED, "throttled")
+    assert (repair.status, repair.error["code"], repair.attempts) == (FAILED, "throttled", 3)
     assert len(run.reviews()) == 1  # the round is not over: nothing reviews it
     state = run.state()
     assert (state["status"], state["flow"]["failed"]["job_id"]) == ("failed", str(repair.id))
@@ -1055,7 +1065,7 @@ def test_a_repair_whose_call_fails_ends_its_job_failed_and_the_step_can_be_tried
     assert state["flow"]["failed"]["retryable"] is True
     services.retry_failed(run.trip)
     run.drain()
-    assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 2, True)
+    assert (repair.status, repair.attempts, run.state()["ready"]) == (DONE, 4, True)
 
 
 def test_the_state_reads_a_block_from_the_rows_when_the_runner_reports_as_main_does(
@@ -1422,7 +1432,9 @@ def test_a_failed_write_of_a_plan_no_longer_in_force_does_not_mask_the_flow(runn
     later = services.apply_plan(
         run.trip,
         run.material.plan,
-        source=build_input(run.material.snapshot),
+        source=build_input(
+            Snapshot(run.material.snapshot, trip_id=run.trip.pk, revision=run.trip.current_revision)
+        ),
         model_call_id=uuid.uuid4(),
         expected_revision=run.trip.current_revision,
     )
@@ -1696,7 +1708,8 @@ def test_the_approval_is_of_one_text_and_says_nothing_of_a_text_that_replaced_it
         trip,
         handoff.substitute(changed, {"unit:u02": run.ref("u02")}),
         source=writing.build_write_input(
-            manuscript.brief_of(plan, units[1], units=units), run.material.snapshot
+            manuscript.brief_of(plan, units[1], units=units),
+            Snapshot(run.material.snapshot, trip_id=trip.pk, revision=trip.current_revision),
         ),
         model_call_id=uuid.uuid4(),
     )
