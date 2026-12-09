@@ -325,6 +325,32 @@ def test_offline_without_a_snapshot_starts_and_live_does_not(tmp_path):
         config.verify(namespace(MODEL_CONFIG_PATH=missing, **LIVE))
 
 
+def test_a_paid_mode_reads_the_caps_when_the_process_starts(settings, tmp_path):
+    """(PR-07, ruling L4) In a paid mode the caps of the budget are read when
+    Django starts: what cannot be read stops the process before a transport
+    exists. Offline nothing can be spent and nothing is read here; the
+    completer refuses when it is asked."""
+    from django.apps import apps
+
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.LLM_MODE = "live"
+    settings.RUNWARE_API_KEY = STAND_IN_KEY
+    settings.PROJECT_BUDGET_USD = Decimal("1.00")
+    settings.DEV_TOTAL_BUDGET_USD = None
+    settings.DEV_STAGE_BUDGETS_PATH = str(tmp_path / "nowhere" / "budget-ledger.json")
+    with pytest.raises(config.ConfigError, match="DEV_STAGE_BUDGETS_PATH"):
+        apps.get_app_config("gateway").ready()
+
+    ledger = tmp_path / "budget-ledger.json"
+    ledger.write_text(json.dumps({"stage_caps_usd": {"PR-07": "0.25"}}), encoding="utf-8")
+    settings.DEV_STAGE_BUDGETS_PATH = str(ledger)
+    apps.get_app_config("gateway").ready()  # a file that can be read starts
+
+    settings.LLM_MODE = "offline"
+    settings.DEV_STAGE_BUDGETS_PATH = str(tmp_path / "nowhere-again.json")
+    apps.get_app_config("gateway").ready()  # offline: the unreadable caps are left to the completer
+
+
 @pytest.mark.parametrize("mode", [{}, LIVE])
 def test_a_configured_model_missing_from_the_snapshot_is_refused_in_every_mode(tmp_path, mode):
     # The snapshot that lists no DeepSeek at all.

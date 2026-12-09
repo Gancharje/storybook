@@ -2,7 +2,9 @@
 
 A resolver answers for one trip: the record, the revision it was made in and
 whether it is still in force. A request is in force unless it was excluded; a
-component unless it was switched off or refused by the review.
+component unless it was switched off, refused by the review, or its request
+was excluded -- what the person excluded is not rendered, whatever path
+excluded it.
 """
 
 from django.core.exceptions import ValidationError
@@ -28,14 +30,19 @@ def request(trip_id, ref_id: str) -> Target | None:
 
 def component(trip_id, ref_id: str) -> Target | None:
     try:
-        row = Component.objects.annotate(made_in=F("request__revision__number")).get(
-            pk=ref_id, request__trip_id=trip_id
-        )
+        row = Component.objects.annotate(
+            made_in=F("request__revision__number"), request_status=F("request__status")
+        ).get(pk=ref_id, request__trip_id=trip_id)
     except (ValidationError, ValueError, TypeError):
         return None
     except Component.DoesNotExist:
         return None
-    return Target(row, row.made_in, row.active and row.review_status != ReviewStatus.REJECTED)
+    in_force = (
+        row.active
+        and row.review_status != ReviewStatus.REJECTED
+        and row.request_status != RequestStatus.EXCLUDED
+    )
+    return Target(row, row.made_in, in_force)
 
 
 def request_ref(request: ComponentRequest) -> Ref:

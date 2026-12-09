@@ -9,6 +9,7 @@ provider on its own."""
 import functools
 import json
 import socket
+from decimal import Decimal
 
 import httpx2
 import openai
@@ -17,7 +18,7 @@ import pytest
 from tests.test_gateway_completer import GOOD, SNAPSHOT, Guard, a_job, review, rows
 from tests.test_gateway_transport import Provider, completion
 from travelbook.core.errors import ApiError
-from travelbook.gateway import config, runtime, transport
+from travelbook.gateway import budget, config, limiter, runtime, transport
 from travelbook.gateway.transport import Fixture, FixtureTransport, Usage
 
 # A stand-in for the provider credential in tests: constant, uniform, not a key.
@@ -114,20 +115,46 @@ def test_live_without_a_key_is_refused_and_no_transport_is_made(settings, monkey
         runtime.default_completer(guard=Guard())
 
 
-def test_live_without_a_guard_raises_before_any_transport_exists(settings, monkeypatch):
+@pytest.mark.django_db
+def test_live_takes_the_budget_guard_of_the_settings_and_an_unset_budget_asks_nothing(
+    settings, monkeypatch, trip
+):
+    """PR-07: the live completer is never unguarded. Without a guard given it
+    takes the budget guard of the settings -- which refuses, and the provider
+    is asked nothing, while no project budget is configured."""
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.LLM_MODE = "live"
+    settings.RUNWARE_API_KEY = STAND_IN_KEY
+    settings.PROJECT_BUDGET_USD = None
+    settings.DEV_TOTAL_BUDGET_USD = None
+    settings.DEV_STAGE_BUDGETS_PATH = None
+    provider = Provider(httpx2.Response(200, json=completion(GOOD)))
+    monkeypatch.setattr(transport, "OpenAI", sdk_over(provider))
+
+    done = runtime.default_completer()
+
+    assert isinstance(done.guard, budget.BudgetGuard)
+    assert isinstance(done.limiter, limiter.Limiter)
+    with pytest.raises(ApiError) as caught:
+        done(review(), trip=trip, schema="l5_review", job=a_job(trip))
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("budget_exhausted", 429, False)
+    assert error.details["cause"] == "unset" and error.details["pause"] is True
+    assert provider.asked == []
+    (row,) = rows()
+    assert (row.status, row.error_category, row.reserved_at) == ("failed", "budget", None)
+
+
+def test_live_stops_before_any_transport_exists_when_the_caps_cannot_be_read(settings, monkeypatch):
     no_network(monkeypatch)  # a transport made here fails the test
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.LLM_MODE = "live"
     settings.RUNWARE_API_KEY = STAND_IN_KEY
+    settings.PROJECT_BUDGET_USD = Decimal("1.00")
+    settings.DEV_STAGE_BUDGETS_PATH = "nowhere/budget-ledger.json"
 
-    with pytest.raises(ApiError) as caught:
+    with pytest.raises(config.ConfigError, match="DEV_STAGE_BUDGETS_PATH"):
         runtime.default_completer()
-
-    error = caught.value
-    assert (error.code, error.status, error.retryable) == ("budget_guard_missing", 503, False)
-    assert "PR-07" in error.message and "no call was made" in error.message
-    assert error.details == {"mode": "live"}
-    assert STAND_IN_KEY not in error.message
 
 
 @pytest.mark.django_db
