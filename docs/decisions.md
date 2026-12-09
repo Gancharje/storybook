@@ -1411,10 +1411,11 @@ availability, not the row. What the host alone sets cannot leak in through a
 model response, and nothing is born ready. A request of an earlier revision
 is refused before its row is locked, so the deadlock the first review found
 is not reachable from any pair of moves. The reference comparison accepts
-either spelling of a UUID, as the database does. A failure of the storage in
-the registering of a file raises as it is and the attempt is asked again;
-the file a failed attempt leaves behind is an orphan, and PR-30 collects
-the orphans.
+either spelling of a UUID, as the database does. In the registering of a
+file, an absent file is the producer's defect and is refused with its
+reason; a storage that fails to read a file that is there -- permissions,
+an I/O error -- raises as it is and the attempt is asked again; the file a
+failed attempt leaves behind is an orphan, and PR-30 collects the orphans.
 
 Integration items, each to the pull request that owns it: the claims and the
 requests carry no field for a unit, a period or a scale — PR-13 and PR-23

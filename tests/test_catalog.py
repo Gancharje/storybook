@@ -920,14 +920,13 @@ def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
         "a component is made for the book: not an original, and not a proxy": stored_file(
             trip, png(), "png", "original"
         ),
+        "the file is not in the private storage": new_key(trip.id, "art", "png"),
         "a file of this type is one of: jpg, jpeg, png": stored_file(trip, b"%PDF-1.4", "pdf"),
         "the file does not decode as an image": stored_file(trip, b"not an image", "png"),
         "the file is not the format its name says": stored_file(trip, jpeg(), "png"),
     }
     for message, key in cases.items():
         assert refused(register, key) == [{"path": "$.file", "code": "file", "message": message}]
-    # A file that is not there is no content to refuse: the attempt is asked
-    # again, as the next test holds.
     real = stored_file(trip, png(), "png")
     assert refused(register, real, geometry={"width": 9}) == [
         {"path": "$.geometry.width", "code": "geometry", "message": "the file is 8 × 6 pixels"}
@@ -952,11 +951,14 @@ def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
 
 
 def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monkeypatch):
-    """A failure of the storage is not the file's content: it raises as it
-    is, and the attempt is asked again -- never a 422 for what the content
-    is not at fault for. Nothing is stored, and the request stays where the
-    production left it; the file a failed attempt leaves is an orphan for
-    PR-30 (ADR-0048). The same attempt, asked again, makes the component."""
+    """A failure of the storage to read a file that is there -- permissions,
+    an I/O error -- is not the file's content: it raises as it is, and the
+    attempt is asked again -- never a 422 for what the content is not at
+    fault for. An absent file is another thing: the producer's refusal, and
+    a 422 with its reason. Nothing is stored, and the request stays where
+    the production left it; the file a failed attempt leaves is an orphan
+    for PR-30 (ADR-0048). The same attempt, asked again, makes the
+    component."""
     handoff.context(world, trip)
     hero = services.create_request(trip, item(), producer="host")
     lifecycle.approve(trip, hero)
@@ -964,12 +966,12 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     key = stored_file(trip, png(), "png")
 
-    def broken(self, opened):
-        raise OSError("the disk hiccuped")
+    def closed(self, opened):
+        raise PermissionError("the disk said no")
 
     real_open = LocalStorage.open
-    monkeypatch.setattr(LocalStorage, "open", broken)
-    with pytest.raises(OSError):
+    monkeypatch.setattr(LocalStorage, "open", closed)
+    with pytest.raises(PermissionError):
         lifecycle.register_file(
             trip,
             hero,
@@ -994,26 +996,6 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     )
     assert hero.status == "ready" and made.file_key == key
     assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
-
-
-def test_a_file_that_is_not_there_is_asked_again(world, trip):
-    """An absent file is a fault of the storage, not of the content: it
-    raises, and nothing is made of it."""
-    handoff.context(world, trip)
-    hero = services.create_request(trip, item(), producer="host")
-    lifecycle.approve(trip, hero)
-    with pytest.raises(OSError):
-        lifecycle.register_file(
-            trip,
-            hero,
-            new_key(trip.id, "art", "png"),
-            origin="document",
-            made_by="photo@1",
-            provenance_value=HOST,
-            profile=PHOTOS,
-        )
-    assert Component.objects.count() == 0
-    assert ComponentRequest.objects.get(pk=hero.pk).status == "approved"
 
 
 def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
