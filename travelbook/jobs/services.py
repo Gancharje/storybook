@@ -350,8 +350,9 @@ def revision_advanced(trip, revision: int) -> int:
 
 
 def checkpoint(job, data) -> None:
-    """Keep ``data`` with the job before the handler commits its records: what
-    a paid call gave it. A later attempt reads it as ``job.result``.
+    """Keep ``data`` with the job before the handler commits its records --
+    what a paid call gave it, or any earlier step's result a redelivery must
+    not pay for again. A later attempt reads it as ``job.result``.
 
     Fenced by the lease: only the worker that holds the job writes it. A
     worker that lost the job — its lease ran out and another worker took it,
