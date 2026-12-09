@@ -7,8 +7,8 @@ the interview is the `interview` app's per ADR-0039 and the agreed layout:
 `Plan`, `Funnel`, `Stage`, `QuestionVariant` under `interview/models.py`,
 tables `interview_plan`, `interview_funnel`, `interview_stage`,
 `interview_questionvariant`, migrations `interview/0001_plan_funnels.py`,
-`0002_plan_tables_written_once.py` (written-once triggers), and
-`0003_plan_compaction.py`.
+`0002_plan_tables_written_once.py` (written-once triggers),
+`0003_plan_compaction.py` and `0004_plan_replacement.py`.
 
 ## Commits (branch head after this round)
 
@@ -20,19 +20,54 @@ tables `interview_plan`, `interview_funnel`, `interview_stage`,
 - `b94c9cc` PR-10: What production measures, the last rung, and what the plan keeps of what it was sent
 - `165a1b1` PR-10: What a call was shown is what was sent, and a draft cites nothing else
 - `258a4df` PR-10: The budget of one call is validated when the configuration is
-- (this round) PR-10: The records of the round, and the subject of a claim stays in its funnel
+- `71a2deb` PR-10: The records of the round, and the subject of a claim stays in its funnel
+- `1b10323` PR-10: The ladder refusal names the knob and the wait
+- `b38a428` PR-10: The handler runs on real rows, and a plan out of force is replaced never reused (O1, O2, O3, O5, O8)
+- `23bff17` + `97d400c` PR-10: The reuse moves the trip, the subject rule is whole, and the payload is checked against the trip (records/services split from the code+tests of the same change)
+- `1484e68` PR-10: The role prompt states the two enforced rules, and the grounds follow what was sent (O7, O9)
+- `b0697db` PR-10: The proof covers every write-once path, and the pins say what the constraints weigh (N11, N12, N8 pins)
+- `e4b4771` PR-10: The fourth-round records
+- `1b10323` PR-10: The ladder refusal names the knob and the wait
+- `b38a428` PR-10: The handler runs on real rows, and a plan out of force is replaced never reused (O1, O2, O3, O5, O8)
+- `1484e68` PR-10: The role prompt states the two enforced rules, and the grounds follow what was sent (O7, O9) — the head these records name
 
-## Commits of the fourth round (review v3, rulings N1–N14)
+## What "in force" means (after O2)
 
-- `23bff17`/`97d400c` PR-10: The reuse moves the trip, the subject rule is whole, and the payload is checked against the trip
-- (records) PR-10: The fourth-round records
+A plan is in force when it is the accepted plan of the trip's current
+identity — the grouping in force, the scope and the language, under the
+versions in force — with the highest replacement number, and it fits the
+budget its revision keeps and stands on memories that are still there. When
+it does not, it is replaced: the next delivery of the same identity writes a
+new row (the next replacement number, naming the plan it replaced), and the
+old row stays as it was written.
+
+## The four pinned sizes (production-shaped corpus, bytes)
+
+Whole 1,686,274 — after the first rung 1,322,114 — after the second
+314,114 (over the default budget) — at the last rung 79,035 (fits the
+300,000-byte budget). Pinned in `tests/test_l3_scale.py`, printed, and
+recorded in ADR-0039 item 9.
+
+## Notes
+
+- `stage_status` is PR-05's item: the planner moves the phase only; the
+  stage status of `planning_interview` (paused, failed, stale) is set by the
+  runner when it exists — recorded for the Lead's integration list.
+- The measured query counts of the hot path: `planning.in_force` 33
+  queries, `planning.barrier` at most 40 (bounds asserted in
+  `tests/test_l3_plan.py::test_the_readers_of_a_plan_are_bounded_in_queries`).
+- The runtime prompt of L3 is version 2 (`l3_v2.md`): the handoff's `l3.md`
+  whole, with the two enforced rules stated at its end; the earlier
+  version's hash stays pinned (`tests/test_l3_prompt.py`).
+- `services._texts` (the text rule the drafts lean on) waits for PR-08's
+  `core.text` rule at integration — recorded, not changed.
 
 ## Commands and exit codes
 
 Through the lane wrapper, one pytest process at a time:
 
 - `bash lanes/t.sh B2 --create-db tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_validate.py tests/test_l3_job.py tests/test_l3_interview.py tests/test_l3_prompt.py tests/test_l3_architecture.py tests/test_architecture.py tests/test_migrations.py` → 286 passed (after the move; the test database was re-created because migrations were renamed), exit 0.
-- `bash lanes/t.sh B2 tests/test_l3_plan.py … tests/test_settings.py` (the eleven named files) → 440 passed, 1 skipped, exit 0, measured on this head after the records commit.
+- `bash lanes/t.sh B2 tests/test_l3_plan.py … tests/test_settings.py` (the eleven named files) → 447 passed, 1 skipped, exit 0, measured after the records commit on the final tree.
 - The full suite: not run locally, for CI (the rule of 2026-12-08 22:10 — full suites run on GitHub's runner, about three minutes, and the merge requires them there). The targeted files above are the local gate.
 - `python -m ruff check .` → `All checks passed!`, exit 0. `python -m ruff format --check .` → all files formatted, exit 0.
 - `python manage.py makemigrations --check --dry-run` → `No changes detected`, exit 0.
@@ -45,21 +80,23 @@ orders; the guards; the budget (four steps per funnel, the trip context
 included, `max_initial_funnels`); the empty-plan refusal; the lock (trip row,
 then the advisory lock) and reuse before the second call; the rules version;
 the input manifest; one call with the rungs of compaction inside
-`L3_INPUT_BYTES`, the three pinned sizes of the production-shaped corpus
-(1,686,152 whole / 1,321,992 after the first rung / 78,913 at the last rung,
-which alone fits the 300,000-byte budget); the layout in `interview`; the
-memories a plan stands on ruling its force; and `subject_in_scope`, one rule
-for the plan and for the session of PR-11.
+`L3_INPUT_BYTES`, the four pinned sizes of the production-shaped corpus
+(item 9); the layout in `interview` (items 8 and 11 name the migrations and
+the copied bases); a plan that is out of force is replaced, never reused
+(item 5 and the replacement column); the memories a plan stands on ruling
+its force; and `subject_in_scope`, one rule for the plan and for the session
+of PR-11.
 
 ## Known not done
 
 - The handler `l3` runs when the runner (PR-05) and the gateway (PR-06) are
-  integrated; `interview.apps` carries the registration seam.
+  integrated; `interview.apps` carries the registration seam. `stage_status`
+  of `planning_interview` is the runner's (PR-05).
 - `job.payload` carries `spent_steps` and `selected_heroes` when PR-11
   supplies them at a replan.
 - The compaction budget, framing and rung measures are re-tuned at
   integration with the model's verified context (spec/07).
 - Identical request blocks sent once as a type with its references: not
-  built — the runtime prompt names its input without describing the request
-  list, so the shape is not changed without a versioned prompt (ADR-0039).
+  built — deduplication would change the serialized input the baseline
+  evaluation keeps, and nothing needs it (ADR-0039 item 9).
 - The live quality of the L3 prompt is not run (G1).

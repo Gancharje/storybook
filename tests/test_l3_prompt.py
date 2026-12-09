@@ -53,7 +53,7 @@ def test_the_system_message_is_the_two_copied_files_and_nothing_else():
         PROMPT_DIR / f"{l3.ROLE_PROMPT}.md"
     ).read_bytes()
     assert l3.system_prompt().encode("utf-8") == files
-    assert l3.PROMPT_VERSION == hashlib.sha256(files).hexdigest()
+    assert hashlib.sha256(files).hexdigest() == l3.PROMPT_VERSION
 
 
 def test_the_hashes_of_the_prompt_files_and_of_the_contract_are_those_of_the_baseline():

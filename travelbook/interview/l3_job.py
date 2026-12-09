@@ -217,8 +217,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         if steps > limits.max_system_steps:
             raise ApiError(
                 "invalid_input",
-                "spent_steps is within the budget of the trip "
-                f"({limits.max_system_steps} steps).",
+                f"spent_steps is within the budget of the trip ({limits.max_system_steps} steps).",
                 errors.UNPROCESSABLE,
                 {"spent_steps": steps},
             )
