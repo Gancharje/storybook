@@ -30,7 +30,13 @@ from travelbook.catalog.models import (
     RequestStatus,
     ReviewStatus,
 )
-from travelbook.contracts.checks import EVIDENCE_KINDS, SCOPE_KINDS, members, named, unstorable
+from travelbook.contracts.checks import (
+    EVIDENCE_KINDS,
+    SCOPE_KINDS,
+    members,
+    unstorable,
+    unstorable_message,
+)
 from travelbook.contracts.loader import VERSION, payload_problems, request_item_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
@@ -287,7 +293,7 @@ def text_problems(text: object) -> list[str]:
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
     if (character := unstorable(text)) is not None:
-        found.append(f"the text holds {named(character)}, which cannot be kept as it was typed")
+        found.append(unstorable_message("the text", character))
     return found
 
 

@@ -1,0 +1,5 @@
+# The versions baseline of this project: one line per next version of a
+# runtime prompt, ``SHA-256`` two spaces ``file name``, as the handoff
+# baseline is written. A version is a new file and one line here, never an
+# edit of a file in place.
+235d707dfdd40cb86c4c52a7d5d78149ce820b54bf162be7bfa783672122aa97  l5_write.v2.md
