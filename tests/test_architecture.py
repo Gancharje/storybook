@@ -662,6 +662,53 @@ def test_no_dynamic_import_in_domain_code():
     assert dynamic_imports() == []
 
 
+# Lane B -- PR-15, third round
+
+
+def test_the_modules_of_knowledge_import_each_other_one_way_only():
+    """No cycle of module-level imports inside ``knowledge`` (Q8): the plan
+    reads the commands, the commands read the store, and no module reads back
+    what reads it. The imports are parsed from the files, not executed: what a
+    function imports when it runs, and what stands under ``if TYPE_CHECKING:``,
+    loads nothing while the package is imported."""
+    package = PACKAGE_ROOT / "knowledge"
+    modules = {path.stem for path in package.glob("*.py") if path.stem != "__init__"}
+
+    def edges_of(path: Path) -> set[str]:
+        """The modules of the package that the module-level imports of ``path``
+        load."""
+        found: set[str] = set()
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.ImportFrom):
+                if node.level == 0:
+                    base = node.module or ""
+                else:
+                    base = "travelbook.knowledge" + (f".{node.module}" if node.module else "")
+                if base == "travelbook.knowledge":
+                    found.update(alias.name for alias in node.names)
+                elif base.startswith("travelbook.knowledge."):
+                    found.add(base)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("travelbook.knowledge."):
+                        found.add(alias.name)
+        return found & modules
+
+    reached = {name: edges_of(package / f"{name}.py") for name in modules}
+    done: set[str] = set()
+
+    def walk(name: str, trail: tuple[str, ...]) -> None:
+        if name in done:
+            return
+        assert name not in trail, "cycle in knowledge: " + " -> ".join((*trail, name))
+        for other in sorted(reached[name]):
+            walk(other, (*trail, name))
+        done.add(name)
+
+    for name in sorted(modules):
+        walk(name, ())
+
+
 # Lane B — PR-08
 
 
