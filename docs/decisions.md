@@ -1379,6 +1379,7 @@ snapshot and the one file of `config/` at the release gate.
 *Status: accepted (PR-07). The live gate was run once, by the Lead, on the
 round's head of 2026-12-09 (point 12); the run on the final head and the
 entry in the ledger file are the Lead's.*
+*Status: accepted (PR-07). The live gate has not been run.*
 
 **Context.** Live calls cost money the owner authorized once: 5 USD for all of
 development (ADR-0008), shared by every PR, session and environment, with
@@ -1538,3 +1539,292 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
+**Consequences.** An unpriced model is not used live: `runware:400@4` is
+billed by compute and the snapshot holds measurements, not a price, so a
+call to it is refused until the operator supplies an approved ceiling
+(PR-22). The charge of the provider cannot be guaranteed to stay under the
+estimate of the application; the freeze is what stops the spend when it
+does not. A stage that is not named in the caps file blocks its calls, so
+a new stage is added to the file by a person. The limiter bounds one
+process: two workers may hold twice the places. No live call was made
+under this record: the probe waits for a key and an authorized session.
+
+## ADR-0048 — The component registry and its lifecycle: what the catalog rules
+
+*Status: accepted (PR-19)*
+
+**Context.** PR-19 gives the catalog its production half: how each of the 39
+types is made, where a request stands, and what was made for it. The
+handoff's `components.json` is the registry, byte for byte; spec/04 speaks
+of production, fallbacks and required slots. The two do not agree
+everywhere, the contracts carry no field for several facts the production
+needs, and no template library exists yet. The rulings below are what the
+code holds; each names the pull request that revisits it.
+
+**Decision.**
+
+1. The sixth origin. `text` is the origin of the one component that is
+   neither a file nor a crop. A text component has the origin `text`, a file
+   never does, and the database refuses the other combination
+   (`catalog_component_content`). ADR-0035 says nothing of it: the citation
+   on the model is this record's.
+2. The table of statuses, and the trigger. candidate → approved, excluded;
+   approved → queued, ready, excluded; queued → ready, failed, excluded;
+   failed → queued, excluded; ready → excluded; excluded is final. A request
+   is born a candidate and nothing else, and it is ready only once its
+   component exists: a trigger repeats the table for every path that is not
+   the services (migration `0003`). Only a selected request is produced
+   (AC15): text is written for a request that was approved or queued, never
+   for a candidate.
+3. Written once. A component is written when it is made: its origin, file
+   key, content hash, generator, sources, provenance and the rest never
+   change. The model refuses every write beside what the review made of it
+   and that it was switched off; a trigger repeats it, and a row leaves only
+   with a deleted trip. A correction makes a new component. What the review
+   made of a component is written by `catalog.services.review`.
+4. The cache key. The key of a request hashes what it asks and what its
+   records said when it was resolved: the payload, the references, and the
+   dependencies' facts — the status of the request each dependency names and
+   the component's content hash, whether it is active and what the review
+   made of it — with the claims of a memory in one order, by reference,
+   never the order the database returned. A changed record gives another
+   key, whatever reference strings stayed the same.
+5. Numbers are grounded. A unit, a period and the bounds of a scale are what
+   the person's answer supplies: a member that is present and that no cited
+   record carries is invented, the request is not available, and the type
+   takes its fallback — as the period of I04 and I09 already does (ADR-0015).
+   One claim is cited once inside a table, a chart and a process: the same
+   claim under two labels would show one number as two.
+6. Necessity is a property of the slots. No rule of the catalog says whether
+   a book may go without a type: "required" is the chosen variant's slots
+   (spec/04), activation is evidence-conditional (ADR-0015), and a rule that
+   carries a necessity of its own does not start. The flags arrive with the
+   template library (PR-23) and the layout planning (PR-25).
+7. One source per fallback row. `components.json` (hash-checked) is the
+   authority for what takes a type's place, with two rows where spec/04 is
+   stricter and wins: V02 falls back to V01 or V10 — the same subject, or a
+   detail — and never to a generated V03, for a real photo is never replaced
+   by art on its own; V12 has no fallback type (the artifact is omitted),
+   never a context photo in place of a document. A test names the source of
+   every row.
+8. Host-only fields. A request item that carries `status`, `file_key`,
+   `content_hash`, `cache_key`, `active`, `review_status`, `generator`,
+   `geometry` or `production_version` is refused with a problem of its own:
+   the host alone sets them. A host request carries no local id, and a
+   malformed one is refused on the way in and discarded on the records —
+   harmless either way.
+9. The profile seam. Whether a way of making a type exists here and now is a
+   profile: the productions that have a producer (`artwork.capabilities`),
+   which the catalog takes as its own port (`rules.Capabilities`) and no
+   build's notion is imported. `register_file` takes the profile and
+   refuses, with 409, a file for a production with no producer; "ready"
+   says a producer stands behind the file. A schedule and a retry say the
+   payload and the capability again under the lock: producible is nobody's
+   word but this build's. The one door to a production is the layout's
+   `enqueue`, which calls `schedule` inside its transaction (PR-20 closes
+   it): a request left queued by a caller that stopped after `schedule` is
+   the door's defect, not the lifecycle's — what the lifecycle promises is
+   that `schedule` alone never leaves a request it cannot itself move on.
+10. One lock order. The row of the trip is locked first, the row of the
+    request second, everywhere: approve, schedule, retry, the making of a
+    text and the registering of a file read the revision in force before
+    they lock the request; exclude, fail and materialize already did. Two
+    writers take turns instead of each holding what the other waits for.
+11. Cost and version. Reading what a request cites is one resolver call per
+    distinct reference; the resolvers answer one reference at a time, so
+    nothing is read in bulk yet — the cost is bounded by the payload
+    contract's own limits and is recorded here until a bulk read exists.
+    `in_force_problems` re-runs the contract as it is now: `spec_version` is
+    not compared, for contract versioning is not in this pull request.
+12. The doors of this lane stay public. `catalog.lifecycle.schedule` and
+    `.retry` stay in `__all__`; the moves of the artwork service are PR-20's
+    to name, and since its fifth review they are private (`_schedule`,
+    `_retry`, out of `__all__`): no public door of the artwork service
+    leaves a request queued without the job that makes it. The only makers
+    of a jobless queued request remain the lifecycle's own services, which
+    is the promise item 9 states, held by
+    `test_a_request_scheduled_and_left_there_is_not_stranded`.
+
+**Consequences.** A component whose content would have to change is not
+changed: the database holds one component per request, so the record is left
+behind and a new request asks again; a reviewer's refusal moves the
+availability, not the row. What the host alone sets cannot leak in through a
+model response, and nothing is born ready. A request of an earlier revision
+is refused before its row is locked, so the deadlock the first review found
+is not reachable from any pair of moves. The reference comparison accepts
+either spelling of a UUID, as the database does. In the registering of a
+file, an absent file is the producer's defect and is refused with its
+reason; a storage that fails to read a file that is there -- permissions,
+an I/O error -- raises as it is and the attempt is asked again; the file a
+failed attempt leaves behind is an orphan, and PR-30 collects the orphans.
+The two commits PR-20's fifth review ruled for this file (DD7, E4) are
+carried onto this branch: `measure` opens the picture once, outside the
+decoder's refusals, and a read error of the decode -- an `OSError` with the
+system's own error number, at the read of the header or in the middle of
+the pixels, and at the digest's open -- raises as it is and the attempt is
+asked again; what remains of an `OSError` there, the decoder's own word, is
+a refusal of the content, like an absent file and a picture that does not
+decode.
+
+Integration items, each to the pull request that owns it: the claims and the
+requests carry no field for a unit, a period or a scale — PR-13 and PR-23
+add them, and until then I04, I07 and I09 are unavailable and fall back to
+their text. `generator.model_call` is bound to no model-call record — the
+gateway is not on main; PR-22 binds it, and owns retry's attempt cap and
+budget hook. L5's own text requests enter the lifecycle as selected — their
+writer calls `approve` until PR-17 selects them itself.
+`reachability_report` stays a stub that says so until PR-25 gives it the
+library and the profile.
+
+## ADR-0049 — The production of a photo component: what ends it, what bounds it, what it may rest on
+
+*Status: accepted (PR-20; amended in its fix rounds, the last after its
+fifth review; amended once more after the catch-up onto PR-19's final head
+`7aec832` and the main line it carries -- PR-06's final gateway and PR-07's
+final budget guard and limiter)*
+
+**Context.** PR-20 makes V01, V06, V07, V10 and V12 with Pillow and V02
+through a local segmenter, on the host, from the original a request names.
+Its first review found that a refusal was retried until the job went stale,
+that the payload of a job was read after work had begun, that a file was
+deleted after a commit of unknown outcome, that a request could be left
+waiting for a job that had ended, that a produced file's size was recorded
+nowhere, and that the tests rested on records of an agreed shape rather
+than on the rows of PR-04. The rulings of the Lead name each of these; this
+record is where they are decided.
+
+**Decision.**
+
+1. A refusal is final. The handler converts it to a 422 that the runner
+   never asks again (`invalid_input`, or the refusal's own code), with the
+   reason and the path of the payload that is wrong. A type this build does
+   not make is refused the same way at the first attempt; a place outside
+   what the type takes fails its request too, with the reason named --
+   nothing re-enqueues a corrected job, so "queued" would be a promise
+   nobody keeps. A failure that another attempt may pass is not final: the
+   request waits for the runner's retry.
+2. The payload is read before any work: the job names a request, and the
+   place is exactly two whole numbers of a pixel or more, within the limits
+   the type takes, before any file is opened.
+3. A job delivered twice answers what an earlier attempt kept as its
+   checkpoint (`jobs.services.checkpoint`) while that is still the component
+   of its request and the request is ready; anything else, the job makes
+   again.
+4. Every end of a job settles its request with one compare-and-set on the
+   request's own revision: only a request still queued of the revision it
+   was made in moves to failed, and only while this worker still holds the
+   job's lease. In the handler the handler settles it, on a 422 or another
+   non-retryable error; the ends that happen without the handler -- a job
+   staled by an advance of the revision, cancelled, ended by the reconciler,
+   its attempts used up -- are settled by the owner's reconciliation:
+   `production.reconcile(trip)` fails every queued request whose
+   `produce_component` job is no longer live. It runs inside
+   `artwork.services.availability` after the revision check (not at the
+   top: a read that names a revision the trip has left is refused before it
+   settles anything), and inside `production.enqueue` before a job is made.
+   The settle is one statement and takes no lock: an update of one row
+   closes no cycle. The order of the locks is the one the code holds: the
+   trip's row, then the request's, then the job's (ADR-0048, item 10, names
+   the first two; the job's row is taken last, by the door that re-queues a
+   dead job, and in the ask the job is made before the request's row is
+   locked -- a made row is written, not locked). The order is held against
+   a person's exclusion and a job's registration racing on two connections:
+   the race tests hold the maker before the trip's row is taken, assert
+   that the exclusion ends, and no deadlock is detected, repeated. The
+   fence's one unfenced branch -- the disjunction that also settles when
+   the job's row is gone -- never runs in production: the runner hands a
+   claimed row, and the row that is missing would be the job's own. It
+   answers only a stand-in built by hand, as a test's is.
+5. A file whose registration ends in a database error
+   (`OperationalError`, `InterfaceError`) is not deleted: the outcome of
+   that commit is unknown and a component may name the file. What no
+   component names is an orphan -- a file stored for a component that ends
+   without a `Component.file_key`, on a failure, a stale job or an unknown
+   commit -- and the cleanup of PR-30 sweeps the orphans of this module by
+   the keys it made. Produced files are bounded per file by
+   `MAX_IMAGE_BYTES`, as an upload is; they are not counted against
+   `MAX_PROJECT_BYTES`, which covers the originals of a trip (PR-04).
+6. What a component stores: the byte size of its file, in the geometry
+   beside what the catalog measures itself. A column of its own is
+   catalog's to add; none exists yet.
+7. What is located: an object of the request is a subject of the frame only
+   while its analysis is `visible` and its box spans at least eight pixels
+   of the photo on a side. A guess, a speck, a box outside the picture or
+   without area is not located: a detail (V10) of it is refused, an
+   artifact (V12) of it is the whole photo, and nothing is cut around it.
+   The cutout's own rule, from the same page: the alpha that leaves the
+   validator is the alpha that is stored -- nothing reshapes it afterwards
+   -- and a mask whose subject fills its outline (97 hundredths of the
+   outline's box or more) is a rectangle, whatever its transparent ring: it
+   is refused as the crop it is.
+8. A panorama (V07) with no located subject and no focal point is not cut:
+   the whole photo is left, to be contained in its place on the background
+   of the template. A montage (V06) that scales a tile up at all says
+   `below_target`. A document (V12) is saved as a PNG.
+9. A photo is produced only while the consent of its trip is on record
+   (`Trip.consent_at`, spec/00:14, 02:8,34, 06:10; `create_trip` refuses
+   anything but `true`). The trip's consent is the rule of record for
+   processing: `trips.Asset` carries no rights flag of its own, and until a
+   pull request adds the per-asset one (the contract names it, spec
+   `02_data_api.md:9`; no lane has), V12's `rights` stay `not_recorded` and
+   the gap is carried as OPEN with the owner -- never as closed.
+10. The production of a request is asked for as one job, through one door:
+    `production.enqueue(trip, request, target)` through
+    `jobs.services.enqueue`, with the trip, the operation, the request and
+    the place as the logical key. The caller's contract: the door takes a
+    request of the revision in force that is approved -- and schedules it
+    itself, by the private move (`artwork.services._schedule`; no public
+    door leaves a request queued without a job) -- or one that is queued
+    already; anything else is 409, and a place the type does not take is
+    422 before any row is locked. In its one transaction it reconciles,
+    makes the job before the request's row is locked (a refusal under the
+    lock rolls the job back with the transaction), and passes the revision
+    in force to the job. The way back in is its own door:
+    `production.retry(trip, request, target)` takes a failed request,
+    moves it to queued (`services._retry`, which says again what can be
+    made) and looks the job of the place asked for up first -- by the place
+    as `photos.place_of` gives it, for a place above the type's longest
+    side is stored reduced (a header asked as (1800, 600) is a job of
+    [1795, 598]) -- and re-queues it, its attempts kept, when no other
+    place is given (the newest job of the request) or the place it failed
+    for is asked for again; another place makes a new job, a place the type
+    does not take is 422, and a live job is answered as it is. The place comes from the layout of a book, which
+    no lane computes yet: the first caller is the layout, which calls the
+    door alone -- an integration item of the layout PRs (PR-23 onward).
+11. The tests of this module make the photos the way the product makes
+    them: `trips.Asset` rows through the upload service of PR-04, never
+    records of an agreed shape. What a photo is named by is the reference
+    the upload answer declares.
+12. The production makes no model call. `production.handle` and everything
+    it reaches (``produce``, ``photos``, ``images``, ``segmentation``)
+    import nothing of the gateway: a photo component is made with Pillow
+    and, for a cutout, the local segmenter alone. What PR-07's guard rules
+    for a paid path therefore has no work to do here, recorded rather than
+    tested against a path that cannot occur: no budget refusal can arise in
+    the handler, so the gateway's pause codes can never reach it and the
+    runner never pauses a production job for the budget; and a
+    `ConfigError` first seen inside a job -- PR-07's wiring resolves the
+    completer at the job's first ask for it (``gateway/runtime.py``) --
+    cannot arise either, for the job never asks. The registration an app's
+    ``ready()`` makes resolves no completer and builds no guard: a process
+    starts in live mode without either and nothing is paid -- the test
+    holds the gateway's completer unasked, runs a job of the operation
+    through the runner in the same live process, and counts no row of a
+    model call.
+
+**Consequences.** The lock order is one everywhere -- the trip's row, then
+the request's, then the job's, as the doors hold it (ADR-0048, item 10,
+names the first two; in the ask the job is made before the request's row
+is locked) -- and artwork's settle locks nothing: a person's exclusion and
+a job's registration take turns on the same two rows without the database
+ending either, repeated on two connections. No `byte_size` column exists
+in PR-20: the quota counts the originals of a trip and the cleanup of
+PR-30 sweeps the produced files by their keys; a column is catalog's to
+add when a total of produced bytes must be aggregated or enforced (PR-30,
+PR-35) -- the geometry carries the size meanwhile, as the catalog itself
+measured it. A produced file of an unknown-outcome commit may stay
+unreferenced until PR-30. The consent check can never fail today (the
+column is not nullable); it bites when the field of an asset, or a
+nullable consent, exists. The layout owes `production.enqueue` its caller,
+and the renderer (PR-24, PR-28) honours `geometry.fit == "contain"` over
+the slot's own fit.

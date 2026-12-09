@@ -57,3 +57,10 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+Integration items PR-19 left recorded (ADR-0048): the fields for a unit, a
+period and a scale arrive with PR-13 and PR-23 — until then I04, I07 and I09
+fall back to their text; PR-22 binds `generator.model_call` to a real
+model-call record and owns retry's attempt cap and budget hook; PR-17
+selects its own text requests into the lifecycle; PR-25 gives
+`reachability_report` the library and the profile.

@@ -24,6 +24,9 @@ TYPE_MAX_LENGTH = 4
 ROLE_MAX_LENGTH = 16
 STATUS_MAX_LENGTH = 12
 HASH_LENGTH = 64
+# What ``Component.production_version`` looks like: a producer and its
+# version, ``text@1`` (PR-19).
+PRODUCTION_VERSION_SYNTAX = r"[a-z][a-z0-9_]{0,23}@[0-9][0-9A-Za-z.-]{0,14}"
 
 
 class Producer(models.TextChoices):
@@ -91,6 +94,10 @@ class ComponentRequest(models.Model):
     variant = models.CharField(max_length=40, blank=True)
     # The version of the contracts the payload was validated against.
     spec_version = models.CharField(max_length=8)
+    # PR-19: the content hash of the resolved inputs -- what the request asks
+    # and what the records it cites said when it was last resolved
+    # (``artwork.services.materialize``). Empty means "not resolved yet".
+    cache_key = models.CharField(max_length=HASH_LENGTH, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -122,6 +129,10 @@ class ComponentRequest(models.Model):
                 condition=db.json_is("activation", "object", "null"),
                 name="catalog_request_activation",
             ),
+            models.CheckConstraint(
+                condition=models.Q(cache_key="") | models.Q(cache_key__regex=r"^[0-9a-f]{64}$"),
+                name="catalog_request_cache_key",
+            ),
         ]
         indexes = [
             models.Index(fields=["trip", "revision"], name="catalog_request_trip_revision"),
@@ -133,7 +144,7 @@ class ComponentRequest(models.Model):
 
 class Origin(models.TextChoices):
     """Where a component comes from. ``text`` is added to the five of spec/02:
-    text is the one component that is neither a file nor a crop (ADR-0035)."""
+    text is the one component that is neither a file nor a crop (ADR-0048)."""
 
     DOCUMENT = "document", "Document"
     PHOTO_CROP = "photo_crop", "Crop of a photo"
@@ -179,10 +190,26 @@ class Component(models.Model):
     generator = models.JSONField(null=True, blank=True)
     content_hash = models.CharField(max_length=HASH_LENGTH)
     provenance = models.JSONField()
+    # PR-19: what the component was made from and how.
+    # The references it was made from, of the kinds a person may correct or
+    # exclude (``catalog.lifecycle.source_links``).
+    source_refs = models.JSONField(default=list)
+    # The resolved-input key of the request when the component was made.
+    # Empty means "the request had not been resolved".
+    cache_key = models.CharField(max_length=HASH_LENGTH, blank=True)
+    # What made the component and in which version of its rules, as ``text@1``.
+    # Empty means "not given".
+    production_version = models.CharField(max_length=40, blank=True)
     review_status = models.CharField(max_length=STATUS_MAX_LENGTH, choices=ReviewStatus.choices)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # What may be written to a row that exists: what the review made of it,
+    # and that it was switched off. Everything else is written once, when the
+    # row is made -- a correction makes a new component (ADR-0048). The
+    # database repeats this for every other path (migration ``0003``).
+    _CHANGEABLE = frozenset({"active", "review_status", "updated_at"})
 
     class Meta:
         constraints = [
@@ -196,6 +223,9 @@ class Component(models.Model):
             models.CheckConstraint(
                 condition=models.Q(review_status__in=ReviewStatus.values),
                 name="catalog_component_review",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(origin__in=Origin.values), name="catalog_component_origin"
             ),
             # Text or a file, never both and never neither; text has the origin
             # text. An empty text or key means "not set".
@@ -214,7 +244,33 @@ class Component(models.Model):
             models.CheckConstraint(
                 condition=db.json_is("provenance", "object"), name="catalog_component_provenance"
             ),
+            models.CheckConstraint(
+                condition=db.json_is("source_refs", "array"), name="catalog_component_sources"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cache_key="") | models.Q(cache_key__regex=r"^[0-9a-f]{64}$"),
+                name="catalog_component_cache_key",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(production_version="")
+                | models.Q(production_version__regex=PRODUCTION_VERSION_SYNTAX),
+                name="catalog_component_production",
+            ),
+        ]
+        indexes = [
+            # The component made from one resolved input is found, not made
+            # twice; what was made from a reference is found when the person
+            # corrects or excludes it (the GIN index of migration ``0003``).
+            models.Index(fields=["cache_key"], name="catalog_component_cache"),
         ]
 
     def __str__(self) -> str:
         return f"{self.type} {self.role} ({self.origin})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            fields = kwargs.get("update_fields")
+            # The review and the switching off are written, and nothing else.
+            if fields is None or not set(fields) <= self._CHANGEABLE:
+                raise RuntimeError("A component is written once; it is reviewed or switched off.")
+        super().save(*args, **kwargs)
