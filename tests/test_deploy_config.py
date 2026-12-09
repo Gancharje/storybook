@@ -1002,6 +1002,13 @@ OPEN = (
 # stat is the one of THIS host (ruling S16): Git Bash and the runner of CI
 # name it differently, and /usr/bin is only where some of them keep it.
 STAT_OF_THIS_HOST = shutil.which("stat") or "/usr/bin/stat"
+# The scripts compare listings of files: "<sha256>  <path>", the format of
+# ``find | LC_ALL=C sort | xargs sha256sum``. On a Linux host -- the server
+# and the runner of CI -- that is exactly the format; on the MSYS of a
+# Windows development machine ``sha256sum`` marks a binary read with a star
+# before the name. The harness answers with the format of a Linux host
+# (ruling Y8, which put the streaming listing next to the ``find`` ones).
+SHA256SUM_OF_THIS_HOST = shutil.which("sha256sum") or "/usr/bin/sha256sum"
 STAT_OF_POSIX_HOST = f"""
 case "$*" in
     *-c\\ %a*)
@@ -1010,6 +1017,14 @@ case "$*" in
         ;;
     *) exec "{STAT_OF_THIS_HOST}" "$@" ;;
 esac"""
+SHA256SUM_OF_POSIX_HOST = f"""
+out="$(mktemp)"
+"{SHA256SUM_OF_THIS_HOST}" "$@" > "$out"
+status=$?
+sed "s# \\*\\.#  .#" "$out"
+rm -f -- "$out"
+exit "$status"
+"""
 
 
 def test_a_backup_archive_is_encrypted_authenticated_and_refused_when_changed(tmp_path):
@@ -2225,6 +2240,9 @@ def script_environment(tmp_path: Path, **extra) -> tuple[dict, Path, Path]:
     programs = {
         "docker": body,
         "stat": STAT_OF_POSIX_HOST,
+        # The listings the scripts compare carry the format of a Linux host
+        # (see SHA256SUM_OF_POSIX_HOST above).
+        "sha256sum": SHA256SUM_OF_POSIX_HOST,
         # The scripts of deploy/ run python3 for the authentication of an
         # archive; this machine names the interpreter python only.
         "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
@@ -2284,6 +2302,9 @@ backup_pack "$work"
             {
                 "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
                 "stat": STAT_OF_POSIX_HOST,
+                # The listing of the media carries the format of a Linux host,
+                # like every listing the scripts compare (ruling Y8).
+                "sha256sum": SHA256SUM_OF_POSIX_HOST,
             },
             {
                 **os.environ,
@@ -2891,6 +2912,9 @@ def test_a_failed_exchange_of_the_files_says_what_is_left_to_do(tmp_path):
     assert "travelbook_displaced_" in result.stderr
     assert ".displaced-" in result.stderr
     assert "still in /restore/.incoming-" in result.stderr
+    # The exchange did not run: the message says so, instead of naming a
+    # displaced directory that does not exist (ruling L3).
+    assert "the exchange of the files did not run" in result.stderr
     assert "To go back, or to finish by hand: docs/runbook.md, Restore." in result.stderr
 
 
@@ -2917,6 +2941,9 @@ def test_a_failure_after_the_exchange_says_the_files_of_the_backup_are_live(tmp_
     assert "does not answer on the restored state" in result.stderr
     assert "live at the root" in result.stderr
     assert "still in /restore/.incoming-" not in result.stderr
+    # The files were exchanged: the message names the displaced directory and
+    # does not speak of an exchange that never ran (ruling L3).
+    assert "the exchange of the files did not run" not in result.stderr
     assert "To go back, or to finish by hand: docs/runbook.md, Restore." in result.stderr
 
 

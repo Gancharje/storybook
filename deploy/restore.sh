@@ -16,15 +16,16 @@
 #   4. web and worker are stopped and the state that is about to be replaced
 #      is backed up first, unless --skip-safety-backup says not to;
 #   5. the files of the backup are brought in next to the old ones and
-#      compared; the broker is emptied; the database is renamed away and a
-#      new one is restored in its place; the files are swapped;
+#      compared; the database is renamed away and a new one is restored in
+#      its place; the broker is emptied; the files are swapped;
 #   6. migrations run forward; tables and files are compared with the backup
 #      again, on the live system; the stack is started and checked;
 #   7. only then the displaced database and the displaced files are dropped.
-# When 5 fails, the state from before is put back. When 6 fails it is kept and
-# named, and the operator decides (docs/runbook.md, Restore). When only the
-# seal of the safety backup fails, the restore serves and the set stays for a
-# later --finalize.
+# When 5 fails, nothing runs on and nothing is started: the run names the
+# displaced database and where the files of each state are (docs/runbook.md,
+# Restore). When 6 fails it is kept and named, and the operator decides.
+# When only the seal of the safety backup fails, the restore serves and the
+# set stays for a later --finalize.
 
 source "$(dirname "$0")/common.sh"
 umask 077
@@ -134,9 +135,14 @@ finish() {
             say "The database holds what the backup restored. The state from before is database"
             say "$displaced_database and, in the volume of the private files,"
             if [ "$media_swapped" = yes ]; then
-                say "the directory $displaced_media (the files of the backup are live at the root)."
+                say "the directory $displaced_media: it holds the files from before, and the files of"
+                say "the backup are live at the root."
             else
-                say "the directory $displaced_media; the files of the backup are still in /restore/$incoming."
+                # The exchange of the files did not run: no displaced
+                # directory exists, and naming one would send the operator
+                # looking for it (ruling L3).
+                say "a root left untouched -- the exchange of the files did not run: the files from before"
+                say "are live at the root, and the files of the backup are still in /restore/$incoming."
             fi
             say "To go back, or to finish by hand: docs/runbook.md, Restore."
         else
