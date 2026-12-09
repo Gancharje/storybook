@@ -20,6 +20,7 @@ from tests import test_editorial_flow as flow_tests
 from tests import test_editorial_review as review_tests
 from tests import test_editorial_written as written
 from tests.test_editorial_review import CLEAN, issue, review
+from travelbook.core import errors
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input
@@ -251,6 +252,27 @@ def test_a_retry_when_nothing_failed_is_refused_with_its_reason(run):
     assert "Неудавшегося шага нет" in text_of(response)
 
 
+def test_a_conflict_that_says_nothing_is_read_as_the_trip_having_changed(run, monkeypatch):
+    """A 409 may carry no details at all -- the runner of main refuses a
+    retry that another step won with no reason named. The page reads it as
+    the trip having changed, in its own words, and says nothing technical."""
+    a_failed_repair(run)
+    failed = run.repairs()[-1]
+    assert run.state()["flow"]["failed"]["retryable"] is True
+
+    def another_won(_trip, job_id):
+        raise errors.conflict("This job cannot be retried now.")
+
+    monkeypatch.setattr(run.stands.jobs, "retry", another_won)
+    client = page(owner_of(run.trip))
+    response = client.post(path_of(run.trip), form("retry"))
+    assert response.status_code == 409
+    content = text_of(response)
+    assert "Путешествие изменилось с тех пор, как вы открыли эту страницу." in content
+    assert "This job cannot be retried now." not in content
+    assert (failed.status, failed.attempts) == ("failed", 1)  # nothing was started again
+
+
 # --- The issues, the failed step, and the one action ------------------------------------------
 
 
@@ -391,6 +413,35 @@ def test_a_text_blocked_on_the_remarks_of_the_model_is_approved_on_one_confirmat
     assert "Вы утвердили этот текст: " in after
     for gone in ("approve", "generate", "retry", "confirm"):
         assert f'name="{gone}"' not in after
+
+
+def test_the_confirmation_that_names_what_is_no_place_approves_nothing(run):
+    """The places of the remarks come to the service only as the page wrote
+    them: a confirmation whose list of places was tampered into what is no
+    whole number reads as none named, the approval is refused, and nothing
+    is recorded."""
+    run.to_the_review()
+    run.review(review(issue("contradiction")), review(issue("contradiction")))
+    run.write("u02", flow_tests.another_title())
+    run.drain()
+    assert run.state()["blocked"]["proven"] is False
+    client = page(owner_of(run.trip))
+    content = text_of(client.get(path_of(run.trip)))
+    named_review = re.search(r'name="acknowledge_review" value="([0-9a-f-]+)"', content).group(1)
+    approved = client.post(
+        path_of(run.trip),
+        form(
+            "approve",
+            confirm="on",
+            **{"acknowledge_review": named_review, "acknowledge_issues": "²"},
+        ),
+    )
+    assert approved.status_code == 409
+    assert (
+        "Прежде чем утвердить текст, подтвердите каждое критичное замечание проверки,"
+        in text_of(approved)
+    )
+    assert Approval.objects.count() == 0
 
 
 # --- The Approve form -------------------------------------------------------------------------
