@@ -284,3 +284,64 @@ bash lanes/t.sh B3 tests/test_interview_effects.py tests/test_interview_session.
 252 on the head before the round: the round adds five proofs (R6 two, R4 and
 R10 one each, R9 one). Ruff, format, `makemigrations --check --dry-run` and
 the two engineering-kit checks: exit 0. Full suite: not run locally, for CI.
+
+The round is NINE commits. The records above were written at the records
+commit; the ninth, `be6c189` — the imports of `tests/test_interview_session.py`
+in the shape ruff keeps — came after them, so the battery above ran on the
+tree before it. The files of the round ran again on the final head with the
+round that follows (section 9).
+
+## 9. The lows round (2026-12-10)
+
+The fourth independent review (`zcode-env/reviews/pr-11-review-v4.md`, outside
+the repository) said MERGE on the code and on the ten rulings of section 8;
+its one records check (M1) and eight lows were ruled L1–L8 and closed in seven
+commits, one per ruling (ADR-0040 item 18). What the round built:
+
+- L1 — a start that is refused names the funnel's place before the session
+  changes at all (`start_funnel` asks `_place` first); its docstring names the
+  409; the wording of the test and of item 17's clause says what is true: the
+  session is saved only with the display, so a refused start reserves nothing
+  in the database. A new test catches the 409 as a caller of PR-14 might and
+  saves the session it holds in the same transaction: the row comes out
+  exactly as it was (red first — the reservation the start had made in memory
+  persisted through the save).
+- L2 and L3 — the resume proofs pin their premise: the plan in force is
+  asserted where "no plan in force" refuses the same way "no room" does; and
+  the budget-spent resume runs at a budget of five steps, where the plan
+  holds its one funnel and the refusal is the room test's (with the cap at
+  two the plan was out of force by the cap — the pin was red first, and the
+  docstring corrected with it).
+- L4 — the both-photos refusal is matched by the name of the constraint
+  (`interview_answer_one_photo`); no other refusal of the database passes
+  for it.
+- L5 — the test of the walk's own cap says what its plan is — the trip's only
+  plan, written by hand, not a replacement — and asserts `stale_cause` "cap"
+  before the walk: the premise the hand-driven walk bypasses, pinned.
+- L8 — a test reads the migration files (`makemigrations --check` does not
+  read `initial`): an explicit `initial = True` appears only where no
+  dependency names the migration's own app, so `--fake-initial` cannot skip
+  what a dependency follows. What a file alone cannot name — a dependency put
+  together at run time — the test does not see, as the architecture test says
+  of its own blind spots.
+- L6 and L7 — the pointers: the replan item is named at its record (item 17)
+  in the evidence README above, and in the Integrate column of PR-14 in
+  `docs/dependencies.md`, where the row said none.
+- M1 — the ninth commit of section 8, `be6c189`, is named there, and the
+  battery ran again on the final head, below.
+
+On the final head, from the working copy, one pytest process at a time:
+
+```
+bash lanes/t.sh B3 tests/test_interview_effects.py tests/test_interview_session.py \
+  tests/test_interview_budget.py tests/test_interview_records.py \
+  tests/test_interview_stop.py tests/test_interview_contract.py \
+  tests/test_interview_transitions.py tests/test_migrations.py \
+  tests/test_architecture.py tests/test_interview_kit.py -q -p no:cacheprovider
+259 passed in 185.44s                                 exit 0
+```
+
+257 on the head before the round: the round adds two proofs (L1's refused
+start and L8's guard; the other rulings tighten assertions that were already
+true). Ruff, format, `makemigrations --check --dry-run` and the two
+engineering-kit checks: exit 0. Full suite: not run locally, for CI.

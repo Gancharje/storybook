@@ -151,8 +151,7 @@ def module_assign(tree: ast.Module, name: str) -> ast.expr | None:
             continue
         for statement in node.body:
             if isinstance(statement, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == name
-                for target in statement.targets
+                isinstance(target, ast.Name) and target.id == name for target in statement.targets
             ):
                 return statement.value
     return None

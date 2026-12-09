@@ -1615,6 +1615,48 @@ parallel; L4 and the adaptive branches come later.
     on this head (14 passed).
     Left open: the replan payment of PR-14 above; the phase check of a
     resume and the one-record idempotency (item 16).
+18. The lows round (2026-12-10), on the rulings of the Lead after the fourth
+    review (which found the code and the ten rulings of item 17 good), one
+    commit per ruling, binding:
+    -- A start that is refused is named before the session changes at all:
+    `start_funnel` asks for the funnel's place (`_place`) before the first
+    mutation of the session, and its docstring names the 409
+    `funnel_not_active`. A caller that catches the refusal and saves the
+    session it holds -- the way a caller of PR-14 might -- reserves nothing
+    in the database: a test saves exactly such a caller's session and the
+    row comes out exactly as it was (proved red first: the reservation the
+    start had made in memory persisted through the save). The wording of the
+    test and of the clause of item 17 says what is true -- the session is
+    saved only with the display, so a refused start reserves nothing; the
+    clause said the reservation went with the transaction.
+    -- The proofs of the resume refusals pin their premise: the plan in
+    force is asserted where "no plan in force" refuses the same way "no
+    room" does, and the budget-spent resume keeps its budget at five steps,
+    where the plan holds its one funnel and the refusal is the room test's
+    -- with the cap at two the plan was out of force by the cap (proved red
+    first), and the docstring said the walk's own answer refused.
+    -- The both-photos refusal is matched by the name of the constraint
+    (`interview_answer_one_photo`): no other refusal of the database passes
+    for it.
+    -- The test of the walk's own cap says what its plan is -- the trip's
+    only plan, written by hand, not a replacement -- and asserts
+    `stale_cause` "cap" before the walk: the premise the hand-driven walk
+    bypasses, pinned.
+    -- An explicit `initial = True` is guarded by a test that reads the
+    migration files (`makemigrations --check` does not read `initial`): the
+    mark appears only where no dependency names the migration's own app,
+    so `--fake-initial` cannot skip what a dependency follows. What a file
+    alone cannot name -- a dependency put together at run time -- the test
+    does not see, as the architecture test says of its own blind spots.
+    -- The records: the replan item is pointed at its record (item 17, not
+    16) in the evidence README, and named in `docs/dependencies.md` in the
+    Integrate column of PR-14 -- the row said none.
+    Recorded, no code: the ninth commit of item 17's round, `be6c189` -- the
+    imports of `tests/test_interview_session.py` in the shape ruff keeps --
+    was written after that round's records; the battery of the rulings ran
+    again on the final head (section 9 of the evidence README).
+    Left open: what item 17 left open -- the replan payment of PR-14, the
+    phase check of a resume and the one-record idempotency (item 16).
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge
