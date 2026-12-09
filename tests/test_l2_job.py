@@ -29,6 +29,7 @@ from tests import test_jobs_support as support
 from tests.l1 import MODEL as L1_MODEL
 from tests.l1 import Gateway, Photos
 from tests.l2 import MODEL, answering, budget_of
+from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from tests.test_l2_grouping import Corpus as Corpus
 from travelbook.core.errors import ApiError
 from travelbook.jobs import registry as job_registry
@@ -443,3 +444,41 @@ def test_the_validators_problem_list_is_capped():
         "$.topics[1].date",
         "$.topics[2].date",
     ]
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L2="google:gemma@4-31b")
+def test_the_l2_call_is_asked_in_the_json_output_format_on_every_attempt(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(T2 of the integration review) The provider answers bare JSON only
+    when the request carries the JSON output format; without it the answer
+    comes back inside a Markdown fence and every paid attempt is spent for
+    nothing. The call of L2 is asked inside the gateway's own frame, exactly
+    as the base's L1 asks its own -- the first attempt AND the repair carry
+    the format."""
+    import json
+
+    from tests.l2 import cover
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import Usage
+
+    corpus = Corpus(world, trip, photos, 2)
+    script = Scripted(
+        answer(NOT_JSON),
+        answer(
+            json.dumps(cover([f"asset:{item['id']}" for item in corpus.assets])),
+            usage=Usage(1000, 200),
+        ),
+    )
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(l2_job.make_handler(make_completer(transport=script)), "l2")
+    job, made = services.enqueue(trip, operation="l2")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+
+    assert len(script.requests) == 2  # the call and its one repair
+    asked = {"type": "json_object"}
+    assert script.requests[0].response_format == asked
+    assert script.requests[1].response_format == asked

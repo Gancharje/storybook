@@ -45,7 +45,7 @@ from travelbook.contracts.problems import MAX_REPORTED, Problems
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref
-from travelbook.gateway.interface import Answer, Completer, Prompt, Validator
+from travelbook.gateway.interface import Answer, Completer, Prompt, Validator, response_format
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
 from travelbook.jobs.runner import PAUSE_CODES
@@ -55,6 +55,10 @@ from travelbook.trips import services as trips
 
 # The operation as the runner knows it: "L2".
 OPERATION = "l2"
+# The output format every attempt of a logical call is asked under, as L1
+# asks its own: the provider answers fenced Markdown without it, and the
+# parser refuses what it cannot read.
+JSON_OUTPUT = {"type": "json_object"}
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
 
@@ -157,13 +161,17 @@ def _ask(completer: Completer, call: l2.Call, *, trip, job: Job, calls: list) ->
     if job.attempts > job.max_attempts:
         raise AttemptOverCap(job.attempts, job.max_attempts)
     revision = trips.revision_in_force(trip, expected_revision=job.revision)
-    answer = completer(
-        l2.build_prompt(call),
-        trip=trip,
-        job=job,
-        schema=l2.SCHEMA,
-        validate=make_validator(trip, revision.number, call.shown),
-    )
+    # The gateway's own frame for the output format, as L1 asks its own:
+    # every attempt of this logical call -- the repair included -- asks for
+    # bare JSON.
+    with response_format(JSON_OUTPUT):
+        answer = completer(
+            l2.build_prompt(call),
+            trip=trip,
+            job=job,
+            schema=l2.SCHEMA,
+            validate=make_validator(trip, revision.number, call.shown),
+        )
     calls.append(answer.model_call_id)
     return answer
 
@@ -551,6 +559,7 @@ def register() -> None:
 
 __all__ = [
     "ANSWERS_KEY",
+    "JSON_OUTPUT",
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
     "AttemptOverCap",
