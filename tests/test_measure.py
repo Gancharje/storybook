@@ -55,6 +55,14 @@ def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
         made = measure.string_width("Шли лесом", 10.0)
         assert made == pytest.approx(fresh.stringWidth("Шли лесом", 10.0) * 1.02)
         assert made > 0
+        # The bold weight against a fresh TTFont of the pinned bold file:
+        # the registry here holds Noto Serif under "Lato-Bold", the name
+        # that once went wrong -- the measure must answer the pinned bold
+        # advance all the same.
+        fresh_bold = TTFont("Lato-Bold-fresh", str(ROOT / "lato" / "Lato-Bold.ttf"))
+        bold = measure.string_width("Шли лесом", 10.0, bold=True)
+        assert bold == pytest.approx(fresh_bold.stringWidth("Шли лесом", 10.0) * 1.02)
+        assert bold > made
     finally:
         pdfmetrics._fonts.clear()
         pdfmetrics._fonts.update(fonts_before)
@@ -155,3 +163,17 @@ def test_the_check_yields_e001_when_only_the_bold_face_is_missing(tmp_path):
     with override_settings(TRAVELBOOK_FONT_ROOT=str(half), SETTINGS_PROFILE="production"):
         errors = font_measure(None)
         assert [error.id for error in errors] == ["artwork.E001"]
+
+
+def test_the_check_registry_runs_the_font_check(tmp_path):
+    # Through the checks registry itself, not the function: drop the
+    # ``register`` call in ``checks.py`` or the import in ``apps.py`` and
+    # no run of the checks yields artwork.E001 under the production
+    # profile with an empty root.
+    from django.core.checks.registry import registry
+
+    empty = tmp_path / "fonts"
+    empty.mkdir()
+    with override_settings(TRAVELBOOK_FONT_ROOT=str(empty), SETTINGS_PROFILE="production"):
+        errors = registry.run_checks()
+    assert "artwork.E001" in [error.id for error in errors]
