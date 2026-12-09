@@ -64,6 +64,13 @@ PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen", "result_accepted"}
 # worker's attempt of the same call still out. The call was not made, so the
 # wait is not one of the job's attempts; it is counted on the job as a wait.
 WAIT_CODES = frozenset({"busy", "attempt_underway"})
+# The blocked states the layers refuse with a 409 (ADR-0037, ADR-0038): the
+# barrier of L1 -- a photo that is not analysed yet -- and the barrier of L2 --
+# no grouping yet, or one that is not about the photos of now. They are NOT a
+# stale writer: the trip is at the revision the job was made for, and what the
+# job waits for is another layer's work. The job pauses with the sentence the
+# layer wrote, until a person resumes it; a real ``conflict`` stays stale.
+BLOCKED_CODES = frozenset({"analysis_incomplete", "not_grouped", "grouping_stale"})
 # How many waits one job may sit through in a row: a wait costs no attempt,
 # so without a bound a busy gateway could hold a job for ever. Past the bound
 # the job pauses, with the reason a person can act on (``WAITS_PAUSE_REASON``).
@@ -286,6 +293,20 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     }
     if not isinstance(outcome, BaseException):
         return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
+    if isinstance(outcome, ApiError) and outcome.code in BLOCKED_CODES:
+        # A blocked state, not a stale writer: what the job waits for is
+        # another layer's work, and the trip is where the job left it. Nothing
+        # is retried on its own and no attempt is thrown away: the job pauses
+        # with the sentence the layer wrote, until a person resumes it.
+        return {
+            **end,
+            "status": Status.PAUSED,
+            "retryable": False,
+            "error": "",
+            "error_code": "",
+            "reason": outcome.message.strip()[:REASON_MAX_LENGTH],
+            "finished_at": None,
+        }
     if isinstance(outcome, ApiError) and outcome.status == CONFLICT:
         # A stale writer, a deleted trip: the handler found that what it made
         # cannot be written. Nothing is kept, and nothing is retried.

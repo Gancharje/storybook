@@ -30,6 +30,13 @@ class KnowledgeConfig(AppConfig):
 
         l1_job.register()
 
+        # Say who runs the grouping of L2 (the integration with PR-05): the
+        # same start that registers L1 registers it, and a blank model setting
+        # ends the start here too.
+        from travelbook.knowledge import l2_job
+
+        l2_job.register()
+
         self._check_the_budget_of_l2()
 
     def _check_the_budget_of_l2(self) -> None:

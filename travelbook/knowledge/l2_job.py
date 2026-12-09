@@ -16,10 +16,16 @@ that could not be written: a job for a revision that is not in force, or for
 a trip that already has its grouping for this input and these versions, makes
 none.
 
-Nothing here imports a service of the gateway or of the runner, or Celery:
-registration, enqueueing, leases, pauses and retries are wired when the runner
-and the gateway exist. What a failure means for a job is theirs; what the
-layer keeps is the reason, for the person to see.
+``register``, called at the application's start, makes the handler and
+registers it, as ``l1_job.register`` does for the two operations of L1:
+offline it builds the completer of the mode there; live it hands one resolved
+at the first job. What a failure means for the job -- paused, failed,
+terminal, stale -- is the runner's; what the layer keeps is the reason, for
+the person to see. The runner's own refusals are known here by their codes
+only: a pause of the gateway (nothing was paid that could be used) is not a
+failure of the grouping, and a blocked state (the photos are not all
+analysed, or not grouped yet) is not a stale writer -- the runner keeps the
+two apart.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref
 from travelbook.gateway.interface import Answer, Completer, Validator
+from travelbook.jobs import registry
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, grouping, l2, services
 from travelbook.knowledge.models import Grouping
@@ -254,7 +261,17 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     revision moved on. When the attempt fails, the reason is kept for the trip
     and the error goes on to the runner -- an output that is not one JSON
     object goes on as the 422 of a refused answer, which no runner retries.
+
+    Without a model given, the setting ``RUNWARE_MODEL_L2`` must name one:
+    a blank setting is refused here, when the handler is made -- at the start
+    of the worker, before any job, since a failed attempt could not honestly
+    name a model that was never configured. An explicitly blank id given here
+    is refused too, whatever the setting says: a blank is no model.
     """
+    if model_id is not None and not str(model_id).strip():
+        raise ValueError("the model id of the grouping is blank")
+    if model_id is None:
+        l2.configured_model()
 
     def group(job: Job) -> Mapping[str, Any]:
         trip = job.trip
@@ -352,6 +369,28 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     return group
 
 
+def register() -> None:
+    """Make the handler the one that runs ``l2``, as ``l1_job.register`` does
+    for L1.
+
+    The maker is called here, when the application starts: a blank
+    ``RUNWARE_MODEL_L2`` or a blank model id is refused now, and the worker's
+    start ends with the error -- never a per-job retry of a start-up mistake.
+    Offline, the completer is built here. Live, the handler gets the
+    ``LazyCompleter`` of ``l1_job``: the completer of the mode is resolved
+    when the first job asks for it.
+    """
+    from travelbook.gateway import runtime
+    from travelbook.knowledge.l1_job import LazyCompleter
+
+    if runtime.mode() == "offline":
+        completer: Completer = runtime.default_completer()
+        handler = make_handler(completer)
+    else:
+        handler = make_handler(LazyCompleter())
+    registry.register(OPERATION, handler)
+
+
 __all__ = [
     "MAX_KEPT_PROBLEMS",
     "OPERATION",
@@ -360,4 +399,5 @@ __all__ = [
     "failure_of",
     "make_handler",
     "make_validator",
+    "register",
 ]
