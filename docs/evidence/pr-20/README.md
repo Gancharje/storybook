@@ -3,23 +3,25 @@
 Commands run on the development machine (Windows x64), one pytest process at
 a time under the load rules of 2026-12-08/09, against the lane's own
 database. Nothing here contains secrets, server addresses or personal
-paths. The head of the fifth fix round's code is `f31c430` (the records
+paths. The head of the sixth fix round's code is `2ba2e00` (the records
 commit follows it); the full suite is not run locally — it runs in CI, on
 the head the Lead pushes. Sections 1–4 record the third round's evidence
 (counts kept current by the rounds after it); section 5 is the fifth
-round's, after the fourth fix round.
+round's, after the fourth fix round; section 6 is the sixth round's, after
+the fifth fix round.
 
 ## 1. Environment
 
 No dependency was added; the lock file is unchanged. PR-19's fix round
-(`f201e94`) is merged into the lane (no-ff, `feace76`): the catalog's lock
-order, the rules from `components.json`, written-once components, the
-certainty of a located object. The registry, the schemas and the fixtures
-of the handoff are unchanged. `docs/dependencies.md` already carries the
-PR-20 row (`Write: 04, 19; Merge after: 19`); nothing was added to it by
-either fix round.
+(`f201e94`), its small round (`75011f0`) and its fourth round (`5b8ff34`)
+are merged into the lane (no-ff, `feace76`, `1e87ae6`, `5a8a673`): the
+catalog's lock order, the rules from `components.json`, written-once
+components, the certainty of a located object. The registry, the schemas
+and the fixtures of the handoff are unchanged. `docs/dependencies.md`
+already carries the PR-20 row (`Write: 04, 19; Merge after: 19`); nothing
+was added to it by any fix round.
 
-## 2. Tests (final state of the branch)
+## 2. Tests (the head of the sixth fix round)
 
 Every count below is the output of exactly the command printed, in the
 working copy, from `bash lanes/t.sh D <files> -q -p no:cacheprovider`:
@@ -29,14 +31,15 @@ tests/test_catalog.py tests/test_knowledge.py tests/test_artwork.py
 tests/test_artwork_cutout.py tests/test_artwork_photos.py
 tests/test_artwork_production.py tests/test_architecture.py
 tests/test_migrations.py
-→ 434 passed                                            exit 0
+→ 446 passed                                            exit 0
 ```
 
 "Before" in the sections below counts the same eight files: 307 passed at
 the head the second review read (`3ce78d3`, after the first fix round);
-416 passed at the head the third review read (`53986f1`, after the second
-fix round). The rounds added the tests of the rulings and re-pinned the
-ones that passed while behaviour was broken.
+416 passed at the head the third review read (`53986f1`, after the third
+fix round); 439 passed at the head the fifth review read (`5c2269c`, after
+the fifth fix round). The rounds added the tests of the rulings and
+re-pinned the ones that passed while behaviour was broken.
 
 ```
 python -m ruff check .            → All checks passed!      exit 0
@@ -172,3 +175,76 @@ The seven commits of the round, in order: `7e1a1af` (DD1), `7549199`
 (DD2), `f5c2731` (DD3), `9ffac34` (DD4), `f02663d` (DD5), `5c9d7da`
 (DD6), `f31c430` (DD7); the records commit follows. Full suite: not run
 locally, for CI.
+
+## 6. The sixth fix round (after the fifth fix round)
+
+The fifth independent review read head `5c2269c`: MERGE — 0 high, 0
+medium, 4 low (E1–E5). The rulings, each by its letter, and what answers
+it:
+
+- **E1**: `production.retry` compares the raw target with the newest job
+  only — a place above the type's longest side is stored reduced by
+  `place_of` (a header asked as (1800, 600) is a job of [1795, 598]), so
+  the same place through the door missed its job and answered the dead row
+  as it is. The door now looks the job up by `payload__contains` of the
+  request and the place as `place_of` gives it; with no place given, the
+  newest job of the request, as before. A place the type does not take is
+  422 at the door. Tests: `test_the_reduced_place_of_a_header_runs_its_dead_job_again`
+  and `test_of_two_dead_jobs_the_older_place_runs_its_own_job` ran RED
+  first (the door answered the still-failed row), then green through the
+  runner; the six door tests beside them re-pinned green.
+- **E2**: `artwork.services.retry` becomes `_retry`, out of `__all__` —
+  the move is the door back in's own, as `schedule` already is the ask's.
+  Tests: `test_schedule_and_retry_are_not_public_on_the_services` ran RED
+  first (`retry` was public), green after the rename (call sites:
+  `production.retry`'s one caller, the docstring of `lifecycle.retry`, and
+  the tests that name the move);
+  `test_an_approved_request_that_cannot_be_made_leaves_no_job_row` proves
+  the ask's order on the statements' effect — an approved request that
+  cannot be made gets the 409 and leaves no job row (green first: the
+  order DD5 made, the proof was missing).
+- **E3**: the one order read on the statements, in the manner of the
+  catalog's own lock test: `test_the_doors_lock_the_trip_first_and_make_the_job_before_the_request`
+  — in `enqueue` and in `retry` the first `FOR UPDATE` is on `trips_trip`;
+  in `enqueue` the `INSERT INTO "jobs_job"` comes before `FOR UPDATE OF
+  "catalog_componentrequest"`. Green first: the order the doors hold, the
+  proof was missing.
+- **E4** (PR-19's lane cherry-picks it; the commit touches only
+  `travelbook/catalog/files.py` and `tests/test_catalog.py`): a read error
+  of the decode — an `OSError` with the system's own error number, raised
+  by `image.load()` after the file was opened — is the storage's and not
+  the content's: it raises as it is, and the attempt is asked again. The
+  two refusals that are the content's stay (an absent file at the first
+  open; a picture the decoder's own word refuses). Tests:
+  `test_a_read_error_in_the_middle_of_the_decode_is_asked_again_not_refused`
+  ran RED first (the transient error left as the 422 that says the file
+  does not decode); `test_a_transient_storage_error_at_the_hashing_open_is_asked_again_not_refused`
+  proves the hashing's own open the same way (green first: the behaviour
+  held, the proof was missing).
+- **E5** (records): this section; the reconcile docstring says the call
+  follows the revision check of `availability`, not "at the top";
+  ADR-0049's status and item 10 (the move is `_retry`, the job looked up
+  by the place as `place_of` gives it); `PROGRESS.md` — the lane rows, the
+  sixth-round bullet, the third round's commits named as the log holds
+  them, the fourth round's C2 and C4 marked as history (DD3 and DD2 of the
+  fifth round supersede them).
+
+Counts, one pytest process at a time, exactly the commands printed:
+
+```
+bash lanes/t.sh D tests/test_catalog.py tests/test_knowledge.py
+     tests/test_artwork.py tests/test_artwork_cutout.py
+     tests/test_artwork_photos.py tests/test_artwork_production.py
+     tests/test_architecture.py tests/test_migrations.py
+     -q -p no:cacheprovider
+→ 446 passed            exit 0        (439 at `5c2269c`, before the round)
+
+python -m ruff check .            → All checks passed!            exit 0
+python -m ruff format --check .   → 215 files already formatted   exit 0
+python manage.py makemigrations --check --dry-run
+                                  → No changes detected           exit 0
+```
+
+The six commits of the round, in order: `a2bd493` (E1), `3736825` (E2),
+`dd407b3` (E3), `92c98a0` (E4), `2ba2e00` (the E3 test's line, formatted);
+the records commit follows. Full suite: not run locally, for CI.

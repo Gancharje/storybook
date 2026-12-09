@@ -733,7 +733,7 @@ def retry(
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """failed → queued, under what ``schedule`` asks: a failed production is
-    tried again only for what can be made now, as ``artwork.services.retry``
+    tried again only for what can be made now, as ``artwork.services._retry``
     says under this lock."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)

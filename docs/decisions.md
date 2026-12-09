@@ -1430,7 +1430,7 @@ library and the profile.
 ## ADR-0049 — The production of a photo component: what ends it, what bounds it, what it may rest on
 
 *Status: accepted (PR-20; amended in its fix rounds, the last after its
-fourth review)*
+fifth review)*
 
 **Context.** PR-20 makes V01, V06, V07, V10 and V12 with Pillow and V02
 through a local segmenter, on the host, from the original a request names.
@@ -1530,11 +1530,14 @@ record is where they are decided.
     lock rolls the job back with the transaction), and passes the revision
     in force to the job. The way back in is its own door:
     `production.retry(trip, request, target)` takes a failed request,
-    moves it to queued (`services.retry`, which says again what can be
-    made) and re-queues its newest job -- the one it failed for, its
-    attempts kept -- when no other place is given or the place it failed
-    for is asked for again; another place makes a new job, and a live job
-    is answered as it is. The place comes from the layout of a book, which
+    moves it to queued (`services._retry`, which says again what can be
+    made) and looks the job of the place asked for up first -- by the place
+    as `photos.place_of` gives it, for a place above the type's longest
+    side is stored reduced (a header asked as (1800, 600) is a job of
+    [1795, 598]) -- and re-queues it, its attempts kept, when no other
+    place is given (the newest job of the request) or the place it failed
+    for is asked for again; another place makes a new job, a place the type
+    does not take is 422, and a live job is answered as it is. The place comes from the layout of a book, which
     no lane computes yet: the first caller is the layout, which calls the
     door alone -- an integration item of the layout PRs (PR-23 onward).
 11. The tests of this module make the photos the way the product makes

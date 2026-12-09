@@ -770,7 +770,7 @@ def reconcile(trip: Trip, skip: ComponentRequest | None = None) -> int:
     longer live is failed, by compare-and-set on the request's own revision;
     the end itself is named in the job's own row. A request that no job was
     asked for yet is left alone: its job is on its way. Called where the
-    trip is read for production -- at the top of
+    trip is read for production -- after the revision check of
     ``artwork.services.availability``, and inside ``enqueue`` before a job
     is made. ``skip`` names one request the reconciliation leaves alone: the
     door that re-queues its dead job (``retry``) answers to it. The trip's
