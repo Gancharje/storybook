@@ -281,22 +281,33 @@ def test_a_text_blocked_on_a_proven_fault_names_the_rule_and_the_way_out(run):
 def test_a_missing_protected_source_is_shown_with_its_hint(world, trip, stands):
     """The code-origin remark for a source the user protected and no text
     carries shows what it means and where to look: the hint of the round.
-    The repair that carries it cures the remark, and what was cured stays on
-    the page, labelled."""
+    The repair that carries it cures the remark -- what was cured stays on
+    the page, labelled, while the words stand -- and the round's own review
+    (the words now cite what they had to) ends it with the page ready."""
     run = flow_tests.protected_by_both(world, trip, stands)
     Trip.objects.filter(pk=run.trip.pk).update(phase="interview_closed")
     run.to_the_review()
-    run.review(CLEAN)
-    run.write("u01", flow_tests.citing_the_protected(written.the_first()))
-    run.drain()
-    assert run.state()["ready"] is True
+    run.review(CLEAN, CLEAN)  # the round asks its own review after the citation changed
+    run.run(run.reviews()[0])  # the round's remark stands, its repair queued
     content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
     assert "История или факт, которые вы просили сохранить, отсутствуют" in content
     assert "Найдено самой проверкой" in content
+    assert "будет написана заново" in content
+    (repair,) = run.repairs()
+    run.write("u01", flow_tests.citing_the_protected(written.the_first()))
+    run.run(repair)  # the repair's words stand; the round's own review is queued
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    # Cured: what was cured stays on the page, labelled, and the hint of the
+    # round is said no more.
     assert "Теперь оно в тексте: повторное написание это исправило." in content
-    # Cured: the label says so, and the hint of the round is said no more.
     assert "будет написана заново" not in content
-    # The text is ready, and the approval answers for it.
+    run.drain()
+    assert run.state()["ready"] is True
+    content = text_of(page(owner_of(run.trip)).get(path_of(run.trip)))
+    # The round's own review carries no remark, and the text is ready for
+    # the approval.
+    assert "История или факт" not in content
+    assert "Найдено самой проверкой" not in content
     assert 'value="approve"' in content and 'value="retry"' not in content
 
 
