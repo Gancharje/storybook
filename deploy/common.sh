@@ -707,7 +707,7 @@ backup_verify() {
 # Packs a verified set into an authenticated encrypted archive and removes the
 # set. Prints the path of the archive. $1 = the directory.
 backup_pack() {
-    local work="$1" created archive iv digest
+    local work="$1" created archive iv digest digest_file
     check_set_directory "$work"
     created="$(sed -n 's/^created=//p' "$work/manifest.txt")"
     [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "the set has no time of creation"
@@ -719,18 +719,22 @@ backup_pack() {
     # plaintext of the set is never a file on the disk of the backups (found
     # by the review: on a full disk it stayed there). The digest of the
     # plaintext goes into the header afterwards, at its fixed place; the
-    # header is written first with that place kept empty.
+    # header is written first with that place kept empty. The digest is
+    # written OUTSIDE the set: tar reads the set while it runs, and a file
+    # appearing under its feet makes it fail (found by the second review's
+    # test of an archive above the pipe buffer).
+    digest_file="$(mktemp "$TRAVELBOOK_BACKUP_DIR/.plain-XXXXXXXX")"
     iv="$(openssl rand -hex 16)"
     write_archive_header "$partial_archive" "$iv" "$(printf '0%.0s' {1..64})"
     # The cipher is appended: ``openssl -out`` would cut the header off again.
     if ! tar -C "$work" -cf - . |
-        tee >(sha256sum >"$work/plain.sha256") |
+        tee >(sha256sum >"$digest_file") |
         openssl enc "${ENCRYPTION[@]}" -iv "$iv" >>"$partial_archive"; then
-        rm -f -- "$work/plain.sha256" "$partial_archive"
+        rm -f -- "$digest_file" "$partial_archive"
         die "the set could not be encrypted"
     fi
-    digest="$(awk '{ print $1 }' "$work/plain.sha256")"
-    rm -f -- "$work/plain.sha256"
+    digest="$(awk '{ print $1 }' "$digest_file")"
+    rm -f -- "$digest_file"
     printf '%s' "$digest" |
         dd of="$partial_archive" bs=1 seek=$ARCHIVE_PLAIN_DIGEST_OFFSET conv=notrunc status=none
     backup_crypto append-mac "$partial_archive" \
@@ -863,7 +867,12 @@ backup_unpack() {
         die "$name does not match its authentication code: changed, or a wrong passphrase"
     local cipher_bytes=$(( $(stat -c %s "$archive") - ARCHIVE_HEADER_BYTES - ARCHIVE_MAC_BYTES ))
     [ "$cipher_bytes" -gt 0 ] || die "$name holds no encrypted archive"
-    tail -c +$((ARCHIVE_HEADER_BYTES + 1)) "$archive" | head -c "$cipher_bytes" |
+    # The slice of the archive is one dd of the file itself: a pipeline
+    # (tail into head into openssl) broke with SIGPIPE under pipefail once
+    # the archive grew past the pipe buffer (found by the second review).
+    # fullblock makes the read byte-exact.
+    dd if="$archive" iflag=skip_bytes,count_bytes,fullblock status=none \
+        skip=$ARCHIVE_HEADER_BYTES count="$cipher_bytes" |
         openssl enc -d "${ENCRYPTION[@]}" -iv "$archive_iv" -out "$work/set.tar" ||
         die "$name cannot be decrypted with the passphrase of this host"
     digest="$(sha256sum "$work/set.tar")"

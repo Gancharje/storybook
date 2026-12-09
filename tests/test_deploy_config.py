@@ -752,6 +752,73 @@ def test_the_helper_of_the_smoke_job_runs_against_the_application(db, capsys, mo
 
 # ---- A backup goes round, without Docker --------------------------------------
 
+
+def test_an_archive_well_above_the_pipe_buffer_round_trips(tmp_path):
+    """Found by the second review: the decrypting slice was a pipeline (tail
+    into head into openssl) that died with SIGPIPE under ``pipefail`` once
+    the archive grew past the pipe buffer (S2). The slice is one byte-exact
+    ``dd``, and a set of two mebibytes goes round."""
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    phrase = tmp_path / "phrase"
+    phrase.write_text("a passphrase made up for one test\n", encoding="utf-8")
+    os.chmod(phrase, 0o600)
+    subprocess.run([bash(), "-c", f'chmod 600 "{phrase.as_posix()}"'], check=True)
+    environment = stand_in_path(
+        tmp_path,
+        {
+            "python3": f'exec "{Path(sys.executable).as_posix()}" "$@"',
+            "stat": STAT_OF_POSIX_HOST,
+        },
+        {
+            **os.environ,
+            "LC_ALL": "C",
+            "TRAVELBOOK_BACKUP_DIR": backups.as_posix(),
+            "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": phrase.as_posix(),
+        },
+    )
+
+    set_directory = backups / ".set-big"
+    set_directory.mkdir()
+    contents = {
+        "database.dump": os.urandom(1048576),
+        "media.tar": os.urandom(2097152),
+        "migrations.txt": b"accounts.0001_initial\n",
+        "tables.txt": b"accounts_user 3\n",
+        "media.sha256": b"0" * 64 + b"  ./a/b.png\n",
+    }
+    for name, data in contents.items():
+        (set_directory / name).write_bytes(data)
+    sums = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in contents.items()
+    )
+    (set_directory / "SHA256SUMS").write_bytes(sums.encode())
+    (set_directory / "manifest.txt").write_bytes(b"created=20261208T120000Z\nimage=none\n")
+
+    program = (
+        POSIX_PATHS
+        + PHRASE_600
+        + """
+source deploy/common.sh
+encryption_options
+set_directory="$(cd "$1" && pwd)"
+archive="$(backup_pack "$set_directory")"
+work="$(new_set_directory)"
+backup_unpack "$archive" "$work"
+(cd "$work" && sha256sum database.dump media.tar migrations.txt tables.txt media.sha256)
+"""
+    )
+    result = run_bash("-c", program, "x", set_directory.as_posix(), environment=environment)
+    assert result.returncode == 0, result.stderr
+    listed = {
+        name.lstrip("*"): digest
+        for digest, name in (line.split() for line in result.stdout.splitlines())
+    }
+    assert listed == {name: hashlib.sha256(data).hexdigest() for name, data in contents.items()}
+    archive = backups / "travelbook-20261208T120000Z.tar.enc"
+    assert archive.stat().st_size > 2 * 1048576
+
+
 # POSIX paths inside bash: a drive letter has a colon, which tar reads as a
 # remote archive on a Windows development machine.
 POSIX_PATHS = (
