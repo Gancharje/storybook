@@ -234,6 +234,79 @@ eight — U+202C was missing and is added there). CI on `5a06ed1`: run
   trued, this README and `PROGRESS.md`. This records commit is the head of
   the round.
 
+## Fifth round: the rulings U1–U11 (the fifth review said FIX FIRST, small)
+
+The fifth review found 0 high, 2 medium and 9 low; the round applies the
+Lead's rulings U1–U11, one commit per ruling, on the same branch, each test
+written first and seen red where a code change or a missing proof is the
+point.
+
+- U1 `2103ce2` (MEDIUM 1, a ready text could not be approved from the page
+  when a protected source is cited): `_open_remarks` excludes the cured rows
+  — what a repair has since cited, or what the words of the text answer —
+  and the gate reads the state's own list, so the page and the gate name the
+  same places by one filter. Test:
+  `test_a_text_ready_while_the_review_remarked_a_source_the_book_cites_is_approved`
+  (red seen: the remark stood in `remarks` while the state was ready).
+- U2 `adfd760` (MEDIUM 2, the records sent the rebase astray): ADR-0047's
+  integration item 8 and this README's "What is left open" say the person's
+  retry is never taken from the runner's `retryable` for a 422 — on main a
+  422 is `retryable: False`.
+- U3 `2dc77cc` (LOW 1, the stall): `decide` takes `in_force`, and a unit
+  whose write answers the review has no room for a second repair of that
+  same review — the job would exist already and nothing would run; the
+  review's own `missing` list is re-read from the rows (`_still_missing`)
+  at every deciding. Tests: `test_a_same_words_second_repair_does_not_stall_the_round`
+  rewritten to meet the stall (red seen: the round stood `waiting` with
+  nothing left to run) and
+  `test_a_repair_that_moves_the_words_brings_the_round_its_own_review`
+  (the round's other shape, kept green before and after).
+- U4 `c2b4f8d` (LOW 2): `text_hash` sorts what each block cites — their
+  order is no part of what the text says. Test:
+  `test_a_reordering_of_a_block_s_citations_costs_no_review` (red seen: a
+  second paid review).
+- U5 `b7a3cb1` (LOW 3): the re-read of the round's ask answers the job as
+  the enqueue held it when the runner no longer reports it (a 409 for a
+  moved revision), instead of a `StopIteration`. Test:
+  `test_the_round_s_ask_is_answered_when_the_revision_moved_under_the_retry`
+  (red seen: the `StopIteration` at the re-read).
+- U6 `aca1cb9` (LOW 4): `flow_status(trip, revision=N)` keeps the runner's
+  running rows — main's carry no revision, for what runs now runs for the
+  revision in force. Test: `test_a_running_job_counts_for_the_revision_the_ask_names`
+  (red seen: `('done', None, 0)`).
+- U7 `c95bf4f` (LOW 5): the state's ask of the jobs is narrowed in the
+  question — the stand-in's `jobs_of` takes `operation`, `flow_status`
+  passes this layer's `OPERATIONS`, and ADR-0047 records that a filter by
+  operation is asked for of PR-05's `jobs_of` at the rebase. Test:
+  `test_the_ask_of_the_jobs_is_narrowed_to_this_layer_s_steps`.
+- U8 `d867b05` (LOW 6): the failing insert of the acknowledgement
+  constraint test runs in its own `transaction.atomic()`; the unapply of
+  0003 is tested (`test_0003_unapplies_and_applies_again` — back to
+  `0002_manuscript`, the acknowledgement constraint gone, at the head
+  again). The unapply test was green immediately: it proves the reverse
+  migration, it changes no code.
+- U10 `f253006` (LOW 8, two proofs of what the page holds): a confirmation
+  whose list of places was tampered into what is no whole number ("²")
+  reads as none named, approves nothing and records nothing
+  (`test_the_confirmation_that_names_what_is_no_place_approves_nothing`);
+  a conflict that carries no details at all is read as the trip having
+  changed, in the page's own words
+  (`test_a_conflict_that_says_nothing_is_read_as_the_trip_having_changed`).
+  Both green immediately: proofs, no code change.
+- U11 `3ffe123` (LOW 9): ADR-0047's integration item 9 says the truth of
+  today — a review call whose storing failed is paid again on a retry; the
+  checkpoint is main's `jobs.checkpoint` and is built at the rebase onto
+  the real runner.
+- U9 (LOW 7, the records, last): ADR-0047 item 4's first half trued (the
+  ask is under the same key while the words and their citations are the
+  ones read, under the round's own key once a repair has moved them), the
+  second review's note named by its own answer (3), the counts of the
+  reviews and this round's proof (369 passed on the nine files) in the
+  Consequences, the comment of `review_flow_handler` trued (a citing
+  repair changes the hash of words and citations, and these words may be
+  an earlier review's), `PROGRESS.md` (the fourth round's two claims
+  trued, this round added), this section.
+
 ## What is left open
 
 - The hooks shaped for the stand-ins that remain: `services._close_interview`,

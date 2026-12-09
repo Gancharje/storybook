@@ -2050,12 +2050,18 @@ stand-ins of `tests/`.
    `{"plan_id", "after": the number of the last review}`. The write that
    completes the manuscript and each repair of a round ask for one job; a
    review delivered before its round is over ends stale and asks nothing,
-   and the step that ends the waiting asks again under the same key.
+   and the step that ends the waiting asks again -- under the same key
+   while the words and their citations are still the ones that review read,
+   under the key of the round's own review once a repair has moved them (a
+   repair that adds what it had to cite is one of those: it changes the
+   hash of words and citations without changing the words).
    `text_hash` names the words of the text, not the write that holds them:
    identical words are not reviewed again, whatever wrote them. Amended in
    the fourth round of PR-18, and this reverses the second review's note
-   above: each block's `source_refs` enter `text_hash` too, for what a text
-   cites is part of what its review read -- identical words with other
+   above -- its answer (3): "no citations in `text_hash` (it would buy a
+   second paid review)": each block's `source_refs` enter `text_hash` too,
+   sorted, for their order is no part of what the text says, and what a
+   text cites is part of what its review read -- identical words with other
    citations are another text, get their own review, and the approval binds
    that hash of words and citations. No migration: the column stays, and no
    row exists in production.
@@ -2136,7 +2142,15 @@ behaviour of this decision -- a block on the word of the model is a state
 the owner answers for, and nothing calls it a failure the specification
 mandates. The full live path (review, generate, approve against the real
 gateway and runner) is waiting for integration, like every lane's module.
-The independent review found 3 high, 5 medium and 12 low findings; this
-round fixes the high and medium ones and the low ones in its scope, each
-with a regression test, and records the rest as integration work
-(`docs/evidence/pr-18/README.md`).
+The independent reviews of PR-18, in order: the first found 3 high, 5
+medium and 12 low; the second found 3 high, 2 medium and 12 low; the third
+round applied the second's E-rulings; the fourth found 2 high, 3 medium
+and 12 low (rulings T1–T10); the fifth found 0 high, 2 medium and 9 low
+(rulings U1–U11, tests written first and seen red where a code change or a
+missing proof was the point). Every finding is fixed with its regression
+test; the proof of the branch's final state: 369 passed on the nine files
+(`test_editorial_flow`, `test_editorial_review`,
+`test_editorial_generation_api`, `test_editorial_page`,
+`test_manuscript_preview`, `test_contracts`, `test_architecture`,
+`test_migrations`, `test_editorial_written`), exit 0, and the rest of the
+records as integration work (`docs/evidence/pr-18/README.md`).

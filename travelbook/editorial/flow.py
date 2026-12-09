@@ -327,9 +327,12 @@ def decide(
     chosen: dict[UUID, dict] = {}
 
     def has_room(unit) -> bool:
-        if in_force is not None and unit.pk in in_force and in_force[unit.pk].answers_id == (
-            review.id
-        ):
+        answered = (
+            in_force is not None
+            and unit.pk in in_force
+            and in_force[unit.pk].answers_id == review.id
+        )
+        if answered:
             return False  # its write answers this review: no second repair of the same one
         return unit.pk in chosen or repairs.get(unit.pk, 0) < repair_limit
 
@@ -709,7 +712,10 @@ def review_flow_handler(
             # decision read with them made is the one that stands: what it
             # could not cure, the text keeps. What no text cites is read
             # again from this very text: a repair that cites what it must
-            # does not change the words, and what it cured is cured.
+            # does not change the words -- the hash of words and citations
+            # it does change, and the round asked its own review for that --
+            # so these words may be the ones an earlier review read, and
+            # that review is what stands here. What it cured is cured.
             review = reviewed
             decision = decide(
                 plan,
@@ -863,9 +869,7 @@ def flow_status(trip, *, revision: int | None = None) -> dict[str, Any]:
     ]
     # The running rows carry no revision on main: what runs now runs for the
     # revision in force, so they are kept whatever revision is asked of.
-    running = [
-        row for row in reported.get("running") or [] if row.get("operation") in OPERATIONS
-    ]
+    running = [row for row in reported.get("running") or [] if row.get("operation") in OPERATIONS]
     failed_rows = [
         row
         for row in reported.get("failed") or []
