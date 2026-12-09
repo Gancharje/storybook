@@ -251,7 +251,13 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
   (`test_the_maker_builds_the_completer_once_lazily`) -- `register_maker`
   itself is restored on this head (the app config points at it again, and
   the seam test of the round of 2026-12-10 covers the import), the test of
-  the behaviour runs with the jobs sync's.
+  the behaviour runs with the jobs sync's;
+- the fence `l4_job` itself takes of the runner: when the jobs sync lands,
+  the handler asks `jobs.services` -- `lease_is_ours` before a call,
+  `checkpoint` before the write -- and the seam tests of
+  `tests/test_l3_architecture.py`, which until then forbid every pair under
+  `travelbook.jobs` but `jobs.interface`, are narrowed to exactly that take
+  at the same move.
 
 14 tests of `tests/test_l4_job.py` were dropped at the move -- not 12 and
 not 18: the 16 that survive, with the 21 of `test_l4_validate.py` and the 34
