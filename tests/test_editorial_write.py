@@ -866,10 +866,10 @@ def test_a_text_with_a_format_character_is_kept_as_it_was_typed(text):
 
 
 def test_the_catalog_refuses_the_same_characters_in_a_stored_text():
-    """The same rule, in the same words, at the place that stores a text:
-    what the validator refuses, the catalog refuses again
-    (``contracts.checks.unstorable``)."""
-    refusal = ["the text holds U+202E, a character that cannot be stored as it was typed"]
+    """The same rule, at the place that stores a text: what the validator
+    refuses, the catalog refuses again (``contracts.checks.unstorable``),
+    with the words PR-16's round gave the store."""
+    refusal = ["the text holds U+202E, which cannot be kept as it was typed"]
     assert catalog.text_problems("Не только еда") == []
     assert catalog.text_problems("Не\u202eтолько еда") == refusal
     assert catalog.text_problems("Не\u200bтолько еда") == []

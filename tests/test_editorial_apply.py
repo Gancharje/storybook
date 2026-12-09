@@ -1257,6 +1257,7 @@ def test_the_message_of_a_protected_record_the_owner_refuses_says_so(trip, regis
     )
 
 
+@pytest.mark.django_db(transaction=True)
 def test_an_excluded_request_shows_nothing(trip, registry):
     """The request the user excluded is not available: it shows nothing --
     and a hero whose only request is excluded is left without a request that
@@ -1274,6 +1275,7 @@ def test_an_excluded_request_shows_nothing(trip, registry):
     assert completer.asked == []
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     """The records of the trip context are answers, and the owners are asked
     about them as well: one that is no longer in force is left out of what
@@ -1300,6 +1302,7 @@ def test_a_refused_answer_of_the_trip_context_sends_no_text(trip, registry):
     assert "answer:t01" not in prompt.user and "Ехали на четыре дня" not in prompt.user
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, registry):
     """The trip context is a list of answer rows; a shape the omission
     cannot read leaves the refused record standing in it, and the snapshot
