@@ -870,8 +870,8 @@ def test_a_pack_with_a_broken_digest_refuses_and_keeps_the_set(tmp_path):
             "stat": STAT_OF_POSIX_HOST,
             # The first call is the hasher of the pipeline: its answer is what
             # the guard must refuse.
-            "sha256sum": """
-if [ -e "$SHAMARKER" ]; then exec /usr/bin/sha256sum "$@"; fi
+            "sha256sum": f"""
+if [ -e "$SHAMARKER" ]; then exec "{SHA256SUM_OF_THIS_HOST}" "$@"; fi
 : > "$SHAMARKER"
 printf 'zzz  -\\n'
 """,
@@ -3224,7 +3224,7 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
     # every request at the small size.
     assert not re.search(r"^\trequest_body \{$", text, re.MULTILINE)
     for needed in (
-        "read_body 1h",
+        "read_body 15m",
         "read_header 30s",
         "write 30m",
         "idle 10m",
@@ -3232,6 +3232,9 @@ def test_the_proxy_caps_a_body_per_route_and_bounds_the_time():
         "response_header_timeout 120s",
     ):
         assert needed in text, needed
+    # One number for one request: the proxy gives a body exactly the time
+    # gunicorn's --timeout gives the request, 900 s (ruling L7).
+    assert "read_body 1h" not in text
     # The answers of the proxy itself (502, 504) carry the security headers
     # the application would have set (? sets only what is missing).
     assert 'header ?Strict-Transport-Security "max-age=31536000; includeSubDomains"' in text

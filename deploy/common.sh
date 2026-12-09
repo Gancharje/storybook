@@ -989,8 +989,9 @@ backup_unpack() {
     # The slice of the archive is one dd of the file itself: a pipeline
     # (tail into head into openssl) broke with SIGPIPE under pipefail once
     # the archive grew past the pipe buffer (found by the second review).
-    # fullblock makes the read byte-exact.
-    dd if="$archive" iflag=skip_bytes,count_bytes,fullblock status=none \
+    # fullblock makes the read byte-exact; the large block keeps the copy
+    # from going byte by byte through the buffer (ruling L7).
+    dd if="$archive" iflag=skip_bytes,count_bytes,fullblock bs=4M status=none \
         skip=$ARCHIVE_HEADER_BYTES count="$cipher_bytes" |
         openssl enc -d "${ENCRYPTION[@]}" -iv "$archive_iv" -out "$work/set.tar" ||
         die "$name cannot be decrypted with the passphrase of this host"

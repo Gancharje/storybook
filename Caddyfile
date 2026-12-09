@@ -20,10 +20,12 @@
 
 	servers {
 		# The bounds of one request, for every route: a body may take the
-		# time of one maximum batch on a slow link (ADR-0054); the headers,
-		# the answer and an idle connection are bounded far tighter.
+		# time of one maximum batch on a slow link -- the same 900 s that
+		# gunicorn's --timeout gives the request, one number for both
+		# (ADR-0054, ruling L7). The headers, the answer and an idle
+		# connection are bounded far tighter.
 		timeouts {
-			read_body 1h
+			read_body 15m
 			read_header 30s
 			write 30m
 			idle 10m
