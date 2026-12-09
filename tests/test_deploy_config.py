@@ -358,7 +358,7 @@ def test_the_static_files_are_carried_by_the_image_and_written_by_nobody():
     key the collection needs (the start-up validation runs in every process)
     is generated for that one build and carried in no layer."""
     dockerfile = text_of("Dockerfile")
-    build = dockerfile[dockerfile.index("COPY . /app"):dockerfile.index("USER travelbook")]
+    build = dockerfile[dockerfile.index("COPY . /app") : dockerfile.index("USER travelbook")]
     assert "collectstatic --noinput --clear" in build
     assert "RUN" in build
     entrypoint = text_of("deploy/entrypoint.sh")
@@ -1495,7 +1495,9 @@ def test_a_failed_broker_flush_starts_nothing_and_names_what_is_kept(tmp_path):
     # that was already replaced.
     flushes = lines_with(calls, "FLUSHALL")
     restores = [
-        index for index, line in enumerate(calls) if " pg_restore " in line and "--exit-on-error" in line
+        index
+        for index, line in enumerate(calls)
+        if " pg_restore " in line and "--exit-on-error" in line
     ]
     assert flushes and restores and flushes[0] > restores[0], calls
 
@@ -1873,7 +1875,8 @@ def test_a_backup_never_reuses_a_name_and_refuses_before_it_stops(tmp_path):
     prepared = backups / "travelbook-20261209T121958Z.tar.enc"
     prepared.write_bytes(os.urandom(256))
     date_stand_in = f"""
-if [ "$*" = "-u +%Y%m%dT%H%M%SZ" ]; then printf '%s\\n' "${{FAKE_STAMP:-20261209T121958Z}}"; exit 0; fi
+stamp="${{FAKE_STAMP:-20261209T121958Z}}"
+if [ "$*" = "-u +%Y%m%dT%H%M%SZ" ]; then printf '%s\\n' "$stamp"; exit 0; fi
 exec "{shutil.which("date") or "/usr/bin/date"}" "$@"
 """
     environment = stand_in_path(
@@ -3556,6 +3559,8 @@ def test_the_runbooks_commands_define_what_they_use():
             if re.match(r"\s*TRAVELBOOK_IMAGE=", line):
                 defined = True
             if "docker compose" in line and not defined:
-                pytest.fail(f"a docker compose command without TRAVELBOOK_IMAGE defined first: {line}")
+                pytest.fail(
+                    f"a docker compose command without TRAVELBOOK_IMAGE defined first: {line}"
+                )
             if re.search(r"\$\{?TRAVELBOOK_IMAGE\}?", line) and not defined:
                 pytest.fail(f"a use of TRAVELBOOK_IMAGE before its definition: {line}")
