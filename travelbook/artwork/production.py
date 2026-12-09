@@ -24,9 +24,10 @@ stays in the storage. A job that cannot make its request fails it
 (``handle``); a job that finds the request stale or excluded leaves it as it
 is.
 
-The photos of a trip are ``trips.Asset``, which this branch does not have
-(PR-04). ``photo_of`` is written against the shape agreed for it and answers
-from whatever answers for the kind ``asset``; nothing else waits for it.
+The photos of a trip are ``trips.Asset`` rows (PR-04), read through the
+reference convention -- ``photo_of`` asks whoever answers for the kind
+``asset`` -- and a montage decodes and reduces its photos one at a time, so
+a header of twelve keeps one photo's pixels in the worker, not twelve's.
 """
 
 from __future__ import annotations
@@ -353,6 +354,9 @@ def produce(
     if request.trip_id != trip.id:
         raise ValueError("the request is not a request of this trip")
     if request.type not in MADE_BY:
+        # A type this build does not make is the handler's refusal, not a
+        # mistake of the caller: produce is called by ``handle`` with whatever
+        # the job names.
         raise ValueError(f"{request.type} is not made by this module")
     if trip.consent_at is None:
         # The consent of the trip (spec/02) is on record before a photo of it
@@ -403,22 +407,41 @@ def produce(
         # that reads as separate photos: the request is not made.
         raise Refused("the same photo is named twice", path="$.payload.asset_ids")
     try:
-        sources = [
-            read(
-                trip.id,
-                photo_of(trip.id, asset_ref, revision.number),
-                limit=place if current.type == "V06" else None,
-            )
-            for asset_ref in asset_refs
-        ]
+        records = [photo_of(trip.id, asset_ref, revision.number) for asset_ref in asset_refs]
     except Refused as error:
         raise Refused(str(error), path=asset_path) from error
-    held = (*subjects_of(trip.id, revision.number, current), *subjects)
-    picture = sources[0].picture
-    held = _located(held, images.Size(picture.image.width, picture.image.height))
-    seed = next(
-        (region for region in held if region.name == current.payload.get("object_ref")), None
-    )
+    hashes = [record.content_hash for record in records]
+
+    if current.type == "V06":
+        # A header's photos arrive one at a time: each is decoded, drawn onto
+        # the canvas and let go before the next is decoded -- a header of
+        # twelve keeps one photo's pixels in the worker, not twelve's.
+        def tiles():
+            for record in records:
+                source = read(trip.id, record, limit=place)
+                yield source.picture, record.ref
+
+        rendered = photos.montage(tiles(), place, count=len(records))
+        geometry_assets = [
+            {"ref": record.ref, "content_hash": record.content_hash} for record in records
+        ]
+        input_hashes = hashes
+    else:
+        try:
+            sources = [read(trip.id, record, limit=None) for record in records]
+        except Refused as error:
+            raise Refused(str(error), path=asset_path) from error
+        picture = sources[0].picture
+        geometry_assets = [
+            {"ref": source.photo.ref, "content_hash": source.photo.content_hash}
+            for source in sources
+        ]
+        input_hashes = [source.photo.content_hash for source in sources]
+        held = (*subjects_of(trip.id, revision.number, current), *subjects)
+        held = _located(held, images.Size(picture.image.width, picture.image.height))
+        seed = next(
+            (region for region in held if region.name == current.payload.get("object_ref")), None
+        )
 
     if current.type == "V01":
         rendered = photos.photo(picture, place)
@@ -442,9 +465,7 @@ def produce(
         rendered = photos.artifact(
             picture, seed, place, hold=tuple(r for r in held if r is not seed)
         )
-    elif current.type == "V06":
-        rendered = photos.montage([(source.picture, source.photo.ref) for source in sources], place)
-    else:
+    elif current.type == "V02":
         segmenter = segmentation.available()
         if seed is None:
             raise Refused(
@@ -468,9 +489,7 @@ def produce(
         )
 
     geometry = dict(rendered.geometry)
-    geometry["assets"] = [
-        {"ref": source.photo.ref, "content_hash": source.photo.content_hash} for source in sources
-    ]
+    geometry["assets"] = geometry_assets
     # What the file takes, as the producer measured it. The component has no
     # byte column of its own (catalog.models): it is stored here, with the
     # geometry, until one exists.
@@ -480,7 +499,7 @@ def produce(
         if current.type == "V01" or (current.type in ("V07", "V12") and geometry["crop"] is None)
         else CROP
     )
-    provenance = {"producer": "host", "input_hash": _input_hash(sources)}
+    provenance = {"producer": "host", "input_hash": _input_hash(input_hashes)}
     if current.type == "V02":
         provenance["model_id"] = f"local/{segmenter.model}@{segmenter.version}"
 
@@ -532,10 +551,9 @@ def produce(
     return component
 
 
-def _input_hash(sources: Sequence[Source]) -> str:
-    """``input_hash`` of the provenance: SHA-256 of the source file, or, of a
-    montage, of the hashes of its sources in their order."""
-    hashes = [source.photo.content_hash for source in sources]
+def _input_hash(hashes: Sequence[str]) -> str:
+    """``input_hash`` of the provenance: the SHA-256 of the source file, or,
+    of a montage, of the hashes of its sources in their order."""
     return hashes[0] if len(hashes) == 1 else images.digest("".join(hashes).encode("ascii"))
 
 

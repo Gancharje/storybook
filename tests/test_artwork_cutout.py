@@ -252,6 +252,21 @@ def test_a_mask_of_the_wrong_size_or_an_adapter_that_fails_makes_no_cutout():
     assert "nobody should read" not in message
 
 
+def test_the_server_out_of_room_in_the_adapter_is_not_a_refusal():
+    """The server running out of room is not the model's doing: MemoryError
+    is re-raised, and the attempt is asked again."""
+
+    class Spent:
+        model, version, license = "spent", "1", "MIT"
+
+        def mask(self, image, seed):
+            raise MemoryError()
+
+    picture = images.decode(P.photo(size=(400, 300), seed=35))
+    with pytest.raises(MemoryError):
+        segmentation.cutout(picture, Spent(), CUP)
+
+
 # --- The local model cache --------------------------------------------------------
 
 

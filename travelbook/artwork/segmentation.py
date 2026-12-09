@@ -220,6 +220,10 @@ def cutout(
     size = Size(picture.image.width, picture.image.height)
     try:
         mask = segmenter.mask(picture.image, seed)
+    except MemoryError:
+        # The server ran out of room: not the model's doing. The attempt
+        # fails and is asked again; nothing is refused.
+        raise
     except Exception as error:
         # The adapter is not this module's; its error is kept as the cause and
         # nothing of it is put in a message.

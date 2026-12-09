@@ -1490,6 +1490,11 @@ record is where they are decided.
    of the photo on a side. A guess, a speck, a box outside the picture or
    without area is not located: a detail (V10) of it is refused, an
    artifact (V12) of it is the whole photo, and nothing is cut around it.
+   The cutout's own rule, from the same page: the alpha that leaves the
+   validator is the alpha that is stored -- nothing reshapes it afterwards
+   -- and a mask whose subject fills its outline (97 hundredths of the
+   outline's box or more) is a rectangle, whatever its transparent ring: it
+   is refused as the crop it is.
 8. A panorama (V07) with no located subject and no focal point is not cut:
    the whole photo is left, to be contained in its place on the background
    of the template. A montage (V06) that scales a tile up at all says

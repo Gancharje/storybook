@@ -42,7 +42,7 @@ from travelbook.artwork.images import JPEG, PNG, Refused, Region, Size
 from travelbook.catalog import rules
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
 # The types made here. V02 is made in ``segmentation``, on the same ``Rendered``.
 TYPES = ("V01", "V06", "V07", "V10", "V12")
@@ -349,34 +349,43 @@ def _edges(total: int, parts: int, gap: int) -> list[tuple[int, int]]:
 
 
 def montage(
-    tiles: Sequence[tuple[images.Decoded, str]],
+    tiles: Iterable[tuple[images.Decoded, str]],
     target: Size | tuple[int, int] | None = None,
     *,
+    count: int | None = None,
     fmt: str | None = None,
 ) -> Rendered:
     """V06: the header -- the photos named, each shown whole in its own cell.
 
     ``tiles`` are ``(picture, reference)`` in reading order: left to right,
-    top to bottom. No photo is cut: each is brought to fit its cell whole, so
-    no subject can be lost in a header; a gap of background separates the
-    cells, so the photos read as the separate photos they are -- a montage is
-    never a scene that was never photographed. A photo is not enlarged beyond
-    ``TILE_GROWTH``: one with too few pixels for its cell is shown smaller,
-    in the middle of it.
+    top to bottom. They may arrive one at a time -- a generator hands a
+    header's photos over as they are drawn, so a header of twelve keeps one
+    photo's pixels in the worker, not twelve's; ``count`` names how many will
+    arrive (the length of the sequence, when the tiles come as one). No photo
+    is cut: each is brought to fit its cell whole, so no subject can be lost
+    in a header; a gap of background separates the cells, so the photos read
+    as the separate photos they are -- a montage is never a scene that was
+    never photographed. A photo is not enlarged beyond ``TILE_GROWTH``: one
+    with too few pixels for its cell is shown smaller, in the middle of it.
     """
     if target is None:
         raise Refused("a montage is made for its place: give its width and height in pixels")
-    _frame, place = place_of("V06", target)
-    if not 1 <= len(tiles) <= TILES_MAX:
+    if count is None:
+        count = len(tiles)
+    if not 1 <= count <= TILES_MAX:
         raise Refused(f"a montage is made from 1 to {TILES_MAX} photos")
-    rows = grid(len(tiles), place.aspect)
+    _frame, place = place_of("V06", target)
+    rows = grid(count, place.aspect)
     gap = max(2, round(place.width * GUTTER))
     canvas = Image.new("RGB", (place.width, place.height), BACKGROUND)
     facts: list[dict] = []
     # A photo with too few pixels for its cell was not enlarged beyond the limit.
     short = False
 
+    drawn = 0
     for index, (picture, reference) in enumerate(tiles):
+        if index >= count:
+            raise Refused(f"a montage is made from 1 to {TILES_MAX} photos: more arrived")
         row = next(number for number in range(len(rows)) if index < sum(rows[: number + 1]))
         column = index - sum(rows[:row])
         top, bottom = _edges(place.height, len(rows), gap)[row]
@@ -408,6 +417,11 @@ def montage(
                 "source": [picture.size.width, picture.size.height],
             }
         )
+        drawn = index + 1
+        del picture, tile  # drawn: its pixels are let go before the next decode
+
+    if drawn < count:
+        raise Refused(f"a montage is made from {count} photos; {drawn} arrived")
 
     geometry = {
         "fit": images.EXACT,

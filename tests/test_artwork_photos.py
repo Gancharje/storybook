@@ -597,6 +597,26 @@ def test_a_montage_shows_every_photo_whole_in_its_own_cell_with_a_gap_between():
             assert max(abs(a - b) for a, b in zip(mean, other, strict=True)) > 20
 
 
+def test_a_montage_draws_one_tile_at_a_time():
+    """The tiles may arrive one at a time (a generator): each is drawn onto
+    the canvas and let go before the next is decoded -- a header of twelve
+    keeps one photo's pixels in the worker, not twelve's."""
+    sources = tiles()[:2]
+    order: list[str] = []
+
+    def arriving():
+        for index, source in enumerate(sources):
+            order.append(f"decode {index}")
+            yield source
+            order.append(f"drew {index}")
+
+    made = photos.montage(arriving(), (1800, 600), count=2)
+    assert (made.width, made.height) == (1795, 598)
+    assert order == ["decode 0", "drew 0", "decode 1", "drew 1"]
+    # The same tiles as one sequence give the same file.
+    assert photos.montage(sources, (1800, 600), count=2).data == made.data
+
+
 def test_a_montage_needs_its_place_its_range_and_its_count():
     sources = tiles()
     with pytest.raises(images.Refused, match="a montage is made for its place"):
