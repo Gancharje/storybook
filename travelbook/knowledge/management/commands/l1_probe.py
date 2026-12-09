@@ -11,13 +11,20 @@ as a worker would. ``--stage`` names the cap of development the call is made
 under, when the process carries stage caps. The command writes no user and no
 trip: the photo is on the trip already, named by ``--asset``.
 
-It prints a document -- the job's status and code, the analysis row's status
-and its ``failure`` (the problems with their paths), every ModelCall row of
-the job with its status, error category, estimated and actual cost, and their
-sum -- and exits 0 when the analysis is ACCEPTED, 1 when it is refused or
-stopped. A gate that cannot start says why and exits 1, never a traceback.
-Nothing of the model's answer reaches the document or a log: a failure names
-the problems, the code and the sentence the handler kept.
+It prints a document -- the job's status and code, whether THIS run asked the
+work (``asked_in_this_run``: false when ``enqueue`` answered a job an earlier
+run made -- the rows below are that run's, and the exit stays at 1, since no
+analysis was accepted in this run), the analysis row's status and its
+``failure`` (the problems with their paths), every ModelCall row of the job
+with its status, error category, estimated and actual cost, and their sum --
+and exits 0 only when this run asked the call and the analysis is ACCEPTED, 1
+in every other case. A gate that cannot start says why and exits 1, never a
+traceback. Nothing of the model's answer reaches the document or a log: a
+failure names the problems, the code and the sentence the handler kept. To
+ask an ended job's work again, the operator retries that job through the jobs
+API (`jobs.services.retry(trip, job_id)`, the route of PR-05: a failed,
+canceled or stale job of the revision in force -- a succeeded one needs no
+retry, its analysis is in force); this gate adds no retry of its own.
 
 ``--offline`` runs the same one analysis over the fixture transport, as
 PR-07's gate rehearses: the same road, at no cost, over recorded synthetic
@@ -134,14 +141,20 @@ def run(
         job_registry.handed(l1_job.OPERATION, handler),
         runtime.stage(stage) if stage is not None else nullcontext(),
     ):
-        job, _made = jobs_services.enqueue(
+        job, made = jobs_services.enqueue(
             # What ``enqueue`` needs of a trip: its id, and the revision it is
             # in -- read above from the trip's own row.
             SimpleNamespace(pk=anchor, current_revision=revision),
             operation=l1_job.OPERATION,
             payload={"asset_ref": asset_ref},
         )
-        runner.execute(str(job.pk))
+        if made:
+            # This run asked the work. A job an earlier run made is left as it
+            # stands: the runner has ended it (or another worker holds it),
+            # and its rows below are that run's -- the document says so
+            # (ruling N3 of the live gate of 2026-12-10), and a person asks
+            # it again through the jobs API's retry, never through the gate.
+            runner.execute(str(job.pk))
 
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     kept = (
@@ -155,6 +168,7 @@ def run(
         "stage": stage,
         "trip": anchor,
         "asset": asset_ref,
+        "asked_in_this_run": made,
         "job": {
             "id": row["id"],
             "status": row["status"],
@@ -216,8 +230,9 @@ class Command(BaseCommand):
         except ValueError as error:
             raise CommandError(str(error)) from None
         self.stdout.write(json.dumps(result, indent=2))
-        # A gate that did not prove an accepted analysis exits at 1, where a
-        # script alerts on it. The document is printed all the same: read the
-        # analysis row, never the exit alone.
-        if result["analysis"]["status"] != "accepted":
+        # A gate that did not prove an accepted analysis in THIS run exits at
+        # 1, where a script alerts on it -- an earlier run's accepted row is
+        # its own proof, not this run's. The document is printed all the
+        # same: read the analysis row, never the exit alone.
+        if not (result["asked_in_this_run"] and result["analysis"]["status"] == "accepted"):
             sys.exit(1)

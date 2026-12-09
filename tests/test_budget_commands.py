@@ -1481,3 +1481,31 @@ def test_the_paid_l1_probe_runs_one_job_over_a_scripted_transport(
     assert STAND_IN not in out
     [row] = rows()
     assert row.status == "succeeded" and row.stage == "PR-08" and row.job_id is not None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_second_run_over_an_ended_job_says_this_run_asked_nothing(
+    trip, world, private_media, monkeypatch
+):
+    """(ruling N3 of the live gate of 2026-12-10, run 2) The gate run again
+    for a photo whose job has ended printed the first run's failure as if it
+    were this run's, and said nowhere that no call was made. The document
+    says whether THIS run asked the work: a job an earlier run made is
+    printed with ``asked_in_this_run`` false and its status, the gate runs
+    nothing, and the exit stays at 1 -- no analysis was accepted in this
+    run, whatever the earlier one stored."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        first = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+        assert first["asked_in_this_run"] is True
+        made_calls = ModelCall.objects.count()
+
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    document = json.loads(out)
+    assert document["asked_in_this_run"] is False
+    # The job and its rows are the first run's, said as such: no call was
+    # made, and this run proved no accepted analysis -- the exit is 1.
+    assert document["job"]["status"] == "succeeded"
+    assert ModelCall.objects.count() == made_calls == 1
+    assert code == 1
