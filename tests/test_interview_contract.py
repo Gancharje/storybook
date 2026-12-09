@@ -244,6 +244,36 @@ def test_a_second_story_under_the_same_key_is_one_story(spicy):
     assert [row.text for row in Answer.objects.filter(trip=spicy.trip)] == ["Told once."]
 
 
+def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy):
+    """A command sent again answers as the first one did: where the first
+    answer asked for an extraction, the replay carries the state of the
+    extractions as it stands now (PR-13); where it was a click, None."""
+    shown = current(spicy)
+    key = new_key()
+    first = say(spicy, shown, option_ids=["s1_taste"], key=key)
+    assert first["job_state"] is None
+    assert say(spicy, shown, option_ids=["s1_taste"], key=key)["job_state"] is None
+    # The words of the last stage end the funnel: a job, and a state with it.
+    say(spicy, current(spicy), option_ids=["s2_spicy"])
+    say(spicy, current(spicy), asset_id=current(spicy)["photos"][0]["ref"])
+    cue = current(spicy)
+    key = new_key()
+    ended = say(spicy, cue, text="Помню свет.", key=key)
+    assert ended["job_state"]["pending"] == 4
+    # The interview is over: the replay names the interaction the cue had.
+    replay = services.answer(
+        spicy.trip,
+        interaction_id=cue["interaction_id"],
+        question_version=cue["question_version"],
+        expected_revision=cue["revision"],
+        text="Помню свет.",
+        idempotency_key=key,
+    )
+    assert replay["answer_id"] == ended["answer_id"]
+    assert replay["job_state"] is not None
+    assert replay["job_state"]["pending"] == 4
+
+
 # ----------------------------------------------------------------- refusals --
 
 

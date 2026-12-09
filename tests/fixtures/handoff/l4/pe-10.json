@@ -1,0 +1,40 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "case": "pe-10",
+  "l4": {
+    "claims": [],
+    "memories": [
+      {
+        "local_id": "m01",
+        "existing_ref": null,
+        "original_answer_refs": [
+          "answer:a05"
+        ],
+        "summary": "Предложение приготовить блинчик; реакция неизвестна.",
+        "claim_refs": [],
+        "topic_refs": [
+          "topic:food"
+        ],
+        "event_asset_ids": [],
+        "context_asset_ids": [
+          "asset:p02"
+        ],
+        "visual_constraints": [
+          "Не изображать последующее действие как факт"
+        ],
+        "priority": "normal"
+      }
+    ],
+    "requests": [],
+    "action": {
+      "type": "finish_interview",
+      "target_ref": null,
+      "parent_memory_ref": null,
+      "new_goal": null,
+      "question": null,
+      "reason": "Рассказ сохранён.",
+      "replace_unstarted_funnel_ref": null
+    },
+    "fallback_actions": []
+  }
+}
