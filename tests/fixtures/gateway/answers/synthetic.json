@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "label": "SYNTHETIC TEST FIXTURE (PR-06): answers written by hand for the tests of the offline adapter. Not model output, not a recording of a live call.",
+  "fixtures": [
+    {
+      "operation": "l5_review",
+      "selector": "review",
+      "content": "{\"issues\": [], \"summary\": \"A synthetic review written for a test.\"}",
+      "usage": {"input_tokens": 100, "output_tokens": 20},
+      "id": "fixture-review-by-selector"
+    },
+    {
+      "operation": "l5_review",
+      "content": "{\"issues\": [], \"summary\": \"The first queued synthetic review.\"}",
+      "usage": {"input_tokens": 90, "output_tokens": 10}
+    },
+    {
+      "operation": "l5_review",
+      "content": "This is not JSON, on purpose: the first answer of a repair."
+    },
+    {
+      "operation": "l5_review",
+      "content": "{\"issues\": [], \"summary\": \"The second queued synthetic review, after the repair.\"}",
+      "usage": {"input_tokens": 120, "output_tokens": 12}
+    }
+  ]
+}

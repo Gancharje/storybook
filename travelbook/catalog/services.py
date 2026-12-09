@@ -1,7 +1,9 @@
-"""Component requests and components: the only code that writes them.
+"""Component requests and components: what is checked before either is written.
 
-A request is stored only after the catalog checked it. The type and the role
-go together (the registry). The payload is the one its type asks for. Every
+A request is stored only after the catalog checked it. A component is written
+beside a stored request by the lifecycle (``catalog.lifecycle``), which is
+held to the same rules. The type and the role go together (the registry). The
+payload is the one its type asks for. Every
 reference -- in the envelope and in the payload -- exists, is in force and
 belongs to the trip, or was declared by the same model response; a declared
 one is replaced here by the canonical reference. What a payload says about the
@@ -17,6 +19,7 @@ through ``trips.services.get_trip(user, trip_id)``, a job through its trip.
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
@@ -30,13 +33,7 @@ from travelbook.catalog.models import (
     RequestStatus,
     ReviewStatus,
 )
-from travelbook.contracts.checks import (
-    EVIDENCE_KINDS,
-    SCOPE_KINDS,
-    members,
-    unstorable,
-    unstorable_message,
-)
+from travelbook.contracts.checks import EVIDENCE_KINDS, SCOPE_KINDS, members
 from travelbook.contracts.loader import VERSION, payload_problems, request_item_problems
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
@@ -108,6 +105,12 @@ def _read(
     """Check one request item: the problems found, and what was read of it."""
     problems = Problems()
     reading = Reader(trip_id, revision, local, draft, problems)
+    if not isinstance(item, dict):
+        # Something that is not an object is answered with a problem of its
+        # own; nothing of it is read (``request_item_problems`` leaves a
+        # non-object to the caller).
+        problems.add(path, "type", "a request is an object")
+        return problems.items, {"subject": None, "scope": None, "sources": [], "dependencies": []}
     component_type, role = item.get("type"), item.get("role")
     entry = registry.get(component_type)
     if entry is None:
@@ -297,8 +300,8 @@ def text_problems(text: object) -> list[str]:
     found = []
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
-    if (character := unstorable(text)) is not None:
-        found.append(unstorable_message("the text", character))
+    if any(unicodedata.category(char) in ("Cc", "Cs") and char not in "\n\t" for char in text):
+        found.append("the text holds a control character or a character that cannot be stored")
     return found
 
 
@@ -308,6 +311,7 @@ def hash_text(text: str) -> str:
 
 
 def add_text(
+    trip,
     request: ComponentRequest,
     text: str,
     *,
@@ -315,12 +319,16 @@ def add_text(
     original_text: Expected | None = None,
     expected_revision: int | None = None,
 ) -> Component:
-    """The text component made for a text request (T01–T10)."""
+    """The text component made for a text request (T01–T10) of ``trip``.
+
+    What the text is (never empty, no control character, the quote an
+    L1–L4 request was checked for) is said here; everything the row can
+    contradict is said by the lifecycle about the request as the database
+    holds it, under the lock -- the row of the trip first, the row of the
+    request second (``catalog.lifecycle``)."""
     if not request.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     found = [f"text: {problem}" for problem in text_problems(text)]
-    if request.producer in LAYER_PRODUCERS and text != request.payload.get("text"):
-        found.append("text: a text asked for by L1–L4 is the quote the request was checked for")
     found.extend(f"provenance.{problem}" for problem in provenance.problems(provenance_value))
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
@@ -330,6 +338,7 @@ def add_text(
         from travelbook.catalog import lifecycle
 
         current, existing = lifecycle.text_target(
+            trip,
             request,
             text,
             original_text=original_text,
@@ -338,10 +347,10 @@ def add_text(
         if existing is not None:
             return existing
         component = Component.objects.create(
-            request=request,
-            type=request.type,
-            role=request.role,
-            subject_ref=request.subject_ref,
+            request=current,
+            type=current.type,
+            role=current.role,
+            subject_ref=current.subject_ref,
             origin=Origin.TEXT,
             text=text,
             content_hash=hash_text(text),
@@ -353,6 +362,28 @@ def add_text(
         )
         lifecycle.made(current)
         request.status = current.status
+        return component
+
+
+def review(trip, component: Component, status: str) -> Component:
+    """What the host's review made of a component: accepted, or rejected
+    (``pending`` is the row as it was made). The one write a stored component
+    takes beside its being switched off with its request (``lifecycle.exclude``):
+    a component is written once, and a correction makes a new one (ADR-0048).
+    A component of another trip is a mistake of the caller."""
+    if status not in ReviewStatus.values:
+        raise ValueError(f"no such review of a component: {status}")
+    with transaction.atomic():
+        trips.revision_in_force(trip)
+        try:
+            held = Component.objects.select_for_update().get(
+                pk=component.pk, request__trip_id=trip.id
+            )
+        except Component.DoesNotExist:
+            raise ValueError("the component is not a component of this trip") from None
+        held.review_status = status
+        held.save(update_fields=["review_status", "updated_at"])
+        component.review_status = held.review_status
         return component
 
 
@@ -400,5 +431,6 @@ __all__ = [
     "create_request",
     "hash_text",
     "request_problems",
+    "review",
     "text_problems",
 ]

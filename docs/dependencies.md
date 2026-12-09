@@ -63,3 +63,10 @@ round (2026-12-08): no new runtime dependency, no new package. The round adds
 one setting, `WRITE_UNITS_PER_JOB` (environment, default 40), and PR-18 —
 already written against this branch — stays "Write: 17, Integrate: 16, 07,
 Merge after: 17" as the table says.
+
+Integration items PR-19 left recorded (ADR-0048): the fields for a unit, a
+period and a scale arrive with PR-13 and PR-23 — until then I04, I07 and I09
+fall back to their text; PR-22 binds `generator.model_call` to a real
+model-call record and owns retry's attempt cap and budget hook; PR-17
+selects its own text requests into the lifecycle; PR-25 gives
+`reachability_report` the library and the profile.

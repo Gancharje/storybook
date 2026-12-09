@@ -7,8 +7,11 @@ runner asks it for the handler of a job's operation when the job is claimed.
 
 An operation is named in lower case with underscores. The operations of the
 layers are the job types of the specification (spec/01, "Job types"): the
-fifteen in ``OPERATIONS``. One name is not a layer's: ``smoke``, the operation
-of the Compose smoke test (``travelbook.jobs.smoke``).
+fifteen in ``OPERATIONS``. Two names are not a layer's: ``smoke``, the
+operation of the Compose smoke test (``travelbook.jobs.smoke``), and
+``probe``, the operation of a record (``travelbook.jobs.services.record``) --
+a row a call made in this very process leaves with, never work for a worker
+to claim.
 
 Registering the same function again changes nothing (a module imported twice
 registers twice). A second, different function for an operation is a mistake

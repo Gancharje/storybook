@@ -17,6 +17,11 @@ from pathlib import Path
 PHOTO_CAP = 200
 BOOK_PAGE_CAP = 80
 
+# The development authorization of record (ADR-0008, the ledger file; spec/08:
+# unchanged and shared across local and deployed tests): ``DEV_TOTAL_BUDGET_USD``
+# may name it or less, never more -- a larger figure is refused at start-up.
+AUTHORIZED_DEV_TOTAL_USD = Decimal("5.00")
+
 LLM_MODES = ("offline", "live")
 ART_PROVIDERS = ("local", "runware")
 # How an account is made: by anyone, or only with an invitation.
@@ -200,6 +205,11 @@ def validate_settings(settings) -> list[str]:
     development_cap = budgets.get("DEV_TOTAL_BUDGET_USD")
     if project_cap is not None and development_cap is not None and project_cap > development_cap:
         problems.append("PROJECT_BUDGET_USD: larger than DEV_TOTAL_BUDGET_USD")
+    if development_cap is not None and development_cap > AUTHORIZED_DEV_TOTAL_USD:
+        problems.append(
+            f"DEV_TOTAL_BUDGET_USD: above the authorization of record, "
+            f"{format(AUTHORIZED_DEV_TOTAL_USD, 'f')} USD (ADR-0008)"
+        )
 
     # Caps: positive integers, and the two owner-approved ceilings.
     for name in _POSITIVE_CAPS:
