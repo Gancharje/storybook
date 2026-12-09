@@ -642,8 +642,10 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
     """The plan of the trip as the API and the page send it: what is in force,
     whether it is still about the photos the trip has now, the budget, the
     two orders and the funnels by their local IDs, and the last failure if it
-    is newer than the plan. Reads only; a trip that is not grouped as it is
-    now has a plan in no force, and says so under ``grouping``."""
+    is newer than the plan. A plan that a command of the person named is out
+    of force with the cause ``corrected`` (Q9). Reads only; a trip that is not
+    grouped as it is now has a plan in no force, and says so under
+    ``grouping``."""
     held = _matching(trip, versions)
     newest = latest(trip)
     payload: dict[str, Any] = {
@@ -652,6 +654,7 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
         "prompt_version": versions.prompt_version,
         "config_version": versions.config_version,
         "state": "none",
+        "cause": None,
         "grouping": "ok" if held is not None else "blocked",
         "plan_id": None,
         "made_in_revision": None,
@@ -666,13 +669,15 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
     if newest is None:
         return payload
     plan = held[1] if held is not None else None
-    in_force_now = plan is not None
+    named = plan is not None and plan.id in named_plans(trip)
+    in_force_now = plan is not None and not named
     if not in_force_now:
         plan = newest
     funnels = list(plan.funnels.order_by("position"))
     payload.update(
         {
             "state": "current" if in_force_now else "stale",
+            "cause": "corrected" if named else None,
             "plan_id": str(plan.id),
             "made_in_revision": plan.revision.number,
             "up_to_date": (plan.prompt_version, plan.config_version)

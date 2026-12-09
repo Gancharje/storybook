@@ -665,6 +665,22 @@ def test_the_job_of_l3_does_not_return_a_named_plan_as_reused(fresh):
     assert gateway.calls == 0  # the gate stands in front of the paid call
 
 
+def test_the_overview_of_a_named_plan_names_the_cause(fresh):
+    """A plan the command named is out of force with the cause ``corrected``
+    (Q9): the overview of the trip does not report it as current."""
+    from travelbook.knowledge import planning
+
+    book = fresh
+    memory, plan = a_memory_plan(book)
+    versions = planning.versions_in_force()
+    assert planning.overview(book.trip, versions)["state"] == "current"
+    correct(book, memory_ref(memory))
+    said = planning.overview(book.trip, versions)
+    assert said["state"] == "stale"
+    assert said["cause"] == "corrected"
+    assert said["plan_id"] == str(plan.id)
+
+
 # --- A command names the jobs it took stale (SN3) ----------------------------------
 
 
