@@ -40,7 +40,7 @@ from travelbook.contracts.quotes import normalize
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Target, Verdict
-from travelbook.editorial import manuscript, services
+from travelbook.editorial import manuscript, services, write_handlers
 from travelbook.editorial.assembly import build_input
 from travelbook.editorial.models import (
     EditorialPlan,
@@ -1625,60 +1625,68 @@ def test_a_unit_that_makes_no_input_fails_the_job_before_the_first_call(rich_boo
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_trip_that_moves_between_two_units_is_not_paid_for_the_next_one(sparse_book):
+def test_a_trip_that_moves_between_two_units_is_not_paid_for_the_next_one(sparse_book, monkeypatch):
     """The revision in force and the plan in force are checked again before
-    every unit is paid for, not once for the job. The first unit was written
-    by an earlier delivery; while the one call this delivery still needs is
-    running, the trip moves on: that call's store refuses (409), the second
-    unit is never asked, and what was stored stays stored."""
+    every unit is paid for, not once for the job. Both units of the plan are
+    written by this one delivery: once the first unit is stored, the trip
+    moves on. The check at the top of the loop stops the job before the
+    second unit is asked -- one call of the model, the one unit it stored,
+    and nothing more paid for a book that cannot be finished."""
     book = sparse_book
-    book.write(the_first(), "u01")
     inner = Completer(sparse_writings(book))
-    moved = []
+    real_write_unit = write_handlers.write_unit
+    stored = []
 
-    def completer(prompt, *, trip, job=None, schema=None, validate=None):
-        moved.append(prompt.selector)
-        next_revision(trip)  # the trip moves while the remaining call runs
-        return inner(prompt, trip=trip, job=job, schema=schema, validate=validate)
+    def moves_once_the_first_unit_is_stored(trip, source, complete, **kwargs):
+        written = real_write_unit(trip, source, complete, **kwargs)
+        stored.append(str(source.ref))
+        if len(stored) == 1:
+            next_revision(trip)  # the trip moves once the first unit is stored
+        return written
 
+    monkeypatch.setattr(write_handlers, "write_unit", moves_once_the_first_unit_is_stored)
     with pytest.raises(ApiError) as caught:
-        write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
+        write_handler(inner, lambda *_: book.snapshot)(stand_in_job(book.trip))
     error = caught.value
     assert (error.code, error.status) == ("conflict", 409)
-    assert moved == [book.units_as["u02"]]  # the first unit was written already
-    assert len(inner.asked) == 1  # the second unit is the one call, and the last
+    assert error.details == {"revision": 2, "expected_revision": 1}
+    assert [prompt.selector for prompt in inner.asked] == [book.units_as["u01"]]
     assert everything_stored(book.trip) == ONE_UNIT  # what was stored stays stored
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_plan_that_is_replaced_between_two_units_is_not_paid_for_the_next_one(sparse_book):
-    """The plan in force is checked again before every unit is paid for. The
-    first unit was written by an earlier delivery; while the one call this
-    delivery still needs is running, the plan is replaced: that call's store
-    refuses (409), the second unit is never asked, and what was stored stays
-    stored."""
+def test_a_plan_that_is_replaced_between_two_units_is_not_paid_for_the_next_one(
+    sparse_book, monkeypatch
+):
+    """The plan in force is checked again before every unit is paid for.
+    Both units of the plan are written by this one delivery: once the first
+    unit is stored, the plan is replaced. The check at the top of the loop
+    stops the job before the second unit is asked -- one call of the model,
+    and the one unit it stored."""
     book = sparse_book
-    book.write(the_first(), "u01")
     inner = Completer(sparse_writings(book))
-    replaced = []
+    real_write_unit = write_handlers.write_unit
+    stored = []
 
-    def completer(prompt, *, trip, job=None, schema=None, validate=None):
-        replaced.append(prompt.selector)
-        services.apply_plan(
-            trip,
-            book.plan_output,
-            source=book.source_of_the_plan,
-            model_call_id=uuid.uuid4(),
-            expected_revision=book.revision,
-        )
-        return inner(prompt, trip=trip, job=job, schema=schema, validate=validate)
+    def replaces_once_the_first_unit_is_stored(trip, source, complete, **kwargs):
+        written = real_write_unit(trip, source, complete, **kwargs)
+        stored.append(str(source.ref))
+        if len(stored) == 1:
+            services.apply_plan(
+                trip,
+                book.plan_output,
+                source=book.source_of_the_plan,
+                model_call_id=uuid.uuid4(),
+                expected_revision=book.revision,
+            )
+        return written
 
+    monkeypatch.setattr(write_handlers, "write_unit", replaces_once_the_first_unit_is_stored)
     with pytest.raises(ApiError) as caught:
-        write_handler(completer, lambda *_: book.snapshot)(stand_in_job(book.trip))
+        write_handler(inner, lambda *_: book.snapshot)(stand_in_job(book.trip))
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert caught.value.details == {"plan_id": str(book.plan.id)}
-    assert replaced == [book.units_as["u02"]]
-    assert len(inner.asked) == 1
+    assert [prompt.selector for prompt in inner.asked] == [book.units_as["u01"]]
     assert everything_stored(book.trip) == ONE_UNIT
 
 
