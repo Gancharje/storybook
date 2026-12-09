@@ -1080,8 +1080,11 @@ runtime coordinate search.
    context precedent), cuts 23% / 61%. The fits follow the golden family
    precedent: the golden visual page V00 keeps its hero whole (`contain`),
    the golden topic pages A01/A02 crop theirs to the band (`cover`); A07
-   follows V00, the topic pages follow A01/A02. A test pins `fit` for
-   every hero slot, so a change either way is a deliberate edit.
+   follows V00, not V01 -- the other visual-family page, whose heroes are
+   `cover` bands like A01/A02's -- because A07's hero is the whole portrait
+   photo, the thing V00 keeps exact; the topic pages follow A01/A02. A test
+   pins `fit` for every hero slot, so a change either way is a deliberate
+   edit.
 5. `cover` is only where the producer fills the slot honestly: a cover slot
    of these pages accepts only V01 and, on a strip between 2:1 and 4:1,
    V07. The cutouts, illustrations and detail crops (V02, V03, V04, V10)
@@ -1108,8 +1111,10 @@ runtime coordinate search.
    rule's mutation tests. The library counts 25 distinct usable layouts --
    the ten golden pages plus fifteen choices of PR-24 (V01 2, V02 3, A07 2,
    A08 2, six single-variant pages) -- pinned once, here and in the count
-   test; the specification's target of 24 is for PR-23, PR-24 and PR-25
-   together, and PR-25 raises the number.
+   test; the specification's words are a target of "24+ distinct usable
+   layouts including required coverage, not arbitrary 100" -- one target,
+   not a number divided between pull requests (the fourth round's D7) --
+   and the library holds 25 today, which PR-25 raises.
 8. The reference harness `tests/tools/contact_sheet.py` draws one
    low-resolution PNG per family into the directory the caller names (the
    documented command `python -m tests.tools.make_contact_sheets <dir>
@@ -1136,8 +1141,11 @@ runtime coordinate search.
 **Consequences.** A sparse root topic and a full one are reachable by role
 set; the no-caption, no-header and no-meta cases are explicit whole
 choices, so no page prints a blank region for content nobody has. What the
-branch produces and what waits are read from the code, so a producer that
-lands changes the tables by derivation, not by edit. Left to later PRs: the
+branch produces and what waits are read from the code, so a renderer that
+lands changes the produced side of the tables by derivation, not by edit;
+the waiting side's predicate names the productions that have no producer
+here, so the photo producers of PR-20 and the generated ones of PR-22 land
+by an edit of that predicate by hand, not by derivation. Left to later PRs: the
 photo producers of PR-20, without which every image slot's produced row
 stays empty and the waiting rows (V01, V06, V07, V10, V12) hold; PR-22 for
 the generated and cutout types (V02, V03, V04 among them), whose pairs

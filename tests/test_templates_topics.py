@@ -936,10 +936,13 @@ def distinctness_problems(records):
 def test_the_library_holds_25_distinct_usable_layouts():
     """One layout per declared variant (the implicit single variant where a
     template declares none): the ten golden pages of PR-23 and the fifteen
-    choices of PR-24 -- no padding. The specification's target of 24 is for
-    PR-23, PR-24 and PR-25 together; PR-25 raises this number. The count is
+    choices of PR-24 -- no padding. The specification's words are a target
+    of "24+ distinct usable layouts including required coverage, not
+    arbitrary 100" -- one target, not a number divided between pull
+    requests; the library holds 25 today and PR-25 raises it. The count is
     pinned once, here; the distinctness is geometry (rectangles and roles,
-    ids left out), and the subset rule of the review holds over the library."""
+    ids left out), and the subset rule of the review holds over the
+    library."""
     signatures = {}
     for template, variant_id in choices():
         signatures[(template.id, variant_id)] = geometry_signature(
