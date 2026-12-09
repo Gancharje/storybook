@@ -362,6 +362,22 @@ def _photos(trip, variant) -> list[dict[str, str]]:
     return found
 
 
+def _place(plan, funnel) -> int:
+    """The place of the funnel in the active order of the plan, one-based. A
+    funnel the order does not hold -- a start beside the order, the way a
+    branch of PR-14 starts one -- is 409 ``funnel_not_active``: a caller's
+    mistake is named, never guessed around."""
+    try:
+        return plan.active_order.index(funnel.local_id) + 1
+    except ValueError:
+        raise ApiError(
+            "funnel_not_active",
+            "The funnel is not in the active order of the plan in force.",
+            CONFLICT,
+            {"funnel": funnel.local_id},
+        ) from None
+
+
 def _document(
     trip, plan, funnel, number: int, variant, ident, *, answered: int, remaining: int
 ) -> dict[str, Any]:
@@ -389,9 +405,7 @@ def _document(
         "progress": {
             "answered": answered,
             "remaining": remaining,
-            "stage": _line(
-                trip, plan.active_order.index(funnel.local_id) + 1, len(plan.active_order), number
-            ),
+            "stage": _line(trip, _place(plan, funnel), len(plan.active_order), number),
         },
         "stopped": False,
         "story_open": number == rules.STAGES,

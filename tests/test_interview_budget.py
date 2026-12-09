@@ -426,6 +426,44 @@ def test_start_funnel_refuses_a_funnel_past_the_cap_of_a_real_plan(book):
     assert Interaction.objects.filter(trip=book.trip, funnel__local_id="street").count() == 0
 
 
+def test_a_funnel_outside_the_active_order_is_refused_named_and_nothing_is_displayed(book):
+    """The way a branch of PR-14 starts a funnel of its own: the funnel of the
+    start stands beside the active order -- the walk itself only ever starts
+    funnels of the order. The document of a prompt names the funnel's place in
+    the order; a funnel the order does not hold is 409 ``funnel_not_active``,
+    named, and nothing of it is displayed or kept: the start is one
+    transaction, and what it reserved before the refusal goes with it."""
+    funnels = book.funnels("transitions.json")
+    book.plan(first_funnel(book), funnels["street"], active=["f01"], backlog=["street"])
+    current(book)  # the session exists; the first funnel is in progress
+    before = counts(book.trip)
+
+    with transaction.atomic():
+        revision, session = services._locked(book.trip, None)
+        plan = planning.in_force(book.trip)
+        funnel = plan.funnels.get(local_id="street")
+        first = services._prompt_from(funnel, 1, ())
+        error = refused(
+            services.start_funnel,
+            "funnel_not_active",
+            409,
+            book.trip,
+            revision,
+            trips.limits_of(book.trip),
+            session,
+            plan,
+            funnel,
+            first,
+        )
+
+    assert error.details == {"funnel": "street"}
+    assert counts(book.trip) == before
+    held = session_of(book)
+    # The funnel in progress is the one the walk started, nothing reserved on
+    # top, and the funnel beside the order counts as started by nobody.
+    assert (held.funnel.local_id, held.funnels_started, held.steps_reserved) == ("f01", 1, 3)
+
+
 def test_funnels_started_counts_the_funnels_of_the_plan_in_force(book):
     """A new plan takes the place of the one the session ran on: the walk
     starts its funnels from the first, and ``funnels_started`` -- the counter
