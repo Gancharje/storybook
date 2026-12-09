@@ -474,6 +474,50 @@ def test_a_standing_plan_moves_the_trip_on_the_reuse_paths_too(book):
     assert trip.phase == trips_models.Phase.INTERVIEWING
 
 
+def test_the_reuse_after_a_collision_moves_the_trip_too(book, monkeypatch):
+    """The database's own refusal is a reuse path too: another writer wrote
+    the accepted plan of the identity between this run's read and its insert,
+    the insert collides with it, and the run keeps what the other wrote --
+    the trip leaves planning_interview on this path as on every other."""
+    trip = book.trip
+    versions = book.versions()
+    Trip.objects.filter(pk=trip.pk).update(phase=trips_models.Phase.PLANNING_INTERVIEW)
+    # The other writer's plan: accepted for the identity in force, committed
+    # while this run was on its way.
+    found = planning.snapshot(trip, grouping.versions_in_force())
+    other = Plan.objects.create(
+        trip=trip,
+        revision=trips_services.revision_in_force(trip),
+        status=ACCEPTED,
+        input_hash=found.input_hash(),
+        model_call_ids=[str(uuid.uuid4())],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+    )
+    original = planning.find_accepted
+    first_read = True
+
+    def blind_read(t, **again):
+        # The first read ran before the other writer committed and saw
+        # nothing; the second -- under the database's refusal -- sees the row.
+        nonlocal first_read
+        if first_read:
+            first_read = False
+            return None
+        return original(t, **again)
+
+    monkeypatch.setattr(planning, "find_accepted", blind_read)
+
+    result = applied(book, about_prompt(book))
+
+    assert (result.reused, result.plan) == (True, other)
+    trip.refresh_from_db()
+    assert trip.phase == trips_models.Phase.INTERVIEWING  # completed as a new plan is
+    assert Plan.objects.filter(trip=trip, status=ACCEPTED).count() == 1
+    assert counts(trip)[:2] == (1, 0)
+
+
 def test_a_plan_stale_for_a_memory_gone_is_replaced_not_reused(book):
     """A plan that went out of force because the memory it stands on was
     corrected is replaced, never reused: the next delivery of the same
