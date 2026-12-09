@@ -494,11 +494,29 @@ class _ArtRoad:
                 try:
                     self.guard.reserve(call)
                 except ApiError:
-                    # The guard refused: nothing was asked, nothing owed.
-                    self._end(call, None, Status.FAILED, ErrorCategory.BUDGET, Decimal(0), "")
+                    # The guard refused: nothing was asked, nothing owed, and
+                    # nothing was reserved -- the guard is told nothing of
+                    # this end (L1, as the completer does with tell=False).
+                    self._end(
+                        call,
+                        None,
+                        Status.FAILED,
+                        ErrorCategory.BUDGET,
+                        Decimal(0),
+                        "",
+                        tell=False,
+                    )
                     raise
                 except Exception as error:
-                    self._end(call, None, Status.FAILED, ErrorCategory.INTERNAL, Decimal(0), "")
+                    self._end(
+                        call,
+                        None,
+                        Status.FAILED,
+                        ErrorCategory.INTERNAL,
+                        Decimal(0),
+                        "",
+                        tell=False,
+                    )
                     self._fault(call, error)
                     raise
             started = timezone.now()

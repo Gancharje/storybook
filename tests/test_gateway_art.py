@@ -1004,6 +1004,38 @@ def test_a_frozen_ledger_refuses_the_call(settings, tmp_path, trip):
     assert raised.value.code == budget.FROZEN
 
 
+def test_the_guard_is_not_told_of_an_attempt_it_refused(settings, tmp_path, trip):
+    """L1: the guard reserved nothing for an attempt it refused -- so it is
+    told nothing of the end. Telling it would ask it to settle a reservation
+    that was never made."""
+    configure(settings, tmp_path)
+    told = []
+
+    class Refusing(budget.BudgetGuard):
+        def reserve(self, call):
+            raise ApiError(
+                budget.EXHAUSTED,
+                budget.EXHAUSTED_MESSAGE,
+                429,
+                {"pause": True, "cause": "unset"},
+                retryable=False,
+            )
+
+    class Watching(Refusing):
+        def settle(self, call, outcome):
+            told.append(outcome)
+            return super().settle(call, outcome)
+
+    scripted = ScriptedImages()
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=Watching()), trip=trip)
+    assert raised.value.code == budget.EXHAUSTED
+    assert scripted.requests == []
+    (call,) = ModelCall.objects.all()
+    assert (call.status, call.error_category) == (Status.FAILED, "budget")
+    assert told == []  # the guard settled nothing: it had nothing to settle
+
+
 def test_the_road_holds_a_place_of_the_art_kind(settings, tmp_path, trip, guard):
     configure(settings, tmp_path)
     places = limiter.Limiter(vision=1, text=1, art=1)
