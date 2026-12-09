@@ -327,6 +327,10 @@ MAX_BRANCH_DEPTH = env.int("MAX_BRANCH_DEPTH", default=2)
 MAX_EXTRA_STEPS = env.int("MAX_EXTRA_STEPS", default=10)
 MAX_CLARIFICATIONS = env.int("MAX_CLARIFICATIONS", default=2)
 MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
+# The preflight's image gate (PR-28, spec/04): below a slot's min_dpi is a
+# ``low_ppi`` warning in the proof profile; the print profile's hard gate
+# makes it a ``ppi_below_min`` refusal.
+PREFLIGHT_HARD_PPI = env.bool("PREFLIGHT_HARD_PPI", default=False)
 # The units of a book one job of the L5 writing may write. A plan with more
 # is written one unit, or one range of units, per job.
 WRITE_UNITS_PER_JOB = env.int("WRITE_UNITS_PER_JOB", default=40)
