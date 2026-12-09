@@ -95,9 +95,9 @@ shown here.
 
 {% for part in page.parts %}
 <section class="panel">
-  <h2>{{ part.number }}. {{ part.label }}</h2>
+  <h2>{{ part.number }}. {{ part.label }}{% if part.version %} · {{ part.version }}{% endif %}</h2>
   {% for block in part.blocks %}<div class="text text-{{ block.type }}">{{ block.text|linebreaks }}</div>
-  {% empty %}{% if part.written or manuscript.plan %}<p class="meta">Not written yet.</p>{% endif %}{% endfor %}
+  {% empty %}{% if part.written or manuscript.plan %}<p class="meta">{{ t.not_written }}</p>{% endif %}{% endfor %}
 </section>
 {% empty %}
 {% if not manuscript.plan %}<p>{{ t.no_plan }}</p>{% endif %}
