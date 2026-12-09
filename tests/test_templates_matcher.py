@@ -1,0 +1,816 @@
+"""The deterministic slot matcher of PR-26: one narrative unit against one
+template choice, no model call, no coordinates chosen.
+
+The scenes the tests set up are the library's own pages (the ten golden
+templates and the pages PR-24 and PR-25 add), read the way the template
+battery reads them. What is pinned here:
+
+* feasibility -- a ready text is measured through the pinned fonts
+  (ReportLab's own ``TTFont`` objects of the pinned files, never
+  ``registerFont``/``getFont``) at the slot's one size; overflow is named,
+  never shrunk; a no-break space belongs to its word; a missing font is the
+  named ``capacity.FontMissing``. A ready raster is judged on its type's
+  aspect range and, on ``cover``, on the subjects the crop keeps. A
+  component that does not exist yet is producible only when the availability
+  profile says a producer stands behind its production;
+* bindings -- subject captions compare subject, scope and story; a memory
+  headline shares its story; a binding whose template governs one role
+  leaves the others free;
+* obligations -- every slot of the choice is filled, a must-use id is
+  placed or the unit is named ``must_use_unplaceable``, the protected hero
+  is tried first, and one component bound to both panorama windows is ONE
+  use of the asset;
+* the P05 crop -- the real crop of the asset's aspect is computed, and a
+  protected subject must sit inside the window that shows it: the covering
+  ``whole`` choice (centre line in the fold) is refused when a subject
+  reaches the strip the disjoint sibling leaves out, and the disjoint
+  ``windows`` choice warns instead;
+* the search is bounded and its two failures are distinct: ``no_fit`` (the
+  search exhausted, zero nodes when the prepass already knew) against
+  ``search_limit`` (the node cap stopped it mid-search);
+* the book's own pages are skipped by family (service and padding), a
+  template that declares kinds takes no unit of another kind, and nothing
+  sits in the 14 mm of paper the binding eats on either side of a fold;
+* the ranking is deterministic: the L5-authorized forms first, then no
+  immediate repeat, then recent template and family occurrences, then a
+  density other than the last choice's, then the stable id -- and, within
+  one template, the covering panorama before the disjoint one and the
+  declared variant order after it;
+* the template's own decorations are filled from ``artwork.decor`` through
+  the package's ``placement`` at the layer the loader already read from the
+  catalogue -- the sixteen authored boxes, never from content, never a z of
+  the matcher's own.
+
+The fill bound that keeps a contract's line range from leaving a slot
+mostly empty (the M01 ``places_only`` defect the second review of PR-25
+recorded) is pinned with its sweep over the whole library: the bound
+refuses exactly one bounded pair and no other.
+"""
+
+from dataclasses import replace
+
+import pytest
+from reportlab.pdfbase import pdfmetrics
+
+from tests.test_templates_library import ALL_IDS, BOOK_IDS, NEW_IDS
+from travelbook.artwork.capabilities import Profile
+from travelbook.artwork.decor.library import DECORS
+from travelbook.catalog import registry
+from travelbook.publishing import capacity, library, matcher
+from travelbook.publishing.library import Rect
+
+# Ready raster sizes by type: the aspect the type's contract asks for, big
+# enough for every slot's dpi to be a warning at most. V07 is the panorama
+# source: 2:1, the narrow end of its 2:1-4:1 range.
+RASTER_PX = {
+    "V07": (4000, 2000),
+}
+DEFAULT_PX = (3000, 2000)
+# Sample texts, one per text type -- generic words about nothing, sized to
+# fit the narrowest slot that takes the type (the battery's own discipline).
+SAMPLE_TEXTS = {
+    "T01": "Заголовок",
+    "T02": "Вступление о поездке",
+    "T03": "Подпись",
+    "T04": "Описание кадра",
+    "T05": "Впечатление о месте",
+    "T06": "Точная цитата из ответа",
+    "T07": "История этой дороги",
+    "T08": "Реплика в кадре",
+    "T09": "51.5311, 46.0319",
+    "T10": "Формулировка без цитаты",
+}
+
+
+def a_candidate(candidate_id, component_type, role, **fields):
+    """One ready candidate of the type: pixels for a raster production, the
+    sample text for a text one, bare for a vector."""
+    rule = library.slot_kind(component_type)
+    if rule == "text":
+        return matcher.Candidate(
+            id=candidate_id,
+            type=component_type,
+            role=role,
+            ready=True,
+            text=SAMPLE_TEXTS[component_type],
+            **fields,
+        )
+    if rule == "raster":
+        return matcher.Candidate(
+            id=candidate_id,
+            type=component_type,
+            role=role,
+            ready=True,
+            width_px=RASTER_PX.get(component_type, DEFAULT_PX)[0],
+            height_px=RASTER_PX.get(component_type, DEFAULT_PX)[1],
+            **fields,
+        )
+    return matcher.Candidate(id=candidate_id, type=component_type, role=role, ready=True, **fields)
+
+
+def pool_for(template, per_pair=2):
+    """A generous pool for one template: ready candidates for every
+    (type, role) pair any of its choices asks for. Candidates of pairs the
+    choice does not use stay unused; nothing here is semantic."""
+    pairs = []
+    for variant_id in template.variant_ids():
+        for page in range(template.page_count):
+            for slot in template.variant_slots(variant_id, page=page):
+                if slot.owned:
+                    continue
+                for pair in slot.pairs:
+                    if pair not in pairs:
+                        pairs.append(pair)
+    found = []
+    for order, (component_type, role) in enumerate(pairs):
+        for index in range(per_pair):
+            found.append(
+                a_candidate(f"{component_type}-{role}-{order}-{index}", component_type, role)
+            )
+    return tuple(found)
+
+
+def the_unit(template, **fields):
+    """A unit of the template's first declared kind."""
+    return matcher.Unit(id="unit", kind=template.kinds[0], **fields)
+
+
+def matched(result):
+    return result.status == matcher.MATCHED
+
+
+# -- the text metrics -------------------------------------------------------
+
+
+def test_a_ready_text_is_measured_at_its_one_size_and_overflow_is_named():
+    slot = library.template("V01").slot("title")
+    assert matcher.text_fits(slot, "title", "Зима на Байкале: лёд и ветер") == (True, None)
+    assert matcher.text_fits(slot, "title", "слово " * 12) == (False, "too_many_lines")
+    long_word = "Б" * 40
+    assert matcher.text_fits(slot, "title", long_word) == (False, "word_too_wide")
+
+
+def test_an_overflowing_text_is_no_fit_not_a_smaller_type():
+    """Overflow no shrink: a quote that needs more lines than P02's quote
+    band holds leaves the band unfillable -- the matcher never accepts the
+    text at a reduced size, and there is no blank region to leave."""
+    template = library.template("P02")
+    overflowing = matcher.Candidate(
+        id="quote", type="T06", role="quote", ready=True, text="слово " * 40
+    )
+    phrase = matcher.Candidate(id="pull", type="T10", role="pull", ready=True, text="Дорога домой")
+    results = matcher.match_unit(the_unit(template), template, (overflowing, phrase))
+    by_variant = {result.variant_id: result for result in results}
+    assert by_variant["with_quote"].status == matcher.NO_FIT
+    assert by_variant["with_quote"].reason == "slot_unfillable"
+    assert by_variant["with_quote"].nodes == 0
+    assert matched(by_variant["phrase_only"])
+
+
+def test_a_no_break_space_belongs_to_its_word():
+    """The matcher's wrap keeps the discipline of the pinned measurer (the
+    review's L-h): a pair joined by a no-break space is ONE word -- too wide
+    where the same pair with a plain space wraps into two lines."""
+    slot = library.template("V01").slot("title")
+    spec = library.text_spec(slot, "title")
+    face = matcher._face(spec.font_file, str(capacity.font_root()))
+    word = "м"
+    while matcher._width_mm(face, word * 2, spec.size_pt) <= spec.width_mm:
+        word += "м"
+    assert matcher.text_fits(slot, "title", word + "\u00a0" + word) == (False, "word_too_wide")
+    assert matcher.text_fits(slot, "title", f"{word} {word}") == (True, None)
+
+
+def test_a_missing_font_is_the_named_refusal_never_a_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(matcher.capacity, "font_root", lambda: tmp_path)
+    slot = library.template("V01").slot("title")
+    with pytest.raises(capacity.FontMissing):
+        matcher.text_fits(slot, "title", "Зима")
+
+
+def test_the_pinned_face_is_measured_without_the_name_registry(monkeypatch):
+    """The metrics go through ReportLab's own ``TTFont`` objects of the
+    pinned files: the name registry of ReportLab is never touched."""
+
+    def no_registration(name, font):
+        raise AssertionError(f"registerFont was called with {name!r}")
+
+    def no_lookup(name):
+        raise AssertionError(f"getFont was called for {name!r}")
+
+    monkeypatch.setattr(pdfmetrics, "registerFont", no_registration)
+    monkeypatch.setattr(pdfmetrics, "getFont", no_lookup)
+    slot = library.template("V01").slot("title")
+    assert matcher.text_fits(slot, "title", "Зима на Байкале") == (True, None)
+
+
+# -- feasibility of the whole choice ----------------------------------------
+
+
+def test_a01_fills_every_slot_with_the_exact_hero_protected():
+    template = library.template("A01")
+    candidates = (
+        a_candidate("title", "T01", "title"),
+        a_candidate("head", "V06", "header_art"),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("hero", "V01", "hero", protected=True),
+        a_candidate("d1", "V01", "detail"),
+        a_candidate("d2", "V10", "detail"),
+        a_candidate("c1", "T03", "caption"),
+        a_candidate("c2", "T04", "caption"),
+    )
+    unit = the_unit(template, must_use=("hero",))
+    result = matcher.match_unit(unit, template, candidates)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["hero"] == "hero"  # the exact hero, tried first
+    assert result.unused == ()
+    assert all(must in placed.values() for must in unit.must_use)
+
+
+def test_a01_and_a02_are_alternatives_for_one_unit():
+    """The hero-based family keeps two genuinely different layouts; the same
+    unit matches both choices (AC18's compatible variation)."""
+    unit = matcher.Unit(id="unit", kind="topic")
+    seen = []
+    for template_id in ("A01", "A02"):
+        template = library.template(template_id)
+        candidates = pool_for(template, per_pair=3)
+        result = matcher.match_unit(unit, template, candidates)[0]
+        assert matched(result), (template_id, result.reason)
+        seen.append(result)
+    assert len({result.template_id for result in seen}) == 2
+
+
+def test_a_must_use_that_fits_nowhere_is_named():
+    template = library.template("A01")
+    candidates = (*pool_for(template), a_candidate("q", "T06", "quote"))
+    unit = the_unit(template, must_use=("q",))
+    result = matcher.match_unit(unit, template, candidates)[0]
+    assert result.status == matcher.NO_FIT
+    assert result.reason == "must_use_unplaceable"
+    assert result.nodes == 0
+
+
+def test_a_producible_fill_follows_the_availability_profile():
+    """A component that does not exist yet is producible only when the
+    availability profile has a producer behind its production; a ready
+    component exists regardless of the profile (the seam of the registry's
+    lifecycle record)."""
+    template = library.template("A01")
+    pool = pool_for(template, per_pair=2)
+    waiting = tuple(replace(candidate, ready=False) for candidate in pool)
+    refused = matcher.match_unit(the_unit(template), template, waiting, profile=Profile(("text",)))
+    assert refused[0].status == matcher.NO_FIT
+    assert refused[0].reason == "slot_unfillable"
+    producible = matcher.match_unit(
+        the_unit(template), template, waiting, profile=Profile(("text", "photo", "montage"))
+    )
+    assert matched(producible[0])
+    assert producible[0].nodes > 0
+    for placement in producible[0].placements:
+        assert placement.ready is False
+        assert placement.ppi is None and placement.cut is None
+
+
+def test_a_ready_text_is_not_refused_by_the_profile_of_this_build():
+    """The availability profile of this build makes text and nothing else;
+    ready components are judged on what they are, never on the profile."""
+    template = library.template("P02")
+    result = matcher.match_unit(
+        the_unit(template),
+        template,
+        pool_for(template),
+        profile=Profile(("text",)),
+    )[0]
+    assert matched(result)
+
+
+# -- the bindings -----------------------------------------------------------
+
+
+def test_a_caption_of_another_subject_is_rejected():
+    """The comparison the specification asks of a caption: subject, scope
+    and story (AC17's wrong caption)."""
+    template = library.template("A01")
+    pool = pool_for(template)
+    strangers = tuple(
+        replace(candidate, subject="OTHER", scope="other", story="other")
+        if candidate.type in ("T03", "T04", "T05")
+        else candidate
+        for candidate in pool
+    )
+    result = matcher.match_unit(the_unit(template), template, strangers)[0]
+    assert result.status == matcher.NO_FIT
+    assert result.reason == "exhausted"
+
+
+def test_a_memory_headline_shares_its_story():
+    template = library.template("S06")
+    pool = pool_for(template)
+    result = matcher.match_unit(the_unit(template), template, pool)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    stories = {
+        "story": next(c for c in pool if c.id == placed["story"]),
+        "story2": next(c for c in pool if c.id == placed["story2"]),
+    }
+    headlines = {
+        "h1": next(c for c in pool if c.id == placed["h1"]),
+        "h2": next(c for c in pool if c.id == placed["h2"]),
+    }
+    assert headlines["h1"].story == stories["story"].story
+    assert headlines["h2"].story == stories["story2"].story
+    strangers = tuple(
+        replace(candidate, story="OTHER-STORY") if candidate.type == "T10" else candidate
+        for candidate in pool
+    )
+    refused = matcher.match_unit(the_unit(template), template, strangers)[0]
+    assert refused.status == matcher.NO_FIT
+
+
+def test_a_subject_binding_governs_only_the_roles_its_template_names():
+    """V00 binds its text band to the hero for captions alone: an impression
+    may sit there without the hero's subject, a caption may not."""
+    template = library.template("V00")
+    hero = a_candidate("hero", "V01", "hero", subject="hero-1", scope="s", story="t")
+    free = a_candidate("note", "T05", "impression")  # no subject ref: not governed
+    result = matcher.match_unit(
+        the_unit(template),
+        template,
+        (a_candidate("t", "T01", "title"), hero, free),
+    )[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["cap"] == "note"
+    governed = a_candidate("cap", "T03", "caption", subject="elsewhere", scope="s", story="t")
+    refused = matcher.match_unit(
+        the_unit(template),
+        template,
+        (a_candidate("t", "T01", "title"), hero, governed),
+    )[0]
+    assert refused.status == matcher.NO_FIT
+    agreed = replace(governed, subject="hero-1")
+    result = matcher.match_unit(
+        the_unit(template),
+        template,
+        (a_candidate("t", "T01", "title"), hero, agreed),
+    )[0]
+    assert matched(result)
+
+
+# -- the panorama: one asset, two windows, the fold -------------------------
+
+
+def a_panorama(title_id="cap"):
+    return (
+        matcher.Candidate(
+            id="pan", type="V07", role="scene", ready=True, width_px=4000, height_px=2000
+        ),
+        matcher.Candidate(id=title_id, type="T03", role="caption", ready=True, text="Панорама"),
+    )
+
+
+def test_the_panorama_is_one_use_of_one_asset_through_both_windows():
+    template = library.template("P05")
+    second = matcher.Candidate(
+        id="pan2", type="V07", role="scene", ready=True, width_px=4000, height_px=2000
+    )
+    result = matcher.match_unit(
+        the_unit(template), template, (*a_panorama(), second), variant_id="windows"
+    )[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["pan_left"] == placed["pan_right"] == "pan"  # ONE use of the asset
+    assert result.unused == ("pan2",)
+    windows = {placement.slot_id: placement.window for placement in result.placements}
+    assert windows["pan_left"] == (0.0, 0.0, 0.457831, 1.0)
+    assert windows["pan_right"] == (0.542169, 0.0, 0.457831, 1.0)
+
+
+@pytest.mark.parametrize(
+    ("width_px", "height_px", "kept"),
+    [
+        (4000, 2000, "height"),  # a 2:1 source: cover keeps 65.1% of the window height
+        (6000, 1500, "width"),  # a 4:1 source: cover keeps 76.9% of the window width
+    ],
+)
+def test_the_windows_crop_cuts_what_the_evidence_records(width_px, height_px, kept):
+    template = library.template("P05")
+    source = matcher.Candidate(
+        id="pan", type="V07", role="scene", ready=True, width_px=width_px, height_px=height_px
+    )
+    result = matcher.match_unit(
+        the_unit(template), template, (source, a_panorama()[1]), variant_id="windows"
+    )[0]
+    assert matched(result)
+    cut = {placement.slot_id: placement.cut for placement in result.placements}
+    if kept == "height":
+        assert cut["pan_left"][0] == cut["pan_right"][0] == pytest.approx(0.0, abs=1e-9)
+        assert cut["pan_left"][1] == pytest.approx(0.3494, abs=5e-4)  # keeps 65.1% height
+    else:
+        assert cut["pan_left"][1] == cut["pan_right"][1] == pytest.approx(0.0, abs=1e-9)
+        assert cut["pan_left"][0] == pytest.approx(0.2315, abs=5e-4)  # keeps 76.9% width
+
+
+def test_each_protected_subject_sits_inside_the_window_that_shows_it():
+    """A subject of the left half is shown by the left window alone, and the
+    crop must keep it; a subject taller than the centre crop keeps is no
+    fit -- never a smaller image."""
+    template = library.template("P05")
+    left = matcher.Candidate(
+        id="pan",
+        type="V07",
+        role="scene",
+        ready=True,
+        width_px=4000,
+        height_px=2000,
+        subject_boxes=((0.05, 0.30, 0.25, 0.60),),
+    )
+    result = matcher.match_unit(
+        the_unit(template), template, (left, a_panorama()[1]), variant_id="windows"
+    )[0]
+    assert matched(result)
+    assert result.warnings == ()
+    tall = matcher.Candidate(
+        id="pan",
+        type="V07",
+        role="scene",
+        ready=True,
+        width_px=4000,
+        height_px=2000,
+        subject_boxes=((0.05, 0.00, 0.25, 1.00),),  # taller than the 65% the crop keeps
+    )
+    refused = matcher.match_unit(
+        the_unit(template), template, (tall, a_panorama()[1]), variant_id="windows"
+    )[0]
+    assert refused.status == matcher.NO_FIT
+
+
+def test_the_covering_choice_needs_a_centre_without_subjects():
+    """``whole`` prints the source completely with the centre line in the
+    fold: a subject reaching the strip is refused there; the disjoint
+    ``windows`` choice takes the same asset and warns about the strip."""
+    template = library.template("P05")
+    centre = matcher.Candidate(
+        id="pan",
+        type="V07",
+        role="scene",
+        ready=True,
+        width_px=4000,
+        height_px=2000,
+        subject_boxes=((0.44, 0.30, 0.56, 0.60),),
+    )
+    results = matcher.match_unit(the_unit(template), template, (centre, a_panorama()[1]))
+    by_variant = {result.variant_id: result for result in results}
+    assert by_variant["whole"].status == matcher.NO_FIT
+    assert matched(by_variant["windows"])
+    warned = {warning.slot_id for warning in by_variant["windows"].warnings}
+    assert warned == {"pan_left", "pan_right"}
+    assert all(warning.kind == "strip_cut" for warning in by_variant["windows"].warnings)
+    edge = matcher.Candidate(
+        id="pan",
+        type="V07",
+        role="scene",
+        ready=True,
+        width_px=4000,
+        height_px=2000,
+        subject_boxes=((0.05, 0.30, 0.25, 0.60),),
+    )
+    whole_ok = matcher.match_unit(
+        the_unit(template), template, (edge, a_panorama()[1]), variant_id="whole"
+    )[0]
+    assert matched(whole_ok)
+
+
+def test_a_fold_zone_is_no_content():
+    """The matcher authors no placement, so the 14 mm the binding eats is the
+    template's own guarantee; a slot that reaches into it is an honest
+    ``no_fit`` on either page of the spread."""
+    source = library.template("P05")
+    assert matched(
+        matcher.match_unit(the_unit(source), source, a_panorama(), variant_id="windows")[0]
+    )
+
+    def moved(record, slot_id, page, rect):
+        pages = list(record.pages)
+        slots = tuple(
+            replace(slot, rect=rect) if slot.id == slot_id else slot for slot in pages[page].slots
+        )
+        pages[page] = replace(pages[page], slots=slots)
+        return replace(record, pages=tuple(pages))
+
+    verso = moved(source, "whole_cap", 0, Rect(170.0, 192.0, 152.0, 22.0))
+    refused = matcher.match_unit(the_unit(verso), verso, a_panorama(), variant_id="whole")[0]
+    assert (refused.status, refused.reason) == (matcher.NO_FIT, "fold_zone")
+    assert refused.nodes == 0
+    recto = moved(source, "pan_cap", 1, Rect(10.0, 192.0, 152.0, 22.0))
+    refused = matcher.match_unit(the_unit(recto), recto, a_panorama(), variant_id="windows")[0]
+    assert (refused.status, refused.reason) == (matcher.NO_FIT, "fold_zone")
+
+
+# -- kinds, families, and the two failures of the search --------------------
+
+
+def test_the_book_s_own_pages_take_no_unit_by_family():
+    for template_id in ("P03", "P04"):
+        template = library.template(template_id)
+        for variant_id in template.variant_ids():
+            result = matcher.match_unit(
+                matcher.Unit(id="unit", kind="topic"), template, (), variant_id=variant_id
+            )[0]
+            assert (result.status, result.reason) == (matcher.SKIPPED, "service_family")
+            assert result.nodes == 0
+            assert result.decorations == ()  # the renderer owns these pages
+
+
+def test_a_page_of_another_kind_refuses_the_unit():
+    template = library.template("P01")
+    refused = matcher.match_unit(matcher.Unit(id="unit", kind="topic"), template, ())[0]
+    assert (refused.status, refused.reason) == (matcher.NO_FIT, "unit_kind_refused")
+    assert refused.nodes == 0
+    opening = matcher.match_unit(
+        matcher.Unit(id="unit", kind="opening"),
+        template,
+        (
+            a_candidate("t", "T01", "title"),
+            a_candidate("s", "T02", "intro"),
+            a_candidate("m", "T09", "meta"),
+        ),
+    )
+    assert all(matched(result) for result in opening)
+
+
+def test_no_fit_and_search_limit_are_distinct_outcomes():
+    """A prepass refusal is ``no_fit`` at zero nodes; a bounded search that
+    the cap stops mid-flight is ``search_limit`` -- the specification's two
+    names are never mixed (AC18)."""
+    template = library.template("C02")
+    hopeless = (matcher.Candidate(id="q", type="T06", role="quote", ready=True, text="цитата"),)
+    result = matcher.match_unit(the_unit(template), template, hopeless)[0]
+    assert (result.status, result.reason, result.nodes) == (matcher.NO_FIT, "slot_unfillable", 0)
+
+    wide = pool_for(template, per_pair=6)
+    limited = matcher.match_unit(the_unit(template), template, wide, max_match_nodes=5)[0]
+    assert limited.status == matcher.SEARCH_LIMIT
+    assert limited.reason is None
+    assert 0 < limited.nodes <= 6
+    full = matcher.match_unit(the_unit(template), template, wide)[0]
+    assert matched(full)
+    assert full.nodes > limited.nodes
+
+
+# -- the fill bound ---------------------------------------------------------
+
+
+def test_the_fill_bound_refuses_exactly_the_defective_places_band():
+    """MIN_CONTRACT_FILL is one eighth. Its origin: the contract's TOP of the
+    line range, times the line height of the slot's style, against the slot's
+    height. The library's honest minimum is the map edition's two meta lines
+    at 21.6% of their band (M01 `map_only.edition`); the defective pair the
+    second review of PR-25 recorded -- one T09 line in the 150 mm places band
+    of M01 `places_only` -- reaches 7.5% even at the contract's top. The
+    eighth sits between them; the sweep proves no other bounded pair of the
+    whole library falls below it."""
+    import re
+
+    range_of = re.compile(r"(\d+)\s*[–-]\s*(\d+)")
+    below = []
+    for template_id in ALL_IDS + NEW_IDS + BOOK_IDS:
+        template = library.template(template_id)
+        for variant_id in template.variant_ids():
+            for page in range(template.page_count):
+                for slot in template.variant_slots(variant_id, page=page):
+                    if slot.owned or not slot.is_text:
+                        continue
+                    spec = library.text_spec(slot, slot.style or "body")
+                    line_mm = spec.leading_pt * 25.4 / 72
+                    for component_type, _role in slot.pairs:
+                        entry = registry.get(component_type)
+                        found = range_of.search(entry.format_geometry or "")
+                        if not found:
+                            continue
+                        top = int(found.group(2))
+                        fill = top * line_mm / slot.rect.h
+                        if fill < matcher.MIN_CONTRACT_FILL - 1e-9:
+                            below.append((template_id, variant_id, slot.id, component_type))
+    assert below == [("M01", "places_only", "places", "T09")]
+
+
+def test_the_places_band_refuses_the_meta_line_and_takes_a_whole_text():
+    """The bound is the reason, not a missing type: on the places slot the
+    T09 candidate is refused by the fill bound while the contract's own
+    fallback (T02) fills the band."""
+    template = library.template("M01")
+    places = template.find_slot("places")
+    unit = the_unit(template)
+    profile = matcher.current_profile()
+    assert not matcher._feasible(
+        places, a_candidate("p", "T09", "meta"), unit=unit, profile=profile
+    )
+    assert matcher._feasible(places, a_candidate("p", "T02", "intro"), unit=unit, profile=profile)
+    named = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("p", "T02", "intro"),
+    )
+    result = matcher.match_unit(the_unit(template), template, named, variant_id="places_only")[0]
+    assert matched(result)
+
+
+def test_the_map_edition_still_takes_its_two_meta_lines():
+    template = library.template("M01")
+    pool = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("m", "V11", "map"),
+        a_candidate("c", "T03", "caption"),
+        a_candidate("e", "T09", "meta"),
+    )
+    result = matcher.match_unit(the_unit(template), template, pool, variant_id="map_only")[0]
+    assert matched(result)
+
+
+# -- the decor pass ---------------------------------------------------------
+
+
+# The sixteen authored boxes, as the fourth review of PR-25 lists them.
+SIXTEEN = (
+    ("S07", "arrow", "D01"),
+    ("P05", "dots", "D02"),
+    ("S08", "frame", "D03"),
+    ("P02", "medallion", "D04"),
+    ("P03", "stamp", "D05"),
+    ("P04", "ribbon", "D06"),
+    ("P01", "texture", "D07"),
+    ("S07", "rule_1", "D08"),
+    ("S08", "rule_1", "D08"),
+    ("I02P", "rule_1", "D08"),
+    ("I03P", "rule_1", "D08"),
+    ("M01", "rule_1", "D08"),
+    ("D01P", "rule_1", "D08"),
+    ("P02", "rule_1", "D08"),
+    ("P03", "rule_1", "D08"),
+    ("P04", "rule_1", "D08"),
+)
+
+
+@pytest.mark.parametrize(("template_id", "decoration_id", "decor_type"), SIXTEEN)
+def test_every_authored_decor_box_fills_at_the_catalogue_layer(
+    template_id, decoration_id, decor_type
+):
+    """A decoration is an authored box, filled from ``artwork.decor`` through
+    the package's ``placement`` at the layer the loader already read from the
+    catalogue -- never a z of the template's or the matcher's own, never from
+    content."""
+    template = library.template(template_id)
+    fills = matcher.decor_fills(template)
+    found = [fill for fill in fills if fill.decoration_id == decoration_id]
+    assert len(found) == 1, (template_id, decoration_id, fills)
+    fill = found[0]
+    assert fill.decor_type == decor_type
+    assert fill.z == DECORS[decor_type].z_order
+    assert fill.placed is True
+    authored = next(
+        decoration
+        for page in template.pages
+        for decoration in page.decorations
+        if decoration.id == decoration_id
+    )
+    assert authored.z_index == DECORS[decor_type].z_order  # the loader's, not authored
+
+
+def test_the_frame_is_the_authored_box_the_review_named():
+    template = library.template("S08")
+    authored = next(
+        decoration
+        for page in template.pages
+        for decoration in page.decorations
+        if decoration.id == "frame"
+    )
+    assert (pytest.approx(authored.rect.w, abs=1e-6), pytest.approx(authored.rect.h, abs=1e-6)) == (
+        142.4,
+        154.4,
+    )
+    fill = next(fill for fill in matcher.decor_fills(template) if fill.decoration_id == "frame")
+    assert fill.z == DECORS["D03"].z_order == 40
+    assert fill.placed is True
+
+
+def test_an_untyped_rule_is_no_decor_slot():
+    """V00's rule carries no decor_type: the page's furniture, the renderer's
+    -- the decor pass asks nothing for it."""
+    assert matcher.decor_fills(library.template("V00")) == ()
+
+
+def test_the_decorations_that_print_in_every_book_are_resolved():
+    """D05 on the service page, D07 on the opening page and D08 on the
+    closing and service pages print in every book; the decor pass resolves
+    them whether or not the page is ever matched to a unit."""
+    for template_id, decoration_id in (
+        ("P03", "stamp"),
+        ("P01", "texture"),
+        ("P02", "rule_1"),
+        ("P03", "rule_1"),
+    ):
+        fills = matcher.decor_fills(library.template(template_id))
+        assert any(fill.decoration_id == decoration_id for fill in fills), template_id
+
+
+# -- the ranking ------------------------------------------------------------
+
+
+def an_a_pool(tag):
+    """A pool that fills A01, A02 and (with the two inset types) A03: the
+    hero and the details of the topic pages, the three collection cells of
+    the collage, three captions, the impression, the favorite and the
+    sensory inset."""
+    return (
+        a_candidate(f"{tag}-title", "T01", "title"),
+        a_candidate(f"{tag}-imp", "T05", "impression"),
+        a_candidate(f"{tag}-hero", "V01", "hero", protected=True),
+        a_candidate(f"{tag}-head", "V06", "header_art"),
+        a_candidate(f"{tag}-d1", "V01", "detail"),
+        a_candidate(f"{tag}-d2", "V10", "detail"),
+        a_candidate(f"{tag}-d3", "V02", "detail"),
+        a_candidate(f"{tag}-k1", "V01", "collection"),
+        a_candidate(f"{tag}-k2", "V10", "collection"),
+        a_candidate(f"{tag}-k3", "V02", "collection"),
+        a_candidate(f"{tag}-c1", "T03", "caption"),
+        a_candidate(f"{tag}-c2", "T04", "caption"),
+        a_candidate(f"{tag}-c3", "T05", "caption"),
+        a_candidate(f"{tag}-fav", "I03", "favorite"),
+        a_candidate(f"{tag}-sen", "I02", "sensory"),
+    )
+
+
+def ranked_all_units(history=(), preference=()):
+    results = []
+    for template_id in ("A01", "A02", "A03"):
+        template = library.template(template_id)
+        results.extend(matcher.match_unit(the_unit(template), template, an_a_pool(template_id)))
+    order = matcher.ranked(tuple(results), history=history, preference=preference)
+    return [result.template_id for result in order]
+
+
+def test_the_ranking_is_stable_and_prefers_the_authorized_forms():
+    assert ranked_all_units() == ["A01", "A02", "A03"]  # stable ids when all else ties
+    assert ranked_all_units() == ranked_all_units()  # the same inputs, the same order
+    assert ranked_all_units(preference=("A03",))[0] == "A03"  # L5-authorized forms first
+
+
+def test_the_ranking_avoids_an_immediate_repeat_then_counts_recency():
+    after_itself = ranked_all_units(history=("A01",))
+    assert after_itself[0] != "A01"  # no immediate repeat
+    twice_recently = ranked_all_units(history=("A03", "S07", "A01"))
+    assert twice_recently == ["A02", "A03", "A01"]  # A01 repeats recently; A02 rests
+
+
+def test_the_ranking_alternates_density():
+    """A03 is medium, A01 and A02 high: after a medium choice the high pages
+    come first, with recency equal for all three."""
+    order = ranked_all_units(history=("M01",))
+    assert order == ["A01", "A02", "A03"]
+
+
+def test_the_covering_panorama_ranks_before_the_disjoint_one():
+    template = library.template("P05")
+    edge = matcher.Candidate(
+        id="pan",
+        type="V07",
+        role="scene",
+        ready=True,
+        width_px=4000,
+        height_px=2000,
+        subject_boxes=((0.05, 0.30, 0.25, 0.60),),
+    )
+    results = matcher.match_unit(the_unit(template), template, (edge, a_panorama()[1]))
+    assert [result.variant_id for result in results] == ["windows", "whole"]  # declared order
+    order = [
+        result.variant_id
+        for result in matcher.ranked(results, history=(), templates=library.templates())
+    ]
+    assert order == ["whole", "windows"]  # the covering choice first
+
+
+# -- the benchmark ----------------------------------------------------------
+
+
+def test_every_choice_of_the_library_stays_under_the_node_cap():
+    """The benchmark the card names, in the only currency that is
+    deterministic here: nodes, not wall-clock. Every choice of every
+    narrative template is matched against a generous pool of its own pairs;
+    no search may hit the cap (the default is 50 000 nodes per choice), and
+    the worst searches are named for the evidence record."""
+    worst = []
+    for template_id in ALL_IDS + NEW_IDS + BOOK_IDS:
+        template = library.template(template_id)
+        if template.family in library.SERVICE_FAMILIES:
+            continue
+        pool = pool_for(template, per_pair=4)
+        for result in matcher.match_unit(the_unit(template), template, pool):
+            assert result.status != matcher.SEARCH_LIMIT, (template_id, result.variant_id)
+            worst.append((result.nodes, template_id, result.variant_id, result.status))
+    worst.sort(reverse=True)
+    print("\nworst searches (nodes, template, variant, status):")
+    for row in worst[:8]:
+        print("  ", row)
+    assert worst[0][0] < matcher.MAX_MATCH_NODES

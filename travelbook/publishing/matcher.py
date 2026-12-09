@@ -42,7 +42,13 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
   whole layout; there is no blank region), a slot that carries the template's
   own words (a ``label``) takes no component, and every ``must_use`` id of the
   unit is placed: the protected hero is used for its slot and nothing else
-  takes it -- a protected candidate is tried first everywhere it fits;
+  takes it -- a protected candidate is tried first everywhere it fits. A
+  template that declares unit kinds takes no unit of another kind (P01
+  ``opening``, P02 ``closing``, one unit of each, by kind; P03 and P04
+  declare none), and on a spread no slot of the choice may reach into the
+  14 mm of paper the binding eats on either side of the fold -- the zone is
+  the template's own guarantee, the guard makes breaking it an honest
+  ``no_fit``;
 * the search is finite backtracking over the slots, ordered at every step by
   fewest remaining candidates (spec/04 line 36), bounded by
   ``max_match_nodes`` (default ``MAX_MATCH_NODES``, 50 000 per template
@@ -52,10 +58,12 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
     and ``padding`` families declares no unit kind and is skipped by family:
     the book's own pages are not matched to narrative units;
 * the template-owned decorations are filled from ``artwork.decor``: every
-  decoration that names a catalogue type resolves there, is placed through
-  the package's own ``placement`` at the catalogue's fixed layer where its
-  geometry allows a drawing, and the matched result carries the fills with
-  the catalogue's z -- the matcher authors no placement and no layer.
+  decoration that names a catalogue type resolves there, and its authored box
+  goes through the package's own ``placement`` at the layer the loader
+  already read from the catalogue -- the only z there is; the matcher authors
+  no placement, no grouping, no canvas, and never asks content for a
+  decoration (ADR-0056, fourth round; sixteen placements across the
+  library).
 
 Ranking (``ranked``) orders the matched results of one unit by the
 specification's criteria, deterministic and free of subjective scoring: the
@@ -84,6 +92,7 @@ from pathlib import Path
 from reportlab.pdfbase.ttfonts import TTFont
 
 from travelbook.artwork.capabilities import Profile
+from travelbook.artwork.capabilities import current as current_profile
 from travelbook.artwork.decor import library as decor_library
 from travelbook.artwork.decor.placement import placement as decor_placement
 from travelbook.artwork.graphics.base import Refusal
@@ -137,6 +146,9 @@ _BINDING_KINDS = {
 }
 # The line range the catalogue's format_geometry names for a bounded text type.
 _RANGE = re.compile(r"(\d+)\s*[–-]\s*(\d+)")
+# What separates words in the matcher's own wrap: any whitespace but the
+# no-break space, which belongs to its word -- the pinned measurer's rule.
+_WORD_SEPARATOR = re.compile(r"[^\S\u00a0]+")
 
 
 class MatcherError(ValueError):
@@ -220,10 +232,12 @@ class Unit:
     texts are planned in, the candidate ids that must appear, and the
     L5-authorized forms in the order the plan prefers them.
 
-    The kind is one of the plan contract's (``library.UNIT_KINDS``); which
-    template families may serve it is derived by the caller from the kind and
-    the roles (spec/01), never here. ``preference`` names template ids; a form
-    the unit does not authorize ranks last.
+    The kind is one of the plan contract's (``library.UNIT_KINDS``); the
+    caller assembles the templates to try (spec/01), and the matcher double
+    checks the kind against the template's own declaration -- a template that
+    declares kinds and not this one is refused (``unit_kind_refused``).
+    ``preference`` names template ids; a form the unit does not authorize
+    ranks last.
     """
 
     id: str
@@ -237,7 +251,7 @@ class Unit:
             raise MatcherError("a unit carries no id")
         if self.kind not in library.UNIT_KINDS:
             raise MatcherError(f"no narrative unit has the kind {self.kind!r}")
-        if self.script not in capacity.ADVANCES:
+        if self.script not in capacity.CALIBRATIONS:
             raise MatcherError(f"the unit {self.id!r} plans in the unknown script {self.script!r}")
         if len(set(self.must_use)) != len(self.must_use):
             raise MatcherError(f"the unit {self.id!r} names a must-use id twice")
@@ -246,7 +260,13 @@ class Unit:
 @dataclass(frozen=True, slots=True)
 class Placement:
     """One filled slot: the candidate that fills it and what the producer and
-    the renderer need to know about the fill."""
+    the renderer need to know about the fill.
+
+    ``cut`` is what the ``cover`` crop of this fill cuts from the region the
+    slot fills from -- the whole source, or the window's part of it -- as the
+    share of its width and of its height (None for ``contain``, which cuts
+    nothing). It is the matcher's own crop metric: the producer crops inside
+    it, and a subject the cut would lose is refused before it is scheduled."""
 
     slot_id: str
     page: int
@@ -254,6 +274,7 @@ class Placement:
     ready: bool
     window: Window | None = None
     ppi: float | None = None
+    cut: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,9 +283,12 @@ class DecorFill:
     package: the decoration's id on its page, the catalogue type it stands
     for, and the layer -- the catalogue's own fixed z-order of the type, never
     a z the template or the matcher authored (the ruling: the catalogue owns
-    the layer). ``placed`` says the package's ``placement`` accepted the
-    drawing here; a rule or a dot strip has no extent to draw into and is
-    filled as a zone for the renderer, with the same catalogue layer."""
+    the layer; the loader already reads it there). ``placed`` says the
+    package's ``placement`` accepted the drawing in the authored box; a typed
+    decoration is an authored box (both extents above zero, the loader's
+    ``decor_needs_box``), so ``placed`` is False only for a record that
+    slipped past the loader -- such a fill carries the type and the layer to
+    the renderer and is drawn by no code of this module."""
 
     decoration_id: str
     page: int
@@ -337,16 +361,20 @@ def _width_mm(face: TTFont, text: str, size_pt: float) -> float:
 
 def _wrap(spec: capacity.TextSpec, text: str, face: TTFont) -> tuple[str, ...]:
     """The lines a slot holds for ``text``: the measurer's own discipline --
-    a newline starts a line, a blank line stays a line, other whitespace runs
-    as one space, whole words filled greedily -- measured through the pinned
-    face of the print engine, so what the matcher accepts is what PR-28 draws."""
+    a newline starts a line, a blank line stays a line, a no-break space
+    belongs to its word (as ``capacity`` wraps; the review's ruling L-h),
+    other whitespace runs as one space, whole words filled greedily --
+    measured through the pinned face of the print engine, so what the matcher
+    accepts is what PR-28 draws."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
         if not paragraph.strip():
             lines.append("")
             continue
         current = ""
-        for word in paragraph.split():
+        for word in _WORD_SEPARATOR.split(paragraph):
+            if not word:
+                continue
             candidate = word if not current else f"{current} {word}"
             if _width_mm(face, candidate, spec.size_pt) <= spec.width_mm + _TOL:
                 current = candidate
@@ -419,16 +447,17 @@ def _clip_to_window(boxes: tuple[Box, ...], window: Window) -> tuple[Box, ...]:
 
 def raster_metrics(
     slot: library.Slot, candidate: Candidate, *, fit: str
-) -> tuple[bool, float | None]:
-    """Whether the ready raster fits the slot physically, and at what
-    effective resolution.
+) -> tuple[bool, float | None, tuple[float, float] | None]:
+    """Whether the ready raster fits the slot physically, at what effective
+    resolution, and what its ``cover`` crop cuts.
 
     A windowed slot is fed with the part of the source its window shows: the
     pixel size and the aspect are the window's own, and the subject boxes are
     read in the window's coordinates. On ``cover`` the crop must keep every
-    subject box; on ``contain`` the whole (windowed) source is shown. The
-    resolution is reported, not judged: the slot's ``min_dpi`` is a warning
-    here and the proof's hard gate later.
+    subject box shown here, and the cut shares travel out with the resolution;
+    on ``contain`` the whole (windowed) source is shown and nothing is cut.
+    The resolution is reported, not judged: the slot's ``min_dpi`` is a
+    warning here and the proof's hard gate later.
     """
     assert candidate.width_px and candidate.height_px  # checked at construction
     # The type's aspect range is the component's own: a range the contract
@@ -438,7 +467,7 @@ def raster_metrics(
     if found_range is not None and not (
         found_range[0] - _TOL <= full_aspect <= found_range[1] + _TOL
     ):
-        return False, None
+        return False, None, None
 
     window = slot.source_window
     if window is not None:
@@ -456,20 +485,22 @@ def raster_metrics(
     if fit == "cover":
         crop_w, crop_h = _cover_window(aspect, slot_aspect)
         if not _holds(boxes, crop_w, crop_h):
-            return False, None  # a crop that loses a subject is no fit
+            return False, None, None  # a crop that loses a subject is no fit
         win_w_px = width_px * crop_w
         win_h_px = height_px * crop_h
+        cut = (1.0 - crop_w, 1.0 - crop_h)
     else:  # contain: the whole (windowed) source is shown inside the slot
         shown_w_mm = min(slot.rect.w, slot.rect.h * aspect)
         win_w_px = width_px
         win_h_px = height_px
+        cut = None
     ppi = min(win_w_px * _MM_PER_INCH / slot.rect.w, win_h_px * _MM_PER_INCH / slot.rect.h)
     if fit != "cover":
         # contain shows the source smaller than the slot in one direction;
         # the effective resolution follows the shown box, not the slot.
         shown_h_mm = shown_w_mm / aspect
         ppi = min(win_w_px * _MM_PER_INCH / shown_w_mm, win_h_px * _MM_PER_INCH / shown_h_mm)
-    return True, ppi
+    return True, ppi, cut
 
 
 # ---------------------------------------------------------------------------
@@ -596,6 +627,33 @@ def _variant_slots(
     return tuple(found)
 
 
+# The paper the binding eats on both sides of the fold: nothing a spread
+# prints sits within this of the shared edge (the review's fact, pinned by
+# the library's own fold test).
+FOLD_ZONE_MM = 14.0
+
+
+def _fold_zone_problem(
+    template: library.TemplateRecord, pairs: tuple[tuple[int, library.Slot], ...]
+) -> str | None:
+    """``"fold_zone"`` when a slot of the choice reaches into the paper the
+    binding eats, None otherwise. The matcher authors no placement, so the
+    zone is the template's own guarantee -- verso stops 14 mm before the
+    shared right edge, recto starts 14 mm after the shared left edge -- and
+    the guard turns a template that breaks it into an honest ``no_fit``
+    instead of a book whose panorama loses its edge into the spine."""
+    if template.page_side != "spread" or template.page_count != 2:
+        return None
+    page_mm_w = library.PAGE_MM[0]
+    for page, slot in pairs:
+        if page == 0:
+            if slot.rect.right > page_mm_w - FOLD_ZONE_MM + _TOL:
+                return "fold_zone"
+        elif slot.rect.x < FOLD_ZONE_MM - _TOL:
+            return "fold_zone"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # The search
 
@@ -693,8 +751,10 @@ def _feasible(
 ) -> bool:
     """Whether ``candidate`` may fill ``slot`` at all.
 
-    The pair must be accepted; the production must exist here and now (a ready
-    component exists regardless); a text is measured with the pinned fonts at
+    The pair must be accepted; a component that does not exist yet is
+    producible only when the availability profile says a producer stands
+    behind the production here and now (a ready component exists regardless --
+    it was validated); a text is measured with the pinned fonts at
     the slot's one size, must have a line to sit in when it is not yet
     written, and -- when its type's contract bounds the line count -- must be
     able to fill at least ``MIN_CONTRACT_FILL`` of the slot's height (the
@@ -705,6 +765,8 @@ def _feasible(
     if (candidate.type, candidate.role) not in slot.pairs:
         return False
     production = candidate.production
+    if not candidate.ready and not profile.can(production):
+        return False  # whether a producer stands behind it now is the profile's word
     if slot.is_text:
         if production != "text":
             return False
@@ -725,7 +787,7 @@ def _feasible(
             return False
         if not candidate.ready:
             return True  # produced to the slot's aspect and resolution
-        ok, _ppi = raster_metrics(slot, candidate, fit=slot.fit or "contain")
+        ok, _ppi, _cut = raster_metrics(slot, candidate, fit=slot.fit or "contain")
         return ok
     if slot.is_vector:
         if production != "vector":
@@ -740,17 +802,19 @@ def _feasible(
     return False
 
 
-def _decorations(template: library.TemplateRecord) -> tuple[DecorFill, ...] | str:
+def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
     """The template's own decorations, filled from the decor package in the
-    authored order: each resolves to its catalogue type, and where the
-    decoration's rectangle has an extent to draw into, the package's own
-    ``placement`` places it at the catalogue's fixed layer -- the only z that
-    function accepts, and none the template or the matcher authors. A
-    rectangle without extent (a rule, a strip of dots) is filled as a zone:
-    the type and the catalogue's layer travel to the renderer, which draws it
-    through its own rule path. The code ``decor_unavailable`` when a type does
-    not resolve or a drawing is refused -- a template the package cannot draw
-    prints nothing."""
+    authored order: each decoration that names a catalogue type resolves
+    there, and its authored box -- two corners, both extents above zero (the
+    loader's ``decor_needs_box``) -- goes to the package's own ``placement``
+    at the layer the record already carries, the catalogue's fixed z-order of
+    the type; ``clip=None``, so a ``slot``-ruled drawing (the frame, the
+    texture) is bounded by its box. The matcher authors no placement, no
+    grouping, no canvas, and never asks content for a decoration. A
+    decoration that names no type is the page's untyped furniture (a plain
+    rule) and is the renderer's, not this pass's. ``MatcherError`` (a
+    ``decor_unavailable`` message) when a type does not resolve or a drawing
+    is refused -- a template the package cannot draw prints nothing."""
     found: list[DecorFill] = []
     for page in template.pages:
         for decoration in page.decorations:
@@ -758,27 +822,24 @@ def _decorations(template: library.TemplateRecord) -> tuple[DecorFill, ...] | st
                 continue
             try:
                 resolved = decor_library.decor(decoration.decor_type)
-            except decor_library.Refusal:
-                return "decor_unavailable"
-            placed = True
-            if decoration.rect.w > _TOL and decoration.rect.h > _TOL:
-                try:
+                placed = True
+                if decoration.rect.w > _TOL and decoration.rect.h > _TOL:
                     decor_placement(
                         resolved,
                         ArtSlot(width_mm=decoration.rect.w, height_mm=decoration.rect.h),
-                        resolved.z_order,
+                        decoration.z_index,
                         None,
                     )
-                except (Refusal, ValueError):
-                    return "decor_unavailable"
-            else:
-                placed = False
+                else:
+                    placed = False
+            except (Refusal, ValueError) as error:
+                raise MatcherError(f"decor_unavailable: {decoration.id!r}: {error}") from error
             found.append(
                 DecorFill(
                     decoration_id=decoration.id,
                     page=page.index,
                     decor_type=resolved.id,
-                    z=resolved.z_order,
+                    z=decoration.z_index,
                     placed=placed,
                 )
             )
@@ -819,9 +880,19 @@ def _match_variant(
             decorations=decorations,
         )
 
-    owned = _decorations(template)
-    if isinstance(owned, str):
-        return result(NO_FIT, owned, 0, (), tuple(sorted(c.id for c in candidates)), (), (), ())
+    every_id = tuple(sorted(c.id for c in candidates))
+    if template.kinds and unit.kind not in template.kinds:
+        # The unit kind is the plan's word for what may serve it (P01 opening,
+        # P02 closing, one unit of each, by kind): a page that declares kinds
+        # and not this one takes no unit of it, before any candidate is asked.
+        return result(NO_FIT, "unit_kind_refused", 0, (), every_id, (), (), ())
+    fold = _fold_zone_problem(template, pairs)
+    if fold is not None:
+        return result(NO_FIT, fold, 0, (), every_id, (), (), ())
+    try:
+        decorations = decor_fills(template)
+    except MatcherError:
+        return result(NO_FIT, "decor_unavailable", 0, (), every_id, (), (), ())
 
     slots = tuple(slot for _page, slot in pairs)
     page_of = {slot.id: page for page, slot in pairs}
@@ -863,10 +934,10 @@ def _match_variant(
                 tuple(sorted(by_id)),
                 seen,
                 (),
-                owned,
+                decorations,
             )
     if any(not found for found in feasible.values()):
-        return result(NO_FIT, "slot_unfillable", 0, (), tuple(sorted(by_id)), seen, (), owned)
+        return result(NO_FIT, "slot_unfillable", 0, (), tuple(sorted(by_id)), seen, (), decorations)
 
     assigned: dict[str, Candidate] = {}  # slot id -> candidate
     used: set[str] = set()
@@ -921,17 +992,18 @@ def _match_variant(
     try:
         complete = place()
     except _Limit:
-        return result(SEARCH_LIMIT, None, nodes, (), tuple(sorted(by_id)), seen, (), owned)
+        return result(SEARCH_LIMIT, None, nodes, (), tuple(sorted(by_id)), seen, (), decorations)
     if not complete:
-        return result(NO_FIT, "exhausted", nodes, (), tuple(sorted(by_id)), seen, (), owned)
+        return result(NO_FIT, "exhausted", nodes, (), tuple(sorted(by_id)), seen, (), decorations)
 
     placements: list[Placement] = []
     warnings: list[MatchWarning] = []
     for slot in sorted(slots, key=_order_key):
         candidate = assigned[slot.id]
         ppi = None
+        cut = None
         if slot.is_raster and candidate.ready:
-            _ok, ppi = raster_metrics(slot, candidate, fit=slot.fit or "contain")
+            _ok, ppi, cut = raster_metrics(slot, candidate, fit=slot.fit or "contain")
         if ppi is not None and slot.min_dpi is not None and ppi < slot.min_dpi - _TOL:
             warnings.append(MatchWarning("low_dpi", slot.id, ppi))
         for key, members in groups.items():
@@ -950,6 +1022,7 @@ def _match_variant(
                 ready=candidate.ready,
                 window=slot.source_window,
                 ppi=ppi,
+                cut=cut,
             )
         )
     return result(
@@ -960,7 +1033,7 @@ def _match_variant(
         tuple(sorted(set(by_id) - used)),
         seen,
         tuple(warnings),
-        owned,
+        decorations,
     )
 
 
@@ -987,7 +1060,7 @@ def match_unit(
     narrative unit.
     """
     if profile is None:
-        profile = Profile(("text",))
+        profile = current_profile()
     ids = [candidate.id for candidate in candidates]
     if len(ids) != len(set(ids)):
         raise MatcherError("the candidates name an id twice")
@@ -1080,6 +1153,7 @@ def _window_groups_of(
 
 
 __all__ = [
+    "FOLD_ZONE_MM",
     "MATCHED",
     "MAX_MATCH_NODES",
     "MEASURE_SAFETY",
@@ -1098,6 +1172,7 @@ __all__ = [
     "Unit",
     "boxes_hit",
     "covers_whole",
+    "decor_fills",
     "fold_strip",
     "match_unit",
     "ranked",
