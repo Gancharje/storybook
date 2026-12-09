@@ -321,11 +321,12 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         if not found.entries:
             return _result([], asked=False)
         if jobs.older_running(job, operation=OPERATION):
-            # The younger of two jobs that name overlapping answers says "not
-            # now": an older one runs, and what it applies this one reads
-            # again when it comes back -- its pending set is recomputed then.
-            # The named outcome is one the runner queues without consuming an
-            # attempt, so the deferral costs nothing.
+            # Another attempt of the same work holds the road: this one says
+            # "not now" before anything is paid, and what the running one
+            # applies this one reads again when it comes back -- its pending
+            # set is recomputed then. The named outcome is one the runner
+            # queues without consuming an attempt, so the deferral costs
+            # nothing.
             raise ApiError(DEFERRED_CODE, DEFERRED_MESSAGE, errors.CONFLICT, job_id=str(job.id))
         versions = l4.Versions.current(model_id)
         applied: list[dict] = []
