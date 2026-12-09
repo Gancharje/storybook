@@ -63,3 +63,11 @@ round (2026-12-08): no new runtime dependency, no new package. The round adds
 one setting, `WRITE_UNITS_PER_JOB` (environment, default 40), and PR-18 —
 already written against this branch — stays "Write: 17, Integrate: 16, 07,
 Merge after: 17" as the table says.
+
+PR-18's rebase onto PR-17 (2026-12-09) changes nothing of this: PR-17 is a
+write dependency of PR-18 and the lane now stands on PR-17's approved head
+(`d8634b2`) — one implementation. PR-18 reads PR-17's quotes contract, the
+shared rule of what a record keeps, the stamped snapshots and the writer's
+next-version mechanism; PR-05's runner is the integration dependency the
+next round rules the four owed items against. No new runtime dependency, no
+new package.

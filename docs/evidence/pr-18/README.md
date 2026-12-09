@@ -10,7 +10,9 @@ records commit) applies the second review's E-rulings in order. Both rounds
 run on `tb/pr-18-manuscript-review`, stacked on the lanes for PR-16 and
 PR-17, against the stand-ins for the jobs runner, the request record and the
 gateway (an older `main`); the review's ten integration items are the Lead's
-work at the rebase and are not part of either round. Commands were run on the
+work at the rebase; the rebase has happened (2026-12-09, onto `d8634b2`, the
+APPROVED head of PR-17) and the items the Lead ordered are done as the last
+section records. Commands were run on the
 development machine (Windows x64) against the lane's own PostgreSQL database
 (`lane_c2`, tests against `test_lane_c2`; the lane database was rebuilt from
 zero with `createdb` + `migrate` — never `--fake` — after migration 0003 was
@@ -307,20 +309,90 @@ point.
   an earlier review's), `PROGRESS.md` (the fourth round's two claims
   trued, this round added), this section.
 
+## The rebase onto PR-17 (`d8634b2`) and the integration round (2026-12-09)
+
+The 47 own commits of the lane were replayed onto the approved head of
+PR-17 (`git rebase --onto d8634b2 94bbe19`); in every conflict PR-17's
+final code won and PR-18's own edit was re-applied by hand. What the merge
+had silently lost and the round restored: PR-17's text version of a part on
+the page (`07881c2`); the writer's map of the evidence names, the
+observation read and the `Iterable` import (`e427f08`); the flow's plan and
+unit handlers stamp the snapshot as PR-17's handlers do (`069e295`). PR-17's
+own test files carry additions only — no assertion of PR-17's was changed.
+
+The integration items, one commit each, in the order of the review:
+
+- Item 1 `2efa013`: T7's three owed tests, the shape test first
+  (`tests/test_jobs_standin_shape.py`), with the stand-in mirroring main
+  where it drifted — the `failed` rows newest finished first with ties in
+  the order the rows were made (a creation sequence stands in for the pk;
+  `dcab9f8`), the runner's automatic retry of a retryable failure until the
+  attempts are used up, `revision_advanced` leaving a running row to the
+  fence of the runner, and `retry` of another trip's job a 404. The
+  flow and page tests that stood on the old behaviour were trued
+  (`4fbce56`, `cbdec2d`).
+- Item 4 `dea41bf`: `contracts/quotes.py` whole from PR-17, pinned by a
+  contract test (Cf dropped in `normalize`, one word with a letter is a
+  quotation, the four signatures).
+- Item 5 `dec6581`: the writer's next version never reaches the review; the
+  review's version stays two SHA-256 hashes joined by a `+` (the CHECK of
+  the record).
+- Item 6 `e427f08`: the review's own next version, `l5_review.v2.md`, one
+  line in the versions baseline; its identity is hashed over the copied
+  text, the separator and the next version and still matches the CHECK.
+- Item 7 `eb60173`: the fixtures that stored an invented quotation through
+  the writer became hand-built rows (the writer refuses such words at the
+  write now) — PE-19 and the flow's quotation case, `a_failed_review` on
+  the page, whose repair keeps the words by hand before the round's own
+  review proves them again; T6's second half takes the refusal branch.
+- Item 9 `459fa1a`: one copy of `unstorable` and `named` in
+  `contracts/checks.py` — the early duplicate the merge carried is gone
+  (`core.text` is its home when PR-08 lands).
+- Item 10 `df49bca`: R2 — a review is keyed on the words and the citations,
+  never on `Manuscript.id`; the changed-text check compares the hash of the
+  text in force, and the same words written again from another input are
+  answered by the kept review (seen red against the row check).
+- Item 8 (`write_validation.py:197` under S1 with
+  `tests/test_editorial_write.py:672-680` flipped) came with the base: the
+  file stands as PR-17's lows round left it — no separate commit.
+- The Lead's order of the round: items 2, 3, 11 and 12 are NOT done here.
+  They are ruled against the REAL runner of main (PR-05) in the next round;
+  the stand-in holds the paths until then.
+
+The proof of this final head, one pytest process at a time: the review's
+six files — 296 passed, exit 0; PR-17's six files unchanged (`test_editorial_write`,
+`test_editorial_written`, `test_editorial_apply`, `test_editorial_plan`,
+`test_editorial_input`, `test_editorial_write_input`) — 391 passed, exit 0;
+`test_jobs_standin_shape.py test_surface.py test_architecture.py
+test_migrations.py` — 60 passed, exit 0 (twice); ruff check, ruff format
+--check, `makemigrations --check --dry-run` ("No changes detected"), the two
+engineering-kit commands — exit 0 each, kit PASS. `tests/test_jobs_worker.py`
+and `tests/test_jobs_services.py` are main's files and are not on this lane.
+Full suite: not run locally, for CI. The head after the round: `cca19cf`
+(62 own commits on `d8634b2`).
+
 ## What is left open
 
-- The hooks shaped for the stand-ins that remain: `services._close_interview`,
-  `flow.jobs()`, `editorial.idempotency`; `retryable` read from the runner for
-  the runner's own automatic retry alone -- the person's retry of a refused
-  output is never taken from it, for on main a 422 is `retryable: False`
-  (`UNRETRYABLE` of this lane stands until then); the integration items
-  3–10 as ADR-0047 numbers them (the Lead, at the rebase).
-- Known-not-done on this lane (T7): the real-runner flow test, the T1 race
-  on the real runner, `tests/test_jobs_standin_shape.py`.
-- PR-17's rebase ledger: `contracts/quotes.py` whole; the writer's refusal
-  rule (the lane fixtures that store `QUOTE_NOT_SAID` through the writer
-  become hand-built rows); `write_validation.py:197` with
-  `test_editorial_write.py:672-680` flipped in the same commit; one copy of
+- Owed to the next round, against the real runner of main (PR-05), by the
+  Lead's order: item 2 — the paused job (a status of the manuscript's own,
+  the runner's reason, `resume(trip, job_id)`, the stand-in's `resume`
+  mirroring main); item 3 — the checkpoint of the review's paid call (main's
+  `jobs.checkpoint`; today a review call whose storing failed is paid again
+  on a retry) and the person's retry never taken from the runner's flag for
+  a 422; item 11 — `register_handlers` from the app's `ready()`; item 12 —
+  `jobs_of` filtered by operation.
+- The hooks shaped for the stand-ins that remain until that round:
+  `services._close_interview`, `flow.jobs()`, `editorial.idempotency`;
+  `retryable` read from the runner for the runner's own automatic retry
+  alone -- the person's retry of a refused output is never taken from it,
+  for on main a 422 is `retryable: False` (`UNRETRYABLE` of this lane
+  stands until then).
+- Known-not-done on this lane (T7): the real-runner flow test and the T1
+  race on the real runner (`tests/test_jobs_standin_shape.py` exists and is
+  green; the three paths it holds run against the mirrored stand-in).
+- PR-17's rebase ledger, all done: `contracts/quotes.py` whole; the writer's
+  refusal rule with the lane fixtures hand-built; `write_validation.py:197`
+  under S1 with the write test flipped (with the base); one copy of
   `unstorable` and `named`.
 - PE-21 stays `not_run` for the model (offline orchestration test only).
 - No live call was made; nothing here proves factual truth of a text.

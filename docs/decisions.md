@@ -2148,9 +2148,51 @@ round applied the second's E-rulings; the fourth found 2 high, 3 medium
 and 12 low (rulings T1–T10); the fifth found 0 high, 2 medium and 9 low
 (rulings U1–U11, tests written first and seen red where a code change or a
 missing proof was the point). Every finding is fixed with its regression
-test; the proof of the branch's final state: 369 passed on the nine files
-(`test_editorial_flow`, `test_editorial_review`,
-`test_editorial_generation_api`, `test_editorial_page`,
-`test_manuscript_preview`, `test_contracts`, `test_architecture`,
-`test_migrations`, `test_editorial_written`), exit 0, and the rest of the
-records as integration work (`docs/evidence/pr-18/README.md`).
+test; the rest of the records as integration work
+(`docs/evidence/pr-18/README.md`).
+
+**The rebase onto PR-17 (integration round, 2026-12-09).** The lane was
+moved onto the approved head of PR-17, `d8634b2`: the 47 own commits were
+replayed, and in every conflict the final code of PR-17 won -- `quotes.py`
+whole (Cf dropped in `normalize`, one word with a letter is a quotation, the
+signatures stand), the shared rule of what a record keeps as one copy in
+`contracts.checks`, the stamped snapshots, the guard that refuses a paid
+call inside a transaction. PR-18's own work was re-applied by hand on top:
+the writer's next version stays the writer's; the text version of a part is
+back on the page; the flow's plan and unit handlers stamp the snapshot as
+PR-17's handlers do; the write validator says the shared rule in its words.
+The integration items, one commit each, in the order of the review: T7's
+three owed tests (the shape of the services, the runner's flow with its
+automatic retry, the race of a job with the revision), the shape test first
+-- with the stand-in mirroring main where it drifted: the `failed` rows
+newest finished first and ties in the order the rows were made (main's
+`-finished_at, pk`), a retryable failure asked again by the runner itself
+until the attempts are used up, `revision_advanced` leaving a running row to
+the fence of the runner, and `retry` of another trip's job a 404. The
+quotes contract taken whole from PR-17 and pinned. The review given its own
+next version (`l5_review.v2.md`, one line in the versions baseline) carrying
+the sentence about quotation marks -- the same rule the writer writes by and
+the code proves -- its identity hashed over the copied text, the separator
+and the next version, still two hashes as the CHECK demands; the writer's
+next version never reaches it (a test pins that). The fixtures that stored
+an invented quotation through the writer became hand-built rows (the writer
+refuses such words at the write now): PE-19 and the flow's quotation case,
+`a_failed_review` on the page -- whose repair keeps the words by hand before
+the round's own review proves them again; T6's second half takes the refusal
+branch. The write validator under the shared rule S1 and its test flipped
+came with the base. R2: a review is keyed on the words and the citations,
+never on the rows that hold them -- the changed-text check compares the hash
+of the text in force, and the same words written again from another input
+are answered by the kept review (seen red against the row check first).
+**Left open, owed to the next round against the real runner of main
+(PR-05), by the Lead's order of this round:** the paused job (a status of
+the manuscript's own, the runner's reason, `resume(trip, job_id)`), the
+checkpoint of the review's paid call -- today a review call whose storing
+failed is paid again on a retry -- and the person's retry never taken from
+the runner's flag for a 422, the registration of the handlers from the
+app's `ready()`, and `jobs_of` filtered by operation. The proof of this
+final state: 296 passed on the review's six files, 391 passed on PR-17's six
+files unchanged, 60 passed on the stand-in, the surface, the architecture
+and the migrations -- all exit 0, one pytest process at a time; ruff check,
+ruff format --check, `makemigrations --check --dry-run` exit 0; the
+engineering kit PASS; full suite: not run locally, for CI.
