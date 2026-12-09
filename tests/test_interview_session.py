@@ -11,10 +11,16 @@ called.
 import uuid
 
 import pytest
+from django.test import override_settings
 
+from tests.l3 import MODEL as L3_MODEL
+from tests.l3 import answer as l3_answer
 from tests.l3 import move_on
+from tests.l3 import visual as l3_visual
 from tests.test_interview_kit import (
     PHOTOS,
+    P02,
+    STREET,
     counts,
     current,
     delta,
@@ -32,7 +38,7 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import (
     spicy as spicy,
 )
-from travelbook.interview import services
+from travelbook.interview import l3, planning, services
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
 
@@ -372,3 +378,79 @@ def test_another_plan_under_way_makes_the_old_interaction_stale(spicy):
     stale = Interaction.objects.get(id=waiting["interaction_id"])
     assert (stale.pending, stale.answered_at) == (False, None)
     assert Answer.objects.filter(trip=spicy.trip).count() == 1
+
+
+def test_a_plan_replaced_under_the_same_identity_takes_the_session_over(book):
+    """A plan that is out of force by the cap of the revision in force is
+    replaced by a plan of the same identity -- the grouping did not change,
+    only the budget. The interview answers nothing while the plan that stood
+    is out of force (``plan_stale``, cause ``cap``); when the replacement
+    stands, the prompt that waited is stale for good, the session follows the
+    replacement from its first funnel, and what the person answered under the
+    plan that stood is kept."""
+    trip = book.trip
+    context = book.fixtured("context.json")["funnels"][0]
+    funnel = book.fixtured("pe-07.json")["funnels"][0]
+    other = l3_visual("f02", book.aliases[STREET], [book.aliases[P02]])
+    # Twelve steps: two funnels of four and the trip context of four.
+    book.plan(context, funnel, other, active=["f01", "f02"])
+    shown = current(book)
+    waiting = say(book, shown, option_ids=["s1_taste"], key=new_key())["next"]
+    assert waiting["stage"] == 2
+    first = held(book).plan
+    assert first.input_hash
+
+    # The revision moves and keeps eleven steps: the plan that stood does not
+    # fit any more, and nothing is answered or shown until a plan stands.
+    was = trip.current_revision
+    with override_settings(MAX_SYSTEM_STEPS=11):
+        assert move_on(trip) == was + 1
+    error = refused(lambda: current(book), "plan_stale")
+    assert error.details == {"reason": "stale", "cause": "cap"}
+    assert counts(trip) == counts(trip)
+
+    # The replacement: one funnel and the context, eight steps, of the same
+    # identity -- the topics, the scope and the language of the call did not
+    # change. It is a new row that names the plan it took the place of, and
+    # is not a reuse.
+    versions = l3.Versions.current(L3_MODEL)
+    applied = planning.apply(
+        trip,
+        l3_answer([context, funnel], active=["f01"]),
+        model_call_ids=[uuid.uuid4()],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+    )
+    assert applied.reused is False
+    second = applied.plan
+    assert (second.replacement, second.supersedes_id) == (1, first.pk)
+    assert second.input_hash == first.input_hash
+
+    # The person answers the prompt that waited under the plan that stood:
+    # stale, and nothing of it is stored.
+    before = counts(trip)
+    error = refused(
+        lambda: services.answer(
+            book.trip,
+            interaction_id=waiting["interaction_id"],
+            question_version=waiting["question_version"],
+            option_ids=["s2_spicy"],
+            idempotency_key=new_key(),
+        ),
+        "stale_interaction",
+    )
+    assert error.details is None
+    assert counts(trip) == before
+
+    # The interview goes on under the replacement, from its first prompt; the
+    # two prompts displayed under the plan that stood are not refunded, its
+    # hold was released and the replacement's funnel reserved four.
+    fresh = current(book)
+    assert (fresh["stage"], fresh["kind"]) == (1, "impression")
+    session = held(book)
+    assert (session.plan_id, session.status) == (second.id, "open")
+    assert (session.steps_displayed, session.steps_reserved) == (3, 3)
+    assert (session.position, session.funnels_started) == (1, 1)
+    assert Interaction.objects.filter(trip=trip, pending=True).count() == 1
+    assert Answer.objects.filter(trip=trip).count() == 1
