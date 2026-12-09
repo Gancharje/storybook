@@ -57,3 +57,9 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+PR-15 was written on the lane `tb/pr-15-knowledge-snapshot` on PR-13's base
+alone: the snapshot needs no code of PR-14 (its records of dispatched actions
+join the corpus at the rebase), and PR-16 consumes
+`editorial.snapshot.build(trip, revision)` — the shape is ADR-0044 in
+`docs/decisions.md`.

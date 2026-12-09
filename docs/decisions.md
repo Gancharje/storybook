@@ -1562,3 +1562,141 @@ the boundary that ends its stage. Which claims contradict which is decided
 by code only where code can see it -- the same subject, scope and predicate
 -- and nowhere else. What is PR-14's: the dispatch of the stored actions,
 the branches, and the counters the budget holds for them.
+
+## ADR-0044 — PR-15: the complete snapshot, and the commands of the person over it
+
+*Status: accepted (PR-15)*
+
+**Context.** After the interview, L5 plans and writes from "the complete
+project snapshot" (spec/01): every id of the corpus, or its explicit
+diagnostic; the originals exactly as stored; what the person protects and what
+the person excludes; the requests that can still be chosen. The person
+corrects a word, takes a story or a photo out of the book, protects one, and
+withdraws a protection (spec/02, `POST /trips/{id}/corrections`); a change
+of the source is a new revision and invalidates what was built downstream,
+history retained (spec/01). PR-16 consumes the snapshot; its conventions are
+ruled in advance (R2 of the brief): stamped with the trip and the revision,
+built per `(trip, revision)`, owners resolved one query per kind, the order
+of everything deterministic, `trip_context` a list of answer rows. The
+adaptive actions of PR-14 are written in another lane at the same time; the
+snapshot needs nothing of their code, and every use the card names for them
+(what a proposed action became) arrives at the rebase.
+
+**Decision.**
+
+1. The record. `knowledge.Correction` is one command of the person:
+   `correct`, `exclude`, `protect`, `unprotect`, the reference it names, and
+   -- with a correction alone -- its words, checked by
+   `contracts.checks.unstorable` (the one rule of a storable text, imported
+   here through `knowledge.upstream`, the one file the rebase corrects when
+   the rule moves to `core.text`). Written once, as every word of the person
+   is: the model refuses, the query set refuses, and nothing rewrites it. The
+   row keeps `idempotency_key` and `request_hash` as its receipt. What a
+   command may name is the matrix of `knowledge.corrections`: a correction
+   of an answer, a claim or a memory; an exclusion of those or of a photo; a
+   protection and its withdrawal of a photo, an answer or a memory.
+   Migration `0007`.
+2. The revision. A command brings the trip to its next revision first
+   (spec/01: a change of the source is a new revision), through the new public
+   `trips.services.advance_revision(trip, reason)`, with the new reason
+   `Revision.Reason.CORRECTED` -- named at `trips.services.REASON_CORRECTED`
+   so another module passes it without reaching into the trips models. What
+   was queued for the revision the trip leaves is stale from that moment
+   (PR-05's `jobs.revision_advanced`), in the same transaction under the
+   trip's lock. No phase moves.
+3. What a command takes out of force is named, never guessed. The requests
+   that cited the record -- in `source_refs`, or as subject or scope -- and
+   could still be chosen (`catalog.services.SELECTABLE`) stand `excluded`
+   (`catalog.services.EXCLUDED`); the vocabulary is catalog's, reached
+   through its services. The plans of the interview that cited it -- a funnel
+   about it, or a member of a variant's drafts or photo choices -- are what
+   `corrections.plans_using` answers and what the receipt lists; a plan row
+   is never rewritten, it is in force for a corpus that no longer stands, and
+   the next plan is made for the revision the command wrote. A corrected or
+   excluded answer takes the memories made from it out of force (`active`
+   false). Every other record keeps its force: a corrected memory is a memory
+   with a correction carried alongside; an excluded memory is a memory the
+   book may not use -- both stay in the corpus, the exclusion among
+   `excluded_refs`. A protection and its withdrawal take nothing out of
+   force.
+4. The state is read, not stored. `corrections.state(trip)` folds the rows
+   of the trip in the order they were written: the last protection or
+   withdrawal wins, an exclusion has no way back, the newest correction of a
+   reference is the one carried. The person's heroes -- the photos an answer
+   chose -- reach the reader separately: a hero is protected unless the
+   person withdrew that protection by name, and an explicit exclusion stands
+   over both (AC13).
+5. The commands of the person are answered by the endpoint of the trip's
+   owner, through `trips.answer_request`: the `Idempotency-Key` is the
+   command's key, a command sent again is answered with its first answer and
+   stores nothing twice, the same key for another command is 409, and the
+   `Expected-Revision` header is compared under the lock. The trip of
+   another person is 404 before anything of the command is read; a record a
+   change took out of force is 409. The receipt names what the command took
+   out of force: the requests, the memories, the plans.
+6. The snapshot. `editorial.snapshot.build(trip, revision=None)` hands over
+   `Built(document, hash)`: the document stamped with `document_version`,
+   `trip_id`, `revision` and, last, the `input_hash` -- the SHA-256 of the
+   document without the hash, so that a plan built on it is known by the
+   exact corpus it was made for. The sections, in fixed order:
+   `trip_context` and `raw_answers` (the answers of the reserved trip scope,
+   and the rest -- each with its original exactly as `Answer.original()`
+   stores it, its kind, status, funnel, stage, its hero, and the correction
+   of the person beside it), `photo_descriptions` (every active photo with
+   its accepted description, observations and objects), `topics`, `claims`,
+   `memories` (with `event_asset_refs` and `context_asset_refs`, disjoint as
+   L4 kept them), `available_component_requests` (only what can still be
+   chosen), `component_capabilities` (the unit kinds, text types, roles and
+   capacity bands, each read from the contract `l5_plan` -- the contract L5
+   answers to), `protected_refs` and `excluded_refs` (in-force records only;
+   a protection of a record no longer in force is named among the
+   diagnostics), `editorial_preferences` (empty: no record of a preference
+   exists yet) and `coverage` (the counts of every kind, and the
+   diagnostics). The same corpus builds the same bytes: every list is ordered
+   by the store, and nothing in the document carries a moment of the day.
+7. The owners are read per kind, once for the kind (R2): the photos through
+   `trips.assets_ready`, the analyses through `analysis.accepted_in_force`,
+   the topics through `grouping.topics_in_force`, the answers through the new
+   `interview.reading.answers_of` (one query, the prompts, funnels and
+   stages with them), the claims, the memories with their claims, the
+   observations and the objects of the accepted analyses through the new
+   `knowledge.reading`, the requests through the trip, the commands once. A
+   trip of two hundred photos costs thirteen queries; the test holds the
+   builder to fourteen.
+8. The privacy of what is sent. Nothing shaped like a key of the private
+   storage (the grammar of `core.storage`, any category, any form), and
+   nothing shaped like an address, is put in front of a model -- in a bare
+   string or in an item of a list. The words of the person are exempt: an
+   answer that carries an address is the person's own words, kept and quoted
+   as they were given, and so is the text of a correction. Every other text
+   is scanned as it is placed; a text that carries such a shape is emptied in
+   the document and named among the diagnostics (`storage_key`, `address`),
+   so that every id of the corpus is in the snapshot or named by one. The
+   diagnostics of a build, each with its stable code: `unanalyzed` (a photo
+   without an accepted analysis under the versions in force),
+   `not_selectable` (a request the book can no longer choose),
+   `out_of_force` (a memory a command took out of force), `not_active` (a
+   protection or exclusion of a record that no longer stands), and the two
+   codes of the scan.
+9. For PR-16: build inside the transaction that holds the trip's row, commit
+   the plan for the revision the document names -- a document of an earlier
+   revision refuses (409), a command of the person after the build changes
+   the revision and with it the stamp. A unit cites what the sections carry;
+   `protected_refs` it covers or names as excluded by the person;
+   `excluded_refs` it omits with their reasons.
+
+**Consequences.** History is kept: no command rewrites a row, and every
+answer, memory and request a command touched stays exactly as it was, with the
+command beside it. The snapshot costs a bounded number of queries and no paid
+call; the person's own words reach the model untouched and nothing else
+carries a key or an address. What is not here: the interview's pages do not
+show the trip context yet (the snapshot splits its answers for the display
+that will); a command does not re-plan the interview -- the plan a command
+cited is named out of force, and the re-plan is the generate flow's to run;
+the bands of capacity carry no numbers (the contract names none, and none are
+invented); the rights/consent flag per photo that spec/02 names is an open
+question with the owner -- recorded, and no column invented for it (R4).
+What is PR-14's (the dispatch of the actions a boundary stored) does not
+block the snapshot; at the rebase its records join the corpus it will
+describe.
+

@@ -1,0 +1,170 @@
+# PR-15 evidence
+
+Commands run on the development machine (Windows x64) on 2026-12-09 against
+the lane's own database (`lane_b15`, PostgreSQL 16 on `127.0.0.1:5433`),
+through the lane wrapper. Nothing here contains secrets, server addresses or
+personal paths. No live model call was made: the snapshot is built by the host
+alone, and the tests walk real photos, answers, claims and memories through
+the real jobs of L1 and L2, the plan of L3 (the synthetic fixtures of the
+handoff) and the interview itself (`tests.test_interview_kit`, `tests.l4`).
+The request rows a correction excludes are the tests' own stand-ins for the
+producers (PR-19 owns their lifecycle). **Full suite: not run locally, for
+CI** (the rule of 2026-12-08 22:10).
+
+## 1. Environment
+
+No dependency changed. Two migrations were added:
+`travelbook/trips/migrations/0003_alter_revision_reason.py` (the new revision
+reason `corrected`) and `travelbook/knowledge/migrations/0007_correction.py`
+(the `Correction` row of a command of the person).
+`manage.py makemigrations --check --dry-run`: no changes detected (exit 0).
+
+## 2. The tests of this pull request (final state of the branch)
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py -q -p no:cacheprovider
+16 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_editorial_snapshot.py -q -p no:cacheprovider
+15 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_api_corrections.py -q -p no:cacheprovider
+12 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py -q -p no:cacheprovider   (after ruff/format)
+43 passed                                            exit 0
+```
+
+What they prove, against the acceptance the brief rules on (R1, one line per
+clause):
+
+- every id of the corpus is in the snapshot or named by an explicit
+  diagnostic — `test_the_corpus_of_a_walked_trip_is_whole` (real photos,
+  answers, claim and memory of a walked trip; counts per kind; empty
+  diagnostics), `test_a_photo_without_an_accepted_analysis_is_named`
+  (`unanalyzed`),
+  `test_only_requests_that_can_still_be_chosen_are_included`
+  (`not_selectable` for the rest);
+- the original quote is preserved as it was stored —
+  `test_the_original_is_kept_and_the_correction_rides_alongside` (the words
+  before and after a correction, the stamp's hash changing with the corpus),
+  `test_the_original_stands_and_the_correction_rides_alongside`;
+- the scope and the owner are right — `test_the_snapshot_of_one_trip_holds_nothing_of_another`
+  (two trips; nothing of the other trip in the document),
+  `test_a_record_of_another_trip_is_not_found` (404),
+  `test_the_trip_of_another_is_not_found` (through the API);
+- a change invalidates what was built downstream —
+  `test_a_corrected_memory_takes_the_plans_that_used_it_out_of_force`
+  (a plan with a funnel about the memory: named in the receipt and by
+  `invalidated_plans`), `test_a_correction_excludes_the_requests_that_cited_it`
+  (status `excluded`, the request that did not cite it untouched),
+  `test_a_corrected_answer_takes_its_memories_out_of_force`,
+  `test_an_excluded_answer_takes_its_memories_out_of_force`,
+  `test_what_a_command_took_out_of_force_is_named` (the `out_of_force`
+  diagnostic), `test_a_stale_revision_is_conflict_and_writes_nothing`
+  (service) and `...through_the_api`'s stale-revision test (the header
+  compared under the lock, nothing written);
+- a hero the person selected is protected unless the person withdraws it
+  (AC13, AC23) — `test_a_hero_is_protected_until_the_person_withdraws_it`
+  (protected by the choosing alone, withdrawn by name, an exclusion standing
+  over a protection, the excluded memory still in the corpus),
+  `test_a_hero_is_withdrawn_by_name`, `test_a_protection_and_its_withdrawal_take_nothing_out_of_force`;
+  nothing protected is silently dropped — a protection of a record that no
+  longer stands is named (`not_active`), the person's commands are folded in
+  the order they were written (`test_the_state_folds_the_rows_in_the_order_they_were_written`).
+
+The R2 conventions, each with its test: the stamp (`document_version`,
+`trip_id`, `revision`, `input_hash`) and the builder's signature
+`(trip, revision)` — `test_a_snapshot_is_built_for_the_revision_the_trip_stands_in`
+(409 for an earlier one); one query per kind, bounded on two hundred photos —
+`test_the_queries_do_not_grow_with_the_photos` (**measured: 13 queries** for a
+corpus of 200 photos, 198 of them added as rows for the test; the assert holds
+the builder to 14); real rows — the whole file walks the real kit;
+`trip_context` a list of answer rows —
+`test_answers_of_the_trip_context_stand_apart` (the display rows written by
+hand: the interview of this lane does not show the trip context yet);
+`event_asset_refs` and `context_asset_refs` —
+`test_the_corpus_of_a_walked_trip_is_whole`; the order of everything
+deterministic, the same corpus the same bytes —
+`test_the_same_corpus_builds_the_same_document`; only selectable requests —
+the not-selectable named in the diagnostics; `protected_refs` name active
+records only — the `not_active` diagnostic; the privacy of what is sent —
+`test_no_private_shape_reaches_the_model_and_own_words_are_exempt` (a key of
+the private storage made by `core.storage.new_key` in a memory's summary and
+constraints, an address in an object label: both emptied and named; the
+person's own answer that carries a URL passes verbatim); the capabilities —
+`test_the_capabilities_are_the_contract_of_the_plan` (the bands `micro`,
+`short`, `medium`, `long`, the text types T01–T10, the unit kinds, read from
+the contract `l5_plan`, never invented).
+
+The API (`tests/test_api_corrections.py`): the route answers its owner only;
+the key of the command replays its first answer (`Idempotency-Key-Replayed`)
+and never stores twice; the same key for another command is 409; a body that
+is not JSON and a command without its key are 400; the trip of another is 404
+even when the command would be legal there; the CSRF middleware answers a
+POST without a token before the route is reached.
+
+## 3. Regression (the files the changes touch)
+
+```
+bash lanes/t.sh B15 tests/test_architecture.py::test_no_violation_of_the_module_map \
+     tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py -q -p no:cacheprovider
+44 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_knowledge.py tests/test_core_refs.py -q -p no:cacheprovider
+105 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_architecture.py tests/test_migrations.py \
+     tests/test_contracts.py -q -p no:cacheprovider
+193 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_trips_services.py tests/test_upload_api.py \
+     tests/test_api_trips.py tests/test_surface.py tests/test_knowledge.py \
+     -q -p no:cacheprovider
+214 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_l4_job.py tests/test_l4_validate.py \
+     tests/test_l4_records.py tests/test_interview_contract.py \
+     -q -p no:cacheprovider
+90 passed                                            exit 0
+```
+
+Two corrections the regressions asked for, both additive: the route table of
+`tests/test_surface.py` lists the two new patterns of the route (the table
+exists exactly so that a route is listed on purpose); the module map refused
+another module's models read directly, and the reads moved to the new
+`knowledge.reading` and `interview.reading` (one query per kind, which R2
+asked for anyway) and to `catalog.services.SELECTABLE`/`EXCLUDED` (the
+vocabulary of the request statuses stays catalog's). `tests/test_surface.py`
+and `tests/test_editorial_snapshot.py` were written with this pull request or
+extended by it; no existing assertion was weakened.
+
+## 4. Checks
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 301 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py     -> OK                 exit 0
+python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 0
+```
+
+## 5. Known limitations (stated, not hidden)
+
+- **Open question with the owner (R4):** the per-asset rights/consent flag
+  that spec/02 names (`Asset ... rights/consent`) is not invented and no
+  column was added; the trip's consent remains the rule of record. Recorded
+  as open in ADR-0044.
+- `editorial_preferences` is an empty object in the document: no record of an
+  editorial preference exists yet; the key is in the shape so PR-16 holds it.
+- The capacity bands carry no numeric ranges: the contract names the four
+  bands, and no numbers are invented for them.
+- The interview of this lane does not display the trip context; the snapshot
+  splits its answers (`trip_context` against `raw_answers`) for the display
+  that will, and the test of the split writes the display rows by hand, as
+  that display will store them.
+- A command of the person does not re-plan the interview: the plan the
+  command cited is named out of force (receipt and `invalidated_plans`), the
+  revision moved, and the re-plan belongs to the generate flow (PR-16/18).
+  Whether a correction mid-interview must stop the session until the re-plan
+  is an open question for the Lead.
+- The plans' out-of-force state is computed, not written (a plan row is
+  written once); nothing of PR-14's dispatch was needed, and its records join
+  the corpus at the rebase.
+- Full suite: not run locally, for CI (the Lead pushes the head; the result
+  is CI's, and no number is invented here).
