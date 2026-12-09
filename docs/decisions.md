@@ -2111,10 +2111,14 @@ payload or a result -- at the rebase, against main's `progress` and
 `retry(trip, job_id)`, and the ask of a round tolerates a 409 of a retry
 another step won (it re-reads the job from the runner); 6. the enqueue
 semantics (main returns an existing job as it is); 7. register the handlers
-at start-up; 8. read `retryable` from the runner (`UNRETRYABLE` of this
-lane stands until then); 9. use `checkpoint` and `job.result`, and rewrite
-the redelivery tests against the real runner; 10. decide the phase moves
-against main's `trips.move_phase` table.
+at start-up; 8. read `retryable` from the runner for the runner's own
+automatic retry alone: the person's retry of a refused output is never
+taken from it, for on main a 422 is `retryable: False` and following the
+record there would strand the revision the refusal left, with no way
+out named (the person's retry makes a new paid call; `UNRETRYABLE` of
+this lane stands until then); 9. use `checkpoint` and `job.result`, and
+rewrite the redelivery tests against the real runner; 10. decide the
+phase moves against main's `trips.move_phase` table.
 
 **Consequences.** The model can stop a text but cannot fail it: what the
 model alone says waits for the owner, and what the code proved blocks
