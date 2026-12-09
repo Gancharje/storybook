@@ -883,18 +883,25 @@ def memories_out_of_force(trip) -> list[Memory]:
 
 
 def _out_of_force_refs(trip) -> set[str]:
-    """Every reference of the trip that a command of the person took out of
-    force: what its correct and exclude commands name, and the memories their
-    closures deactivated (``memories_out_of_force``). One query for the
-    commands, one for the memories. The demotion of the closure compares with
-    all of it (L3): a claim confirmed on two answers stands when one of them
-    is corrected and loses the confirmation when the other follows -- each
-    command kept it alive until the trip held nothing it stood on."""
-    named = set(
-        Correction.objects.filter(trip_id=trip.id)
-        .exclude(action__in=(Correction.Action.PROTECT, Correction.Action.UNPROTECT))
-        .values_list("target_ref", flat=True)
-    )
+    """Every reference of the trip that stands out of force for the demotion
+    of the closure (L3): what its ``exclude`` commands name, of every kind,
+    and what its ``correct`` commands name of an answer or a claim -- a
+    corrected memory keeps its force, so the memory a ``correct`` names is no
+    part of this (F7) --, and the memories the closures deactivated
+    (``memories_out_of_force``). One query for the commands, one for the
+    memories. The demotion compares with all of it: a claim confirmed on two
+    answers stands when one of them is corrected and loses the confirmation
+    when the other follows -- each command kept it alive until the trip held
+    nothing it stood on."""
+    named = {
+        row.target_ref
+        for row in Correction.objects.filter(trip_id=trip.id).only("action", "target_ref")
+        if row.action == Correction.Action.EXCLUDE
+        or (
+            row.action == Correction.Action.CORRECT
+            and row.target_ref.startswith(("answer:", "claim:"))
+        )
+    }
     named.update(str(refs.memory_ref(memory)) for memory in memories_out_of_force(trip))
     return named
 

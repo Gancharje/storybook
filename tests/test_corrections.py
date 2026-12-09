@@ -1205,6 +1205,35 @@ def test_a_claim_whose_other_source_stands_keeps_its_confirmation(fresh):
     assert claim.status == "user_confirmed"
 
 
+def test_a_claim_confirmed_on_a_corrected_answer_and_a_corrected_memory_stands(fresh):
+    """A corrected memory keeps its force (F7): the demotion of the closure
+    compares with what the ``exclude`` commands name, with the ``correct``
+    commands of an answer or a claim, and with the memories that stand in
+    force no more -- not with the target of a ``correct memory``, which is a
+    memory with a correction. A claim that stands on a corrected answer and on
+    a corrected memory loses no confirmation while the memory stands."""
+    book = fresh
+    answer_ref = story_of(book)
+    other_ref = story_of(book, "Мы ели каждый день на улице.")
+    memory = memory_of(book, other_ref, summary="Уличные обеды")
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=book.aliases["topic:food"],
+        scope_ref=book.aliases["topic:food"],
+        predicate="taste",
+        value="кислое",
+        certainty="stated",
+        source_refs=[answer_ref, memory_ref(memory)],
+        provenance_value=PROVENANCE,
+    )
+    correct(book, answer_ref)
+    claim.refresh_from_db()
+    assert claim.status == "user_confirmed"  # the corrected memory stands
+    correct(book, memory_ref(memory), text="Память с поправкой")
+    claim.refresh_from_db()
+    assert claim.status == "user_confirmed"  # a corrected memory keeps its force (F7)
+
+
 def test_a_claim_confirmed_on_two_answers_is_demoted_when_the_second_follows(fresh):
     """A claim the person confirmed on two answers stands when one of them is
     corrected alone -- its other source stands --, and loses the confirmation
