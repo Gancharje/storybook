@@ -151,9 +151,7 @@ def test_a_correction_is_written_once_by_the_database(book):
                 "UPDATE knowledge_correction SET text = 'x' WHERE id = %s", [row.id]
             )
         )
-        refused(
-            lambda: cursor.execute("DELETE FROM knowledge_correction WHERE id = %s", [row.id])
-        )
+        refused(lambda: cursor.execute("DELETE FROM knowledge_correction WHERE id = %s", [row.id]))
     kept = Correction.objects.get(trip=book.trip)
     assert kept.text == FIX  # the words of the person, exactly as they were stored
 
@@ -197,7 +195,7 @@ def test_a_correction_carries_words_and_the_other_commands_say_nothing(book):
 
 
 def test_a_command_of_no_kind_is_refused(book):
-    answer_ref = story_of(book)
+    story_of(book)  # a record of the trip stands, so that a legal command exists too
     refused(
         lambda: correct(book, book.uploads[0]),  # a photo: nothing to correct in it
         "invalid",
@@ -427,6 +425,12 @@ def test_a_corrected_memory_takes_the_plans_that_used_it_out_of_force(fresh):
 def test_a_protection_and_its_withdrawal_take_nothing_out_of_force(book):
     memory = memory_of(book, story_of(book))
     ref = memory_ref(memory)
+    citation = request_of(
+        book.trip,
+        subject_ref=ref,
+        scope_ref=book.aliases["topic:food"],
+        source_refs=[book.uploads[0]],
+    )
     for action in ("protect", "unprotect"):
         corrections.create(
             book.trip,
@@ -436,6 +440,8 @@ def test_a_protection_and_its_withdrawal_take_nothing_out_of_force(book):
             request_hash="a" * 64,
         )
     assert corrections.invalidated_plans(book.trip) == []
+    citation.refresh_from_db()
+    assert citation.status == "candidate"  # a protection bars nothing (ADR-0044)
     state = corrections.state(book.trip)
     assert ref not in state.protected
     assert ref in state.withdrawn
@@ -576,7 +582,7 @@ def test_a_plan_a_command_named_is_never_reused(fresh):
     from travelbook.knowledge import planning
 
     book = fresh
-    memory, plan = a_memory_plan(book)
+    memory, _plan = a_memory_plan(book)
     correct(book, memory_ref(memory))
     assert planning.in_force(book.trip) is None  # the setup: out of force
     context = book.fixtured("context.json")

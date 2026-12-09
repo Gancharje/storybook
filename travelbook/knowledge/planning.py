@@ -44,7 +44,7 @@ import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 from django.db import IntegrityError, connection, transaction
 
@@ -598,7 +598,7 @@ class PlanningBlocked(ApiError):
     under the versions in force, so the interview does not start. Not
     retryable as it is: what is run again is the plan itself."""
 
-    MESSAGES = {
+    MESSAGES: ClassVar[dict[str, str]] = {
         "missing": "The interview of the trip is not planned yet.",
         "stale": "The interview of the trip is not planned for its photos as they are now.",
         "corrected": "The interview of the trip is not planned for its records as the "

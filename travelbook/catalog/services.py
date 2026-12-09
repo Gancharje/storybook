@@ -305,9 +305,7 @@ def text_problems(text: object) -> list[str]:
 def requests_of(trip) -> list[ComponentRequest]:
     """Every request of the trip, in the order it holds them (oldest first):
     what a snapshot names whole, chosen or not."""
-    return list(
-        ComponentRequest.objects.filter(trip_id=trip.pk).order_by("created_at", "pk")
-    )
+    return list(ComponentRequest.objects.filter(trip_id=trip.pk).order_by("created_at", "pk"))
 
 
 def selectable(trip) -> list[ComponentRequest]:
@@ -329,9 +327,11 @@ def exclude(trip, requests: Iterable[ComponentRequest]) -> int:
     wanted = [row.pk for row in requests]
     if not wanted:
         return 0
-    return ComponentRequest.objects.filter(trip_id=trip.pk).filter(
-        pk__in=wanted, status__in=SELECTABLE
-    ).update(status=EXCLUDED, updated_at=utc_now())
+    return (
+        ComponentRequest.objects.filter(trip_id=trip.pk)
+        .filter(pk__in=wanted, status__in=SELECTABLE)
+        .update(status=EXCLUDED, updated_at=utc_now())
+    )
 
 
 def hash_text(text: str) -> str:

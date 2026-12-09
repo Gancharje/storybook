@@ -262,8 +262,8 @@ def row_in_force(trip: Trip) -> Trip:
 
 def _row_in_force(trip: Trip) -> Trip:
     try:
-        current = Trip.objects.select_for_update().only("active", "current_revision").get(
-            pk=trip.pk
+        current = (
+            Trip.objects.select_for_update().only("active", "current_revision").get(pk=trip.pk)
         )
     except (ValidationError, ValueError, TypeError):
         raise conflict("The trip could not be found.") from None
@@ -908,10 +908,12 @@ __all__ = [
     "LANGUAGE_CODES",
     "LANGUAGE_MESSAGE",
     "NAME_MESSAGE",
+    "REASON_CORRECTED",
     "TRIP_MESSAGE",
     "Answer",
     "PrivateFile",
     "add_assets",
+    "advance_revision",
     "answer_request",
     "asset_payload",
     "assets_page",

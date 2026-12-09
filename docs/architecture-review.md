@@ -205,7 +205,8 @@ revision they belong to.
 |---|---|---|
 | Photo added | yes | L1 for the new asset only; L2, L3, L4-derived data that cites the new material, L5, publication |
 | Photo removed or excluded | yes | L1 for that asset; L2, L3, L4-derived data that cites it, L5, publication |
-| Answer, claim or memory corrected; protection changed | yes | L4-derived data that cites it, L5, publication |
+| Answer, claim or memory corrected or excluded | yes | what cites it -- the memories made from an answer, the memories holding a corrected claim, the claims that lost the person's confirmation, the requests that cited it or cite a memory taken out of force, the plans that cited any of it --, L5, publication (ADR-0044) |
+| Protection changed | yes | nothing of the corpus (the jobs queued for the revision the trip leaves are stale, PR-05) |
 
 Originals, answers and earlier evidence are never overwritten; corrections
 append and supersede. When a new revision is analysed, an L1 job first looks
@@ -516,7 +517,7 @@ For the named PR:
 | PR-03 | Resolved: contracts, prompts and registry imported and hash-checked; references resolved by their owners; evidence written once down to a trigger (ADR-0032). The resolvers of the kinds without a model come with their pull requests |
 | PR-07 | Price snapshot format, conservative estimation formula, reconciliation of unknown outcomes |
 | PR-11, PR-14 | Exact counters and release rules of the step budget under races |
-| PR-15 | Invalidation granularity between L4-derived data and the plan |
+| PR-15 | Resolved: what a command of the person takes out of force is closed once, memories first, by `knowledge.services.invalidate` (ADR-0044); the re-plan is the interview's. Still the owner's: whether a command mid-interview must stop the session at once |
 | PR-21 | Period grounding for I04 and I09 (contract gap, flagged to the owner) |
 | PR-22 | Reference-image constraints per art model (dimensions versus reference images) |
 | PR-35 | Reverse proxy, backup target and restore drill; DNS for the hostname. Seen in PR-02, to settle there: a `Content-Security-Policy` for the HTML pages, which must let the small inline style of the error pages through (by hash) — they carry their own style because the manifest of a broken release must not stop an error page; a download that lasts longer than the worker's 30 seconds (the proxy buffers, or the route streams differently); the access log that keeps the 4xx answers the application does not write (ADR-0030) |

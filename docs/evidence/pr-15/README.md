@@ -13,13 +13,21 @@ CI** (the rule of 2026-12-08 22:10).
 
 ## 1. Environment
 
-No dependency changed. Two migrations were added:
+No dependency changed. Three migrations were added:
 `travelbook/trips/migrations/0003_alter_revision_reason.py` (the new revision
-reason `corrected`) and `travelbook/knowledge/migrations/0007_correction.py`
-(the `Correction` row of a command of the person).
+reason `corrected`), `travelbook/knowledge/migrations/0007_correction.py`
+(the `Correction` row of a command of the person) and
+`travelbook/knowledge/migrations/0008_correction_written_once.py` (the
+written-once trigger of the second review, SN9: an `UPDATE` is always
+refused, a `DELETE` unless the trip of the row is gone; its own reverse drops
+only the trigger, and the reverse of `0007` drops the table with every
+command on it).
 `manage.py makemigrations --check --dry-run`: no changes detected (exit 0).
 
-## 2. The tests of this pull request (final state of the branch)
+## 2. The tests of this pull request
+
+Round 1 (the commits up to `fe7415b`, before the first review's fix rounds
+and the second review):
 
 ```
 bash lanes/t.sh B15 tests/test_corrections.py -q -p no:cacheprovider
@@ -60,8 +68,9 @@ clause):
   `test_an_excluded_answer_takes_its_memories_out_of_force`,
   `test_what_a_command_took_out_of_force_is_named` (the `out_of_force`
   diagnostic), `test_a_stale_revision_is_conflict_and_writes_nothing`
-  (service) and `...through_the_api`'s stale-revision test (the header
-  compared under the lock, nothing written);
+  (service) and the same-named test of the API file
+  (`tests/test_api_corrections.py::test_a_stale_revision_is_conflict_and_writes_nothing`:
+  the header compared under the lock, nothing written);
 - a hero the person selected is protected unless the person withdraws it
   (AC13, AC23) — `test_a_hero_is_protected_until_the_person_withdraws_it`
   (protected by the choosing alone, withdrawn by name, an exclusion standing
@@ -158,13 +167,123 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
   splits its answers (`trip_context` against `raw_answers`) for the display
   that will, and the test of the split writes the display rows by hand, as
   that display will store them.
-- A command of the person does not re-plan the interview: the plan the
-  command cited is named out of force (receipt and `invalidated_plans`), the
-  revision moved, and the re-plan belongs to the generate flow (PR-16/18).
-  Whether a correction mid-interview must stop the session until the re-plan
-  is an open question for the Lead.
+- A command of the person does not replace the plan: the plan the command
+  cited is named out of force (receipt and `invalidated_plans`), the barrier
+  of the interview names the cause `corrected`, nothing reuses it, and the
+  re-plan is the interview's (PR-11), as the second review ruled. Whether a
+  correction mid-interview must stop the session at once is an open question
+  for the owner, recorded in ADR-0044 and `docs/architecture-review.md`.
 - The plans' out-of-force state is computed, not written (a plan row is
   written once); nothing of PR-14's dispatch was needed, and its records join
   the corpus at the rebase.
 - Full suite: not run locally, for CI (the Lead pushes the head; the result
   is CI's, and no number is invented here).
+
+## 6. The second review round (2026-12-09, ruling `zcode-env/reviews/pr-15-review-v1.md`)
+
+The first review's verdict was FIX FIRST (3 high, 7 medium, 8 low). Each
+ruling (SN1–SN15) has its own commit on the branch, and every ruling named a
+test: SN1, SN2, SN3 and SN6 were written first and were seen red before their
+commit (SN1: 1 failed of 16; SN2, SN3 and SN6: 8 failed of 24 in
+`tests/test_corrections.py`; the API test of SN3: 1 failed of 14, and red in
+the harness too until the stand-in models of the kit were named in its
+settings, as every other file of the lane does). One per ruling:
+
+- SN1 — `test_an_excluded_claim_is_in_excluded_refs_and_named_by_no_diagnostic`:
+  an excluded claim stands in `claims`, in `excluded_refs`, named by no
+  diagnostic.
+- SN2 — `test_a_plan_a_command_named_is_out_of_force` (the barrier names
+  `plan_stale` with reason `corrected`),
+  `test_a_plan_a_command_named_is_never_reused` (a second output for the same
+  input is refused 409).
+- SN3 — `test_a_command_names_the_jobs_it_took_stale`,
+  `test_a_command_without_queued_jobs_names_none` (service);
+  `test_a_command_asks_the_boundary_again` (the route has the interview ask
+  its boundary again at the new revision, AC23),
+  `test_a_command_on_a_trip_without_an_interview_asks_nothing`.
+- SN4 — `test_a_label_of_a_choice_is_scanned_like_the_plans_text`: a label
+  carrying a key is emptied and named.
+- SN5 — `test_the_document_carries_the_capabilities` (the bands at the top
+  level, `DOCUMENT_VERSION = 2`).
+- SN6 — `test_a_memory_holding_a_corrected_claim_is_taken_out_of_force`,
+  `test_a_claim_whose_only_source_left_force_is_uncertain`,
+  `test_a_claim_whose_other_source_stands_keeps_its_confirmation`,
+  `test_the_closure_runs_down_the_whole_chain` (the set closed once, memories
+  first); the flip of `Memory.active` moved into
+  `knowledge.services.invalidate`.
+- SN7 — `test_a_stale_instance_of_the_trip_builds_nothing`,
+  `test_a_deleted_trip_builds_nothing`.
+- SN8 — `tests/test_catalog.py` (new file, the catalog's own):
+  `test_the_selectable_requests_of_a_trip_are_the_ones_that_can_be_chosen`,
+  `test_the_requests_of_one_trip_hold_nothing_of_another`,
+  `test_an_exclusion_takes_only_the_rows_that_could_still_be_chosen`,
+  `test_an_exclusion_of_nothing_writes_nothing`; the status write is
+  `catalog.services.exclude`.
+- SN9 — `test_a_correction_is_written_once_by_the_database` (an `UPDATE` and
+  a `DELETE` refused by the database, migration `0008`; the rollback note in
+  ADR-0044).
+- SN10 — `test_the_corpus_of_a_walked_trip_is_whole` (a claim carries
+  `source_refs`, a memory `original_answer_refs`).
+- SN11 — `test_an_address_is_named_in_the_shapes_the_web_writes_it` (a bare
+  host, a mailbox, an address glued to a word of the person's language; the
+  name of a file of the trip is no address),
+  `test_a_private_shape_inside_an_object_is_walked_item_by_item`,
+  `test_the_key_shape_is_the_storages_own` (the one grammar of
+  `core.storage`, every category and form).
+- SN12 — `test_the_state_folds_by_the_revision_each_command_made` (a wall
+  clock stepped back an hour between two commands: the later revision wins);
+  `create` wraps itself in a transaction (landed with SN3's commit).
+- SN13 — `test_the_queries_do_not_grow_with_the_photos` (every kind grown,
+  **measured: 13 queries**, the assert holds the builder to 14; the photos
+  are read once — `analysis.accepted_in_force` takes the rows read),
+  `test_a_hero_chosen_after_the_withdrawal_of_it_stands_protected`,
+  `test_a_corrected_claim_that_later_left_force_is_named`,
+  `test_the_corpus_of_a_walked_trip_is_whole` (a memory with an event and a
+  context photo asserted).
+- SN14 — `test_a_claim_may_be_protected_and_the_protection_withdrawn` (the
+  refusal of the first round flipped); a protection and a withdrawal take
+  nothing out of force, now also for the requests and the plans that cite the
+  record (the ADR's own word, aligned in code and asserted in
+  `test_a_protection_and_its_withdrawal_take_nothing_out_of_force`).
+- SN15 — `advance_revision` and `REASON_CORRECTED` in `trips.services`'s
+  `__all__`; ADR-0044 corrected (the photo is the card's addition, not the
+  spec's; the next-plan promise goes), the evidence README of round 1
+  corrected (the stale-revision test of the API is named as it is), the row
+  of PR-15 in `docs/dependencies.md` (written on 13, integrated with 14),
+  `docs/architecture-review.md` (the source-change table split, the open
+  point resolved), `docs/inventory.md` section 11 (the rights/consent flag as
+  the owner's item 12).
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_api_corrections.py \
+     tests/test_editorial_snapshot.py -q -p no:cacheprovider
+65 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_catalog.py tests/test_knowledge.py tests/test_l4_job.py \
+     tests/test_interview_contract.py tests/test_architecture.py tests/test_migrations.py \
+     -q -p no:cacheprovider
+197 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_trips_services.py tests/test_interview_session.py \
+     tests/test_l3_plan.py tests/test_core.py tests/test_surface.py -q -p no:cacheprovider
+113 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_interview_records.py tests/test_interview_effects.py \
+     tests/test_interview_transitions.py tests/test_l4_records.py -q -p no:cacheprovider
+91 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_catalog.py tests/test_knowledge.py tests/test_l4_job.py \
+     tests/test_interview_contract.py tests/test_architecture.py tests/test_migrations.py \
+     tests/test_trips_services.py -q -p no:cacheprovider    (after ruff/format)
+246 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_api_corrections.py \
+     tests/test_editorial_snapshot.py -q -p no:cacheprovider   (after ruff/format)
+65 passed                                            exit 0
+```
+
+## 7. Checks (final state of the branch)
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 305 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+```
+
+The full suite is not run on this computer (the rule of 2026-12-08 22:10);
+the Lead pushes the head and reads the six checks of CI.

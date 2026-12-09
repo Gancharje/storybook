@@ -557,9 +557,11 @@ def test_a_label_of_a_choice_is_scanned_like_the_plans_text(book):
     built = snapshot.build(book.trip)
     row = raw_row(built, f"answer:{answer.id}")
     assert row["text"] == ""  # the label carried a key: emptied
-    assert {"code": "storage_key", "ref": f"answer:{answer.id}", "detail": "text"} in built.document[
-        "coverage"
-    ]["diagnostics"]
+    assert {
+        "code": "storage_key",
+        "ref": f"answer:{answer.id}",
+        "detail": "text",
+    } in built.document["coverage"]["diagnostics"]
 
 
 # --- What can still be chosen --------------------------------------------------------
@@ -798,12 +800,12 @@ def test_the_queries_do_not_grow_with_the_photos(trip):
     with CaptureQueriesContext(connection) as found:
         snapshot.build(book.trip)
     assert len(made) == 198
-    # Measured: 14 — one per kind (the row of the trip read again (SN7), the
+    # Measured: 13 — one per kind (the row of the trip read again (SN7), the
     # photos, the analyses, the observations, the objects, the topics with
     # their members, the answers, the claims, the memories with their claims,
     # the requests, the commands), whatever the photos number. One more is
     # allowed before this fails.
-    assert len(found.captured_queries) <= 15, [q["sql"][:60] for q in found.captured_queries]
+    assert len(found.captured_queries) <= 14, [q["sql"][:60] for q in found.captured_queries]
 
 
 # --- What L5 may ask for ---------------------------------------------------------------

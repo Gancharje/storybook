@@ -414,7 +414,10 @@ def _correction_of(state: corrections.State, ref: str) -> dict[str, str] | None:
 
 
 def _person_refs(
-    state: corrections.State, heroes: list[tuple[str, int]], in_force: frozenset[str], placed: _Placed
+    state: corrections.State,
+    heroes: list[tuple[str, int]],
+    in_force: frozenset[str],
+    placed: _Placed,
 ) -> tuple[list[str], list[str]]:
     """What the person protects and what the person excluded, in force only:
     a protection of a record a later change took out of force names nothing

@@ -1593,8 +1593,10 @@ the branches, and the counters the budget holds for them.
 project snapshot" (spec/01): every id of the corpus, or its explicit
 diagnostic; the originals exactly as stored; what the person protects and what
 the person excludes; the requests that can still be chosen. The person
-corrects a word, takes a story or a photo out of the book, protects one, and
-withdraws a protection (spec/02, `POST /trips/{id}/corrections`); a change
+corrects a word, takes a record of the trip out of the book, protects one,
+and withdraws a protection (spec/02, `POST /trips/{id}/corrections`: the
+spec's referenced fact, answer and memory; the photo is this card's own
+addition); a change
 of the source is a new revision and invalidates what was built downstream,
 history retained (spec/01). PR-16 consumes the snapshot; its conventions are
 ruled in advance (R2 of the brief): stamped with the trip and the revision,
@@ -1620,7 +1622,10 @@ snapshot needs nothing of their code, and every use the card names for them
    an answer, a memory or a photo. The spec names the photo for no command:
    the photo of an exclusion, a protection or a withdrawal is this card's own
    addition, kept because the person speaks of photos, not of rows.
-   Migration `0007`.
+   Migration `0007`. Migration `0008` gives the table the trigger of the
+   written-once tables: the database refuses an `UPDATE`, and a `DELETE`
+   unless the trip of the row is gone. Its own reverse drops only the
+   trigger; the reverse of `0007` drops the table, and every command with it.
 2. The revision. A command brings the trip to its next revision first
    (spec/01: a change of the source is a new revision), through the new public
    `trips.services.advance_revision(trip, reason)`, with the new reason
@@ -1636,21 +1641,32 @@ snapshot needs nothing of their code, and every use the card names for them
    through its services. The plans of the interview that cited it -- a funnel
    about it, or a member of a variant's drafts or photo choices -- are what
    `corrections.plans_using` answers and what the receipt lists; a plan row
-   is never rewritten, it is in force for a corpus that no longer stands, and
-   the next plan is made for the revision the command wrote. A corrected or
+   is never rewritten, it is in force for a corpus that no longer stands
+   (`knowledge.planning` answers None for it, the barrier of the interview
+   names the cause `corrected`, and nothing reuses it). Nothing here replaces
+   the plan: the re-plan is the interview's (PR-11), as the second review
+   ruled. A corrected or
    excluded answer takes the memories made from it out of force (`active`
-   false). Every other record keeps its force: a corrected memory is a memory
+   false), a corrected claim takes the memories holding it, and a claim the
+   person had stated whose every source left force loses that confirmation,
+   the memories holding it following: the set is closed once, memories first,
+   then what cites them, by one function of the store,
+   `knowledge.services.invalidate` -- the only code that flips
+   `Memory.active`. Every other record keeps its force: a corrected memory is
+   a memory
    with a correction carried alongside; an excluded memory is a memory the
    book may not use -- both stay in the corpus, the exclusion among
    `excluded_refs`. A protection and its withdrawal take nothing out of
    force.
 4. The state is read, not stored. `corrections.state(trip)` folds the rows
-   of the trip in the order they were written: the last protection or
+   of the trip by the revision each command made -- a wall clock may step
+   back, the revision a command made cannot: the last protection or
    withdrawal wins, an exclusion has no way back, the newest correction of a
    reference is the one carried. The person's heroes -- the photos an answer
-   chose -- reach the reader separately: a hero is protected unless the
-   person withdrew that protection by name, and an explicit exclusion stands
-   over both (AC13).
+   chose, with the revision of the choosing -- reach the reader separately: a
+   hero is protected unless the person withdrew that protection by name after
+   the choosing (a hero chosen after the withdrawal stands -- the later word
+   wins), and an explicit exclusion stands over both (AC13).
 5. The commands of the person are answered by the endpoint of the trip's
    owner, through `trips.answer_request`: the `Idempotency-Key` is the
    command's key, a command sent again is answered with its first answer and
@@ -1658,7 +1674,11 @@ snapshot needs nothing of their code, and every use the card names for them
    `Expected-Revision` header is compared under the lock. The trip of
    another person is 404 before anything of the command is read; a record a
    change took out of force is 409. The receipt names what the command took
-   out of force: the requests, the memories, the plans.
+   out of force -- the requests, the memories, the claims, the plans --, and
+   the queued extractions it took stale; with one of those, the route has the
+   interview ask its boundary again for the answers the jobs covered, at the
+   revision the command made (AC23), and the receipt carries the state of the
+   extractions beside them.
 6. The snapshot. `editorial.snapshot.build(trip, revision=None)` hands over
    `Built(document, hash)`: the document stamped with `document_version`,
    `trip_id`, `revision` and, last, the `input_hash` -- the SHA-256 of the
@@ -1668,34 +1688,48 @@ snapshot needs nothing of their code, and every use the card names for them
    and the rest -- each with its original exactly as `Answer.original()`
    stores it, its kind, status, funnel, stage, its hero, and the correction
    of the person beside it), `photo_descriptions` (every active photo with
-   its accepted description, observations and objects), `topics`, `claims`,
-   `memories` (with `event_asset_refs` and `context_asset_refs`, disjoint as
+   its accepted description, observations and objects), `topics`, `claims`
+   (with the `source_refs` the store holds), `memories` (with
+   `original_answer_refs`, and `event_asset_refs` and `context_asset_refs`,
+   disjoint as
    L4 kept them), `available_component_requests` (only what can still be
    chosen), `component_capabilities` (the unit kinds, text types and roles,
    each read from the contract `l5_plan` -- the contract L5 answers to),
    `text_capacity_bands` at the top level, where the contract of the snapshot
    names it (spec/03:25; the second document version, `DOCUMENT_VERSION = 2`),
-   `protected_refs` and `excluded_refs` (in-force records only;
-   a protection of a record no longer in force is named among the
-   diagnostics), `editorial_preferences` (empty: no record of a preference
+   `protected_refs` and `excluded_refs` (in-force records only; the claims in
+   force count as records, so an excluded claim is named among
+   `excluded_refs`, stands in `claims`, and is named by no diagnostic; a
+   protection of a record no longer in force, and a corrected claim that
+   later left force, are named among the diagnostics),
+   `editorial_preferences` (empty: no record of a preference
    exists yet) and `coverage` (the counts of every kind, and the
    diagnostics). The same corpus builds the same bytes: every list is ordered
    by the store, and nothing in the document carries a moment of the day.
-7. The owners are read per kind, once for the kind (R2): the photos through
-   `trips.assets_ready`, the analyses through `analysis.accepted_in_force`,
+7. The owners are read per kind, once for the kind (R2): the row of the trip
+   read again through `trips.row_in_force` (the builder trusts no instance),
+   the photos through
+   `trips.assets_ready`, the analyses of the same rows through
+   `analysis.accepted_in_force` (the photos handed over: read once),
    the topics through `grouping.topics_in_force`, the answers through the new
-   `interview.reading.answers_of` (one query, the prompts, funnels and
-   stages with them), the claims, the memories with their claims, the
+   `interview.reading.answers_of` (one query, the prompts, funnels, stages
+   and revisions with them), the claims, the memories with their claims, the
    observations and the objects of the accepted analyses through the new
-   `knowledge.reading`, the requests through the trip, the commands once. A
-   trip of two hundred photos costs thirteen queries; the test holds the
-   builder to fourteen.
+   `knowledge.reading`, the requests through the catalog's services, the
+   commands once. A trip of two hundred photos costs thirteen queries; the
+   test holds the builder to fourteen.
 8. The privacy of what is sent. Nothing shaped like a key of the private
-   storage (the grammar of `core.storage`, any category, any form), and
+   storage (the one grammar of `core.storage`, any category, any form), and
    nothing shaped like an address, is put in front of a model -- in a bare
-   string or in an item of a list. The words of the person are exempt: an
+   string, in an item of a list, or in an item of an object, which the scan
+   walks as it walks a list. An address is a scheme with its target -- glued
+   to a word of any language too --, a host with or without its scheme, or a
+   mailbox; the name of a file of the trip is no address. The words of the
+   person are exempt: an
    answer that carries an address is the person's own words, kept and quoted
-   as they were given, and so is the text of a correction. Every other text
+   as they were given, and so is the text of a correction -- a choice without
+   typed words carries the labels the plan showed, and those are the plan's
+   texts, scanned like every other. Every other text
    is scanned as it is placed; a text that carries such a shape is emptied in
    the document and named among the diagnostics (`storage_key`, `address`),
    so that every id of the corpus is in the snapshot or named by one. The
@@ -1718,8 +1752,10 @@ command beside it. The snapshot costs a bounded number of queries and no paid
 call; the person's own words reach the model untouched and nothing else
 carries a key or an address. What is not here: the interview's pages do not
 show the trip context yet (the snapshot splits its answers for the display
-that will); a command does not re-plan the interview -- the plan a command
-cited is named out of force, and the re-plan is the generate flow's to run;
+that will); a command does not replace the plan -- the plan a command
+cited is named out of force, the interview is planned again by the
+interview (PR-11), and whether a command mid-interview must stop the session
+at once is the owner's question, recorded below;
 the bands of capacity carry no numbers (the contract names none, and none are
 invented); the rights/consent flag per photo that spec/02 names is an open
 question with the owner -- recorded, and no column invented for it (R4).

@@ -781,9 +781,7 @@ def _memories_holding(trip, claim_id: str) -> list[Memory]:
     except (ValueError, AttributeError, TypeError):
         return []
     return list(
-        Memory.objects.filter(trip_id=trip.id, active=True, claims=key).order_by(
-            "created_at", "pk"
-        )
+        Memory.objects.filter(trip_id=trip.id, active=True, claims=key).order_by("created_at", "pk")
     )
 
 
@@ -903,25 +901,31 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
 
     # What cites what left force: the requests that named the record, or that
     # hold a memory taken out of force as their subject or among their
-    # sources, can no longer be chosen. Read through the catalog, and written
+    # sources, can no longer be chosen. A protection and its withdrawal take
+    # nothing out of force (ADR-0044). Read through the catalog, and written
     # by it (SN8).
-    def cited(asked, ref: str) -> bool:
-        return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
+    stopped: list[ComponentRequest] = []
+    if changed:
 
-    def reaches(asked, ref: str) -> bool:
-        return ref in asked.source_refs or asked.subject_ref == ref
+        def cited(asked, ref: str) -> bool:
+            return ref in asked.source_refs or asked.subject_ref == ref or asked.scope_ref == ref
 
-    gone = [str(refs.memory_ref(memory)) for memory in ordered]
-    stopped = [
-        asked
-        for asked in catalog.selectable(trip)
-        if cited(asked, named_ref)
-        or any(reaches(asked, memory_named) for memory_named in gone)
-    ]
-    catalog.exclude(trip, stopped)
+        def reaches(asked, ref: str) -> bool:
+            return ref in asked.source_refs or asked.subject_ref == ref
+
+        gone = [str(refs.memory_ref(memory)) for memory in ordered]
+        stopped = [
+            asked
+            for asked in catalog.selectable(trip)
+            if cited(asked, named_ref) or any(reaches(asked, memory_named) for memory_named in gone)
+        ]
+        catalog.exclude(trip, stopped)
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
-    taken["plans"] = [str(plan.id) for plan in plans_citing(trip, {named_ref, *taken["memories"]})]
+    if changed:
+        taken["plans"] = [
+            str(plan.id) for plan in plans_citing(trip, {named_ref, *taken["memories"]})
+        ]
     return taken
 
 

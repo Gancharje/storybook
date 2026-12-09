@@ -19,11 +19,12 @@ first, then what cites them:
   corrected claim takes the memories holding it; a claim the person had
   stated loses that confirmation when everything it was confirmed on left
   force with the command, and the memories holding it follow;
-* the component requests that cited the record -- in ``source_refs``, or as
-  the subject or the scope --, and the requests that hold a memory taken out
-  of force as their subject or among their sources, stand ``excluded`` from
-  then on, as far as they could still be chosen (a candidate or an approved
-  one);
+* the component requests that cited the corrected or excluded record -- in
+  ``source_refs``, or as the subject or the scope --, and the requests that
+  hold a memory taken out of force as their subject or among their sources,
+  stand ``excluded`` from then on, as far as they could still be chosen (a
+  candidate or an approved one). A protection and its withdrawal take nothing
+  out of force;
 * the plans of the interview that cited any of it -- a funnel about it, or a
   member of a variant's drafts or photo choices that names it -- are what
   ``plans_using`` answers and what the answer of the command lists: they are
@@ -255,9 +256,13 @@ def state(trip) -> State:
 
 def invalidated_plans(trip) -> list[Plan]:
     """The accepted plans of the trip that cite a record one of the person's
-    commands named: in force for a corpus that no longer stands."""
+    corrections or exclusions named: in force for a corpus that no longer
+    stands. A protection and its withdrawal name nothing out of force."""
     return plans_using(
-        trip, Correction.objects.filter(trip_id=trip.id).values_list("target_ref", flat=True)
+        trip,
+        Correction.objects.filter(trip_id=trip.id)
+        .exclude(action__in=(PROTECT, UNPROTECT))
+        .values_list("target_ref", flat=True),
     )
 
 
