@@ -1521,7 +1521,9 @@ snapshot and the one file of `config/` at the release gate.
 
 ## ADR-0036 — The budget ledger: what is counted, who decides, what pauses a job
 
-*Status: accepted (PR-07). The live gate has not been run.*
+*Status: accepted (PR-07). The live gate was run once, by the Lead, on the
+round's head of 2026-12-09 (point 12); the run on the final head and the
+entry in the ledger file are the Lead's.*
 
 **Context.** Live calls cost money the owner authorized once: 5 USD for all of
 development (ADR-0008), shared by every PR, session and environment, with
@@ -1664,6 +1666,16 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
     never by a label lookup (ruling V11 of the second review; the
     architecture test refuses `get_model(` in domain code). The rehearsal
     names an anchor too; its rows are rolled back.
+    *Amended (PR-07, fourth round, the Lead's live run of 2026-12-09 on
+    `09a557b`): the anchor is made once by the operator and serves many runs
+    -- a run draws its own id, printed as `"run"` in the document, and the
+    hash of every call's input names it -- so each run's records are its own
+    logical calls: a re-run pays again and counts again under the calls cap.
+    A record that cannot be made is a clean refusal, never a traceback:
+    `record` raises `LookupError` naming the key a record already holds (one
+    key, one record), and the gate answers a refused record with a document
+    that says `record_refused` and the exit 1, before the next paid call of
+    that run.*
 
 **Consequences.** A deployment alerts by the exit of `budget_report`; a person
 sees what to act on from `budget_reconcile` and from the decisions of the
@@ -1671,16 +1683,6 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
-**Consequences.** An unpriced model is not used live: `runware:400@4` is
-billed by compute and the snapshot holds measurements, not a price, so a
-call to it is refused until the operator supplies an approved ceiling
-(PR-22). The charge of the provider cannot be guaranteed to stay under the
-estimate of the application; the freeze is what stops the spend when it
-does not. A stage that is not named in the caps file blocks its calls, so
-a new stage is added to the file by a person. The limiter bounds one
-process: two workers may hold twice the places. No live call was made
-under this record: the probe waits for a key and an authorized session.
-
 ## ADR-0048 — The component registry and its lifecycle: what the catalog rules
 
 *Status: accepted (PR-19)*
