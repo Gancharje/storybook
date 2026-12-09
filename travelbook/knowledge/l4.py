@@ -86,8 +86,8 @@ from travelbook.contracts.loader import digest, prompt, roles, schema
 from travelbook.contracts.parsing import parse_output
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import excerpt_problem
-from travelbook.core.errors import UNPROCESSABLE, ApiError
 from travelbook.core.refs import LocalIds, Ref, resolve
+from travelbook.gateway.config import output_bound
 from travelbook.gateway.interface import Prompt
 from travelbook.knowledge import analysis, grouping, l1, l2, planning, refs, services
 from travelbook.knowledge.models import Claim, Extraction, Memory, ObjectCandidate
@@ -189,9 +189,11 @@ def configured_model() -> str:
 
 @dataclass(frozen=True, slots=True)
 class Versions:
-    """What a run is made under. An applied extraction counts for a trip only
-    under the versions in force: a new prompt, contract or model extracts the
-    answers of a later boundary again."""
+    """What a run is made under. It is not read when the answers are read
+    (``pending`` reads the store alone); it is recorded on the row of the run
+    and is what ``find_applied`` answers by: the same answers under other
+    versions are another run, and a new prompt, contract or model extracts
+    the answers of a later boundary again."""
 
     model_id: str
     prompt_version: str
@@ -205,13 +207,29 @@ class Versions:
         return cls(model, PROMPT_VERSION, config_version(model))
 
 
+def output_reserve() -> int:
+    """The part of ``L4_INPUT_TOKENS`` that is not the data message: the
+    system message as it is deployed, and the output of one call and of its
+    one repair, at the bound the gateway configures (``gateway.config``). The
+    provider reads input and output out of one context window."""
+    return l2.estimate_tokens(system_prompt()) + 2 * output_bound(OPERATION)
+
+
 def context_budget() -> int:
-    """How many estimated tokens one call of L4 may hold: the system message,
-    the answers with their context and the contract together."""
+    """How many estimated tokens the data message of one call may hold: the
+    setting, less ``output_reserve`` -- the system message, the output of the
+    call and of its one repair. ``ValueError`` when the setting leaves
+    nothing: that is a mistake of the deployment, not of a boundary."""
     value = getattr(settings, BUDGET_SETTING, None)
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{BUDGET_SETTING} is a whole number of tokens, at least 1")
-    return value
+    bound = value - output_reserve()
+    if bound < 1:
+        raise ValueError(
+            f"{BUDGET_SETTING} leaves no room for the system message and the output of one "
+            f"call and its repair ({output_reserve()} tokens); raise it"
+        )
+    return bound
 
 
 # --- What one call is shown -------------------------------------------------------
@@ -426,9 +444,11 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
         .exclude(status=Claim.Status.RETRACTED)
         .order_by("created_at", "pk")
     ):
+        # Every claim in force is in the context: one scoped to a memory, a
+        # photo or a funnel is as much what the person said as one scoped to
+        # a topic, and the answer may cite it.
         found = _claim_data(claim)
-        if found["scope_ref"] in topic_refs:
-            claims.append(found)
+        claims.append(found)
         claim_refs.add(found["id"])
 
     memories = []
@@ -551,16 +571,6 @@ def serialize(context: Mapping[str, Any]) -> str:
     return json.dumps(context, ensure_ascii=False, separators=(",", ":"))
 
 
-class DoesNotFit(ApiError):
-    """The answers cannot be given to L4 as they are: not whole, and not in
-    chunks that each fit one call. Nothing is cut to make it fit -- the run
-    fails with this reason, for whoever looks after the deployment, and the
-    answers stay uncovered for the next boundary."""
-
-    def __init__(self, message: str):
-        super().__init__("context_exceeded", message, UNPROCESSABLE, retryable=False)
-
-
 @dataclass(frozen=True, slots=True)
 class Chunk:
     """The answers of one call: one funnel's answers with their context, or
@@ -575,38 +585,45 @@ class Chunk:
         return [entry.ref for entry in self.entries]
 
 
-def chunks(read: Read) -> list[Chunk]:
-    """The calls a run takes: the whole input in one when it fits the budget,
-    otherwise one chunk per funnel, in the order the answers were given. A
-    corpus that fits no chunk is refused: nothing is ever cut."""
+@dataclass(frozen=True, slots=True)
+class Split:
+    """How a run's answers are given to the model: the chunks that fit one
+    call each, and the groups that fit none -- named so that the run can
+    record the refusal and not ask for them again."""
+
+    chunks: tuple[Chunk, ...]
+    refused: tuple[Chunk, ...]
+
+
+def chunks(read: Read) -> Split:
+    """How the answers of a boundary are given to the model: whole when they
+    fit the budget, otherwise one chunk per funnel, in the order the answers
+    were given -- and, apart, the groups that fit no call. Nothing is ever
+    cut: a group that fits no chunk comes back in ``refused`` for the run to
+    record, and the other groups proceed."""
     budget = context_budget()
     whole = l2.estimate_tokens(serialize(read.context()))
     if whole <= budget:
-        return [Chunk(tuple(read.entries), _one_funnel(read.entries))]
+        return Split((Chunk(tuple(read.entries), _one_funnel(read.entries)),), ())
     base = l2.estimate_tokens(serialize(read.context(entries=())))
     room = budget - base
-    if room <= 0:
-        raise DoesNotFit(
-            "The instructions and the contract of L4 alone exceed the context of one call "
-            f"({BUDGET_SETTING})."
-        )
     groups: dict[str | None, list[Entry]] = {}
     for entry in read.entries:
         groups.setdefault(entry.funnel, []).append(entry)
-    found = []
+    fitting: list[Chunk] = []
+    refused: list[Chunk] = []
     for name, entries in groups.items():
         # What the chunk adds to the context every call carries anyway: the
         # answers themselves, and the one funnel named as the current one.
         size = (
             l2.estimate_tokens(serialize(read.context(entries=entries, current_funnel=name))) - base
         )
-        if size > room:
-            raise DoesNotFit(
-                f"The answers of {name or 'the stories'} alone exceed the context of one call "
-                f"({BUDGET_SETTING}); they are not shortened."
-            )
-        found.append(Chunk(tuple(entries), name))
-    return found
+        place = Chunk(tuple(entries), name)
+        if room <= 0 or size > room:
+            refused.append(place)
+        else:
+            fitting.append(place)
+    return Split(tuple(fitting), tuple(refused))
 
 
 def _one_funnel(entries: Sequence[Entry]) -> str | None:
@@ -747,8 +764,32 @@ def output_problems(response: object, *, shown: Shown) -> list[Problem]:
             if str(ref) not in shown.universe(ref.kind):
                 problems.add(at, "ref", f"{ref} is not in what this call was shown")
     for index, claim in enumerate(response.get("claims") or []):
+        _originals_problems(
+            claim.get("source_refs") or [], f"$.claims[{index}].source_refs", shown, problems
+        )
         _excerpt_problems(claim, f"$.claims[{index}]", shown, problems)
+    for index, memory in enumerate(response.get("memories") or []):
+        _originals_problems(
+            memory.get("original_answer_refs") or [],
+            f"$.memories[{index}].original_answer_refs",
+            shown,
+            problems,
+        )
     return problems.items
+
+
+def _originals_problems(refs: object, where: str, shown: Shown, problems: Problems) -> None:
+    """The store refuses a claim or a memory that cites an answer whose
+    original cannot be read -- a photo chosen on its own carries no words --
+    and the validator refuses it with the same words, before the answer is
+    applied."""
+    for position, text in enumerate(refs if isinstance(refs, list) else []):
+        try:
+            ref = Ref.parse(text)
+        except ValueError:
+            continue  # written wrongly: the envelope says so
+        if ref.kind == "answer" and str(ref) in shown.answers and str(ref) not in shown.originals:
+            problems.add(f"{where}[{position}]", "source", f"the original of {ref} cannot be read")
 
 
 def _excerpt_problems(claim: object, where: str, shown: Shown, problems: Problems) -> None:
@@ -817,6 +858,49 @@ def _memory_problems(
                     "photo",
                     f"{ref} is not an active photo of this trip",
                 )
+    _merge_problems(trip, revision, memory, index, problems)
+
+
+def _merge_problems(trip, revision: int, memory: Mapping, index: int, problems) -> None:
+    """What the store will refuse when the answer extends a memory that
+    exists: the photos it adds may not turn a photo the memory holds from a
+    context photo into an event photo or the other way round, and a claim
+    that was retracted may not be linked to it again."""
+    existing = memory.get("existing_ref")
+    if existing is None:
+        return
+    try:
+        ref = Ref.parse(existing)
+    except ValueError:
+        return  # written wrongly: the envelope says so
+    outcome = resolve(trip.id, ref, revision=revision)
+    if not outcome.ok or not isinstance(outcome.record, Memory):
+        return  # refused above already, with the words of the verdict
+    held = outcome.record
+    events = set(memory.get("event_asset_ids") or ())
+    contexts = set(memory.get("context_asset_ids") or ())
+    if set(held.context_asset_ids) & events or set(held.event_asset_ids) & contexts:
+        problems.add(
+            f"$.memories[{index}].event_asset_ids",
+            "overlap",
+            "a photo is not both an event photo and a context photo",
+        )
+    for position, text in enumerate(memory.get("claim_refs") or []):
+        try:
+            claimed = resolve(trip.id, Ref.parse(text), revision=revision)
+        except ValueError:
+            continue  # written wrongly: the envelope says so
+        retracted = (
+            claimed.ok
+            and isinstance(claimed.record, Claim)
+            and claimed.record.status == Claim.Status.RETRACTED
+        )
+        if retracted:
+            problems.add(
+                f"$.memories[{index}].claim_refs[{position}]",
+                "ref",
+                "is a retracted claim",
+            )
 
 
 def validate(trip, revision: int, response: object, shown: Shown) -> list[Problem]:
@@ -838,6 +922,13 @@ def validate(trip, revision: int, response: object, shown: Shown) -> list[Proble
     for item in local_ids(response):
         local.declare(item.kind, item.token, Ref(item.kind, item.token))
     for index, item in enumerate(response["requests"]):
+        if item.get("type") not in OFFERED_TYPES:
+            problems.add(
+                f"$.requests[{index}].type",
+                "type",
+                f"{item.get('type')!r} is not a component type this call may ask for; "
+                "it is one of: " + ", ".join(OFFERED_TYPES),
+            )
         problems.extend(
             services.request_problems(
                 trip,
@@ -849,7 +940,26 @@ def validate(trip, revision: int, response: object, shown: Shown) -> list[Proble
                 path=f"$.requests[{index}]",
             )
         )
+    for index, action in enumerate([response["action"], *response["fallback_actions"]]):
+        where = "$.action" if index == 0 else f"$.fallback_actions[{index - 1}]"
+        _action_problems(action, where, problems)
     return problems.items
+
+
+# The texts of an action, with the bound of each, as the contract writes them.
+ACTION_TEXTS = (("new_goal", 500), ("question", 600), ("reason", 600))
+
+
+def _action_problems(action: object, where: str, problems: Problems) -> None:
+    """The texts of an action are stored with the action: what cannot be
+    stored as typed is refused here, with the words of the store. A null
+    says "nothing", and nothing is not checked."""
+    if not isinstance(action, dict):
+        return
+    for name, maximum in ACTION_TEXTS:
+        value = action.get(name)
+        if value is not None:
+            services._text(value, f"{where}.{name}", name, maximum, problems)
 
 
 # --- What identifies a run ----------------------------------------------------------
@@ -877,6 +987,25 @@ def find_applied(
             prompt_version=prompt_version,
             config_version=config_version,
             status=APPLIED,
+        )
+        .order_by("created_at")
+        .first()
+    )
+
+
+def find_refused(
+    trip, *, input_hash: str, prompt_version: str, config_version: str
+) -> Extraction | None:
+    """The row that records why the answers of a group were not asked for:
+    None when the refusal is not standing, and the group is planned again."""
+    return (
+        Extraction.objects.filter(
+            trip_id=trip.id,
+            input_hash=input_hash,
+            prompt_version=prompt_version,
+            config_version=config_version,
+            status=FAILED,
+            failure__code="context_exceeded",
         )
         .order_by("created_at")
         .first()
@@ -1026,9 +1155,11 @@ def _write(
     config_version: str,
 ) -> Extraction:
     """The records of an applied output, inside the transaction of ``apply``:
-    the claims first (a memory and a request may cite them), then the
-    memories, then the requests, and last the row of the run. ``covered`` is
-    the chunk as the trip still leaves it uncovered: what the run records."""
+    the memories first, without their claims (a claim of the same response may
+    be scoped to one of them), then the claims, then the links between them,
+    then the requests, and last the row of the run with the action's
+    references made canonical. ``covered`` is the chunk as the trip still
+    leaves it uncovered: what the run records."""
     writer = _Writer(
         local=LocalIds(),
         shown=shown_of(found, covered),
@@ -1041,10 +1172,19 @@ def _write(
         },
     )
     counts = dict.fromkeys(COUNTS, 0)
+    # The memories first, without their claims: a claim of the same response
+    # may be scoped to one of them (``memory:<local_id>``), and the claims of
+    # a memory are linked once the claims stand (``add_claims``).
+    held: list[tuple[Mapping, Memory]] = []
+    for item in response["memories"]:
+        memory = _write_memory(trip, revision, item, writer, counts)
+        writer.local.declare("memory", item["local_id"], refs.memory_ref(memory))
+        held.append((item, memory))
     for item in response["claims"]:
         _write_claim(trip, revision, item, writer, counts)
-    for item in response["memories"]:
-        _write_memory(trip, revision, item, writer, counts)
+    for item, memory in held:
+        claims = [_claim_of(trip, revision, writer.canonical(ref), at) for ref, at in _cited(item)]
+        services.add_claims(trip, memory, *claims, expected_revision=revision.number)
     for index, item in enumerate(response["requests"]):
         stored = services.create_request(
             trip,
@@ -1068,18 +1208,20 @@ def _write(
         prompt_version=prompt_version,
         config_version=config_version,
         counts=counts,
-        action=dict(response["action"]),
-        fallback_actions=list(response["fallback_actions"]),
+        action=_canonical_action(response["action"], writer),
+        fallback_actions=[_canonical_action(item, writer) for item in response["fallback_actions"]],
     )
 
 
 def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -> None:
     """One claim of the response, as the store holds it: a claim that repeats
-    a stored selection -- the same subject, scope, predicate, value and source
-    -- is not stored again; its local ID names the claim that is already
-    there, and the run counts it. A claim that contradicts a claim in force
-    does not erase it: it is written as its correcting claim
-    (``knowledge.services.record_claim`` with ``supersedes``)."""
+    a stored selection -- the same subject, scope, predicate and value -- is
+    not stored again; its local ID names the claim that is there, and the run
+    counts it. When the sources differ, the stored claim is enriched with the
+    evidence of the answers it did not cite yet -- one fact, one claim, more
+    evidence. A claim that contradicts a claim in force does not erase it: it
+    is written as its correcting claim (``knowledge.services.record_claim``
+    with ``supersedes``)."""
     subject = writer.canonical(item["subject_ref"])
     scope = writer.canonical(item["scope_ref"])
     sources = [writer.canonical(ref) for ref in item["source_refs"]]
@@ -1094,11 +1236,11 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
             claim
             for claim in held.order_by("created_at", "id")
             if services._same_value(item["value"], claim.value)
-            and set(claim.source_refs) == set(sources)
         ),
         None,
     )
     if same is not None:
+        _enrich(trip, revision, same, sources, writer)
         writer.local.declare("claim", item["local_id"], refs.claim_ref(same))
         counts["claims_duplicate"] += 1
         return
@@ -1128,13 +1270,34 @@ def _write_claim(trip, revision, item: Mapping, writer: _Writer, counts: dict) -
     counts["claims"] += 1
 
 
-def _write_memory(trip, revision, item: Mapping, writer: _Writer, counts: dict) -> None:
-    """One memory of the response: created through ``knowledge.services`` when
-    ``existing_ref`` is none, extended through it when one is given -- the
-    answers, claims and photos it held stay, and what the answer added is
-    joined to them. The local ID names the memory as it is now."""
+def _enrich(trip, revision, stored: Claim, sources: list[str], writer: _Writer) -> None:
+    """The evidence of the answers a stored claim did not cite yet is added to
+    it: the fact stands once, and the answers that said it again stand behind
+    it. Nothing is written for a source the claim already cites."""
+    for text in sources:
+        ref = Ref.parse(text)
+        if ref.kind != "answer" or text in set(stored.source_refs):
+            continue
+        original = writer.original(ref)
+        if not isinstance(original, str) or not original:
+            continue
+        services.append_evidence(
+            trip,
+            source_ref=ref,
+            target_ref=refs.claim_ref(stored),
+            provenance_value=writer.provenance_value,
+            original_text=original,
+            expected_revision=revision.number,
+        )
+
+
+def _write_memory(trip, revision, item: Mapping, writer: _Writer, counts: dict) -> Memory:
+    """One memory of the response, without its claims: created through
+    ``knowledge.services`` when ``existing_ref`` is none, extended through it
+    when one is given -- the answers, claims and photos it held stay, and
+    what the answer added is joined to them. The claims are linked later
+    (``_write``), once the claims of the response stand."""
     answers = [writer.canonical(ref) for ref in item["original_answer_refs"]]
-    claims = [_claim_of(trip, revision, writer.canonical(ref)) for ref in item["claim_refs"]]
     topics = [writer.canonical(ref) for ref in item["topic_refs"]]
     events = [writer.canonical(ref) for ref in item["event_asset_ids"]]
     contexts = [writer.canonical(ref) for ref in item["context_asset_ids"]]
@@ -1144,7 +1307,7 @@ def _write_memory(trip, revision, item: Mapping, writer: _Writer, counts: dict) 
             trip,
             summary=item["summary"],
             answer_refs=answers,
-            claims=claims,
+            claims=[],
             topic_refs=topics,
             event_asset_ids=events,
             context_asset_ids=contexts,
@@ -1155,44 +1318,73 @@ def _write_memory(trip, revision, item: Mapping, writer: _Writer, counts: dict) 
             expected_revision=revision.number,
         )
         counts["memories_created"] += 1
-    else:
-        memory = services.merge_memory(
-            trip,
-            _memory_of(trip, revision, writer.canonical(existing)),
-            answer_refs=answers,
-            claims=claims,
-            topic_refs=topics,
-            event_asset_ids=events,
-            context_asset_ids=contexts,
-            summary=item["summary"],
-            priority=item["priority"],
-            visual_constraints=list(item["visual_constraints"]),
-            provenance_value=writer.provenance_value,
-            original_text=writer.original,
-            expected_revision=revision.number,
-        )
-        counts["memories_updated"] += 1
-    writer.local.declare("memory", item["local_id"], refs.memory_ref(memory))
+        return memory
+    memory = services.merge_memory(
+        trip,
+        _memory_of(trip, revision, writer.canonical(existing), "$.memories"),
+        answer_refs=answers,
+        claims=[],
+        topic_refs=topics,
+        event_asset_ids=events,
+        context_asset_ids=contexts,
+        summary=item["summary"],
+        priority=item["priority"],
+        visual_constraints=list(item["visual_constraints"]),
+        provenance_value=writer.provenance_value,
+        original_text=writer.original,
+        expected_revision=revision.number,
+    )
+    counts["memories_updated"] += 1
+    return memory
 
 
-def _claim_of(trip, revision, text: str) -> Claim:
+def _cited(item: Mapping) -> Iterator[tuple[str, str]]:
+    """The claims a memory names, with the place a refusal of one names."""
+    for position, ref in enumerate(item["claim_refs"]):
+        yield ref, f"$.memories.claim_refs[{position}]"
+
+
+def _canonical_action(action: Mapping, writer: _Writer) -> dict:
+    """The action as it is stored: its references to memories of the same
+    response are the canonical ones, now that the memories stand."""
+    stored = dict(action)
+    for name in ("target_ref", "parent_memory_ref"):
+        if stored.get(name) is not None:
+            stored[name] = writer.canonical(stored[name])
+    return stored
+
+
+def _claim_of(trip, revision, text: str, at: str) -> Claim:
     """The claim a reference of this response names: resolved against the
     trip, never guessed. The validator proved it before the call was paid
-    for; a reference that does not resolve now is a mistake of the caller."""
+    for; a reference that does not resolve now is refused as the store
+    refuses it -- 422, never asked again -- not raised as a mistake."""
     outcome = resolve(trip.id, Ref.parse(text), revision=revision.number)
     record = outcome.record if outcome.ok else None
     if not isinstance(record, Claim):
-        raise ValueError(f"{text} is not a claim of this trip at revision {revision.number}")
+        raise refusal(
+            [
+                Problem(
+                    at, "ref", f"{text} is not a claim of this trip at revision {revision.number}"
+                )
+            ]
+        )
     return record
 
 
-def _memory_of(trip, revision, text: str) -> Memory:
+def _memory_of(trip, revision, text: str, at: str) -> Memory:
     """The memory a reference of this response names, as ``_claim_of`` reads
     a claim."""
     outcome = resolve(trip.id, Ref.parse(text), revision=revision.number)
     record = outcome.record if outcome.ok else None
     if not isinstance(record, Memory):
-        raise ValueError(f"{text} is not a memory of this trip at revision {revision.number}")
+        raise refusal(
+            [
+                Problem(
+                    at, "ref", f"{text} is not a memory of this trip at revision {revision.number}"
+                )
+            ]
+        )
     return record
 
 
@@ -1235,19 +1427,23 @@ def record_failure(
 def extraction_state(trip) -> dict[str, Any]:
     """Where the extractions of the trip stand, read from the store alone:
     how many answers of the last boundary wait for an extraction, how many
-    wait after a failed one, and the state of the last run.
+    wait after a failed one, the state of the last run, and the newest job of
+    the operation -- ended or waiting, with what the person can do about it.
 
     What waits is what the newest boundary named and no applied extraction
     lists: an answer given after the last boundary is not counted until the
     boundary that ends its stage names it. Answers wait behind a failure only
-    while the failed run is the newest thing that happened: a run that applied
-    after it leaves nothing waiting behind a failure."""
+    while the failed run is the newest thing that happened and no attempt is
+    scheduled: a retry the runner has put on the clock keeps them merely
+    waiting, and a run that applied after the failure leaves nothing waiting
+    behind it."""
     from travelbook.jobs import services as jobs
 
     applied = list(
         Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at")
     )
     covered = {ref for row in applied for ref in row.answer_refs}
+    newest = jobs.latest_of(trip, OPERATION)
     named = jobs.payload_of_latest(trip, OPERATION).get("answers")
     named_refs = [
         item["ref"]
@@ -1257,10 +1453,12 @@ def extraction_state(trip) -> dict[str, Any]:
     waiting = [ref for ref in named_refs if ref not in covered]
     last = Extraction.objects.filter(trip_id=trip.id).order_by("-created_at").first()
     newest_applied = applied[-1] if applied else None
+    scheduled = newest is not None and newest["retry_after"] is not None
     failed = (
         len(waiting)
         if last is not None
         and last.status == FAILED
+        and not scheduled
         and (newest_applied is None or last.created_at > newest_applied.created_at)
         else 0
     )
@@ -1277,6 +1475,15 @@ def extraction_state(trip) -> dict[str, Any]:
             "failure": None
             if last.failure is None
             else {"code": last.failure.get("code"), "message": last.failure.get("message")},
+        },
+        "job": None
+        if newest is None
+        else {
+            "id": newest["id"],
+            "status": newest["status"],
+            "retryable": newest["retryable"],
+            "retry_after": newest["retry_after"],
+            "reason": newest["reason"],
         },
     }
 
@@ -1295,10 +1502,10 @@ __all__ = [
     "SCHEMA",
     "Applied",
     "Chunk",
-    "DoesNotFit",
     "Entry",
     "Read",
     "Shown",
+    "Split",
     "Versions",
     "apply",
     "call_of",
@@ -1310,11 +1517,13 @@ __all__ = [
     "entry_of",
     "extraction_state",
     "find_applied",
+    "find_refused",
     "input_hash",
     "offered",
     "offered_roles",
     "output_contract",
     "output_problems",
+    "output_reserve",
     "pending",
     "read",
     "record_failure",

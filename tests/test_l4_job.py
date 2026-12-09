@@ -11,7 +11,10 @@ in for by ``tests.l1.Gateway``, which runs the validators the layer gave it.
 No model is called.
 """
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from tests import l4 as mine
 from tests.l1 import Gateway
@@ -49,17 +52,22 @@ def book(trip):
 
 @pytest.fixture
 def registered(monkeypatch):
-    """The handler the runner runs for ``l4``, replaced by one the test
-    completes; what was registered is back when the test ends."""
-    before = dict(registry._handlers)
+    """The handler the runner runs for ``l4``, answered by the registry's own
+    lookup -- the public way in; the app's registration stands untouched, and
+    the test's handler is what ``handler_for("l4")`` says for as long as the
+    test runs."""
+    real = registry.handler_for
 
     def with_gateway(gateway):
-        registry._handlers["l4"] = l4_job.make_handler(gateway, model_id=mine.MODEL)
-        return registry._handlers["l4"]
+        handler = l4_job.make_handler(gateway, model_id=mine.MODEL)
+        monkeypatch.setattr(
+            registry,
+            "handler_for",
+            lambda operation: handler if operation == "l4" else real(operation),
+        )
+        return handler
 
     yield with_gateway
-    registry._handlers.clear()
-    registry._handlers.update(before)
 
 
 # --- What a call is given ------------------------------------------------------
@@ -126,7 +134,9 @@ def test_the_input_is_what_the_stores_hold(book):
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
-    [chunk] = l4.chunks(found)
+    split = l4.chunks(found)
+    assert split.refused == ()
+    [chunk] = split.chunks
     # One call for everything: the answers of the funnel and the story
     # together, which name no single funnel as the current one.
     assert len(chunk.entries) == 5
@@ -256,11 +266,8 @@ def test_the_handler_uses_the_completer_it_was_given_and_keeps_the_call(book):
 
 
 def test_the_state_of_the_extractions_as_it_moves(book):
-    assert l4.extraction_state(book.trip) == {
-        "pending": 0,
-        "failed": 0,
-        "last": None,
-    }
+    first = l4.extraction_state(book.trip)
+    assert (first["pending"], first["failed"], first["last"], first["job"]) == (0, 0, None, None)
     mine.walked(book)
     state = l4.extraction_state(book.trip)
     # The four answers of the funnel and the story of the example.
@@ -273,8 +280,10 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (state["pending"], state["failed"]) == (0, 0)
     assert (state["last"]["status"], state["last"]["covered"]) == ("applied", 5)
     assert state["last"]["failure"] is None
+    assert state["job"]["status"] == "running"
     # A story after the run waits; a failed run after it leaves it waiting
-    # behind a failure.
+    # behind a failure -- and an attempt on the clock keeps it merely
+    # waiting (A13 of the review).
     services.story(book.trip, text="Ещё.", idempotency_key=new_key())
     gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
     with pytest.raises(ApiError):
@@ -283,6 +292,25 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (state["pending"], state["failed"]) == (1, 1)
     assert state["last"]["status"] == "failed"
     assert state["last"]["failure"]["code"] == "provider_unavailable"
+    # The runner has put the retry on the clock: the job row of the attempt
+    # stands failed with a retry_after, as it does when the attempts are not
+    # used up.
+    Job.objects.filter(trip=book.trip, operation="l4", status=Status.RUNNING).update(
+        status=Status.FAILED,
+        retryable=True,
+        retry_after=timezone.now() + timedelta(minutes=5),
+        error="The provider did not answer.",
+        error_code="provider_unavailable",
+        lease_owner="",
+        lease_expires_at=None,
+        finished_at=timezone.now(),
+    )
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (1, 0)
+    assert state["job"]["status"] == "failed" and state["job"]["retry_after"] is not None
+    Job.objects.filter(trip=book.trip, operation="l4", status=Status.FAILED).update(
+        retry_after=None
+    )
     # The run that applies after the failure leaves nothing behind it.
     gateway = Gateway(mine.response())
     mine.run(book.trip, mine.payload_of(book), gateway)

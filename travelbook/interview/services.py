@@ -670,6 +670,18 @@ def _receipt(trip, key: str) -> Answer | None:
     return Answer.objects.filter(trip_id=trip.pk, idempotency_key=key).first()
 
 
+def _made_a_boundary(earlier: Answer) -> bool:
+    """Whether the command that stored this answer asked for an extraction
+    (PR-13): a story always; an answer that ended a funnel, or that carried
+    the person's own words. A structured click alone asked for none."""
+    if earlier.kind == Answer.Kind.STORY:
+        return True
+    interaction = earlier.interaction
+    return interaction is not None and (
+        bool(earlier.text) or interaction.variant.next_stage is None
+    )
+
+
 def _replayed(trip, earlier: Answer, fingerprint: str, kind: str) -> dict[str, Any]:
     """The first result of a command sent again under its key, when it asked
     the same, marked ``"replayed": True`` -- a first result carries no marker
@@ -677,12 +689,14 @@ def _replayed(trip, earlier: Answer, fingerprint: str, kind: str) -> dict[str, A
     API does); 409 ``conflict`` when the command asked something else. The
     prompt its ``next`` names is served under the revision in force while it
     still waits there, as ``interaction`` serves it; one that was answered, or
-    that waits under another plan, is handed back as it was shown. The story
-    answers with the first story it kept, and with the extractions of the trip
-    as they stand now -- a reading, not a stored result (PR-13)."""
+    that waits under another plan, is handed back as it was shown. A command
+    that asked for an extraction -- a story, or an answer that ended a
+    boundary -- answers with the state of the extractions as they stand now: a
+    reading, never a stored result, and never None where the first answer made
+    a job (PR-13)."""
     if earlier.request_hash != fingerprint or earlier.kind != kind:
         raise conflict(KEY_REUSE)
-    if kind == Answer.Kind.STORY:
+    if kind == Answer.Kind.STORY or _made_a_boundary(earlier):
         return {
             "answer_id": str(earlier.id),
             "job_state": l4.extraction_state(trip),
