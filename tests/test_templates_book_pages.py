@@ -1661,7 +1661,9 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
     template can raise a frame over a photo by authoring a number. The
     fifth round's N9: what is asserted is what is measured, PER SLOT --
     placed against the library's typed decor slots, z against the
-    catalogue's."""
+    catalogue's. The catch-up round's P8 (a): the placed z is the one the
+    placement USED, read off the graphic it returned -- the value the test
+    itself passed could not fail the comparison."""
     from travelbook.artwork.decor.library import DECORS
     from travelbook.artwork.decor.placement import placement
     from travelbook.artwork.graphics.base import Refusal, Slot
@@ -1687,11 +1689,15 @@ def test_every_typed_decor_slot_places_on_the_catalogue_s_layer():
                 assert graphic.svg, (template_id, decoration.id)
                 with pytest.raises(Refusal):
                     placement(decoration.decor_type, slot, z + 1, None, inscription=inscription)
-                placed[(template_id, decoration.id)] = z
+                placed[(template_id, decoration.id)] = graphic.z
     # what is measured, per slot (the fifth round's N9): the placed keys
     # against the library's typed decor slots, each with the catalogue's z
     # for its type. A slot the loop skips fails the key set; a slot placed
-    # at another z fails the value -- a counted sum could hide both.
+    # at another z fails the value -- a counted sum could hide both. The
+    # placed z is the graphic's own (the z the placement used, whatever the
+    # call handed it), the expected z the catalogue's: the comparison can
+    # fail (the catch-up round's P8 (a), red first under a temporary
+    # mutation of the placement's recorded layer).
     expected = {
         (template_id, decoration.id): DECORS[decoration.decor_type].z_order
         for template_id in BOOK_IDS
