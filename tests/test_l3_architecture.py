@@ -62,10 +62,11 @@ def test_nothing_of_a_plan_is_written_as_evidence():
 
 def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
     """The knowledge app registers the one handler this base has from its
-    ``ready`` (PR-13): the registry of the runner and the completer of the
-    gateway are given to ``l4_job.register`` as arguments -- the layer itself
-    imports neither, and nothing else is registered here. The handlers of L1,
-    L2 and L3 are registered at integration, not by this app."""
+    ``ready`` (PR-13): the registry of the runner and the maker of the
+    completer are given to ``l4_job.register_maker`` as arguments -- the
+    layer itself imports neither, and nothing else is registered here. The
+    handlers of L1, L2 and L3 are registered at integration, not by this
+    app."""
     source = source_of("travelbook.knowledge.apps")
     imported = imports_of(source, "travelbook.knowledge.apps")
     bases = {base for base, _name in imported}
@@ -74,6 +75,6 @@ def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
         "travelbook.jobs",
         "travelbook.knowledge",
     }, bases
-    registered = re.findall(r"l4_job\.register\([^)]*\)", source)
+    registered = re.findall(r"l4_job\.register_maker\([^)]*\)", source)
     assert len(registered) == 1, registered
     assert "registry" in registered[0] and "default_completer" in registered[0]
