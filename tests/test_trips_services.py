@@ -255,7 +255,6 @@ def test_what_is_not_part_of_a_revision_is_named_here():
     every_cap = {name for name in dir(settings) if name.startswith("MAX_")}
     assert set(SETTINGS_NAMES) <= every_cap
     assert every_cap - set(SETTINGS_NAMES) == {
-        "MAX_ART_ATTEMPTS",
         "MAX_ART_CONCURRENCY",
         "MAX_LLM_ATTEMPTS",
         "MAX_LLM_CALLS",

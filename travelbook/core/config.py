@@ -44,7 +44,6 @@ _POSITIVE_CAPS = (
     "MAX_BRANCH_DEPTH",
     "MAX_EXTRA_STEPS",
     "MAX_CLARIFICATIONS",
-    "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
     # Jobs (PR-05): a lease, the attempts of a job, its waits — whole seconds.
     "JOBS_LEASE_SECONDS",

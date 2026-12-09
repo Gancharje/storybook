@@ -327,7 +327,6 @@ MAX_BRANCH_DEPTH = env.int("MAX_BRANCH_DEPTH", default=2)
 MAX_EXTRA_STEPS = env.int("MAX_EXTRA_STEPS", default=10)
 MAX_CLARIFICATIONS = env.int("MAX_CLARIFICATIONS", default=2)
 MAX_BOOK_PAGES = env.int("MAX_BOOK_PAGES", default=80)
-MAX_ART_ATTEMPTS = env.int("MAX_ART_ATTEMPTS", default=2)
 MAX_ART_CONCURRENCY = env.int("MAX_ART_CONCURRENCY", default=2)
 
 # Lane A — PR-04

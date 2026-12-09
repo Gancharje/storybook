@@ -12,15 +12,23 @@ from the provider.
    model profile; and the snapshot prices an image -- a compute-billed model
    only through the operator's ceiling document. A refusal here is an
    ``ApiError`` that fails a job once, never a fallback to another model.
-2. A ``ModelCall`` row is written with the task UUID that names this attempt
+2. The rows of the logical call (the job, the operation and the fingerprint)
+   are read, the way the gateway core reads them: a prepared attempt that
+   may still answer blocks with a retryable ``attempt_underway``; one past
+   its time is of unknown fate and refuses ``outcome_unknown``; two started
+   attempts are the cap and refuse ``attempts_exhausted``.
+3. A ``ModelCall`` row is written with the task UUID that names this attempt
    at the provider from its first byte on; the UUID is written once, and a
    recovery polls it instead of ever submitting another.
-3. The guard reserves the budget under the stage of the block
+4. The guard reserves the budget under the stage of the block
    (``budget.stage``), as for text.
-4. A place among the calls in flight (the limiter, kind ``art``), and then
+5. A place among the calls in flight (the limiter, kind ``art``), and then
    ONE attempt of the transport: the submit and its polls are one attempt;
-   polls are not attempts.
-5. The row is settled with what the provider reported, then the guard is
+   polls are not attempts. A rate limit or an overload before the queue ends
+   the delivery as a retryable refusal with the wait the provider named:
+   asking again is the runner's decision, as a new delivery -- never a
+   second task inside this one.
+6. The row is settled with what the provider reported, then the guard is
    told; the outcome table is in ADR-0051. The picture is decoded and
    validated before anything is stored, and stored in the private store
    under the trip's prefix. No component row is written here: a component
@@ -28,11 +36,11 @@ from the provider.
    picture's record -- the provenance a component will carry -- to its
    caller.
 
-At most two paid attempts per logical call, and only a rejection that is
-known to have run nothing is retried: an overload before the queue, with the
-wait the provider named. Everything else -- a task that was accepted and
-then failed, a deadline that passed, a connection that was lost -- leaves
-the reservation standing and is ended by a person, never by a second task.
+One attempt per delivery; the cap of paid attempts of one logical call is
+the core's own two, counted from the rows. Everything else -- a task that
+was accepted and then failed, a deadline that passed, a connection that was
+lost -- leaves the reservation standing and is ended by a person, never by a
+second task.
 """
 
 from __future__ import annotations
@@ -43,10 +51,10 @@ import hashlib
 import io
 import logging
 import re
-import time
 import traceback
 import warnings
 from dataclasses import dataclass
+from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -62,6 +70,8 @@ from travelbook.gateway.interface import Guard, Image
 from travelbook.gateway.models import UNKNOWN_FATE, ErrorCategory, ModelCall, Status
 from travelbook.gateway.transport import (
     FLUX_AIR,
+    IMAGE_POLL_DEADLINE_SECONDS,
+    IMAGE_SUBMIT_TIMEOUT_SECONDS,
     NOT_RUN,
     PROTOCOL,
     QWEN_AIR,
@@ -71,7 +81,6 @@ from travelbook.gateway.transport import (
     fingerprint,
     image_request_problems,
 )
-from travelbook.jobs import clock
 
 logger = logging.getLogger(__name__)
 
@@ -293,20 +302,31 @@ class _ArtRoad:
         self.limiter = limiter
 
     def _held(self, job_id: str | None):
+        """The place of the ``art`` kind, held for the time one attempt may
+        take: the hold is given back at it even when the worker died."""
         if self.limiter is None:
             from contextlib import nullcontext
 
             return nullcontext()
-        return self.limiter.place("art", job_id=job_id)
+        return self.limiter.place("art", seconds=self._attempt_timeout(), job_id=job_id)
 
-    def _attempts(self) -> int:
-        """How many attempts one logical call may make: at most two
-        (``MAX_ART_ATTEMPTS``, never raised above the cap of the road)."""
-        try:
-            wanted = int(getattr(settings, "MAX_ART_ATTEMPTS", 2))
-        except (TypeError, ValueError):
-            wanted = 2
-        return max(1, min(2, wanted))
+    def _attempt_timeout(self) -> float:
+        """How long one attempt may take: the transport's own submit and
+        poll budget when it names both, else the documented bound of the
+        image road. It is what a limiter place is held for and what the wait
+        of ``attempt_underway`` counts from."""
+        submit = getattr(self.transport, "submit_timeout", None)
+        deadline = getattr(self.transport, "poll_deadline", None)
+        if (
+            isinstance(submit, int | float)
+            and not isinstance(submit, bool)
+            and isinstance(deadline, int | float)
+            and not isinstance(deadline, bool)
+            and submit > 0
+            and deadline > 0
+        ):
+            return float(submit) + float(deadline)
+        return IMAGE_SUBMIT_TIMEOUT_SECONDS + IMAGE_POLL_DEADLINE_SECONDS
 
     def __call__(
         self,
@@ -322,7 +342,9 @@ class _ArtRoad:
     ) -> Artwork:
         """One logical call, in the order of the module docstring. ``trip``
         is the caller's scope: the picture is stored under its id, and the
-        road keeps nothing else of it."""
+        road keeps nothing else of it. One call makes ONE attempt of the
+        transport; asking again is the runner's decision, as a new
+        delivery."""
         if operation not in OPERATIONS:
             raise config.ConfigError(f"the operation {operation!r} makes no image call")
         model, _capability, price = _configured(operation)
@@ -386,98 +408,78 @@ class _ArtRoad:
             },
         )
         snapshots = price.snapshot(model)
+        config_version = config.version()
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
         hashes = tuple(hashlib.sha256(image.data).hexdigest() for image in references)
-        for attempt in range(1, self._attempts() + 1):
-            with self._held(job_id):
-                task_uuid = uuid4() if attempt > 1 else task_uuid
-                call = ModelCall.objects.create(
-                    job_id=job_pk,
-                    operation=operation,
-                    attempt=attempt,
-                    model=model,
-                    request_fingerprint=digest,
-                    prompt_version=version,
-                    config_version=price.version,
-                    price_snapshot=snapshots,
-                    estimated_cost_usd=estimate,
-                    task_uuid=task_uuid,
-                )
-                if self.guard is not None:
-                    try:
-                        self.guard.reserve(call)
-                    except ApiError:
-                        # The guard refused: nothing was asked, nothing owed.
-                        self._end(call, None, Status.FAILED, ErrorCategory.BUDGET, Decimal(0), "")
-                        raise
-                    except Exception as error:
-                        self._end(call, None, Status.FAILED, ErrorCategory.INTERNAL, Decimal(0), "")
-                        self._fault(call, error)
-                        raise
-                draft = draft if attempt == 1 else _redraft(draft, task_uuid)
-                started = timezone.now()
-                ModelCall.objects.filter(pk=call.pk).update(started_at=started)
-                call.started_at = started
+        with self._held(job_id):
+            recovered, attempt = self._previous(
+                operation, digest, job, job_id, width=width, height=height
+            )
+            if recovered is not None:
+                return recovered
+            call = ModelCall.objects.create(
+                job_id=job_pk,
+                operation=operation,
+                attempt=attempt,
+                model=model,
+                request_fingerprint=digest,
+                prompt_version=version,
+                # The configuration a row was estimated under is the digest of
+                # the snapshot file (ruling H), as the completer writes it;
+                # the dated label the snapshot gives itself is kept inside the
+                # price snapshot.
+                config_version=config.version(),
+                price_snapshot=snapshots,
+                estimated_cost_usd=estimate,
+                task_uuid=task_uuid,
+            )
+            if self.guard is not None:
                 try:
-                    response = self.transport.infer_image(draft)
-                except TransportError as error:
-                    if error.category == "rate_limited" and attempt < self._attempts():
-                        # Rejected before anything ran: one attempt is left,
-                        # after the wait the provider named.
-                        self._end(
-                            call,
-                            started,
-                            Status.FAILED,
-                            error.category,
-                            Decimal(0),
-                            error.provider_request_id,
-                        )
-                        _pause(_wait(error.retry_after))
-                        continue
-                    status, owed = _ended(error.category)
-                    self._end(
-                        call, started, status, error.category, owed, error.provider_request_id
-                    )
-                    raise completer.api_error(
-                        error.category, call, retry_after=error.retry_after, job_id=job_id
-                    ) from None
+                    self.guard.reserve(call)
+                except ApiError:
+                    # The guard refused: nothing was asked, nothing owed.
+                    self._end(call, None, Status.FAILED, ErrorCategory.BUDGET, Decimal(0), "")
+                    raise
                 except Exception as error:
-                    # A fault while asking: whether the request left is not known.
+                    self._end(call, None, Status.FAILED, ErrorCategory.INTERNAL, Decimal(0), "")
                     self._fault(call, error)
-                    self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
-                    raise completer.api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
+                    raise
+            started = timezone.now()
+            ModelCall.objects.filter(pk=call.pk).update(started_at=started)
+            call.started_at = started
+            try:
+                response = self.transport.infer_image(draft)
+            except TransportError as error:
+                # One attempt per delivery: whatever the transport said, the
+                # row is settled and the verdict is raised. A rate limit or
+                # an overload before the queue is a retryable refusal with
+                # the wait the provider named; everything of unknown fate is
+                # never retried on its own.
+                status, owed = _ended(error.category)
+                self._end(call, started, status, error.category, owed, error.provider_request_id)
+                raise completer.api_error(
+                    error.category, call, retry_after=error.retry_after, job_id=job_id
+                ) from None
+            except Exception as error:
+                # A fault while asking: whether the request left is not known.
+                self._fault(call, error)
+                self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
+                raise completer.api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
-                actual = (
-                    None
-                    if response.cost_usd is None
-                    else response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
+            actual = (
+                None
+                if response.cost_usd is None
+                else response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
+            )
+            try:
+                picture, facts = read_output(
+                    response.content, width=draft.width, height=draft.height
                 )
-                try:
-                    picture, facts = read_output(
-                        response.content, width=draft.width, height=draft.height
-                    )
-                except _Refused as refused:
-                    # The picture was made and billed; it is refused here and
-                    # stored nowhere. The call stays what it was: succeeded,
-                    # at the cost the provider reported.
-                    self._end(
-                        call,
-                        started,
-                        Status.SUCCEEDED,
-                        "",
-                        actual,
-                        response.provider_request_id,
-                        duration=response.duration_ms,
-                    )
-                    raise _refuse(
-                        INVALID_OUTPUT,
-                        OUTPUT_MESSAGE.format(what=refused),
-                        details={
-                            "model_call_id": str(call.id),
-                            "task_uuid": str(call.task_uuid),
-                        },
-                    ) from None
+            except _Refused as refused:
+                # The picture was made and billed; it is refused here and
+                # stored nowhere. The call stays what it was: succeeded,
+                # at the cost the provider reported.
                 self._end(
                     call,
                     started,
@@ -487,47 +489,168 @@ class _ArtRoad:
                     response.provider_request_id,
                     duration=response.duration_ms,
                 )
-                key = LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", picture, "png")
-                used_seed = response.seed if response.seed is not None else seed
-                provenance = {
-                    "producer": "runware",
-                    "model_call": str(call.id),
-                    "input_hash": digest,
-                    "prompt_version": version,
-                    "model_id": model,
-                    "attempt": str(attempt),
-                }
-                generator = {
-                    "model_call": str(call.id),
-                    "model_id": model,
-                    "config_version": price.version,
-                    "prompt_version": version,
-                    "seed": used_seed,
-                    "style_version": MADE_BY,
-                }
-                return Artwork(
-                    model_call_id=call.id,
-                    task_uuid=call.task_uuid,
-                    model=model,
-                    attempt=attempt,
-                    mode=EDIT if references else TEXT_TO_IMAGE,
-                    label=LABEL,
-                    key=key,
-                    content_hash=hashlib.sha256(picture).hexdigest(),
-                    width=draft.width,
-                    height=draft.height,
-                    alpha_channel=facts["alpha_channel"],
-                    transparent_pixels=facts["transparent_pixels"],
-                    seed=used_seed,
-                    cost_usd=actual,
-                    input_hash=digest,
-                    reference_hashes=hashes,
-                    prompt_version=version,
-                    config_version=price.version,
-                    provenance=provenance,
-                    generator=generator,
+                raise _refuse(
+                    INVALID_OUTPUT,
+                    OUTPUT_MESSAGE.format(what=refused),
+                    details={
+                        "model_call_id": str(call.id),
+                        "task_uuid": str(call.task_uuid),
+                    },
+                ) from None
+            self._end(
+                call,
+                started,
+                Status.SUCCEEDED,
+                "",
+                actual,
+                response.provider_request_id,
+                duration=response.duration_ms,
+            )
+            key = LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", picture, "png")
+            used_seed = response.seed if response.seed is not None else seed
+            provenance = {
+                "producer": "runware",
+                "model_call": str(call.id),
+                "input_hash": digest,
+                "prompt_version": version,
+                "model_id": model,
+                "attempt": str(attempt),
+            }
+            generator = {
+                "model_call": str(call.id),
+                "model_id": model,
+                "config_version": config_version,
+                "prompt_version": version,
+                "seed": used_seed,
+                "style_version": MADE_BY,
+            }
+            return Artwork(
+                model_call_id=call.id,
+                task_uuid=call.task_uuid,
+                model=model,
+                attempt=attempt,
+                mode=EDIT if references else TEXT_TO_IMAGE,
+                label=LABEL,
+                key=key,
+                content_hash=hashlib.sha256(picture).hexdigest(),
+                width=draft.width,
+                height=draft.height,
+                alpha_channel=facts["alpha_channel"],
+                transparent_pixels=facts["transparent_pixels"],
+                seed=used_seed,
+                cost_usd=actual,
+                input_hash=digest,
+                reference_hashes=hashes,
+                prompt_version=version,
+                config_version=config_version,
+                provenance=provenance,
+                generator=generator,
+            )
+
+    def _previous(
+        self, operation: str, digest: str, job: Any, job_id: str | None, *, width: int, height: int
+    ) -> tuple[Artwork | None, int]:
+        """What the rows of the logical call decide for this delivery (ruling
+        1: the cap of paid attempts is counted from the rows, the way the
+        gateway core counts them). Answers ``(an artwork recovered from an
+        earlier attempt, the number of a new row)`` and raises what stands in
+        the way: ``attempt_underway`` while a prepared attempt may still
+        answer, ``outcome_unknown`` past its time, ``attempts_exhausted`` at
+        the cap -- always before anything is written or asked. A row is an
+        attempt when it was started and it is not a refusal before the
+        request ran; a call of no job has no history to count."""
+        if job is None:
+            return None, 1
+        previous = list(
+            ModelCall.objects.filter(
+                job_id=job.id, operation=operation, request_fingerprint=digest
+            ).order_by("created_at", "attempt")
+        )
+        now = timezone.now()
+        timeout = timedelta(seconds=self._attempt_timeout())
+        blocking = [row for row in previous if row.status == Status.PREPARED]
+        if blocking:
+            expired = [
+                row for row in blocking if (row.started_at or row.created_at) + timeout < now
+            ]
+            underway: ModelCall | None = None
+            for row in expired:
+                if row.started_at is None:
+                    # Never started: nothing was sent, nothing can be billed.
+                    # Settled failed at the known cost of 0, the guard told
+                    # as for any end -- and not an attempt. The settlement
+                    # holds to ``started_at IS NULL``: a row that started
+                    # between this read and the statement is not ours to end.
+                    if not self._end(
+                        row,
+                        None,
+                        Status.FAILED,
+                        ErrorCategory.INTERNAL,
+                        Decimal(0),
+                        "",
+                        never_started=True,
+                    ):
+                        underway = row
+                else:
+                    # Sent, never answered, past its time: whether the task
+                    # ran is not known. Settled unknown, its estimate stays
+                    # charged, and the delivery is refused -- no second task
+                    # is ever made for it here.
+                    self._end(row, row.started_at, Status.UNKNOWN, ErrorCategory.TIMEOUT, None, "")
+                    raise completer.api_error("timeout", row, job_id=job_id) from None
+            if underway is not None:
+                fresh = ModelCall.objects.filter(pk=underway.pk).first()
+                moment = (fresh.started_at or fresh.created_at) if fresh else now
+                remaining = (moment + timeout - now).total_seconds()
+                raise ApiError(
+                    completer.ATTEMPT_UNDERWAY,
+                    completer.ATTEMPT_UNDERWAY_MESSAGE,
+                    completer.THROTTLED,
+                    {
+                        "attempt": underway.attempt,
+                        "model_call_id": str(underway.id),
+                        "retry_after_seconds": max(remaining, 0.0),
+                    },
+                    retryable=True,
+                    job_id=job_id,
                 )
-        raise RuntimeError("the art road made no attempt")  # pragma: no cover
+            standing = [row for row in blocking if row not in expired]
+            if standing:
+                # Inside the time: the worker may still answer the row.
+                latest = max((row.started_at or row.created_at) for row in standing)
+                remaining = (latest + timeout - now).total_seconds()
+                holder = max(standing, key=lambda row: row.started_at or row.created_at)
+                raise ApiError(
+                    completer.ATTEMPT_UNDERWAY,
+                    completer.ATTEMPT_UNDERWAY_MESSAGE,
+                    completer.THROTTLED,
+                    {
+                        "attempt": holder.attempt,
+                        "model_call_id": str(holder.id),
+                        "retry_after_seconds": max(remaining, 0.0),
+                    },
+                    retryable=True,
+                    job_id=job_id,
+                )
+        sent = [
+            row
+            for row in previous
+            if row.started_at is not None
+            and not (row.status == Status.FAILED and row.error_category in NOT_RUN)
+        ]
+        if len(sent) >= completer.PAID_ATTEMPTS:
+            # The cap of paid attempts of this logical call is used up: the
+            # road refuses the call itself, so a job fails once and is never
+            # asked again on its own.
+            raise ApiError(
+                completer.ATTEMPTS_EXHAUSTED,
+                completer.ATTEMPTS_EXHAUSTED_MESSAGE,
+                completer.UNPROCESSABLE,
+                {"attempt": len(sent), "model_call_id": str(sent[-1].id)},
+                retryable=False,
+                job_id=job_id,
+            )
+        return None, len(sent) + 1
 
     def _end(
         self,
@@ -539,10 +662,16 @@ class _ArtRoad:
         request_id: str,
         *,
         duration: int | None = None,
-    ) -> None:
-        """The settlement: the row is written field by field, then the guard
-        is told. A succeeded attempt with no cost reported keeps its actual
-        at None: the estimate stays held until a person ends the call."""
+        tell: bool = True,
+        never_started: bool = False,
+    ) -> bool:
+        """The settlement: one statement, then the guard -- written once.
+        The statement holds to the row it saw (``status=prepared``, and with
+        ``never_started`` also ``started_at IS NULL``), so of two ends of one
+        row only the first writes anything and only it tells the guard: money
+        moves once per attempt. It answers whether this end was the one that
+        wrote. A succeeded attempt with no cost reported keeps its actual at
+        None: the estimate stays held until a person ends the call."""
         finished = timezone.now()
         clocked = (
             None if started is None else max(0, int((finished - started).total_seconds() * 1000))
@@ -558,7 +687,34 @@ class _ArtRoad:
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
         }
-        ModelCall.objects.filter(pk=call.pk).update(**fields)
+        holds = {"status": Status.PREPARED}
+        if never_started:
+            holds["started_at__isnull"] = True
+        settled = ModelCall.objects.filter(pk=call.pk, **holds).update(**fields)
+        if not settled and not ModelCall.objects.filter(pk=call.pk).exists():
+            if getattr(call, "reserved_at", None) is None:
+                logger.warning(
+                    "gateway: %s attempt %d has no row and held nothing; the second end "
+                    "wrote nothing",
+                    call.operation,
+                    call.attempt,
+                )
+                return False
+            # The row is gone -- its trip was deleted while the attempt ran.
+            # The fields stand on the instance, where the guard reads them.
+            logger.warning(
+                "gateway: %s attempt %d has no row any more (its trip was deleted); "
+                "the guard settles what it held",
+                call.operation,
+                call.attempt,
+            )
+        elif not settled:
+            logger.warning(
+                "gateway: %s attempt %d was settled already; the second end wrote nothing",
+                call.operation,
+                call.attempt,
+            )
+            return False
         for name, value in fields.items():
             setattr(call, name, value)
         if status == Status.SUCCEEDED:
@@ -578,8 +734,14 @@ class _ArtRoad:
                 category,
                 call.id,
             )
-        if self.guard is not None:
-            self.guard.settle(call, completer.outcome_of(call))
+        if tell and self.guard is not None:
+            try:
+                self.guard.settle(call, completer.outcome_of(call))
+            except BaseException as error:
+                # The guard is told once; its own bookkeeping is not the
+                # attempt's. The settlement above stands.
+                self._fault(call, error)
+        return True
 
     def _fault(self, call: ModelCall, error: BaseException) -> None:
         """A fault of the gateway, for the log: the type and the frames. Not
@@ -593,24 +755,6 @@ class _ArtRoad:
         )
 
 
-def _redraft(request: ImageRequest, task_uuid: UUID) -> ImageRequest:
-    """The request of the second attempt: the same request under the task
-    UUID that names this attempt. The first task was refused before it was
-    queued, so a new task -- and no other -- is the same logical call."""
-    return ImageRequest(
-        model=request.model,
-        task_uuid=task_uuid,
-        positive_prompt=request.positive_prompt,
-        width=request.width,
-        height=request.height,
-        number_results=request.number_results,
-        reference_images=request.reference_images,
-        seed=request.seed,
-        operation=request.operation,
-        fingerprint=request.fingerprint,
-    )
-
-
 def _ended(category: str) -> tuple[str, Decimal | None]:
     """``(status, actual cost)`` of an attempt that gave no picture, as the
     outcome table of ADR-0051 reads. Refused before it ran (a rate limit, a
@@ -622,20 +766,6 @@ def _ended(category: str) -> tuple[str, Decimal | None]:
     if category in UNKNOWN_FATE or category == PROTOCOL:
         return Status.UNKNOWN, None
     return Status.FAILED, Decimal(0) if category in NOT_RUN else None
-
-
-def _wait(retry_after: float | None) -> float:
-    """The seconds before the one attempt that is left: the wait the
-    provider named, with a third of it for jitter, or the road's own short
-    wait when it named none."""
-    base = retry_after if retry_after is not None else 1.0
-    return base + clock.uniform(0, base / 3)
-
-
-def _pause(seconds: float) -> None:
-    """The wait between the attempts of one logical call. A test replaces
-    this; a worker waits the seconds."""
-    time.sleep(seconds)
 
 
 def make_art_caller(

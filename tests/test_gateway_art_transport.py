@@ -11,7 +11,9 @@ A mock here is never live evidence."""
 
 import base64
 import json
+import struct
 import urllib.error
+import zlib
 from decimal import Decimal
 
 import pytest
@@ -38,6 +40,26 @@ QWEN = transport.QWEN_AIR
 FLUX_TASK = "00000000-0000-4000-8000-000000000001"
 QWEN_TASK = "00000000-0000-4000-8000-000000000002"
 OTHER_TASK = "00000000-0000-4000-8000-000000000009"
+
+
+def png_bytes(width: int = 8, height: int = 8) -> bytes:
+    """A real picture made here: a plain square of one colour, as a PNG. The
+    transport reads what a reference's bytes claim, so a stand-in that is not
+    a picture is refused before it travels."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
+
+    row = b"\x00" + bytes((40, 96, 160)) * width
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(row * height))
+        + chunk(b"IEND", b"")
+    )
 
 
 def flux_request(**changes) -> ImageRequest:
@@ -406,7 +428,7 @@ def test_a_flux_side_must_be_a_multiple_of_16_within_the_bounds():
 
 
 def test_flux_takes_at_most_four_references():
-    reference = Image(data=b"png-bytes", media_type="image/png")
+    reference = Image(data=png_bytes(), media_type="image/png")
     assert image_request_problems(flux_request(reference_images=(reference,) * 4)) == []
     problems = image_request_problems(flux_request(reference_images=(reference,) * 5))
     assert any("4 references" in problem for problem in problems)
@@ -428,7 +450,7 @@ def test_a_qwen_side_within_its_bounds_area_and_aspect():
 
 
 def test_qwen_takes_at_most_ten_references():
-    reference = Image(data=b"png-bytes", media_type="image/png")
+    reference = Image(data=png_bytes(), media_type="image/png")
     assert image_request_problems(qwen_request(reference_images=(reference,) * 10)) == []
     problems = image_request_problems(qwen_request(reference_images=(reference,) * 11))
     assert any("10 references" in problem for problem in problems)
