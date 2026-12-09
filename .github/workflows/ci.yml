@@ -657,6 +657,16 @@ jobs:
         run: |
           set -euo pipefail
           compose=(docker compose --file compose.production.yaml --env-file "$TRAVELBOOK_ENV_FILE")
+          # The release that runs now, read from the state file and exported
+          # BEFORE the first compose call of this step: compose.production.yaml
+          # interpolates ${TRAVELBOOK_IMAGE:?} for EVERY command, an export of
+          # an earlier step does not reach this one, and the ps below died on
+          # the interpolation before it ever looked at web (found by the
+          # sixth round). One value for the whole step: the ps asks with it,
+          # the scripts of deploy/ keep a default of their own, and the
+          # rehearsal at the end brings the stack back on this release.
+          current="$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
+          export TRAVELBOOK_IMAGE="$current"
           # The lock of the runs of deploy/, held here deterministically: the
           # second review found a timing race in polling for the capture's
           # stop of web -- between "web is stopped" and the watchdog's turn
@@ -677,10 +687,9 @@ jobs:
           # The same rehearsal, under the lock the backup takes itself: the
           # capture stops the application, the set is sealed afterwards, and
           # the stack comes back on the release that is current.
-          current="$(awk -F= '/^IMAGE_ID=/{print $2; exit}' "$TRAVELBOOK_STATE_DIR/current")"
           bash deploy/backup.sh --capture-only > "$RUNNER_TEMP/capture" 2>&1
           bash deploy/backup.sh --finalize "$(tail -n 1 "$RUNNER_TEMP/capture")" --no-copy
-          TRAVELBOOK_IMAGE="$current" "${compose[@]}" up --detach --wait --wait-timeout 240
+          "${compose[@]}" up --detach --wait --wait-timeout 240
       - name: The watchdog finds nothing to do on a healthy stack
         run: |
           bash deploy/watchdog.sh

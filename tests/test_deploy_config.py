@@ -3634,6 +3634,32 @@ def test_the_smoke_watchdog_step_holds_the_lock_deterministically():
     assert "sleep 1" not in run
 
 
+def test_every_smoke_step_defines_the_image_before_its_compose_calls():
+    """Ruling V2 (the sixth round, run 48395233814): the step ``The watchdog
+    holds itself back while a run holds the lock`` called
+    ``docker compose … ps`` with ``TRAVELBOOK_IMAGE`` unset in its own shell
+    -- an earlier step had exported it, and a step's exports do not reach
+    the next step -- while compose.production.yaml interpolates
+    ``${TRAVELBOOK_IMAGE:?…}`` for EVERY command. The step died on the
+    interpolation before ``ps`` ever looked at web. In the style of the
+    runbook's test for a command that cannot run (Y7): every step of the
+    smoke job must hold the variable in its OWN shell before its first
+    compose call -- an ``export`` at the top, or the value prefixed on the
+    call itself. The scripts of deploy/ need nothing here: they keep a
+    default of their own (deploy/common.sh)."""
+    invocation = re.compile(r'"\$\{(?:compose|stack)\[@\]\}"|^\s*docker compose\b')
+    for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]:
+        defined = False
+        for line in step.get("run", "").splitlines():
+            if re.match(r"\s*(?:export\s+)?TRAVELBOOK_IMAGE=", line):
+                defined = True
+            if invocation.search(line) and not defined:
+                pytest.fail(
+                    "the step '%s' calls compose without TRAVELBOOK_IMAGE"
+                    " in its own shell: %s" % (step.get("name", "?"), line)
+                )
+
+
 def test_the_stat_stand_in_uses_the_stat_of_this_host():
     """Ruling S16: the stand-ins for ``stat`` handed everything else to a
     path only some hosts have; the stat of THIS host is what ``shutil.which``
