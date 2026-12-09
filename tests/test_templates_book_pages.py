@@ -431,11 +431,37 @@ def test_a_book_page_slot_carries_the_discipline_of_its_kind(template_id):
 
 @pytest.mark.parametrize("template_id", BOOK_IDS)
 def test_a_required_book_page_slot_is_in_every_variant(template_id):
+    """A required slot of a book page is in every variant -- the label
+    slots excepted, by the merge ruling MG2: a label rides its host, so a
+    required label is in exactly the variants that carry one of the
+    generated slots it sits over (S08's scene_label is in the scene
+    variant alone; the photo variant has nothing for it to label)."""
     template = library.template(template_id)
     for page in template.pages:
         for slot in page.slots:
-            everywhere = all(slot.id in variant.slots for variant in template.variants)
-            assert slot.required is (not template.variants or everywhere)
+            if slot.owned:
+                hosts = {
+                    other.id
+                    for other in page.slots
+                    if other is not slot
+                    and other.rect.overlaps(slot.rect)
+                    and other.pairs
+                    and all(
+                        catalog_rules.rule(pair_type).production == "generated"
+                        for pair_type, _ in other.pairs
+                    )
+                }
+                demanded = {
+                    variant.id for variant in template.variants if hosts & set(variant.slots)
+                }
+                assert all(
+                    slot.id in variant.slots
+                    for variant in template.variants
+                    if variant.id in demanded
+                ), (template.id, slot.id)
+            else:
+                everywhere = all(slot.id in variant.slots for variant in template.variants)
+                assert slot.required is (not template.variants or everywhere)
 
 
 # -- the coverage rule: 39 types, conditional on their provider -------------
@@ -1325,7 +1351,7 @@ _EXPECTED_BOOK_PRODUCED = {
             "context": _EMPTY,
             "context_label": _CAPTION,
         },
-        "scene": {"title": _TITLE, "story": ("T07",), "scene": _EMPTY, "scene_label": ("T04",)},
+        "scene": {"title": _TITLE, "story": ("T07",), "scene": _EMPTY, "scene_label": _EMPTY},
     },
     "I02P": {
         "chart_note": {

@@ -1254,6 +1254,10 @@ what is left to later pull requests.
    slot that names a fit or a dpi (a raster or a vector slot), refuses a
    label sitting over anything but a generated slot, and measures both
    texts with `fits()`, refusing the label when one of them does not sit.
+   The over-generated rule holds PER VARIANT (the merge ruling of PR-24
+   into PR-25): a label's hosts and strangers are the slots of the
+   variants that carry it, never all the slots of the page -- a slot that
+   is only an alternate on the page is no stranger.
    The closure of a variant runs both ways: a variant that carries the
    generated slot a label sits over carries the label, and a label is never
    carried without its slot; a label may live in no variant when its slot

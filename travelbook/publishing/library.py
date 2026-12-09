@@ -1042,7 +1042,15 @@ def _template_problems(
                     ]
                     hosts = tuple(other.id for other in overlapping if _is_generated(other))
                     strangers = [other.id for other in overlapping if not _is_generated(other)]
-                    if strangers or not hosts:
+                    # the label rule holds per variant (the merge ruling MG2;
+                    # ADR-0053): with declared variants the strangers are
+                    # judged among the slots of the VARIANTS that carry the
+                    # label -- a slot that is only an alternate on the page
+                    # (S08's `context` against `scene`) is no stranger. The
+                    # page where no variant is declared is the one implicit
+                    # variant, so the check stays here for it; a label over
+                    # nothing generated at all is refused either way.
+                    if not found.variants and (strangers or not hosts):
                         refuse(
                             "label_not_over_generated",
                             at,
@@ -1052,6 +1060,12 @@ def _template_problems(
                                 if strangers
                                 else "nothing generated"
                             ),
+                        )
+                    elif not hosts:
+                        refuse(
+                            "label_not_over_generated",
+                            at,
+                            f"the owned slot {slot.id!r} sits over nothing generated",
                         )
                     label_hosts[slot.id] = hosts
                     if slot.style is not None and slot.style in style_tokens:
@@ -1322,6 +1336,24 @@ def _template_problems(
                                     f"the variant {variant.id!r} carries the label "
                                     f"{slot.id!r} without the generated slot {host!r} it labels",
                                 )
+                        # the label rule per variant (the merge ruling MG2):
+                        # the strangers are the non-generated slots of THIS
+                        # variant, never the page's other alternates
+                        strangers = [
+                            other.id
+                            for other in page.slots
+                            if other.id in chosen
+                            and other is not slot
+                            and other.rect.overlaps(slot.rect)
+                            and not _is_generated(other)
+                        ]
+                        if strangers:
+                            refuse(
+                                "label_not_over_generated",
+                                variant_at,
+                                f"the variant {variant.id!r} carries the label "
+                                f"{slot.id!r} over {strangers[0]!r}, which is not generated",
+                            )
                     elif any(host in chosen for host in hosts):
                         refuse(
                             "missing_required_slot",

@@ -194,20 +194,13 @@
             132,
             14
           ],
-          "accepted_pairs": [
-            [
-              "T04",
-              "caption"
-            ]
-          ],
-          "required": false,
+          "required": true,
           "z_index": 11,
           "style": "small",
           "label": {
             "ru": "Сцена восстановлена как иллюстрация",
             "en": "Scene recreated as an illustration"
-          },
-          "same_subject_as": "scene"
+          }
         }
       ]
     }

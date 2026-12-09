@@ -1,0 +1,98 @@
+{
+  "version": "2",
+  "id": "F90",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a label over a non-generated slot of its OWN variant is refused (label_not_over_generated), though the same photo is only an alternate on the page.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "scene",
+          "rect_mm": [
+            14,
+            50,
+            100,
+            100
+          ],
+          "accepted_pairs": [
+            [
+              "V08",
+              "scene"
+            ]
+          ],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "scene_label",
+            "context"
+          ]
+        },
+        {
+          "id": "context",
+          "rect_mm": [
+            14,
+            90,
+            100,
+            80
+          ],
+          "accepted_pairs": [
+            [
+              "V01",
+              "context"
+            ]
+          ],
+          "required": false,
+          "z_index": 9,
+          "fit": "cover",
+          "min_dpi": 300,
+          "permits_overlap_with": [
+            "scene_label",
+            "scene"
+          ]
+        },
+        {
+          "id": "scene_label",
+          "rect_mm": [
+            14,
+            140,
+            100,
+            14
+          ],
+          "required": true,
+          "z_index": 11,
+          "style": "small",
+          "label": {
+            "ru": "Сцена восстановлена как иллюстрация",
+            "en": "Scene recreated as an illustration"
+          }
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "scene_choice",
+      "slots": [
+        "scene",
+        "scene_label"
+      ]
+    },
+    {
+      "id": "photo_choice",
+      "slots": [
+        "context",
+        "scene",
+        "scene_label"
+      ]
+    }
+  ]
+}

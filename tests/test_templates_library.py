@@ -854,6 +854,25 @@ def test_the_label_closure_runs_both_ways():
     assert codes == ["missing_required_slot", "variant_dangling_target"]
 
 
+def test_the_label_rule_holds_per_variant_of_the_label():
+    """The merge ruling MG2: a labelled slot's hosts and strangers are the
+    slots of the VARIANTS that carry it, never all the slots of the page.
+    A label over a non-generated slot of its own variant is refused; a
+    non-generated slot that is only an alternate on the page (S08's
+    `context` against `scene`) is no stranger, and the spread loads. The
+    label sits over the same rect on both variants here, so the page-level
+    view alone cannot tell the two cases apart."""
+    assert codes_of(FIXTURES / "case_label_alternate.json") == ["label_not_over_generated"]
+    template = library.template("S08")
+    label = template.slot("scene_label", page=1)
+    context = template.slot("context", page=1)
+    assert label.owned is True
+    assert label.rect.overlaps(context.rect)  # the page-level stranger
+    assert library.problems() == ()  # and yet the spread loads
+    scene_variant = template.variant_slots("scene", page=1)
+    assert sorted(slot.id for slot in scene_variant) == ["scene", "scene_label"]
+
+
 def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
     path = FIXTURES / "case_label_closure_positive.json"
     assert library.problems([path]) == ()
@@ -1050,11 +1069,11 @@ REFUSED_CASES = (
     ("memory_swapped", "memory_subject_conflict"),
     ("label_on_raster", "label_not_text"),
     ("label_over_photo", "label_not_over_generated"),
+    ("label_alternate", "label_not_over_generated"),
     ("label_too_long", "label_does_not_fit"),
     ("empty_variant", "empty_variant"),
     ("style_on_raster", "wrong_kind_member"),
     ("dpi_on_text", "wrong_kind_member"),
-
 )
 
 # Codes whose one test stands outside the table, with the test that covers them.
@@ -1599,7 +1618,7 @@ GOLDEN_PAIRS = {
     ("S08", "context"): (("V01", "context"),),
     ("S08", "context_label"): CAPTION_PAIRS,
     ("S08", "scene"): (("V08", "scene"),),
-    ("S08", "scene_label"): (("T04", "caption"),),
+    ("S08", "scene_label"): (),
     ("I02P", "title"): TITLE_PAIRS,
     ("I02P", "chart"): (("I04", "number"), ("I07", "chart"), ("I09", "comparison")),
     ("I02P", "note"): (("T05", "impression"), ("T02", "intro")),
@@ -1696,7 +1715,6 @@ GOLDEN_BINDINGS = {
     # The authored bindings of PR-25's pages, in the same complete table.
     ("S07", "character_cap"): ("character", (), None, None),
     ("S08", "context_label"): ("context", (), None, None),
-    ("S08", "scene_label"): ("scene", (), None, None),
     ("I02P", "note"): ("chart", (), None, None),
     ("I03P", "source_cap"): ("source", (), None, None),
     ("I03P", "palette_note"): ("source", (), None, None),
