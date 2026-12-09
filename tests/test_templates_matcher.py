@@ -56,7 +56,8 @@ from reportlab.pdfbase import pdfmetrics
 from tests.test_templates_library import ALL_IDS, BOOK_IDS, NEW_IDS
 from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.decor.library import DECORS
-from travelbook.artwork.graphics.base import Slot
+from travelbook.artwork.graphics import callout_budget
+from travelbook.artwork.graphics.base import Refusal, Slot
 from travelbook.artwork.graphics.renderers import render_family
 from travelbook.catalog import registry
 from travelbook.publishing import capacity, library, matcher
@@ -212,7 +213,7 @@ def test_the_pinned_face_is_measured_without_the_name_registry(monkeypatch):
 
 def test_the_callout_budget_is_the_fact_the_reviews_recorded():
     """I05 at 100 x 24 takes two lines, 44 characters -- the renderer's own
-    estimate, which the matcher mirrors."""
+    estimate, which the matcher takes from ``callout_budget``."""
     slot = library.template("I03P").find_slot("callout")
     assert (slot.rect.w, slot.rect.h) == (100.0, 24.0)
     assert matcher.callout_text_budget(slot) == (22, 2)
@@ -221,24 +222,51 @@ def test_the_callout_budget_is_the_fact_the_reviews_recorded():
 
 
 def test_the_callout_budget_is_pinned_against_the_renderer_itself():
-    """The mirror is compared with PR-21's callout at the authored size: what
-    the renderer lays in two lines the matcher accepts; what it lays in three
-    -- its own gate checks the slot, not the box -- the matcher refuses."""
+    """What the matcher takes from the renderer is pinned against the
+    renderer's drawing at the authored size: a note of the budget the
+    renderer lays in two texts and the matcher accepts; a note past the
+    budget the renderer refuses (``does_not_fit`` -- the final renderer
+    checks its box, the K7 6 finding superseded by PR-25's catch-up) and
+    the matcher refuses before anything is scheduled. The pin is prose: a
+    run of one letter is wider than the style's prose the budget's unit
+    counts, so the earlier synthetic run of ``a``s is not the budget's
+    measure."""
+    note = "Вода была холоднее всякого воображения."
     request = SimpleNamespace(
-        payload={"subject_ref": "asset:a1", "text": "a" * 44, "claim_ref": "claim:c1"},
+        payload={"subject_ref": "asset:a1", "text": note, "claim_ref": "claim:c1"},
         subject_ref="asset:a1",
     )
     drawn = render_family("I05", request, Slot(100.0, 24.0, "asset:a1"), None)
     assert len(drawn.texts) == 2
     slot = library.template("I03P").find_slot("callout")
-    assert matcher.callout_fits(slot, "a" * 44) is True
+    assert matcher.callout_fits(slot, note) is True
+    past = note + " Вода была холоднее."
     long_request = SimpleNamespace(
-        payload={"subject_ref": "asset:a1", "text": "a" * 45, "claim_ref": "claim:c1"},
+        payload={"subject_ref": "asset:a1", "text": past, "claim_ref": "claim:c1"},
         subject_ref="asset:a1",
     )
-    laid_out = render_family("I05", long_request, Slot(100.0, 24.0, "asset:a1"), None)
-    assert len(laid_out.texts) == 3  # the renderer draws it; the box holds two lines
-    assert matcher.callout_fits(slot, "a" * 45) is False
+    with pytest.raises(Refusal):
+        render_family("I05", long_request, Slot(100.0, 24.0, "asset:a1"), None)
+    assert matcher.callout_fits(slot, past) is False
+
+
+def test_the_matcher_takes_the_renderer_budget_whole():
+    """The budget is ``artwork.graphics.callout_budget`` taken whole, not a
+    mirror kept beside it: at a second size the old mirror's coarse
+    per-letter count answered one character more a line than the renderer's
+    measured prose unit (47 against 46 at 200 x 48), and the module defines
+    no private callout numbers of its own."""
+    big = library.Slot(
+        id="call",
+        rect=Rect(0.0, 0.0, 200.0, 48.0),
+        pairs=(("callout", "I05"),),
+        required=False,
+        z_index=0,
+    )
+    budget = callout_budget(big.rect.w, big.rect.h)
+    assert budget.lines >= 1 and budget.chars > budget.lines
+    assert matcher.callout_text_budget(big) == (budget.chars // budget.lines, budget.lines)
+    assert [name for name in vars(matcher) if name.startswith("_CALLOUT")] == []
 
 
 def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():

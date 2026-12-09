@@ -98,6 +98,7 @@ from travelbook.artwork.capabilities import Profile
 from travelbook.artwork.capabilities import current as current_profile
 from travelbook.artwork.decor import library as decor_library
 from travelbook.artwork.decor.placement import placement as decor_placement
+from travelbook.artwork.graphics import callout_budget
 from travelbook.artwork.graphics.base import Refusal
 from travelbook.artwork.graphics.base import Slot as ArtSlot
 from travelbook.catalog import registry
@@ -412,33 +413,29 @@ def text_fits(slot: library.Slot, token: str, text: str) -> tuple[bool, str | No
 
 
 # ---------------------------------------------------------------------------
-# The callout's text budget (the renderer's own estimate, mirrored)
+# The callout's text budget
 
 # The callout renderer of PR-21 lays its text in a box on the right of its
-# slot; the shares and the cap below are that renderer's own numbers, mirrored
-# here so a ready callout is judged before it is scheduled: the renderer
+# slot; ``artwork.graphics.callout_budget`` is that renderer's own estimate
+# of what the box holds, and the matcher takes it whole -- no second copy of
+# the renderer's numbers stands here (the ruling of PR-21's review v2,
+# item 2). It is consulted before a ready callout is scheduled: the renderer
 # checks its slot, not its box, and three drawn lines at the authored
 # 100 x 24 size run outside the box without a refusal (K7 6 of the third
-# review of PR-25). The matcher's tests pin the mirror against the renderer
-# itself.
-_CALLOUT_BOX_W = 0.54  # the share of the slot's width the text box takes
-_CALLOUT_BOX_H = 0.64  # the share of the slot's height the text box takes
-_CALLOUT_MARGIN = 2.0  # millimetres between the box and the slot's edge
-_CALLOUT_PAD = 3.0  # millimetres of padding the wrap keeps inside the box
-_CALLOUT_SIZE_CAP_MM = 4.2  # the largest type the callout sets
-_CALLOUT_TYPE = "I05"
+# review of PR-25). The matcher's tests pin the taken numbers against the
+# renderer's drawing itself.
 
 
 def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
     """The characters per line and the lines the callout holds in ``slot``:
-    the renderer's own estimate (``LETTER``), so a text the matcher accepts
-    is a text the renderer lays inside its box. At the authored 100 x 24
-    size: 22 characters, two lines."""
-    box_w = slot.rect.w * _CALLOUT_BOX_W - _CALLOUT_MARGIN
-    box_h = slot.rect.h * _CALLOUT_BOX_H
-    size = min(box_h / 3.5, _CALLOUT_SIZE_CAP_MM)
-    per_line = max(1, int((box_w - _CALLOUT_PAD) / (size * LETTER)))
-    return per_line, int(box_h // (size * 1.3))
+    the renderer's own budget (``artwork.graphics.callout_budget``), so a
+    text the matcher accepts is a text the renderer lays inside its box.
+    At the authored 100 x 24 size: 22 characters, two lines. A box too small
+    for the type holds nothing, and the budget says so."""
+    budget = callout_budget(slot.rect.w, slot.rect.h)
+    if budget.lines <= 0 or budget.chars <= 0:
+        return 0, 0
+    return budget.chars // budget.lines, budget.lines
 
 
 def _callout_lines(text: str, per_line: int) -> int:
@@ -468,6 +465,8 @@ def callout_fits(slot: library.Slot, text: str) -> bool:
     lines of 22 characters at the authored 100 x 24 size -- the bound the
     review recorded for this module."""
     per_line, max_lines = callout_text_budget(slot)
+    if max_lines <= 0:
+        return False
     return _callout_lines(text, per_line) <= max_lines
 
 
@@ -858,7 +857,7 @@ def _feasible(
         if production != "vector":
             return False
         if (
-            candidate.type == _CALLOUT_TYPE
+            candidate.type == "I05"
             and candidate.text is not None
             and not callout_fits(slot, candidate.text)
         ):
