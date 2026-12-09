@@ -336,9 +336,10 @@ def test_a_lost_lease_stops_the_run(monkeypatch, book):
 
 
 def test_a_lost_lease_writes_nothing_a_checkpoint_kept(book, monkeypatch):
-    """The lease is honoured before every write as well (N3): a worker that
-    lost it writes nothing -- not even what a checkpoint of an earlier attempt
-    already paid for; that answer waits for the worker that holds the job."""
+    """The lease is honoured before every write as well (N3): the run's first
+    ask finds the lease held, and the ask before the write finds it lost --
+    the checkpointed answer an earlier attempt paid for is not written by the
+    worker that lost the lease; it waits for the worker that holds the job."""
     mine.walked(book)
     payload = mine.payload_of(book)
     gateway = Gateway(mine.response())
@@ -354,11 +355,21 @@ def test_a_lost_lease_writes_nothing_a_checkpoint_kept(book, monkeypatch):
     kept = (row.result or {}).get("answers", {})
     assert kept and gateway.calls == 1
     before = mine.counts(book.trip)
-    monkeypatch.setattr(jobs, "lease_is_ours", lambda job: False)
+    asked = {"n": 0}
+
+    def lease(job):
+        asked["n"] += 1
+        # The lease held while the run began and was lost at the ask before
+        # the write.
+        return asked["n"] <= 1
+
+    monkeypatch.setattr(jobs, "lease_is_ours", lease)
     result = l4_job.make_handler(Gateway(mine.response()), model_id=mine.MODEL)(
         mine.Job(trip=book.trip, payload=payload, revision=book.trip.current_revision).backed(row)
     )
+    assert asked["n"] == 2, "the lease was asked before the run and before the write"
     assert result.get("stopped") == "lease_lost"
+    assert result["asked"] is True and result["extractions"] == []
     assert mine.counts(book.trip) == before
 
 
