@@ -948,10 +948,13 @@ def resolve(
     freezes spending, as after any call. The call's row is written with the
     figure, and a decision is written with who ran it, when and why.
 
-    A call is resolved once (ruling M1). On a succeeded call -- settled at
-    its cost already -- the figure is written on the row and no money moves;
-    a second resolve of the same call raises ``LookupError`` and moves
-    nothing."""
+    A call is resolved once (ruling M1): a second resolve of the same call
+    raises ``LookupError`` and moves nothing. A succeeded call the ledger
+    settled at a known cost is refused as well: the money stands as it
+    settled, and nothing is written (ruling V2 of the second review). One
+    that succeeded without a cost the ledger ever learned is ended at the
+    person's figure: the figure is written on the row and the hold becomes
+    spent; nothing else of the row changes."""
     with transaction.atomic():
         row = _locked()
         try:
@@ -978,22 +981,12 @@ def resolve(
             raise LookupError("The call holds nothing to resolve: nothing was reserved for it.")
         actual = None if actual_usd is None else Decimal(actual_usd).quantize(CENTS)
         if call.status == Status.SUCCEEDED and call.actual_cost_usd is not None:
-            # Settled at a known cost: the person's figure is written on the
-            # row (of the provider, beside what the usage priced out at),
-            # and the money stands as it settled.
-            decision = BudgetDecision.objects.create(
-                command=Decision.RESOLVED_AT_FIGURE
-                if actual is not None
-                else Decision.RESOLVED_UNCHARGED,
-                model_call_id=call.id,
-                amount_usd=actual,
-                reason=reason,
-                actor=actor,
+            # (ruling V2 of the second review) Settled at a known cost: the
+            # money stands as it settled. A person's figure beside it would
+            # say one thing and the ledger another.
+            raise LookupError(
+                "The call succeeded and its cost is settled: nothing is resolved, the money stands."
             )
-            ModelCall.objects.filter(pk=call.id).update(
-                actual_cost_usd=ZERO if actual is None else actual
-            )
-            return decision, row
         if reservation.settled and call.actual_cost_usd is not None:
             raise LookupError("The call holds nothing to resolve: its cost is settled.")
         decision = BudgetDecision.objects.create(
@@ -1014,6 +1007,11 @@ def resolve(
                 "actual_cost_usd": actual if actual is not None else 0,
                 "finished_at": call.finished_at or timezone.now(),
             }
+        else:
+            # (ruling V2 of the second review) A succeeded call without a
+            # cost the ledger ever learned: the person's figure is written
+            # on the row, and nothing else of it changes.
+            write = {"actual_cost_usd": ZERO if actual is None else actual}
         _settle(
             row,
             reservation,

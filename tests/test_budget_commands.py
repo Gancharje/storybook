@@ -395,29 +395,52 @@ def test_resolve_refuses_what_is_not_a_decision_and_changes_nothing(caps):
     assert (kept.status, kept.actual_cost_usd) == ("unknown", None)
 
 
-def test_resolve_writes_the_figure_on_a_succeeded_call_once(caps):
-    """(M1) A succeeded call was settled at its cost: the person's figure is
-    written on the row, the money stands, and a second resolve is refused."""
+def test_resolve_refuses_a_succeeded_call_settled_at_its_cost_and_ends_one_without_it(caps):
+    """(ruling of the second review, V2; was M1's own case) A succeeded call
+    the ledger settled at a known cost is refused: the money stands as it
+    settled, and nothing is written. A succeeded call whose cost stayed
+    unknown is ended at the person's figure: the figure is written on the
+    row, the hold becomes spent, nothing else of the row changes, and a
+    second resolve is refused."""
     scenario()
     succeeded = ModelCall.objects.get(provider_request_id="req_a")
     before = money_of(budget.current())
+    with pytest.raises(CommandError, match="succeeded"):
+        run(
+            "budget_resolve",
+            str(succeeded.id),
+            "--actual-usd",
+            "0.001",
+            "--reason",
+            "Console figure",
+        )
+    assert BudgetDecision.objects.count() == 0
+    assert money_of(budget.current()) == before
+    assert ModelCall.objects.get(pk=succeeded.pk).actual_cost_usd == D("0.0008")
 
-    out = run(
-        "budget_resolve", str(succeeded.id), "--actual-usd", "0.001", "--reason", "Console figure"
-    )
+    # A succeeded call whose cost the ledger never learned: settled unknown.
+    guard = budget.BudgetGuard()
+    held_unknown = budget.current().unknown_usd  # the scenario's own timeout stays held
+    call = row(request_fingerprint="3" * 64)
+    guard.reserve(call)
+    end(guard, call, status="succeeded", actual=None, tokens=(100, 10, None))
+    assert budget.current().unknown_usd == held_unknown + budget.reserved_amount(D("0.10000000"))
 
-    assert f"resolved {succeeded.id} at 0.00100000" in out
-    kept = ModelCall.objects.get(pk=succeeded.pk)
+    out = run("budget_resolve", str(call.id), "--actual-usd", "0.002", "--reason", "Console figure")
+
+    assert f"resolved {call.id} at 0.00200000" in out
+    kept = ModelCall.objects.get(pk=call.pk)
     assert (kept.status, kept.error_category, kept.actual_cost_usd) == (
         "succeeded",
         "",
-        D("0.001"),
+        D("0.002"),
     )
-    assert money_of(budget.current()) == before
+    assert budget.current().unknown_usd == held_unknown  # the scenario's own stays held
+    assert budget.current().spent_usd == before[0] + D("0.002")
     with pytest.raises(CommandError, match="already"):
-        run("budget_resolve", str(succeeded.id), "--actual-usd", "0.002", "--reason", "again")
+        run("budget_resolve", str(call.id), "--actual-usd", "0.003", "--reason", "again")
     assert BudgetDecision.objects.count() == 1
-    assert ModelCall.objects.get(pk=succeeded.pk).actual_cost_usd == D("0.001")
+    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == D("0.002")
 
 
 def test_resolve_above_the_estimate_freezes_and_says_so(caps):
