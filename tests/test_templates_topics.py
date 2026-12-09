@@ -21,6 +21,7 @@ PR-20) and the generated types of PR-22 (V02, V03, V04 among them).
 """
 
 import re
+from itertools import pairwise
 
 import pytest
 
@@ -836,11 +837,48 @@ def geometry_signature(slots):
     )
 
 
+# The bound of the amended D2, square millimetres: a pure-subset choice
+# stays a distinct usable layout while the area it leaves uncovered is at
+# most this. Its origin: the largest block a template of this library omits
+# by design is A07's meta block in `no_meta` -- 52 x 20 mm = 1,040 mm2 --
+# and the bound is that block rounded up to a 60 x 20 one.
+UNCOVERED_AREA_BOUND_MM2 = 1200.0
+
+
+def uncovered_area(larger_slots, smaller_slots):
+    """The 2D area the larger choice's slots cover and the smaller choice's
+    do not: the union of the other variant's slots minus this variant's
+    slots, in square millimetres (the amended D2). Exact: the cells between
+    the larger choice's slot edges are counted whole, and a cell centre can
+    only sit strictly inside or strictly outside a rectangle."""
+    big = [slot.rect for slot in larger_slots]
+    small = [slot.rect for slot in smaller_slots]
+    xs = sorted({value for rect in big for value in (rect.x, rect.right)})
+    ys = sorted({value for rect in big for value in (rect.y, rect.bottom)})
+    found = 0.0
+    for x0, x1 in pairwise(xs):
+        for y0, y1 in pairwise(ys):
+            middle_x, middle_y = (x0 + x1) / 2, (y0 + y1) / 2
+            in_big = any(
+                rect.x <= middle_x <= rect.right and rect.y <= middle_y <= rect.bottom
+                for rect in big
+            )
+            in_small = any(
+                rect.x <= middle_x <= rect.right and rect.y <= middle_y <= rect.bottom
+                for rect in small
+            )
+            if in_big and not in_small:
+                found += (x1 - x0) * (y1 - y0)
+    return found
+
+
 def distinctness_problems(records):
     """The distinctness rule of PR-24 over the given records: no two choices
-    of one record share a geometry, and a choice that is a pure removal of
-    another one must fill the vertical area of what it omits (a subset that
-    leaves the omitted band uncovered pads the count and is refused)."""
+    of one record share a geometry, and a pure-subset choice is not a
+    distinct usable layout when the area it leaves uncovered is large (the
+    amended D2). The uncovered area is measured in 2D -- the union of the
+    other choice's slots minus this choice's slots -- and the message names
+    the variant, that area and the bound."""
     found = []
     for template in records:
         signatures = {}
@@ -861,15 +899,16 @@ def distinctness_problems(records):
                 )
                 if smaller is None:
                     continue
-                # a pure removal: the omitted bands must still be covered by
-                # the smaller choice's own slots
-                larger_slots = template.variant_slots(larger)
-                smaller_slots = template.variant_slots(smaller)
-                covered = sorted((slot.rect.y, slot.rect.bottom) for slot in smaller_slots)
-                removed = [slot.rect for slot in larger_slots if slot not in smaller_slots]
-                for rect in removed:
-                    if not any(low <= rect.y and rect.bottom <= high for low, high in covered):
-                        found.append((template.id, smaller, larger, rect.y))
+                # a pure-subset choice is a distinct usable layout only while
+                # what it leaves uncovered is at most the bound: the union of
+                # the other choice's slots minus this choice's, in 2D
+                uncovered = uncovered_area(
+                    template.variant_slots(larger), template.variant_slots(smaller)
+                )
+                if uncovered > UNCOVERED_AREA_BOUND_MM2:
+                    found.append(
+                        (template.id, smaller, larger, uncovered, UNCOVERED_AREA_BOUND_MM2)
+                    )
     return found
 
 
@@ -913,3 +952,86 @@ def test_a_subset_variant_of_a05_is_rejected_by_the_distinctness_rule(tmp_path):
     assert library.problems([path]) == ()  # the loader alone would take it
     found = distinctness_problems(library.load([path]).templates.values())
     assert found and found[0][0] == "F81" and "bare" in found[0], found
+
+
+def test_a_variant_that_leaves_a_blank_column_is_not_a_distinct_layout(tmp_path):
+    """D2, the mutation: a variant whose slots leave a blank column is not a
+    distinct usable layout. A04 `bare` -- title, impression and hero --
+    leaves the column beside the hero that d1 and d1_caption fill in `full`;
+    the union of `full`'s slots minus `bare`'s is 4,512 mm2, over the bound,
+    and the rule's message names the variant, that area and the bound."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "A04.json").read_bytes())
+    document["id"] = "F87"
+    document["description"] = "SYNTHETIC TEST ONLY: A04 with a blank-column variant."
+    for slot in document["pages"][0]["slots"]:
+        slot["required"] = False  # the loader refuses a variant of required slots
+    document["variants"] = [
+        {"id": "bare", "slots": ["title", "impression", "hero"]},
+        {"id": "full", "slots": ["title", "impression", "hero", "d1", "d1_caption"]},
+    ]
+    path = tmp_path / "blank_column_a04.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()  # the loader alone would take it
+    found = distinctness_problems(library.load([path]).templates.values())
+    assert found and found[0][0] == "F87" and "bare" in found[0], found
+    assert found[0][3] == 4512.0 and found[0][4] == UNCOVERED_AREA_BOUND_MM2, found
+
+
+def test_no_meta_leaves_the_block_at_most_and_stays_a_distinct_layout():
+    """D2, the bound's own case: A07's `no_meta` omits the meta block,
+    52 x 20 mm = 1,040 mm2 of the `with_meta` area -- at most the bound, a
+    block the library omits by design -- so it stays a distinct usable
+    layout, and the rule finds nothing over the real library."""
+    template = library.template("A07")
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1040.0
+    )
+    assert UNCOVERED_AREA_BOUND_MM2 >= 1040.0  # the block is at most the bound
+    assert distinctness_problems([template]) == []
+
+
+def _a07_with_meta_rect(tmp_path, template_id, rect):
+    """A copy of A07 whose meta slot carries the given rect; the variants
+    stay `with_meta`/`no_meta`, so the copy is a pure-subset pair whose
+    uncovered area is exactly the meta block's own."""
+    import json
+
+    document = json.loads((library.TEMPLATES / "A07.json").read_bytes())
+    document["id"] = template_id
+    document["description"] = "SYNTHETIC TEST ONLY: A07 with a resized meta block."
+    for slot in document["pages"][0]["slots"]:
+        if slot["id"] == "meta":
+            slot["rect_mm"] = list(rect)
+    path = tmp_path / f"{template_id.lower()}_meta.json"
+    path.write_bytes(json.dumps(document, ensure_ascii=False).encode("utf-8"))
+    assert library.problems([path]) == ()  # the loader alone would take it
+    return library.load([path]).templates[template_id]
+
+
+def test_a_block_just_under_the_bound_stays_a_distinct_layout(tmp_path):
+    """D2, under the bound: a meta block of 52 x 23 mm = 1,196 mm2 -- just
+    under the 1,200 mm2, clear of the note above and the hero beside it --
+    is at most the bound, so the choice stays."""
+    template = _a07_with_meta_rect(tmp_path, "F88", (114, 179, 52, 23))
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1196.0
+    )
+    assert distinctness_problems([template]) == []
+
+
+def test_a_block_just_over_the_bound_is_not_a_distinct_layout(tmp_path):
+    """D2, over the bound: a meta block of 52 x 24 mm = 1,248 mm2 -- just
+    over the 1,200 mm2 -- is not a distinct usable layout, and the rule's
+    message names the variant, that area and the bound."""
+    template = _a07_with_meta_rect(tmp_path, "F89", (114, 178, 52, 24))
+    assert (
+        uncovered_area(template.variant_slots("with_meta"), template.variant_slots("no_meta"))
+        == 1248.0
+    )
+    found = distinctness_problems([template])
+    assert found and found[0][0] == "F89" and "no_meta" in found[0], found
+    assert found[0][3] == 1248.0 and found[0][4] == UNCOVERED_AREA_BOUND_MM2, found
