@@ -18,6 +18,7 @@ import zlib
 from decimal import Decimal
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
 from PIL import Image as PillowImage
 from PIL import PngImagePlugin
 
@@ -493,6 +494,18 @@ def test_polls_that_never_connect_end_in_the_last_category(live_settings):
     assert ended.value.category == "timeout"
 
 
+def test_the_deadline_ends_the_polling_even_when_the_polls_keep_failing(live_settings):
+    """L4: the failures of the polls do not outlive the deadline of the
+    attempt. The waits of this test pass in no time, so the deadline given
+    here has already passed when the first poll fails: what it ends with is
+    the deadline's unknown, not a 5xx of its own."""
+    step = (500, b"{}")
+    http = FakeHttp(ok(acknowledged()), step)
+    with pytest.raises(TransportError) as ended:
+        made(http, poll_interval=0.01, poll_deadline=0.0).infer_image(flux_request())
+    assert ended.value.category == "timeout"
+
+
 @pytest.mark.parametrize(
     "steps",
     [
@@ -657,6 +670,51 @@ def test_without_a_key_the_attempt_is_refused_before_any_request(settings):
         made(http).infer_image(flux_request())
     assert refused.value.category == "refused"
     assert http.calls == []
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://api.runware.ai/v1",
+        "https://localhost/v1",
+        "https://sub.localhost/v1",
+        "https://127.0.0.1/v1",
+        "https://[::1]/v1",
+        "https://0.0.0.0/v1",
+        "https://10.0.0.1/v1",
+        "https://172.16.0.1/v1",
+        "https://192.168.1.1/v1",
+        "https://169.254.1.1/v1",
+        "https://100.64.0.1/v1",
+        "https://192.0.2.1/v1",
+        "https://224.0.0.1/v1",
+    ],
+)
+def test_the_road_posts_now_but_the_documented_address(settings, address):
+    """L4, the rule the process holds wherever it requests a URL: only
+    https, and a host that is no localhost, no loopback and no private or
+    reserved address -- validated before any request is built. The
+    configuration cannot serve such a call."""
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.RUNWARE_BASE_URL = address
+    http = FakeHttp(ok({"data": [answer_of("llll", FLUX_TASK)]}))
+    with pytest.raises(ImproperlyConfigured):
+        made(http).infer_image(flux_request())
+    assert http.calls == []  # nothing was posted, to anything
+
+
+def test_the_http_step_itself_refuses_an_address_of_no_public_https(settings):
+    """The last defence is the step that posts: whatever a caller hands it,
+    it opens no socket to a local, private or reserved address."""
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.RUNWARE_BASE_URL = BASE
+    for address in (
+        "http://api.runware.ai/v1",
+        "https://127.0.0.1/v1",
+        "https://169.254.169.254/v1",
+    ):
+        with pytest.raises(ValueError):
+            transport._urllib_post(address, {}, b"{}", 1.0)
 
 
 # --- The offline adapter for images --------------------------------------------------------
