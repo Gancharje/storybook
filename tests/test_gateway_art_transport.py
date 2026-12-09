@@ -412,6 +412,34 @@ def test_polls_that_never_connect_end_in_the_last_category(live_settings):
     assert ended.value.category == "timeout"
 
 
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [(429, b"{}"), (429, b"{}"), (429, b"{}")],
+        [
+            ok({"errors": [{"code": "serviceOverloaded", "message": "full"}]}),
+            ok({"errors": [{"code": "serviceOverloaded", "message": "full"}]}),
+            ok({"errors": [{"code": "serviceOverloaded", "message": "full"}]}),
+        ],
+        [(401, b"{}"), (401, b"{}"), (401, b"{}")],
+    ],
+    ids=["three-http-429", "overloaded-bodies", "three-http-401"],
+)
+def test_after_a_submit_nothing_not_run_escapes_the_poll(live_settings, steps):
+    """H2: the task was accepted -- the submit answered. A poll that cannot
+    finish, whatever it answers with, leaves the fate of the task unknown:
+    it never comes out as a rate limit or a refusal that ran nothing."""
+    http = FakeHttp(ok(acknowledged()), *steps)
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "timeout"
+    # The polls were the only requests after the submit: never a second one.
+    assert all(
+        call["body"] == [{"taskType": "getResponse", "taskUUID": FLUX_TASK}]
+        for call in http.calls[1:]
+    )
+
+
 # --- The rules of the profiles, before any transmission ------------------------------------
 
 
