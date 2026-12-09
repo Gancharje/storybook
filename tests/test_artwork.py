@@ -962,11 +962,13 @@ def test_availability_says_flag_by_flag_whether_a_request_can_be_made(world, tri
     }
     assert found.producible is True and found.ready is False and found.problems == ()
 
-    # This build makes no file.
+    # This build makes the photo types itself (PR-20); a profile without that
+    # producer -- a build that has none -- is what has no file to make.
     photo = ask(trip, r, "V01")
     found = artwork.availability(trip, photo)
-    assert (found.capability, found.producible, found.evidence) == (False, False, True)
+    assert (found.capability, found.producible, found.evidence) == (True, True, True)
     assert artwork.availability(trip, photo, profile=capabilities.Profile({"photo"})).producible
+    assert artwork.availability(trip, photo, profile=NO_FILES).producible is False
     scene = ask(trip, r, "V03")
     local = capabilities.Profile({"photo", "cutout", "montage", "vector", "template"})
     assert artwork.availability(trip, scene, profile=local).producible is False
@@ -1007,7 +1009,7 @@ def test_a_component_whose_dependency_is_not_made_or_inactive_is_unavailable(wor
     found = artwork.availability(trip, caption)
     assert (found.producible, found.dependencies) == (False, False)
     assert codes(found.problems) == not_made
-    error = conflict(artwork.schedule, trip, lifecycle.approve(trip, caption))
+    error = conflict(artwork._schedule, trip, lifecycle.approve(trip, caption))
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
 
     services.add_text(trip, first, "Текст", provenance_value=HOST)
@@ -1063,9 +1065,9 @@ def test_a_request_of_another_trip_is_a_mistake_of_the_caller(world, trip, r):
     for function in (
         artwork.materialize,
         artwork.availability,
-        artwork.schedule,
+        artwork._schedule,
         artwork.fail,
-        artwork.retry,
+        artwork._retry,
     ):
         with pytest.raises(ValueError, match="not a request of this trip"):
             function(other, story)
@@ -1079,9 +1081,11 @@ def test_a_request_of_another_trip_is_a_mistake_of_the_caller(world, trip, r):
 
 def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     photo = ask(trip, r, "V01")
-    conflict(artwork.schedule, trip, photo)  # a candidate is not scheduled
+    conflict(artwork._schedule, trip, photo)  # a candidate is not scheduled
     lifecycle.approve(trip, photo)
-    error = conflict(artwork.schedule, trip, photo)
+    # Where no producer of photos is -- a build that has none -- it is not
+    # scheduled; this build has one (PR-20), see the end of this test.
+    error = conflict(artwork._schedule, trip, photo, profile=NO_FILES)
     assert error.details == {
         "status": "approved",
         "problems": [
@@ -1095,17 +1099,24 @@ def test_schedule_fail_and_retry_go_by_what_can_be_made_here(world, trip, r):
     assert ComponentRequest.objects.get(pk=photo.pk).status == "approved"
 
     photos = capabilities.Profile({"photo"})
-    assert artwork.schedule(trip, photo, profile=photos).status == "queued"
-    assert artwork.schedule(trip, photo, profile=photos).status == "queued"  # again: nothing
+    assert artwork._schedule(trip, photo, profile=photos).status == "queued"
+    assert artwork._schedule(trip, photo, profile=photos).status == "queued"  # again: nothing
     assert artwork.availability(trip, photo, profile=photos).producible is False
     assert artwork.fail(trip, photo).status == "failed"
     assert artwork.fail(trip, photo).status == "failed"  # again: nothing
-    conflict(artwork.retry, trip, photo)
+    conflict(artwork._retry, trip, photo, profile=NO_FILES)  # not where none is made
     assert ComponentRequest.objects.get(pk=photo.pk).status == "failed"
-    assert artwork.retry(trip, photo, profile=photos).status == "queued"
+    assert artwork._retry(trip, photo, profile=photos).status == "queued"
     with pytest.raises(ValueError, match="not a request of this trip"):
         artwork.fail(another_trip(), photo)
     assert ComponentRequest.objects.count() == 1
+    # This build makes photos: with the profile of this build one is scheduled,
+    # and failed and retried the same way.
+    own = lifecycle.approve(trip, ask(trip, r, "V01", description="One more photo."))
+    assert artwork._schedule(trip, own).status == "queued"
+    assert artwork.fail(trip, own).status == "failed"
+    assert artwork._retry(trip, own).status == "queued"
+    assert ComponentRequest.objects.count() == 2
 
 
 def test_nothing_is_scheduled_for_what_is_out_of_force(world, trip, r):
@@ -1115,11 +1126,11 @@ def test_nothing_is_scheduled_for_what_is_out_of_force(world, trip, r):
     lifecycle.approve(trip, base)
     # The dependency is not made yet, then failed: either way not scheduled.
     not_made = [("$.dependencies[0]", "dependency")]
-    error = conflict(artwork.schedule, trip, dependent)
+    error = conflict(artwork._schedule, trip, dependent)
     assert (error.details["status"], codes(error.details["problems"])) == ("approved", not_made)
     lifecycle.schedule(trip, base)
     lifecycle.fail(trip, base)
-    assert codes(conflict(artwork.schedule, trip, dependent).details["problems"]) == not_made
+    assert codes(conflict(artwork._schedule, trip, dependent).details["problems"]) == not_made
     assert ComponentRequest.objects.get(pk=dependent.pk).status == "approved"
 
 
@@ -1127,9 +1138,9 @@ def test_a_status_is_never_an_argument_of_the_lifecycle_in_artwork():
     for function in (
         artwork.availability,
         artwork.materialize,
-        artwork.schedule,
+        artwork._schedule,
         artwork.fail,
-        artwork.retry,
+        artwork._retry,
     ):
         assert "status" not in inspect.signature(function).parameters, function.__name__
 
@@ -1138,8 +1149,11 @@ def test_a_status_is_never_an_argument_of_the_lifecycle_in_artwork():
 
 
 def test_no_generated_path_exists_in_this_build(world, trip, r):
-    assert capabilities.current() == NO_FILES
+    # The ways of this build (PR-20): text and the photo types made on the
+    # host. Nothing generated, and no cutout while no segmenter runs here.
+    assert capabilities.current() == capabilities.Profile(capabilities.LOCAL)
     assert capabilities.current().can("generated") is False
+    assert capabilities.current().can("cutout") is False
     with pytest.raises(ValueError, match="no such way of making"):
         capabilities.Profile({"generated", "magic"})
 
@@ -1147,7 +1161,7 @@ def test_no_generated_path_exists_in_this_build(world, trip, r):
     lifecycle.approve(trip, scene)
     found = artwork.availability(trip, scene)
     assert (found.capability, found.producible, found.ready) == (False, False, False)
-    conflict(artwork.schedule, trip, scene)
+    conflict(artwork._schedule, trip, scene)
     key = stored_file(trip, png("RGBA", transparent=(1, 1, 6, 5)), "png")
     conflict(
         lifecycle.register_file,
@@ -1215,7 +1229,7 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
     scene = ask(trip, r, "V03")
     lifecycle.approve(trip, scene)
     stand_in = capabilities.Profile({"generated"})
-    assert artwork.schedule(trip, scene, profile=stand_in).status == "queued"
+    assert artwork._schedule(trip, scene, profile=stand_in).status == "queued"
     data = png("RGBA", transparent=(1, 1, 6, 5))
     made = lifecycle.register_file(
         trip,
@@ -1233,7 +1247,7 @@ def test_a_profile_that_has_a_generated_producer_lets_a_scheduled_scene_through(
     assert artwork.availability(trip, scene, profile=stand_in).ready is True
     assert artwork.availability(trip, scene).ready is False
     # Still no producer in this build: nothing else is scheduled.
-    conflict(artwork.schedule, trip, lifecycle.approve(trip, ask(trip, r, "V08")))
+    conflict(artwork._schedule, trip, lifecycle.approve(trip, ask(trip, r, "V08")))
 
 
 # --- Reachability ---------------------------------------------------------------

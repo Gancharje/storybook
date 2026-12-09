@@ -8,8 +8,10 @@ This module adds the two, in the order the planner uses them:
   the records give it -- and writes the cache key of the request;
 * ``availability`` says whether a request can be made here and now, flag by
   flag, and whether a component that was made can be used;
-* ``schedule``, ``fail`` and ``retry`` move a request through its
-  production: approved → queued → ready, or failed and back to queued.
+* ``_schedule``, ``fail`` and ``retry`` move a request through its
+  production: approved → queued → ready, or failed and back to queued. The
+  scheduling is the ask's own move (``production.enqueue``), private: no
+  public door leaves a request queued without the job that makes it.
 
 Every function names the trip and writes with the revision in force: a
 result made for another revision gets 409 and nothing is stored. The caller
@@ -192,10 +194,20 @@ def availability(
     """Whether a request can be made here and now, or its component used.
 
     ``profile`` is the ways of making a component that have a producer; the
-    one of this build is used when none is given.
+    one of this build is used when none is given. After the revision check
+    the trip's requests are reconciled: a request whose production job ended
+    outside the handler does not wait for it (ADR-0049, item 4). A read that
+    names a revision the trip has left is refused before it settles
+    anything.
     """
+    # At call time: production reads this module, so a module-level import
+    # would be circular.
+    from travelbook.artwork import production
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    production.reconcile(trip)
     found = profile if profile is not None else capabilities.current()
-    made = materialize(trip, request, expected_revision=expected_revision)
+    made = materialize(trip, request, expected_revision=revision.number)
     rule = rules.rule(request.type)
     if rule is None:
         raise ValueError(f"{request.type!r} is not a type of the registry")
@@ -242,19 +254,22 @@ def _refused_to_make(found: Availability, request: ComponentRequest) -> ApiError
     )
 
 
-def schedule(
+def _schedule(
     trip: Trip,
     request: ComponentRequest,
     *,
     profile: capabilities.Profile | None = None,
     expected_revision: int | None = None,
 ) -> ComponentRequest:
-    """approved → queued, for a request that can be made here and now. What
-    cannot be made, or rests on something out of force, is refused with 409
-    and the availability says why; it is neither queued nor made. The payload
-    as the records give it and the capability are said again under the lock,
-    about the row as the database holds it: ``producible`` is nobody's word
-    but this build's."""
+    """approved → queued, for a request that can be made here and now -- the
+    ask's own move (``production.enqueue``), and no door of its own: no
+    caller may leave a request queued without the job that makes it, so the
+    ask alone schedules, making the job with the move in its transaction.
+    What cannot be made, or rests on something out of force, is refused with
+    409 and the availability says why; it is neither queued nor made. The
+    payload as the records give it and the capability are said again under
+    the lock, about the row as the database holds it: ``producible`` is
+    nobody's word but this build's."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -274,7 +289,7 @@ def fail(trip: Trip, request: ComponentRequest) -> ComponentRequest:
     return lifecycle.fail(trip, request)
 
 
-def retry(
+def _retry(
     trip: Trip,
     request: ComponentRequest,
     *,
@@ -282,7 +297,9 @@ def retry(
     expected_revision: int | None = None,
 ) -> ComponentRequest:
     """failed → queued, for what can be made here and now, said again under
-    the lock as ``schedule`` says it."""
+    the lock as ``_schedule`` says it. The move is the door back in's own
+    (``production.retry``): no public door of this module moves a request to
+    queued without the job that makes it."""
     found = profile if profile is not None else capabilities.current()
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -310,6 +327,4 @@ __all__ = [
     "fail",
     "materialize",
     "reachability_report",
-    "retry",
-    "schedule",
 ]

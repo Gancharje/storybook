@@ -38,6 +38,7 @@ and the fixed templates), made inside these permissions.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cache
 from types import MappingProxyType
 from typing import Protocol
@@ -199,7 +200,9 @@ def _load() -> dict[str, Rule]:
             if other.startswith("D"):
                 raise ValueError(f"{where}: a decoration takes the place of nothing")
             if text and not other.startswith("T"):
-                raise ValueError(f"{where}: a text is replaced by text")
+                raise ValueError(f"{where}: text is replaced by text")
+    # A frame for every type made of photos, checked with the rows (PR-20).
+    _check_frames(rows)
     return rows
 
 
@@ -226,13 +229,130 @@ def allows_origin(component_type: object, origin: object) -> bool:
     return found is not None and found.allows_origin(origin)
 
 
+# --- PR-20: the frame a photo type takes ------------------------------------------
+
+
+# The print resolution the files of a book are made for (spec/04: a 300 ppi
+# target), and what it means in pixels: for the page of spec/00 (180 × 240 mm),
+# for its content area (152 × 208 mm inside a margin of 14 mm) and for two
+# facing pages. A file of a type is never larger than the longest side its
+# place can have.
+PRINT_PPI = 300
+PAGE_MM = (180, 240)
+CONTENT_MM = (152, 208)
+PAGE_LONG_SIDE = round(PAGE_MM[1] * PRINT_PPI / 25.4)
+CONTENT_LONG_SIDE = round(CONTENT_MM[0] * PRINT_PPI / 25.4)
+SPREAD_LONG_SIDE = round(2 * PAGE_MM[0] * PRINT_PPI / 25.4)
+# The least a place takes in print, across its shorter side: under it the
+# slot prints smaller than an inch, and no slot of the templates (PR-23) is
+# one. The registry says nothing of a minimum; this is the code's own least,
+# like the longest side above is the code's own most.
+MIN_PLACE_MM = 25
+
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    """What a file of a photo type may be: its proportion and its size.
+
+    A transcription, like the rows above, of the ``format_geometry`` column of
+    the registry: which proportions a file of the type may have (None when a
+    file keeps the proportion of the picture itself) and -- which the registry
+    leaves to code -- the most pixels its longest side may have.
+    """
+
+    component_type: str
+    narrowest: float | None
+    widest: float | None
+    longest_side: int
+
+    @property
+    def natural(self) -> bool:
+        """The file has the proportion of the picture: none is asked for."""
+        return self.narrowest is None
+
+    def takes(self, size) -> bool:
+        """Whether a place of ``size`` (width and height in pixels) has a
+        proportion the type takes. A place is taken when it is one pixel of its
+        height away from the range: widths in pixels are whole numbers."""
+        if self.natural:
+            return True
+        width, height = size
+        below = Fraction(self.narrowest) * Fraction(max(1, height - 1), height)
+        above = Fraction(self.widest) * Fraction(height + 1, height)
+        return below <= Fraction(width, height) <= above
+
+
+_FRAMES = (
+    Frame("V01", None, None, PAGE_LONG_SIDE),
+    Frame("V02", None, None, PAGE_LONG_SIDE),
+    Frame("V06", 1.5, 4.0, CONTENT_LONG_SIDE),
+    Frame("V07", 2.0, 4.0, SPREAD_LONG_SIDE),
+    Frame("V10", 1.0, 1.5, PAGE_LONG_SIDE),
+    Frame("V12", None, None, PAGE_LONG_SIDE),
+)
+# The ways of making a component that make a file out of photos.
+PHOTO_PRODUCTIONS = ("photo", "cutout", "montage")
+
+
+def _check_frames(rows: dict[str, Rule]) -> dict[str, Frame]:
+    """The frames, checked against the rows; ``ValueError`` names what is
+    wrong. Every type made of photos has a frame, and no other type has."""
+    frames: dict[str, Frame] = {}
+    for frame in _FRAMES:
+        if frame.component_type in frames:
+            raise ValueError(f"the frames name {frame.component_type} twice")
+        where = f"frame {frame.component_type}"
+        natural = frame.narrowest is None
+        if natural != (frame.widest is None):
+            raise ValueError(f"{where}: a frame has both ends of its range, or neither")
+        if not natural and not 0 < frame.narrowest <= frame.widest:
+            raise ValueError(f"{where}: the range of proportions is not from small to large")
+        if type(frame.longest_side) is not int or frame.longest_side < 1:
+            raise ValueError(f"{where}: the longest side is a whole number of pixels")
+        frames[frame.component_type] = frame
+    made = {
+        component_type
+        for component_type, rule in rows.items()
+        if rule.production in PHOTO_PRODUCTIONS
+    }
+    if set(frames) != made:
+        missing = sorted(made - set(frames))
+        extra = sorted(set(frames) - made)
+        raise ValueError(
+            "the frames and the production rules do not name the same photo types: "
+            f"missing {missing}, not made of photos {extra}"
+        )
+    return frames
+
+
+@cache
+def _load_frames() -> dict[str, Frame]:
+    return _check_frames(_load())
+
+
+def frames() -> MappingProxyType:
+    """The frames of the photo types, read-only; by the id of the type."""
+    return MappingProxyType(_load_frames())
+
+
+def frame(component_type: object) -> Frame | None:
+    """The frame of a photo type, or None when the registry has none."""
+    return _load_frames().get(component_type) if isinstance(component_type, str) else None
+
+
 __all__ = [
+    "CONTENT_LONG_SIDE",
+    "CONTENT_MM",
     "FORMATS",
+    "MIN_PLACE_MM",
     "PRODUCTIONS",
     "VERSION",
     "Capabilities",
+    "Frame",
     "Rule",
     "allows_origin",
+    "frame",
+    "frames",
     "load",
     "rule",
     "rules",

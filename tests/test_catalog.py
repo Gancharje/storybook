@@ -18,11 +18,14 @@ through resolvers a test registers; a record with a model is made for real.
 """
 
 import dataclasses
+import errno
 import hashlib
 import io
 import re
 import threading
+import time
 import uuid
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,7 +34,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFile
 
 from tests import handoff
 from tests.test_surface import THE_TABLE
@@ -317,13 +320,14 @@ def sha256(data: bytes) -> str:
 GEN = {"model_call": "2f0a6a8e-3c6b-4d8e-9f10-112233445566", "model_id": "runware:400@4", "seed": 7}
 
 # The profiles a file is registered under: ready means a producer of the
-# build the profile names stands behind it (ADR-0048). This build's own
-# profile writes text and makes no file.
+# build the profile names stands behind it (ADR-0048). PR-20 makes files of
+# photos, so this build's own profile is not the text-only one a test of the
+# seam needs; it is named outright.
 PHOTOS = capabilities.Profile({"photo"})
 CUTOUTS = capabilities.Profile({"cutout"})
 VECTORS = capabilities.Profile({"vector"})
 ART = capabilities.Profile({"generated"})
-TEXT_ONLY = capabilities.current()
+TEXT_ONLY = capabilities.Profile({"text"})
 
 
 # --- The registry ---------------------------------------------------------------
@@ -790,33 +794,56 @@ def test_the_lock_of_a_move_names_one_table(world, trip):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
+def test_excluding_and_making_take_their_locks_in_one_order(world, trip, monkeypatch):
     """exclude holds the row of the trip and then the row of the request;
     making a text held them the other way round once, and PostgreSQL killed
-    one side with a deadlock. One order everywhere -- the trip first, the
-    request second -- so the same two moves, at the same moment, take turns.
-    Repeated, and nothing dies and nothing is made twice."""
+    one side with a deadlock. The interleaving that deadlocks is forced: the
+    making is held BEFORE it takes the trip's row -- under the request-first
+    order it holds the request's row already, so the exclusion takes the
+    trip's row and waits on it, and released, each side holds what the other
+    waits for. The exclusion's end is asserted. One order everywhere, so the
+    two take turns instead of ending each other."""
     handoff.context(world, trip)
+    real_revision = trips_services.revision_in_force
+
     for _round in range(4):
         spec = text_spec(world, trip)
         lifecycle.approve(trip, spec)
         outcome: dict[str, object] = {}
-        both_here = threading.Barrier(2)
+        held = threading.Event()
+        rest = threading.Event()
 
-        def hide(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
+        def held_then_wait(
+            this_trip, *args, this_name="maker", this_held=held, this_rest=rest, **kwargs
+        ):
+            """Hold the making before the trip's row is taken: under the
+            request-first order the request's row is held here already, and
+            the exclusion runs into it; released, each side wants the row
+            the other holds."""
+            if threading.current_thread().name == this_name:
+                this_held.set()
+                this_rest.wait(timeout=30)
+            return real_revision(this_trip, *args, **kwargs)
+
+        monkeypatch.setattr(
+            trips_services,
+            "revision_in_force",
+            partial(held_then_wait, this_name="maker"),
+        )
+
+        def hide(this_spec=spec, this_outcome=outcome, this_rest=rest):
             try:
-                this_barrier.wait(timeout=30)
                 lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_spec.pk))
                 this_outcome["exclude"] = "excluded"
             except ApiError as error:
                 this_outcome["exclude"] = error.status
             finally:
+                this_rest.set()
                 # Each thread has its own connection; the test's teardown needs them closed.
                 connection.close()
 
-        def write(this_spec=spec, this_outcome=outcome, this_barrier=both_here):
+        def write(this_spec=spec, this_outcome=outcome):
             try:
-                this_barrier.wait(timeout=30)
                 held = ComponentRequest.objects.get(pk=this_spec.pk)
                 this_outcome["text"] = services.add_text(
                     trip, held, "Текст", provenance_value=HOST
@@ -826,21 +853,128 @@ def test_excluding_and_making_take_their_locks_in_one_order(world, trip):
             finally:
                 connection.close()
 
+        maker = threading.Thread(target=write, name="maker")
         first = threading.Thread(target=hide)
-        second = threading.Thread(target=write)
+        maker.start()
+        assert held.wait(timeout=30), outcome  # the making is held before its first row
         first.start()
-        second.start()
+        # The exclusion now runs until it waits on a row the making holds --
+        # or ends, which the release below leaves to the making. The poll is
+        # bounded by the exclusion's end, and the end itself is asserted
+        # under the joins: a deadlock would have killed one side with a
+        # database error instead of an end.
+        until = time.monotonic() + 30
+        while time.monotonic() < until and first.is_alive():
+            with connection.cursor() as cur:
+                cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
+                if cur.fetchone()[0]:
+                    break
+            time.sleep(0.05)
+        rest.set()
+        maker.join(60)
         first.join(60)
-        second.join(60)
 
-        assert not first.is_alive() and not second.is_alive(), outcome
-        # exclude always went through; the text went through or arrived too
-        # late. A deadlock would have killed one side with a database error
-        # instead of an answer.
-        assert outcome["exclude"] == "excluded", outcome
+        assert not maker.is_alive() and not first.is_alive(), outcome
+        assert outcome["exclude"] == "excluded", outcome  # the exclusion ends
+        # The text went through or arrived too late; the exclusion went
+        # through whatever the interleaving was.
         assert outcome["text"] in ("Текст", 409), outcome
         assert ComponentRequest.objects.get(pk=spec.pk).status == "excluded"
         assert Component.objects.filter(request_id=spec.pk).count() <= 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, trip, monkeypatch):
+    """The same race with a file on the other side (PR-20): a person's
+    exclusion and a job's registration of one request, with the interleaving
+    that deadlocks forced -- the registration is held BEFORE it takes the
+    trip's row (under the request-first order it holds the request's row
+    already), the exclusion takes the trip's row and waits on it, and only
+    then is the registration released. The exclusion's end is asserted.
+    Repeated; the database ends neither (no SQLSTATE 40P01)."""
+    handoff.context(world, trip)
+    real_revision = trips_services.revision_in_force
+
+    for _round in range(4):
+        photo = services.create_request(trip, item(), producer="host")
+        lifecycle.approve(trip, photo)
+        artwork._schedule(trip, photo)
+        key = stored_file(trip, png(), "png")
+        outcome: dict[str, object] = {}
+        held = threading.Event()
+        rest = threading.Event()
+
+        def held_then_wait(
+            this_trip, *args, this_name="registrar", this_held=held, this_rest=rest, **kwargs
+        ):
+            """Hold the registration before the trip's row is taken: under
+            the request-first order the request's row is held here already,
+            and the exclusion runs into it; released, each side wants the
+            row the other holds."""
+            if threading.current_thread().name == this_name:
+                this_held.set()
+                this_rest.wait(timeout=30)
+            return real_revision(this_trip, *args, **kwargs)
+
+        monkeypatch.setattr(
+            trips_services,
+            "revision_in_force",
+            partial(held_then_wait, this_name="registrar"),
+        )
+
+        def hide(this_photo=photo, this_outcome=outcome, this_rest=rest):
+            try:
+                lifecycle.exclude(trip, ComponentRequest.objects.get(pk=this_photo.pk))
+                this_outcome["exclude"] = "excluded"
+            except ApiError as error:
+                this_outcome["exclude"] = error.status
+            finally:
+                this_rest.set()
+                connection.close()
+
+        def register(this_photo=photo, this_key=key, this_outcome=outcome):
+            try:
+                held = ComponentRequest.objects.get(pk=this_photo.pk)
+                made = lifecycle.register_file(
+                    trip,
+                    held,
+                    this_key,
+                    origin="document",
+                    made_by="photo@1",
+                    provenance_value=HOST,
+                    profile=PHOTOS,
+                )
+                this_outcome["file"] = str(made.pk)
+            except ApiError as error:
+                this_outcome["file"] = error.status
+            finally:
+                connection.close()
+
+        registrar = threading.Thread(target=register, name="registrar")
+        first = threading.Thread(target=hide)
+        registrar.start()
+        assert held.wait(timeout=30), outcome  # the registration is held before its first row
+        first.start()
+        until = time.monotonic() + 30
+        while time.monotonic() < until and first.is_alive():
+            with connection.cursor() as cur:
+                cur.execute("SELECT count(*) FROM pg_locks WHERE not granted")
+                if cur.fetchone()[0]:
+                    break
+            time.sleep(0.05)
+        rest.set()
+        registrar.join(60)
+        first.join(60)
+
+        assert not registrar.is_alive() and not first.is_alive(), outcome
+        assert outcome["exclude"] == "excluded", outcome  # the exclusion ends
+        # Either the exclusion won and the registration was refused, or the
+        # file was registered and the exclusion moved the ready request to
+        # excluded. A deadlock would have killed one side instead.
+        made = Component.objects.filter(request_id=photo.pk).first()
+        assert outcome["file"] in (409, None if made is None else str(made.pk)), outcome
+        assert ComponentRequest.objects.get(pk=photo.pk).status == "excluded"
+        assert Component.objects.filter(request_id=photo.pk).count() <= 1
 
 
 # --- Files ----------------------------------------------------------------------
@@ -858,8 +992,10 @@ def test_a_file_is_measured_not_believed(world, trip):
     )
 
     assert (component.content_hash, component.file_key, component.text) == (sha256(data), key, "")
+    # The byte size is the catalog's own measurement, not the producer's
+    # number (ADR-0049, item 6).
     assert (component.geometry, component.generator, component.production_version) == (
-        {"width": 8, "height": 6, "alpha": False},
+        {"width": 8, "height": 6, "alpha": False, "byte_size": len(data)},
         None,
         "photo@1",
     )
@@ -897,7 +1033,13 @@ def test_a_file_is_measured_not_believed(world, trip):
         profile=PHOTOS,
     )
     assert made.content_hash == sha256(landscape)
-    assert made.geometry == {"focal": [0.5, 0.5], "width": 12, "height": 4, "alpha": False}
+    assert made.geometry == {
+        "focal": [0.5, 0.5],
+        "width": 12,
+        "height": 4,
+        "alpha": False,
+        "byte_size": len(landscape),
+    }
 
 
 def test_a_file_that_is_not_there_or_not_of_the_type_is_refused(world, trip):
@@ -962,7 +1104,7 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     handoff.context(world, trip)
     hero = services.create_request(trip, item(), producer="host")
     lifecycle.approve(trip, hero)
-    artwork.schedule(trip, hero, profile=PHOTOS)
+    artwork._schedule(trip, hero, profile=PHOTOS)
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     key = stored_file(trip, png(), "png")
 
@@ -981,6 +1123,130 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
             provenance_value=HOST,
             profile=PHOTOS,
         )
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    # The same trouble at the open that carries the header and the pixels is
+    # the storage's as well, not the content's: it raises as it is, and is
+    # never the refusal that says the file does not decode.
+    seen = {"opens": 0}
+
+    def second(self, opened):
+        seen["opens"] += 1
+        if seen["opens"] == 2:
+            raise PermissionError("the disk said no")
+        return real_open(self, opened)
+
+    monkeypatch.setattr(LocalStorage, "open", second)
+    with pytest.raises(PermissionError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert seen["opens"] == 2  # the size read passed; the picture's open failed
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(LocalStorage, "open", real_open)
+    made = lifecycle.register_file(
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )
+    assert hero.status == "ready" and made.file_key == key
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
+
+
+def test_a_read_error_in_the_middle_of_the_decode_is_asked_again_not_refused(
+    world, trip, monkeypatch
+):
+    """An OSError with the system's own error number, raised by the decode of
+    the pixels -- after the file was opened and its header read -- is the
+    storage's trouble and not the content's (E4): it raises as it is, and the
+    attempt is asked again -- never the 422 that says the file does not
+    decode. The same attempt, asked again, makes the component."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    artwork._schedule(trip, hero, profile=PHOTOS)
+    key = stored_file(trip, png(), "png")
+
+    def torn(self):
+        raise OSError(errno.EIO, "the disk said no in the middle of the pixels")
+
+    real_load = ImageFile.ImageFile.load
+    monkeypatch.setattr(ImageFile.ImageFile, "load", torn)
+    with pytest.raises(OSError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
+    assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", real_load)
+    made = lifecycle.register_file(
+        trip,
+        hero,
+        key,
+        origin="document",
+        made_by="photo@1",
+        provenance_value=HOST,
+        profile=PHOTOS,
+    )
+    assert hero.status == "ready" and made.file_key == key
+    assert ComponentRequest.objects.get(pk=hero.pk).status == "ready"
+
+
+def test_a_transient_storage_error_at_the_hashing_open_is_asked_again_not_refused(
+    world, trip, monkeypatch
+):
+    """The hashing opens the file once more after the picture was read
+    (``files._digest``): a transient trouble of the storage there is the
+    storage's as well (E4) -- it raises as it is, never a 422 for what the
+    content is not at fault for. The same attempt, asked again, makes the
+    component."""
+    handoff.context(world, trip)
+    hero = services.create_request(trip, item(), producer="host")
+    lifecycle.approve(trip, hero)
+    artwork._schedule(trip, hero, profile=PHOTOS)
+    key = stored_file(trip, png(), "png")
+
+    real_open = LocalStorage.open
+    seen = {"opens": 0}
+
+    def third(self, opened):
+        seen["opens"] += 1
+        if seen["opens"] == 3:
+            raise PermissionError(13, "the disk said no at the hashing")
+        return real_open(self, opened)
+
+    monkeypatch.setattr(LocalStorage, "open", third)
+    with pytest.raises(PermissionError):
+        lifecycle.register_file(
+            trip,
+            hero,
+            key,
+            origin="document",
+            made_by="photo@1",
+            provenance_value=HOST,
+            profile=PHOTOS,
+        )
+    assert seen["opens"] == 3  # the size read and the picture passed; the hashing's open failed
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     assert Component.objects.count() == 0 and lifecycle.component_of(hero) is None
 
@@ -1019,7 +1285,7 @@ def test_a_vector_type_takes_a_document_that_is_not_decoded(world, trip):
     )
     assert (made.content_hash, made.geometry, made.origin) == (
         sha256(data),
-        None,
+        {"byte_size": len(data)},
         Origin.DIAGRAM,
     )
     assert spec.status == "ready"
@@ -1083,7 +1349,7 @@ def test_a_document_is_a_real_pdf_within_the_caps(world, trip, monkeypatch):
         provenance_value=HOST,
         profile=VECTORS,
     )
-    assert made.content_hash == sha256(real) and made.geometry is None
+    assert made.content_hash == sha256(real) and made.geometry == {"byte_size": len(real)}
     assert spec.status == "ready"
     stored = files.measure(trip.id, made.file_key, ("pdf",))
     assert stored.size == len(real) and stored.suffix == "pdf"
@@ -1575,7 +1841,7 @@ def test_schedule_fail_and_retry_follow_the_table(world, trip):
     lifecycle.approve(trip, spec)
     # Whether a way of making the type exists is artwork's, said under the
     # lock at make time; what a way is missing is refused there
-    # (``artwork.services.schedule``). Scheduling a request that is
+    # (``artwork.services._schedule``). Scheduling a request that is
     # scheduled already changes nothing.
     assert lifecycle.schedule(trip, spec).status == "queued"
     assert lifecycle.schedule(trip, spec).status == "queued"  # again: nothing
@@ -1608,7 +1874,7 @@ def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
 
     # The production's own report ends it, and asks it again.
     assert artwork.fail(trip, spec).status == "failed"
-    assert artwork.retry(trip, spec).status == "queued"
+    assert artwork._retry(trip, spec).status == "queued"
     # The host hiding it ends it too, and an excluded request is final.
     assert lifecycle.exclude(trip, spec).status == "excluded"
     conflict(lifecycle.schedule, trip, spec)
@@ -1616,7 +1882,7 @@ def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
     # Or the lifecycle makes it: a queued text is written.
     made = text_spec(world, trip)
     lifecycle.approve(trip, made)
-    artwork.schedule(trip, made)
+    artwork._schedule(trip, made)
     component = services.add_text(trip, made, "Текст", provenance_value=HOST)
     assert made.status == "ready" and component.text == "Текст"
     assert Component.objects.count() == 1
@@ -1673,7 +1939,7 @@ def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_an
     services.add_text(trip, base, "Текст", provenance_value=HOST)
     dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
     lifecycle.approve(trip, dependent)
-    artwork.schedule(trip, dependent)
+    artwork._schedule(trip, dependent)
     assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
     lifecycle.exclude(trip, base)
 
@@ -1689,7 +1955,7 @@ def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_an
         trip, item(), producer="host", dependencies=(f"request:{other.pk}",)
     )
     lifecycle.approve(trip, photo)
-    artwork.schedule(trip, photo, profile=PHOTOS)
+    artwork._schedule(trip, photo, profile=PHOTOS)
     lifecycle.exclude(trip, other)
     problem = refused(
         lifecycle.register_file,
