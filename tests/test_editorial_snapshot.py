@@ -48,6 +48,7 @@ from travelbook.trips.models import Asset
 pytestmark = pytest.mark.django_db
 
 KEY = "a" * 64
+PHRASE = "a passphrase chosen for a test account"
 
 
 @pytest.fixture
@@ -244,6 +245,63 @@ def test_a_deleted_trip_builds_nothing(book):
     with pytest.raises(ApiError) as caught:
         snapshot.build(book.trip)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_write_that_takes_the_trips_row_waits_for_the_build(monkeypatch):
+    """The builder reads one corpus: the row of the trip is locked for the
+    whole build, so a write that takes the row waits until the build is done
+    (Q7). The reads are isolated -- nothing between them can move the trip."""
+    import threading
+
+    from django.contrib.auth import get_user_model
+    from django.db import OperationalError, transaction
+
+    from travelbook.interview import reading as interview_reading
+    from travelbook.trips.models import Trip
+
+    maria = get_user_model().objects.create_user("builder", password=PHRASE)
+    trip = trips.create_trip(maria, language="ru", consent=True)
+    inside = threading.Event()
+    release = threading.Event()
+    real_answers = interview_reading.answers_of
+
+    def gated(other_trip):
+        inside.set()
+        release.wait(timeout=30)
+        return real_answers(other_trip)
+
+    monkeypatch.setattr(interview_reading, "answers_of", gated)
+    built = {}
+
+    def work():
+        try:
+            built["document"] = snapshot.build(trip)
+        finally:
+            connection.close()  # the thread holds a connection of its own
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        assert inside.wait(30), "the build never reached its reads"
+        # A write that takes the row of the trip waits: the build holds the
+        # lock while it reads.
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout TO '300ms'")
+        waited = False
+        try:
+            with transaction.atomic():
+                Trip.objects.select_for_update().get(pk=trip.pk)
+        except OperationalError:
+            waited = True
+        assert waited, "the write did not wait for the build"
+    finally:
+        release.set()
+        worker.join(60)
+    assert not worker.is_alive()
+    assert "document" in built
+    with transaction.atomic():  # free once the build is done
+        Trip.objects.select_for_update().get(pk=trip.pk)
 
 
 # --- What the person's commands change ----------------------------------------------

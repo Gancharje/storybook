@@ -45,6 +45,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from django.db import connection, transaction
+
 from travelbook.catalog import services as catalog
 from travelbook.contracts import loader
 from travelbook.core import storage
@@ -163,12 +165,23 @@ def _texts_of_plan() -> dict[str, Any]:
 
 
 def build(trip, *, revision: int | None = None) -> Built:
-    """The snapshot of the trip, for the revision it stands in now. The caller
-    holds the row of the trip; the builder trusts no instance it is given: the
-    row is read again through the trips service, under the caller's lock, and
-    a trip that moved on, or that is gone, is 409 (SN7). The builder reads
-    only, and the document it hands over carries the revision and the hash it
-    was made for."""
+    """The snapshot of the trip, for the revision it stands in now. The whole
+    read is one transaction (Q7): the row of the trip is read again through the
+    trips service and locked for the build -- a write that takes the row waits
+    until the build is done, and what the sections read is one corpus. When the
+    caller opened no transaction, the build opens one; inside a transaction of
+    the caller's (PR-16 builds in one), the caller's lock -- taken here with
+    the row -- covers the whole read, and no savepoint of its own is opened.
+    The builder trusts no instance it is given: a trip that moved on, or that
+    is gone, is 409 (SN7). The builder reads only, and the document it hands
+    over carries the revision and the hash it was made for."""
+    if connection.in_atomic_block:
+        return _build(trip, revision=revision)
+    with transaction.atomic():
+        return _build(trip, revision=revision)
+
+
+def _build(trip, *, revision: int | None) -> Built:
     held = trips.row_in_force(trip)
     if revision is None:
         revision = held.current_revision
