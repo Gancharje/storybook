@@ -234,17 +234,30 @@ def make_plan(
     *,
     job=None,
     expected_revision: int,
+    keep=None,
+    still_held=None,
 ) -> EditorialPlan:
     """Ask the model for the plan of a snapshot and store it. The stamp of
     the snapshot is checked before anything is asked: a snapshot that names
     another trip than the plan is made for, or that names nothing at all, is
     refused without a call. The completer is the gateway's: it returns only
     an answer that satisfied the schema and the validator of the plan, after
-    at most one repair, and raises otherwise. The id of the job is stored
-    with the plan, under the trip lock of its transaction, so that a
-    redelivery of the job never calls again."""
+    at most one repair, and raises otherwise. ``still_held`` is the runner's
+    read the gateway runs before every attempt of the call. ``keep`` is what
+    stores a paid answer with the job before the write (the checkpoint of the
+    handler); the id of the job is stored with the plan, under the trip lock
+    of its transaction, so that a redelivery of the job never calls again."""
     _checked_stamp(source, trip, expected_revision)
-    answer = complete(source.prompt(), trip=trip, job=job, schema=SCHEMA, validate=source.problems)
+    answer = complete(
+        source.prompt(),
+        trip=trip,
+        job=job,
+        schema=SCHEMA,
+        validate=source.problems,
+        still_held=still_held,
+    )
+    if keep is not None and job is not None:
+        keep(answer)
     return apply_plan(
         trip,
         answer.data,

@@ -13,3 +13,9 @@ class EditorialConfig(AppConfig):
         from travelbook.editorial import refs
 
         refs.register_resolvers()
+        # The handler of the plan job is registered here too (l5_job says how
+        # the completer of the mode is made): in every process, after the
+        # maker of the completer returned.
+        from travelbook.editorial import l5_job
+
+        l5_job.register()

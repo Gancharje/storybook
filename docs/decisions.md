@@ -1953,6 +1953,40 @@ own.
     `trips` keeps a NAME clause on top of the rule: a trip's name is one
     line, and a line break and a tabulator are refused there by design --
     stricter than the rule, which keeps them.
+12. The catch-up onto `main` (`df872d1`: PR-04, PR-05, PR-06, PR-07) makes
+    the runner, the gateway and the guard the real neighbours of the plan.
+    The handler runs as the runner runs it: the paid call under no open
+    transaction (a `transaction=True` test takes the trip's row with `FOR
+    UPDATE NOWAIT` while the model answers); `lease_is_ours` -- a new
+    function of this pull request in `jobs.services`, beside the checkpoint
+    -- is run before the call and again before the write; what the gateway
+    answers is kept with the job by `checkpoint` before the write, so a
+    worker that stops between the call and the write is answered from the
+    checkpoint and a redelivery asks once. The handler is registered once,
+    from the `ready` of the app (`editorial.l5_job.register`), the way the
+    ruling on the registration of the L1 handler has it: offline the
+    completer of the mode is made at the start; live a lazy completer
+    resolves `runtime.default_completer()` on its first call and keeps what
+    resolved, and nothing is resolved and nothing is paid while the process
+    starts. `operation="l5_plan"` is a known operation of the gateway, and
+    the dated snapshot prices its model -- the row of `deepseek:v4@flash`
+    (0.076 and 0.153 USD per million tokens, snapshot
+    `1.1-candidate-2026-12-05`); the input bound is held, in a test, against
+    the context that row documents, with the gateway's own estimate. One
+    logical call per job is the gateway's key -- the job is in every call
+    the handler makes -- and every call goes through the guard, which the
+    runtime builds structurally. A budget refusal pauses the job and is no
+    failure of the plan (a test); a `ConfigError` first seen inside a job --
+    what remains after PR-07's start-up verification, a blank per-operation
+    model setting -- is kept as a plain failure that is asked again and pays
+    nothing (K6's case, decided on PR-07's final wiring). The kinds whose
+    owners the snapshot asks grew with PR-04's `asset`; the owners of
+    `answer`, `topic` and `funnel` are PR-15's integration. This lane's
+    copies of the shared character rule give way to the one copy in
+    `contracts.checks` as `main` has the file, with the call sites of
+    `catalog`, `knowledge` and the tests re-applied on `main`'s versions;
+    `shaped_like_key` stays a new function of this pull request in
+    `core.storage`.
 
 **Consequences.** A job delivered twice is answered from the database: one
 plan is stored, whatever the gateway answers. The caveat of item 1 holds:
@@ -2463,3 +2497,27 @@ the minimum type is a refusal the planner sees, not small print. The page
 pull requests can measure before they place. The contract gaps stay open
 until the owner answers them; the refusals above name what the code waits
 for.
+stopped only by the gateway's key for one logical call -- which now exists
+(PR-06/07), with the job in it. The host refuses a snapshot whose protected
+records are gone rather than paying for a plan that cannot be accepted.
+The runner, the gateway and the guard are real on this head; the stand-ins
+that remain are the test's completer (a layer's tests take one, as the
+interface says) and the builder of the snapshot of a revision, which is
+PR-15's. Until its integration binds the builder, the registered handler
+refuses its job with 422 `invalid_input` before anything is built,
+resolved or paid -- a job no one queues yet ends visibly failed and costs
+nothing. The character bound is held against the context the dated
+snapshot documents for the model that prices `l5_plan`; a candidate
+context is not a measured one. The structural keys of the snapshot -- the
+names and suffixes this lane takes for "a key, a path, an address and the
+lists of them" -- are this lane's guess until PR-15 names its own; they
+give way there, with a contract test on its real output, lists of file
+keys included.
+
+**What is left open.** The detail batches of spec/03: the compact manifest
+says what was cut, and nothing of it is retrievable in this pull request.
+The builder of the snapshot of a revision, its structural keys, the
+contract test on its real output and the owners of `answer`, `topic` and
+`funnel` are PR-15's integration; the reader's move to
+`editorial/reading.py` goes with it. Not in this round, and said so: the
+snapshot conventions of PR-15, PR-17 and PR-24.

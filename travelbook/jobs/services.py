@@ -364,6 +364,23 @@ def revision_advanced(trip, revision: int) -> int:
 # --- What a handler keeps ----------------------------------------------------------
 
 
+def lease_is_ours(job) -> None:
+    """409 when this worker no longer holds the job: its lease ran out and
+    another worker took it, or the job was canceled or paused. A handler runs
+    it before the work that cannot be taken back -- a paid call, a write --
+    and the runner fences the write of a worker that lost the job anyway;
+    this says it before the money, not only after (PR-16).
+
+    Reads through the job's own row, never through the instance: the row is
+    what the fence holds to.
+    """
+    held = Job.objects.filter(
+        pk=job.pk, status=Status.RUNNING, lease_owner=getattr(job, "lease_owner", "")
+    ).exists()
+    if not held:
+        raise conflict(LOST_MESSAGE, {"job_id": str(job.id)})
+
+
 def checkpoint(job, data) -> None:
     """Keep ``data`` with the job before the handler commits its records --
     what a paid call gave it, or any earlier step's result a redelivery must
@@ -652,6 +669,7 @@ __all__ = [
     "input_hash",
     "job_payload",
     "jobs_of",
+    "lease_is_ours",
     "pause",
     "progress",
     "record",
