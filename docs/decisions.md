@@ -3335,3 +3335,63 @@ exact shapes of the provider's answers, the handling of `imageBase64Data`
 at scale, the real charges, the latency — all of that is the live gate's to
 prove, and it is BLOCKED here, not done. The offline tests stand over
 synthetic pictures and a replaced HTTP step only.
+
+## ADR-0058 — PR-27: the page planner owns the unit order, the page count and the omissions
+
+Context. PR-26's matcher answers for one unit against one template choice; the
+specification gives the planner the unit order, the page count and the
+omissions (spec/01 "Editorial and production", spec/04 lines 34-39), and the
+card asks for layout selection before any expensive asset, jobs only for the
+chosen components, bounded retries and the search_limit recovery, the
+editorial replan within L5's budget, the page side/count/profile cap, the
+content protected across the book, and the omissions recorded.
+
+Decision. `planner.plan_book` is pure and offline. The units go in the plan's
+own order -- nothing sorts them again -- and for each unit every template its
+kind allows is matched and ranked (`matcher.ranked`); the first ranked choice
+the whole book allows wins. The whole book refuses a choice that crosses the
+page cap (a smaller choice may hold; a book no choice holds is blocked with
+`book_cap` and the numbers) and a choice that would repeat a protected source
+another unit placed: the exactness key is the candidate's subject (two
+requests of one photo are one hero), the taken heroes are out of every later
+unit's pool, and a required unit (`must_use`) whose hero is gone blocks the
+book (`exact_used_elsewhere`). A `search_limit` passes the choice over like
+any refusal and, when nothing is left, is a block of its own name, apart from
+`no_fit` (AC18). A required unit that places nothing blocks the plan and
+nothing is produced for a blocked plan (check first, pay second); an optional
+unit is omitted with the reason recorded, and the unused candidates of a
+choice are recorded too. The colophon (P03) prints once after the units, the
+padding (P04) closes the book to an even number where the profile wants one,
+and a plan without exactly one opening and one closing unit -- or whose
+opening or closing placed nothing -- is blocked (`opening_missing`,
+`closing_missing`; AC20: no duplicate opening, real service pages). The
+manifest carries the page indices, the templates and variants, the exact
+slots with candidate ids and fill metrics, the produce orders (target pixels
+from the slot's rect at its `min_dpi`), the omissions, the blocks, the
+warnings and two hashes; the same inputs give the same manifest and hashes.
+`service.prepare_layout` reads the plan in force, assembles the units from
+the catalog's rows and the manuscript's written texts, stores
+`publishing.BookPlan` once (a redelivered job is answered from the row) and
+schedules production through `artwork.production.schedule` for the chosen,
+not-ready placements only. The replan budget (`settings.L5_MAX_REPLANS`) is
+enforced in the service. The write road's text requests are taken into the
+lifecycle here (the rebase item of PR-17: the request is born a candidate and
+L5 takes its own selections in -- the lifecycle's own authority clause).
+
+Consequences. The layout of a revision is reproducible from its input hash;
+CI can assert it. A blocked plan is a fact the flow reads, not an exception.
+The bounds that moved with PR-21's final renderer (the callout budget is the
+measured advance of the pinned Lato, 23 characters and two lines at the
+authored 100 x 24; the stamp draws the template's word, which the loader now
+demands and the schema carries) are recorded in the re-trued tests, not in
+this ADR. What is left open: the language of the trip travels in the job's
+payload (`script`), the flow's wiring of it being the integration round's;
+`finalize_plan` and `render` are nobody's yet (PR-28's); the ranked
+alternatives of a unit are recorded for a repair caller, but the
+production-failure retry loop that walks them is not built here.
+
+Alternative rejected. Scoring units or templates in code beyond the
+matcher's ranking key (a "beauty" ordering), or invoking an LLM for the
+layout: the specification forbids it, and the ranking key of PR-26 already
+covers alternation and repeats. Rolling back: delete the publishing models
+app's rows with the trip; the pure planner holds no state.
