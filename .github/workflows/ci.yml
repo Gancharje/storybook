@@ -594,9 +594,13 @@ jobs:
           # A 2 MiB POST on both upload routes is under the cap of this run:
           # the proxy admits it and the application answers -- the API for a
           # trip nobody owns, the page form with its redirect to the sign-in.
-          # At the rebase onto main the same requests create the photos and
-          # this step asserts them; this base has no upload endpoint yet.
-          for n in 1 2 3; do head -c 1000000 /dev/zero > "$RUNNER_TEMP/photo-$n"; done
+          # Both bodies are over the 1 MiB cap of the other routes: a body
+          # under it would pass a form that the @upload matcher missed as
+          # well (ruling S4). At the rebase onto main the same requests
+          # create the photos and this step asserts them; this base has no
+          # upload endpoint yet.
+          for n in 1 2; do head -c 1000000 /dev/zero > "$RUNNER_TEMP/photo-$n"; done
+          head -c 2000000 /dev/zero > "$RUNNER_TEMP/photo-3"
           api_answer="$(code --request POST \
             -F "photo=@$RUNNER_TEMP/photo-1" -F "photo=@$RUNNER_TEMP/photo-2" \
             "https://$SITE/api/v1/trips/$trip/assets")"

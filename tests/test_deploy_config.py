@@ -394,10 +394,10 @@ def test_the_role_of_the_application_is_made_with_the_least_privilege():
 
 
 def test_the_application_command_admits_one_maximum_upload():
-    """Ruling K7: gunicorn's timeout admits one maximum batch of the proxy cap
-    on a slow link (an hour), and the forwarded headers are trusted on the
-    private network only -- web publishes no port and the proxy overwrites
-    them."""
+    """Ruling K7 and the second review (S4): gunicorn's timeout admits one
+    maximum upload of the proxy cap (256 MiB) on a slow link, with three
+    sync workers, and the forwarded headers are trusted on the private
+    network only -- web publishes no port and the proxy overwrites them."""
     command = text_of("Dockerfile")
     match = re.search(r'^CMD \["gunicorn"(.*?)\]$', command, re.MULTILINE | re.DOTALL)
     assert match
@@ -2867,6 +2867,22 @@ def test_the_smoke_job_checks_the_deployment_strictly():
     assert 'test "$ids" = "security.W021"' in run
     docker_job = yaml.safe_dump(read_yaml(CI)["jobs"]["docker"])
     assert "check --deploy" not in docker_job
+
+
+def test_the_smoke_upload_proves_the_cap_of_both_upload_routes():
+    """Ruling S4: a 2 MB POST on BOTH upload routes is the proof that the
+    small cap of the other routes did not swallow them -- a body of 1 MB
+    would pass a form that the ``@upload`` matcher missed as well, and the
+    step would prove nothing about the trip page. The request of the API
+    carries two files of 1 MB, the form of the trip page one of 2 MB."""
+    step = next(
+        step
+        for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]
+        if step.get("name") == "The proxy refuses a body that is too big and admits a small upload"
+    )
+    run = step["run"]
+    assert 'head -c 2000000 /dev/zero > "$RUNNER_TEMP/photo-3"' in run
+    assert '-F "photo=@$RUNNER_TEMP/photo-3" "https://$SITE/trips/$trip/"' in run
 
 
 def test_the_smoke_environment_step_renders_a_working_environment_file(tmp_path):
