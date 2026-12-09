@@ -1922,3 +1922,8 @@ message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
 `L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number
 of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
+The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
+authorized total of 5.00 USD, for the live gate of L2, under the owner's
+confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
+тебе потребуется на любом шаге" (I confirm the limit; use as much as you
+need at any step).

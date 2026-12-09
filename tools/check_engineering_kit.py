@@ -63,10 +63,16 @@ MAX_DESCRIPTION = 1024
 
 # Owner-authorized live-development budget. Changing these numbers is a decision
 # for the owner, not for a contributor: edit here only together with the ledger.
+# The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
+# authorized total of 5.00 USD, for the live gate of L2, under the owner's
+# confirmation of 2026-12-10: "Подтверждаю лимит, используй столько сколько
+# тебе потребуется на любом шаге" (I confirm the limit; use as much as you
+# need at any step).
 AUTHORIZED_TOTAL = Decimal("5.00")
 STAGE_CAPS = {
     "PR-07": Decimal("0.25"),
     "PR-08": Decimal("0.10"),
+    "PR-09": Decimal("0.10"),
     "PR-22": Decimal("0.50"),
     "PR-32": Decimal("1.50"),
     "PR-33": Decimal("2.00"),

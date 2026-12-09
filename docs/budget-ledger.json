@@ -13,6 +13,7 @@
   "stage_caps_usd": {
     "PR-07": "0.25",
     "PR-08": "0.10",
+    "PR-09": "0.10",
     "PR-22": "0.50",
     "PR-32": "1.50",
     "PR-33": "2.00",
@@ -21,6 +22,7 @@
   "stages": {
     "PR-07": {"purpose": "live text/vision smoke after the budget guard", "cap_usd": "0.25", "settled_actual_usd": "0.00023176", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-08": {"purpose": "live L1 probe and gate", "cap_usd": "0.10", "settled_actual_usd": "0.00145507", "estimated_usd": "0.00050", "unknown_usd": "0.00", "reserved_usd": "0.00"},
+    "PR-09": {"purpose": "live L2 probe and gate", "cap_usd": "0.10", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-22": {"purpose": "live graphic smoke", "cap_usd": "0.50", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-32": {"purpose": "comparative model and prompt calibration", "cap_usd": "1.50", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-33": {"purpose": "real trip and artistic evaluation", "cap_usd": "2.00", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
