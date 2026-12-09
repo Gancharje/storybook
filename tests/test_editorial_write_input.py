@@ -22,6 +22,7 @@ from travelbook.contracts.checks import EVIDENCE_KINDS
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import KINDS, Ref
 from travelbook.editorial.snapshot import Snapshot, band_range, thaw
+from travelbook.editorial.writing import _NEXT_SEPARATOR as SEPARATOR
 from travelbook.editorial.writing import (
     INPUT_CHAR_BUDGET,
     LINK_KINDS,
@@ -180,13 +181,19 @@ def test_the_system_message_is_the_prompt_files_their_next_version_and_what_is_s
     # The two files are the copied ones, as their bytes were read.
     assert common == (PROMPTS / "common.md").read_bytes().decode("utf-8")
     assert role == (PROMPTS / "l5_write.md").read_bytes().decode("utf-8")
-    # The next version of the writing carries the sentence the refusal says.
+    # The next version of the writing carries the sentence the refusal says,
+    # behind a neutral separator: no wording of the host inside the prompt.
     assert (
         following_version
         == hashlib.sha256((PROMPTS / "next" / "l5_write.v2.md").read_bytes()).hexdigest()
     )
-    next_block = system[len(common) + len(role) + 4 : system.index("Output schema (urn:")]
-    assert next_block == f"Next version of the writing (l5_write.v2):\n{following}\n\n"
+    separator = SEPARATOR
+    # The separator sits after the join of the two files, and opens with a
+    # blank line of its own: four characters past the two files' lengths.
+    at = system.index(separator)
+    assert at == len(common) + len(role) + 4
+    next_block = system[at + len(separator) : system.index("Output schema (urn:")]
+    assert next_block == following + "\n\n"  # the join of the parts adds two
     assert "without quotation marks" in next_block
     supplied = system[system.index("Output schema (urn:") :]
     # What follows is three labelled lines: the output schema, the text types
@@ -310,16 +317,20 @@ def test_the_user_message_holds_data_only():
 def test_the_prompt_version_is_the_hash_of_the_role_text_and_the_next_version():
     """The first half is the hash of ``common.md``, as the baseline records
     it. The second is the hash of the writing's role text: the copied version
-    of the handoff and its next version hashed together -- the copied file
-    never changes, and the hash the baseline holds for it stays."""
+    of the handoff, the neutral separator and its next version hashed
+    together -- the identity covers every character of the message that
+    depends on the version, the copied file never changes, and the hash the
+    baseline holds for it stays."""
     recorded = handoff.baseline()
     copied, following = loader.prompt("l5_write"), loader.prompt_next("l5_write")
     assert following is not None
-    role = hashlib.sha256(copied[0].encode("utf-8") + following[0].encode("utf-8")).hexdigest()
+    role = hashlib.sha256((copied[0] + SEPARATOR + following[0]).encode("utf-8")).hexdigest()
     assert prompt_version() == f"{recorded['prompts/runtime/common.md']}+{role}"
-    raw = (PROMPTS / "l5_write.md").read_bytes() + (
-        PROMPTS / "next" / "l5_write.v2.md"
-    ).read_bytes()
+    raw = (
+        (PROMPTS / "l5_write.md").read_bytes()
+        + SEPARATOR.encode("utf-8")
+        + (PROMPTS / "next" / "l5_write.v2.md").read_bytes()
+    )
     assert (
         prompt_version()
         == f"{handoff.sha256(PROMPTS / 'common.md')}+{hashlib.sha256(raw).hexdigest()}"
@@ -342,6 +353,43 @@ def test_the_next_version_is_not_a_copy_of_the_handoff():
     }
     assert found == copied
     assert (PROMPTS / "next" / "l5_write.v2.md").is_file()
+
+
+def test_the_next_versions_are_pinned_by_the_versions_baseline():
+    """One SHA-256 line per version file: a file under ``prompts/next/`` that
+    is not listed, a hash that does not match, and a listed line without its
+    file are refused. A version is a new file and one baseline line, never an
+    edit in place."""
+    recorded = loader.next_versions()
+    written = {
+        path.name: handoff.sha256(path)
+        for path in (PROMPTS / "next").iterdir()
+        if path.is_file() and path.suffix == ".md"
+    }
+    assert written, "the round writes its version files"
+    assert set(recorded) == set(written), (set(recorded), set(written))
+    for name, digest in written.items():
+        assert recorded[name] == digest, name
+    # ``prompt_next`` hands out exactly the hash the baseline pins.
+    assert loader.prompt_next("l5_write")[1] == recorded["l5_write.v2.md"]
+
+
+def test_an_empty_next_version_is_refused_when_the_contracts_are_loaded(monkeypatch, tmp_path):
+    """A next version that says nothing is refused when the contracts are
+    loaded: it would change the version a write records while the message
+    carries no rule. (An empty file hashed after the copied text hashes
+    exactly as the copied version alone.)"""
+    (tmp_path / "next").mkdir()
+    (tmp_path / "next" / "l5_write.v2.md").write_text("   \n", encoding="utf-8")
+    monkeypatch.setattr(loader, "PROMPT_DIR", tmp_path)
+    loader.prompt_next.cache_clear()
+    try:
+        with pytest.raises(ValueError, match="empty"):
+            loader.prompt_next("l5_write")
+        with pytest.raises(ValueError, match="empty"):
+            loader.load()
+    finally:
+        loader.prompt_next.cache_clear()
 
 
 def test_the_prompt_the_gateway_is_asked():

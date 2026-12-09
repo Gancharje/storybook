@@ -51,6 +51,11 @@ SCHEMA = "l5_write"
 # (PR-07); until then this one keeps a runaway input from being sent.
 INPUT_CHAR_BUDGET = 300_000
 MESSAGE = "The unit cannot be the input of a write."
+# The neutral separator that sets the next version of the writing apart from
+# the copied prompt: no wording of the host inside the prompt, and the
+# separator is part of the hashed text, so the identity of a prompt version
+# covers every character of the message that depends on the version.
+_NEXT_SEPARATOR = "\n\n-----\n\n"
 
 # The kinds a block may link its text to visually (the contract of the writing).
 LINK_KINDS = ("request", "component", "asset")
@@ -72,15 +77,19 @@ def prompt_version() -> str:
     """The version the writer's words are read under: the SHA-256 of
     ``common.md``, then the SHA-256 of the writing's role text -- the copied
     version of the handoff and, when one is written, its next version hashed
-    together, so that a manuscript names exactly the text it was written
-    under. The hash of the copied version itself never changes; the baseline
-    holds it."""
+    together with the separator that sets it apart, so that the identity
+    covers every character of the message that depends on the version, and a
+    manuscript names exactly the text it was written under. The hash of the
+    copied version itself never changes; the versions baseline
+    (``loader.next_versions``) pins the next version's file."""
     copied = prompt(OPERATION)
     following = prompt_next(OPERATION)
     if following is None:
         role = copied[1]
     else:
-        role = hashlib.sha256(copied[0].encode("utf-8") + following[0].encode("utf-8")).hexdigest()
+        role = hashlib.sha256(
+            (copied[0] + _NEXT_SEPARATOR + following[0]).encode("utf-8")
+        ).hexdigest()
     return f"{prompt(COMMON)[1]}+{role}"
 
 
@@ -108,11 +117,12 @@ def _supplied() -> str:
 @cache
 def system_text() -> str:
     """The trusted message: the common part, then the writing and its next
-    version, then what is supplied with them."""
+    version behind a neutral separator -- no wording of the host inside the
+    prompt -- then what is supplied with them."""
     parts = [prompt(COMMON)[0], prompt(OPERATION)[0]]
     following = prompt_next(OPERATION)
     if following is not None:
-        parts.append(f"Next version of the writing ({OPERATION}.v2):\n{following[0]}")
+        parts.append(_NEXT_SEPARATOR + following[0])
     parts.append(_supplied())
     return "\n\n".join(parts)
 
