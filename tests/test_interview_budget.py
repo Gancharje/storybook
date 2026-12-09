@@ -343,7 +343,7 @@ def test_at_the_cap_of_funnels_the_interview_ends_like_at_the_steps_cap(book):
     assert Interaction.objects.filter(trip=book.trip, funnel__local_id="street").count() == 0
 
 
-def test_a_replacement_whose_next_funnel_would_pass_the_cap_starts_no_funnel(book):
+def test_a_plan_whose_next_funnel_would_pass_the_cap_starts_no_funnel(book):
     """A plan whose third funnel would pass the cap of the budget stands only
     as rows written by hand: ``planning.apply`` refuses such a plan, and the
     barrier takes it out of force (``stale_cause``) -- so the walk's own cap
@@ -355,6 +355,10 @@ def test_a_replacement_whose_next_funnel_would_pass_the_cap_starts_no_funnel(boo
     funnels = book.funnels("transitions.json")
     keep_two_funnels(book)
     plan = hand_written(book, funnels["kitchen"], funnels["street"], first_funnel(book))
+    # The premise the walk below bypasses, pinned: the barrier would take
+    # these rows out of force by the cap -- over the budget of funnels, not
+    # stale by a memory or anything else.
+    assert planning.stale_cause(book.trip, plan) == "cap"
     Session.objects.create(trip=book.trip, plan=plan)
 
     seen = hand_walk(book, plan)
