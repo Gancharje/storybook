@@ -71,3 +71,15 @@ shared rule of what a record keeps, the stamped snapshots and the writer's
 next-version mechanism; PR-05's runner is the integration dependency the
 next round rules the four owed items against. No new runtime dependency, no
 new package.
+
+PR-18's catch-up onto PR-17's final head (2026-12-10) changes nothing of
+this either: the lane stands on `809f259` — the head of PR-17's own
+integration round onto PR-16's `d5e0acb` — and the four owed items are
+built against the runner as the base has it (`jobs.runner`, `tasks.run`):
+the flow's three handlers registered from the `ready` of the app, the
+runner's `resume` on the manuscript's paused state, the review's paid call
+under the same fence as the plan and the write (`lease_is_ours`,
+`checkpoint`), and the shape of the runner's services held against both the
+real services and the stand-in. PR-05's `jobs_of` still takes no filter by
+operation — the ask stands recorded above. No new runtime dependency, no
+new package.
