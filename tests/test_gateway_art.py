@@ -262,6 +262,25 @@ def test_a_reported_cost_settles_the_call_at_it(settings, tmp_path, trip, guard)
     assert artwork.cost_usd == D("0.00400000")
 
 
+def test_the_record_carries_where_its_cost_comes_from_and_that_it_is_generated(
+    settings, tmp_path, trip, guard
+):
+    """L3: the artwork names where its figure comes from -- the provider, or
+    nothing known -- and that it is generated, never a photograph of the
+    trip; a component of it will carry both."""
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost="0.00400000"))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    assert artwork.cost_source == "provider"
+    assert artwork.origin == "generated"
+    record = artwork.as_record()
+    assert record["cost_source"] == "provider" and record["origin"] == "generated"
+    held = ask(
+        road(ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None)), guard=guard), trip=trip
+    )
+    assert held.cost_source == "unknown"
+
+
 def test_no_reported_cost_keeps_the_estimate_held(settings, tmp_path, trip, guard):
     configure(settings, tmp_path)
     scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost=None))
@@ -1197,6 +1216,7 @@ def an_artwork(**changes):
         "transparent_pixels": False,
         "seed": 5,
         "cost_usd": D("0.00600000"),
+        "cost_source": "provider",
         "input_hash": "c" * 64,
         "reference_hashes": (),
         "prompt_version": "d" * 64,

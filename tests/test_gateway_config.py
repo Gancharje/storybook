@@ -588,3 +588,30 @@ def test_the_problems_are_read_from_the_settings_they_are_given(tmp_path):
     )
     found = config.problems(namespace(ART_PROVIDER="runware", ART_COMPUTE_CEILINGS_PATH=bad))
     assert any(line.startswith("ART_COMPUTE_CEILINGS_PATH") for line in found)
+
+
+def test_the_ceilings_stand_for_compute_billed_models_alone(snapshot, tmp_path, settings):
+    """L3: the operator's ceilings are read for the models the snapshot
+    bills by compute -- one it bills by a fixed candidate price never takes
+    a ceiling in place of its own, and an unpriced fixed-billed image model
+    stays unpriced: a call to it is refused, not guessed."""
+    other = "vendor:other-image@1"
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    document["models"][other] = {
+        "kind": "image",
+        "billing": "fixed_candidate",
+        "source": "https://runware.ai/docs/models/other",
+    }
+    snapshot_path = tmp_path / "models-other.json"
+    snapshot_path.write_text(json.dumps(document), encoding="utf-8")
+    settings.MODEL_CONFIG_PATH = snapshot_path
+    settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(
+        tmp_path, {other: {"usd_per_image": "0.01", "source": "s", "date": "d", "approval": "a"}}
+    )
+    assert config.prices(other).per_image is None
+    # A compute-billed model still takes its ceiling.
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.ART_COMPUTE_CEILINGS_PATH = ceilings_document(
+        tmp_path, {FLUX: {"usd_per_image": "0.005", "source": "s", "date": "d", "approval": "a"}}
+    )
+    assert config.prices(FLUX).per_image == Decimal("0.005")

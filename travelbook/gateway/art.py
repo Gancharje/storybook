@@ -236,12 +236,14 @@ class Artwork:
     transparent_pixels: bool
     seed: int | None
     cost_usd: Decimal | None
+    cost_source: str
     input_hash: str
     reference_hashes: tuple[str, ...]
     prompt_version: str
     config_version: str
     provenance: dict
     generator: dict
+    origin: str = "generated"
 
     def as_record(self) -> dict[str, Any]:
         """The artwork as a job result keeps it: JSON, and nothing of what
@@ -260,10 +262,12 @@ class Artwork:
             "transparent_pixels": self.transparent_pixels,
             "seed": self.seed,
             "cost_usd": None if self.cost_usd is None else budget.text(self.cost_usd),
+            "cost_source": self.cost_source,
             "input_hash": self.input_hash,
             "reference_hashes": list(self.reference_hashes),
             "provenance": dict(self.provenance),
             "generator": dict(self.generator),
+            "origin": self.origin,
         }
 
 
@@ -615,6 +619,7 @@ class _ArtRoad:
                 transparent_pixels=facts["transparent_pixels"],
                 seed=used_seed,
                 cost_usd=actual,
+                cost_source="provider" if actual is not None else "unknown",
                 input_hash=digest,
                 reference_hashes=hashes,
                 prompt_version=version,
@@ -846,6 +851,7 @@ class _ArtRoad:
             transparent_pixels=facts["transparent_pixels"],
             seed=used_seed,
             cost_usd=actual,
+            cost_source="provider" if actual is not None else "unknown",
             input_hash=row.request_fingerprint,
             reference_hashes=tuple(hashlib.sha256(image.data).hexdigest() for image in references),
             prompt_version=row.prompt_version,
