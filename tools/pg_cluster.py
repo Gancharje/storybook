@@ -38,12 +38,15 @@ Exit codes
 
 How the server is started
 -------------------------
-``postgres`` is started directly, detached from the console of the caller, with
+``postgres`` is started directly, without a console window, with
 its output in ``<data-dir>/server.log``; ``pg_isready`` then waits for it.
 ``pg_ctl start`` is deliberately not used: on Windows it hands the server the
 standard handles of its caller, so a caller that captures the output through a
-pipe never returns, and a Git Bash console is known to hang the same way. A
-port that merely answers is not trusted either: ``psql`` must report the
+pipe never returns, and a Git Bash console is known to hang the same way.
+On Windows the server gets a console whose window is never shown rather than
+no console at all: a server without one gives every connection it starts a
+console window of its own on the desktop, and a test suite opens many.
+A port that merely answers is not trusted either: ``psql`` must report the
 expected data directory before ``start`` reports success, so a foreign server
 on the port is an error.
 
@@ -789,7 +792,7 @@ def port_in_use(port: int) -> bool:
 
 
 def launch_server(tools: PgTools, data_dir: Path, port: int) -> tuple[subprocess.Popen, int]:
-    """Start ``postgres`` detached, logging to ``<data-dir>/server.log``.
+    """Start ``postgres`` without a console window, logging to ``<data-dir>/server.log``.
 
     Returns the process and the log size before the start, to tell new output from old.
     """
@@ -808,9 +811,12 @@ def launch_server(tools: PgTools, data_dir: Path, port: int) -> tuple[subprocess
     since = log_size(log_path)
     options: dict[str, Any] = {}
     if os.name == "nt":
-        # No console of the caller, an own process group, and the log file as the only
-        # inherited handle: nothing ties the server to a terminal or a pipe.
-        options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        # No console window, an own process group, and the log file as the only inherited
+        # handle: nothing ties the server to a terminal or a pipe. Not DETACHED_PROCESS:
+        # a server with no console at all gives every connection it starts a console
+        # window of its own on the desktop (six of seven, measured on the development
+        # machine); a connection inherits the console that is never shown instead.
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         options["start_new_session"] = True
     try:
