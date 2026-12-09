@@ -21,7 +21,10 @@ reason `corrected`), `travelbook/knowledge/migrations/0007_correction.py`
 written-once trigger of the second review, SN9: an `UPDATE` is always
 refused, a `DELETE` unless the trip of the row is gone; its own reverse drops
 only the trigger, and the reverse of `0007` drops the table with every
-command on it).
+command on it). The numbers are this lane's on PR-13's base alone (L9 of the
+fourth round): PR-14 merges first and holds a `0007` of its own in
+`knowledge`, so at the integration this lane's `0007`-`0009` are renumbered
+`0008`-`0010` -- no rule of the rows changes with the number.
 `manage.py makemigrations --check --dry-run`: no changes detected (exit 0).
 
 ## 2. The tests of this pull request
@@ -308,7 +311,8 @@ commit on the branch, and every ruling named a test. One per ruling:
   (`tests/test_editorial_snapshot.py`, rewritten from `detail: None` to the
   reason -- the test that enshrined the old shape asserts the new one);
   both seen red first (2 failed). The reason is `Memory.inactive_reason`,
-  migration `0009` after `0008` -- the model had no place for it -- written by
+  migration `0009` after `0008` -- the model had no place for it (renumbered
+  at the integration with its siblings, the fourth round's L9) -- written by
   `invalidate` alone beside the flip it explains, read by the snapshot's
   `out_of_force` diagnostic.
 - Q3 — `test_a_command_names_a_running_job_and_asks_the_boundary_again`,
@@ -414,3 +418,116 @@ live model call and no network call was made. The full suite is not run on
 this computer (the rule of 2026-12-08 22:10); the Lead pushes the head and
 reads the six checks of CI.
 
+
+## 11. The fourth review round (2026-12-09, ruling `zcode-env/reviews/pr-15-review-v3.md`)
+
+The lane took the third review's findings (4 medium, 9 low) over fresh at
+`5976404`; the Lead's rulings W1-W6 bind. One commit per ruling, the lows one
+each (L5 and L9 are records and stand in this section and in the ADR). The
+full suite is not run locally, for CI.
+
+- W1 — `test_a_plan_about_a_memory_the_chain_took_out_of_force_is_named`
+  (`tests/test_corrections.py`): the chain's second memory -- deactivated
+  through the demotion chain -- plus a funnel about it; seen red first
+  (1 failed: the receipt named no plan). The one function of the store returns
+  every inactive memory of the trip too (`memories_out_of_force`, one query;
+  `invalidate` is their only writer); the receipt names the plan and
+  `planning.in_force` takes it out of force.
+- W2 — two parts, one commit.
+  (a) `test_an_answer_corrected_before_its_extraction_is_not_sent`,
+  `test_no_call_is_made_when_every_answer_the_boundary_names_is_corrected`
+  (`tests/test_l4_job.py`): seen red first (2 failed). `l4.pending` reads the
+  corrections once (one query) and treats an answer a `correct` names as
+  covered -- the corrected words are not sent, and no call is paid for them.
+  (b) `test_what_the_person_excluded_stands_out_of_the_context`
+  (`tests/test_l4_job.py`),
+  `test_what_the_person_excluded_stands_out_of_the_input_of_l3`
+  (`tests/test_l3_plan.py`): seen red first (2 failed). `l4._read` and the
+  input of L3 leave out what `corrections.state(trip).excluded` names -- the
+  memory out of the memories, the claim out of the claims (a memory's own
+  claims included), the photo out of every topic list -- and an excluded
+  memory is no scope of a branch. Done as ruled; no open item left here.
+- W3 — `test_the_named_plans_cost_the_same_whatever_the_plans` rewritten: the
+  cost test gains command rows (it lacked one), one command row of each kind
+  in the first read and fifty-one in the second; seen red first on the
+  pre-W3 code (108 queries against 8, run once with the source stashed back).
+  `invalidated_plans` folds `named_refs_of_trip` -- one query for the command
+  rows, one each for the two memory sets and the inactive ones -- and
+  `invalidate` names the receipt's plans by the same function. The per-record
+  `named_refs_of` is gone; the ADR names its successor.
+- W4 — `test_a_key_in_a_dict_key_is_emptied` flipped to the place without the
+  key (`payload.город[key 0]`); seen red first (1 failed). The diagnostic of
+  a dict key names `field[key N]`, and what stood under the emptied key is
+  named the same way.
+- L1 — `test_the_reach_of_a_command_costs_the_same_whatever_the_requests`
+  asserts the database does the filtering (`status` an `IN` of the selectable
+  ones, `source_refs` a containment `@>`); red demonstrated against a
+  temporary Python-filtered `catalog.citing` (1 failed), then restored. The
+  plan cost test gains its command row with W3.
+- L2 — `test_a_plan_is_named_through_a_variant_that_holds_the_photo`
+  (`tests/test_corrections.py`): a photo only a variant offers, after
+  `exclude asset:`; red demonstrated against a temporary `plans_citing` that
+  matched `options` and `guard_option_ids` only (1 failed), then restored.
+- L3 — `test_a_claim_confirmed_on_two_answers_is_demoted_when_the_second_
+  follows`: seen red first (1 failed: the claim stayed `user_confirmed`). The
+  demotion compares with every reference out of force in the trip
+  (`_out_of_force_refs`: the command rows' targets and the inactive
+  memories), not with one command's reach.
+- L4 — the lock timeout of `test_a_write_that_takes_the_trips_row_waits_for
+  _the_build` stands for its transaction alone (`SET LOCAL` inside the
+  block); no session-wide state is left on the connection.
+- L5 — recorded (ADR-0044, fourth-round item 6): the scanner's classes do not
+  cover a local path, a `file:` or `s:` scheme, an IP that passes as a
+  number; no new class in this round.
+- L6 — `boundary_again` takes the interview of the trip the command named
+  (the reverse of its one-to-one, not an unordered `.first()`); the re-ask
+  firing for a job of another layer is pinned by
+  `test_the_re_ask_takes_the_interview_of_the_trip_and_fires_for_any_layer`
+  and recorded in the ADR (fourth-round item 7): one row, one worker run, no
+  paid call. The session is one-to-one with the trip, so the change is
+  explicitness where the review saw an unordered read; recorded, not hidden.
+- L7 — `test_the_overview_of_a_named_plan_names_the_named_plan`: seen red
+  first (1 failed: the newest's plan_id was answered). The overview of a
+  named plan answers the named plan's own fields.
+- L8 — wording: `live_job`'s docstring no longer says the runner does not
+  exist on this lane; the Q8 import test's docstring says the parse sees the
+  top-level statements alone.
+- L9 — recorded: the migration renumbering at the integration, in ADR-0044
+  (the fourth round's item 8 and the two migration sentences), section 1
+  above and the Q2 bullet of round 3.
+
+Commands of the round (through the lane wrapper, against `lane_b15`):
+
+```
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_editorial_snapshot.py \
+     tests/test_api_corrections.py tests/test_catalog.py -q -p no:cacheprovider
+88 passed  (83 before the round)                     exit 0
+bash lanes/t.sh B15 tests/test_architecture.py tests/test_migrations.py -q -p no:cacheprovider
+57 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_knowledge.py tests/test_l3_job.py \
+     tests/test_l3_plan.py tests/test_jobs_services.py -q -p no:cacheprovider
+208 passed                                           exit 0
+bash lanes/t.sh B15 tests/test_l4_job.py tests/test_l4_records.py tests/test_l4_validate.py -q -p no:cacheprovider
+71 passed                                            exit 0
+bash lanes/t.sh B15 tests/test_corrections.py tests/test_knowledge.py -q -p no:cacheprovider   (after ruff)
+112 passed                                           exit 0
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py     -> OK                  exit 0
+python -I tools/check_engineering_kit.py .        -> engineering kit: PASS  exit 0
+```
+
+One environmental note: the first run of the round's four files answered
+`1 failed, 82 passed` -- `test_catalog.py::
+test_the_selectable_requests_of_a_trip_are_the_ones_that_can_be_chosen`, an
+ordering flake under the machine's load (two rows sharing `created_at`, the
+`pk` tiebreak a UUID); run alone it passed (4 passed) and it passed in every
+later run of the file. The test was not changed. No database
+`connection timeout expired` was met. The full suite is not run on this
+computer; the Lead pushes the head and reads CI.

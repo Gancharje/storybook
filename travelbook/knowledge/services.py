@@ -867,7 +867,9 @@ def _memories_holding_any(trip, claim_ids: Iterable[str]) -> list[Memory]:
     if not ids:
         return []
     return list(
-        Memory.objects.filter(trip_id=trip.id, claims__in=ids).distinct().order_by("created_at", "pk")
+        Memory.objects.filter(trip_id=trip.id, claims__in=ids)
+        .distinct()
+        .order_by("created_at", "pk")
     )
 
 
@@ -1032,9 +1034,7 @@ def invalidate(trip, record: Correction) -> dict[str, list[str]]:
     taken["requests"] = [str(ref_of(asked)) for asked in stopped]
 
     if changed:
-        taken["plans"] = [
-            str(plan.id) for plan in plans_citing(trip, named_refs_of_trip(trip))
-        ]
+        taken["plans"] = [str(plan.id) for plan in plans_citing(trip, named_refs_of_trip(trip))]
     return taken
 
 
@@ -1241,8 +1241,8 @@ __all__ = [
     "append_evidence",
     "create_request",
     "invalidate",
-    "merge_memory",
     "memories_out_of_force",
+    "merge_memory",
     "named_refs_of_trip",
     "plans_citing",
     "record_claim",

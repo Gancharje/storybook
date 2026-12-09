@@ -1626,6 +1626,10 @@ snapshot needs nothing of their code, and every use the card names for them
    written-once tables: the database refuses an `UPDATE`, and a `DELETE`
    unless the trip of the row is gone. Its own reverse drops only the
    trigger; the reverse of `0007` drops the table, and every command with it.
+   The numbers are this lane's on PR-13's base alone (L9): PR-14 merges first
+   and holds a `0007` of its own in `knowledge`, so at the integration these
+   are renumbered `0008`-`0009` -- no rule of the rows changes with the
+   number.
 2. The revision. A command brings the trip to its next revision first
    (spec/01: a change of the source is a new revision), through the new public
    `trips.services.advance_revision(trip, reason)`, with the new reason
@@ -1757,7 +1761,8 @@ snapshot needs nothing of their code, and every use the card names for them
    funnel about a memory whose answer was corrected stands in force no more.
 2. A deactivation keeps its reason (Q2): `Memory.inactive_reason` stands
    beside `active` (migration `0009`, after `0008` -- the model had no place
-   for it), written by `invalidate` alone with the flip it explains -- what
+   for it; at the integration the two are renumbered, the fourth round's item
+   8, L9), written by `invalidate` alone with the flip it explains -- what
    the command was, its action and its target, and, when a claim that lost
    its confirmation took the memory, that claim. The snapshot's `out_of_force`
    diagnostic carries it in its detail. The effect the second round built
@@ -1808,13 +1813,75 @@ snapshot needs nothing of their code, and every use the card names for them
    safe invalidation of the downstream snapshot". Regenerating the L4 layer
    of a corrected answer is not built in the MVP. The write of the request
    status `excluded` moves to PR-19's lifecycle at its merge (recorded for
-   that integration, with the review's list for PR-19 and PR-20).
+   that integration, with the review's list for PR-19 and PR-20). This item
+   held for an applied extraction only: the fourth round's item 2 below
+   covers the corrected answer before any extraction is applied.
+
+**Amended (the fourth review round of PR-15, 2026-12-09; rulings W1-W6 of
+`zcode-env/reviews/pr-15-review-v3.md`).**
+
+1. A memory the closure took out of force names the plans that cite it (W1):
+   `named_refs_of` -- and, since the fourth round, its per-trip read
+   `knowledge.services.named_refs_of_trip` -- returns every memory of the
+   trip that is inactive (`Memory.active` false), read in one query;
+   `invalidate` is their only writer, so every such memory was named by a
+   command. A plan about a memory deactivated through the demotion chain --
+   holding a claim whose every source left force -- is named by the receipt
+   of the command and stands in force no more (`planning.in_force` answers
+   None for it). The receipt of a command and `knowledge.planning` read the
+   same function.
+2. An answer a `correct` names is covered before its extraction is applied
+   (W2, the money rule "no paid call on a corrected input"):
+   `knowledge.l4.pending` reads the corrections once -- one query -- and
+   leaves the answer out of the run; when the boundary named nothing else, no
+   call is made. The corrected words ride on the row of the command, as
+   every word of the person does; regenerating the L4 layer from them stays
+   unbuilt in the MVP (item 9 of the third round, open with the owner).
+3. What the person excluded stands out of the contexts (W2): `l4._read` and
+   the input of L3 (`planning.snapshot`) leave out what
+   `corrections.state(trip).excluded` names -- the excluded memory out of the
+   memories, the excluded claim out of the claims (the claims a memory holds
+   included), the excluded photo out of the photos of every topic --, and an
+   excluded memory is no scope of a branch of L3. The record keeps its row
+   and stands named among the excluded references of the snapshot, as before.
+4. The plans the commands named are read once per trip (W3):
+   `corrections.invalidated_plans` folds `named_refs_of_trip` -- one query
+   for the command rows, one each for the memories made from the answers and
+   holding the claims, one for the inactive memories -- whatever the command
+   rows number; `invalidate` names the receipt's plans by the same function.
+   The demotion of the closure compares with every reference out of force in
+   the trip (L3): a claim confirmed on two answers stands when one of them is
+   corrected and loses the confirmation when the other follows
+   (`_out_of_force_refs`: the command rows' targets and the inactive
+   memories).
+5. A diagnostic never carries the text it refused (W4): a private shape found
+   in the KEY of an object is named by the place it rode in on
+   (`field[key N]`), and what stood under the emptied key is named the same
+   way -- the key itself, a storage key or an address, does not reach the
+   model through `coverage.diagnostics`.
+6. What the scanner's three classes do not cover (L5), and no class is added
+   in this round: a local path (`/etc/`, `C:\`), a `file:` or `s:` scheme,
+   and an IP that passes as a number (`10.0.0.1` is a bare dotted name whose
+   labels are all digits). The words of the person are exempt, as before.
+7. The re-ask of the interview's boundary (SN3) fires when any live job was
+   named, of every layer (L6): with nothing uncovered the handler returns
+   before any call -- it costs one row and one worker run, no paid call (the
+   third review's answer). The session it asks through is the interview of
+   the trip the command named -- one interview stands for a trip.
+8. The migrations of this lane are numbered on PR-13's base alone (L9): PR-14
+   merges first and holds a `knowledge/migrations/0007` of its own, so at the
+   integration this lane's `0007`-`0009` (`correction`,
+   `correction_written_once`, `memory_inactive_reason`) are renumbered
+   `0008`-`0010` -- no rule of the rows changes with the number.
 
 **Consequences.** History is kept: no command rewrites a row, and every
 answer, memory and request a command touched stays exactly as it was, with the
 command beside it. The snapshot costs a bounded number of queries and no paid
 call; the person's own words reach the model untouched and nothing else
-carries a key or an address. What is not here: the interview's pages do not
+carries a key or an address -- in the document, and not through the
+diagnostics either. An answer the person corrected is never paid for again,
+and what the person excluded reaches no context of L4 and no input of L3.
+What is not here: the interview's pages do not
 show the trip context yet (the snapshot splits its answers for the display
 that will); a command does not replace the plan -- the plan a command
 cited is named out of force, the interview is planned again by the
@@ -1823,8 +1890,9 @@ at once is the owner's question, recorded below;
 the bands of capacity carry no numbers (the contract names none, and none are
 invented); the rights/consent flag per photo that spec/02 names is an open
 question with the owner -- recorded, and no column invented for it (R4);
-the L4 layer of a corrected answer is not regenerated (the amendment's item
-9, open with the owner).
+the L4 layer of a corrected answer is not regenerated (the third round's
+item 9, open with the owner: the corrected words ride on the row of the
+command, and nothing builds from them yet).
 What is PR-14's (the dispatch of the actions a boundary stored) does not
 block the snapshot; at the rebase its records join the corpus it will
 describe.

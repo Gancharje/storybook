@@ -17,21 +17,31 @@ first, then what cites them:
 * a corrected or excluded answer takes the memories it was made from out of
   force (their spoken basis changed, or is barred from the book), and a
   corrected claim takes the memories holding it; a claim the person had
-  stated loses that confirmation when everything it was confirmed on left
-  force with the command, and the memories holding it follow;
+  stated loses that confirmation when everything it was confirmed on is out
+  of force in the trip (L3 -- each command kept it alive while something it
+  stood on stood), and the memories holding it follow;
 * the component requests that cited the corrected or excluded record -- in
   ``source_refs``, or as the subject or the scope --, and the requests that
   hold a memory taken out of force as their subject or among their sources,
   stand ``excluded`` from then on, as far as they could still be chosen (a
   candidate or an approved one). A protection and its withdrawal take nothing
   out of force;
-* the plans of the interview that cited any of it -- a funnel about it, or a
-  member of a variant's drafts or photo choices that names it -- are what
-  ``plans_using`` answers and what the answer of the command lists: they are
-  in force for a corpus that no longer stands (``knowledge.planning`` answers
-  None for them, the barrier of the interview names the cause ``corrected``,
-  and nothing reuses them), and planning the interview again is the
-  interview's (PR-11).
+* the plans of the interview that cite anything the commands have taken out
+  of force -- a funnel about it, or a member of a variant's drafts or photo
+  choices that names it (W1: a memory the closure took out of force through
+  the demotion chain names the plans that cite it all the same) -- are what
+  ``plans_using`` answers and what the answer of the command lists, read once
+  per trip by ``invalidated_plans`` (W3): they are in force for a corpus that
+  no longer stands (``knowledge.planning`` answers None for them, the barrier
+  of the interview names the cause ``corrected``, and nothing reuses them),
+  and planning the interview again is the interview's (PR-11).
+
+What a correction names rides on its own row, and the readers of the trip
+honor it: an answer a ``correct`` names is covered (``knowledge.l4.pending``
+does not send the words the person overruled -- W2), and what an ``exclude``
+names stands out of the contexts the layers are given (W2): the excluded
+memory, claim and photo stand in no context of L4 and in no input of L3, and
+an excluded memory is no scope of a branch.
 
 Every other record keeps its force: a corrected memory is a memory with a
 correction, an excluded memory is a memory the book may not use -- both stay

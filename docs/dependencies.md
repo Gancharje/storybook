@@ -65,4 +65,11 @@ join the corpus at the rebase), and PR-16 consumes
 `docs/decisions.md`. The third fix round added nothing to this table: the
 write of the request status `excluded` stays `catalog.services.exclude` until
 PR-19's lifecycle takes it over at its merge (recorded in ADR-0044, amended).
+The fourth fix round added nothing to this table either: its changes are
+inside the modules PR-16 consumes (`editorial.snapshot`, `knowledge.l4`,
+`knowledge.planning`, `knowledge.corrections`, `knowledge.services`) and the
+contract of `editorial.snapshot.build(trip, revision)` stands as PR-16 builds
+on it; the only crossing fact is the migration renumbering at the integration
+(PR-14 merges first; this lane's `0007`-`0009` become `0008`-`0010`), recorded
+in ADR-0044.
 
