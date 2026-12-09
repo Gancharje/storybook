@@ -111,9 +111,10 @@ As the user that runs Docker, from a checkout of the repository at
    The role is made on the first start of an empty database by
    `deploy/postgres/init/01-app-role.sh` (mounted into the database
    container); on a data directory that already exists from an older
-   deployment of this stack, run the script once by hand in the same way the
-   first start would:
-   `sudo docker compose --file compose.production.yaml --env-file /etc/travelbook/travelbook.env exec postgres /docker-entrypoint-initdb.d/01-app-role.sh`.
+   deployment of this stack, run the script once by hand in the database
+   container of the running stack (`travelbook-postgres-1` is the name the
+   project gives it):
+   `sudo docker exec travelbook-postgres-1 /docker-entrypoint-initdb.d/01-app-role.sh`.
 5. **The passphrase of the backups**, a long line of your own in
    `/etc/travelbook/backup-passphrase`, `chmod 600`, and the same line in the
    password manager. It seals every backup (AES-256-CTR, authenticated with
@@ -260,9 +261,10 @@ nothing. The second command does the same and then:
    backed up first (the same format; it stays as a backup). `--skip-safety-backup`
    waives this for a state that cannot be read; use it only then.
 2. The files of the backup are brought in next to the old ones and compared;
-   the broker is emptied; the database is renamed away and a new one is
-   restored under its name; the files are swapped. If the database cannot be
-   restored, the one from before is put back and nothing is replaced.
+   the database is renamed away and a new one is restored under its name; the
+   broker is emptied; the files are swapped. If the database cannot be
+   restored, the one from before is put back, the broker keeps its messages
+   and nothing is replaced.
 3. Migrations run forward, to the image of the current release: a backup made
    by a newer release than the image is refused before anything changes. The
    tables and the files are compared with the backup again, on the live system.
@@ -270,31 +272,35 @@ nothing. The second command does the same and then:
 5. Only then the displaced database and the displaced files are dropped.
 
 **When it fails after the swap** (step 2 to 4): the script names what it
-kept — the database `travelbook_displaced_<number>` and, in the volume of the
-private files, the directory `.displaced-<time>` (and, when the exchange of
-the files had not happened yet, the directory `.incoming-<time>` of the files
-that were being brought in) — and leaves the stack stopped; nothing is started
-on a half-restored state. One sequence brings the state from before back, run
+kept — the database `travelbook_displaced_<number>` and, in the volume of
+the private files, one of two states: when the exchange of the files ran,
+the directory `.displaced-<time>` holds the files from before and the files
+of the backup are live at the root; when it did not run, the files from
+before are untouched at the root and the files of the backup are in
+`.incoming-<time>`. The stack is left stopped; nothing is started on a
+half-restored state. One sequence brings the state from before back, run
 in the checkout:
 
 1. **Keep the safety backup.** It is still a set in plaintext under
    `/var/backups/travelbook/.set-*`; the failed run names the directory.
    `sudo bash deploy/backup.sh --finalize <that directory> --no-copy` verifies
    and encrypts it; if the sealing fails, it is run again, not given up.
-2. **Make room for the restore.** A new one refuses to start while a
-   directory of an interrupted run is in the volume. Drop the displaced
-   database (its name is in the output of the failed run):
+2. **Make room for the restore.** When the failed run ran with
+   `--skip-safety-backup`, there is no such set: step 1 has nothing to seal,
+   and the displaced state below is the only way back. A new restore refuses
+   to start while a directory of an interrupted run is in the volume. Drop
+   the displaced database (its name is in the output of the failed run) in
+   the database container of the project (`travelbook-postgres-1`):
 
    ```sh
-   sudo docker compose --file compose.production.yaml \
-     --env-file /etc/travelbook/travelbook.env exec postgres \
-     psql --username travelbook --dbname postgres \
+   sudo docker exec travelbook-postgres-1 psql --username travelbook \
+     --dbname postgres \
      --command 'DROP DATABASE travelbook_displaced_<number>'
    ```
 
    and delete the directories in the volume. `TRAVELBOOK_IMAGE` is the
    reference of the image the stack runs; the record of the current release
-   names it:
+   names it, and it is defined here before its first use:
 
    ```sh
    TRAVELBOOK_IMAGE=$(awk -F= '/^IMAGE=/{print $2; exit}' /var/lib/travelbook/current)
@@ -304,8 +310,8 @@ in the checkout:
      rm -rf -- /restore/.displaced-<time> /restore/.incoming-<time>
    ```
 
-3. **Restore it.** `sudo bash deploy/restore.sh
-   /var/backups/travelbook/travelbook-<time>.tar.enc --yes`
+3. **Restore the state from before.** `sudo bash deploy/restore.sh <the
+   archive that the `--finalize` of step 1 printed> --yes`
 
 **When the restore is done and only the seal fails** (the script says "the
 restore is in place and the stack serves"): nothing is half-replaced, and no
@@ -313,10 +319,24 @@ recovery is needed. The safety backup stays as a plaintext set; seal it when
 the cause is found: `sudo bash deploy/backup.sh --finalize <the set>
 --no-copy`.
 
-Or, without an archive, the state from before goes back by hand: `ALTER
-DATABASE travelbook_displaced_<number> RENAME TO travelbook` in `psql` after
-dropping the restored one, and for the files a container of `$TRAVELBOOK_IMAGE`
-with the volume mounted, moving the entries of `.displaced-<time>` to the root.
+Or, without an archive, the state from before goes back by hand: in `psql`,
+the command of step 2 above with `ALTER DATABASE travelbook_displaced_<number>
+RENAME TO travelbook` after dropping the restored one; and for the files a
+container of the image the stack runs, with the volume mounted, moving the
+entries of `.displaced-<time>` to the root (`TRAVELBOOK_IMAGE` is defined
+before its first use, as in step 2):
+
+```sh
+TRAVELBOOK_IMAGE=$(awk -F= '/^IMAGE=/{print $2; exit}' /var/lib/travelbook/current)
+sudo docker run --rm \
+  --mount type=volume,source=travelbook_private-media,target=/restore \
+  "$TRAVELBOOK_IMAGE" \
+  sh -c 'cd /restore/.displaced-<time> && mv -- ./* ./.[!.]* ./..?* /restore/'
+```
+
+When the exchange of the files had not run, there is no `.displaced-<time>`:
+the files from before never left the root, and only what was being brought in
+is removed — the container above with `rm -rf -- /restore/.incoming-<time>`.
 Going forward again after the cause is fixed is the other way: there is nothing
 to undo; remove the kept state when the site answers (below).
 

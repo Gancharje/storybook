@@ -3434,3 +3434,24 @@ def test_the_runbooks_recovery_names_the_image_and_roots_known_hosts():
     # not given up.
     assert "deploy/backup.sh --finalize" in text
     assert "--appendonly yes" in text
+
+
+def test_the_runbooks_commands_define_what_they_use():
+    """Ruling Y7 (M3): two commands of the runbook could not run -- they
+    asked ``docker compose`` for compose.production.yaml, whose interpolation
+    requires TRAVELBOOK_IMAGE, defined nowhere before them, and the by-hand
+    way used the variable before any definition. A reader pastes a command of
+    this document into a shell, so every fenced shell block must define the
+    variable before a ``docker compose`` line or a use of it. The test reads
+    the blocks as they are written and fails on a command that cannot run."""
+    blocks = re.findall(r"```sh\n(.*?)```", text_of("docs/runbook.md"), re.DOTALL)
+    assert len(blocks) >= 5, blocks
+    for block in blocks:
+        defined = False
+        for line in block.splitlines():
+            if re.match(r"\s*TRAVELBOOK_IMAGE=", line):
+                defined = True
+            if "docker compose" in line and not defined:
+                pytest.fail(f"a docker compose command without TRAVELBOOK_IMAGE defined first: {line}")
+            if re.search(r"\$\{?TRAVELBOOK_IMAGE\}?", line) and not defined:
+                pytest.fail(f"a use of TRAVELBOOK_IMAGE before its definition: {line}")
