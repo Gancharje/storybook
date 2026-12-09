@@ -897,7 +897,7 @@ def test_excluding_and_registering_a_file_take_their_locks_in_one_order(world, t
     for _round in range(4):
         photo = services.create_request(trip, item(), producer="host")
         lifecycle.approve(trip, photo)
-        artwork.schedule(trip, photo)
+        artwork._schedule(trip, photo)
         key = stored_file(trip, png(), "png")
         outcome: dict[str, object] = {}
         held = threading.Event()
@@ -1103,7 +1103,7 @@ def test_a_transient_storage_error_is_asked_again_not_refused(world, trip, monke
     handoff.context(world, trip)
     hero = services.create_request(trip, item(), producer="host")
     lifecycle.approve(trip, hero)
-    artwork.schedule(trip, hero, profile=PHOTOS)
+    artwork._schedule(trip, hero, profile=PHOTOS)
     assert ComponentRequest.objects.get(pk=hero.pk).status == "queued"
     key = stored_file(trip, png(), "png")
 
@@ -1716,7 +1716,7 @@ def test_schedule_fail_and_retry_follow_the_table(world, trip):
     lifecycle.approve(trip, spec)
     # Whether a way of making the type exists is artwork's, said under the
     # lock at make time; what a way is missing is refused there
-    # (``artwork.services.schedule``). Scheduling a request that is
+    # (``artwork.services._schedule``). Scheduling a request that is
     # scheduled already changes nothing.
     assert lifecycle.schedule(trip, spec).status == "queued"
     assert lifecycle.schedule(trip, spec).status == "queued"  # again: nothing
@@ -1757,7 +1757,7 @@ def test_a_request_scheduled_and_left_there_is_not_stranded(world, trip):
     # Or the lifecycle makes it: a queued text is written.
     made = text_spec(world, trip)
     lifecycle.approve(trip, made)
-    artwork.schedule(trip, made)
+    artwork._schedule(trip, made)
     component = services.add_text(trip, made, "Текст", provenance_value=HOST)
     assert made.status == "ready" and component.text == "Текст"
     assert Component.objects.count() == 1
@@ -1814,7 +1814,7 @@ def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_an
     services.add_text(trip, base, "Текст", provenance_value=HOST)
     dependent = text_spec(world, trip, dependencies=(f"request:{base.pk}",))
     lifecycle.approve(trip, dependent)
-    artwork.schedule(trip, dependent)
+    artwork._schedule(trip, dependent)
     assert ComponentRequest.objects.get(pk=dependent.pk).status == "queued"
     lifecycle.exclude(trip, base)
 
@@ -1830,7 +1830,7 @@ def test_nothing_is_made_for_a_request_whose_dependency_left_between_schedule_an
         trip, item(), producer="host", dependencies=(f"request:{other.pk}",)
     )
     lifecycle.approve(trip, photo)
-    artwork.schedule(trip, photo, profile=PHOTOS)
+    artwork._schedule(trip, photo, profile=PHOTOS)
     lifecycle.exclude(trip, other)
     problem = refused(
         lifecycle.register_file,

@@ -683,17 +683,18 @@ def schedule(
     """approved → queued: the production of the request is scheduled.
 
     Whether a way of making the type exists here and now is said by
-    ``artwork.services.schedule``, which re-checks it under this lock --
+    ``artwork.services._schedule``, which re-checks it under this lock --
     ``producible`` is nobody's word but this build's. What is checked here is
     what the records can say: the request is an approved request of this
     revision, with every reference and dependency in force. Scheduling a
     request that is scheduled already changes nothing. Enqueueing the job is
     the job runner's (PR-05): this moves the record and nothing else. The
-    one door to a production is the layout's ``enqueue``, which calls this
-    inside its transaction (PR-20 closes it): a request left queued by a
-    caller that stopped after ``schedule`` is the door's defect, not the
-    lifecycle's -- what the lifecycle promises is that ``schedule`` alone
-    never leaves a request it cannot itself move on (ADR-0048).
+    one door to a production is the layout's ``enqueue``, which calls the
+    private move inside its transaction and makes the job with it (PR-20
+    closes it): a request left queued by a caller that stopped after
+    ``schedule`` is the door's defect, not the lifecycle's -- what the
+    lifecycle promises is that ``schedule`` alone never leaves a request it
+    cannot itself move on (ADR-0048).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)

@@ -176,7 +176,7 @@ def ask(trip, r: dict, component_type: str, *, role=None, asset=None, subject=No
 def queued(trip, request: ComponentRequest) -> ComponentRequest:
     """candidate → approved → queued, as the planner and the schedule leave it."""
     lifecycle.approve(trip, request)
-    return artwork.schedule(trip, request)
+    return artwork._schedule(trip, request)
 
 
 def job_of(trip, request: ComponentRequest, target=(900, 600)) -> SimpleNamespace:
@@ -229,7 +229,7 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
         request = ask(trip, r, component_type)
         found = artwork.availability(trip, request)
         assert (found.capability, found.producible) == (True, True), component_type
-        assert artwork.schedule(trip, lifecycle.approve(trip, request)).status == "queued"
+        assert artwork._schedule(trip, lifecycle.approve(trip, request)).status == "queued"
     # A cutout has no segmenter here and a scene no generator: not scheduled,
     # and the 409 says why. Nothing stands in for either.
     for component_type, way in (("V02", "cutout"), ("V03", "generated")):
@@ -252,7 +252,7 @@ def test_this_build_schedules_the_photo_types_and_nothing_else(world, trip, r):
             )
         else:
             request = ask(trip, r, component_type)
-        error = conflict(artwork.schedule, trip, lifecycle.approve(trip, request))
+        error = conflict(artwork._schedule, trip, lifecycle.approve(trip, request))
         assert error.details["status"] == "approved"
         assert ("$.type", "capability") in codes(error.details["problems"]), component_type
         assert (
@@ -797,7 +797,7 @@ def test_an_object_the_analysis_only_supposes_is_not_located(world, trip, r):
         producer="host",
     )
     assert production.subjects_of(trip.id, trip.current_revision, detail) == ()
-    error = conflict(artwork.schedule, trip, lifecycle.approve(trip, detail))
+    error = conflict(artwork._schedule, trip, lifecycle.approve(trip, detail))
     assert ("$.payload.object_ref", "geometry") in codes(error.details["problems"])
     assert status_of(detail) == "approved" and stored() == before
     # An artifact of it is the whole photo: nothing is cut around a guess.
@@ -1105,7 +1105,7 @@ def test_a_type_this_build_does_not_make_is_refused_at_the_first_attempt(world, 
         producer="host",
     )
     lifecycle.approve(trip, request)
-    artwork.schedule(trip, request, profile=capabilities.Profile({"generated"}))
+    artwork._schedule(trip, request, profile=capabilities.Profile({"generated"}))
     assert status_of(request) == "queued"
     with pytest.raises(ApiError) as caught:
         production.handle(job_of(trip, request))
@@ -1376,7 +1376,7 @@ def test_a_job_is_asked_for_a_queued_request_of_the_revision_in_force(world, tri
     # A request of another revision than the one in force is refused.
     candidate = ask(trip, r, "V07", role="scene")
     lifecycle.approve(trip, candidate)
-    artwork.schedule(trip, candidate)
+    artwork._schedule(trip, candidate)
     next_revision(trip)
     error = conflict(production.enqueue, trip, candidate, (1600, 400))
     assert error.details == {
@@ -1404,6 +1404,31 @@ def test_a_refused_place_is_an_api_error_before_any_row_is_locked(world, trip, r
     with pytest.raises(ApiError):
         production.retry(trip, approved, (900, 900))
     assert stored() == before
+
+
+def test_no_public_function_leaves_a_request_queued_without_a_job(world, trip, r):
+    """Schedule is the ask's own move now, and no public door leaves a
+    request queued without a job: the ask of an approved request makes the
+    job with the move, and a refused place leaves the request approved with
+    none. A queued request without a job -- the state only the lifecycle's
+    own move makes -- is produced by no public function as it stands: the
+    runner has no job of it to run, and the ask is what gives it one."""
+    request = lifecycle.approve(trip, ask(trip, r, "V01"))
+    lifecycle.schedule(trip, request)
+    assert status_of(request) == "queued"
+    assert not Job.objects.filter(operation=production.OPERATION).exists()
+    # The door never leaves the state: an approved request comes out of the
+    # ask queued, with its job beside it.
+    approved = lifecycle.approve(trip, ask(trip, r, "V01", role="detail"))
+    job, made = production.enqueue(trip, approved, (900, 600))
+    assert made is True and Job.objects.get(pk=job.pk).status == "queued"
+    assert status_of(approved) == "queued"
+    # And the ask is the way out for the state itself: it makes the job,
+    # and the runner then makes the request ready.
+    asked, made_again = production.enqueue(trip, request, (900, 600))
+    assert made_again is True and Job.objects.get(pk=asked.pk).status == "queued"
+    assert job_runner.execute(asked.id) == "succeeded"
+    assert status_of(request) == "ready"
 
 
 def test_the_runner_makes_the_component_of_a_real_job(world, trip, r):
@@ -1523,7 +1548,7 @@ def test_a_cutout_is_made_only_while_a_licensed_local_model_runs_here(
     segmentation.refresh()
     request = lifecycle.approve(trip, ask(trip, r, "V02"))
     # No segmenter: not scheduled, not made, and nothing stands in for it.
-    error = conflict(artwork.schedule, trip, request)
+    error = conflict(artwork._schedule, trip, request)
     assert error.details["problems"] == [
         {
             "path": "$.type",
@@ -1542,7 +1567,7 @@ def test_a_cutout_is_made_only_while_a_licensed_local_model_runs_here(
     segmentation.register("stand-in", P.StandIn)
     try:
         segmentation.refresh()
-        assert artwork.schedule(trip, request).status == "queued"
+        assert artwork._schedule(trip, request).status == "queued"
         component = production.produce(trip, request, target=(600, 600))
         assert (component.origin, component.production_version) == (Origin.PHOTO_CROP, "cutout@1")
         assert component.geometry["alpha"] is True and component.geometry["model"] == "stand-in"
@@ -1572,7 +1597,7 @@ def test_an_alpha_that_is_a_crop_is_refused_and_its_request_fails(
     try:
         segmentation.refresh()
         request = lifecycle.approve(trip, ask(trip, r, "V02"))
-        assert artwork.schedule(trip, request).status == "queued"
+        assert artwork._schedule(trip, request).status == "queued"
         before = stored()
         with pytest.raises(ApiError, match="that is a crop, not a cutout") as caught:
             production.handle(job_of(trip, request, target=(600, 600)))

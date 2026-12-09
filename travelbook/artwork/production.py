@@ -348,8 +348,9 @@ def produce(
     not a refusal: the trouble of the storage is raised as it is, and the
     attempt is asked again.
 
-    Nothing is made for a candidate: the request must have been selected
-    (``services.schedule``).
+    Nothing is made for a candidate: the request must have been selected --
+    the ask (``enqueue``) schedules an approved one itself, by
+    ``services._schedule``, its own private move.
     """
     if request.trip_id != trip.id:
         raise ValueError("the request is not a request of this trip")
@@ -581,9 +582,12 @@ def enqueue(
     made the trip's requests are reconciled -- a queued request whose job
     ended outside the handler does not wait for a new one; ``skip`` leaves
     one request out of the reconciliation, for the door that re-queues a
-    request whose job it is about to ask for again. The place of a component
-    comes from the layout of a book, which no lane of this build computes
-    yet: the first caller is an integration item of the layout PRs.
+    request whose job it is about to ask for again. The job is made BEFORE
+    the request's row is locked: a refusal of the state under the lock rolls
+    the job back with the transaction, and nothing is left queued without
+    the job that makes it. The place of a component comes from the layout of
+    a book, which no lane of this build computes yet: the first caller is an
+    integration item of the layout PRs.
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip)
@@ -603,16 +607,19 @@ def enqueue(
                 retryable=False,
             ) from error
         reconcile(trip, skip=skip)
+        payload = {REQUEST: str(request.pk), TARGET: [place.width, place.height]}
+        job, made = jobs.enqueue(
+            trip, operation=OPERATION, payload=payload, revision=revision.number
+        )
         current = lifecycle.locked(trip, request, revision)
         if current.status == lifecycle.APPROVED:
-            current = services.schedule(trip, current, expected_revision=revision.number)
+            current = services._schedule(trip, current, expected_revision=revision.number)
         if current.status != lifecycle.QUEUED:
             raise conflict(
                 "The production of a request is asked for when it is queued.",
                 {"status": current.status},
             )
-        payload = {REQUEST: str(current.pk), TARGET: [place.width, place.height]}
-        return jobs.enqueue(trip, operation=OPERATION, payload=payload, revision=revision.number)
+        return job, made
 
 
 def retry(
