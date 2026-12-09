@@ -43,7 +43,7 @@ SCHEMA_DIR = Path(__file__).with_name("schemas")
 
 # The runtime prompts of the roles, copies too (``prompts/``): the common part
 # and one per role.
-PROMPT_NAMES = ("common", "l1", "l2", "l3", "l4", "l5_plan", "l5_review", "l5_write")
+PROMPT_NAMES = ("common", "l1", "l2", "l3", "l3_v2", "l4", "l5_plan", "l5_review", "l5_write")
 PROMPT_DIR = Path(__file__).with_name("prompts")
 
 _NOUNS = {

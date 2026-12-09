@@ -50,8 +50,8 @@ can prove, each problem with the place in the answer and a stable code:
   built on (``kind``, ``photo``);
 * an option with the status ``unknown``, ``not_tried``, ``declined`` or
   ``none`` carries no claim draft and no request draft (``draft``); an
-  option of a variant that shows photos carries no request draft either --
-  the choice there is the photo (``draft``, N11);
+  option of a variant that shows photos carries no claim draft and no
+  request draft either -- the choice there is the photo (``draft``, N11);
 * ``claim:option<N>`` names a claim draft of the same option, zero-based and
   in range, wherever in a draft it is written -- its subject and every
   member of its payload (``placeholder``); a text draft cites existing
@@ -166,6 +166,9 @@ CONSTRAINT_MAX_LENGTH = _DRAFT_OPTION["request_drafts"]["items"]["properties"][
 ]["items"]["maxLength"]
 
 MAX_NAMED = 20
+# The most characters of a model-written name a problem message quotes;
+# longer names are cut, and the length is what names them then.
+NAMED_TEXT_MAX_LENGTH = 80
 
 
 # --- The typed input ----------------------------------------------------------
@@ -369,10 +372,16 @@ def request(ref: str, *, component_type: str, role: str, subject_ref: str, scope
 
 # --- The system message and its version --------------------------------------
 
+# The role prompt of this layer: version 2 of `l3` (the version that states
+# the two rules the host proves — a photo variant's options state and ask for
+# nothing, and a claim draft's subject and scope lie in its funnel's scope).
+# The earlier version stays under its own name, its hash pinned.
+ROLE_PROMPT = "l3_v2"
+
 
 def system_prompt() -> str:
     """The common part and the role, each as copied: the whole system message."""
-    return prompt("common")[0] + prompt(OPERATION)[0]
+    return prompt("common")[0] + prompt(ROLE_PROMPT)[0]
 
 
 def _sha256(data: bytes) -> str:
@@ -930,6 +939,17 @@ def _grounded(ref: Ref, shown: Shown, at: str, problems: Problems) -> None:
         problems.add(at, "ref", f"{ref} is not something this call was shown")
 
 
+def _named(text: object) -> str:
+    """A model-written name as it is reported in a problem: whole when it is
+    short, and bounded when it is not — the length is what names it then
+    (a problem message is kept for the trip, and nothing of the model's is
+    unbounded there)."""
+    named = repr(text) if isinstance(text, str) else str(text)
+    return named if len(named) <= NAMED_TEXT_MAX_LENGTH else (
+        f"{named[:NAMED_TEXT_MAX_LENGTH]}… ({len(named)} characters)"
+    )
+
+
 def _request_problems(
     item: Mapping, where: str, claims: int, shown: Shown, problems: Problems
 ) -> None:
@@ -940,14 +960,14 @@ def _request_problems(
         problems.add(
             f"{where}.type",
             "type",
-            f"{component_type!r} is not a component type this call may draft for; "
+            f"{_named(component_type)} is not a component type this call may draft for; "
             "it is one of: " + ", ".join(sorted(shown.components)),
         )
     elif item.get("role") not in _entry(component_type).slot_roles:
         problems.add(
             f"{where}.role",
             "role",
-            f"{item.get('role')!r} is not a role of {component_type}; "
+            f"{_named(item.get('role'))} is not a role of {component_type}; "
             "it is one of: " + ", ".join(_entry(component_type).slot_roles),
         )
     payload = item.get("payload")
@@ -1458,6 +1478,7 @@ __all__ = [
     "OPERATION",
     "PHOTO_TEXT_FLOOR",
     "PLAN",
+    "ROLE_PROMPT",
     "PROMPT_VERSION",
     "REPAIR_ALLOWANCE_BYTES",
     "RULES_VERSION",

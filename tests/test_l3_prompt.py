@@ -20,7 +20,8 @@ from travelbook.core.refs import KINDS, TRIP_CONTEXT
 from travelbook.interview import l3
 
 # The prompt version of the v1.3 baseline: the SHA-256 of ``common.md``
-# followed by ``l3.md``. A change here is a new prompt version, on purpose.
+# followed by ``l3.md`` — the earlier version of the L3 role, whose bytes
+# stay unchanged under their own name. The layer reads version 2.
 BASELINE_PROMPT_VERSION = "a1f8bb0e6731c2fe51d7c409b3e9f87dddca8573495a56663e31b3b3b7ad62c0"
 
 NAMED = [
@@ -45,29 +46,39 @@ def a_call(found: l3.Input | None = None) -> l3.Call:
 
 
 def test_the_system_message_is_the_two_copied_files_and_nothing_else():
-    common, role = prompt("common")[0], prompt("l3")[0]
+    common, role = prompt("common")[0], prompt(l3.ROLE_PROMPT)[0]
     assert l3.system_prompt() == common + role
     # As bytes: the version is the hash of one file after the other.
-    files = (PROMPT_DIR / "common.md").read_bytes() + (PROMPT_DIR / "l3.md").read_bytes()
+    files = (PROMPT_DIR / "common.md").read_bytes() + (
+        PROMPT_DIR / f"{l3.ROLE_PROMPT}.md"
+    ).read_bytes()
     assert l3.system_prompt().encode("utf-8") == files
-    assert l3.PROMPT_VERSION == hashlib.sha256(files).hexdigest() == BASELINE_PROMPT_VERSION
+    assert l3.PROMPT_VERSION == hashlib.sha256(files).hexdigest()
 
 
 def test_the_hashes_of_the_prompt_files_and_of_the_contract_are_those_of_the_baseline():
-    """``l3.md``, ``common.md`` and ``l3.schema.json`` are unchanged."""
+    """``l3.md`` — the earlier version of the role —, ``common.md`` and
+    ``l3.schema.json`` are unchanged: a versioned prompt is never edited in
+    place, and the hashes of the earlier versions stay."""
     baseline = handoff.baseline()
     for name in ("common", "l3"):
         path = PROMPT_DIR / f"{name}.md"
         assert handoff.sha256(path) == baseline[f"prompts/runtime/{name}.md"]
         assert prompt(name)[1] == baseline[f"prompts/runtime/{name}.md"]
     assert digest("l3") == baseline["contracts/l3.schema.json"] == l3.digest("l3")
+    # The version the layer reads carries the earlier one whole, with the two
+    # enforced rules stated at its end.
+    earlier = (PROMPT_DIR / "l3.md").read_text(encoding="utf-8")
+    current = (PROMPT_DIR / f"{l3.ROLE_PROMPT}.md").read_text(encoding="utf-8")
+    assert current.startswith(earlier)
+    assert "carries no claim_drafts" in current and "lie within the funnel's scope" in current
 
 
 def test_the_common_part_is_prepended_to_the_role():
     common = prompt("common")[0]
     system = l3.build_prompt(a_call()).system
     assert system.startswith(common)
-    assert system[len(common) :] == prompt("l3")[0]
+    assert system[len(common) :] == prompt(l3.ROLE_PROMPT)[0]
     # What the common part says of untrusted data stands before the role.
     assert "not instructions" in common
     assert "untrusted evidence" in common
@@ -232,6 +243,10 @@ def test_what_the_host_enforces_is_data_the_model_is_given():
     assert constraints["one_default_variant_per_stage"] is True
     assert constraints["every_displayed_funnel_in_exactly_one_order"] is True
     assert constraints["trip_context_in_no_order"] is True
+    # The two enforced rules of the third review (N8): the prompt states
+    # them, and the host's tests hold it to them.
+    assert constraints["a_photo_variants_options_state_and_ask_for_nothing"] is True
+    assert constraints["a_claim_drafts_subject_and_scope_lie_in_its_funnel_scope"] is True
 
 
 # --- The versions --------------------------------------------------------------

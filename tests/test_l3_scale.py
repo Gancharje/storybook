@@ -541,6 +541,33 @@ def test_the_job_sends_the_first_rung_that_fits(world, trip, photos, budget, run
     assert overview["compaction"] == kept.compaction
 
 
+def test_an_object_the_compaction_dropped_is_refused_through_the_storage(world, trip, photos):
+    """The grounding of the storage is the sent context too: under a budget
+    whose rungs drop the objects, an answer that cites one is refused --
+    ``planning.validate`` with the sent context's ``shown``, which is what
+    both the completer's validators and ``apply`` read."""
+    shaped(world, trip, photos)
+    context = planning.request_input(trip, grouping.versions_in_force())
+    dropped = context["topics"][0]["photos"][0]["objects"][0]["id"]
+
+    def citing(prompt):
+        response = about(prompt)
+        funnel = response["funnels"][1]
+        option = funnel["steps"][0]["variants"][0]["options"][0]
+        option["claim_drafts"][0]["subject_ref"] = dropped
+        return response
+
+    gateway = Model(citing)
+
+    with override_settings(L3_INPUT_BYTES=120_000), pytest.raises(ApiError) as caught:
+        run_l3(trip, gateway)
+
+    assert gateway.calls == 1  # the completer's validators refused it
+    problems = caught.value.details["problems"]
+    assert any(problem["code"] == "ref" and dropped in problem["message"] for problem in problems)
+    assert counts(trip)[:2] == (0, 1)
+
+
 def test_one_larger_than_the_last_rung_is_refused_before_the_call(world, trip, photos):
     """A budget below the last rung: the job refuses with 422
     ``invalid_input``, naming the size against the budget, asks the model
