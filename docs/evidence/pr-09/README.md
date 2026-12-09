@@ -238,3 +238,37 @@ shape re-applied). The records (`PROGRESS.md`, `docs/decisions.md`) carry
 both lanes' sections, unioned and deduped.
 
 The full suite: not run locally, for CI.
+
+## 8. The gate of the grouping, and the stage of the live calls (2026-12-10)
+
+The Lead runs the live gate of L2 while PR-08 finishes (the paid calls are
+the Lead's; the lane made none). The gate is
+`python manage.py l2_probe --live --trip <id> --stage PR-09`: one grouping
+of all the photos of the trip through the real handler and the real runner,
+one JSON document of ids and counts (photos in scope and accepted, the job
+with the runner's `reason` when it paused, the grouping's themes as ids with
+member counts, photos outside every theme, the chunks and their sizes, the
+calls with their outcome and cost), exit 0 only when a grouping was accepted
+by this run's calls. `--offline [--fixtures <directory>]` rehearses it over
+synthetic answers (`tests/fixtures/knowledge/probe/l2.json` covers a
+rehearsal corpus of three, `tests.l2.Corpus`); `--input-tokens N` lowers the
+budget of one call for the run, so a small corpus is split and the
+reconciliation call runs. `--stage` is checked before anything is queued
+against the labels the process knows; `--offline` refuses a live-mode
+process (the paid client of `completer_of_mode` — PR-08's tenth round
+replaces the refusal with a public read of the fixture completer, adopted at
+this lane's final move).
+
+The stage PR-09 (cap 0.10 USD) is in the kit's owner-authorization table and
+the ledger's stage lists, created by the Lead on 2026-12-10 inside the
+authorized total of 5.00 USD, under the owner's confirmation of 2026-12-10
+quoted in the ADR. Tests of this round, each red once before its fix
+(`bash lanes/t2.sh B … -q`): the stage table (the kit self-test:
+`KeyError: 'PR-09'`), the stage typo (`Regex pattern did not match … Actual
+message: '--trip names no active trip'` — the probe ran past the unknown
+label), the offline-in-live refusal (`Actual message: 'AssertionError:
+offline: an HTTP client or a socket was made'` — the naive
+`completer_of_mode` built the paid client). Green at the end of the round:
+the nine probe tests of the new block in `tests/test_budget_commands.py`
+(7 in the first green run, the stage and the refusal after their fixes), the
+kit self-tests 37 OK. The wider files and the full suite: CI.
