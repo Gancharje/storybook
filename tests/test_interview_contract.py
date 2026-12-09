@@ -320,6 +320,10 @@ def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy
     assert replay["answer_id"] == ended["answer_id"]
     assert replay["job_state"] is not None
     assert replay["job_state"]["pending"] == 4
+    # The replay of a boundary carries the state and nothing else: no
+    # ``next`` -- what is shown next is the boundary's decision, and PR-15
+    # builds on the shape being exactly these two members.
+    assert set(replay) == {"answer_id", "job_state"}
 
 
 # ----------------------------------------------------------------- refusals --
