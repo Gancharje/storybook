@@ -23,6 +23,7 @@ What the tests come back to:
 
 import io
 import uuid
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -944,6 +945,54 @@ def test_a_montage_is_made_of_the_photos_it_names_in_order(world, trip, r):
         production.produce(trip, another, target=(1800, 600))
     assert Component.objects.count() == 1
     assert not set(stored()) - set(after_first) and gone not in stored()
+
+
+def test_a_bad_tile_is_refused_about_the_photo_the_payload_names(world, trip, r):
+    """A tile that is not the file its record names refuses the montage about
+    the photo of the payload it is: the refusal and the 422 say
+    ``$.payload.asset_ids``, not a bare ``$.payload`` -- the read runs inside
+    the generator, and the refusal carries the path from there."""
+    request = queued(trip, ask(trip, r, "V06"))
+    other = asset_row(trip, r["p02"]).original_key
+    (root() / other).write_bytes(r["one"])  # the second photo's bytes are another photo's
+    with pytest.raises(images.Refused) as caught:
+        production.produce(trip, request, target=(1800, 600))
+    assert caught.value.path == "$.payload.asset_ids"
+    before = stored()
+    with pytest.raises(ApiError) as refused_job:
+        production.handle(job_of(trip, request, target=(1800, 600)))
+    assert (refused_job.value.status, refused_job.value.retryable) == (422, False)
+    assert refused_job.value.details["path"] == "$.payload.asset_ids"
+    assert status_of(request) == "failed"
+    assert stored() == before
+
+
+def test_a_montage_holds_one_photo_while_the_next_decodes(world, trip, r, monkeypatch):
+    """One tile at a time: the helper that reads a tile is let go with its
+    source, so the previous photo's bytes and pixels are gone before the
+    next photo is read -- the peak is one picture, whatever the header's
+    length."""
+    request = queued(trip, ask(trip, r, "V06"))
+    real_read = production.read
+    released: list[weakref.ref] = []
+
+    class Kept:
+        """What the source of one tile alone refers to."""
+
+    def one_at_a_time(trip_id, record, *, limit=None):
+        source = real_read(trip_id, record, limit=limit)
+        marker = Kept()
+        for alive in released:
+            assert alive() is None, "a previous source was still held as the next photo was read"
+        released.append(weakref.ref(marker))
+        return SimpleNamespace(
+            photo=source.photo, data=source.data, picture=source.picture, kept=marker
+        )
+
+    monkeypatch.setattr(production, "read", one_at_a_time)
+    component = production.produce(trip, request, target=(1800, 600))
+    assert len(component.geometry["tiles"]) == 2
+    assert all(alive() is None for alive in released)
 
 
 # --- Nothing for what is not selected, stale or out of force ----------------------

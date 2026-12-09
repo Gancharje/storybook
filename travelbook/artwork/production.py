@@ -416,11 +416,20 @@ def produce(
     if current.type == "V06":
         # A header's photos arrive one at a time: each is decoded, drawn onto
         # the canvas and let go before the next is decoded -- a header of
-        # twelve keeps one photo's pixels in the worker, not twelve's.
+        # twelve keeps one photo's pixels in the worker, not twelve's. One
+        # helper holds one tile's source and is let go with it, so the
+        # previous picture is gone before the next one decodes. A refusal of
+        # one photo is about the photos the payload names.
+        def tile(record: Photo):
+            try:
+                source = read(trip.id, record, limit=place)
+            except Refused as error:
+                raise Refused(str(error), path=asset_path) from error
+            yield source.picture, record.ref
+
         def tiles():
             for record in records:
-                source = read(trip.id, record, limit=place)
-                yield source.picture, record.ref
+                yield from tile(record)
 
         rendered = photos.montage(tiles(), place, count=len(records))
         geometry_assets = [
