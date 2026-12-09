@@ -137,7 +137,10 @@ class KitCheckTestCase(unittest.TestCase):
     # --- budget ledger ------------------------------------------------------
 
     def test_counter_without_entry_fails(self) -> None:
-        ledger = load_json(self.root / "docs" / "budget-ledger.json")
+        # Built from an EMPTY ledger: the repository's own ledger carries real
+        # entries from PR-07's live gate on, and with entries present the
+        # checker names their sum instead of a missing entry.
+        ledger = ledger_with([])
         ledger["stages"]["PR-07"]["settled_actual_usd"] = "0.01"
         ledger["totals"]["settled_actual_usd"] = "0.01"
         ledger["totals"]["spent_usd"] = "0.01"
