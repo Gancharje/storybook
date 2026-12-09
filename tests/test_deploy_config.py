@@ -2622,6 +2622,40 @@ def test_the_smoke_job_checks_the_deployment_strictly():
     assert "check --deploy" not in docker_job
 
 
+def test_the_smoke_environment_step_renders_a_working_environment_file(tmp_path):
+    """Found by the second review: two comment lines stood inside the ``sed
+    \\`` continuation of this step; the continuation ended there and the rest
+    of the sed ran as a command of its own, which turned the run of CI red
+    (S3). The test renders the script of the step as the workflow names it
+    and runs it against the real template."""
+    step = next(
+        step
+        for step in read_yaml(CI)["jobs"]["production-smoke"]["steps"]
+        if step.get("name") == "Environment file with synthetic values, made from the template"
+    )
+    environment = {
+        **os.environ,
+        "SITE": "travelbook.localhost",
+        "TRAVELBOOK_ENV_FILE": (tmp_path / "travelbook.env").as_posix(),
+        "TRAVELBOOK_STATE_DIR": (tmp_path / "state").as_posix(),
+        "TRAVELBOOK_BACKUP_DIR": (tmp_path / "backups").as_posix(),
+        "TRAVELBOOK_BACKUP_TARGET": (tmp_path / "off-host").as_posix(),
+        "TRAVELBOOK_BACKUP_PASSPHRASE_FILE": (tmp_path / "phrase").as_posix(),
+        "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
+        "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
+        "POSTGRES_APP_PASSWORD": secrets.token_urlsafe(24),
+        "RUNNER_TEMP": tmp_path.as_posix(),
+    }
+    result = run_bash("-c", step["run"], environment=environment)
+    assert result.returncode == 0, result.stderr
+    rendered = (tmp_path / "travelbook.env").read_text(encoding="utf-8")
+    assert "TRAVELBOOK_DOMAIN=travelbook.localhost" in rendered
+    assert re.search(r"^POSTGRES_APP_PASSWORD=.+$", rendered, re.MULTILINE)
+    assert re.search(r"^POSTGRES_PASSWORD=.+$", rendered, re.MULTILINE)
+    assert "TRAVELBOOK_UPLOAD_MAX_BYTES=12MiB" in rendered
+    assert (tmp_path / "phrase").read_text(encoding="utf-8").startswith("a passphrase")
+
+
 # ---- The runbook --------------------------------------------------------------
 
 

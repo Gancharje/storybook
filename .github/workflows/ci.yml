@@ -353,6 +353,11 @@ jobs:
           mkdir -p "$(dirname "$TRAVELBOOK_ENV_FILE")" "$TRAVELBOOK_STATE_DIR" "$TRAVELBOOK_BACKUP_DIR" "$TRAVELBOOK_BACKUP_TARGET"
           # The six values the template marks as required, filled in as the
           # runbook says; everything else keeps the value of the template.
+          # The cap of an upload is lowered for this run, so that the step
+          # that tests the 413 needs 16 MiB of body instead of 256 MiB.
+          # Comments stand above the command: one inside a "sed \""
+          # continuation ends it, and the rest ran as its own command (found
+          # by the second review; the run was red on CI).
           sed \
             -e "s|^TRAVELBOOK_DOMAIN=.*|TRAVELBOOK_DOMAIN=$SITE|" \
             -e "s|^ALLOWED_HOSTS=.*|ALLOWED_HOSTS=$SITE|" \
@@ -360,8 +365,6 @@ jobs:
             -e "s|^DJANGO_SECRET_KEY=\$|DJANGO_SECRET_KEY=$DJANGO_SECRET_KEY|" \
             -e "s|^POSTGRES_PASSWORD=\$|POSTGRES_PASSWORD=$POSTGRES_PASSWORD|" \
             -e "s|^POSTGRES_APP_PASSWORD=\$|POSTGRES_APP_PASSWORD=$POSTGRES_APP_PASSWORD|" \
-            # The cap of an upload is lowered for this run, so that the step
-            # that tests the 413 needs 16 MiB of body instead of 4 GiB.
             -e "s|^TRAVELBOOK_UPLOAD_MAX_BYTES=.*|TRAVELBOOK_UPLOAD_MAX_BYTES=12MiB|" \
             .env.production.example > "$TRAVELBOOK_ENV_FILE"
           chmod 600 "$TRAVELBOOK_ENV_FILE"
