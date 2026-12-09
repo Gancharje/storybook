@@ -25,6 +25,7 @@ from travelbook.gateway import budget, completer, limiter
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import BudgetLedger, CallPlace, ModelCall
 from travelbook.gateway.transport import TransportError, Usage
+from travelbook.jobs import runner
 from travelbook.jobs.models import Job
 
 pytestmark = pytest.mark.django_db
@@ -419,6 +420,18 @@ def test_a_place_is_held_for_a_positive_number_of_seconds():
 
 
 @pytest.mark.parametrize("retry_after", [0.0, 0.4, 7.5, 60.0])
+def test_the_codes_the_runner_acts_on_are_the_codes_the_gateway_refuses_with():
+    """(ruling of the second review, V8) The runner's sets of codes are the
+    gateway's own: what pauses a job is exactly what the budget and the
+    accepted-result refusal answer with, and what costs the job no attempt
+    is exactly what the gateway names a wait with. Each set is defined once,
+    in the runner; this test holds it to the codes the gateway writes."""
+    assert runner.PAUSE_CODES == {budget.EXHAUSTED, budget.FROZEN, completer.RESULT_ACCEPTED}
+    # ``attempt_underway`` is the code of the reserve's own refusal of a row
+    # that another end of the call stands in the place of (gateway.budget).
+    assert runner.WAIT_CODES == {limiter.BUSY, "attempt_underway"}
+
+
 def test_a_provider_rate_limit_carries_the_wait_with_a_jitter_of_at_most_a_third(
     priced, monkeypatch, retry_after
 ):
