@@ -1633,7 +1633,12 @@ the newest boundary named, and an answer given after it is not counted until
 the boundary that ends its stage. Which claims contradict which is decided
 by code only where code can see it -- the same subject, scope and predicate
 -- and nowhere else. What is PR-14's: the dispatch of the stored actions,
-the branches, and the counters the budget holds for them.
+the branches, and the counters the budget holds for them. The reads
+`jobs.latest_of` and `jobs.payload_of_latest` name no production caller on
+this branch -- `extraction_state` reads through `latest_with_payload`, and
+the tests reach `payload_of_latest` alone: they are PR-05's public surface
+on main, no card of this pull request removes them, and their tidy-up
+belongs to the jobs from main.
 
 **Recorded for later (the round of the third review).** What this pull
 request leaves to the rounds it waits for, none of it this branch's to
