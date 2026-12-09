@@ -1438,14 +1438,19 @@ def _template_problems(
                         continue
                     hosts = label_hosts[slot.id]
                     if slot.id in chosen:
-                        for host in hosts:
-                            if host not in chosen:
-                                refuse(
-                                    "variant_dangling_target",
-                                    variant_at,
-                                    f"the variant {variant.id!r} carries the label "
-                                    f"{slot.id!r} without the generated slot {host!r} it labels",
-                                )
+                        # a label's hosts are the slots of the variants that
+                        # carry it (the merge ruling MG2; the fifth round's
+                        # N4): a generated host that lives only in another
+                        # variant is no host of THIS one -- a variant that
+                        # carries none of them is the dangling one
+                        carried = tuple(host for host in hosts if host in chosen)
+                        if not carried:
+                            refuse(
+                                "variant_dangling_target",
+                                variant_at,
+                                f"the variant {variant.id!r} carries the label "
+                                f"{slot.id!r} over none of the generated slots it labels",
+                            )
                         # the label rule per variant (the merge ruling MG2):
                         # the strangers are the non-generated slots of THIS
                         # variant, never the page's other alternates

@@ -1,0 +1,60 @@
+{
+  "version": "2",
+  "id": "F97",
+  "family": "test_case",
+  "description": "SYNTHETIC TEST ONLY: a label that rides one generated slot of EACH of two alternate variants loads -- a label's hosts are the slots of the variants that carry it, not the page's.",
+  "kinds": [
+    "topic"
+  ],
+  "page_side": "either",
+  "page_count": 1,
+  "density": "low",
+  "style_version": "1",
+  "pages": [
+    {
+      "slots": [
+        {
+          "id": "scene",
+          "rect_mm": [14, 50, 80, 150],
+          "accepted_pairs": [["V08", "scene"]],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300,
+          "permits_overlap_with": ["scene_label"]
+        },
+        {
+          "id": "panel",
+          "rect_mm": [100, 50, 66, 150],
+          "accepted_pairs": [["V09", "panel_1"]],
+          "required": false,
+          "z_index": 10,
+          "fit": "contain",
+          "min_dpi": 300,
+          "permits_overlap_with": ["scene_label"]
+        },
+        {
+          "id": "scene_label",
+          "rect_mm": [14, 186, 152, 14],
+          "required": true,
+          "z_index": 11,
+          "style": "small",
+          "label": {
+            "ru": "Сцена восстановлена как иллюстрация",
+            "en": "Scene recreated as an illustration"
+          }
+        }
+      ]
+    }
+  ],
+  "variants": [
+    {
+      "id": "scene_choice",
+      "slots": ["scene", "scene_label"]
+    },
+    {
+      "id": "panel_choice",
+      "slots": ["panel", "scene_label"]
+    }
+  ]
+}

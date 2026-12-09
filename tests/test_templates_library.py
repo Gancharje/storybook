@@ -896,6 +896,27 @@ def test_a_label_may_live_in_no_variant_when_its_slot_is_nowhere():
     assert [slot.id for slot in template.variant_slots("text_only")] == ["title"]
 
 
+def test_a_label_over_two_alternate_generated_slots_loads():
+    """The fifth round's N4: a label's hosts are the slots of the VARIANTS
+    that carry it -- the merge ruling MG2's own rule -- never all the slots
+    of the page. A label that rides one generated slot of each of two
+    alternate variants (each variant carries exactly one of its hosts)
+    loads; the refused half of the same rule, a label over a non-generated
+    slot of its own variant, is the ``label_alternate`` case of the refusal
+    table."""
+    path = FIXTURES / "case_label_alternate_generated.json"
+    assert library.problems([path]) == ()
+    template = library.load([path]).get("F97")
+    assert [slot.id for slot in template.variant_slots("scene_choice")] == [
+        "scene",
+        "scene_label",
+    ]
+    assert [slot.id for slot in template.variant_slots("panel_choice")] == [
+        "panel",
+        "scene_label",
+    ]
+
+
 def test_the_free_area_of_a_slot_excludes_the_band_of_the_text_over_it():
     """N5: a text a raster slot permits reserves its rectangle. On S03 the
     label band is at the bottom, so the scene keeps its upper part; where a
