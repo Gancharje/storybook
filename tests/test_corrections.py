@@ -130,6 +130,32 @@ def test_a_correction_is_written_once_in_the_revision_it_makes(book):
         row.save()
 
 
+def test_a_correction_is_written_once_by_the_database(book):
+    """Every path the model does not guard is refused by the database: an
+    ``UPDATE`` always, a ``DELETE`` of a row whose trip stands (SN9)."""
+    from django.db import DataError, IntegrityError, connection, transaction
+
+    answer_ref = story_of(book)
+    correct(book, answer_ref)
+    row = Correction.objects.get(trip=book.trip)
+
+    def refused(call):
+        with pytest.raises((IntegrityError, DataError)), transaction.atomic():
+            call()
+
+    with connection.cursor() as cursor:
+        refused(
+            lambda: cursor.execute(
+                "UPDATE knowledge_correction SET text = 'x' WHERE id = %s", [row.id]
+            )
+        )
+        refused(
+            lambda: cursor.execute("DELETE FROM knowledge_correction WHERE id = %s", [row.id])
+        )
+    kept = Correction.objects.get(trip=book.trip)
+    assert kept.text == FIX  # the words of the person, exactly as they were stored
+
+
 def test_the_original_stands_and_the_correction_rides_alongside(book):
     answer_ref = story_of(book)
     correct(book, answer_ref)
