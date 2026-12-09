@@ -480,8 +480,9 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
         # Every claim in force is in the context: one scoped to a memory, a
         # photo or a funnel is as much what the person said as one scoped to
         # a topic, and the answer may cite it. What the person excluded stands
-        # out: the book may not use it, and no call is paid on it.
-        if str(refs.claim_ref(claim)) in barred:
+        # out: the book may not use it, and no call is paid on it -- the same
+        # for a claim that names an excluded record (F4).
+        if not _usable(claim, barred):
             continue
         found = _claim_data(claim)
         claims.append(found)
@@ -492,11 +493,7 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     for memory in Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"):
         if str(refs.memory_ref(memory)) in barred:
             continue
-        linked = [
-            _claim_data(claim)
-            for claim in memory.claims.all()
-            if str(refs.claim_ref(claim)) not in barred
-        ]
+        linked = [_claim_data(claim) for claim in memory.claims.all() if _usable(claim, barred)]
         claim_refs.update(found["id"] for found in linked)
         memory_refs.add(str(refs.memory_ref(memory)))
         memories.append(
@@ -564,6 +561,17 @@ def _photo(trip, asset_ref: str, kept: Mapping[str, Any]) -> dict:
         "description": held.description if held is not None else "",
         "objects": [{"id": str(refs.object_ref(row)), "label": row.label} for row in found],
     }
+
+
+def _usable(claim: Claim, barred: frozenset[str]) -> bool:
+    """A claim the context may carry (W2, F4): not itself excluded, and naming
+    no excluded record as its subject or its scope -- an answer that echoed
+    such a claim would be refused after the paid call."""
+    return (
+        str(refs.claim_ref(claim)) not in barred
+        and claim.subject_ref not in barred
+        and claim.scope_ref not in barred
+    )
 
 
 def _claim_data(claim: Claim) -> dict:

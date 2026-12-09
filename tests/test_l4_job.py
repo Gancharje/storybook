@@ -174,6 +174,50 @@ def test_what_the_person_excluded_stands_out_of_the_context(book):
     assert excluded["photo"] not in found.shown.assets
 
 
+def test_a_claim_naming_an_excluded_record_stands_out_of_the_context(book):
+    """A claim whose subject or scope names a record the person excluded is no
+    part of the context (F4): an answer that echoed it would be refused after
+    the paid call, so the call is not shown it -- on its own, and among the
+    claims of a memory that stands."""
+    from travelbook.knowledge import corrections
+    from travelbook.knowledge import refs as knowledge_refs
+    from travelbook.knowledge import services as knowledge
+
+    mine.walked(book)
+    excluded_memory = mine.remember(book)
+    excluded_ref = str(knowledge_refs.memory_ref(excluded_memory))
+    claim = knowledge.record_claim(
+        book.trip,
+        subject_ref=excluded_ref,
+        scope_ref=excluded_ref,
+        predicate="route",
+        value="night_train",
+        certainty="observed",
+        source_refs=[excluded_memory.original_answer_refs[0]],
+        provenance_value=mine.PROVENANCE,
+    )
+    claim_ref = str(knowledge_refs.claim_ref(claim))
+    standing = mine.remember(book)
+    standing.claims.add(claim)
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    assert claim_ref in found.shown.claims  # the setup: shown while the record stands
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=excluded_ref,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    context = found.context()
+    assert claim_ref not in found.shown.claims
+    assert claim_ref not in {row["id"] for row in context["known_claims"]}
+    [kept] = [
+        row for row in context["memories"] if row["id"] == str(knowledge_refs.memory_ref(standing))
+    ]
+    assert claim_ref not in {row["id"] for row in kept["claims"]}
+
+
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
