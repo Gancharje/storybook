@@ -96,14 +96,16 @@ def write_handler(
             # paid call inside one would hold the row of the trip across the
             # call, and a failure would roll back what was paid for.
             raise RuntimeError("A handler of the writing runs outside a transaction.")
-        # Check first, pay second: the plan in force is read first, without a
-        # lock of its own, for the revision of the job; the trip in force is
-        # read after it. A trip that was deleted, removed or moved since the
-        # job was made is refused before anything is asked of the model.
+        # Check first, pay second: the trip in force is read first, as the
+        # plan handler reads it, so that a trip that was deleted, removed or
+        # moved since the job was made is 409 ``conflict`` before the plan is
+        # read and before anything is asked of the model. The plan in force
+        # is read after it, without a lock of its own, for the revision of
+        # the job.
+        trips.revision_in_force(job.trip, expected_revision=job.revision)
         plan = current_plan(job.trip, revision=job.revision)
         if plan is None:
             raise unprocessable("invalid_input", NO_PLAN, {"revision": job.revision})
-        trips.revision_in_force(job.trip, expected_revision=job.revision)
         # The snapshot is stamped with what it was built for, as the plan
         # handler stamps its: the store refuses a view built for another trip
         # or revision.
