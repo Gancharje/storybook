@@ -1,4 +1,5 @@
-"""How many paid calls may be in flight at once, in one process (PR-07).
+"""How many paid calls may be in flight at once (PR-07), counted apart for
+text, vision and art, and held across processes (ruling M3).
 
 The completer asks the limiter for a place before a call is written or
 reserved: ``MAX_VISION_CONCURRENCY`` calls that carry a picture,
@@ -6,18 +7,23 @@ reserved: ``MAX_VISION_CONCURRENCY`` calls that carry a picture,
 which holds its place around its own transport call -- ``MAX_ART_CONCURRENCY``
 of kind ``art``. They are counted apart.
 
+The places live in PostgreSQL (``gateway.models.CallPlace``: one row per
+kind), so that the bound holds across workers and commands of every process.
+A place is taken by ONE conditional UPDATE -- the row's count against its
+bound, where a hold whose expiry (the transport timeout of the call) has
+passed frees the row: a worker that died gives its place back with time. The
+place is given back in ``finally``, after a failure too. A hold past its
+timeout is reclaimed only when the whole row has expired -- every hold of the
+row was taken earlier, so none can still be running.
+
 A call that cannot get a place at once is refused, not queued: there is no
 bound on how long a queue would wait. The refusal is an ``ApiError`` of 429,
 code ``busy``, retryable, with ``retry_after_seconds`` in its details -- the
-job runner waits that long instead of using its own backoff. The place is
-released when the attempt is settled, after a failure too.
+job runner waits that long instead of using its own backoff, and the wait is
+not one of the job's attempts (``jobs.runner``).
 
 The counts are a setting of the project and not a claim about the provider's
 limits; a 429 of the provider itself is the transport's ``rate_limited``.
-
-One limiter serves a process. It is made at the first call of the process
-that needs one, never in a parent that workers are forked from: its counts
-are plain memory, and a place taken in one process is invisible to another.
 """
 
 from __future__ import annotations
@@ -25,11 +31,17 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
+from django.db.models import F, IntegerField, Value
+from django.db.models.functions import Greatest
+from django.utils import timezone
 
 from travelbook.core.errors import THROTTLED, ApiError
+from travelbook.gateway.models import CallPlace
 
 KINDS = ("vision", "text", "art")
 # The setting of each kind, as ``core.config`` validates them.
@@ -50,24 +62,83 @@ BUSY_MESSAGE = (
 BUSY_RETRY_AFTER_SECONDS = 1.0
 
 
-class _Places:
-    """The places of one kind, taken without waiting."""
+def _row(kind: str) -> CallPlace | None:
+    row = CallPlace.objects.filter(pk=kind).first()
+    if row is not None and (row.expires_at is None or row.expires_at < timezone.now()):
+        # Past the expiry: nothing of the row can still be running.
+        row.taken = 0
+    return row
 
-    def __init__(self, limit: int):
-        self.limit = limit
-        self.in_flight = 0
-        self._lock = threading.Lock()
 
-    def take(self) -> bool:
-        with self._lock:
-            if self.in_flight >= self.limit:
-                return False
-            self.in_flight += 1
-            return True
+def _take(kind: str, limit: int, seconds: float, job_id: str | None) -> None:
+    """One place of ``kind``, or the ``busy`` refusal. The row is locked for
+    the read, and the take itself is ONE conditional UPDATE -- held to the
+    row as it was read, so two processes cannot take the same place: the
+    second one waits for the lock and reads what the first wrote.
+    ``seconds`` is the transport timeout of the call: the expiry the hold is
+    given, when the row frees again even if the worker died."""
+    now = timezone.now()
+    expiry = now + timedelta(seconds=seconds)
+    with transaction.atomic():
+        CallPlace.objects.get_or_create(pk=kind, defaults={"limit": limit})
+        row = CallPlace.objects.select_for_update().get(pk=kind)
+        expired = row.expires_at is None or row.expires_at < now
+        # Room: the row has expired -- nothing of it can still be running,
+        # every hold was taken earlier and is past its own timeout -- or the
+        # count is under the bound, the greater of what the row holds and
+        # what this process configures, so a raised bound applies at once.
+        bound = max(row.limit, limit)
+        held = 0 if expired else row.taken
+        if held >= bound:
+            raise ApiError(
+                BUSY,
+                BUSY_MESSAGE,
+                THROTTLED,
+                {
+                    "kind": kind,
+                    "limit": bound,
+                    "in_flight": held,
+                    "retry_after": BUSY_RETRY_AFTER_SECONDS,
+                    "retry_after_seconds": BUSY_RETRY_AFTER_SECONDS,
+                },
+                retryable=True,
+                job_id=job_id,
+            )
+        # The take, held to the row as it was read: under the lock nothing
+        # else can have written it, and the statement writes nothing when
+        # that ever stops being true.
+        taken = CallPlace.objects.filter(pk=kind, expires_at=row.expires_at).update(
+            taken=1 if expired else row.taken + 1,
+            limit=limit,
+            expires_at=expiry,
+            updated_at=now,
+        )
+        if not taken:  # defensive: the row changed under the lock
+            raise ApiError(
+                BUSY,
+                BUSY_MESSAGE,
+                THROTTLED,
+                {
+                    "kind": kind,
+                    "limit": bound,
+                    "in_flight": held,
+                    "retry_after": BUSY_RETRY_AFTER_SECONDS,
+                    "retry_after_seconds": BUSY_RETRY_AFTER_SECONDS,
+                },
+                retryable=True,
+                job_id=job_id,
+            )
 
-    def give(self) -> None:
-        with self._lock:
-            self.in_flight = max(0, self.in_flight - 1)
+
+def _give(kind: str) -> None:
+    """Give the place back: one off the count of the row, never below zero,
+    while the row has not expired since the take. An expired row was
+    reclaimed as a whole -- nothing of it can still be running -- and its
+    count is not ours to touch; the row frees at its own expiry."""
+    CallPlace.objects.filter(pk=kind, expires_at__gte=timezone.now()).update(
+        taken=Greatest(Value(0), F("taken") - 1, output_field=IntegerField()),
+        updated_at=timezone.now(),
+    )
 
 
 class Limiter:
@@ -78,67 +149,53 @@ class Limiter:
         for kind, value in (("vision", vision), ("text", text), ("art", art)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ImproperlyConfigured(f"{SETTINGS[kind]} must be a positive integer")
-        self._places = {
-            "vision": _Places(vision),
-            "text": _Places(text),
-            "art": _Places(art),
-        }
+        self._limits = {"vision": vision, "text": text, "art": art}
 
     def in_flight(self, kind: str) -> int:
-        """How many calls of the kind hold their place now."""
-        return self._places[kind].in_flight
+        """How many calls of the kind hold their place now, over every
+        process: what the store's row says, nothing when its expiry passed."""
+        row = _row(kind)
+        return 0 if row is None else row.taken
 
     def limit(self, kind: str) -> int:
-        return self._places[kind].limit
+        return self._limits[kind]
 
     @contextmanager
-    def place(self, kind: str, *, job_id: str | None = None) -> Iterator[None]:
-        """A place among the calls of ``kind`` in flight, for the block. When
-        none is free the block is not entered: ``ApiError`` ``busy``, 429,
-        retryable, with the wait in ``retry_after_seconds``."""
-        places = self._places[kind]
-        if not places.take():
-            raise ApiError(
-                BUSY,
-                BUSY_MESSAGE,
-                THROTTLED,
-                {
-                    "kind": kind,
-                    "limit": places.limit,
-                    "in_flight": places.in_flight,
-                    "retry_after": BUSY_RETRY_AFTER_SECONDS,
-                    "retry_after_seconds": BUSY_RETRY_AFTER_SECONDS,
-                },
-                retryable=True,
-                job_id=job_id,
-            )
+    def place(self, kind: str, *, seconds: float, job_id: str | None = None) -> Iterator[None]:
+        """A place among the calls of ``kind`` in flight, for the block.
+        ``seconds`` is the transport timeout of the attempt: the hold is given
+        back at it even when the worker died. When none is free the block is
+        not entered: ``ApiError`` ``busy``, 429, retryable, with the wait in
+        ``retry_after_seconds``."""
+        if kind not in self._limits:
+            raise ValueError(f"no such kind of call: {kind!r}")
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+            raise ValueError("a place is held for a positive number of seconds")
+        _take(kind, self._limits[kind], float(seconds), job_id)
         try:
             yield
         finally:
-            places.give()
+            _give(kind)
 
 
 _default: Limiter | None = None
+_default_lock = threading.Lock()
 
 
 def default() -> Limiter:
-    """The limiter of this process, made from the settings at the first call
-    that needs one."""
+    """The limiter of this process, made from the settings once, under a
+    lock: the completer asks for it when it is made, and two threads that
+    ask together get one limiter, not two (ruling M12)."""
     global _default
     if _default is None:
-        _default = Limiter(
-            vision=getattr(settings, "MAX_VISION_CONCURRENCY", 2),
-            text=getattr(settings, "MAX_TEXT_CONCURRENCY", 2),
-            art=getattr(settings, "MAX_ART_CONCURRENCY", 2),
-        )
+        with _default_lock:
+            if _default is None:
+                _default = Limiter(
+                    vision=getattr(settings, "MAX_VISION_CONCURRENCY", 2),
+                    text=getattr(settings, "MAX_TEXT_CONCURRENCY", 2),
+                    art=getattr(settings, "MAX_ART_CONCURRENCY", 2),
+                )
     return _default
-
-
-def reset() -> None:
-    """Forget the limiter of the process: the next call makes a new one. For a
-    process that changes its settings -- a test; a worker never does."""
-    global _default
-    _default = None
 
 
 __all__ = [
@@ -149,5 +206,4 @@ __all__ = [
     "SETTINGS",
     "Limiter",
     "default",
-    "reset",
 ]

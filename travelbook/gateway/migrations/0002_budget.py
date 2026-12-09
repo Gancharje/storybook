@@ -77,6 +77,32 @@ class Migration(migrations.Migration):
                 ("updated_at", models.DateTimeField(auto_now=True)),
             ],
         ),
+        migrations.CreateModel(
+            name="CallPlace",
+            fields=[
+                (
+                    "kind",
+                    models.CharField(
+                        choices=[("vision", "Vision"), ("text", "Text"), ("art", "Art")],
+                        max_length=8,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
+                ("taken", models.PositiveIntegerField(default=0)),
+                ("limit", models.PositiveIntegerField(default=0)),
+                ("expires_at", models.DateTimeField(blank=True, null=True)),
+                ("updated_at", models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                "constraints": [
+                    models.CheckConstraint(
+                        condition=models.Q(("limit__gte", 0), ("taken__gte", 0)),
+                        name="gateway_place_counts",
+                    ),
+                ],
+            },
+        ),
         migrations.AddField(
             model_name="modelcall",
             name="reserved_at",

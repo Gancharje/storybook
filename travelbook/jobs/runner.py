@@ -58,6 +58,22 @@ NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}
 # person: the budget has no room for the call, or spending is frozen (PR-07).
 # Asking again would give the same answer.
 PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen"})
+# The refusals of the gateway that name a wait (PR-07, ruling M3): ``busy`` --
+# no place among the calls in flight -- and ``attempt_underway`` -- another
+# worker's attempt of the same call still out. The call was not made, so the
+# wait is not one of the job's attempts; it is counted on the job as a wait.
+WAIT_CODES = frozenset({"busy", "attempt_underway"})
+# How many waits one job may sit through in a row: a wait costs no attempt,
+# so without a bound a busy gateway could hold a job for ever. Past the bound
+# the job pauses, with the reason a person can act on (``WAITS_PAUSE_REASON``).
+MAX_WAITS = 20
+# What the person reads on a job that waited past the bound: what kept
+# happening, that nothing was charged for it, and what ends it.
+WAITS_PAUSE_REASON = (
+    "The gateway answered '{code}' to {waits} attempts in a row and the call was never made "
+    "(a wait is not an attempt of the job). See what holds the gateway -- the calls in "
+    "flight (python manage.py budget_reconcile) -- then resume the job."
+)
 
 # What ``finish`` answers besides a status: the job is gone, or this worker
 # no longer held it and changed nothing.
@@ -263,6 +279,9 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
         "retry_after": None,
         "finished_at": now,
         "updated_at": now,
+        # A wait series belongs to one struggle for a place; whatever else
+        # this attempt ended with, the next one starts counting anew (M3).
+        "waits": 0,
     }
     if not isinstance(outcome, BaseException):
         return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
@@ -288,6 +307,37 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
                 "error_code": "",
                 "reason": outcome.message.strip()[:REASON_MAX_LENGTH],
                 "finished_at": None,
+            }
+        if outcome.code in WAIT_CODES:
+            # The call was not made, so the wait is not one of the job's
+            # attempts (ruling M3): the count the claim made is given back
+            # and the wait is counted on the job as a wait, bounded. The job
+            # is asked again at the wait it was named -- or at the backoff,
+            # when the gateway named none.
+            waited = job.waits + 1
+            if waited > MAX_WAITS:
+                return {
+                    **end,
+                    "status": Status.PAUSED,
+                    "retryable": False,
+                    "error": "",
+                    "error_code": "",
+                    "reason": WAITS_PAUSE_REASON.format(
+                        code=outcome.code, waits=job.waits
+                    )[:REASON_MAX_LENGTH],
+                    "finished_at": None,
+                    # The count stands, for the person who reads the row: the
+                    # sentence names it, and the next series counts anew.
+                    "waits": job.waits,
+                    # No attempt was spent: the call was never made.
+                    "attempts": max(1, job.attempts - 1),
+                }
+            return {
+                **end,
+                **_failed(outcome.message, outcome.code, now),
+                "retry_after": now + (asked_wait(outcome) or backoff(job.attempts)),
+                "attempts": max(1, job.attempts - 1),
+                "waits": waited,
             }
         if not outcome.retryable:
             # The error says so: a paid call whose fate is unknown, a key the
@@ -348,7 +398,9 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
         if job is None:
             return GONE
         if job.status != Status.RUNNING or job.lease_owner != record.lease_owner:
-            logger.info("Job %s: the lease was lost; its worker changed nothing.", job.pk)
+            # An expected handover, not a fault: the reconciler gave the job
+            # to another worker, or a person ended it. One line, no traceback.
+            logger.warning("Job %s: the lease was lost; its worker changed nothing.", job.pk)
             return FENCED
         revision, active = state if state is not None else (job.revision, False)
         if not active or revision != job.revision:

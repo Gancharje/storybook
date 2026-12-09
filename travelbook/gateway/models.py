@@ -402,6 +402,40 @@ class BudgetLedger(models.Model):
 REASON_MAX_LENGTH = 200
 
 
+class CallPlace(models.Model):
+    """One row per kind of paid call (``vision``, ``text``, ``art``): the
+    store of the limiter (PR-07, ruling M3), so that the places hold across
+    processes. ``taken`` is how many places are held; ``limit`` the bound the
+    last taker configured; ``expires_at`` the expiry of the newest hold -- the
+    transport timeout counted from its take. When the expiry has passed no
+    hold of the row can still be running (every one was taken earlier and is
+    past its own timeout), so the row is free again: a worker that died gives
+    its place back with time.
+
+    A place is taken by ONE conditional UPDATE and given back in the caller's
+    ``finally`` (``gateway.limiter``); nothing here holds money or identity:
+    counts, a bound and a moment."""
+
+    KINDS = (("vision", "Vision"), ("text", "Text"), ("art", "Art"))
+
+    kind = models.CharField(max_length=8, primary_key=True, choices=KINDS)
+    taken = models.PositiveIntegerField(default=0)
+    limit = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(limit__gte=0) & models.Q(taken__gte=0),
+                name="gateway_place_counts",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind}: {self.taken} of {self.limit} in flight"
+
+
 class Decision(models.TextChoices):
     """What a person did with the ledger, by a command of PR-07."""
 
@@ -452,6 +486,7 @@ __all__ = [
     "VERSION_MAX_LENGTH",
     "BudgetDecision",
     "BudgetLedger",
+    "CallPlace",
     "Decision",
     "ErrorCategory",
     "FreezeReason",

@@ -119,6 +119,32 @@ def the_provider_names_an_endless_wait(job):
     )
 
 
+def the_gateway_has_no_place(job):
+    """A refusal of the gateway that names a wait (PR-07): the call was not
+    made, because no place among the calls in flight was free."""
+    raise ApiError(
+        "busy",
+        "The model gateway is running as many calls as it may at once; the call was not "
+        "made. Try again shortly.",
+        429,
+        {"kind": "text", "limit": 2, "in_flight": 2, "retry_after_seconds": 1.0},
+        retryable=True,
+    )
+
+
+def the_attempt_of_another_worker_is_out(job):
+    """A refusal of the gateway that names a wait (PR-07): another worker's
+    attempt of the same call is still with its worker."""
+    raise ApiError(
+        "attempt_underway",
+        "Another attempt of this call is still with its worker. Nothing was asked; the "
+        "call is asked again after the wait it names.",
+        429,
+        {"attempt": 1, "retry_after_seconds": 12.0},
+        retryable=True,
+    )
+
+
 def returning_text(job):
     """A handler that returns what a job cannot keep."""
     return "a text, not a mapping"
@@ -945,6 +971,68 @@ def test_the_wait_the_provider_names_is_kept_and_is_capped(trip, broker, frozen,
     assert support.fresh(other).retry_after == frozen.at + timedelta(
         seconds=settings.JOBS_RETRY_MAX_SECONDS
     )
+
+
+@pytest.mark.parametrize(
+    "handler, code, named",
+    [
+        (the_gateway_has_no_place, "busy", 1.0),
+        (the_attempt_of_another_worker_is_out, "attempt_underway", 12.0),
+    ],
+)
+def test_a_wait_of_the_gateway_is_not_one_of_the_job_s_attempts(
+    trip, broker, frozen, handlers, handler, code, named
+):
+    """(M3) ``busy`` and ``attempt_underway`` -- the call was not made --
+    cost the job no attempt: the count the claim made is given back, the wait
+    is counted as a wait, and the job is asked again at the wait it named."""
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits, row.retryable) == (FAILED, 1, 1, True)
+    assert row.error_code == code
+    assert row.retry_after == frozen.at + timedelta(
+        seconds=min(named, settings.JOBS_RETRY_MAX_SECONDS)
+    )
+
+    # The wait passes, the job runs again, and the next wait costs no attempt.
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=30))["resumed"] == 1
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits) == (FAILED, 1, 2)
+
+    # A verdict that is not a wait starts the count of waits anew.
+    other = support.queued(trip, handlers(support.ok))
+    assert tasks.run(str(other.pk)) == SUCCEEDED
+    assert support.fresh(other).waits == 0
+
+
+def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(
+    trip, broker, frozen, handlers
+):
+    """(M3) The waits of one job are bounded: past the bound the job pauses
+    with a sentence a person can act on, and no attempt was spent."""
+    operation = handlers(the_gateway_has_no_place)
+    job = support.queued(trip, operation)
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(30)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    row = support.fresh(job)
+    assert (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
+    assert row.waits == runner.MAX_WAITS
+    assert "busy" in row.reason and "resume the job" in row.reason
+    assert row.error == "" and row.result == {}
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
 
 
 def test_the_backoff_doubles_is_jittered_by_a_third_and_is_capped(monkeypatch):

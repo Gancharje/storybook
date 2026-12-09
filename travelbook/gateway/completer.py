@@ -554,12 +554,18 @@ class _Completer:
 
     def _held(self, prompt: Prompt, job_id: str | None):
         """A place among the calls in flight for this attempt (PR-07): of the
-        vision kind when the prompt carries a picture, else of the text kind.
-        Without a limiter -- a scripted test, the offline adapter -- nothing
-        is held."""
+        vision kind when the prompt carries a picture, else of the text kind,
+        held until the timeout of the transport -- a worker that died gives
+        its place back at it. Without a limiter -- a scripted test, the
+        offline adapter -- nothing is held."""
         if self.limiter is None:
             return nullcontext()
-        return self.limiter.place("vision" if prompt.images else "text", job_id=job_id)
+        images = bool(prompt.images)
+        return self.limiter.place(
+            "vision" if images else "text",
+            seconds=self._attempt_timeout(images),
+            job_id=job_id,
+        )
 
     def __call__(
         self,
