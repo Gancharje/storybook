@@ -183,7 +183,7 @@ def build(trip, *, revision: int | None = None) -> Built:
     for record in answers:
         ref = str(interview_refs.answer_ref(record))
         answer_refs.append(ref)
-        row = _answer_row(record, ref, state)
+        row = _answer_row(record, ref, state, placed)
         scope = record.interaction.funnel.scope_ref if record.interaction_id else None
         (context if scope == str(TRIP_CONTEXT) else raw).append(row)
         if record.hero_ref:
@@ -334,17 +334,21 @@ def _memory_row(memory, state: corrections.State, placed: _Placed) -> dict[str, 
     }
 
 
-def _answer_row(record, ref: str, state: corrections.State) -> dict[str, Any]:
+def _answer_row(record, ref: str, state: corrections.State, placed: _Placed) -> dict[str, Any]:
     """One answer as the snapshot carries it: the original exactly as stored
     (``Answer.original()`` -- the words typed, or the labels of the options as
     they were shown), and the correction of the person beside it when one is in
-    force. The person's own words are never scanned, whatever they carry."""
+    force. The person's own words are never scanned, whatever they carry; a
+    choice without typed words carries the labels the plan showed, and those
+    are the plan's texts -- scanned like every other text (SN4)."""
     asked = record.interaction if record.interaction_id else None
+    original = record.original()
+    text = original if record.text else placed.scan(original, ref, "text")
     return {
         "id": ref,
         "kind": record.kind,
         "status": record.status,
-        "text": record.original(),
+        "text": text,
         "funnel": asked.funnel.local_id if asked is not None else None,
         "stage": asked.stage.stage if asked is not None else None,
         "topic_ref": record.topic_ref or None,

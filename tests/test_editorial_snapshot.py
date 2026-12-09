@@ -381,6 +381,76 @@ def test_no_private_shape_reaches_the_model_and_own_words_are_exempt(fresh):
     assert ("address", emptied[0]["id"]) in codes
 
 
+def test_a_label_of_a_choice_is_scanned_like_the_plans_text(book):
+    """A choice without typed words carries the labels the plan showed: the
+    plan's text, scanned like every other text. The exemption from the scan is
+    the person's own words alone (SN4)."""
+    key = storage.new_key(book.trip.id, "original", "jpg")
+    plan = Plan.objects.filter(trip=book.trip, status="accepted").order_by("-created_at").first()
+    funnel = Funnel.objects.create(
+        trip=book.trip,
+        revision=book.trip.revisions.get(number=book.trip.current_revision),
+        plan=plan,
+        local_id="choice",
+        scope_kind="topic",
+        scope_ref=book.aliases["topic:food"],
+        title="О еде",
+        information_goal="Что ели",
+        position=1,
+    )
+    stage = Stage.objects.create(
+        trip=book.trip, revision=funnel.revision, funnel=funnel, stage=1, question=""
+    )
+    variant = Variant.objects.create(
+        trip=book.trip,
+        revision=funnel.revision,
+        funnel=funnel,
+        stage=stage,
+        position=0,
+        local_id="choice_v1",
+        guard_option_ids=[],
+        kind="single",
+        question="Где ели?",
+        options=[{"id": "opt1", "label": f"Дома: {key}", "status": "answered"}],
+        photo_ids=[],
+        photo_context_only=False,
+        next_stage=None,
+    )
+    prompt = Interaction.objects.create(
+        session=Session.objects.create(trip=book.trip),
+        trip=book.trip,
+        revision=funnel.revision,
+        funnel=funnel,
+        stage=stage,
+        variant=variant,
+        question_version=1,
+        digest="c" * 64,
+        shown={"options": [{"id": "opt1", "label": f"Дома: {key}"}]},
+        pending=False,
+    )
+    answer = Answer.objects.create(
+        session=prompt.session,
+        trip=book.trip,
+        revision=funnel.revision,
+        interaction=prompt,
+        kind="question",
+        status="answered",
+        option_ids=["opt1"],
+        hero_ref="",
+        text="",
+        topic_ref="",
+        memory_ref="",
+        idempotency_key=new_key(),
+        request_hash=KEY,
+    )
+    built = snapshot.build(book.trip)
+    row = raw_row(built, f"answer:{answer.id}")
+    assert row["text"] == ""  # the label carried a key: emptied
+    assert {"code": "storage_key", "ref": f"answer:{answer.id}", "detail": "text"} in built.document[
+        "coverage"
+    ]["diagnostics"]
+
+
 # --- What can still be chosen --------------------------------------------------------
 
 
