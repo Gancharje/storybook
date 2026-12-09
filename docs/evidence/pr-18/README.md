@@ -1,15 +1,71 @@
-# PR-18 evidence (fix round)
+# PR-18 evidence (fix rounds)
 
 The first independent review of PR-18 (L5 review of the manuscript, generate
-and approval) found 3 high, 5 medium and 12 low findings. This round fixes
-them on `tb/pr-18-manuscript-review`, stacked on the lanes for PR-16 and
+and approval) found 3 high, 5 medium and 12 low findings; the first fix round
+(commits `f54dc84` … `d230422`) fixed them. The second independent review
+found 3 high, 2 medium and 12 low — the highs N1–N3 closed against the lane's
+STAND-IN of the jobs runner — and the second round of fixes (commits
+`6be3f44`, `263c2a5`, `f9e6cca`, `1116bea`, `aac554b`, `30271a2` + the
+records commit) applies the second review's E-rulings in order. Both rounds
+run on `tb/pr-18-manuscript-review`, stacked on the lanes for PR-16 and
 PR-17, against the stand-ins for the jobs runner, the request record and the
 gateway (an older `main`); the review's ten integration items are the Lead's
-work at the rebase and are not part of this round. Commands were run on the
+work at the rebase and are not part of either round. Commands were run on the
 development machine (Windows x64) against the lane's own PostgreSQL database
-(`lane_c2`, tests against `test_lane_c2`). No live model call, no network
-call, no spend. No dependency changed, no migration beyond 0003 (edited in
-place; it is not on `main`).
+(`lane_c2`, tests against `test_lane_c2`; the lane database was rebuilt from
+zero with `createdb` + `migrate` — never `--fake` — after migration 0003 was
+edited in place). No live model call, no network call, no spend. No dependency
+changed, no migration beyond 0003 (edited in place; it is not on `main`).
+
+## Second round: the E-rulings, where each was fixed
+
+- E1: the round's review is asked for by the step that ends it (every repair
+  of the round complete, none pending); the 409 guard stays; an enqueue
+  answered with a stale job is asked for with the runner's retry. Test:
+  `test_a_review_delivered_before_its_round_is_over_ends_stale_and_the_round_reaches_it`.
+- E2: `blocked_of` is gone; the state's block comes from the second decision
+  read from the rows; the deciding failed write is the newest failed write
+  made after the plan in force while a unit has no text or a repair is
+  pending — all from main's shape of `progress`. Test:
+  `test_the_state_reads_a_block_from_the_rows_when_the_runner_reports_as_main_does`.
+- E3: `UNRETRYABLE = ("invalid_input",)`; a refused output is the person's to
+  ask again, and the retry makes a new paid call (PR-06 numbers the attempts
+  of a logical call per run). Test: `test_a_repair_refused_for_its_words_is_the_person_s_to_ask_again`.
+- E4: the stand-in mirrors main's runner where the lane depends on it — an
+  ended job holds its key, `progress` is `{revision, counts, running, failed,
+  latest}` newest first, the status names are main's, a refused output is
+  not asked again on its own. NOT done as written: the two tests against the
+  real runner of main — the lane's checkout holds only the PR-05 interface
+  (`travelbook/jobs/interface.py`), the runner lives in `storybook/`, which
+  the lane may not import and CI does not hold; the paths stand on the
+  mirrored stand-in and land in CI at the rebase.
+- E5/E8d: a code-origin issue's explanation shown as the check wrote it; the
+  hint of the round for `missing_protected` alone; what a repair cured stays
+  visible, labelled. Tests: the blocked-fault page test and
+  `test_a_missing_protected_source_is_shown_with_its_hint`.
+- E6: one threshold for a quotation — a word with a letter — in
+  `contracts/quotes.py`, the writer's and the review's. Tests:
+  `test_a_manuscript_the_writer_stored_has_no_code_origin_quotation_issue`
+  (the construction) and `test_quoted_runs_are_what_a_text_sets_in_quotation_marks`
+  (the threshold, flipped as the review lists).
+- E7: the shared rule of what a record keeps, verbatim in
+  `contracts/checks.py` (`unstorable`, `named`), taken by `reviewing`.
+  Tests flipped: `\r`, the zero-width joiner of a family emoji and the soft
+  hyphen are kept as typed (`test_a_review_holding_a_control_character_or_a_bidi_control_is_refused`).
+  NOT done as written: the flip of `tests/test_editorial_write.py:672-680` —
+  `write_validation.py:197` belongs to PR-17's head at the rebase, as the
+  ruling itself orders.
+- E8: strict parsing of the acknowledgement places, in the service and on
+  the page (a); "latest" by `created_at` (c); one filter written once for the
+  displayed list and the confirmed count (d); a text that returns to earlier
+  words is the text its review read, and the round ends with it (e, f); a
+  409 nothing-to-retry says so, on the API and the page (g); the H2 guard
+  keys on what the lane's `Job` protocol has (`job.trip.pk`) (h); a block
+  citing no answer is compared with the answers of its unit (i);
+  `acknowledged_issues` is a JSON array tied to `acknowledged_review` by a
+  database constraint (j); the stale words and names of the module, the
+  test, and the `Scripted` docstring corrected, PROGRESS naming heads (k);
+  the lane database rebuilt from zero (l).
 
 ## Findings and where each was fixed
 
@@ -66,24 +122,19 @@ place; it is not on `main`).
   ADR-0047. L8 (`text_hash` without the manuscript id) and L12 (writer's
   side) as the rulings place them.
 
-## Commands (final state of the branch)
+## Commands (final state of the branch, second round)
 
 ```
-bash W/lanes/t.sh C2 tests/test_editorial_flow.py -q -p no:cacheprovider
-31 passed                                            exit 0
-bash W/lanes/t.sh C2 tests/test_editorial_review.py -q -p no:cacheprovider
-21 passed                                            exit 0
-bash W/lanes/t.sh C2 tests/test_editorial_generation_api.py tests/test_editorial_page.py \
-     -q -p no:cacheprovider
-32 passed (13 + 19)                                  exit 0
-bash W/lanes/t.sh C2 tests/test_manuscript_preview.py -q -p no:cacheprovider
-19 passed                                            exit 0
+bash W/lanes/t.sh C2 tests/test_editorial_flow.py tests/test_editorial_review.py \
+     tests/test_editorial_generation_api.py tests/test_editorial_page.py \
+     tests/test_manuscript_preview.py -q -p no:cacheprovider
+110 passed                                           exit 0
 bash W/lanes/t.sh C2 tests/test_editorial_written.py tests/test_editorial_apply.py \
      tests/test_editorial_plan.py tests/test_editorial_write.py \
      tests/test_editorial_input.py tests/test_migrations.py -q -p no:cacheprovider
 270 passed                                           exit 0
 python -m ruff check .                               exit 0
-python -m ruff format --check .                      exit 0  (197 files)
+python -m ruff format --check .                      exit 0
 python manage.py makemigrations --check --dry-run    exit 0  (no changes detected)
 python -I tools/test_check_engineering_kit.py        exit 0  (35 tests)
 python -I tools/check_engineering_kit.py .           exit 0  (PASS)
