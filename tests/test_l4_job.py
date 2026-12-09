@@ -231,6 +231,50 @@ def test_the_same_input_asked_twice_makes_one_call(book):
     assert Extraction.objects.filter(trip=book.trip).count() == 1
 
 
+def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
+    """The answer of the chunk is kept with the job before it is written: a
+    worker that dies there is followed by a redelivery that reads the
+    checkpoint and applies it -- one paid call, one stored chunk."""
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+
+    def dying_apply(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(l4, "apply", dying_apply)
+    with pytest.raises(RuntimeError):
+        mine.run(book.trip, payload, gateway)
+    monkeypatch.undo()
+    row = Job.objects.get(trip=book.trip, operation="l4", status=Status.RUNNING)
+    kept = (row.result or {}).get("answers", {})
+    assert kept, "the answer of the chunk stands with the job"
+    assert gateway.calls == 1
+    # The redelivery reads the checkpoint and writes what was paid for.
+    again = Gateway(mine.response())
+    handler = l4_job.make_handler(again, model_id=mine.MODEL)
+    row = Job.objects.get(pk=row.pk)
+    result = handler(
+        mine.Job(trip=book.trip, payload=payload, revision=book.trip.current_revision).backed(row)
+    )
+    assert again.calls == 0
+    assert result["covered"] == 5
+    extraction = mine.applied(book.trip)
+    assert len(extraction.answer_refs) == 5
+
+
+def test_a_lost_lease_stops_the_run(monkeypatch, book):
+    """The lease is checked before every call: lost, the run stops -- nothing
+    more is paid, nothing is written by the worker that lost it."""
+    mine.walked(book)
+    gateway = Gateway(mine.response())
+    monkeypatch.setattr(jobs, "lease_is_ours", lambda job: False)
+    result = mine.run(book.trip, mine.payload_of(book), gateway)
+    assert result.get("stopped") == "lease_lost"
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).exists() is False
+
+
 def test_a_moved_revision_is_409_and_keeps_nothing(book):
     mine.walked(book)
     payload = mine.payload_of(book)
