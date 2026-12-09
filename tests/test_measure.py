@@ -1,11 +1,11 @@
 """The measure of the renderers: real advances, the fallback, the refusals.
 
 The width of a label is the measured advance of its string in the pinned
-Lato of ADR-0004 (through ReportLab, the engine the PDF is drawn with),
-scaled by the size and carried with a safety margin of 2 %; without the
-font files the per-character bound ``LETTER_MAX`` of ``base`` is the
-fallback. The font root is read through the Django settings
-(``TRAVELBOOK_FONT_ROOT``).
+Lato of ADR-0004 (through the measure's own ReportLab ``TTFont`` objects,
+the engine the PDF is drawn with), scaled by the size and carried with a
+safety margin of 2 %; without the font files the per-character bound
+``LETTER_MAX`` of ``base`` is the fallback. The font root is read through
+the Django settings (``TRAVELBOOK_FONT_ROOT``).
 """
 
 from pathlib import Path
@@ -28,11 +28,23 @@ def clean_cache():
     measure._FONTS.clear()
 
 
-def test_measured_widths_are_reportlab_widths_with_the_margin():
+def test_measured_widths_ignore_the_registry_and_read_the_pinned_file():
+    # Whatever took the names "Lato-Regular"/"Lato-Bold" in ReportLab's
+    # process-wide registry, the measure holds its own font objects and
+    # reads the pinned files of ADR-0004: its width is a fresh TTFont of
+    # the pinned file, with the margin -- not the width of the font that
+    # stole the name.
     from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
 
-    made = measure.string_width("Шли лесом", 10.0)  # registers the face
-    assert made == pytest.approx(pdfmetrics.stringWidth("Шли лесом", "Lato-Regular", 10.0) * 1.02)
+    noto = ROOT / "noto" / "NotoSerif-Regular.ttf"
+    pdfmetrics.registerFont(TTFont("Lato-Regular", str(noto)))
+    pdfmetrics.registerFont(TTFont("Lato-Bold", str(noto)))
+    measure._FONTS.clear()
+
+    fresh = TTFont("Lato-Regular-fresh", str(ROOT / "lato" / "Lato-Regular.ttf"))
+    made = measure.string_width("Шли лесом", 10.0)
+    assert made == pytest.approx(fresh.stringWidth("Шли лесом", 10.0) * 1.02)
     assert made > 0
 
 
@@ -51,13 +63,15 @@ def test_without_the_fonts_the_bound_is_the_fallback(tmp_path):
     empty.mkdir()
     with override_settings(TRAVELBOOK_FONT_ROOT=str(empty)):
         assert measure.string_width("Шли лесом", 10.0) is None
+        assert measure._FONTS.get("regular") is None
+        assert measure._FONTS.get("bold") is None
         assert measure.text_width("Шли лесом", 10.0) == 9 * LETTER_MAX * 10.0
 
 
 def test_the_root_is_read_through_the_settings():
     # The fonts of the default root measure; an empty root named in the
     # settings does not -- the setting is what drives the measure. The
-    # faces are cached per process, so a changed root re-registers.
+    # faces are cached per process, so a changed root re-reads the files.
     assert measure.string_width("Шли", 10.0) is not None
     empty = ROOT.parent / "nowhere"
     with override_settings(TRAVELBOOK_FONT_ROOT=str(empty)):

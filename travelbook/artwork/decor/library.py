@@ -20,12 +20,11 @@ from travelbook.artwork.graphics.base import (
     HAIRLINE,
     INK,
     INK_SOFT,
-    LETTER_MAX,
     MIN_TYPE_MM,
     PAPER,
     Refusal,
 )
-from travelbook.artwork.graphics.measure import string_width
+from travelbook.artwork.graphics.measure import text_width
 from travelbook.artwork.graphics.svg import Document, coord
 
 # Drawn for this project; no third-party art is imported or bundled. The line
@@ -120,14 +119,14 @@ def _stamp(doc: Document, w: float, h: float, inscription: str | None) -> None:
     # the range the style allows, until all four corners of the word's box
     # lie inside the outline's worst-wobbled ellipse; below the minimum
     # type the stamp refuses (any slot geometry D05 takes).
-    per_em = string_width(inscription, 1.0, bold=True) or len(inscription) * LETTER_MAX
+    per_em = text_width(inscription, 1.0, bold=True)
     cx, cy = w * 0.5, h * 0.5
     tilt = radians(-4.0)
     radius_x, radius_y = w * 0.5 - 2.5, h * 0.5 - 2.0
     cos_t, sin_t = cos(tilt), sin(tilt)
 
     def corners_inside(size: float) -> bool:
-        half_w = string_width(inscription, size, bold=True) / 2
+        half_w = text_width(inscription, size, bold=True) / 2
         baseline = cy + size * 0.36
         for dx in (-half_w, half_w):
             for dy in (baseline - cy - size * 0.8, baseline - cy + size * 0.2):

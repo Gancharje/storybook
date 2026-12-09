@@ -24,7 +24,7 @@ from tests import svg as strict
 from travelbook.artwork.decor import Decor, decor, placement
 from travelbook.artwork.decor.placement import STYLE_KEY
 from travelbook.artwork.decor.texture import TILE_MM, grain_png_bytes
-from travelbook.artwork.graphics import render
+from travelbook.artwork.graphics import measure, render
 from travelbook.artwork.graphics.base import Graphic, Refusal, Slot
 from travelbook.artwork.graphics.svg import Document
 
@@ -197,6 +197,23 @@ def test_the_stamp_word_fits_the_outline_of_a_wider_slot():
         assert (ex / (radius_x * 0.945)) ** 2 + (ey / (radius_y * 0.945)) ** 2 <= 1.0, (
             f"the corner {corner} of the word leaves the outline"
         )
+
+
+def test_the_stamp_draws_by_the_bound_without_the_fonts(monkeypatch):
+    # Without the pinned fonts the stamp measures by the per-character
+    # bound -- it draws, it does not crash.
+    monkeypatch.setattr(measure, "_FONTS", {"regular": None, "bold": None})
+    made = placement(decor("D05"), SLOT, decor("D05").z_order, None, inscription="Путешествие")
+    assert_safe(made)
+    assert "Путешествие" in made.contents
+
+
+def test_the_stamp_without_the_fonts_refuses_a_card_too_small(monkeypatch):
+    monkeypatch.setattr(measure, "_FONTS", {"regular": None, "bold": None})
+    slot = Slot(20.0, 12.0, "topic:t1")
+    with pytest.raises(Refusal) as raised:
+        placement(decor("D05"), slot, decor("D05").z_order, None, inscription="Путешествие")
+    assert raised.value.code == "does_not_fit"
 
 
 def test_a_stamp_without_its_word_is_refused_through_the_entry_point():
