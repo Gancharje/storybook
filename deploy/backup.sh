@@ -14,8 +14,9 @@
 # is read back and compared file by file. The scratch database is dropped again.
 #
 # Only the encrypted archive is kept (docs/runbook.md: passphrase, target,
-# retention). The two last forms are for deploy.sh and restore.sh, which take
-# a backup while the application is stopped for them anyway.
+# retention). The two last forms serve deploy.sh and restore.sh: --capture-only
+# takes the reading while the application is stopped for them anyway, and
+# --finalize seals a set one of them captured, while they hold the lock.
 
 source "$(dirname "$0")/common.sh"
 umask 077

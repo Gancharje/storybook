@@ -302,7 +302,7 @@ jobs:
   # Added with the production deployment (PR-35). The stack of the server, with
   # its proxy, is brought up here with values made up for this job, and the
   # scripts of deploy/ run against it: a release, a backup, a restore, a second
-  # release and the rollback from it. No secret of anybody is involved: the two
+  # release and the rollback from it. No secret of anybody is involved: the three
   # secrets of the stack are random and live for one job, paid processing is
   # off, and the name of the site is one that resolves to nobody, for which
   # Caddy issues a certificate of its own. Nothing here reaches a server.

@@ -83,8 +83,9 @@ previous release back; a re-deploy of the current digest keeps the way back
 and the rollback reaches it; the watchdog refuses the lock the step holds and
 stays out of a real backup; the exclusive lock with the real `flock` (the
 tests of it skip on this machine: `flock` is not in Git Bash). A restore
-against a real PostgreSQL server is PR-36: it needs Docker, which this
-machine does not have (ADR-0013).
+against a real PostgreSQL server runs in the `production-smoke` job (a
+release, a backup, a restore and a rollback on the runner); what stays for
+PR-36 is the restore on the server, with real data, and its duration.
 
 ## 2. Commands (final state of the branch)
 

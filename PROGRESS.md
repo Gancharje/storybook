@@ -68,7 +68,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Decisions/deviations
 
-`docs/decisions.md`, ADR-0001 … ADR-0032. New in PR-03: references resolved by their owners, contracts and prompts imported and hash-checked, evidence written once, the interfaces of the parallel lanes (0032). Deviations from the handoff's defaults, all recorded and reported to the owner (`docs/inventory.md`, section 10a): fonts fetched at build time (ADR-0004); pypdfium2 as the rasteriser (ADR-0005); maximum reasoning effort on the owner's instruction (ADR-0016); CI as the authority for image and broker tests (ADR-0013); a low-level `catalog` module added to the suggested apps (ADR-0014). Contract rulings: ADR-0015.
+`docs/decisions.md`, ADR-0001 … ADR-0054. New in PR-03: references resolved by their owners, contracts and prompts imported and hash-checked, evidence written once, the interfaces of the parallel lanes (0032). New in PR-35: the production stack, its backup format, its two database roles, the proxy caps and the hardened container set (0054). Deviations from the handoff's defaults, all recorded and reported to the owner (`docs/inventory.md`, section 10a): fonts fetched at build time (ADR-0004); pypdfium2 as the rasteriser (ADR-0005); maximum reasoning effort on the owner's instruction (ADR-0016); CI as the authority for image and broker tests (ADR-0013); a low-level `catalog` module added to the suggested apps (ADR-0014). Contract rulings: ADR-0015.
 
 ## Next precise action
 
