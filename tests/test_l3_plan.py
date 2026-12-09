@@ -365,6 +365,33 @@ def test_what_the_person_excluded_stands_out_of_the_input_of_l3(book):
         book.snapshot(scope=l3.Scope("memory", memory_ref))
 
 
+def test_an_excluded_photo_is_no_asset_of_the_input_and_no_hero_of_a_variant(book):
+    """A photo the person excluded is not an asset the call may name, and its
+    observations are no related ones (F2): the call is shown a corpus the book
+    may use, so a variant that offers the photo is refused before anything is
+    stored."""
+    from travelbook.knowledge import corrections
+
+    standing = book.snapshot()
+    assert book.aliases[P01] in standing.shown.assets
+    assert book.aliases[P01] in {row["asset_id"] for row in standing.source.related_observations}
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    barred = book.snapshot()
+    assert book.aliases[P01] not in barred.shown.assets
+    assert book.aliases[P01] not in {row["asset_id"] for row in barred.source.related_observations}
+    # A variant that offers the photo names what the call was not shown.
+    response = answer([visual("f", book.aliases[TOPIC], [book.aliases[P01]])])
+    assert codes(planning.validate(book.trip, 1, response, barred.shown)) == [
+        (f"{THE}.steps[2].variants[0].photo_ids[0]", "photo")
+    ]
+
+
 def test_a_text_draft_whose_source_does_not_exist_is_refused_and_nothing_is_stored(book):
     response = with_draft(
         book,

@@ -47,8 +47,8 @@ its place and a stable code:
   choose cannot pass: the originals are the answers the person chose or said,
   and nothing else;
 * an event photo and a context photo of a memory are disjoint, and each is a
-  real, active photo of the trip (``overlap`` of the envelope, ``photo``
-  here);
+  real, active photo of the trip that the person has not excluded
+  (``overlap`` of the envelope, ``photo`` here, F2);
 * ``existing_ref`` names a memory of this trip that is in force -- one of
   another trip, one that was excluded, or one declared by the same response
   is refused (``ref``);
@@ -850,11 +850,18 @@ def _excerpt_problems(claim: object, where: str, shown: Shown, problems: Problem
 
 
 def _memory_problems(
-    trip, revision: int, memory: object, index: int, declared: set[tuple[str, str]], problems
+    trip,
+    revision: int,
+    memory: object,
+    index: int,
+    declared: set[tuple[str, str]],
+    problems,
+    barred: frozenset[str],
 ) -> None:
     """What a memory of the answer names that only the trip can answer: that
     ``existing_ref`` is a memory of this trip that is in force, and that every
-    event photo and context photo is a real, active photo of the trip."""
+    event photo and context photo is a real, active photo of the trip that the
+    person has not excluded (F2)."""
     if not isinstance(memory, dict):
         return
     existing = memory.get("existing_ref")
@@ -884,7 +891,13 @@ def _memory_problems(
                 ref = Ref.parse(text)
             except ValueError:
                 continue  # written wrongly: the envelope says so
-            if not resolve(trip.id, ref, revision=revision).ok:
+            if str(ref) in barred:
+                problems.add(
+                    f"$.memories[{index}].{name}[{position}]",
+                    "photo",
+                    f"{ref} is a photo the person excluded",
+                )
+            elif not resolve(trip.id, ref, revision=revision).ok:
                 problems.add(
                     f"$.memories[{index}].{name}[{position}]",
                     "photo",
@@ -948,8 +961,9 @@ def validate(trip, revision: int, response: object, shown: Shown) -> list[Proble
     if problems or not isinstance(response, dict):
         return problems.items
     declared = {(item.kind, item.token) for item in local_ids(response)}
+    barred = corrections.state(trip).excluded
     for index, memory in enumerate(response["memories"]):
-        _memory_problems(trip, revision, memory, index, declared, problems)
+        _memory_problems(trip, revision, memory, index, declared, problems, barred)
     local = LocalIds()
     for item in local_ids(response):
         local.declare(item.kind, item.token, Ref(item.kind, item.token))

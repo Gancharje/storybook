@@ -291,6 +291,40 @@ def test_an_event_photo_that_is_not_of_the_trip_is_refused(world):
     assert "not an active photo" in found[0].message
 
 
+def test_a_photo_the_person_excluded_is_refused(world):
+    """A photo the person excluded is no photo a memory may keep (F2): the
+    validator refuses it where it refuses a photo the trip does not hold -- an
+    event photo or a context photo alike."""
+    from travelbook.knowledge import corrections
+
+    photo = world.aliases["asset:p01"]
+    corrections.create(
+        world.trip,
+        action="exclude",
+        target_ref=photo,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    memory = mine.memory_entry(
+        "m01",
+        [world.entries[CUE].ref],
+        "Вечер у воды, свет и тишина.",
+        events=[photo],
+    )
+    found = problems_of(world, mine.response(memories=[memory]))
+    assert codes(found) == ["photo"]
+    assert "excluded" in found[0].message
+    context_photo = mine.memory_entry(
+        "m01",
+        [world.entries[CUE].ref],
+        "Вечер у воды, свет и тишина.",
+        contexts=[photo],
+    )
+    found = problems_of(world, mine.response(memories=[context_photo]))
+    assert codes(found) == ["photo"]
+    assert "excluded" in found[0].message
+
+
 def test_a_context_photo_of_the_trip_is_accepted(world):
     memory = mine.memory_entry(
         "m01",

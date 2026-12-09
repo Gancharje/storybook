@@ -138,9 +138,11 @@ def snapshot(
     requests the trip holds, the allowed components and the budget -- the
     ``max_system_steps`` of the revision of the trip, less what was spent.
     What the person excluded (``knowledge.corrections.state``) stands out of
-    it all: the photo out of the topic lists, the claim out of the known
-    claims, the memory out of the memories -- an excluded memory is no scope
-    of a branch, for it stands for a corpus the person barred from the book.
+    it all: the photo out of the topic lists, out of the assets the call may
+    name, and with its observations out of the related ones (F2), the claim
+    out of the known claims, the memory out of the memories -- an excluded
+    memory is no scope of a branch, for it stands for a corpus the person
+    barred from the book.
 
     The plan of the whole trip is made under the reserved trip scope; a call
     about a branch names its scope, which must be a topic in force or a
@@ -192,6 +194,8 @@ def snapshot(
     related: list[dict] = []
     for asset in analysis.active_assets(trip):
         asset_ref = analysis.asset_ref_of(asset)
+        if asset_ref in barred:
+            continue  # the person excluded it: no call is paid on what the book may not use (F2)
         assets.append(asset_ref)
         related.extend(seen.get(asset_ref, ()))
     heroes = tuple(selected_heroes)
