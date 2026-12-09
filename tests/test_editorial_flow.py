@@ -19,7 +19,14 @@ from django.db import IntegrityError, transaction
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
-from tests.test_editorial_review import CLEAN, QUOTE_NOT_SAID, QUOTE_SAID, issue, review
+from tests.test_editorial_review import (
+    CLEAN,
+    QUOTE_NOT_SAID,
+    QUOTE_SAID,
+    hand_said,
+    issue,
+    review,
+)
 from travelbook.core import config
 from travelbook.core.clock import iso
 from travelbook.core.errors import ApiError, throttled
@@ -30,7 +37,7 @@ from travelbook.editorial.refs import unit_ref
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 DONE, FAILED, QUEUED, STALE, RUNNING, PAUSED = (
     "succeeded",
@@ -1417,6 +1424,7 @@ def test_a_failed_write_of_a_plan_no_longer_in_force_does_not_mask_the_flow(runn
         run.material.plan,
         source=build_input(run.material.snapshot),
         model_call_id=uuid.uuid4(),
+        expected_revision=run.trip.current_revision,
     )
     assert later.number == 2
     run.run(write_job)  # delivered again: it names a unit of the replaced plan
@@ -1791,9 +1799,10 @@ def test_a_quotation_nobody_said_is_found_by_the_code_when_the_reviewer_reports_
     to a self-declaration of the model. The text is not ready until the words
     it quotes are the traveller's own, and one repair cures it."""
     run = runner
-    story = written.the_second()
-    story["blocks"][1]["text"] = QUOTE_NOT_SAID
-    run.to_the_review(second=story)
+    run.to_the_review()
+    # The row as a hand made it: the writer refuses an invented quotation at
+    # the write, and the stored text holds one all the same.
+    hand_said(run.material, QUOTE_NOT_SAID)
     run.review(CLEAN, CLEAN)
     run.run(run.reviews()[0])
     found = Review.objects.get()
@@ -1834,9 +1843,10 @@ def test_pe19_an_invented_quote_and_a_missing_protected_story_are_both_found_and
     story is in no part of the text. Both are proven without a word of the
     model, and both are repaired."""
     run = protected_by_both(world, trip, stands)
-    story = written.the_second()
-    story["blocks"][1]["text"] = QUOTE_NOT_SAID
-    to_a_written_book(run, second=story)
+    to_a_written_book(run)
+    # The row as a hand made it: the writer refuses an invented quotation at
+    # the write, and the stored text holds one all the same.
+    hand_said(run.material, QUOTE_NOT_SAID)
     first, second = run.ref("u01"), run.ref("u02")
     assert manuscript.uncited_protected(services.current_plan(run.trip), run.material.snapshot)
     run.review(CLEAN, CLEAN)
