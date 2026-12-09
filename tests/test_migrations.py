@@ -44,13 +44,17 @@ def test_0003_unapplies_and_applies_again():
     """The review and approval migration goes back and comes again: what it
     added is dropped and rebuilt -- the acknowledgement's constraint of the
     approval among them -- and the database stands fully migrated at the
-    end."""
+    end. The way back is a JOINT step: publishing's first migration depends
+    on editorial 0003 (PR-27), so rolling editorial back rolls publishing
+    back with it, and what comes again is the whole graph, editorial and
+    its dependents alike."""
     call_command("migrate", "editorial", "0002_manuscript", verbosity=0)
     try:
         assert "editorial_approval_acknowledgement" not in _approval_constraints()
     finally:
-        # Whatever the backward step did, the database ends at the head.
-        call_command("migrate", "editorial", verbosity=0)
+        # Whatever the backward step did, the database ends at the head:
+        # every app forward, the dependents of editorial 0003 included.
+        call_command("migrate", verbosity=0)
     assert "editorial_approval_acknowledgement" in _approval_constraints()
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

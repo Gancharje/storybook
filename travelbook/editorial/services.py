@@ -34,7 +34,13 @@ from travelbook.core.errors import CONFLICT, ApiError, invalid, not_found, unpro
 from travelbook.core.refs import Ref
 from travelbook.editorial import idempotency
 from travelbook.editorial.assembly import PlanInput
-from travelbook.editorial.models import Approval, EditorialPlan, NarrativeText, NarrativeUnit
+from travelbook.editorial.models import (
+    Approval,
+    EditorialPlan,
+    Manuscript,
+    NarrativeText,
+    NarrativeUnit,
+)
 from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import MESSAGE as SNAPSHOT_MESSAGE
 from travelbook.editorial.snapshot import thaw
@@ -286,6 +292,28 @@ def ordered_units(plan: EditorialPlan) -> list[NarrativeUnit]:
     """The units of a plan in the order the model fixed, each with its text
     specs in theirs. Nothing sorts them after that."""
     return list(plan.units.prefetch_related("texts"))
+
+
+def written_blocks(plan: EditorialPlan) -> dict[str, list]:
+    """The written texts of a plan, by the unit's id: the newest manuscript
+    of each unit and the components its blocks were made into, in the
+    blocks' order. What the layout reads as its ready text candidates --
+    reached here, not through the models of the editorial app (the module
+    map)."""
+    found: dict[str, list] = {}
+    newest = Manuscript.objects.filter(unit__plan=plan, superseded_by__isnull=True).select_related(
+        "unit"
+    )
+    for manuscript in newest:
+        rows = []
+        for block in manuscript.blocks.select_related("component", "component__request").order_by(
+            "order"
+        ):
+            component = block.component
+            if component is not None and component.text:
+                rows.append((component, component.request))
+        found[str(manuscript.unit_id)] = rows
+    return found
 
 
 def plan_in_force(plan: EditorialPlan, *, revision: int) -> bool:
@@ -821,4 +849,5 @@ __all__ = [
     "plan_in_force",
     "plan_result",
     "retry_failed",
+    "written_blocks",
 ]
