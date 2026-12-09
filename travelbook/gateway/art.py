@@ -451,7 +451,14 @@ class _ArtRoad:
         hashes = tuple(hashlib.sha256(image.data).hexdigest() for image in references)
         with self._held(job_id):
             recovered, attempt = self._previous(
-                operation, digest, job, job_id, width=width, height=height
+                operation,
+                digest,
+                job,
+                job_id,
+                trip=trip,
+                width=width,
+                height=height,
+                references=tuple(references),
             )
             if recovered is not None:
                 return recovered
@@ -585,7 +592,16 @@ class _ArtRoad:
             )
 
     def _previous(
-        self, operation: str, digest: str, job: Any, job_id: str | None, *, width: int, height: int
+        self,
+        operation: str,
+        digest: str,
+        job: Any,
+        job_id: str | None,
+        *,
+        trip: Any,
+        width: int,
+        height: int,
+        references: tuple[Image, ...],
     ) -> tuple[Artwork | None, int]:
         """What the rows of the logical call decide for this delivery (ruling
         1: the cap of paid attempts is counted from the rows, the way the
@@ -629,12 +645,22 @@ class _ArtRoad:
                     ):
                         underway = row
                 else:
-                    # Sent, never answered, past its time: whether the task
-                    # ran is not known. Settled unknown, its estimate stays
-                    # charged, and the delivery is refused -- no second task
-                    # is ever made for it here.
-                    self._end(row, row.started_at, Status.UNKNOWN, ErrorCategory.TIMEOUT, None, "")
-                    raise api_error("timeout", row, job_id=job_id) from None
+                    # Sent, never answered, past its time: the worker died
+                    # between the start and the settle. The task it named is
+                    # answered by polling the UUID its row keeps -- never a
+                    # second submit (ruling 4). The artwork of the recovered
+                    # attempt is what this delivery returns.
+                    return (
+                        self._recover(
+                            row,
+                            job_id,
+                            trip=trip,
+                            width=width,
+                            height=height,
+                            references=references,
+                        ),
+                        0,
+                    )
             if underway is not None:
                 fresh = ModelCall.objects.filter(pk=underway.pk).first()
                 moment = (fresh.started_at or fresh.created_at) if fresh else now
@@ -688,6 +714,113 @@ class _ArtRoad:
                 job_id=job_id,
             )
         return None, len(sent) + 1
+
+    def _recover(
+        self,
+        row: ModelCall,
+        job_id: str | None,
+        *,
+        trip: Any,
+        width: int,
+        height: int,
+        references: tuple[Image, ...],
+    ) -> Artwork:
+        """The attempt whose worker died between the start and the settle is
+        answered by polling the UUID its row keeps -- ``getResponse`` only,
+        never a second submit (ruling 4). The row settles once, at the
+        reservation its own worker made; no new row is written and nothing
+        new is reserved. A poll that cannot settle the task within its
+        deadline leaves the attempt unknown and the call is refused
+        ``outcome_unknown``; a transport that cannot poll at all is read the
+        same way."""
+        poll = getattr(self.transport, "poll_image", None)
+        started = row.started_at
+        if poll is None:
+            self._end(row, started, Status.UNKNOWN, ErrorCategory.TIMEOUT, None, "")
+            raise api_error("timeout", row, job_id=job_id) from None
+        try:
+            response = poll(row.task_uuid)
+        except TransportError as error:
+            status, owed = _ended(error.category)
+            self._end(row, started, status, error.category, owed, error.provider_request_id)
+            raise api_error(error.category, row, job_id=job_id) from None
+        except Exception as error:
+            self._fault(row, error)
+            self._end(row, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
+            raise api_error(ErrorCategory.INTERNAL, row, job_id=job_id) from None
+        actual = (
+            None
+            if response.cost_usd is None
+            else response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
+        )
+        try:
+            picture, facts = read_output(response.content, width=width, height=height)
+        except _Refused as refused:
+            # The picture was made and billed; it is refused here and stored
+            # nowhere. The attempt keeps what it was: succeeded, at the cost
+            # the provider reported.
+            self._end(
+                row,
+                started,
+                Status.SUCCEEDED,
+                "",
+                actual,
+                response.provider_request_id,
+                duration=response.duration_ms,
+            )
+            raise _refuse(
+                INVALID_OUTPUT,
+                OUTPUT_MESSAGE.format(what=refused),
+                details={"model_call_id": str(row.id), "task_uuid": str(row.task_uuid)},
+            ) from None
+        self._end(
+            row,
+            started,
+            Status.SUCCEEDED,
+            "",
+            actual,
+            response.provider_request_id,
+            duration=response.duration_ms,
+        )
+        used_seed = response.seed
+        provenance = {
+            "producer": "runware",
+            "model_call": str(row.id),
+            "input_hash": row.request_fingerprint,
+            "prompt_version": row.prompt_version,
+            "model_id": row.model,
+            "attempt": str(row.attempt),
+        }
+        generator = {
+            "model_call": str(row.id),
+            "model_id": row.model,
+            "config_version": row.config_version,
+            "prompt_version": row.prompt_version,
+            "seed": used_seed,
+            "style_version": MADE_BY,
+        }
+        return Artwork(
+            model_call_id=row.id,
+            task_uuid=row.task_uuid,
+            model=row.model,
+            attempt=row.attempt,
+            mode=EDIT if references else TEXT_TO_IMAGE,
+            label=LABEL,
+            key=LocalStorage(settings.MEDIA_ROOT_PRIVATE).save(trip.id, "art", picture, "png"),
+            content_hash=hashlib.sha256(picture).hexdigest(),
+            width=width,
+            height=height,
+            alpha_channel=facts["alpha_channel"],
+            transparent_pixels=facts["transparent_pixels"],
+            seed=used_seed,
+            cost_usd=actual,
+            input_hash=row.request_fingerprint,
+            reference_hashes=tuple(hashlib.sha256(image.data).hexdigest() for image in references),
+            prompt_version=row.prompt_version,
+            config_version=row.config_version,
+            provenance=provenance,
+            generator=generator,
+        )
 
     def _end(
         self,

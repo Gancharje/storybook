@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zlib
+from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from PIL import Image as PillowImage
 from travelbook.core import provenance
 from travelbook.core.errors import UNPROCESSABLE, ApiError
 from travelbook.core.storage import LocalStorage, parse_key
-from travelbook.gateway import art, budget, limiter
+from travelbook.gateway import art, budget, config, limiter
 from travelbook.gateway import transport as gateway_transport
 from travelbook.gateway.interface import Image
 from travelbook.gateway.models import BudgetLedger, ModelCall, Status
@@ -419,6 +420,138 @@ def test_an_attempt_underway_is_refused_retryable_inside_the_timeout(
     assert error.details["model_call_id"] == str(standing.id)
     assert 0 < error.details["retry_after_seconds"] <= 300 + 60
     assert scripted.requests == [] and ModelCall.objects.count() == 1
+
+
+def test_a_row_a_dead_worker_left_is_answered_by_polling_its_uuid(
+    settings, tmp_path, trip, guard, monkeypatch
+):
+    """H3, ruling 4: a prepared row of the logical call, started longer ago
+    than one attempt may take, is recovered by polling the task UUID its row
+    keeps -- ``getResponse`` only, never a second submit, no second row, no
+    second reservation. The task settles once, at the reservation its own
+    worker made."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+    job = a_job(trip)
+    task_uuid = uuid.uuid4()
+    row = ModelCall.objects.create(
+        job=job,
+        operation="art_edit",
+        attempt=1,
+        model=FLUX,
+        request_fingerprint=digest_of(),
+        prompt_version="0" * 64,
+        config_version=config.version(),
+        price_snapshot=config.prices(FLUX).snapshot(FLUX),
+        estimated_cost_usd=FLUX_CEILING,
+        task_uuid=task_uuid,
+        started_at=timezone.now() - timedelta(seconds=1000),
+    )
+    guard.reserve(row)  # the reservation of the worker that died
+    seen = []
+
+    def http(url, headers, body, timeout):
+        task = json.loads(body)[0]
+        seen.append(task["taskType"])
+        picture = base64.b64encode(png_bytes(*FLUX_SIZE)).decode("ascii")
+        return 200, json.dumps(
+            {
+                "data": [
+                    {
+                        "taskType": "imageInference",
+                        "taskUUID": str(task_uuid),
+                        "status": "success",
+                        "imageUUID": "eeeeeeee-3333-4333-8333-333333333333",
+                        "imageBase64Data": picture,
+                        "seed": 9,
+                        "cost": 0.002,
+                    }
+                ]
+            }
+        ).encode()
+
+    transport = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        poll_deadline=0.05,
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("travelbook.jobs.clock.uniform", lambda low, high: low)
+    artwork = ask(road(transport, guard=guard), trip=trip, job=job)
+    assert seen and set(seen) == {"getResponse"}  # polled, never submitted again
+    assert artwork.task_uuid == task_uuid
+    assert artwork.cost_usd == D("0.00200000")
+    assert ModelCall.objects.count() == 1  # no second row was written
+    (call,) = ModelCall.objects.all()
+    assert call.status == Status.SUCCEEDED and call.id == row.id
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.spent_usd == artwork.cost_usd and ledger.reserved_usd == 0
+
+
+def test_a_row_a_dead_worker_left_that_the_poll_cannot_settle_is_unknown(
+    settings, tmp_path, trip, guard, monkeypatch
+):
+    """Ruling 4: when the poll of the persisted UUID cannot settle within its
+    deadline, the attempt is unknown and the call is refused -- never a
+    second task."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+    job = a_job(trip)
+    task_uuid = uuid.uuid4()
+    row = ModelCall.objects.create(
+        job=job,
+        operation="art_edit",
+        attempt=1,
+        model=FLUX,
+        request_fingerprint=digest_of(),
+        prompt_version="0" * 64,
+        config_version=config.version(),
+        price_snapshot=config.prices(FLUX).snapshot(FLUX),
+        estimated_cost_usd=FLUX_CEILING,
+        task_uuid=task_uuid,
+        started_at=timezone.now() - timedelta(seconds=1000),
+    )
+    guard.reserve(row)
+    seen = []
+
+    def http(url, headers, body, timeout):
+        task = json.loads(body)[0]
+        seen.append(task["taskType"])
+        return 200, json.dumps(
+            {
+                "data": [
+                    {
+                        "taskType": "imageInference",
+                        "taskUUID": str(task_uuid),
+                        "status": "processing",
+                    }
+                ]
+            }
+        ).encode()
+
+    transport = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        poll_deadline=0.05,
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("travelbook.jobs.clock.uniform", lambda low, high: low)
+    with pytest.raises(ApiError) as raised:
+        ask(road(transport, guard=guard), trip=trip, job=job)
+    error = raised.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+    assert set(seen) == {"getResponse"}  # polled only, never submitted again
+    assert ModelCall.objects.count() == 1
+    (call,) = ModelCall.objects.all()
+    assert (call.status, call.error_category) == ("unknown", "timeout")
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.unknown_usd == budget.reserved_amount(FLUX_CEILING) and ledger.spent_usd == 0
 
 
 def test_an_unknown_fate_is_never_resubmitted(settings, tmp_path, trip, guard):
