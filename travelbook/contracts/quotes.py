@@ -1,11 +1,13 @@
 """Exact quotes: a programmatic check, mandatory before any reviewer reads.
 
 A quote is exact when it is, character for character, part of an original.
-Two things are equal on purpose: the same character written in another Unicode
-form, and a run of whitespace -- the text of a person may hold a line break or
-two spaces where the model shows one. Nothing else is forgiven: not a changed
-letter, not another punctuation mark, not another case. A paraphrase is never
-an exact quote.
+Three things are equal on purpose: the same character written in another
+Unicode form, a run of whitespace -- the text of a person may hold a line
+break or two spaces where the model shows one -- and a format character that
+only shapes the text (a soft hyphen, a zero-width mark), which is dropped
+from both sides while what is stored keeps what was typed. Nothing else is
+forgiven: not a changed letter, not another punctuation mark, not another
+case. A paraphrase is never an exact quote.
 
 The check needs the originals of the answers a block or a claim cites. When
 none can be read, the quote is refused: a quote nobody can compare is not

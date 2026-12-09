@@ -1061,10 +1061,12 @@ call, and no version of the manuscript as a whole.
    numbers of the synthetic snapshots are the lane's invention — both
    fixtures say the same of the short band of a story; the authoritative
    bands come with PR-23, and the tolerance and the example texts are
-   re-validated against them at integration. Recorded as it is: the runtime
+   re-validated against them at integration. Recorded as it is: the copied
    prompt tells the model neither the tolerance nor the rule of the quoted
-   passages; the host enforces both after the answer, and the prompts are
-   the imported files (a prompt change is not this PR's).
+   passages, and the host enforces both after the answer. The rule of the
+   marks is told where a version of the writing may tell it — in the next
+   version of the writer's prompt, which this PR writes (item 12); the
+   tolerance is told by nobody, and stays with the measured bands of PR-23.
 4. A passage a block puts in quotes is the words of an answer it cites,
    whether or not the block says `exact_quote` of itself; a quote (T06) and
    a speech (T08) are exact quotes always. One reader reads the marks, for
@@ -1183,8 +1185,9 @@ the text of a unit is its number, counts its writes, and says nothing of the
 quality of a text: the review of L5 (PR-18) and the human gate decide that.
 What is left open: the bounded rewrite of a unit that may cite a protected
 source nobody cited; the range of units per job; the prompt telling the model
-the tolerance and the rule of the quoted passages — with the measured bands
-of PR-23, or in the round that revises the prompts.
+the tolerance of the word bands — with the measured bands of PR-23. The rule
+of the quoted passages is no longer open: the next version of the writer's
+prompt carries it (item 12).
 
 ## ADR-0045 — The literary plan is paid for once, for a snapshot a plan can be made from
 
