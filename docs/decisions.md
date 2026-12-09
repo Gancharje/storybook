@@ -1879,6 +1879,21 @@ pull request did not give them.
    names ``Lato-Regular`` or ``Lato-Bold`` in ReportLab's process-wide
    registry cannot change a measured width. The font root resolves
    absolute (a drive-relative value in the environment included).
+   *Amended (integration round onto PR-19's and PR-20's final head,
+   2026-12-09):* the text a callout box holds is ONE public function of the
+   graphics package, ``callout_budget``: a pure function of the box's size
+   that answers the lines and the characters it holds -- the numbers the
+   reviews recorded (100 x 24: two lines, 44 characters). The renderer lays
+   the box out with the same function's numbers, so the budget and the
+   drawing cannot drift, and the constants of that estimate are the
+   function's implementation detail, reachable from outside by no name. Who
+   may call it: the renderer, and from PR-26 on the matcher that decides a
+   template choice's feasibility with the very same numbers. The unit of
+   the character count is the average advance of one character of the
+   style's prose, measured in the pinned Lato regular -- the weight the
+   callout's text draws in -- over the lowercase letters and the digits
+   (0.5173 em), carried with the measure's safety margin of 2 %; below the
+   smallest type of spec/04 the box holds nothing, as the renderer refuses.
 3. *Deterministic drawing.* Fixed seed, no clock, no `random`: the same
    request and slot give byte-identical SVG, for the pinned font files of
    ADR-0004 -- a changed font set changes the measured widths and the

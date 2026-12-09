@@ -5,6 +5,53 @@ independent review rounds, every finding fixed with regression tests. The
 branch is pushed after this report; the pull request, CI and the squash merge
 follow.
 
+## The integration round onto PR-20's final head (2026-12-09)
+
+The lane was forked from an early state of PR-19 and carried its early
+copies; the rebase `--onto 36edf96` (PR-20's final head, which holds PR-19's
+final head `7aec832` and the main line) moved PR-21's 41 own commits onto it.
+The carried early copies were left behind. No migration of PR-21 exists, so
+none was renumbered. The records merged by the union driver: `PROGRESS.md`
+and `docs/decisions.md` carry every section once (no duplicated heading, no
+duplicated `lanes/` row); the two stale bullets the old lane's copy carried
+(a pre-integration PR-03 result line, a pre-integration "lanes" line) are
+removed, the base's true copies stand.
+
+Conflicts, resolved as the rules say -- the base's code wins where the file
+belongs to a PR below, PR-21's own edit is re-applied on top:
+
+| File | The base's side | PR-21's side | Kept |
+|---|---|---|---|
+| `travelbook/artwork/capabilities.py` | the producers' docstring of PR-20's final state (photos, cutout, montage) | a wording of the same paragraph from the old state | the base's paragraph |
+| `travelbook/artwork/materialize.py` | `_period_grounded`'s docstring (the fields arrive with PR-13 and PR-23, ADR-0048) | a wording of the same note from the old state | the base's docstring; PR-21's I03 producer block stands on top |
+| `tests/test_artwork.py` | the base's `UNGROUNDED` tests (units, periods, scale bounds, duplicate claims) | PR-21's unused `PERIOD_GAP` and its own I03 test | the base's tests; PR-21's `test_a_favorite_is_producible_for_a_request_of_l3_alone` re-applied (its cite corrected to ADR-0050) |
+| `travelbook/artwork/apps.py` | `ready()` registers the production handler | `ready()` registers the system checks | one `ready()`: the base's registration, then PR-21's checks import |
+
+The integration items, one commit each:
+
+- `5b10d5e` -- what PR-21's own code had adapted to the old state of PR-19
+  and PR-20, now the base's own: the CI test job's font fetch (the base's
+  workflow fetches the pinned fonts and exports `TRAVELBOOK_FONT_ROOT`
+  already; PR-21's added step ran the same script a second time and is
+  removed) and the font root the tests derive by hand (the base's settings
+  own `TRAVELBOOK_FONT_ROOT`; `tests/test_measure.py` and the samples'
+  fixture read the setting now instead of the hand-rolled
+  environment-or-`.fonts` fallback). Everything else PR-21 touches was read
+  and left: the I03 producer rule in `materialize.py` and
+  `tests/test_artwork.py` is PR-21's own reviewed work; the graphics,
+  decor, measure and checks modules import nothing of the base's but the
+  settings it owns.
+- `2ac1608` -- the callout budget behind ONE function: `callout_budget` of
+  `travelbook.artwork.graphics`, a pure function of the box's size that
+  answers the lines and the characters it holds; the renderer lays the box
+  out with the same function's numbers and the six constants of the
+  estimate are its implementation detail, reachable from outside by no
+  name. PR-26's matcher decides feasibility with the same function. The
+  rendered bytes are unchanged: the sample callout's SVG hashes identical
+  before and after the refactor. A test pins the recorded box (100 x 24:
+  two lines, 44 characters) and one proves the renderer and the function
+  agree at and past the bound. Recorded in ADR-0050 §2.
+
 ## What is on the branch
 
 - `travelbook/artwork/graphics/` — one renderer per family (I01–I09, V11),
@@ -87,6 +134,35 @@ Local runs at the records head, one pytest process at a time:
 - `manage.py makemigrations --check --dry-run` — exit 0.
 - `python -I tools/test_check_engineering_kit.py` and
   `python -I tools/check_engineering_kit.py .` — exit 0.
+
+Local runs at the integration round's head, one pytest process at a time
+(the ninth-round runs above were before the rebase; these are the
+integration round's own):
+
+- the seven files the records name (`tests/test_measure.py`,
+  `tests/test_graphics.py`, `tests/test_decor.py`,
+  `tests/test_graphics_samples.py`, `tests/test_svg_reader.py`,
+  `tests/test_artwork.py`, `tests/test_architecture.py`) — 297 passed,
+  exit 0; the fonts are read through the settings' default, no
+  `TRAVELBOOK_FONT_ROOT` in the environment.
+- the files of PR-19 and PR-20 that exist on this head
+  (`tests/test_catalog.py`, `tests/test_knowledge.py`,
+  `tests/test_artwork_cutout.py`, `tests/test_artwork_photos.py`,
+  `tests/test_artwork_production.py`, `tests/test_migrations.py`) —
+  323 passed, exit 0.
+- the files of PR-07 that exist on this head (`tests/test_budget_guard.py`,
+  `tests/test_budget_completer.py`, `tests/test_budget_commands.py`,
+  `tests/test_limiter.py`, `tests/test_gateway_completer.py`,
+  `tests/test_gateway_record.py`, `tests/test_gateway_runtime.py`,
+  `tests/test_settings.py`, `tests/test_gateway_config.py`,
+  `tests/test_jobs_support.py`) — 415 passed, 1 skipped, exit 0.
+- The byte-identity probe of the callout refactor: the sample callout's SVG
+  hashes `fcfee09c…` with the renderer before and after the budget function
+  (`var/probe_callout_bytes.py`, scratch, git-ignored) — no behaviour
+  change.
+- Full suite: not run locally, for CI — the Lead pushes the head and the
+  six CI jobs run it. The wall-clock heartbeat test of the worker never
+  failed here (its file is not among the named ones).
 
 ## Visual evidence (AC16)
 
