@@ -565,13 +565,28 @@ def manuscript_state(trip) -> dict[str, Any]:
                 for ref in missing or ()
             }
             still_missing = sorted(ref for ref in known_missing if Ref.parse(ref) not in cited)
-            standing = [
-                issue
-                for issue in review.issues
-                if issue.get("code") != reviewing.MISSING_PROTECTED
-                or bool(set(issue.get("source_refs") or ()) & set(still_missing))
-                or (not issue.get("source_refs") and bool(still_missing))
-            ]
+            # The review as it stands now, in one pass: every issue, with its
+            # place in the review and whether a repair has cured it -- what
+            # was cured stays visible and labelled -- and, from that one
+            # list, the critical remarks of the model the code did not check:
+            # what an approval of a blocked text must name, exactly.
+            issues = []
+            remarks = []
+            for index, issue in enumerate(review.issues):
+                cured = (
+                    issue.get("code") == reviewing.MISSING_PROTECTED
+                    and bool(issue.get("source_refs"))
+                    and not set(issue.get("source_refs") or ()) & set(still_missing)
+                )
+                row = dict(issue, id=index, cured=cured)
+                issues.append(row)
+                if (
+                    not cured
+                    and issue.get("severity") == reviewing.CRITICAL
+                    and issue.get("origin") != reviewing.CODE
+                    and not issue.get("proven")
+                ):
+                    remarks.append(row)
             decision = flow.decide(
                 plan,
                 review,
@@ -610,19 +625,14 @@ def manuscript_state(trip) -> dict[str, Any]:
                 "created_at": iso(review.created_at),
                 "summary": review.summary,
                 # The review as it stands now: what a repair has cured is
-                # cured, and the row keeps what the review said when it ran.
-                "issues": standing,
+                # cured and labelled, and the row keeps what the review said
+                # when it ran.
+                "issues": issues,
                 "missing_protected": still_missing,
                 # The critical remarks of the model the code did not check,
-                # each with its place in the review: what an approval of a
-                # text blocked on them must name, exactly.
-                "remarks": [
-                    {"id": index, **issue}
-                    for index, issue in enumerate(review.issues)
-                    if issue.get("severity") == reviewing.CRITICAL
-                    and issue.get("origin") != reviewing.CODE
-                    and not issue.get("proven")
-                ],
+                # from that one list, each with its place in the review: what
+                # an approval of a text blocked on them must name, exactly.
+                "remarks": remarks,
             }
             if decision.blocked is not None:
                 # What the second decision cannot cure, the text keeps: the

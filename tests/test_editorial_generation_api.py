@@ -309,6 +309,8 @@ def test_a_review_that_blocks_the_text_is_answered_with_its_issues_and_no_failed
         "suggestion",
         "proven",
         "proof",
+        "id",
+        "cured",
     }
 
 
