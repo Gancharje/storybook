@@ -394,6 +394,7 @@ def apply_directly(trip, response, **changes) -> grouping.Applied:
     return grouping.apply(trip, response, **given)
 
 
+@runs_the_handler
 def test_the_service_does_not_trust_a_caller_to_have_validated_the_output(analysed, trip):
     with pytest.raises(ApiError) as caught:
         apply_directly(trip, omitted(grouped(analysed)))
@@ -402,6 +403,7 @@ def test_the_service_does_not_trust_a_caller_to_have_validated_the_output(analys
     assert counts(trip) == (0, 0, 0, 0, 0, 0)
 
 
+@runs_the_handler
 def test_the_output_is_checked_against_what_the_trip_holds(analysed, trip):
     """Not against a corpus a caller claims: the grouping of the example is
     refused for another corpus, whoever says it was shown."""
@@ -413,6 +415,7 @@ def test_the_output_is_checked_against_what_the_trip_holds(analysed, trip):
     assert counts(trip) == (0, 0, 0, 0, 0, 0)
 
 
+@runs_the_handler
 def test_a_grouping_names_the_calls_that_made_it(analysed, trip):
     with pytest.raises(ValueError, match="names the calls"):
         apply_directly(trip, grouped(analysed), model_call_ids=[])
@@ -885,6 +888,7 @@ def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_the_text_rule_of_the_records_is_what_the_validators_of_the_answer_say(analysed, trip):
     """A title, a summary or a relation description that a record refuses is
     refused by the validator the gateway runs on the answer, before anything
@@ -920,6 +924,7 @@ def test_the_text_rule_of_the_records_is_what_the_validators_of_the_answer_say(a
 
 @pytest.mark.parametrize(("field",), [("title",), ("summary",), ("description",)])
 @pytest.mark.parametrize(("character",), [("\x1f",), ("\x00",)], ids=["u001f", "u0000"])
+@runs_the_handler
 def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
     analysed, trip, field, character
 ):
@@ -1010,6 +1015,7 @@ def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
 # --- What is in force ------------------------------------------------------------
 
 
+@runs_the_handler
 def test_nothing_is_in_force_before_the_first_grouping_and_the_barrier_says_so(analysed, trip):
     assert grouping.grouping_in_force(trip, in_force(trip)) is None
     with pytest.raises(grouping.GroupingBlocked) as caught:
@@ -1148,6 +1154,7 @@ def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_group
     assert [topic.retracted for topic in trip.topic_set.order_by("created_at")] == [True, False]
 
 
+@runs_the_handler
 def test_only_an_accepted_grouping_of_the_trip_is_put_in_force(analysed, trip):
     kept = apply_directly(trip, grouped(analysed)).grouping
     failed = grouping.record_failure(
@@ -1260,6 +1267,7 @@ def test_groupings_leave_only_with_a_trip_that_was_deleted(analysed, trip):
     assert Grouping.objects.count() == 0 and trip.topic_set.count() == 0
 
 
+@runs_the_handler
 def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the_database(
     analysed, trip
 ):
