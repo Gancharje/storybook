@@ -1135,8 +1135,10 @@ def apply(
     the trip is not at ``expected_revision`` (or was deleted); in every case
     nothing is stored, and the answers stay uncovered for the next boundary.
     Nothing a caller says the model was shown is believed: the input is read
-    here again, and the answer is checked against what the trip still leaves
-    uncovered of the chunk.
+    here again, and the answer is checked against the chunk AS SHOWN to the
+    model -- the answers the payload names, a twin's run covered included.
+    What is applied is still only what is new: an answer a twin already
+    stored is skipped, never refused.
 
     When the trip already has an applied extraction for the answers the chunk
     covers and these versions, that one is returned and nothing is written --
