@@ -48,9 +48,12 @@ FIXTURES = handoff.FIXTURES / "editorial"
 CALL = uuid.UUID("79f1e8d2-6f6a-4d0b-9d3e-0f4c1f2a5b01")
 PHRASE = "a passphrase chosen for a test account"
 SPARSE_PLAN = "Вкусы и маленькие встречи"
-# The kinds that have an owner on this branch; PR-15 names no record of the
-# others in its snapshots either.
-OWNED_KINDS = ("observation", "object", "claim", "memory", "request", "component")
+# The kinds that have an owner on this tree; PR-15 names no record of the
+# others in its snapshots either. A photo (``asset``) has an owner since
+# PR-04: on a tree that holds it the application answers "not a record of
+# this trip" for the examples' ``asset:p01``, which no test made, so the
+# photo stands in like the rest.
+OWNED_KINDS = ("asset", "observation", "object", "claim", "memory", "request", "component")
 
 
 def fixture(name: str) -> dict:
