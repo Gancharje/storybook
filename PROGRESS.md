@@ -98,21 +98,14 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 | `lanes/B3` | `tb/pr-11-interview-session` | PR-11: waits for PR-10's final head |
 | `lanes/B13` | `tb/pr-13-l4-extraction` | PR-13: the second fix round |
 | `lanes/E` | `tb/pr-12-interview-interface` | PR-12: waits for PR-11 |
-| `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16, PR-17, PR-18: under review |
-| `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | PR-19, PR-20: under review |
-| `lanes/U` | `tb/pr-21-info-graphics` | PR-21: fix round after the review |
-| `lanes/V` | `tb/pr-22-art-provider` | PR-22: being written |
-| `lanes/T` | `tb/pr-23-template-library` | PR-23: the fourth review's records-and-tests round is in; CI green on the reviewed head |
-| `lanes/W` | `tb/pr-24-topic-templates` | PR-24: being written |
+| `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16 and PR-17: approved, waiting for the main line; PR-18: its integration onto PR-17's final head |
+| `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | PR-19: approved, moved onto the main line with PR-07; PR-20: approved, waiting for PR-19's final head |
+| `lanes/U` | `tb/pr-21-info-graphics` | PR-21: approved, waiting for the main line |
+| `lanes/V` | `tb/pr-22-art-provider` | PR-22: its integration onto the final PR-07 and PR-20, then the rulings of its first review |
+| `lanes/T` | `tb/pr-23-template-library` | PR-23: approved; moved onto the main line with PR-07 by a merge (2026-12-09); CI is the gate |
+| `lanes/W`, `lanes/W25`, `lanes/W26` | `tb/pr-24-topic-templates`, `tb/pr-25-template-coverage`, `tb/pr-26-slot-matcher` | PR-24: approved; PR-25: its fifth round; PR-26: being written on PR-25's head |
 | `lanes/R` | the branch of the records | `PROGRESS.md` and the decision records |
-| `lanes/deploy` | `tb/pr-35-deployment-config` | PR-35: waits for its turn |
-| `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16, PR-17, PR-18: fix rounds |
-| `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | PR-19, PR-20: fix rounds |
-| `lanes/U` | `tb/pr-21-info-graphics` | PR-21: the seventh fix round |
-| `lanes/V` | `tb/pr-22-art-provider` | PR-22: waits for PR-06 and PR-07 in `main` |
-| `lanes/T` | `tb/pr-23-template-library` | PR-23: CI on its fifth round |
-| `lanes/W`, `lanes/W25` | `tb/pr-24-topic-templates`, `tb/pr-25-template-coverage` | PR-24: an integration round; PR-25: the second fix round |
-| `lanes/deploy` | `tb/pr-35-deployment-config` | PR-35: a fix round after its review |
+| `lanes/deploy` | `tb/pr-35-deployment-config` | PR-35: its fourth round (two failures CI showed and the third review) |
 
 `lanes/E2` (PR-06) is merged; its working copy is removed when its evidence is no longer needed.
 
@@ -150,16 +143,9 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
 
 ## Next precise action
 
-1. PR-06: on its review — the fixes on the fast model, CI on the final head, squash merge of #31. PR-07: its pull request onto the new `main`, its review, CI, merge.
-2. The fix rounds of PR-08, PR-09, PR-10 and PR-21 end; each gets its second review; PR-11 is finished and reviewed. Then, in the order of the index: PR-08 → PR-09 → PR-10 → PR-11 → PR-12 → PR-13 → PR-14 → PR-15 → PR-16 …
-3. PR-22 and PR-24 report; each is reviewed. PR-23's pull request is #36; its CI is the gate, the full suite runs there (the rule of 2026-12-08 22:10). The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
-`docs/decisions.md`, ADR-0001 … ADR-0036. New since PR-04: ADR-0034 — a job is one row and the database alone says what ran; ADR-0035 — one gate for every call to the model; ADR-0036 — the budget ledger: what is counted, who decides, what pauses a job. Fixed by the Lead for the contract-first work, without an ADR: the service contract of the interview (`interaction`, `answer`, `story`, `stop`, `resume`, `state`), which PR-12 shows and PR-11 implements; the handler protocol of jobs (`travelbook/jobs/interface.py`) and the completer of the gateway (`travelbook/gateway/interface.py`); the numbering of the decision records across the parallel lanes (0037 L1, 0038 L2, 0039 L3, 0040 the interview session, 0050 the graphics, 0051 the art provider, 0053 the topic templates); the meaning of a variant of a template (a subset of its slots, closed under its targets, every slot in at least one variant, spread and side checked against the page count); an explicit preference for a favorite is a request whose producer is L3 (PR-21, to be recorded by that PR). Deviations from the handoff's defaults, all recorded and reported to the owner (`docs/inventory.md`, section 10a): fonts fetched at build time (ADR-0004); pypdfium2 as the rasteriser (ADR-0005); maximum reasoning effort on the owner's instruction (ADR-0016); CI as the authority for image and broker tests (ADR-0013); a low-level `catalog` module added to the suggested apps (ADR-0014). Contract rulings: ADR-0015. PR-04 (ADR-0033): a photo is decoded inside the request until a durable job takes it (PR-05: the normalization of a photo is still done in the request; the jobs of the layers are registered from PR-08 on); one revision per request that adds or removes; at most 10 files per request (a constant of the lane, not of the spec); the byte quota is the setting `MAX_PROJECT_BYTES`; the idempotency record is `trips.ApiRequest`.
-
-## Next precise action
-
-1. PR-07: the end of its fix round; CI on the pushed head; its pull request onto `main`; the live gate with the key outside the repository; the second review; merge.
-2. PR-08: the end of its fifth round, CI, the fifth review, a rebase onto `main`, merge. Then, in the order of the index: PR-09 → PR-10 → PR-11 → PR-12 → PR-13 → PR-14 → PR-15 → PR-16 …
-3. The fix rounds of the other lanes end; each gets its next review. PR-24 gets its integration round; PR-23 reads its CI. The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
+1. PR-07: the end of its fourth round (the live gate can run more than once against one anchor trip; the instruction of its vision call is complete), CI on the pushed head, the live gate again, the entry in the ledger, the squash merge of #45. Then, in the order of the index: PR-08 (#7) → PR-09 (#22) → PR-10 (#27) → PR-11 → PR-12 → PR-13 …
+2. The fix and integration rounds of the other lanes end; each gets its next review.
+3. PR-23 is approved and stands on the main line with PR-07; its pull request is #36; it merges after PR-22, in the order of the index. The deployment module (draft PR #6) waits for its turn and the decisions of the owner.
 
 ## Runware budget ledger
 
