@@ -711,6 +711,57 @@ def test_a_draft_whose_subject_is_outside_the_funnel_refuses_the_answer(book):
     assert not Claim.objects.filter(trip=book.trip).exists()
 
 
+def test_a_chip_about_another_memory_inside_a_memory_funnel_refuses_the_answer(book):
+    """The scope rule covers a memory funnel as well: a funnel that stands on
+    one memory never makes a claim about another one, whatever a plan row
+    says. The rows here are written by hand, since the validation of an
+    output refuses such a draft before a plan exists -- the refusal of the
+    output itself is asserted where a memory funnel admits what it stands on.
+    Nothing is stored for the option chosen, and the refusal names what was
+    wrong."""
+    book.remember()  # the memory the funnel stands on
+    stood = book.aliases[MEMORY]
+    told = interview.story(book.trip, text="Улица и жаровня.", idempotency_key=new_key())
+    other = knowledge.record_memory(
+        book.trip,
+        summary="Улица",
+        answer_refs=[f"answer:{told['answer_id']}"],
+        claims=[],
+        topic_refs=[book.aliases[STREET]],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
+    )
+    chip = {
+        "id": "out_memory",
+        "label": "Об другой памяти",
+        "status": "answered",
+        "claim_drafts": [
+            {
+                "subject_ref": str(known.memory_ref(other)),
+                "scope_ref": stood,
+                "predicate": "about",
+                "value": True,
+            }
+        ],
+        "request_drafts": [],
+    }
+    hand_written(book, visual("m", stood, [book.aliases[P01]]), chip)
+    assert current(book)["stage"] == 1
+
+    before = counts(book.trip)
+    error = refused(lambda: option(book, "out_memory"), "invalid_contract", 422)
+    assert error.details["option_id"] == "out_memory"
+    assert error.details["problems"][0]["path"] == "$.options[0].claim_drafts[0].subject_ref"
+    # The message names what was wrong.
+    assert "another memory" in error.details["problems"][0]["message"]
+    assert counts(book.trip) == before
+    assert not Claim.objects.filter(trip=book.trip).exists()
+    assert current(book)["stage"] == 1
+
+
 def test_a_subject_that_lies_inside_a_topic_funnel_is_made(book):
     """The scope rule admits what lies inside the funnel: a member photo, an
     object that is a member of the topic, an object that lies in a member
@@ -805,9 +856,14 @@ def test_a_memory_funnel_admits_what_it_stands_on(book):
     funnel["steps"][1]["variants"][0]["options"] = [chip("out_memory", book.aliases[MEMORY])]
 
     # A chip about another memory lies outside: the output is refused before
-    # a plan is written, and nothing is stored.
+    # a plan is written, and nothing is stored. The refusal names the draft
+    # and says what is outside the scope of the funnel.
     before = counts(book.trip)
-    refused(lambda: book.plan(funnel, active=["m"]), "invalid_contract", 422)
+    error = refused(lambda: book.plan(funnel, active=["m"]), "invalid_contract", 422)
+    assert error.details["problems"][0]["path"] == (
+        "$.funnels[0].steps[1].variants[0].options[0].claim_drafts[0].subject_ref"
+    )
+    assert "lies outside the scope" in error.details["problems"][0]["message"]
     assert counts(book.trip) == before
 
     # The funnel that stands on the memory is written: the memory itself, the
@@ -934,5 +990,58 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
     error = refused(lambda: option(book, "o_both"), "invalid_contract", 422)
     assert error.details["problems"][0] == {"path": "$", "code": "placeholder"}
     # The claim was made first and went with the refusal: nothing is stored.
+    assert counts(book.trip) == before
+    assert not Claim.objects.filter(trip=book.trip).exists()
+
+
+def test_a_request_knowledge_refuses_refuses_the_answer_naming_the_option(book):
+    """A draft ``knowledge.services`` refuses to store -- here a rating that
+    does not repeat the value of the claim of the same option -- refuses the
+    answer as a whole, 422 ``invalid_contract`` naming the option that drafted
+    it: the claim the option made first goes with the refusal, and nothing is
+    stored. The rows here are written by hand: in a draft the placeholder of a
+    claim is not compared with the claim it cites, so the session meets the
+    claim it made only when the request is stored."""
+    scope = book.aliases[TOPIC]
+    hand_written(
+        book,
+        food(book),
+        {
+            "id": "o_rating",
+            "label": "Сколько блюд",
+            "status": "answered",
+            "claim_drafts": [
+                {"subject_ref": scope, "scope_ref": scope, "predicate": "dishes", "value": 3}
+            ],
+            "request_drafts": [
+                {
+                    "local_id": "rating",
+                    "type": "I01",
+                    "role": "rating",
+                    "subject_ref": scope,
+                    "scope_ref": scope,
+                    "description": "Сколько блюд было",
+                    "visual_constraints": [],
+                    "priority": "normal",
+                    "payload": {
+                        "claim_ref": "claim:option0",
+                        "label": "Блюда",
+                        "numeric_value": 5,
+                        "scale_min": None,
+                        "scale_max": None,
+                        "unit": None,
+                    },
+                }
+            ],
+        },
+    )
+    assert current(book)["stage"] == 1
+
+    before = counts(book.trip)
+    error = refused(lambda: option(book, "o_rating"), "invalid_contract", 422)
+    assert error.details["option_id"] == "o_rating"
+    assert error.details["problems"][0]["path"] == (
+        "$.options[0].request_drafts[0].payload.numeric_value"
+    )
     assert counts(book.trip) == before
     assert not Claim.objects.filter(trip=book.trip).exists()
