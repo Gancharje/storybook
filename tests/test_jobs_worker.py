@@ -1174,19 +1174,24 @@ def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
     job back past 0.4 s; with it there is nothing to take. The beats move the
     clock themselves -- the pause of the heart is the step of the clock -- so
     the heart, the handler and the reconciler keep one clock, and no wall is
-    raced."""
+    raced. The cadence is asserted too, not only the keeping: a beat waits
+    a third of the lease -- a heart that waited three leases before its first
+    beat would let the lease run out between two beats -- and no read ever
+    finds the lease within a beat of its end."""
     monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
 
     def beat(stop: threading.Event, seconds: float) -> None:
         """One wait of the heart: the clock moves by it, and the machine
         yields once, so the handler's thread and the test have their turn.
         The stop event is left alone: waiting on it is waiting on the wall,
-        and no beat of this test races one."""
+        and no beat of this test races one. The interval is recorded: the
+        test holds the heart to the wait it says it makes."""
+        seen["interval"] = seconds
         frozen.advance(seconds)
         time.sleep(0.001)
 
     monkeypatch.setattr(runner.Heartbeat, "pause", beat)
-    seen = {}
+    seen = {"smallest_gap": None}
     inside = threading.Event()  # the handler is in, under the lease
     passed = threading.Event()  # the reconciler has run; the handler may end
 
@@ -1196,9 +1201,17 @@ def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
         # only until one has moved the lease past 0.55 s -- the heart is
         # keeping it, read from the database and not waited out on the wall.
         # Bounded, so that a broken heart ends the test instead of hanging it.
+        # The clock is read before every read of the lease, and the smallest
+        # remaining time is kept: a lease that ever comes within one beat of
+        # its end is one the reconciler can take back between two beats.
         limit = time.monotonic() + 10
         while time.monotonic() < limit:
-            seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+            at = frozen.at
+            last = Job.objects.get(pk=job.pk).lease_expires_at
+            gap = last - at
+            if seen["smallest_gap"] is None or gap < seen["smallest_gap"]:
+                seen["smallest_gap"] = gap
+            seen["last"] = last
             if seen["last"] > seen["first"] + timedelta(seconds=0.25):
                 break
             time.sleep(0.001)
@@ -1223,6 +1236,10 @@ def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
     assert worker.outcome == SUCCEEDED, worker.outcome
     assert seen["reconciled"] == NOTHING
     assert seen["last"] > seen["first"] + timedelta(seconds=0.25)
+    # The cadence: the beat waits the lease's third -- a tenth here --, and
+    # no read finds the lease with less than one beat of it left (0.2 s).
+    assert seen["interval"] == pytest.approx(0.3 / 3)
+    assert seen["smallest_gap"] >= timedelta(seconds=0.2)
 
 
 def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
