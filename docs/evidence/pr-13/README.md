@@ -7,16 +7,19 @@ server addresses or personal paths. No live model call was made: the gateway
 is stood in for by `tests.l1.Gateway` and `tests.l2.Model`, which run the
 validators the layer gave them, exactly as `gateway.complete` would.
 
-The code of the three fix rounds stands in the commits up to `9c77e32` (the
+The code of the four fix rounds stands in the commits up to `68f945c` (the
 third round runs `9a36e45` … `9c77e32`: one commit per ruling N1–N14 of the
-second review, then the lint of the round's own files, then these records);
-the records commit itself touches only `docs/` and `PROGRESS.md`. The third
-round changed `travelbook/knowledge/l4.py`, `l4_job.py`, one docstring of
-`models.py`, `travelbook/jobs/services.py`, `jobs/interface.py`,
-`jobs/runner.py` and the tests. No module moved and no migration number
-changed (A21 stays its own round). Nothing was added to
-`docs/dependencies.md`: the dependencies of PR-13 (base, PR-11, PR-07) are
-what they were.
+second review, then the lint of the round's own files, then those records;
+the fourth runs `d5b3cc7` … `68f945c`: one commit per ruling X1–X7 of the
+Lead's rulings on the third review, then the lint of the round's own files,
+then these records). The third round changed `travelbook/knowledge/l4.py`,
+`l4_job.py`, one docstring of `models.py`, `travelbook/jobs/services.py`,
+`jobs/interface.py`, `jobs/runner.py` and the tests. The fourth changed
+`knowledge/l4_job.py`, `jobs/services.py`, `jobs/interface.py`,
+`jobs/runner.py`, the stand-in `tests/l4.py` and the tests. No module moved
+and no migration number changed (A21 stays its own round). Nothing was added
+to `docs/dependencies.md`: the dependencies of PR-13 (base, PR-11, PR-07)
+are what they were.
 
 ## 1. Environment
 
@@ -31,14 +34,16 @@ dependency was removed in the second round).
 ## 2. The tests of this pull request (final head)
 
 ```
-bash lanes/t.sh B13 tests/test_l4_job.py tests/test_l4_validate.py tests/test_l4_records.py -q
-84 passed in 139.57s                                  exit 0
+bash lanes/t.sh B13 tests/test_l4_job.py tests/test_l4_validate.py \
+     tests/test_l4_records.py -q -p no:cacheprovider
+85 passed in 135.68s                                  exit 0
 ```
 
-(`test_l4_job.py` 29, `test_l4_validate.py` 21, `test_l4_records.py` 34.)
+(`test_l4_job.py` 30, `test_l4_validate.py` 21, `test_l4_records.py` 34.)
 
 What they prove (the acceptance of the card, and the review's A1–A19 with
-the third review's N1–N14): the input built from real records and the hash
+the third review's N1–N14 and the fourth round's X1–X7): the input built
+from real records and the hash
 of what a run covers; the uncovered answers are exactly those no applied
 extraction lists; the exact excerpt (matching, one letter off, another
 whitespace, an answer the claim does not cite, and a sentence the person
@@ -84,7 +89,18 @@ the claims of the memories in force read in one query (N12); the split of
 the answers into chunks computed once for a run (N10); a boundary at a
 stage enqueueing one job and a structured click none; a replay answering
 with the state where the first answer made a job, the two members only, no
-`next` among them (N11); the whole road once through the real runner.
+`next` among them (N11); the whole road once through the real runner. The
+fourth round adds: a refused call keeping the id the gateway answered — the
+failure row names it as it names a call that was answered (X1, N6c); a
+request that is right except for its type refused with the one code `type`
+(X2, A4); the road of an extraction held by the RUNNING attempt, whichever
+job was made first — the older job re-delivered while a younger one is
+mid-call defers, the road is free when the running lease has expired,
+another operation or another trip never holds it (X4); the deferred outcome
+pinned at the runner — the fence wins over the verdict, the checkpoint
+survives a deferral, a handler that defers always consumes no attempt (X5);
+the lease held on the run's first ask and lost on the ask before the write
+(X6).
 
 ## 3. The cases of the handoff's evals (A6)
 
@@ -105,19 +121,21 @@ stays with QA, recorded here and in the ADR). The tests are in
 ```
 bash lanes/t.sh B13 tests/test_interview_contract.py tests/test_settings.py \
      tests/test_contracts.py tests/test_l3_architecture.py \
-     tests/test_architecture.py tests/test_migrations.py -q
-368 passed, 1 skipped in 77.87s                       exit 0
-bash lanes/t.sh B13 tests/test_jobs_services.py tests/test_jobs_worker.py -q
-131 passed, 1 failed in 173.22s                       exit 1
+     tests/test_architecture.py tests/test_migrations.py -q -p no:cacheprovider
+368 passed, 1 skipped in 118.14s                      exit 0
+bash lanes/t.sh B13 tests/test_jobs_services.py tests/test_jobs_worker.py \
+     -q -p no:cacheprovider
+1 failed, 137 passed in 185.07s                       exit 1
 ```
 
 The one failure of the jobs files is
 `test_the_heartbeat_keeps_the_lease_while_the_handler_runs`, the wall-clock
 heartbeat test the round rules name environmental: it failed alone on the
 clean head of the second round as well (confirmed there with the work
-stashed), and it failed alone again here. It is never changed; it joins the
-integration list with N14 (the jobs sync after PR-07 and a small fix pull
-request from main). Full suite: not run locally, for CI.
+stashed), and it failed alone again on this round's final head (1 failed in
+9.80s). It is never changed; it joins the integration list with N14 (the
+jobs sync after PR-07 and a small fix pull request from main). Full suite:
+not run locally, for CI.
 
 ## 5. Checks
 
