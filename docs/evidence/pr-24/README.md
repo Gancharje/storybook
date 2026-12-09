@@ -69,6 +69,29 @@ above the lane directories; the commands below run from there):
   `python -I tools/check_engineering_kit.py .` — OK / PASS (with the PNGs
   of this directory present).
 
+## Commands and results (the second review's fourth round)
+
+At the round's head `c8f7b93` (the records commit follows it), from the
+workspace root, one pytest process at a time:
+
+- `bash lanes/t.sh W tests/test_templates_library.py
+  tests/test_core_refs.py tests/test_contracts.py
+  tests/test_architecture.py tests/test_migrations.py
+  tests/test_templates_capacity.py tests/test_templates_topics.py
+  tests/test_templates_contact_sheet.py tests/test_editorial_apply.py
+  -q -p no:cacheprovider` — 547 passed, exit 0.
+- Red first for the amended rule's refusals: before the rule changed, the
+  blank-column variant of A04 (`bare`) and the over-bound meta block of
+  A07 were accepted — `2 failed, 2 passed` with
+  `-k "distinct_layout or no_meta_leaves"`; the bound's own case (`no_meta`,
+  1,040 mm2) and the under-bound block passed throughout.
+- `python -m ruff check .` and `python -m ruff format --check .` — clean,
+  exit 0 (244 files).
+- `python manage.py makemigrations --check --dry-run` — no changes
+  detected, exit 0.
+- The full suite is not run on this computer (the rule of
+  2026-12-08 22:10); CI runs it on the head the Lead pushes.
+
 ## Left open (recorded in ADR-0053)
 
 The photo producers of PR-20 and the generated types of PR-22: every image
