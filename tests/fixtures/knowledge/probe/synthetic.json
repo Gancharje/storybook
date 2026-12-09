@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "label": "SYNTHETIC FIXTURE (PR-08): an answer written by hand for the offline rehearsal of l1_probe -- the handoff's own synthetic example, named for the photo asset:p01. Not model output, not a recording of a live call.",
+  "fixtures": [
+    {
+      "operation": "l1",
+      "selector": "asset:p01",
+      "content": "{\"asset_id\": \"asset:p01\", \"description\": \"На столе стоит чашка кофе. Рядом видна ложка.\", \"observations\": [{\"local_id\": \"ob1\", \"text\": \"Чашка кофе на столе\", \"certainty\": \"visible\"}], \"objects\": [{\"local_id\": \"cup\", \"label\": \"чашка кофе\", \"bbox_xyxy\": [0.2, 0.25, 0.7, 0.8], \"certainty\": \"visible\", \"attributes\": [\"чашка\"]}], \"requests\": [{\"local_id\": \"r01\", \"type\": \"V03\", \"role\": \"detail\", \"subject_ref\": \"object:cup\", \"scope_ref\": \"asset:p01\", \"source_refs\": [\"asset:p01\"], \"description\": \"Чашка по фото\", \"visual_constraints\": [], \"priority\": \"normal\", \"payload\": {\"subject_ref\": \"object:cup\", \"reference_asset_ids\": [\"asset:p01\"], \"description\": \"Чашка по фото\"}}]}",
+      "usage": {"input_tokens": 2360, "output_tokens": 310},
+      "id": "fixture-probe-l1"
+    }
+  ]
+}

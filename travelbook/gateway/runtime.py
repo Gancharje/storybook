@@ -19,8 +19,9 @@ provider on its own.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 
@@ -76,4 +77,58 @@ def default_completer(
     return make_completer(transport=RunwareTransport(), guard=guard, limiter=limiter.default())
 
 
-__all__ = ["MODES", "default_completer", "mode"]
+def call_rows_of(job_id: Any) -> dict[str, Any]:
+    """The record of the paid attempts of one job, as a document prints it:
+    every row with its attempt, its status, the category of an error, its
+    estimated and actual cost -- and ``cost_usd``, their sum, where a cost of
+    unknown fate counts at the reservation the budget keeps for it and a row
+    that never ran counts at nothing. Nothing of what was sent or answered.
+
+    Read here, on the gateway's public face: a gate of another module prints
+    what its calls cost without reaching past this door."""
+    from travelbook.gateway.models import ModelCall
+
+    rows: list[dict[str, Any]] = []
+    total = Decimal(0)
+    for row in ModelCall.objects.filter(job_id=job_id).order_by("created_at", "attempt"):
+        held = row.actual_cost_usd
+        if held is None and row.reserved_at is not None and row.estimated_cost_usd is not None:
+            held = budget.reserved_amount(row.estimated_cost_usd)
+        total += held or Decimal(0)
+        rows.append(
+            {
+                "attempt": row.attempt,
+                "status": row.status,
+                "error_category": row.error_category or None,
+                "estimated_cost_usd": budget.text(row.estimated_cost_usd),
+                "actual_cost_usd": budget.text(row.actual_cost_usd),
+            }
+        )
+    return {"calls": rows, "cost_usd": budget.text(total)}
+
+
+def completer_of_mode(*, fixtures: Iterable[Fixture] | Path | str | None = None) -> Completer:
+    """``default_completer``, with a configuration that cannot be read said as
+    a ``ValueError``: a gate that cannot start says why and stops, and a
+    caller past this door need not reach for the gateway's own error."""
+    try:
+        return default_completer(fixtures=fixtures)
+    except config.ConfigError as error:
+        raise ValueError(str(error)) from None
+
+
+def stage(label: str) -> Any:
+    """The development stage the calls of the block are made under (the
+    budget's own frame): the stage cap of the guard, and the label on the
+    rows. A development run -- a gate, a probe -- names its stage here."""
+    return budget.stage(label)
+
+
+__all__ = [
+    "MODES",
+    "call_rows_of",
+    "completer_of_mode",
+    "default_completer",
+    "mode",
+    "stage",
+]

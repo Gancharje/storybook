@@ -21,6 +21,8 @@ of the start-up and is refused: two layers never share one operation.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from travelbook.jobs.interface import Handler
 
@@ -83,6 +85,26 @@ def handler_for(operation: str) -> Handler:
         raise NotRegistered(f"no handler is registered for the operation {operation}") from None
 
 
+@contextmanager
+def handed(operation: str, handler: Handler) -> Iterator[None]:
+    """The handler ``operation`` is run by, for the block: what the start
+    registered is taken out for it and put back after. A one-shot process --
+    the gate of a probe -- runs the one job of its process under the handler
+    it made (with the completer the gate built, over the answers it was
+    given); nothing else runs in that process while it does, and a worker's
+    registration is never replaced for keeps."""
+    check_operation(operation)
+    earlier = _handlers.get(operation)
+    _handlers[operation] = handler
+    try:
+        yield
+    finally:
+        if earlier is None:
+            _handlers.pop(operation, None)
+        else:
+            _handlers[operation] = earlier
+
+
 def registered() -> tuple[str, ...]:
     """The operations that have a handler, in alphabetical order."""
     return tuple(sorted(_handlers))
@@ -94,6 +116,7 @@ __all__ = [
     "OPERATION_SYNTAX",
     "NotRegistered",
     "check_operation",
+    "handed",
     "handler_for",
     "register",
     "registered",

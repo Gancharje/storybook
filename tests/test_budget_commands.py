@@ -22,12 +22,16 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.test import override_settings
 from django.utils import timezone
 
+from tests import handoff
+from tests.l1 import Photos, Upload, add_photos, for_photo
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
-from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, review, rows, vision
+from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, SNAPSHOT, review, rows, vision
 from tests.test_gateway_runtime import no_network
 from tests.test_gateway_transport import Scripted, answer
+from tests.tools import make_photos
 from travelbook.contracts.loader import schema_problems
 from travelbook.core.errors import ApiError
 from travelbook.gateway import budget, transport
@@ -37,6 +41,7 @@ from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, Mo
 from travelbook.gateway.transport import TransportError, Usage, load_fixtures
 from travelbook.jobs import services as jobs_services
 from travelbook.jobs.models import Job
+from travelbook.knowledge.models import PhotoAnalysis
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db
@@ -1269,3 +1274,210 @@ def test_no_output_log_row_or_report_holds_a_key_a_prompt_an_answer_an_image_or_
         "actor",
         "created_at",
     }
+
+
+# --- l1_probe: the gate of PR-08 ------------------------------------------------------------
+
+
+def the_probe_printed(*args) -> tuple[str, int | None]:
+    """The probe as it prints, with its exit: a probe that did not prove an
+    accepted analysis exits at 1, and the document is read all the same."""
+    out, err = StringIO(), StringIO()
+    code = None
+    try:
+        call_command("l1_probe", *args, stdout=out, stderr=err)
+    except SystemExit as caught:
+        code = caught.code
+    return out.getvalue() + err.getvalue(), code
+
+
+def the_probe(*args) -> dict:
+    return json.loads(the_probe_printed(*args)[0])
+
+
+def a_probe_photo(trip, world, private_media, monkeypatch, ident="p01"):
+    """The photo the gate analyses, with a stored proxy and the readable id
+    the fixtures name (the stand-in of the tests of L1); the handoff context
+    lets its references resolve."""
+    book = Photos()
+    book.add(trip, ident, root=private_media)
+    book.install(monkeypatch)
+    handoff.context(world, trip)
+    return book
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_l1_probe_offline_accepts_the_handoff_example(trip, world, private_media, monkeypatch):
+    """--offline over the recorded synthetic answer: the real handler and the
+    real runner analyse the photo for real, the fixture answers, and the
+    document says accepted. What the rehearsal wrote stays -- an accepted
+    analysis is never unwritten -- so a rehearsal runs against a trip made
+    for rehearsals, as this one is."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        document = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    assert document["live"] is False and document["stage"] is None
+    assert (document["trip"], document["asset"]) == (str(trip.id), "asset:p01")
+    assert document["job"]["status"] == "succeeded" and document["job"]["code"] == ""
+    assert document["analysis"]["status"] == "accepted"
+    assert document["analysis"]["failure"] is None and document["analysis"]["id"]
+    [call] = document["calls"]
+    assert (call["attempt"], call["status"], call["error_category"]) == (1, "succeeded", None)
+    assert call["estimated_cost_usd"] is not None and call["actual_cost_usd"] is not None
+    assert document["calls_cost_usd"] == call["actual_cost_usd"]
+    # The records of the rehearsal: one job, one accepted analysis, one call.
+    assert PhotoAnalysis.objects.filter(trip=trip).count() == 1
+    assert ModelCall.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_l1_probe_offline_walks_the_real_road(trip, private_media, tmp_path):
+    """A photo that came through the real upload road is named by its own id:
+    the fixture for the rehearsal is written for it -- the selector of an L1
+    call is the reference of its photo -- and the gate accepts over it."""
+    from travelbook.knowledge import l1
+
+    [photo] = add_photos(trip, Upload("landscape.jpg", make_photos.fixture("landscape.jpg")))
+    example = for_photo(handoff.example("l1"), photo["ref"])
+    (tmp_path / "answer.json").write_text(
+        json.dumps(
+            {
+                "synthetic": True,
+                "label": "SYNTHETIC FIXTURE (a test): an answer written for this rehearsal.",
+                "fixtures": [
+                    {
+                        "operation": "l1",
+                        "selector": photo["ref"],
+                        "content": json.dumps(example, ensure_ascii=False),
+                        "usage": {"input_tokens": 2360, "output_tokens": 310},
+                        "id": "fixture-probe-real-road",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert l1.output_problems(example, asset_ref=photo["ref"]) == []
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        document = the_probe(
+            "--offline",
+            "--trip",
+            str(trip.id),
+            "--asset",
+            photo["ref"],
+            "--fixtures",
+            str(tmp_path),
+        )
+
+    assert document["analysis"]["status"] == "accepted"
+    assert PhotoAnalysis.objects.get(trip=trip).asset_ref == photo["ref"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_l1_probe_prints_what_refused_and_exits_at_one(
+    trip, world, private_media, monkeypatch
+):
+    """The fixture transport has no answer for the second photo: the call ends
+    ``no_fixture``, the analysis keeps why, and the gate exits at 1 -- with
+    the document printed all the same, and nothing of an answer in it."""
+    book = a_probe_photo(trip, world, private_media, monkeypatch)
+    book.add(trip, "p02", root=private_media)
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p02")
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["job"]["status"] == "failed" and document["job"]["code"] == "no_fixture"
+    assert document["analysis"]["status"] == "failed"
+    assert document["analysis"]["failure"]["code"] == "no_fixture"
+    [call] = document["calls"]
+    assert (call["status"], call["error_category"]) == ("failed", "no_fixture")
+
+
+def test_the_l1_probe_refuses_to_start_without_what_lets_a_call_be_made(
+    caps, tmp_path, monkeypatch, trip
+):
+    """A gate that cannot start says why and exits without a document: no
+    mode, no key, no project budget, stage caps that name none for the stage
+    the operator gave, a trip that is not there, an asset that is no
+    reference."""
+    no_network(monkeypatch)  # a transport made here fails the test
+    cases = [
+        (["--trip", str(trip.id), "--asset", "asset:p01"], "Give --live or --offline"),
+        (
+            ["--live", "--offline", "--trip", str(trip.id), "--asset", "asset:p01"],
+            "not both",
+        ),
+        (["--live", "--trip", str(trip.id), "--asset", "asset:p01"], "LLM_MODE is not live"),
+        (
+            ["--live", "--stage", "PR-08", "--trip", str(trip.id), "--asset", "asset:p01"],
+            "LLM_MODE is not live",
+        ),
+        (["--offline", "--trip", str(trip.id), "--asset", "cup"], "asset:<id>"),
+        (["--offline", "--trip", "not-an-id", "--asset", "asset:p01"], "the id of a trip"),
+    ]
+    for args, message in cases:
+        with pytest.raises(CommandError, match=message):
+            the_probe_printed(*args)
+
+    # A paid mode that lacks a cap says what is missing, before anything runs.
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    caps.PROJECT_BUDGET_USD = None
+    caps.DEV_STAGE_BUDGETS_PATH = None
+    with pytest.raises(CommandError, match="PROJECT_BUDGET_USD"):
+        the_probe_printed("--live", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    caps.PROJECT_BUDGET_USD = D("1.00")
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(tmp_path / "probe.json", stages={"PR-08": "0.10"})
+    with pytest.raises(CommandError, match="--stage"):
+        the_probe_printed("--live", "--trip", str(trip.id), "--asset", "asset:p01")
+    caps.DEV_STAGE_BUDGETS_PATH = None
+    assert ModelCall.objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_paid_l1_probe_runs_one_job_over_a_scripted_transport(
+    caps, tmp_path, monkeypatch, trip, world, private_media
+):
+    """The paid path over a script that stands where the provider would: one
+    job through the real runner, the call reserved and settled under the
+    stage the operator named, the analysis accepted, the exit at nothing --
+    and the request carries the JSON output format the L1 call is asked
+    with."""
+    no_network(monkeypatch)
+    live_settings(
+        caps,
+        tmp_path,
+        DEV_STAGE_BUDGETS_PATH=stage_file(tmp_path / "probe.json", stages={"PR-08": "0.10"}),
+    )
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    script = gate_over(
+        monkeypatch, answer(L1_TEXT, usage=Usage(2380, 70), provider_request_id="probe_1")
+    )
+
+    out, code = the_probe_printed(
+        "--live", "--stage", "PR-08", "--trip", str(trip.id), "--asset", "asset:p01"
+    )
+
+    assert code is None
+    document = json.loads(out)
+    assert document["live"] is True and document["stage"] == "PR-08"
+    assert document["job"]["status"] == "succeeded"
+    assert document["analysis"]["status"] == "accepted"
+    [call] = document["calls"]
+    assert (call["status"], call["error_category"]) == ("succeeded", None)
+    assert call["actual_cost_usd"] is not None
+    assert document["calls_cost_usd"] == call["actual_cost_usd"]
+    # The road is the real one: one request, asked in the JSON output format,
+    # with the answer the fixtures name -- and the stage on the ledger.
+    assert len(script.requests) == 1
+    assert script.requests[0].response_format == {"type": "json_object"}
+    assert budget.current().stages["PR-08"]["spent_usd"] == document["calls_cost_usd"]
+    assert STAND_IN not in out
+    [row] = rows()
+    assert row.status == "succeeded" and row.stage == "PR-08" and row.job_id is not None
