@@ -234,6 +234,20 @@ def test_one_attempt_writes_one_row_with_one_uuid(settings, tmp_path, trip, guar
     assert lifecycle.generator_problems(artwork.generator) == []
 
 
+def test_the_seed_is_omitted_where_none_was_given(settings, tmp_path, trip, guard):
+    """M2: neither the caller nor the provider named a seed, so the record
+    carries no seed key at all -- a ``seed`` of null is not a whole number,
+    and a component of it would be refused."""
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), seed=None))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    assert artwork.seed is None
+    assert "seed" not in artwork.generator
+    from travelbook.catalog import lifecycle
+
+    assert lifecycle.generator_problems(artwork.generator) == []
+
+
 # --- The outcome table ---------------------------------------------------------------------
 
 

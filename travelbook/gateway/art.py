@@ -567,9 +567,10 @@ class _ArtRoad:
                 "model_id": model,
                 "config_version": config_version,
                 "prompt_version": version,
-                "seed": used_seed,
                 "style_version": MADE_BY,
             }
+            if used_seed is not None:
+                generator["seed"] = used_seed
             return Artwork(
                 model_call_id=call.id,
                 task_uuid=call.task_uuid,
@@ -797,9 +798,10 @@ class _ArtRoad:
             "model_id": row.model,
             "config_version": row.config_version,
             "prompt_version": row.prompt_version,
-            "seed": used_seed,
             "style_version": MADE_BY,
         }
+        if used_seed is not None:
+            generator["seed"] = used_seed
         return Artwork(
             model_call_id=row.id,
             task_uuid=row.task_uuid,
