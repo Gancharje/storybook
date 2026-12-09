@@ -901,9 +901,7 @@ def test_the_round_s_ask_tolerates_a_retry_another_step_won(runner, monkeypatch)
     assert run.asked("l5_review") == ["global", "global"]
 
 
-def test_the_round_s_ask_is_answered_when_the_revision_moved_under_the_retry(
-    runner, monkeypatch
-):
+def test_the_round_s_ask_is_answered_when_the_revision_moved_under_the_retry(runner, monkeypatch):
     """The runner refuses the retry of a job that was made for a revision the
     trip has left (409), and its ``jobs_of`` -- the jobs of the revision in
     force -- no longer carries that job: the ask is answered with the job as
