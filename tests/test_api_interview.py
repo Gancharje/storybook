@@ -222,7 +222,17 @@ def test_the_members_of_the_contract_alone_reach_the_answer(monkeypatch, en_trip
     session. A thumbnail that is not a path of this site is dropped, and the
     photo keeps its reference and its alt text. A context-only stage reaches
     the answer as the contract names it."""
-    session = installed(monkeypatch, thumbs={standin.ONE: "https://elsewhere.example/someone.jpg"})
+    # The member ``context_only`` is the contract's for the stage that carries
+    # it. The plan's hero step no longer does: the test gives its step the flag.
+    steps = tuple(
+        {**step, "context_only": True} if step["id"] == standin.THIRD else step
+        for step in standin.PLAN
+    )
+    session = installed(
+        monkeypatch,
+        steps=steps,
+        thumbs={standin.ONE: "https://elsewhere.example/someone.jpg"},
+    )
     client = api(en_trip.owner)
     for number in range(2):
         current = shown(client, en_trip)
@@ -551,7 +561,16 @@ def test_any_of_the_five_skips_is_a_way_to_leave_any_question(monkeypatch, en_tr
             key=f"skip-{status}",
         )
         assert response.status_code == 201, status
-    assert [item["status"] for item in session.stored] == list(standin.SKIPS)
+    # The session stores a skip as its own status (``rules.STATUS_OF_SKIP``),
+    # as the row of an answer has it: ``skipped`` is the word of a stage that
+    # was passed over, and the other four are stored as they are.
+    assert [item["status"] for item in session.stored] == [
+        "skipped",
+        "unknown",
+        "declined",
+        "not_tried",
+        "not_applicable",
+    ]
     for item in session.stored:
         assert (item["option_ids"], item["asset_id"], item["text"]) == ([], None, None)
 
