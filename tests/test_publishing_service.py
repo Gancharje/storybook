@@ -27,6 +27,7 @@ import uuid
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
@@ -548,3 +549,64 @@ def test_an_excluded_request_and_a_switched_off_component_are_neither_pooled_nor
     assert f"request:{header.id}" not in {c.id for c in topic.candidates}
     hero_candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
     assert hero_candidate.ready is False
+
+
+def the_capped_revision(trip, max_book_pages: int) -> None:
+    """Move ``trip`` to its next revision under a snapshot whose
+    ``max_book_pages`` is the given one: the cap of the layout must come
+    from the revision's own limits, not from today's settings (M6)."""
+    from dataclasses import asdict
+
+    from travelbook.trips import limits as trips_limits
+    from travelbook.trips.models import Revision, Trip
+
+    snapshot = asdict(trips_limits.current())
+    snapshot["max_book_pages"] = max_book_pages
+    with transaction.atomic():
+        number = trip.current_revision + 1
+        Revision.objects.create(
+            trip=trip, number=number, reason=Revision.Reason.CREATED, limits=snapshot
+        )
+        Trip.objects.filter(pk=trip.pk).update(current_revision=number)
+    trip.refresh_from_db()
+
+
+def test_the_cap_comes_from_the_revision_not_from_the_settings(world):
+    """M6: the layout is capped by the limits the revision was made under
+    (``trips.limits_of``), never by whatever the settings say by then: a
+    revision made under a small ``max_book_pages`` caps the layout that
+    small, however many pages today's setting allows."""
+    from travelbook.catalog import services as catalog
+
+    capped = written.another_trip()
+    the_capped_revision(capped, 5)
+    handoff.context(world, capped)
+    hero = catalog.create_request(capped, a_hero_request(), producer="L3")
+    header = catalog.create_request(capped, a_header_request(), producer="L3")
+    snapshot = written.a_sparse_snapshot()
+    for entry in snapshot["available_component_requests"]:
+        if entry["request_ref"] == "request:hero":
+            entry["request_ref"] = f"request:{hero.id}"
+        elif entry["request_ref"] == "request:header":
+            entry["request_ref"] = f"request:{header.id}"
+    book = written.Book(world, capped, a_layout_plan(hero.id, header.id), snapshot)
+    write_the(book, opening=the_opening_writing(), closing=the_closing_writing())
+    row = service.prepare_layout(capped)
+    assert row.manifest["cap"] == 5, (
+        "the cap of the layout is the revision's own limits snapshot, "
+        "never the setting that is in force by then"
+    )
+
+
+def test_the_profile_of_the_layout_is_not_the_segmentation_cache(written_book, monkeypatch):
+    """M6: the availability of the layout is a deterministic fact of the
+    build, not of the machine: the profile the book is planned under is
+    this build's own producers, and the local segmentation cache
+    (``artwork.capabilities.current`` consults it) is never read while the
+    layout is planned."""
+    from travelbook.artwork import segmentation
+
+    asks = []
+    monkeypatch.setattr(segmentation, "available", lambda: asks.append(1) or True)
+    row = service.prepare_layout(written_book.trip)
+    assert asks == [], "the layout's profile must not read the machine's cache"

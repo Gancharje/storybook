@@ -34,6 +34,9 @@ tests build (``tests.test_templates_matcher``): what is pinned here --
   the omissions and the blocks.
 """
 
+import textwrap
+
+from tests.process import last_line, run_process
 from tests.test_templates_matcher import a_candidate, pool_for
 from travelbook.artwork.capabilities import Profile
 from travelbook.publishing import library, matcher, planner
@@ -184,6 +187,96 @@ def test_a_book_that_fits_only_with_the_service_page_reserved():
     assert book.pages[-1].role == "service"
     cap_hits = [o for o in book.omissions if o.reason.startswith("book_cap:")]
     assert cap_hits, "the passed-over spread is recorded as a cap omission"
+
+
+def test_input_hash_covers_the_profile_and_every_parameter():
+    """M6: the plan is reproducible from its recorded hash -- the hash
+    covers the availability profile and every parameter the plan was made
+    with, so a change of any of them is a different plan: the cap, the
+    even-pages switch, the profile, the matcher's node cap and the service
+    and padding templates."""
+    units = the_book()
+    base = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert base.input_hash
+    assert planner.plan_book(units, cap=79, profile=PROFILE).input_hash != base.input_hash
+    assert planner.plan_book(units, cap=80, profile=Profile(("text",))).input_hash != base.input_hash
+    assert (
+        planner.plan_book(units, cap=80, profile=PROFILE, even_pages=False).input_hash
+        != base.input_hash
+    )
+    assert (
+        planner.plan_book(units, cap=80, profile=PROFILE, max_match_nodes=123).input_hash
+        != base.input_hash
+    )
+    assert (
+        planner.plan_book(units, cap=80, profile=PROFILE, service_template="P05").input_hash
+        != base.input_hash
+    )
+    assert (
+        planner.plan_book(units, cap=80, profile=PROFILE, padding_template="P04X").input_hash
+        != base.input_hash
+    )
+
+
+# The pure planner is run in two separate processes with different hash
+# seeds; both must print the one literal manifest hash (M6, AC18 "same
+# input repeatability"). The book is the pool of the library's pages: the
+# opening, a topic, a story unit and the closing, planned with the service
+# page and the padding -- the manifest the book's own colophon closes.
+_DETERMINISM_CODE = """
+import django
+django.setup()
+
+from tests.test_templates_matcher import a_candidate, pool_for
+from travelbook.artwork.capabilities import Profile
+from travelbook.publishing import library, matcher, planner
+
+PROFILE = Profile(("text", "photo", "montage", "cutout", "generated", "vector"))
+
+units = [
+    planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:opening", kind="opening"),
+        candidates=pool_for(library.template("P01")),
+    ),
+    planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic", kind="topic"),
+        candidates=pool_for(library.template("A04")),
+    ),
+    planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode", kind="episode"),
+        candidates=(
+            a_candidate("ep-title", "T01", "title"),
+            a_candidate("ep-story", "T07", "story"),
+        ),
+    ),
+    planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:closing", kind="closing"),
+        candidates=pool_for(library.template("P02")),
+    ),
+]
+book = planner.plan_book(units, cap=80, profile=PROFILE)
+print(book.as_manifest()["manifest_hash"])
+"""
+
+# The one literal hash the two processes must print: the SHA-256 of the
+# canonical manifest of the book above, planned under the profile, the cap
+# and the node limit above. It is a constant of the inputs, not of the run.
+_DETERMINISM_MANIFEST_HASH = "ccf91020e36eff9341a26a2f0f202b4a352e891c36596ffe6dd540cde6947ad2"
+
+
+def test_the_manifest_repeats_in_other_processes():
+    """M6, AC18: the same inputs give the same manifest and the same hashes
+    in any process -- the planner, run in two processes whose hash seeds
+    differ, prints the one literal manifest hash."""
+    code = textwrap.dedent(_DETERMINISM_CODE)
+    first = last_line(
+        run_process("travelbook.settings.test", {"PYTHONHASHSEED": "0"}, "-c", code)
+    )
+    second = last_line(
+        run_process("travelbook.settings.test", {"PYTHONHASHSEED": "314159"}, "-c", code)
+    )
+    assert first == second, "different hash seeds built different manifests"
+    assert first == _DETERMINISM_MANIFEST_HASH
 
 
 def test_no_reorder_and_no_hidden_loss():

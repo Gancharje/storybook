@@ -346,17 +346,28 @@ def input_hash(
     *,
     cap: int,
     even_pages: bool,
+    profile: Profile,
+    service_template: str = "P03",
+    padding_template: str = "P04",
+    max_match_nodes: int = matcher.MAX_MATCH_NODES,
     library_version: str = library.VERSION,
     styles_version: str = library.STYLES_VERSION,
 ) -> str:
     """The SHA-256 of what the plan was made from: the units, their
-    candidates, the cap, the even-pages switch and the versions of the
-    library and the style table. The same inputs name the same hash."""
+    candidates, the cap, the even-pages switch, the availability profile,
+    the matcher's node cap, the service and padding templates and the
+    versions of the library and the style table -- every parameter of
+    ``plan_book``, so a change of any of them is a different plan. The same
+    inputs name the same hash."""
     payload = {
         "library_version": library_version,
         "styles_version": styles_version,
         "cap": cap,
         "even_pages": even_pages,
+        "profile": profile.as_json(),
+        "service_template": service_template,
+        "padding_template": padding_template,
+        "max_match_nodes": max_match_nodes,
         "units": [
             {
                 "id": planned.unit.id,
@@ -432,7 +443,15 @@ def plan_book(
     if len(closings) != 1:
         blocks.append(Block(None, "closing_missing", f"{len(closings)} units of the closing kind"))
 
-    digest = input_hash(units, cap=cap, even_pages=even_pages)
+    digest = input_hash(
+        units,
+        cap=cap,
+        even_pages=even_pages,
+        profile=profile,
+        service_template=service_template,
+        padding_template=padding_template,
+        max_match_nodes=max_match_nodes,
+    )
     omissions: list[Omission] = []
     layouts: list[UnitPlan] = []
     produce: list[ProduceOrder] = []

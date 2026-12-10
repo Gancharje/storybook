@@ -51,6 +51,7 @@ from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.editorial import services as editorial
 from travelbook.jobs.interface import Job
+from travelbook.trips import services as trips
 from travelbook.publishing import matcher, planner
 from travelbook.publishing.models import BookPlan
 
@@ -243,11 +244,19 @@ def prepare_layout(
     cap: int | None = None,
     even_pages: bool = True,
     job_id=None,
+    profile: capabilities.Profile | None = None,
 ) -> BookPlan:
     """The layout of the plan in force, stored once. The production of the
     not-ready placements is asked for in the same transaction, before the
     row is written: the manifest records what was chosen and what the door
-    refused, and the jobs go out at the commit that made them."""
+    refused, and the jobs go out at the commit that made them.
+
+    The cap of the book is the revision's own limit -- the snapshot the
+    revision was made under (``trips.limits_of``), never whatever the
+    settings say by then -- and the availability profile is a determinant
+    of the build (its own producers, ``capabilities.LOCAL``), never the
+    machine's cache of the moment: the layout is a fact of the revision it
+    is stored for, not of the host it was planned on."""
     plan = editorial.current_plan(trip)
     if plan is None:
         raise ApiError(
@@ -276,8 +285,8 @@ def prepare_layout(
     units = planned_units(plan, script=script)
     book = planner.plan_book(
         units,
-        cap=cap if cap is not None else settings.MAX_BOOK_PAGES,
-        profile=capabilities.current(),
+        cap=cap if cap is not None else trips.limits_of(trip).max_book_pages,
+        profile=profile if profile is not None else capabilities.Profile(capabilities.LOCAL),
         even_pages=even_pages,
     )
     missing = _unmet_protection(plan, units)
