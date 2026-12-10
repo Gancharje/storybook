@@ -477,10 +477,20 @@ a.iv-btn:hover {
   margin: 0 0 0.5rem;
 }
 
+/* Under the note of a button that was not sent the buttons are hidden:
+   they have an errand only where the script asked about unsaved words. */
+.iv-keep p:last-child {
+  margin-bottom: 0;
+}
+
 .iv-keep-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.iv-keep-actions[hidden] {
+  display: none;
 }
 
 .iv-keep-actions .iv-btn {

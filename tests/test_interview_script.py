@@ -11,7 +11,8 @@ PR-12 PART S:
 * S2 — the guard of a freshly loaded screen: in the first 500 ms a submission
   sends nothing, and a click on a chip or a photo tile takes no choice either;
 * S3 — the dropped note: the action of the form that was not sent is kept with
-  it, and the note is said only on a screen that carries that form.
+  it, the note is said only on a screen that carries that form, and it comes
+  without the guard's buttons, which have no errand on that screen.
 """
 
 import re
@@ -111,6 +112,25 @@ def test_the_dropped_note_keeps_the_action_and_says_it_where_its_form_stands():
     _whole(r"action:\s*form\.action", text)
     _whole(
         r"!\s*forms\.some\(\s*\(form\) => form\.action === held\.action\s*\)",
+        text,
+    )
+
+
+def test_the_dropped_note_shows_no_buttons_that_do_nothing():
+    """The Lead's browser pass of 2026-12-10: the note of a button that was
+    not sent is shown on a FRESH screen, where the guard's two buttons have
+    no errand — their handlers are set by ``ask`` in the screen that asked,
+    and this screen never did. ``sayDropped`` hides the buttons with the
+    note; ``ask`` shows them with its question."""
+    text = script()
+    _whole(
+        r"function sayDropped\(\) \{[\s\S]*?guardActions\.hidden = true;\s*"
+        r"guard\.hidden = false;\s*droppedNote = true;",
+        text,
+    )
+    _whole(
+        r"function ask\(form, area, submitter\) \{[\s\S]*?guardActions\.hidden = false;\s*"
+        r"guard\.hidden = false;\s*guardText\.focus\(\);",
         text,
     )
 

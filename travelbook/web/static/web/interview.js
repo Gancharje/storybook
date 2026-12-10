@@ -33,6 +33,9 @@
 
   const guard = root.querySelector("#iv-keep");
   const guardText = root.querySelector("#iv-keep-text");
+  // The guard's two buttons. They have an errand only where "ask" gave them
+  // one; under the note of a button that was not sent they are hidden.
+  const guardActions = root.querySelector(".iv-keep-actions");
   const save = root.querySelector("#iv-keep-save");
   const leave = root.querySelector("#iv-keep-leave");
   const forms = Array.from(root.querySelectorAll("form[data-iv-once]"));
@@ -218,6 +221,7 @@
       return;
     }
     guardText.textContent = droppedText.replace("{label}", held.label);
+    guardActions.hidden = true;
     guard.hidden = false;
     droppedNote = true;
   }
@@ -246,6 +250,7 @@
       form.dataset.ivLeave = "1";
       send(form, submitter);
     };
+    guardActions.hidden = false;
     guard.hidden = false;
     guardText.focus();
   }
