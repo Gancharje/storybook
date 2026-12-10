@@ -374,6 +374,24 @@ def test_the_vision_call_has_its_own_timeout():
     assert seen["timeout"] == transport.VISION_TIMEOUT_SECONDS == 90.0
 
 
+def test_the_timeouts_are_the_settings_the_deployment_sets():
+    """(the live run of 2026-12-10) The seconds one call may take are read
+    from the settings at the transport's start -- a diagnostic timeout of a
+    live run is an operator's setting, not a patch of the code. Where no
+    setting is in force the constants of the module stand (the measured
+    numbers, spec/00), and what a caller passes counts over both."""
+    made = RunwareTransport(client=object())
+    assert made.text_timeout == transport.TEXT_TIMEOUT_SECONDS == 60.0
+    assert made.vision_timeout == transport.VISION_TIMEOUT_SECONDS == 90.0
+
+    with override_settings(RUNWARE_TEXT_TIMEOUT_SECONDS=240, RUNWARE_VISION_TIMEOUT_SECONDS=300):
+        made = RunwareTransport(client=object())
+    assert (made.text_timeout, made.vision_timeout) == (240.0, 300.0)
+
+    made = RunwareTransport(client=object(), text_timeout=5)
+    assert made.text_timeout == 5.0 and made.vision_timeout == 90.0
+
+
 def test_a_redirect_is_an_answer_not_a_second_request(monkeypatch):
     """The client follows no redirect: a 3xx is not a second request of the
     provider. The SDK raises its status error for it, and the gateway reads

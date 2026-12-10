@@ -71,9 +71,27 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 # that leave room for a full answer -- an output cut off is refused, so a
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
+#
+# L2 is sized to the answer the prompt and the contract ask for (the live run
+# of 2026-12-10: the setting reserved 16000 estimated tokens for the answer
+# of every call while it was uncertain -- one held 0.00506223 USD -- far more
+# than the answer a chunk of a grouping needs). The shape of an answer: the
+# themes of one call with their member ids -- every photo of the call in at
+# least one theme, and a theme carries a title and a summary of what unites
+# its members (the contract caps a title at 200 and a summary at 1000
+# characters; the prompt asks natural themes, the spec imposes no count --
+# spec/00: "do not impose 20 themes" -- and the books plan on tens, not one
+# theme per photo), their relations, and the montage and group requests. On
+# the estimator of ``knowledge.l2``, at the sentence sizes the answers of the
+# live runs used, a chunk of 30 photos under ten themes with three relations
+# and two requests is about 4500 estimated tokens; 6000 holds it with room,
+# and an answer that runs past the bound is refused and mended by the one
+# repair (which asks for the complete object and a shorter one). The setting
+# ``L2_OUTPUT_TOKENS`` (default 6000, not above it) is the bound in force
+# (``output_bound``); PR-32 calibrates.
 OUTPUT_TOKENS = {
     "l1": 2_000,
-    "l2": 8000,
+    "l2": 6_000,
     "l3": 8000,
     "l4": 8000,
     "l5_plan": 6000,
@@ -478,6 +496,19 @@ def problems(settings: object) -> list[str]:
         and base.rstrip("/") != configured_base.rstrip("/")
     ):
         found.append("RUNWARE_BASE_URL: differs from the api_base of the model snapshot")
+
+    # The seconds one call may take: read by the transport from the settings
+    # (the live run of 2026-12-10 needed a diagnostic timeout an operator
+    # could not set -- the constants of the transport were), so a value that
+    # is not a positive number is refused at the start, as the rest of what
+    # the gateway reads is. A setting that is absent stands at the transport's
+    # own constant, and is refused nowhere.
+    for name in ("RUNWARE_TEXT_TIMEOUT_SECONDS", "RUNWARE_VISION_TIMEOUT_SECONDS"):
+        value = getattr(settings, name, None)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            found.append(f"{name}: a positive number of seconds, got {value!r}")
 
     for name in dict.fromkeys(MODEL_SETTINGS.values()):
         model = str(getattr(settings, name, "") or "").strip()

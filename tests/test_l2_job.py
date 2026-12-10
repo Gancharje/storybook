@@ -512,7 +512,81 @@ def test_the_output_bound_of_a_call_of_l2_is_the_setting():
         assert config.output_bound("l2") == config.OUTPUT_TOKENS["l2"]
     # The other operations keep their planning values.
     with override_settings(L2_OUTPUT_TOKENS=1234):
-        assert config.output_bound("l1") == 500
+        assert config.output_bound("l1") == config.OUTPUT_TOKENS["l1"]
+
+
+def test_the_bound_of_l2_is_sized_to_the_answer_the_contract_asks():
+    """(the live run of 2026-12-10) The planning value of ``l2`` is the
+    answer one call of the grouping needs -- the themes of the chunk with
+    their member ids, their relations, and the montage and group requests --
+    not the contract's caps, at which an answer is unbounded prose. Pinned by
+    the constant: the reserve the plan keeps out of the budget and the
+    estimate a call holds while it is uncertain derive from it, and the
+    setting in force is not above it."""
+    import json
+
+    from django.conf import settings
+
+    from travelbook.gateway import config
+    from travelbook.knowledge import l2
+
+    # The contract's shape the bound is sized under: an answer may name that
+    # many topics (the photos of the call), with that many members each.
+    caps = l2.limits()
+    assert caps["max_topics"] == 200
+    assert config.OUTPUT_TOKENS["l2"] == 6000
+    assert config.output_bound("l2") == 6000
+    assert settings.L2_OUTPUT_TOKENS == 6_000
+
+    # The answer of one call, in the shape the prompt asks and the live
+    # answers used: a chunk of 30 photos under ten themes (a title and a
+    # sentence of what unites the members each), three relations and two
+    # requests -- estimated with the estimator of the plan, it fits the
+    # bound; the same shape at the contract's caps does not.
+    def an_answer(title, summary, rel_description, req_description, constraint):
+        asset = "asset:550e8400-e29b-41d4-a716-000000000000"
+        per = 3
+        return {
+            "topics": [
+                {
+                    "local_id": f"t{t}",
+                    "title": "Т" * title,
+                    "summary": "С" * summary,
+                    "asset_ids": [asset.replace("000000000000", f"{i:012d}") for i in range(t * per, (t + 1) * per)],
+                    "object_ids": ["object:o1", "object:o2", "object:o3"],
+                }
+                for t in range(10)
+            ],
+            "relations": [
+                {
+                    "left_ref": "topic:t0",
+                    "right_ref": "topic:t1",
+                    "kind": "context",
+                    "source_refs": [asset],
+                    "description": "Р" * rel_description,
+                }
+            ]
+            * 3,
+            "requests": [
+                {
+                    "local_id": f"r{i}",
+                    "type": "V06",
+                    "role": "header_art",
+                    "subject_ref": "topic:t0",
+                    "scope_ref": "topic:t0",
+                    "source_refs": [asset],
+                    "description": "О" * req_description,
+                    "visual_constraints": ["К" * constraint] * 2,
+                    "priority": "normal",
+                    "payload": {"asset_ids": [asset], "legend": "Л" * 60},
+                }
+                for i in range(2)
+            ],
+        }
+
+    shape = an_answer(title=25, summary=80, rel_description=100, req_description=120, constraint=60)
+    assert caps["max_topics"] > len(shape["topics"])  # far under the caps
+    assert l2.estimate_tokens(json.dumps(shape, ensure_ascii=False)) <= config.OUTPUT_TOKENS["l2"]
 
 
 def test_the_budget_of_a_call_holds_to_what_the_snapshot_documents(trip):
