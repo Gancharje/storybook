@@ -77,15 +77,15 @@ WORDS = {
         "ready now — check again in a moment. Here is where it is now.",
         "running": "The interview is already running — there was nothing to resume. Here is "
         "where it is now.",
-        "not_analysed": "The photos of this trip have not been analysed yet, so there is no "
-        "question to answer. The analysis is run from the trip page.",
-        "not_grouped": "The photos of this trip have been analysed but not grouped yet, so there "
-        "is no question to answer. The grouping is run from the trip page.",
-        "regrouping": "The photos of this trip changed after they were grouped, so the questions "
-        "are prepared again: the grouping is run from the trip page.",
+        "not_analysed": "The photos of this trip are still being analysed — it takes time. Open "
+        "the interview again in a moment.",
+        "not_grouped": "The photos of this trip are analysed, and the grouping is still running "
+        "— it takes time. Open the interview again in a moment.",
+        "regrouping": "The photos of this trip changed after they were grouped, so the grouping "
+        "is being run again — it takes time. Open the interview again in a moment.",
         "not_planned": "The plan of the questions is being made — check again in a moment.",
-        "replanning": "The trip changed after the questions were planned, so the plan is made "
-        "again: check again in a moment.",
+        "replanning": "The photos changed after the questions were planned, so the interview is "
+        "waiting for a new plan — check again in a moment.",
         "busy": "Too many requests in a row — try again in a moment.",
         "mixed": "Choose one thing: the options, one photo, a skip, or your own words — and "
         "send that.",
@@ -140,15 +140,15 @@ WORDS = {
         "cannot_now": "Этот запрос не продолжил интервью: вопросы сейчас не готовы — "
         "проверьте ещё раз чуть позже. Вот оно как есть сейчас.",
         "running": "Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас.",
-        "not_analysed": "Фотографии этой поездки ещё не разобраны, поэтому отвечать пока не "
-        "на что. Разбор запускается со страницы поездки.",
-        "not_grouped": "Фотографии этой поездки разобраны, но ещё не сгруппированы, поэтому "
-        "отвечать пока не на что. Группировка запускается со страницы поездки.",
-        "regrouping": "Фотографии этой поездки изменились после группировки, поэтому вопросы "
-        "готовятся заново: группировка запускается со страницы поездки.",
+        "not_analysed": "Фотографии этой поездки ещё разбираются — это занимает время. Откройте "
+        "интервью ещё раз чуть позже.",
+        "not_grouped": "Фотографии этой поездки уже разобраны, но ещё группируются — это "
+        "занимает время. Откройте интервью ещё раз чуть позже.",
+        "regrouping": "Фотографии этой поездки изменились после группировки, поэтому они "
+        "группируются заново — это занимает время. Откройте интервью ещё раз чуть позже.",
         "not_planned": "План вопросов составляется — проверьте ещё раз чуть позже.",
-        "replanning": "Поездка изменилась после того, как вопросы были спланированы, поэтому "
-        "план составляется заново: проверьте ещё раз чуть позже.",
+        "replanning": "Фотографии изменились после того, как были спланированы вопросы, поэтому "
+        "интервью ждёт новый план — проверьте ещё раз чуть позже.",
         "busy": "Слишком много запросов подряд — попробуйте ещё раз чуть позже.",
         "mixed": "Выберите что-то одно: варианты, одну фотографию, статус или свой текст — "
         "и отправьте.",
@@ -947,6 +947,34 @@ def test_a_refused_answer_with_invisible_characters_says_they_were_removed(
     page = Screen(response.content.decode("utf-8"))
     assert page.notices() == [f"{WORDS[language]['invalid']} {WORDS[language]['stripped']}"]
     assert page.written("textarea", **{"id": "iv-answer-text"}) == ["\nУютно и тепло."]
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_an_option_that_cannot_be_stored_is_the_sentence_of_invalid(
+    monkeypatch, session, owner, language
+):
+    """The session's ``invalid_contract`` — an option that cannot be stored as
+    the plan wrote it — is said by the sentence of ``invalid``, in the
+    language of the trip: nothing was stored, and the choice is to be made
+    again. Never the generic could-not-be-saved."""
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    monkeypatch.setattr(
+        services,
+        "answer",
+        refused(
+            ApiError(
+                "invalid_contract",
+                "This option cannot be stored as the plan wrote it. Choose another answer, or skip.",
+                422,
+                {"option_id": "light", "problems": [{"member": "text", "problem": "void"}]},
+            )
+        ),
+    )
+    response = send(client, trip, "answer", option_ids="light")
+    assert response.status_code == 302
+    assert landed(client, trip, response).notices() == [WORDS[language]["invalid"]]
+    assert not session.stored
 
 
 def test_a_text_the_eye_can_read_is_sent_as_typed(session, en_trip):

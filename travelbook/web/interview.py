@@ -81,6 +81,10 @@ NOTICES = {
     "stopped": "stopped",
     "conflict": "conflict",
     "invalid_input": "invalid",
+    # An option that cannot be stored as the plan wrote it: of the message one
+    # refusal says, the page says the sentence of the other — nothing was
+    # stored, and the choice is to be made again, among what is offered.
+    "invalid_contract": "invalid",
     "analysis_incomplete": "not_analysed",
     "not_grouped": "not_grouped",
     "grouping_stale": "regrouping",
@@ -591,11 +595,20 @@ def story(request, trip_id):
         services.story(trip, **form.command())
     except ApiError as error:
         _notice(error, REFUSED)
+        named = "text" in (error.details or {})
         context, status = _screen(
             trip,
             story_notice=STORY_NOT_SAVED,
             draft=("story", form.cleaned_data["text"]),
-            field="story_refused" if "text" in (error.details or {}) else None,
+            # A story refused as too long is said on the field with the limit,
+            # as the page's own refusal says it — never as "check it and try
+            # again". The text is the person's as the browser sent it: the
+            # sentence of the limit is about what was typed.
+            field=(
+                "story_too_long"
+                if named and len(form.data.get("text") or "") > _story_limit(trip)
+                else ("story_refused" if named else None)
+            ),
             status=error.status,
         )
         return render(request, TEMPLATE, context, status=status)
