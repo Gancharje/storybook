@@ -634,7 +634,12 @@ def image_request_problems(request: ImageRequest) -> list[str]:
 def _reference_problem(image: Image) -> str | None:
     """What is wrong with one reference, or None: it is a JPEG, a PNG or a
     WebP of the bytes its type claims, and a stripped proxy -- decoded as a
-    picture, with no EXIF and no XMP in it."""
+    picture, with no metadata in it that this check can see (L5, the bound
+    of the check, said exactly): the EXIF the decoder reports (``getexif``)
+    and, over the bytes the reference is already capped at, the two headers
+    an XMP packet is written under. No more is claimed of it: a proxy is
+    made by re-encoding, which drops the rest, and this check is what the
+    road holds behind that."""
     try:
         data_uri(image)
     except ValueError:
@@ -954,13 +959,15 @@ def _image_response(entry: Mapping[str, Any], duration_ms: int) -> Response:
     base64 payload that was asked for (``outputType`` ``base64Data``), the
     provider's id of the picture is kept as the request id, and the cost it
     returned (``includeCost``) as the cost -- or None, never a guess. The
+    seed it reports is read under the bound the profile asks of a request
+    (L5): a whole number from 0 to ``IMAGE_SEED_MAX``, else no seed. The
     bytes are decoded by the caller, which owns the validation of what was
     made."""
     payload = entry.get("imageBase64Data")
     if not isinstance(payload, str) or not _BASE64_DATA.fullmatch(payload):
         raise TransportError(PROTOCOL)
     seed = entry.get("seed")
-    if isinstance(seed, bool) or not isinstance(seed, int):
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= IMAGE_SEED_MAX:
         seed = None
     return Response(
         content=payload,

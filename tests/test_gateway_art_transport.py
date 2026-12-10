@@ -490,6 +490,21 @@ def test_a_poll_that_cannot_be_sent_is_retried_a_few_times(live_settings):
     assert made(http).infer_image(flux_request()).content == "hhhh"
 
 
+@pytest.mark.parametrize("seed", [2**32, -1, 10**30])
+def test_a_reported_seed_outside_the_provider_s_bound_names_none(live_settings, seed):
+    """L5: the seed a picture carries is read under the bound the profile
+    asks of a request -- a whole number from 0 to 4294967295. Anything else
+    the provider reports is no seed, never an unbounded number on the
+    record."""
+    http = FakeHttp(ok({"data": [answer_of("llll", FLUX_TASK, seed=seed)]}))
+    assert made(http).infer_image(flux_request()).seed is None
+
+
+def test_a_reported_seed_at_the_bound_stands(live_settings):
+    http = FakeHttp(ok({"data": [answer_of("llll", FLUX_TASK, seed=2**32 - 1)]}))
+    assert made(http).infer_image(flux_request()).seed == 2**32 - 1
+
+
 def test_polls_that_never_connect_end_in_the_last_category(live_settings):
     http = FakeHttp(ok(acknowledged()), TimeoutError(), TimeoutError(), TimeoutError())
     with pytest.raises(TransportError) as ended:
