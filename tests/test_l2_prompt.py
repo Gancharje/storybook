@@ -381,7 +381,7 @@ def test_the_estimate_is_conservative_and_not_a_count():
 
 def test_the_budget_the_reserve_and_the_chunks_are_whole_numbers():
     assert l2.context_budget() == 200_000
-    assert l2.output_reserve() == 16_000
+    assert l2.output_reserve() == 6_000
     assert l2.max_chunks() == 20
     for name, value in (
         (l2.BUDGET_SETTING, 0),
