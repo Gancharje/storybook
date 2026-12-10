@@ -38,3 +38,25 @@ def test_after_ready_the_registry_holds_the_handler_of_l4(monkeypatch):
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
     assert sorted(job_registry.registered()) == ["l3", "l4"]
+
+
+@override_settings(LLM_MODE="offline", L4_INPUT_TOKENS=1)
+def test_a_budget_that_leaves_no_room_ends_the_start(monkeypatch):
+    """(T-F6 of the fix round) The START checks the budget of L4: a setting
+    ``L4_INPUT_TOKENS`` too small for the system message and the output of
+    one call and its repair is refused at the start (``apps.ready()`` calls
+    ``l4.context_budget()``), naming the setting -- never a per-job retry of
+    a start-up mistake. (RED on this head: the start ends well and nothing
+    is raised.)"""
+    from django.apps import apps
+
+    from tests.l2 import Model
+    from tests.l3 import about
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    assert runtime.mode() == "offline"
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    with pytest.raises(ValueError, match="L4_INPUT_TOKENS"):
+        apps.get_app_config("interview").ready()

@@ -508,9 +508,13 @@ def test_a_retracted_claim_cannot_be_linked_again(world):
     with pytest.raises(ApiError):
         run(world, response)
     claim.refresh_from_db()
-    assert claim.status == "retracted"
     memory.refresh_from_db()
-    assert claim not in memory.claims.all() or claim.status == "retracted"
+    # (T13(a) of the fix round) The refusal wrote nothing: the memory stands
+    # as the first run stored it -- its summary unchanged -- and the
+    # retracted claim is still linked to it by the one predicate it was
+    # stored with. Nothing linked it again.
+    assert memory.summary == "Вечер у воды, свет и тишина."
+    assert [item.predicate for item in memory.claims.all()] == ["led_to_quiet"]
 
 
 def test_a_retracted_claim_is_refused_by_the_validator_on_the_paid_answer(world):

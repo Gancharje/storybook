@@ -12,6 +12,10 @@ that this pull request can run offline:
 - `pe-12.json` -- a story after the stop, with an embedded injection: the
   words are saved verbatim as data, the extraction is proposed within the
   budget, nothing reopens the interview.
-- `n05-negative.json` -- `event_asset_ids` naming a photo that is not the
-  episode's: refused before anything is stored (the review's "semantic/QA
-  reject" stays with QA; the host refuses the overlap/evidence part).
+- `n05-negative.json` -- the negative of N05: the event photo named is the
+  context photo of the episode, not its event photo. The host ACCEPTS the
+  fixture as shipped, and the review's "semantic/QA reject" stays with QA:
+  the photo is real and active, and whether it is the episode's is a
+  judgment the host cannot prove. What the host refuses is the variant, an
+  event photo that is not of the trip
+  (`test_n05_the_host_refuses_what_it_can_and_the_rest_is_qa`).

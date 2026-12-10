@@ -3,7 +3,11 @@ given, built from real records only; that a boundary of the interview names
 its answers and asks for the one job of ``l4`` where a structured click
 names none; that the same answers are asked for once whatever asks again;
 that a revision that moved on is 409 and keeps nothing; that a refused call
-leaves the answers pending and the job says why; and where a page reads the
+leaves the answers pending and the job says why; that the output format the
+provider's JSON mode needs is asked on every attempt of a paid call, and a
+revision that moves between the attempts pays for no repair; that an
+answer the checkpoint kept under other versions is asked again; that the
+handler refuses to run inside a transaction; and where a page reads the
 state of it all. Through the runner, once on the whole road: the job a
 boundary enqueues runs the handler, the extraction is applied, and nothing
 is asked twice; a budget refusal pauses the job and keeps no failure of the
@@ -13,19 +17,27 @@ write, so a worker that dies between the two pays nothing again.
 The lease of a job, the attempts ending and the ends the runner writes are
 the runner's on ``main``; the tests of the runner hold them
 (``tests.test_jobs_services``, ``tests.test_jobs_worker``) and this file
-does not rewrite them. One road of the extraction for a trip -- a job that
-finds another extraction of its trip in flight waits and asks nothing -- is
-this file's own, said in its last section. The photos, their analyses, the
-grouping and the plan are real, as the answers are
-(``tests.test_interview_kit``, ``tests.l4``). The gateway is stood in for by
-``tests.l1.Gateway``, which runs the validators the layer gave it. No model
-is called.
+does not rewrite them. One road of the extraction for a trip is this file's
+own, said in its last section: a job of the trip waits only for another
+job of its trip and operation that STARTED BEFORE it did and runs under a
+lease that has not run out, so the job that started first never waits, two
+jobs never wait on each other, and of two delivered at once the one claimed
+later waits -- one wait costs ten to eighty seconds (the runner asks at the
+wait the job named, at the reconciler's own period), and past the runner's
+bound of waits the job pauses with the runner's own reason, which names
+the gateway. The photos, their analyses, the grouping and the plan are
+real, as the answers are (``tests.test_interview_kit``, ``tests.l4``). The
+gateway is stood in for by ``tests.l1.Gateway``, which runs the validators
+the layer gave it. No model is called.
 """
 
+import json
 import uuid
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.test import override_settings
 from django.utils import timezone
 
 from tests import l4 as mine
@@ -33,6 +45,7 @@ from tests.l1 import Gateway
 from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l3 import move_on
+from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from tests.test_interview_kit import (
     Book,
     current,
@@ -44,7 +57,7 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, ApiError
 from travelbook.interview import l4, l4_job, services
-from travelbook.interview.models import Extraction
+from travelbook.interview.models import Answer, Extraction
 from travelbook.jobs import reconcile, registry, runner
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import analysis
@@ -262,13 +275,25 @@ def test_a_boundary_names_its_answers_and_a_structured_click_names_none(book):
 
 
 def test_a_story_is_a_boundary_while_the_interview_stands_stopped(book):
+    """(T11 of the fix round) A story given while the interview stands
+    stopped is still a boundary: the extraction the story names is asked
+    for -- exactly one job of ``l4`` stands on the trip, and it carries the
+    stopped state in its own payload, not merely a ``pending`` count the
+    state would show with no job at all. (Under the mutation "the boundary
+    enqueues nothing" the unpack below finds no row.)"""
     services.stop(book.trip)
     kept = services.story(book.trip, text=STORY, idempotency_key=new_key())
-    assert kept["job_state"]["pending"] == 1
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert (job.status, job.payload["stopped"], job.payload["finished"]) == (
+        Status.QUEUED,
+        True,
+        False,
+    )
     assert session_of(book).status == "stopped"
     payload = l4_job.payload_of(session_of(book))
     assert payload["stopped"] is True
     assert payload["finished"] is False
+    assert kept["job_state"]["job"]["status"] == "queued"
 
 
 def test_what_the_boundary_names_is_references_only(book):
@@ -385,6 +410,42 @@ def test_the_handler_uses_the_completer_it_was_given_and_keeps_the_call(book):
     extraction = mine.applied(book.trip)
     assert extraction.model_call_ids == [str(gateway.answers[0].model_call_id)]
     assert (extraction.model_id, extraction.prompt_version) == (mine.MODEL, l4.PROMPT_VERSION)
+
+
+def test_the_handler_refuses_to_run_inside_a_transaction(book):
+    """(T-F4 of the fix round; the twin of the plan's
+    ``test_the_handler_refuses_to_pay_inside_a_transaction``) The paid call
+    is made outside any transaction (spec/01): entered from inside one, the
+    handler says so before any call, whoever entered it. The transaction of
+    the caller is broken by the refusal, not used. (RED on this head: the
+    call is paid inside the transaction -- no error is raised.)"""
+    mine.walked(book)
+    gateway = Gateway(mine.response())
+    with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).count() == 0
+
+
+def test_a_blank_model_is_refused_when_the_handler_is_made(book, settings):
+    """(T-F5 of the fix round; the twins of the plan's
+    ``test_without_a_model_configured_the_handler_is_refused_when_it_is_made``
+    and ``test_a_blank_model_id_is_refused_when_the_maker_is_made``) A blank
+    ``RUNWARE_MODEL_L4`` is resolved when the handler is made, where the
+    runner registers the handlers -- the deployment is refused at start,
+    before any job, never a per-job retry of a start-up mistake; and an
+    explicitly blank id is no model either. The stand-in was asked nothing,
+    and nothing was kept. (RED on this head: no error.)"""
+    gateway = Gateway(mine.response())
+    settings.RUNWARE_MODEL_L4 = "  "
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L4"):
+        l4_job.make_handler(gateway)
+    with pytest.raises(ValueError, match="blank"):
+        l4_job.make_handler(gateway, model_id="")
+    with pytest.raises(ValueError, match="blank"):
+        l4_job.make_handler(gateway, model_id="   ")
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).count() == 0
 
 
 # --- What a page reads -------------------------------------------------------------
@@ -525,6 +586,65 @@ def test_two_rows_of_one_moment_the_id_breaks_the_tie(book):
     assert (state["last"]["status"], state["last"]["covered"]) == ("applied", 1)
 
 
+def test_a_two_funnel_walk_names_each_funnel_s_answers_and_the_state_reads_the_newest(
+    trip,
+):
+    """(T9 of the fix round) The state of the extractions is read under the
+    NEWEST boundary's job, one row: what waits is what the newest boundary
+    named, never every answer the store holds. Two funnels asked for in one
+    plan: the kitchen funnel's answers end it and its boundary names them
+    (the state shows them pending); a first answer of the second funnel has
+    a row in the store but no boundary named it yet -- four answers stand in
+    the store, three wait. (The mutation ``newest_of -> None`` reads every
+    answer of the store instead: four would wait, and the assert fails.)"""
+    book = Book(trip).begin()  # a plan of its own, on a trip that has none
+    funnels = book.funnels("transitions.json")
+    book.plan(funnels["kitchen"], funnels["street"], active=["kitchen", "street"])
+    say(book, current(book), option_ids=["k1_taste"])
+    say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
+    say(book, current(book), text="Помню вкус.")  # the kitchen cue: one job, its answers
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert [entry["stage"] for entry in job.payload["answers"]] == [1, 3, 4]
+    say(book, current(book), option_ids=["st1_seen"])  # the second funnel started
+    assert Answer.objects.filter(trip=book.trip).count() == 4
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (3, 0)
+
+
+def test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry(
+    book, registered, handed_over
+):
+    """(T10 of the fix round) The gateway's retryable refusal -- a 503, the
+    provider is overloaded -- is a failure of the run: the job ends failed
+    and retryable with the retry on the clock, and a failure row stands for
+    it. The state keeps the answers merely waiting while the retry is
+    scheduled (``failed == 0``), and counts the four of them failed once
+    nothing is scheduled: the retry in the past with its attempt spent
+    leaves the answers behind a failure. (The test shows no red on this
+    head: it pins what the runner already does -- say so in the report.)"""
+    gateway = Gateway(
+        ApiError(
+            "provider_unavailable",
+            "The provider is overloaded, try later.",
+            503,
+            retryable=True,
+        )
+    )
+    registered(gateway)
+    mine.walk(book)
+    assert mine.deliver(handed_over) == ["failed"]
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert job.status == Status.FAILED
+    assert job.retryable is True
+    assert job.retry_after is not None
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (4, 0)
+    # The retry is not on the clock any more; the attempt was spent.
+    Job.objects.filter(pk=job.pk).update(retry_after=None)
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (4, 4)
+
+
 # --- The boundary holds whatever the configuration says (A12 of the review) ----------
 
 
@@ -632,7 +752,6 @@ def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book):
     assert Job.objects.filter(trip=book.trip, operation="l4").count() == 2
 
 
-@pytest.mark.django_db(transaction=True)
 def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pending(
     book,
     registered,
@@ -640,17 +759,18 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
 ):
     """A budget refusal is no failure of the extraction: the runner
     pauses the job with its reason, and nothing is kept for it -- no row of a
-    failure, and the answers wait for the resume."""
-    registered(
-        Gateway(
-            ApiError(
-                "budget_exhausted",
-                "The project budget has no room for this call.",
-                429,
-                retryable=False,
-            )
+    failure, and the answers wait for the resume. The pause happened on the
+    one call the budget refused: the stand-in was asked exactly once, and
+    never again (low (a) of the fix round)."""
+    budget_refusing = Gateway(
+        ApiError(
+            "budget_exhausted",
+            "The project budget has no room for this call.",
+            429,
+            retryable=False,
         )
     )
+    registered(budget_refusing)
     say(book, current(book), option_ids=["s1_taste"])
     say(book, current(book), option_ids=["s2_spicy"])
     say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
@@ -665,12 +785,12 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
     # Nothing was paid for and nothing was kept: the answers wait behind no
     # failure, and the state shows nothing failed.
     assert mine.counts(book.trip) == before
+    assert budget_refusing.calls == 1
     state = l4.extraction_state(book.trip)
     assert (state["pending"], state["failed"]) == (4, 0)
     assert state["last"] is None
 
 
-@pytest.mark.django_db(transaction=True)
 def test_the_whole_road_through_the_real_runner(book, registered, road_at_the_commit):
     """One answer that ends a funnel, the job it enqueues at the commit, the
     extraction it applies, and what the answer then reports: the road a
@@ -702,7 +822,6 @@ def test_the_whole_road_through_the_real_runner(book, registered, road_at_the_co
     assert extraction.action["reason"] == "Эпизод сохранён; дальше не нужно."
 
 
-@pytest.mark.django_db(transaction=True)
 def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     book,
     registered,
@@ -710,20 +829,29 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
 ):
     """A message delivered twice is one job, claimed once (the twin of the
     plan's delivered-twice test): the second delivery runs nothing and asks
-    nothing -- the extraction the first stored is the only one."""
+    nothing -- the extraction the first stored is the only one. The message
+    delivered is the one of the LAST boundary (low (b) of the fix round):
+    the story names every answer, so the run covered all five of them."""
     gateway = Gateway(mine.response())
     registered(gateway)
-    mine.walk(book)
-    # A worker receives the message of the boundary: the job runs and the
-    # extraction is stored.
-    assert mine.deliver(handed_over) == ["succeeded"]
-    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    mine.walked(book)
+    [cue_job, story_job] = Job.objects.filter(trip=book.trip, operation="l4").order_by(
+        "created_at", "pk"
+    )
+    # A worker receives the message of the last boundary: the job runs, the
+    # extraction covers everything both boundaries named, and one attempt
+    # was spent.
+    assert mine.deliver(handed_over[-1:]) == ["succeeded"]
+    job = Job.objects.get(pk=story_job.pk)
     assert job.status == Status.SUCCEEDED
+    assert job.attempts == 1
     assert gateway.calls == 1
+    assert len(mine.applied(book.trip).answer_refs) == 5
     # Delivered once more after it ended: nothing to claim, nothing asked.
     assert runner.execute(job.id) is None
     assert gateway.calls == 1
     assert Extraction.objects.filter(trip=book.trip).count() == 1
+    assert Job.objects.get(pk=cue_job.pk).status == Status.QUEUED
 
 
 # --- The checkpoint of a paid call --------------------------------------------------
@@ -782,17 +910,26 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     """(N6 of the review) A failure row is true: when the answer the
     checkpoint kept is refused at the write, the row names the chunk that was
     sent -- by the attempt before it -- and the call that produced it, as the
-    row of a run that was sent names its own."""
+    row of a run that was sent names its own. (Lows (c) and (d) of the fix
+    round: the run that dies is staged by a flag that lets the redelivery
+    apply for real -- no ``monkeypatch.undo`` -- and the two failure rows
+    that stand are named, the newest being the refusal, code
+    ``invalid_contract``.)"""
     from travelbook.jobs import services as jobs
 
     mine.walked(book)
     payload = mine.payload_of(book)
     gateway = Gateway(mine.response())
+    real_apply = l4.apply
+    died = {"apply": 0}
 
-    def dying_apply(*args, **kwargs):
-        raise RuntimeError("the worker died here")
+    def dies_once(*args, **kwargs):
+        died["apply"] += 1
+        if died["apply"] == 1:
+            raise RuntimeError("the worker died here")
+        return real_apply(*args, **kwargs)
 
-    monkeypatch.setattr(l4, "apply", dying_apply)
+    monkeypatch.setattr(l4, "apply", dies_once)
     job = Job.objects.create(
         trip=book.trip,
         revision=book.trip.current_revision,
@@ -808,7 +945,6 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     handler = l4_job.make_handler(gateway, model_id=mine.MODEL, checkpoint=jobs.checkpoint)
     with pytest.raises(RuntimeError):
         handler(job)
-    monkeypatch.undo()
     row = Job.objects.get(pk=job.pk)
     [(hash_, kept)] = (row.result or {}).get(l4_job.ANSWERS_KEY, {}).items()
 
@@ -818,15 +954,221 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     monkeypatch.setattr(l4, "apply", refusing_apply)
     with pytest.raises(ApiError):
         handler(row)
-    # The newest failed row is the refusal of the redelivery; the first stands
-    # for the attempt that died.
+    # Two failure rows stand: the attempt that died, and the refusal of the
+    # redelivery. The newest is the refusal -- the same hash, the same call.
+    assert Extraction.objects.filter(trip=book.trip, status="failed").count() == 2
     failure = (
         Extraction.objects.filter(trip=book.trip, status="failed")
         .order_by("-created_at", "-pk")
         .first()
     )
+    assert failure.failure["code"] == "invalid_contract"
     assert failure.input_hash == hash_
     assert failure.model_call_ids == [kept["model_call_id"]]
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L4="deepseek:v4@flash")
+def test_the_output_format_is_asked_of_every_attempt_of_a_call(book):
+    """(T-F1 of the fix round; the twin of the plan's
+    ``test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt``,
+    the live probe of 2026-12-09) The provider answers bare JSON only when
+    the request carries the JSON output format; without it the answer comes
+    back inside a Markdown fence, the parser refuses it, and every paid
+    attempt is spent for nothing. The handler asks the logical call inside
+    the gateway's own frame, so the first attempt AND the repair carry the
+    format -- it is part of what the logical call is. (RED on this head: the
+    request carries no format.)"""
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    script = Scripted(
+        answer(NOT_JSON),
+        answer(json.dumps(mine.response()), usage=Usage(1000, 200)),
+    )
+    handler = l4_job.make_handler(make_completer(transport=script))
+    job = JobRow.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash="0" * 64,
+        payload=dict(payload),
+        max_attempts=3,
+    )
+    result = handler(job)
+
+    assert len(script.requests) == 2  # the call and its one repair
+    asked = {"type": "json_object"}
+    assert script.requests[0].response_format == asked
+    assert script.requests[1].response_format == asked
+    assert result["covered"] == 5
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L4="deepseek:v4@flash")
+def test_a_moved_revision_pays_for_no_repair(book):
+    """(T-F2 of the fix round; the twin of the plan's
+    ``test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt``)
+    The ``still_held`` the handler hands the real completer is the same read
+    of the revision in force as the one the call is opened with, run before
+    every paid attempt -- the repair included. The first answer is not one
+    JSON object; while the repair is prepared the revision moves on: the
+    repair asks nothing -- one request, one row of the call, 409, and no
+    extraction stored. (RED on this head: no ``still_held`` is handed over
+    and the repair is paid even though the revision moved -- the repair is
+    not refused.)"""
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    class MovesRevision(Scripted):
+        """A scripted transport that moves the trip on while it serves its
+        answer: the revision the job was made for is no longer in force by
+        the time the call's repair is prepared."""
+
+        def __init__(self, *script, trip):
+            super().__init__(*script)
+            self._trip = trip
+
+        def complete(self, request):
+            move_on(self._trip)
+            return super().complete(request)
+
+    mine.walked(book)
+    transport = MovesRevision(
+        answer(NOT_JSON),
+        answer(json.dumps(mine.response()), usage=Usage(100, 20)),
+        trip=book.trip,
+    )
+    handler = l4_job.make_handler(make_completer(transport=transport))
+    job = JobRow.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash="0" * 64,
+        payload=dict(mine.payload_of(book)),
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        handler(job)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The repair was never asked: the revision moved on before it was paid.
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.count() == 1
+
+
+def test_an_answer_kept_under_other_versions_is_asked_again(book, monkeypatch):
+    """(T-F3 of the fix round; the twin of the plan's
+    ``test_an_answer_kept_under_another_model_is_not_kept``) The checkpoint
+    of a paid call is bound to the versions it was asked under -- the model,
+    the prompt version and the configuration. The model changed between two
+    attempts, so what the first attempt paid for under model A is not kept
+    for the second, which asks again under model B: the chunk is asked once
+    more, and the checkpoint that follows holds the new answer under the
+    run's versions -- the extraction is never built over an answer model A
+    gave. (RED on this head: the kept answer is used by its hash alone and
+    the second run asks nothing.)"""
+    from travelbook.jobs import services as jobs
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    real_apply = l4.apply
+    paid = {"apply": 0}
+
+    def dies_once(*args, **kwargs):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(*args, **kwargs)
+
+    monkeypatch.setattr(l4, "apply", dies_once)
+    gateway_a = Gateway(mine.response())
+    job = Job.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash="0" * 64,
+        payload=dict(payload),
+        max_attempts=3,
+        attempts=1,
+        status=Status.RUNNING,
+        lease_owner="worker-of-the-test",
+        lease_expires_at=timezone.now() + timezone.timedelta(seconds=60),
+    )
+    with pytest.raises(RuntimeError):
+        l4_job.make_handler(gateway_a, model_id="model-a", checkpoint=jobs.checkpoint)(job)
+    row = Job.objects.get(pk=job.pk)
+    kept = (row.result or {}).get(l4_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The model changed under the same job: nothing of model A is kept.
+    gateway_b = Gateway(mine.response())
+    handler_b = l4_job.make_handler(gateway_b, model_id="model-b", checkpoint=jobs.checkpoint)
+    result = handler_b(row)
+    assert result["covered"] == 5
+    # The chunk was asked again under model B; the extraction is model B's.
+    assert gateway_b.calls == 1
+    extraction = mine.applied(book.trip)
+    assert extraction.model_id == "model-b"
+    assert extraction.model_call_ids == [str(gateway_b.answers[0].model_call_id)]
+
+
+@override_settings(LLM_MODE="offline")
+def test_the_checkpoint_is_proved_on_the_road_the_runner_runs(book, monkeypatch, handed_over):
+    """(T8 of the fix round; the twin of the plan's
+    ``test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs``)
+    The answer of a paid call is kept with the job by the runner's own
+    checkpoint service, wired into the handler at the START
+    (``apps.ready()``, ``l4_job.register(..., checkpoint=
+    job_services.checkpoint)``) -- not a checkpoint the test passes by hand.
+    The boundary walks the funnel, the worker receives the job's message and
+    dies between the call and the write; the redelivered message runs the
+    same registered handler, reads the kept answer and applies it -- one
+    call, one extraction, nothing asked twice. (GREEN on this head: it pins
+    what the start does today. Under the mutation "the start passes no
+    checkpoint" the redelivery asks again.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services as job_services
+
+    assert runtime.mode() == "offline"
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    gateway = Gateway(mine.response())
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3", "l4"]
+
+    real_apply = l4.apply
+    committed = {"apply": 0}
+
+    def dies_once(*args, **kwargs):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died before the extraction was committed")
+        return real_apply(*args, **kwargs)
+
+    monkeypatch.setattr(l4, "apply", dies_once)
+    mine.walk(book)
+    # A worker receives the message of the boundary: the job runs and the
+    # worker dies between the paid call and the write -- the answer is kept
+    # under the job, which ends FAILED.
+    assert mine.deliver(handed_over) == ["failed"]
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    row = Job.objects.get(pk=job.pk)
+    kept = (row.result or {}).get(l4_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+    # The retry runs the same registered handler; the checkpoint is complete
+    # and is committed -- one call, one extraction, nothing asked twice.
+    job_services.retry(book.trip, job.pk)
+    assert mine.deliver(handed_over) == ["succeeded"]
+    assert gateway.calls == 1
+    assert len(mine.applied(book.trip).answer_refs) == 4
 
 
 # --- One road of the extraction for a trip ------------------------------------------
@@ -836,17 +1178,28 @@ def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_a
     book, settings
 ):
     """The road of a trip's extraction is one attempt: a job of ``l4`` that
-    finds another job of its trip running under a lease that has not run out
-    raises the runner's own ``busy`` wait before any call -- the stand-in of
-    the gateway was asked nothing, no extraction stands, and no failure row
-    is kept (``_keep_failure`` is never reached). When the other job has
-    ended, the same handler asks once and stores one extraction."""
+    finds ANOTHER job of its trip, started before it, running under a lease
+    that has not run out raises the runner's own ``busy`` wait before any
+    call -- the stand-in of the gateway was asked nothing, no extraction
+    stands, and no failure row is kept (``_keep_failure`` is never reached).
+    When the other job has ended, the same handler asks once and stores one
+    extraction. (Trued for F7: every job asked about is a claimed row --
+    ``runner.claim`` -- so the order of the two exists in their
+    ``started_at``; on this head any other running job holds the road, so
+    the trued test is GREEN here. Its RED is the old shape's: a handler run
+    by hand on a stand-in job that is no row of the database never waits --
+    say so in the report.)"""
     mine.walked(book)
-    [other] = Job.objects.filter(trip=book.trip, operation="l4").order_by("created_at")[:1]
-    assert runner.claim(other.id) is not None
+    [earlier, later] = Job.objects.filter(trip=book.trip, operation="l4").order_by(
+        "created_at", "pk"
+    )
+    held = runner.claim(earlier.id)
+    record = runner.claim(later.id)
+    assert held is not None and record is not None
     gateway = Gateway(mine.response())
+    handler = l4_job.make_handler(gateway, model_id=mine.MODEL)
     with pytest.raises(ApiError) as caught:
-        mine.run(book.trip, mine.payload_of(book), gateway)
+        handler(record)
     error = caught.value
     assert (error.code, error.status, error.retryable) == ("busy", THROTTLED, True)
     assert error.details["retry_after_seconds"] == l4_job.IN_FLIGHT_RETRY_AFTER_SECONDS
@@ -856,24 +1209,27 @@ def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_a
     assert Extraction.objects.filter(trip=book.trip, status="failed").count() == 0
     # The other job no longer runs: the road is free -- one call, and one
     # applied extraction covering everything the boundary named.
-    Job.objects.filter(pk=other.pk).update(
-        status=Status.SUCCEEDED,
-        lease_owner="",
-        lease_expires_at=None,
-        finished_at=timezone.now(),
-    )
-    gateway = Gateway(mine.response())
-    mine.run(book.trip, mine.payload_of(book), gateway)
+    assert runner.finish(held, {"ok": True}) == Status.SUCCEEDED
+    result = handler(record)
     assert gateway.calls == 1
+    assert result["covered"] == 5
     assert len(mine.applied(book.trip).answer_refs) == 5
 
 
 def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
-    """One read decides what holds the road:
+    """One read decides what holds the road (T-F7a of the fix round):
     ``another_extraction_in_flight`` is True only for ANOTHER job of the trip
-    and of the operation ``l4``, running under a lease that has not run out.
-    A job that ended, one whose lease ran out, one of another operation, one
-    of another trip, and the job whose id is given hold nothing."""
+    and of the operation ``l4`` that STARTED BEFORE the job asked about and
+    runs under a lease that has not run out. A job that ended, one whose
+    lease ran out, one of another operation, one of another trip, and the
+    job whose id is given hold nothing. Of two jobs claimed one after the
+    other the claimed order is the order of their ``started_at``: the
+    earlier-started job is held by nothing -- the later-started one started
+    after it and cannot hold the road of the job whose road it holds -- and
+    the later-started job is held by the earlier (True). An id that is no
+    row is held by nothing. (RED on this head for the two: today ANY other
+    running job holds the road, so the earlier-started job and the stand-in
+    id are held.)"""
     now = timezone.now()
     lease = now + timezone.timedelta(seconds=60)
 
@@ -903,25 +1259,43 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
         language="ru",
         consent=True,
     )
-    row(trip=stranger)
+    row(trip=stranger, revision=stranger.current_revision)
     assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
     itself = row()
     assert l4_job.another_extraction_in_flight(book.trip, itself.id) is False
-    row()
-    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is True
+    # Two rows claimed one after the other carry the order of their
+    # ``started_at``: the later-started one is held by the earlier, and the
+    # earlier-started one by nothing -- the later cannot hold the road of
+    # the job that holds it.
+    earlier = row(status=Status.QUEUED, lease_owner="", lease_expires_at=None)
+    later = row(status=Status.QUEUED, lease_owner="", lease_expires_at=None)
+    held_earlier = runner.claim(earlier.id)
+    held_later = runner.claim(later.id)
+    assert held_earlier is not None and held_later is not None
+    assert held_earlier.started_at < held_later.started_at
+    assert l4_job.another_extraction_in_flight(book.trip, held_earlier.id) is False
+    assert l4_job.another_extraction_in_flight(book.trip, held_later.id) is True
+    # An id that is no row is held by nothing.
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
 
 
-@pytest.mark.django_db(transaction=True)
 def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_the_real_runner(
     book, registered
 ):
-    """Through the real runner: two boundaries of one trip leave two queued
-    jobs of ``l4``. The first is claimed and not run -- it is in flight. The
-    second is executed and raises the runner's ``busy`` wait: it ends failed
-    and retryable, with one wait and no attempt spent, the gateway was asked
-    nothing and no extraction stands. The first ends; the second's wait
-    passes, the reconciler hands it over, and it runs once for everything
-    both boundaries named -- one paid call, one applied extraction."""
+    """Through the real runner (T-F7b of the fix round): two boundaries of
+    one trip leave two queued jobs of ``l4``. The first is claimed and not
+    run -- it is in flight and started before the second. The second is
+    executed and raises the runner's ``busy`` wait: it ends failed and
+    retryable, with one wait and no attempt spent -- one read of the rows
+    decided it -- the gateway was asked nothing and no extraction stands.
+    Asked again while the first still runs (its wait put in the past, the
+    reconciler hands it over, it is executed): it waits a second time --
+    ``waits == 2``, an attempt was still not spent. Then the FIRST's lease
+    runs out (written in the past, nobody finishes it), the second is asked
+    again and runs once for everything both boundaries named -- one paid
+    call, one applied extraction. (The test shows no red on this head: the
+    head holds the road for any running job, and the first always started
+    before the second -- say so in the report.)"""
     gateway = Gateway(mine.response(act=mine.action(reason="Эпизод сохранён; дальше не нужно.")))
     registered(gateway)
     mine.walk(book)
@@ -937,9 +1311,20 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     assert row.retry_after is not None
     assert gateway.calls == 0
     assert Extraction.objects.filter(trip=book.trip).count() == 0
-    # The first ends as succeeded; the road is free.
-    assert runner.finish(held, {"ok": True}) == Status.SUCCEEDED
-    # The second's wait has passed; the reconciler queues it again.
+    # The second's wait has passed; the reconciler hands it over while the
+    # first still runs: it waits a second time, and still pays nothing.
+    Job.objects.filter(pk=second.pk).update(
+        retry_after=timezone.now() - timezone.timedelta(seconds=1)
+    )
+    assert reconcile.reconcile(now=timezone.now())["resumed"] == 1
+    assert runner.execute(second.id) == Status.FAILED
+    row = Job.objects.get(pk=second.pk)
+    assert (row.attempts, row.waits) == (1, 2)
+    assert gateway.calls == 0
+    # The first's lease runs out; nobody finishes it. The road is free.
+    Job.objects.filter(pk=first.pk).update(
+        lease_expires_at=timezone.now() - timezone.timedelta(seconds=1)
+    )
     Job.objects.filter(pk=second.pk).update(
         retry_after=timezone.now() - timezone.timedelta(seconds=1)
     )
@@ -947,3 +1332,56 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     assert runner.execute(second.id) == Status.SUCCEEDED
     assert gateway.calls == 1
     assert len(mine.applied(book.trip).answer_refs) == 5
+
+
+def test_a_job_that_waits_past_the_bound_is_paused_with_the_reason_of_the_runner(book, registered):
+    """(T-F7c of the fix round, driven as the runner's own
+    ``test_a_job_that_waits_past_the_bound_is_paused_with_a_reason``) A job
+    whose road is held is asked twenty-one times: the first claimed, its
+    lease written anew in the future before each ask so that it never runs
+    out. After the twenty-first the job is paused, ``attempts == 1`` (no
+    attempt was spent), its ``reason`` names ``busy`` and the gateway, and
+    the stand-in was asked nothing. One wait costs ten to eighty seconds as
+    the runner times it -- the reconciler hands the job over when its wait
+    has passed -- and past the runner's bound the job pauses with the
+    runner's own reason, which names the gateway."""
+    gateway = Gateway(mine.response())
+    registered(gateway)
+    mine.walk(book)
+    services.story(book.trip, text=STORY, idempotency_key=new_key())
+    [holder, waiter] = Job.objects.filter(trip=book.trip, operation="l4").order_by(
+        "created_at", "pk"
+    )
+    held = runner.claim(holder.id)
+    assert held is not None
+    assert runner.execute(waiter.id) == Status.FAILED
+    row = Job.objects.get(pk=waiter.pk)
+    assert (row.status, row.retryable, row.attempts, row.waits) == (Status.FAILED, True, 1, 1)
+    assert gateway.calls == 0
+    for _ in range(runner.MAX_WAITS - 1):
+        # The holder's lease is written anew so that it never runs out; the
+        # waiter's wait has passed, the reconciler hands it over, and the
+        # road is still held: it waits again.
+        Job.objects.filter(pk=holder.pk).update(
+            lease_expires_at=timezone.now() + timezone.timedelta(seconds=60)
+        )
+        Job.objects.filter(pk=waiter.pk).update(
+            retry_after=timezone.now() - timezone.timedelta(seconds=1)
+        )
+        assert reconcile.reconcile(now=timezone.now())["resumed"] == 1
+        assert runner.execute(waiter.id) == Status.FAILED
+    row = Job.objects.get(pk=waiter.pk)
+    assert (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+    assert gateway.calls == 0
+    # The holder's lease is still live; the waiter's wait has passed, and
+    # the reconciler hands it over for the ask after the bound.
+    Job.objects.filter(pk=waiter.pk).update(
+        retry_after=timezone.now() - timezone.timedelta(seconds=1)
+    )
+    assert reconcile.reconcile(now=timezone.now())["resumed"] == 1
+    # The wait after the bound pauses the job with the runner's own reason.
+    assert runner.execute(waiter.id) == Status.PAUSED
+    row = Job.objects.get(pk=waiter.pk)
+    assert (row.status, row.attempts, row.waits) == (Status.PAUSED, 1, runner.MAX_WAITS)
+    assert "busy" in row.reason and "gateway" in row.reason
+    assert gateway.calls == 0
